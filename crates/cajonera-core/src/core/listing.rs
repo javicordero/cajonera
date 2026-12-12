@@ -31,7 +31,7 @@ struct ListingSlot {
     guard: TaskGuard,
     generation: Generation,
     /// Entries of the current generation, indexed by `EntryId`.
-    entries: Vec<FileEntry>,
+    entries: Arc<Vec<FileEntry>>,
 }
 
 enum ListingJob {
@@ -87,7 +87,7 @@ impl ListingPool {
             let mut slots = self.slots.lock();
             let slot = slots.entry(pane).or_default();
             slot.generation = generation;
-            slot.entries.clear();
+            slot.entries = Arc::default();
             let _ = slot.guard.begin(generation);
         }
         self.enqueue(
@@ -206,7 +206,7 @@ fn run_listing(
                     if slot.generation != generation {
                         return false;
                     }
-                    slot.entries.extend(batch.iter().cloned());
+                    Arc::make_mut(&mut slot.entries).extend(batch.iter().cloned());
                 }
                 shared.send(UiEvent::ListingBatch {
                     pane,
@@ -224,7 +224,8 @@ fn run_listing(
                         return false;
                     }
                     for update in &updates {
-                        if let Some(entry) = slot.entries.get_mut(update.id as usize)
+                        if let Some(entry) =
+                            Arc::make_mut(&mut slot.entries).get_mut(update.id as usize)
                             && entry.id == update.id
                         {
                             apply_meta(entry, update);
@@ -290,7 +291,7 @@ fn run_sort(
         }
         // Same generation as the running listing: this does not supersede it.
         let task = slot.guard.begin(generation);
-        (slot.entries.clone(), task)
+        (Arc::clone(&slot.entries), task)
     };
     if !task.is_current() {
         return;
