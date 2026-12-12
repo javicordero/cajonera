@@ -1,0 +1,64 @@
+# Maintainer: TODO <TODO>
+#
+# Cajonera is unreleased (v0.1.0), so there is no public source tarball yet and
+# `source`/`sha256sums` below are placeholders. Choose one workflow:
+#
+#   A) Release tarball (default below):
+#        source=("$pkgname-$pkgver.tar.gz::https://example.invalid/$pkgname-$pkgver.tar.gz")
+#      then generate the real checksum with:
+#        makepkg -g >> PKGBUILD
+#      Never ship a release package with sha256sums=('SKIP').
+#
+#   B) -git style (while the project has no releases):
+#        source=("$pkgname::git+https://example.invalid/cajonera.git")
+#        sha256sums=('SKIP')
+#        pkgver() { cd "$pkgname"; printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"; }
+#      and use `cd "$srcdir/$pkgname"` in build()/package().
+#
+# Either way the build needs network access: the `rune` UI dependency is
+# fetched from git (see the workspace Cargo.toml). `--locked` requires the
+# committed Cargo.lock; drop it if the lockfile is not shipped.
+
+pkgname=cajonera
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A fast, lightweight and modern native file manager built with Rust and Rune"
+arch=('x86_64')
+url="https://example.invalid/cajonera" # TODO: set the real upstream URL
+# TODO: the project license is undecided. Do not replace 'custom' with MIT/GPL
+# until the author decides; then update this line and install the LICENSE file.
+license=('custom')
+depends=('libxkbcommon' 'wayland')
+makedepends=('rust' 'cargo')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP') # TODO: replace via `makepkg -g` (see header)
+
+build() {
+  cd "$pkgname-$pkgver"
+
+  # rust-toolchain.toml pins 1.100.1; a plain system toolchain ignores it,
+  # rustup users may be asked to download that channel.
+  export RUST_BACKTRACE=1
+  cargo build --release --locked
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+
+  install -Dm755 target/release/cajonera "$pkgdir/usr/bin/cajonera"
+
+  install -Dm644 assets/linux/cajonera.desktop \
+    "$pkgdir/usr/share/applications/cajonera.desktop"
+
+  install -Dm644 assets/icons/cajonera.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/cajonera.svg"
+  for size in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "assets/icons/png/cajonera-$size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/cajonera.png"
+  done
+
+  # TODO: license undecided. Install the real LICENSE once the project picks one.
+  if [[ -f LICENSE ]]; then
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  fi
+}
