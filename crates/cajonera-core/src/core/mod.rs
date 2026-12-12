@@ -1,0 +1,469 @@
+//! Worker runtime: channels, the command dispatcher and shutdown.
+//!
+//! The UI owns one [`CoreHandle`]: a bounded command channel in, a bounded event
+//! channel out. Behind it, one thread per subsystem runs the work:
+//!
+//! - the **dispatcher** routes commands, owns the watcher scope and the watch-event
+//!   registry, and is the only thread that mutates routing state;
+//! - the **listing pool** streams directory listings and sorts entry snapshots;
+//! - the **ops worker** runs one filesystem operation at a time;
+//! - **search runners** walk the tree for the latest query only;
+//! - the **thumbnail host** lazily starts the decode pool and converts its results
+//!   into UI events.
+//!
+//! Nothing here polls: every thread blocks on a channel, and every event send is
+//! bounded and cancellation-aware so shutdown always completes.
+
+mod event;
+mod listing;
+mod ops;
+mod search;
+#[cfg(test)]
+mod tests;
+mod thumb;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select};
+
+use crate::events::{Command, FsEvent, Toast, ToastLevel, UiEvent};
+use crate::ids::CancelToken;
+use crate::nav::normalize_path;
+use crate::watch::{WatchConfig, WatchError, WatchEvent, WatcherService};
+
+use listing::ListingPool;
+use ops::OpsWorker;
+use search::SearchController;
+use thumb::ThumbHost;
+
+/// Anything the core can wake after it enqueues events. The Rune shell implements it with
+/// Rune's Waker.
+pub trait Wake: Send + Sync + 'static {
+    fn wake(&self);
+}
+
+/// Runtime parameters for the core workers. The user-facing config.toml lives in the config
+/// module and maps into this snapshot at startup.
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub command_queue: usize,
+    pub event_queue: usize,
+    pub listing_threads: usize,
+    pub thumbnail_threads: usize,
+    /// On-disk thumbnail cache root (`$XDG_CACHE_HOME/cajonera/thumbnails`). The
+    /// thumbnail subsystem is disabled when this is `None`.
+    pub thumb_cache: Option<PathBuf>,
+    /// Per-user state directory; filesystem operations write their JSONL journal
+    /// under `<state_dir>/journal`. Journaling is disabled when `None`.
+    pub state_dir: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let parallelism = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
+        Self {
+            command_queue: 256,
+            event_queue: 2048,
+            listing_threads: parallelism.saturating_sub(1).clamp(2, 4),
+            thumbnail_threads: parallelism.clamp(1, 3),
+            thumb_cache: None,
+            state_dir: None,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CoreError {
+    #[error("failed to start a core worker: {0}")]
+    Spawn(#[from] std::io::Error),
+}
+
+/// State shared by every worker: the event channel, the waker and the global
+/// shutdown token.
+pub(crate) struct Shared {
+    events: Sender<UiEvent>,
+    wake: Arc<dyn Wake>,
+    cancel: CancelToken,
+    show_hidden: AtomicBool,
+}
+
+impl Shared {
+    /// Deliver an event, waiting for room while the UI catches up. Returns `false`
+    /// when the event was dropped because the core is shutting down or the UI is gone.
+    pub(crate) fn send(&self, event: UiEvent) -> bool {
+        event::send_event(&self.events, self.wake.as_ref(), &self.cancel, event)
+    }
+
+    /// Deliver an event only if there is room right now (coalesced progress, thumbnails).
+    pub(crate) fn try_send(&self, event: UiEvent) -> bool {
+        event::try_event(&self.events, self.wake.as_ref(), event)
+    }
+
+    pub(crate) fn cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    pub(crate) fn show_hidden(&self) -> bool {
+        self.show_hidden.load(Ordering::Relaxed)
+    }
+}
+
+/// The UI-side handle to the core: one bounded command channel in, one bounded event channel
+/// out, plus the worker join handles owned privately.
+pub struct CoreHandle {
+    pub commands: Sender<Command>,
+    pub events: Receiver<UiEvent>,
+    shared: Arc<Shared>,
+    ops: ops::OpRegistry,
+    search: Arc<search::SearchGate>,
+    dispatcher: Option<JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl CoreHandle {
+    /// Start the dispatcher and every subsystem worker.
+    pub fn start(config: Config, wake: Arc<dyn Wake>) -> Result<Self, CoreError> {
+        let (commands, command_rx) = bounded(config.command_queue.max(1));
+        let (event_tx, events) = bounded(config.event_queue.max(1));
+        let shared = Arc::new(Shared {
+            events: event_tx,
+            wake,
+            cancel: CancelToken::default(),
+            show_hidden: AtomicBool::new(false),
+        });
+
+        let (listing, mut workers) = ListingPool::start(&config, Arc::clone(&shared))?;
+        let (ops, ops_worker) = OpsWorker::start(&config, Arc::clone(&shared))?;
+        workers.push(ops_worker);
+        let ops_registry = ops.registry();
+        let search = SearchController::new(Arc::clone(&shared));
+        let search_gate = search.gate();
+        let thumb = ThumbHost::start(&config, Arc::clone(&shared))?;
+        let (watch_tx, watch_rx) = bounded(64);
+
+        let dispatcher_shared = Arc::clone(&shared);
+        let dispatcher = std::thread::Builder::new()
+            .name("cajonera-dispatch".to_owned())
+            .spawn(move || {
+                Dispatcher {
+                    shared: dispatcher_shared,
+                    listing,
+                    ops,
+                    search,
+                    thumb,
+                    watcher: None,
+                    watch_tx,
+                    watch_rx,
+                    watch_connected: true,
+                    watch_paths: HashMap::new(),
+                    watcher_failed: false,
+                    visible: true,
+                }
+                .run(command_rx)
+            })?;
+
+        Ok(Self {
+            commands,
+            events,
+            shared,
+            ops: ops_registry,
+            search: search_gate,
+            dispatcher: Some(dispatcher),
+            workers,
+        })
+    }
+
+    /// Cancel everything, drop the command stream and join the workers.
+    ///
+    /// Joins are unbounded on purpose: every worker checks the shutdown token between
+    /// chunks and entries, so they return quickly; a slow filesystem call is the only
+    /// thing that can delay the join, and killing a thread would leak its resources.
+    pub fn shutdown(&mut self) {
+        if self.dispatcher.is_none() && self.workers.is_empty() {
+            return;
+        }
+        self.shared.cancel.cancel();
+        self.ops.cancel_all();
+        self.search.cancel();
+        // The dispatcher drains this send even under backpressure; the token above makes
+        // its own event sends return instead of blocking.
+        match self.commands.try_send(Command::Shutdown) {
+            Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+            Err(TrySendError::Full(_)) => {
+                let _ = self
+                    .commands
+                    .send_timeout(Command::Shutdown, Duration::from_secs(5));
+            }
+        }
+        if let Some(dispatcher) = self.dispatcher.take() {
+            let _ = dispatcher.join();
+        }
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for CoreHandle {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// The dispatcher: routing state plus the subsystem front-ends it owns.
+struct Dispatcher {
+    shared: Arc<Shared>,
+    listing: ListingPool,
+    ops: OpsWorker,
+    search: SearchController,
+    thumb: ThumbHost,
+    watcher: Option<WatcherService>,
+    watch_tx: Sender<WatchEvent>,
+    watch_rx: Receiver<WatchEvent>,
+    watch_connected: bool,
+    /// Pane -> directory currently watched for it. Empty paths are removed.
+    watch_paths: HashMap<crate::ids::PaneId, PathBuf>,
+    watcher_failed: bool,
+    visible: bool,
+}
+
+impl Dispatcher {
+    fn run(mut self, commands: Receiver<Command>) {
+        loop {
+            enum Incoming {
+                Command(Option<Command>),
+                Watch(Option<WatchEvent>),
+            }
+            let incoming = if self.watch_connected {
+                let watch_rx = &self.watch_rx;
+                select! {
+                    recv(commands) -> message => Incoming::Command(message.ok()),
+                    recv(watch_rx) -> message => Incoming::Watch(message.ok()),
+                }
+            } else {
+                Incoming::Command(commands.recv().ok())
+            };
+            match incoming {
+                Incoming::Command(Some(command)) => {
+                    if !self.on_command(command) {
+                        break;
+                    }
+                }
+                Incoming::Command(None) => break,
+                Incoming::Watch(Some(event)) => self.on_watch(event),
+                Incoming::Watch(None) => self.watch_connected = false,
+            }
+        }
+        self.shutdown();
+    }
+
+    fn on_command(&mut self, command: Command) -> bool {
+        match command {
+            Command::ListDir {
+                pane,
+                path,
+                generation,
+            } => self.listing.list(&self.shared, pane, path, generation),
+            Command::WatchDir { pane, path } => {
+                if path.as_os_str().is_empty() {
+                    self.watch_paths.remove(&pane);
+                    // The pane is gone: free its listing buffer and cancel its task.
+                    self.listing.release(pane);
+                } else {
+                    self.watch_paths.insert(pane, normalize_path(&path));
+                }
+                self.sync_watch_scope();
+            }
+            Command::SortDir {
+                pane,
+                generation,
+                sort,
+            } => self.listing.sort(&self.shared, pane, generation, sort),
+            Command::FsOp { id, request } => self.ops.run(&self.shared, id, request),
+            Command::OpenPath { path } => self.ops.open(&self.shared, path),
+            Command::RegisterOpRoots { id, roots } => {
+                if let Some(watcher) = &self.watcher {
+                    // Best effort: a full watcher queue retries on the next progress
+                    // refresh, and the suppression window is only an optimization.
+                    let _ = watcher.register_op(id, roots);
+                }
+            }
+            Command::UnregisterOpRoots { id } => {
+                if let Some(watcher) = &self.watcher {
+                    let _ = watcher.unregister_op(id);
+                }
+            }
+            Command::ResolveConflict {
+                id,
+                decision,
+                apply_to_all,
+            } => {
+                if !self.ops.registry().resolve(id, decision, apply_to_all) {
+                    self.shared.try_send(UiEvent::Toast(Toast {
+                        level: ToastLevel::Warning,
+                        message: "the operation is no longer waiting for a decision".to_owned(),
+                    }));
+                }
+            }
+            Command::CancelOp { id } => {
+                self.ops.registry().cancel(id);
+            }
+            Command::Search {
+                id,
+                root,
+                query,
+                generation,
+            } => self.search.start(id, root, query, generation),
+            Command::CancelSearch { id } => self.search.cancel_id(id),
+            Command::Thumb {
+                key,
+                source,
+                class,
+                generation,
+            } => self.thumb.request_key(key, source, class, generation),
+            Command::ThumbPath {
+                source,
+                class,
+                generation,
+            } => self.thumb.request_path(source, class, generation),
+            Command::RefreshVolumes => self.refresh_volumes(),
+            Command::SetVisible { visible } => {
+                self.visible = visible;
+                if let Some(watcher) = &self.watcher {
+                    if visible {
+                        // Resuming revalidates the hidden interval: one rescan.
+                        let _ = watcher.resume_polling();
+                        let _ = watcher.refresh();
+                    } else {
+                        let _ = watcher.pause_polling();
+                    }
+                }
+            }
+            Command::SetShowHidden { show_hidden } => {
+                self.shared
+                    .show_hidden
+                    .store(show_hidden, Ordering::Relaxed);
+            }
+            Command::Shutdown => return false,
+        }
+        true
+    }
+
+    fn on_watch(&mut self, event: WatchEvent) {
+        match event {
+            WatchEvent::Fs(event) => self.route_fs_event(event),
+            WatchEvent::Error(error) => {
+                self.shared.try_send(UiEvent::Toast(Toast {
+                    level: ToastLevel::Warning,
+                    message: format!("filesystem watcher: {error}"),
+                }));
+            }
+        }
+    }
+
+    /// Route one filesystem event to every pane whose directory it can affect.
+    fn route_fs_event(&mut self, event: FsEvent) {
+        if self.watch_paths.is_empty() {
+            return;
+        }
+        let panes: Vec<(crate::ids::PaneId, PathBuf)> = self
+            .watch_paths
+            .iter()
+            .filter(|(_, directory)| affects(&event, directory))
+            .map(|(pane, directory)| (*pane, directory.clone()))
+            .collect();
+        for (pane, path) in panes {
+            self.shared.send(UiEvent::DirChanged {
+                pane,
+                path,
+                event: event.clone(),
+            });
+        }
+    }
+
+    fn sync_watch_scope(&mut self) {
+        if self.watch_paths.is_empty() && self.watcher.is_none() {
+            return;
+        }
+        if self.watcher.is_none() {
+            if self.watcher_failed {
+                return;
+            }
+            match WatcherService::start(WatchConfig::default(), self.watch_tx.clone()) {
+                Ok(service) => self.watcher = Some(service),
+                Err(error) => {
+                    self.watcher_failed = true;
+                    self.shared.try_send(UiEvent::Toast(Toast {
+                        level: ToastLevel::Warning,
+                        message: format!("filesystem watcher unavailable: {error}"),
+                    }));
+                    return;
+                }
+            }
+        }
+        let Some(watcher) = &self.watcher else {
+            return;
+        };
+        let paths: Vec<PathBuf> = self.watch_paths.values().cloned().collect();
+        match watcher.replace_scope(paths) {
+            Ok(()) => {
+                if !self.visible {
+                    let _ = watcher.pause_polling();
+                }
+            }
+            Err(WatchError::Busy) => {
+                // The watcher queue is full; the next scope change retries.
+            }
+            Err(error) => {
+                self.shared.try_send(UiEvent::Toast(Toast {
+                    level: ToastLevel::Warning,
+                    message: format!("filesystem watcher: {error}"),
+                }));
+            }
+        }
+    }
+
+    /// One short-lived thread per request: volume enumeration is a rare, blocking
+    /// platform call, so it must not run on the dispatcher.
+    fn refresh_volumes(&self) {
+        let shared = Arc::clone(&self.shared);
+        if let Err(error) = std::thread::Builder::new()
+            .name("cajonera-volumes".to_owned())
+            .spawn(move || {
+                shared.send(UiEvent::VolumesChanged(crate::mounts::snapshot()));
+            })
+        {
+            tracing::warn!(%error, "could not start the volumes worker");
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.shared.cancel.cancel();
+        self.ops.registry().cancel_all();
+        if let Some(mut watcher) = self.watcher.take() {
+            watcher.shutdown();
+        }
+        self.thumb.shutdown();
+        self.search.shutdown();
+    }
+}
+
+/// Whether an event can affect `directory`: the path is under it (a child changed),
+/// it is the path itself, or the path is an ancestor (the directory disappeared).
+fn affects(event: &FsEvent, directory: &std::path::Path) -> bool {
+    let touches = |path: &std::path::Path| {
+        path == directory || path.starts_with(directory) || directory.starts_with(path)
+    };
+    match event {
+        FsEvent::Overflow | FsEvent::Rescan => true,
+        FsEvent::Created(path) | FsEvent::Removed(path) | FsEvent::Modified(path) => touches(path),
+        FsEvent::Renamed { from, to } => touches(from) || touches(to),
+    }
+}

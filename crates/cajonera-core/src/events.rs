@@ -1,0 +1,429 @@
+//! The complete command/event contract between the Rune shell and the core workers.
+//!
+//! The UI sends Command values; workers answer with UiEvent values tagged with the ids and
+//! generations needed to drop stale results.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use crate::ids::{Generation, OpId, PaneId, SearchId};
+use crate::model::{DirStats, EntryId, EntryKind, FileEntry, MetaState, MimeInfo, SortSpec};
+
+/// Typed filesystem error. Clones preserve the kind and message of the underlying IO error.
+#[derive(Debug, thiserror::Error)]
+pub enum FsError {
+    #[error("permission denied: {path}")]
+    PermissionDenied { path: PathBuf },
+    #[error("not found: {path}")]
+    NotFound { path: PathBuf },
+    #[error("not a directory: {path}")]
+    NotADirectory { path: PathBuf },
+    #[error("read-only filesystem: {path}")]
+    ReadOnly { path: PathBuf },
+    #[error("no space left on device")]
+    NoSpace,
+    #[error("file is busy or locked: {path}")]
+    Busy { path: PathBuf },
+    #[error("name too long: {path}")]
+    NameTooLong { path: PathBuf },
+    #[error("I/O error at {path}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+impl Clone for FsError {
+    fn clone(&self) -> Self {
+        match self {
+            FsError::PermissionDenied { path } => FsError::PermissionDenied { path: path.clone() },
+            FsError::NotFound { path } => FsError::NotFound { path: path.clone() },
+            FsError::NotADirectory { path } => FsError::NotADirectory { path: path.clone() },
+            FsError::ReadOnly { path } => FsError::ReadOnly { path: path.clone() },
+            FsError::NoSpace => FsError::NoSpace,
+            FsError::Busy { path } => FsError::Busy { path: path.clone() },
+            FsError::NameTooLong { path } => FsError::NameTooLong { path: path.clone() },
+            FsError::Io { path, source } => FsError::Io {
+                path: path.clone(),
+                source: std::io::Error::new(source.kind(), source.to_string()),
+            },
+        }
+    }
+}
+
+/// One filesystem change reported by the watcher.
+#[derive(Clone, Debug)]
+pub enum FsEvent {
+    Created(PathBuf),
+    Removed(PathBuf),
+    Modified(PathBuf),
+    Renamed {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    /// The watcher lost events: the directory must be listed again.
+    Overflow,
+    Rescan,
+}
+
+/// Metadata filled in after the initial listing.
+#[derive(Clone, Debug)]
+pub struct MetaUpdate {
+    pub id: EntryId,
+    pub size: Option<u64>,
+    pub modified: Option<SystemTime>,
+    pub mime: Option<MimeInfo>,
+    pub icon: Option<String>,
+    pub meta: MetaState,
+}
+
+#[derive(Clone, Debug)]
+pub enum Destination {
+    IntoDir(PathBuf),
+    Replace(PathBuf),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpKind {
+    Copy,
+    Move,
+    Duplicate,
+    Trash,
+    Delete,
+    RestoreTrash,
+    Rename,
+    CreateDir,
+    CreateFile,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConflictPolicy {
+    Ask,
+    Overwrite,
+    Skip,
+    Rename,
+    KeepBoth,
+    Merge,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConflictDecision {
+    Overwrite,
+    Skip,
+    Rename,
+    KeepBoth,
+    Merge,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct OpOptions {
+    pub conflict: ConflictPolicy,
+    /// Mode, mtime and xattrs where permitted.
+    pub preserve_metadata: bool,
+    /// False by default: symlinks are copied as symlinks.
+    pub follow_symlinks: bool,
+}
+
+impl Default for OpOptions {
+    fn default() -> Self {
+        Self {
+            conflict: ConflictPolicy::Ask,
+            preserve_metadata: true,
+            follow_symlinks: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FsOpRequest {
+    pub sources: Vec<PathBuf>,
+    pub destination: Destination,
+    pub kind: OpKind,
+    pub options: OpOptions,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpPhase {
+    Planning,
+    Running,
+    Finalizing,
+    Done,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpProgress {
+    pub id: OpId,
+    pub phase: OpPhase,
+    pub files_done: u64,
+    pub files_total: Option<u64>,
+    pub bytes_done: u64,
+    pub bytes_total: Option<u64>,
+    pub current: PathBuf,
+    pub errors: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ConflictMetadata {
+    pub source_kind: Option<EntryKind>,
+    pub source_size: Option<u64>,
+    pub source_modified: Option<SystemTime>,
+    pub destination_kind: Option<EntryKind>,
+    pub destination_size: Option<u64>,
+    pub destination_modified: Option<SystemTime>,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpConflict {
+    pub id: OpId,
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub kind: EntryKind,
+    pub metadata: ConflictMetadata,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpError {
+    pub path: PathBuf,
+    pub error: FsError,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpStatus {
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpOutcome {
+    pub id: OpId,
+    pub status: OpStatus,
+    pub files_done: u64,
+    pub bytes_done: u64,
+    pub errors: Vec<OpError>,
+    pub elapsed: Duration,
+}
+
+#[derive(Clone, Debug)]
+pub struct SearchQuery {
+    pub text: String,
+    pub smart_case: bool,
+    pub respect_gitignore: bool,
+    pub max_results: usize,
+}
+
+impl Default for SearchQuery {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            smart_case: true,
+            respect_gitignore: false,
+            max_results: 10_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SearchHit {
+    pub path: PathBuf,
+    pub name: OsString,
+    pub kind: EntryKind,
+    /// Matcher score; higher is better.
+    pub score: u32,
+}
+
+#[derive(Clone, Debug)]
+pub enum SearchOutcome {
+    Completed { errors: u32, capped: bool },
+    Cancelled,
+    Failed(FsError),
+}
+
+/// Opaque thumbnail cache key: identity + mtime + size + class + codec version, hashed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct ThumbKey(pub u64);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ThumbClass {
+    Px128,
+    Px256,
+    Px512,
+}
+
+impl ThumbClass {
+    pub const fn long_edge(self) -> u32 {
+        match self {
+            ThumbClass::Px128 => 128,
+            ThumbClass::Px256 => 256,
+            ThumbClass::Px512 => 512,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Volume {
+    pub id: String,
+    pub label: String,
+    pub mount_point: PathBuf,
+    pub fs_type: Option<String>,
+    pub total_bytes: Option<u64>,
+    pub free_bytes: Option<u64>,
+    pub removable: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToastLevel {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub level: ToastLevel,
+    pub message: String,
+}
+
+/// UI to core: every request is tagged so late results can be recognised and dropped.
+#[derive(Clone, Debug)]
+pub enum Command {
+    ListDir {
+        pane: PaneId,
+        path: PathBuf,
+        generation: Generation,
+    },
+    /// Watch (or stop watching, with an empty `path`) the directory a pane shows.
+    /// An empty path also releases the pane's listing buffer and cancels its listing.
+    WatchDir {
+        pane: PaneId,
+        path: PathBuf,
+    },
+    SortDir {
+        pane: PaneId,
+        generation: Generation,
+        sort: SortSpec,
+    },
+    FsOp {
+        id: OpId,
+        request: FsOpRequest,
+    },
+    /// Open a file or directory with the desktop default application. The core runs
+    /// it on the operations worker: on Linux it does D-Bus round trips and spawns a
+    /// child, which must never block the UI thread.
+    OpenPath {
+        path: PathBuf,
+    },
+    /// Register an operation's destination roots with the watcher so the events the
+    /// operation itself causes are not re-listed. Sent again while the operation
+    /// runs to refresh the suppression window.
+    RegisterOpRoots {
+        id: OpId,
+        roots: Vec<PathBuf>,
+    },
+    /// Stop suppressing the operation's own events (one reconciling rescan follows
+    /// when anything was suppressed).
+    UnregisterOpRoots {
+        id: OpId,
+    },
+    ResolveConflict {
+        id: OpId,
+        decision: ConflictDecision,
+        apply_to_all: bool,
+    },
+    CancelOp {
+        id: OpId,
+    },
+    Search {
+        id: SearchId,
+        root: PathBuf,
+        query: SearchQuery,
+        generation: Generation,
+    },
+    CancelSearch {
+        id: SearchId,
+    },
+    Thumb {
+        key: ThumbKey,
+        source: PathBuf,
+        class: ThumbClass,
+        generation: Generation,
+    },
+    /// Thumbnail by path: the core stats the source off the UI thread and derives the
+    /// cache key, so the UI never touches the filesystem.
+    ThumbPath {
+        source: PathBuf,
+        class: ThumbClass,
+        generation: Generation,
+    },
+    RefreshVolumes,
+    /// The window became visible or hidden; the watcher pauses its polling fallback
+    /// while hidden and revalidates with one rescan when shown again.
+    SetVisible {
+        visible: bool,
+    },
+    /// Global hidden-files option for new listings.
+    SetShowHidden {
+        show_hidden: bool,
+    },
+    Shutdown,
+}
+
+/// Core to UI: owned results tagged with the ids and generations that produced them.
+#[derive(Clone, Debug)]
+pub enum UiEvent {
+    ListingBatch {
+        pane: PaneId,
+        generation: Generation,
+        entries: Vec<FileEntry>,
+    },
+    MetadataBatch {
+        pane: PaneId,
+        generation: Generation,
+        updates: Vec<MetaUpdate>,
+    },
+    Sorted {
+        pane: PaneId,
+        generation: Generation,
+        order: Vec<EntryId>,
+    },
+    ListingDone {
+        pane: PaneId,
+        generation: Generation,
+        stats: DirStats,
+    },
+    ListingFailed {
+        pane: PaneId,
+        generation: Generation,
+        error: FsError,
+    },
+    DirChanged {
+        pane: PaneId,
+        path: PathBuf,
+        event: FsEvent,
+    },
+    OpProgress(OpProgress),
+    OpConflict(OpConflict),
+    OpFinished(OpOutcome),
+    ThumbReady {
+        generation: Generation,
+        key: ThumbKey,
+        bytes: Vec<u8>,
+        size: u32,
+    },
+    SearchBatch {
+        id: SearchId,
+        generation: Generation,
+        hits: Vec<SearchHit>,
+    },
+    SearchDone {
+        id: SearchId,
+        generation: Generation,
+        outcome: SearchOutcome,
+    },
+    VolumesChanged(Vec<Volume>),
+    Toast(Toast),
+}

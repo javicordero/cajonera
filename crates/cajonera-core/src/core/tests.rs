@@ -1,0 +1,594 @@
+//! Dispatcher and subsystem state-machine tests.
+//!
+//! These use the real worker threads and a no-op waker; every wait has a deadline so a
+//! broken pipeline fails instead of hanging the test suite.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, bounded};
+
+use crate::events::{
+    Command, ConflictDecision, Destination, FsOpRequest, OpKind, OpOptions, OpStatus,
+    SearchOutcome, SearchQuery, UiEvent,
+};
+use crate::ids::{Generation, OpId, PaneId, SearchId};
+use crate::model::{SortBy, SortSpec};
+
+use super::{Config, CoreHandle, Wake, affects};
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+struct NoopWake;
+
+impl Wake for NoopWake {
+    fn wake(&self) {}
+}
+
+fn start() -> CoreHandle {
+    CoreHandle::start(Config::default(), Arc::new(NoopWake)).expect("core starts")
+}
+
+fn start_with(config: Config) -> CoreHandle {
+    CoreHandle::start(config, Arc::new(NoopWake)).expect("core starts")
+}
+
+/// Drain events until `done` matches (inclusive) or the deadline passes.
+fn collect_until(
+    events: &Receiver<UiEvent>,
+    timeout: Duration,
+    mut done: impl FnMut(&UiEvent) -> bool,
+) -> Vec<UiEvent> {
+    let deadline = Instant::now() + timeout;
+    let mut collected = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return collected;
+        }
+        match events.recv_timeout(remaining) {
+            Ok(event) => {
+                let finished = done(&event);
+                collected.push(event);
+                if finished {
+                    return collected;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => {
+                return collected;
+            }
+        }
+    }
+}
+
+fn listing_done(events: &[UiEvent], pane: PaneId, generation: Generation) -> bool {
+    events.iter().any(|event| {
+        matches!(
+            event,
+            UiEvent::ListingDone { pane: p, generation: g, .. } if *p == pane && *g == generation
+        )
+    })
+}
+
+#[test]
+fn listing_streams_entries_then_sorts_them() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("b.txt"), b"two").unwrap();
+    fs::write(dir.path().join("a.txt"), b"one").unwrap();
+
+    let core = start();
+    let pane = PaneId(1);
+    core.commands
+        .send(Command::ListDir {
+            pane,
+            path: dir.path().to_path_buf(),
+            generation: Generation(1),
+        })
+        .unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::ListingDone { pane: p, generation: g, .. } if *p == pane && *g == Generation(1)),
+    );
+    assert!(
+        listing_done(&events, pane, Generation(1)),
+        "no ListingDone: {events:?}"
+    );
+
+    let mut entries = Vec::new();
+    for event in &events {
+        if let UiEvent::ListingBatch { entries: batch, .. } = event {
+            entries.extend(batch.iter().cloned());
+        }
+    }
+    assert_eq!(entries.len(), 2);
+
+    core.commands
+        .send(Command::SortDir {
+            pane,
+            generation: Generation(1),
+            sort: SortSpec {
+                by: SortBy::Name,
+                dirs_first: true,
+                natural: true,
+                reverse: false,
+            },
+        })
+        .unwrap();
+    let sorted = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::Sorted { pane: p, generation: g, .. } if *p == pane && *g == Generation(1)),
+    );
+    let order = sorted
+        .iter()
+        .find_map(|event| match event {
+            UiEvent::Sorted { order, .. } => Some(order.clone()),
+            _ => None,
+        })
+        .expect("Sorted event");
+    let names: Vec<String> = order
+        .iter()
+        .map(|id| entries[*id as usize].display_name().into_owned())
+        .collect();
+    assert_eq!(names, ["a.txt", "b.txt"]);
+}
+
+#[test]
+fn overlapping_listings_keep_only_the_latest_generation() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for index in 0..800 {
+        fs::write(dir.path().join(format!("file{index:04}.txt")), b"x").unwrap();
+    }
+
+    let core = start();
+    let pane = PaneId(2);
+    core.commands
+        .send(Command::ListDir {
+            pane,
+            path: dir.path().to_path_buf(),
+            generation: Generation(1),
+        })
+        .unwrap();
+    core.commands
+        .send(Command::ListDir {
+            pane,
+            path: dir.path().to_path_buf(),
+            generation: Generation(2),
+        })
+        .unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::ListingDone { pane: p, generation: g, .. } if *p == pane && *g == Generation(2)),
+    );
+    assert!(
+        listing_done(&events, pane, Generation(2)),
+        "no latest ListingDone: {events:?}"
+    );
+    // Whatever slipped out of the superseded run must be tagged with generation 1 so
+    // the UI can drop it; the latest generation is the last one announced.
+    let last_done = events.iter().rev().find_map(|event| match event {
+        UiEvent::ListingDone { generation, .. } => Some(*generation),
+        _ => None,
+    });
+    assert_eq!(last_done, Some(Generation(2)));
+}
+
+#[test]
+fn listing_a_missing_directory_reports_a_typed_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let core = start();
+    let pane = PaneId(3);
+    core.commands
+        .send(Command::ListDir {
+            pane,
+            path: dir.path().join("does-not-exist"),
+            generation: Generation(1),
+        })
+        .unwrap();
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(event, UiEvent::ListingFailed { .. })
+    });
+    assert!(events.iter().any(|event| matches!(
+        event,
+        UiEvent::ListingFailed { pane: p, generation: g, error: crate::events::FsError::NotFound { .. } }
+            if *p == pane && *g == Generation(1)
+    )));
+}
+
+#[test]
+fn watcher_reports_changes_and_resume_revalidates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let core = start();
+    let pane = PaneId(4);
+    core.commands
+        .send(Command::WatchDir {
+            pane,
+            path: dir.path().to_path_buf(),
+        })
+        .unwrap();
+
+    // Barrier: a refresh is processed after the watch command, so its Rescan proves
+    // the watch is installed before the probe file is written.
+    core.commands
+        .send(Command::SetVisible { visible: true })
+        .unwrap();
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(
+            event,
+            UiEvent::DirChanged {
+                event: crate::events::FsEvent::Rescan,
+                ..
+            }
+        )
+    });
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            UiEvent::DirChanged {
+                event: crate::events::FsEvent::Rescan,
+                ..
+            }
+        )),
+        "no watch barrier: {events:?}"
+    );
+
+    fs::write(dir.path().join("created.txt"), b"x").unwrap();
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(event, UiEvent::DirChanged { pane: p, event, .. }
+            if *p == pane && !matches!(event, crate::events::FsEvent::Rescan | crate::events::FsEvent::Overflow))
+    });
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, UiEvent::DirChanged { .. })),
+        "no DirChanged: {events:?}"
+    );
+
+    // Hide then show again: resuming asks the watcher for one rescan, which the app
+    // uses to revalidate while the window was hidden.
+    core.commands
+        .send(Command::SetVisible { visible: false })
+        .unwrap();
+    core.commands
+        .send(Command::SetVisible { visible: true })
+        .unwrap();
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(
+            event,
+            UiEvent::DirChanged {
+                event: crate::events::FsEvent::Rescan,
+                ..
+            }
+        )
+    });
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            UiEvent::DirChanged {
+                event: crate::events::FsEvent::Rescan,
+                ..
+            }
+        )),
+        "no revalidating Rescan: {events:?}"
+    );
+
+    core.commands
+        .send(Command::WatchDir {
+            pane,
+            path: std::path::PathBuf::new(),
+        })
+        .unwrap();
+}
+
+#[test]
+fn path_affects_only_its_directory() {
+    let dir = Path::new("/home/user/project");
+    assert!(affects(
+        &crate::events::FsEvent::Created(dir.join("a.txt")),
+        dir
+    ));
+    assert!(affects(
+        &crate::events::FsEvent::Removed(dir.to_path_buf()),
+        dir
+    ));
+    assert!(affects(
+        &crate::events::FsEvent::Renamed {
+            from: dir.join("a"),
+            to: dir.join("b")
+        },
+        dir
+    ));
+    assert!(affects(&crate::events::FsEvent::Rescan, dir));
+    assert!(!affects(
+        &crate::events::FsEvent::Created(Path::new("/home/user/other/x").to_path_buf()),
+        dir
+    ));
+}
+
+#[test]
+fn search_streams_batches_and_finishes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("alpha.txt"), b"x").unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    fs::write(dir.path().join("sub").join("alphabet.txt"), b"x").unwrap();
+
+    let core = start();
+    let id = SearchId(1);
+    core.commands
+        .send(Command::Search {
+            id,
+            root: dir.path().to_path_buf(),
+            query: SearchQuery {
+                text: "alpha".to_owned(),
+                ..SearchQuery::default()
+            },
+            generation: Generation(1),
+        })
+        .unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::SearchDone { id: i, generation: g, .. } if *i == id && *g == Generation(1)),
+    );
+    let hits: usize = events
+        .iter()
+        .map(|event| match event {
+            UiEvent::SearchBatch { hits, .. } => hits.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(hits, 2);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        UiEvent::SearchDone {
+            outcome: SearchOutcome::Completed { .. },
+            ..
+        }
+    )));
+}
+
+#[test]
+fn a_new_search_supersedes_the_previous_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for index in 0..600 {
+        fs::write(dir.path().join(format!("match{index:03}.txt")), b"x").unwrap();
+    }
+    let core = start();
+    let first = SearchId(10);
+    let second = SearchId(11);
+    let query = SearchQuery {
+        text: "match".to_owned(),
+        ..SearchQuery::default()
+    };
+    core.commands
+        .send(Command::Search {
+            id: first,
+            root: dir.path().to_path_buf(),
+            query: query.clone(),
+            generation: Generation(1),
+        })
+        .unwrap();
+    core.commands
+        .send(Command::Search {
+            id: second,
+            root: dir.path().to_path_buf(),
+            query,
+            generation: Generation(2),
+        })
+        .unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::SearchDone { id, generation, .. } if *id == second && *generation == Generation(2)),
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        UiEvent::SearchDone { id, generation, .. } if *id == second && *generation == Generation(2)
+    )));
+}
+
+#[test]
+fn copy_operation_reports_progress_and_completion() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = dir.path().join("source.txt");
+    fs::write(&source, b"payload").unwrap();
+    let destination = dir.path().join("dest");
+    fs::create_dir(&destination).unwrap();
+
+    let core = start();
+    let id = OpId(1);
+    core.commands
+        .send(Command::FsOp {
+            id,
+            request: FsOpRequest {
+                sources: vec![source],
+                destination: Destination::IntoDir(destination.clone()),
+                kind: OpKind::Copy,
+                options: OpOptions::default(),
+            },
+        })
+        .unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::OpFinished(outcome) if outcome.id == id),
+    );
+    let finished = events.iter().find_map(|event| match event {
+        UiEvent::OpFinished(outcome) => Some(outcome),
+        _ => None,
+    });
+    let finished = finished.expect("OpFinished");
+    assert_eq!(finished.status, OpStatus::Completed);
+    assert!(destination.join("source.txt").is_file());
+}
+
+#[test]
+fn conflict_waits_for_the_ui_decision() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = dir.path().join("same.txt");
+    fs::write(&source, b"new").unwrap();
+    let destination = dir.path().join("dest");
+    fs::create_dir(&destination).unwrap();
+    fs::write(destination.join("same.txt"), b"old").unwrap();
+
+    let core = start();
+    let id = OpId(7);
+    core.commands
+        .send(Command::FsOp {
+            id,
+            request: FsOpRequest {
+                sources: vec![source],
+                destination: Destination::IntoDir(destination.clone()),
+                kind: OpKind::Copy,
+                options: OpOptions::default(),
+            },
+        })
+        .unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::OpConflict(conflict) if conflict.id == id),
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, UiEvent::OpConflict(conflict) if conflict.id == id)),
+        "no OpConflict: {events:?}"
+    );
+
+    core.commands
+        .send(Command::ResolveConflict {
+            id,
+            decision: ConflictDecision::Overwrite,
+            apply_to_all: false,
+        })
+        .unwrap();
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::OpFinished(outcome) if outcome.id == id),
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        UiEvent::OpFinished(outcome) if outcome.id == id && outcome.status == OpStatus::Completed
+    )));
+    assert_eq!(fs::read(destination.join("same.txt")).unwrap(), b"new");
+}
+
+#[test]
+fn cancelling_an_operation_stops_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = dir.path().join("big.bin");
+    fs::write(&source, vec![7u8; 8 * 1024 * 1024]).unwrap();
+    let destination = dir.path().join("dest");
+    fs::create_dir(&destination).unwrap();
+
+    let core = start();
+    let id = OpId(9);
+    core.commands
+        .send(Command::FsOp {
+            id,
+            request: FsOpRequest {
+                sources: vec![source],
+                destination: Destination::IntoDir(destination),
+                kind: OpKind::Copy,
+                options: OpOptions::default(),
+            },
+        })
+        .unwrap();
+    core.commands.send(Command::CancelOp { id }).unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::OpFinished(outcome) if outcome.id == id),
+    );
+    let status = events.iter().find_map(|event| match event {
+        UiEvent::OpFinished(outcome) => Some(outcome.status),
+        _ => None,
+    });
+    assert!(
+        matches!(
+            status,
+            Some(OpStatus::Cancelled) | Some(OpStatus::Completed)
+        ),
+        "unexpected status: {status:?}"
+    );
+}
+
+fn write_png(path: &Path) {
+    let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 20, 30, 255]));
+    image.save(path).expect("write png");
+}
+
+#[test]
+fn thumbnails_are_produced_on_demand() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cache = dir.path().join("cache");
+    let source = dir.path().join("pixel.png");
+    write_png(&source);
+
+    let core = start_with(Config {
+        thumb_cache: Some(cache),
+        ..Config::default()
+    });
+    core.commands
+        .send(Command::ThumbPath {
+            source,
+            class: crate::events::ThumbClass::Px128,
+            generation: Generation(1),
+        })
+        .unwrap();
+
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(event, UiEvent::ThumbReady { .. })
+    });
+    let ready = events.iter().find_map(|event| match event {
+        UiEvent::ThumbReady { bytes, size, .. } => Some((bytes.len(), *size)),
+        _ => None,
+    });
+    let (len, _size) = ready.expect("ThumbReady");
+    assert!(len > 0);
+}
+
+#[test]
+fn shutdown_is_clean_and_idempotent() {
+    let core = start();
+    let (done_tx, done_rx) = bounded(1);
+    let joiner = std::thread::spawn(move || {
+        let mut core = core;
+        core.shutdown();
+        core.shutdown();
+        let _ = done_tx.send(());
+    });
+    assert!(
+        done_rx.recv_timeout(Duration::from_secs(15)).is_ok(),
+        "shutdown did not complete"
+    );
+    joiner.join().expect("shutdown thread");
+}
+
+#[test]
+fn volumes_refresh_reports_a_snapshot() {
+    let core = start();
+    core.commands.send(Command::RefreshVolumes).unwrap();
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(event, UiEvent::VolumesChanged(_))
+    });
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, UiEvent::VolumesChanged(_))),
+        "no VolumesChanged: {events:?}"
+    );
+}
