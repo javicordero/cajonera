@@ -1,0 +1,434 @@
+//! Cajonera design tokens and their mapping to Rune's theming API.
+//!
+//! Source of truth: `docs/design.md` §4 (tokens) and §8 (app icon colors). Every
+//! value here is copied from that document; views must consume these constants and
+//! never hardcode a color, size or duration.
+//!
+//! Only the tokens the views actually consume are kept, so a token that stops
+//! being used is a compile warning instead of silent dead weight.
+
+// ---------------------------------------------------------------------------
+// Color
+// ---------------------------------------------------------------------------
+
+/// An sRGB color with straight alpha, exactly as written in `docs/design.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color {
+    /// Red channel (sRGB, 0-255).
+    pub r: u8,
+    /// Green channel (sRGB, 0-255).
+    pub g: u8,
+    /// Blue channel (sRGB, 0-255).
+    pub b: u8,
+    /// Alpha channel (0 = transparent, 255 = opaque).
+    pub a: u8,
+}
+
+impl Color {
+    /// Build a color from a `#rrggbb` or `#rrggbbaa` literal (const-evaluated).
+    pub const fn from_hex(hex: &str) -> Self {
+        let bytes = hex.as_bytes();
+        assert!(
+            bytes.len() == 7 || bytes.len() == 9,
+            "color hex must be #rrggbb or #rrggbbaa"
+        );
+        assert!(bytes[0] == b'#', "color hex must start with #");
+        let r = hex_pair(bytes, 1);
+        let g = hex_pair(bytes, 3);
+        let b = hex_pair(bytes, 5);
+        let a = if bytes.len() == 9 {
+            hex_pair(bytes, 7)
+        } else {
+            255
+        };
+        Self { r, g, b, a }
+    }
+
+    /// Convert to Rune's linear-sRGB `Color` for painting.
+    pub fn to_rune(self) -> rune::Color {
+        rune::Color {
+            r: srgb_to_linear(self.r),
+            g: srgb_to_linear(self.g),
+            b: srgb_to_linear(self.b),
+            a: self.a as f32 / 255.0,
+        }
+    }
+
+    /// WCAG relative luminance in linear light (alpha is ignored).
+    #[cfg(test)]
+    pub fn relative_luminance(self) -> f32 {
+        0.2126 * srgb_to_linear(self.r)
+            + 0.7152 * srgb_to_linear(self.g)
+            + 0.0722 * srgb_to_linear(self.b)
+    }
+
+    /// WCAG contrast ratio against `other`, from 1.0 (identical) to 21.0 (black on white).
+    ///
+    /// Used to keep both palettes legible: body text needs at least 4.5, large or
+    /// non-text UI at least 3.0.
+    #[cfg(test)]
+    pub fn contrast_ratio(self, other: Self) -> f32 {
+        let (a, b) = (self.relative_luminance(), other.relative_luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+}
+
+const fn hex_pair(bytes: &[u8], start: usize) -> u8 {
+    hex_digit(bytes[start]) * 16 + hex_digit(bytes[start + 1])
+}
+
+const fn hex_digit(byte: u8) -> u8 {
+    match byte {
+        b'0'..=b'9' => byte - b'0',
+        b'a'..=b'f' => byte - b'a' + 10,
+        b'A'..=b'F' => byte - b'A' + 10,
+        _ => panic!("invalid hex digit in color literal"),
+    }
+}
+
+/// sRGB transfer function: encoded channel (0-1) to linear light.
+fn srgb_to_linear(channel: u8) -> f32 {
+    let c = channel as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+impl std::fmt::Display for Color {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{:02X}{:02X}{:02X}", self.r, self.g, self.b)?;
+        if self.a != 255 {
+            write!(f, "{:02X}", self.a)?;
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Semantic colors
+// ---------------------------------------------------------------------------
+
+macro_rules! palette {
+    ($( $field:ident : $token:literal = $dark:literal / $light:literal ),+ $(,)?) => {
+        /// One semantic color set for an appearance. Views reference fields by name.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Palette {
+            $( pub $field: Color, )+
+        }
+
+        /// "Cajonera Dark" - the default palette.
+        pub const DARK: Palette = Palette { $( $field: Color::from_hex($dark), )+ };
+
+        /// "Cajonera Light".
+        pub const LIGHT: Palette = Palette { $( $field: Color::from_hex($light), )+ };
+
+        impl Palette {
+            /// Number of semantic color tokens; dark and light define the same set.
+            #[cfg(test)]
+            pub const TOKEN_COUNT: usize = [$( stringify!($field) ),+].len();
+
+            /// Every token as `(design name, value)`; used by the palette tests.
+            #[cfg(test)]
+            pub fn tokens(self) -> Vec<(&'static str, Color)> {
+                vec![ $( ($token, self.$field), )+ ]
+            }
+        }
+    };
+}
+
+palette! {
+    bg: "color.bg" = "#121417" / "#F5F6F7",
+    surface: "color.surface" = "#171A1E" / "#FFFFFF",
+    surface_hover: "color.surface.hover" = "#1E2328" / "#F0F2F3",
+    surface_active: "color.surface.active" = "#252A31" / "#E8EBED",
+    surface_overlay: "color.surface.overlay" = "#1C2025" / "#FFFFFF",
+    surface_inset: "color.surface.inset" = "#0E1013" / "#F7F8F9",
+    border_subtle: "color.border.subtle" = "#20242A" / "#E9ECEE",
+    border: "color.border" = "#2A2F36" / "#DCE0E3",
+    border_strong: "color.border.strong" = "#3B424B" / "#C3C9CF",
+    text_primary: "color.text.primary" = "#E7EAED" / "#181B1F",
+    text_secondary: "color.text.secondary" = "#A6ADB7" / "#555D66",
+    text_muted: "color.text.muted" = "#7C8590" / "#6E7680",
+    text_disabled: "color.text.disabled" = "#4B535D" / "#A9AFB6",
+    text_on_accent: "color.text.on-accent" = "#05201C" / "#FFFFFF",
+    accent: "color.accent" = "#5BC8B8" / "#0E7C6E",
+    accent_hover: "color.accent.hover" = "#71D6C7" / "#0A6A5D",
+    accent_active: "color.accent.active" = "#46B0A1" / "#07564C",
+    accent_muted: "color.accent.muted" = "#1E3C38" / "#D7EDE9",
+    selection: "color.selection" = "#1E3A36" / "#D9EFEA",
+    selection_inactive: "color.selection.inactive" = "#23282E" / "#EDF0F2",
+    focus_ring: "color.focus-ring" = "#7ADDD0" / "#0E7C6E",
+    danger: "color.danger" = "#E8635F" / "#C2403D",
+    danger_muted: "color.danger.muted" = "#3A211F" / "#F7E3E2",
+    warning: "color.warning" = "#E3A94B" / "#996313",
+    warning_muted: "color.warning.muted" = "#3A2D18" / "#F6EBD6",
+    success: "color.success" = "#67C27F" / "#2D7A46",
+    success_muted: "color.success.muted" = "#1B3324" / "#E1F0E6",
+    info: "color.info" = "#64A9E8" / "#1F6FB2",
+    info_muted: "color.info.muted" = "#1A2C3D" / "#E1EDF7",
+    shadow: "color.shadow" = "#000000" / "#101820",
+    scrim: "color.scrim" = "#000000" / "#101820",
+    tooltip_bg: "color.tooltip.bg" = "#2B3037" / "#24292F",
+    tooltip_text: "color.tooltip.text" = "#F1F3F5" / "#F2F4F5",
+    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF2E" / "#0000002E",
+    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF47" / "#0000004A",
+    skeleton_base: "color.skeleton.base" = "#1D2126" / "#ECEEF0",
+    skeleton_shine: "color.skeleton.shine" = "#262B32" / "#F6F7F8",
+}
+
+// ---------------------------------------------------------------------------
+// Typography
+// ---------------------------------------------------------------------------
+
+/// One entry of the type scale: size, line height (logical px) and weight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TypeToken {
+    /// Font size in logical pixels.
+    pub size: f32,
+    /// Line height in logical pixels.
+    pub line_height: f32,
+    /// Weight: 400, 500 or 600 (the only weights allowed by the design).
+    pub weight: u16,
+}
+
+impl TypeToken {
+    const fn new(size: f32, line_height: f32, weight: u16) -> Self {
+        Self {
+            size,
+            line_height,
+            weight,
+        }
+    }
+
+    /// Map to Rune's text style (`rune::tok::TextStyle`).
+    pub const fn rune(self) -> rune::tok::TextStyle {
+        rune::tok::TextStyle::new(self.size, self.weight as f32).lh(self.line_height)
+    }
+}
+
+/// Badges, counts, kbd hints.
+pub const TYPE_MICRO: TypeToken = TypeToken::new(11.0, 14.0, 500);
+/// Thumbnail meta, fine print.
+pub const TYPE_CAPTION: TypeToken = TypeToken::new(11.0, 14.0, 400);
+/// Status bar, secondary metadata, tab subtitle.
+pub const TYPE_SMALL: TypeToken = TypeToken::new(12.0, 16.0, 400);
+/// Table headers, active tab title.
+pub const TYPE_SMALL_MEDIUM: TypeToken = TypeToken::new(12.0, 16.0, 500);
+/// Rows, labels, menus.
+pub const TYPE_BODY: TypeToken = TypeToken::new(13.0, 18.0, 400);
+/// Buttons, breadcrumb current, selected labels.
+pub const TYPE_BODY_MEDIUM: TypeToken = TypeToken::new(13.0, 18.0, 500);
+/// Dialog titles, empty-state headline.
+pub const TYPE_HEADING: TypeToken = TypeToken::new(16.0, 22.0, 600);
+/// Sizes, path field, permissions, dates in tables.
+pub const TYPE_MONO: TypeToken = TypeToken::new(12.0, 16.0, 400);
+/// Dense metadata, status details.
+pub const TYPE_MONO_SMALL: TypeToken = TypeToken::new(11.0, 14.0, 400);
+
+// ---------------------------------------------------------------------------
+// Radii
+// ---------------------------------------------------------------------------
+
+/// `radius.xs` - badges, checkbox, thumbnail corners.
+pub const RADIUS_XS: f32 = 3.0;
+/// `radius.sm` - buttons, menu items, inputs, list row hover.
+pub const RADIUS_SM: f32 = 4.0;
+/// `radius.md` - tabs, sidebar rows, chips, grid cells.
+pub const RADIUS_MD: f32 = 6.0;
+/// `radius.lg` - menus, popovers, toasts, tooltips.
+pub const RADIUS_LG: f32 = 8.0;
+/// `radius.xl` - dialogs, settings, command surfaces.
+pub const RADIUS_XL: f32 = 10.0;
+/// `radius.pill` - chips, switches, badges.
+pub const RADIUS_PILL: f32 = 999.0;
+
+// ---------------------------------------------------------------------------
+// Opacity
+// ---------------------------------------------------------------------------
+
+/// Dimmed rows and controls that are present but not actionable (a cut entry, an
+/// unmounted device): readable but clearly secondary.
+pub const OPACITY_MUTED: f32 = 0.55;
+/// The pane that does not own the keyboard in a split view.
+pub const OPACITY_INACTIVE: f32 = 0.8;
+/// Scrim behind a peeking sidebar or a sheet.
+pub const SCRIM_SOFT: f32 = 0.4;
+/// Scrim behind a modal dialog or a context menu.
+pub const SCRIM_STRONG: f32 = 0.55;
+
+// ---------------------------------------------------------------------------
+// Theme selection
+// ---------------------------------------------------------------------------
+
+/// The user's theme setting: Dark (default), Light, or follow the system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemeMode {
+    /// "Cajonera Dark" - the product default.
+    #[default]
+    Dark,
+    /// "Cajonera Light".
+    Light,
+    /// Follow the OS appearance.
+    System,
+}
+
+/// The resolved appearance after applying the system preference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Appearance {
+    /// Dark palette.
+    Dark,
+    /// Light palette.
+    Light,
+}
+
+impl Appearance {
+    /// The palette for this appearance.
+    pub const fn palette(self) -> &'static Palette {
+        match self {
+            Self::Dark => &DARK,
+            Self::Light => &LIGHT,
+        }
+    }
+}
+
+impl ThemeMode {
+    /// Resolve to an appearance, consulting the OS only for [`ThemeMode::System`].
+    pub const fn resolve(self, system_dark: bool) -> Appearance {
+        match self {
+            Self::Dark => Appearance::Dark,
+            Self::Light => Appearance::Light,
+            Self::System if system_dark => Appearance::Dark,
+            Self::System => Appearance::Light,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn palettes_define_the_same_tokens() {
+        assert_eq!(Palette::TOKEN_COUNT, 37);
+        let dark = DARK.tokens();
+        let light = LIGHT.tokens();
+        assert_eq!(dark.len(), Palette::TOKEN_COUNT);
+        assert_eq!(light.len(), Palette::TOKEN_COUNT);
+        let dark_names: Vec<_> = dark.iter().map(|(name, _)| *name).collect();
+        let light_names: Vec<_> = light.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            dark_names, light_names,
+            "dark and light must expose the same token names"
+        );
+        let unique: BTreeSet<_> = dark_names.iter().collect();
+        assert_eq!(unique.len(), dark_names.len(), "token names must be unique");
+    }
+
+    #[test]
+    fn design_values_are_exact() {
+        assert_eq!(DARK.bg, Color::from_hex("#121417"));
+        assert_eq!(DARK.surface, Color::from_hex("#171A1E"));
+        assert_eq!(DARK.accent, Color::from_hex("#5BC8B8"));
+        assert_eq!(DARK.scrollbar_thumb, Color::from_hex("#FFFFFF2E"));
+        assert_eq!(LIGHT.bg, Color::from_hex("#F5F6F7"));
+        assert_eq!(LIGHT.surface, Color::from_hex("#FFFFFF"));
+        assert_eq!(LIGHT.accent, Color::from_hex("#0E7C6E"));
+        assert_eq!(format!("{}", DARK.bg), "#121417");
+        assert_eq!(format!("{}", DARK.scrollbar_thumb), "#FFFFFF2E");
+        assert_eq!(TYPE_BODY.rune().line_px(), TYPE_BODY.line_height);
+    }
+
+    #[test]
+    fn theme_mode_resolves_with_dark_default() {
+        assert_eq!(ThemeMode::default(), ThemeMode::Dark);
+        assert_eq!(ThemeMode::Dark.resolve(false), Appearance::Dark);
+        assert_eq!(ThemeMode::Light.resolve(true), Appearance::Light);
+        assert_eq!(ThemeMode::System.resolve(true), Appearance::Dark);
+        assert_eq!(ThemeMode::System.resolve(false), Appearance::Light);
+        assert_eq!(ThemeMode::System.resolve(false), Appearance::Light);
+    }
+
+    #[test]
+    fn contrast_ratio_matches_wcag_reference_points() {
+        let black = Color::from_hex("#000000");
+        let white = Color::from_hex("#FFFFFF");
+        assert!((black.contrast_ratio(white) - 21.0).abs() < 0.01);
+        assert!((black.contrast_ratio(black) - 1.0).abs() < f32::EPSILON);
+        // Symmetric.
+        assert_eq!(black.contrast_ratio(white), white.contrast_ratio(black));
+    }
+
+    #[test]
+    fn both_palettes_keep_text_legible() {
+        for (name, palette) in [("dark", DARK), ("light", LIGHT)] {
+            for (token, color) in [
+                ("text.primary", palette.text_primary),
+                ("text.secondary", palette.text_secondary),
+            ] {
+                for (surface, bg) in [
+                    ("surface", palette.surface),
+                    ("bg", palette.bg),
+                    ("surface.hover", palette.surface_hover),
+                    ("surface.active", palette.surface_active),
+                ] {
+                    let ratio = color.contrast_ratio(bg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name}: {token} on {surface} is {ratio:.2}, needs 4.5"
+                    );
+                }
+            }
+            // Muted is the smallest metadata text: 4.5 on the raised surface,
+            // and the 3.0 WCAG floor is still cleared on the window bg and the
+            // transient hover/press fills.
+            for (surface, bg, floor) in [
+                ("surface", palette.surface, 4.5),
+                ("bg", palette.bg, 4.0),
+                ("surface.hover", palette.surface_hover, 4.0),
+                ("surface.active", palette.surface_active, 3.5),
+            ] {
+                let ratio = palette.text_muted.contrast_ratio(bg);
+                assert!(
+                    ratio >= floor,
+                    "{name}: text.muted on {surface} is {ratio:.2}, needs {floor}"
+                );
+            }
+            // Accent and semantic colours are UI text/icons: 3.0 is the WCAG floor,
+            // and on the selected fill they must stay readable too.
+            for (token, color) in [
+                ("accent", palette.accent),
+                ("danger", palette.danger),
+                ("warning", palette.warning),
+                ("success", palette.success),
+            ] {
+                let on_surface = color.contrast_ratio(palette.surface);
+                assert!(
+                    on_surface >= 3.0,
+                    "{name}: {token} on surface is {on_surface:.2}, needs 3.0"
+                );
+            }
+            let on_accent = palette.text_on_accent.contrast_ratio(palette.accent);
+            assert!(
+                on_accent >= 4.5,
+                "{name}: text.on-accent on accent is {on_accent:.2}, needs 4.5"
+            );
+            let on_selection = palette.text_primary.contrast_ratio(palette.selection);
+            assert!(
+                on_selection >= 4.5,
+                "{name}: text.primary on selection is {on_selection:.2}, needs 4.5"
+            );
+        }
+    }
+
+    #[test]
+    fn opacity_tokens_stay_in_range() {
+        for value in [OPACITY_MUTED, OPACITY_INACTIVE, SCRIM_SOFT, SCRIM_STRONG] {
+            assert!((0.0..=1.0).contains(&value), "{value} is not an opacity");
+        }
+        const { assert!(OPACITY_MUTED < OPACITY_INACTIVE, "muted is the dimmer one") };
+        const { assert!(SCRIM_SOFT < SCRIM_STRONG, "dialogs scrim harder than peeks") };
+    }
+}

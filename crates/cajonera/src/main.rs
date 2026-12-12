@@ -1,0 +1,94 @@
+//! Cajonera: native file manager shell built with Rune.
+//!
+//! The window is one AppSpec; deferred startup is installed through the App
+//! builder because AppSpec has no `on_ready` field at the pinned Rune rev.
+
+#![forbid(unsafe_code)]
+
+mod app;
+mod i18n;
+mod poll;
+mod scenes;
+mod state;
+mod theme;
+mod views;
+
+fn main() {
+    init_tracing();
+    let spec = rune::AppSpec::<state::AppState> {
+        setup: Some(app::setup),
+        poll: Some(poll::poll),
+        scenes: scenes::ALL,
+        ..rune::AppSpec::new(
+            "Cajonera",
+            (1100.0, 720.0),
+            state::AppState::default,
+            app::view,
+        )
+    };
+    let app = rune::App::new(spec).on_frame_presented(|_| {
+        // Windowed runs exit through the platform quit path, so the marks printed
+        // after `run()` never appear there: print them once on the first frame.
+        static PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !PRINTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            report_launch_marks();
+        }
+    });
+    let handle = app.handle();
+    // Runs once after the first frame: config, session and the thumbnail pool
+    // never gate the window opening.
+    app.on_ready(move |_window| {
+        handle.update(|state, tx| {
+            if state.startup == state::Startup::Pending {
+                poll::start_deferred(state);
+                tx.request_poll();
+            }
+        });
+    })
+    .run();
+    report_launch_marks();
+}
+
+/// Install the local log subscriber: `RUST_LOG` when set, `warn` otherwise.
+///
+/// Logs go to stderr; nothing is sent off the machine and no file sink is opened.
+/// The filter is parsed once at startup and disabled callsites cost a branch.
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
+}
+
+/// `CAJONERA_LAUNCH_MARKS=1`: print Rune's launch marks and startup spans, in ms since
+/// process start, on the first presented frame and again when the app exits. Off by
+/// default; scripts/measure.sh reads the output.
+///
+/// Marks are the first time each launch step was reached (`frame.first.presented`,
+/// `text.complete`, `input.ready`, ...); spans are the opt-in `RUNE_STARTUP_SPANS=1`
+/// begin/end pairs around post-first-frame work. `process_age` places both from the
+/// process's start, so the time before `main` is included.
+fn report_launch_marks() {
+    if std::env::var_os("CAJONERA_LAUNCH_MARKS").is_none() {
+        return;
+    }
+    let Some(age) = rune::process_age() else {
+        return;
+    };
+    for (name, at) in rune::marks::marks() {
+        let ms = age.saturating_sub(at.elapsed()).as_secs_f64() * 1000.0;
+        println!("cajonera-mark {name} {ms:.3}");
+    }
+    for span in rune::marks::spans() {
+        println!(
+            "cajonera-span {} {:.3}",
+            span.name,
+            span.duration().as_secs_f64() * 1000.0
+        );
+    }
+    for (key, value) in rune::marks::notes() {
+        println!("cajonera-note {key} {value}");
+    }
+}

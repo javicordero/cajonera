@@ -1,0 +1,4 @@
+[dev]
+patch = ["src/views/**/*.rs", "src/components/**/*.rs", "src/*.rs"]
+features = []
+bin = "cajonera"

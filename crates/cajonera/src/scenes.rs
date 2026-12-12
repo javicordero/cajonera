@@ -1,0 +1,297 @@
+//! Deterministic headless scenes for `--list-scenes` / `--snap --scene <name>`.
+//!
+//! Every scene owns its shell, workspace and listing data and marks startup Ready.
+//! `app::setup` therefore starts no core threads and `poll` runs no deferred startup:
+//! a snapshot never reads the user's config, session or filesystem, and needs no
+//! network. Fixtures live under the OS temp directory only.
+//!
+//! Scene names (also printed by `--list-scenes`):
+//! - `empty`       one pane, empty folder;
+//! - `files`       one pane with a generated temp fixture (files, a folder, a hidden file);
+//! - `large`       10.000 synthetic entries (virtualized views);
+//! - `error`       one pane whose listing failed;
+//! - `files-light` the `files` scene in the light theme.
+
+use std::path::{Path, PathBuf};
+
+use cajonera_core::session::Workspace;
+use cajonera_core::{EntryKind, FileEntry, FsError, ListingState, MetaState, ViewMode};
+
+use crate::state::{AppState, Startup};
+use crate::theme::{Appearance, ThemeMode};
+use crate::views::files::FilesPane;
+use crate::views::shell::ShellView;
+
+/// A named scene: the CLI name and the function that builds its state.
+pub type Scene = (&'static str, fn(&mut AppState));
+
+/// Every scene, in `--list-scenes` order.
+pub const ALL: &[Scene] = &[
+    ("empty", empty),
+    ("files", files),
+    ("large", large),
+    ("error", error),
+    ("files-light", files_light),
+];
+
+/// A fresh, deterministic single-pane shell rooted at `root`.
+fn reset(state: &mut AppState, root: &Path, appearance: Appearance) {
+    // Scenes run before app::setup; pin English first so every label the scene
+    // builds is deterministic regardless of the machine's locale.
+    crate::i18n::set_language(crate::i18n::Locale::En);
+    state.workspace = Workspace::new();
+    state.workspace.open_tab(root, ViewMode::Details);
+    state.home = Some(root.to_path_buf());
+    state.shell = ShellView::launch_at(Some(root));
+    state.shell.appearance = appearance;
+    state.theme_mode = match appearance {
+        Appearance::Light => ThemeMode::Light,
+        Appearance::Dark => ThemeMode::Dark,
+    };
+    state.startup = Startup::Ready;
+    state.visible = Some(true);
+}
+
+/// Install `entries` as the active pane's listing and mount its file view.
+fn mount(
+    state: &mut AppState,
+    entries: Vec<FileEntry>,
+    listing: ListingState,
+    error: Option<FsError>,
+) {
+    let Some(pane) = state.workspace.active_pane().map(|pane| pane.id) else {
+        return;
+    };
+    let path = state
+        .workspace
+        .active_pane()
+        .map(|pane| pane.nav.current.clone())
+        .unwrap_or_default();
+    let by_path: std::collections::HashMap<PathBuf, u32> = entries
+        .iter()
+        .map(|entry| (entry.path.clone(), entry.id))
+        .collect();
+    if let Some(pane_state) = state.pane_mut(pane) {
+        pane_state.dir.entries = entries;
+        pane_state.dir.by_path = by_path;
+        pane_state.dir.state = listing;
+        pane_state.dir.error = error;
+    }
+    let appearance = state.shell.appearance;
+    let mut files = FilesPane::new(appearance);
+    files.change_directory(path, Vec::new());
+    files.set_focused(true);
+    state.files.insert(pane, files);
+    state.refresh_pane_content(pane);
+    state.sync_shell();
+}
+
+/// One synthetic entry; hidden is derived from the name.
+fn entry(id: u32, path: PathBuf, kind: EntryKind, size: Option<u64>) -> FileEntry {
+    let name = path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_default();
+    let hidden = name.to_string_lossy().starts_with('.');
+    FileEntry {
+        id,
+        path,
+        name,
+        kind,
+        hidden,
+        size,
+        modified: None,
+        mime: None,
+        icon: String::new(),
+        meta: MetaState::Ready,
+    }
+}
+
+/// Temp root used by scenes.
+///
+/// On Windows the user temp directory contains the account name, which must never
+/// end up in a snapshot (paths are rendered in the breadcrumbs); the system temp
+/// directory is neutral and equally disposable. Elsewhere `/tmp` is already neutral.
+fn fixture_root() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let temp = PathBuf::from(root).join("Temp");
+        if temp.is_dir() {
+            return temp;
+        }
+    }
+    std::env::temp_dir()
+}
+
+/// Recreate a named fixture directory under the neutral temp root.
+fn fixture(tag: &str) -> PathBuf {
+    let root = fixture_root().join(format!("cajonera-scene-{tag}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::create_dir_all(&root);
+    root
+}
+
+fn empty(state: &mut AppState) {
+    let root = fixture("empty");
+    reset(state, &root, Appearance::Dark);
+    mount(state, Vec::new(), ListingState::Complete, None);
+}
+
+fn files(state: &mut AppState) {
+    files_with(state, Appearance::Dark);
+}
+
+fn files_with(state: &mut AppState, appearance: Appearance) {
+    let root = fixture("files");
+    let mut entries = Vec::new();
+    let mut id = 0u32;
+
+    let projects = root.join("projects");
+    let _ = std::fs::create_dir_all(&projects);
+    let readme = projects.join("readme.md");
+    let _ = std::fs::write(&readme, b"# projects\n");
+    entries.push(entry(id, projects, EntryKind::Dir, None));
+    id += 1;
+
+    for (name, size) in [
+        ("notes.txt", 128u64),
+        ("photo.png", 2048),
+        ("archive.zip", 4096),
+        ("README.md", 512),
+    ] {
+        let path = root.join(name);
+        let _ = std::fs::write(&path, vec![b'x'; size as usize]);
+        entries.push(entry(id, path, EntryKind::File, Some(size)));
+        id += 1;
+    }
+
+    let hidden = root.join(".env");
+    let _ = std::fs::write(&hidden, b"CAJONERA=1\n");
+    entries.push(entry(id, hidden, EntryKind::File, Some(11)));
+
+    reset(state, &root, appearance);
+    mount(state, entries, ListingState::Complete, None);
+}
+
+fn large(state: &mut AppState) {
+    let root = fixture("large");
+    let entries: Vec<FileEntry> = (0..10_000u32)
+        .map(|i| {
+            let is_dir = i % 100 == 0;
+            let name = if is_dir {
+                format!("folder-{i:05}")
+            } else {
+                format!("file-{i:05}.dat")
+            };
+            entry(
+                i,
+                root.join(name),
+                if is_dir {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                },
+                if is_dir {
+                    None
+                } else {
+                    Some(u64::from(i % 4096) * 4)
+                },
+            )
+        })
+        .collect();
+    reset(state, &root, Appearance::Dark);
+    mount(state, entries, ListingState::Complete, None);
+}
+
+fn error(state: &mut AppState) {
+    let root = fixture_root().join("cajonera-scene-error").join("missing");
+    reset(state, &root, Appearance::Dark);
+    mount(
+        state,
+        Vec::new(),
+        ListingState::Failed,
+        Some(FsError::NotFound { path: root }),
+    );
+}
+
+fn files_light(state: &mut AppState) {
+    files_with(state, Appearance::Light);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The `large` scene (10.000 entries) must stay virtualized and reach rest:
+    /// one frame mounts a bounded window, `poll` has nothing to do, and Rune stops
+    /// requesting frames within a few passes. This is the guard for `--snap --settle`
+    /// on `large`: unbounded per-frame row building or a poll that always reports a
+    /// change would show up here as a row-count explosion or a never-idle runtime.
+    #[test]
+    fn large_scene_is_virtualized_and_reaches_rest() {
+        use crate::views::files::FilesHost;
+        use rune::{Env, Runtime, Tx};
+
+        fn app_view(state: &AppState, _cx: &mut rune::Cx<AppState>) -> rune::El {
+            crate::views::shell::view(state, &state.shell)
+        }
+
+        fn on_big_stack(f: impl FnOnce() + Send + 'static) {
+            // Windows debug builds overflow the 1 MiB main-thread stack during
+            // headless layout (every scene, not just large).
+            std::thread::Builder::new()
+                .name("scene-large".into())
+                .stack_size(16 * 1024 * 1024)
+                .spawn(f)
+                .expect("spawn scene thread")
+                .join()
+                .expect("scene thread panicked");
+        }
+
+        on_big_stack(|| {
+            let mut state = AppState::default();
+            large(&mut state);
+            let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+            let mut tx = Tx::default();
+            let mut frames = 0;
+            for i in 0..30 {
+                assert!(
+                    !crate::poll::poll(&mut rt.state, i as f64 / 60.0, &mut tx),
+                    "poll must have no work in a scene frame {i}"
+                );
+                let animating = rt.frame(0.0);
+                let files = rt
+                    .state
+                    .files_pane()
+                    .expect("the scene mounts its file view");
+                assert!(
+                    files.files().visible.end <= 100,
+                    "only the visible window is mounted, got {:?}",
+                    files.files().visible
+                );
+                let rows = rt.elements().iter().filter(|e| e.role == "row").count();
+                assert!(
+                    rows < 200,
+                    "10.000 entries must not build every row ({rows} rows)"
+                );
+                frames += 1;
+                if !animating {
+                    break;
+                }
+            }
+            assert!(
+                frames < 30,
+                "the scene still requests frames after {frames}"
+            );
+        });
+    }
+
+    #[test]
+    fn scene_names_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for (name, _) in ALL {
+            assert!(seen.insert(*name), "duplicate scene {name}");
+        }
+        assert_eq!(ALL.first().map(|(name, _)| *name), Some("empty"));
+    }
+}

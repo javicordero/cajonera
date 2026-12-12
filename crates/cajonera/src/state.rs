@@ -1,0 +1,2298 @@
+//! Live UI state owned by the Rune thread.
+//!
+//! The shell is a projection of the workspace: tabs and panes are core model types
+//! ([\`Workspace\`]), and the Rune view models in [\`crate::views::shell\`] are rebuilt from
+//! them. Background work is driven through [\`cajonera_core::Command\`]; results come back
+//! as [\`cajonera_core::UiEvent\`] and are applied by \`poll\`.
+
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use cajonera_core::config::{
+    ConfigFile, Paths, SESSION_DEBOUNCE, SessionRestore as ConfigSessionRestore, SessionStore,
+};
+use cajonera_core::fsops::{Journal, JournalRecovery};
+use cajonera_core::nav::{self, History};
+use cajonera_core::session::{self, SessionRestoreMode, Workspace, snapshot_from_workspace};
+use cajonera_core::{
+    Command, CoreHandle, Destination, EntryId, FileEntry, FsOpRequest, Generation,
+    GenerationSource, ListingState, OpKind, PaneId, PaneNode, PaneState, SearchId, SearchOutcome,
+    SearchQuery, SessionSnapshot, SidebarSnapshot, SortBy, SortSpec, TabId, ThumbKey, ViewMode,
+    WindowGeometry,
+};
+
+use rune::Tx;
+
+use crate::i18n::{t, t_args};
+use crate::theme::ThemeMode;
+use crate::views::breadcrumbs::{BreadcrumbsView, PathEdit, Segment};
+use crate::views::files::{FilesHost, FilesPane, FilesState, ListingUi, format_modified};
+use crate::views::shell::{FileRow, PaneContent, PaneLoadState, PaneView, ShellView, ToastView};
+use crate::views::tabs::{TabStatus, TabView};
+use crate::views::toolbar::{SearchField, SearchState, ToolbarView, ViewMode as ToolbarViewMode};
+
+/// Where the deferred startup is in its lifecycle.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Startup {
+    /// Nothing loaded yet: the first frame draws the shell only.
+    #[default]
+    Pending,
+    /// Config, session and the initial listings are being wired.
+    Running,
+    /// Startup finished (successfully or with a fallback).
+    Ready,
+}
+
+/// Hard cap on the hits the UI keeps for one search. The core walks with its own
+/// larger limit; the shell keeps only what a view can show, so memory stays bounded.
+pub const SEARCH_HIT_LIMIT: usize = 2000;
+
+/// One running search as the UI sees it.
+///
+/// Views read it through [`AppState::search_hits`] (bounded by [`SEARCH_HIT_LIMIT`])
+/// and open one result with [`AppState::open_search_hit`].
+#[derive(Clone, Debug)]
+pub struct SearchUi {
+    pub id: SearchId,
+    pub generation: Generation,
+    pub query: String,
+    /// Matches received so far, in arrival order, at most [`SEARCH_HIT_LIMIT`].
+    pub hits: Vec<cajonera_core::SearchHit>,
+    pub done: bool,
+    pub outcome: Option<SearchOutcome>,
+}
+
+/// One conflict the running operation is waiting on.
+#[derive(Clone, Debug)]
+pub struct ConflictUi {
+    /// Operation that raised the conflict.
+    pub id: cajonera_core::OpId,
+    /// Item being copied or moved.
+    pub source: PathBuf,
+    /// Where it would land.
+    pub destination: PathBuf,
+}
+
+/// The shell's filesystem clipboard: paths plus whether a paste moves them.
+#[derive(Clone, Debug, Default)]
+pub struct ClipboardState {
+    /// Copied or cut paths, in the order they were taken.
+    pub sources: Vec<PathBuf>,
+    /// A paste moves the sources (cut) instead of copying them.
+    pub cut: bool,
+}
+
+impl ClipboardState {
+    pub fn len(&self) -> usize {
+        self.sources.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.sources.clear();
+        self.cut = false;
+    }
+}
+
+/// Small bounded cache of decoded thumbnails, ready for the file views.
+#[derive(Default)]
+pub struct ThumbCacheUi {
+    order: VecDeque<ThumbKey>,
+    map: HashMap<ThumbKey, (Vec<u8>, u32)>,
+}
+
+impl ThumbCacheUi {
+    const CAPACITY: usize = 64;
+
+    pub fn insert(&mut self, key: ThumbKey, bytes: Vec<u8>, size: u32) {
+        if self.map.insert(key, (bytes, size)).is_none() {
+            self.order.push_back(key);
+        }
+        while self.order.len() > Self::CAPACITY {
+            if let Some(evicted) = self.order.pop_front() {
+                self.map.remove(&evicted);
+            }
+        }
+    }
+
+    pub fn get(&self, key: ThumbKey) -> Option<&(Vec<u8>, u32)> {
+        self.map.get(&key)
+    }
+}
+
+/// One plain struct per window, as Rune requires.
+#[derive(Default)]
+pub struct AppState {
+    /// The core handle, installed by app::setup.
+    pub core: Option<CoreHandle>,
+    /// Last human-readable status line.
+    pub status: String,
+    /// Toasts queued by core events.
+    pub toasts: Vec<String>,
+    /// Events applied since startup.
+    pub events_applied: u64,
+    /// The window shell model drawn by app::view.
+    ///
+    /// Built once in app::setup (after i18n init) and refreshed from core events in
+    /// poll::apply_event; the view only reads it.
+    pub shell: ShellView,
+
+    // ---- pipeline state -------------------------------------------------------------
+    /// Deferred startup progress.
+    pub startup: Startup,
+    /// Resolved per-user directories, when the platform exposes them.
+    pub paths: Option<Paths>,
+    /// Loaded configuration (deferred to the first poll).
+    pub config: Option<ConfigFile>,
+    /// Home directory used by the path bar and session restore.
+    pub home: Option<PathBuf>,
+    /// Tabs and panes; the shell is projected from it.
+    pub workspace: Workspace,
+    /// Per-pane navigation history (with selection snapshots).
+    pub histories: HashMap<PaneId, History>,
+    /// Monotonic source for listing/search generations.
+    pub generations: GenerationSource,
+    /// Generation of the latest listing requested per pane.
+    pub pane_generations: HashMap<PaneId, Generation>,
+    /// Last display order returned by the sort worker, per pane.
+    pub pane_order: HashMap<PaneId, Vec<EntryId>>,
+    /// Panes with watcher events waiting for one coalesced re-listing.
+    pub dirty_panes: HashSet<PaneId>,
+    /// Hidden files are listed. Every change goes through [`Self::set_show_hidden`],
+    /// which also updates the core flag before re-listing.
+    pub show_hidden: bool,
+    /// Last window visibility reported by Rune.
+    pub visible: Option<bool>,
+    /// Debounced, off-thread session writer.
+    pub session: Option<SessionSaver>,
+    /// The workspace changed since the last snapshot was handed to the saver.
+    pub session_dirty: bool,
+    /// Running search, if any.
+    pub search: Option<SearchUi>,
+    /// Next search id.
+    pub next_search: u64,
+    /// `search.recursive_default`: initial scope shown by the search field.
+    pub recursive_search: bool,
+    /// Decoded thumbnails waiting for a file view that draws images.
+    pub thumbs: ThumbCacheUi,
+    /// Paths already requested this generation (bounded, avoids queue spam).
+    pub requested_thumbs: HashSet<PathBuf>,
+    /// Filesystem clipboard filled by copy/cut and consumed by paste.
+    pub clipboard: ClipboardState,
+    /// Running operations by id, with the kind that labels progress.
+    pub ops: HashMap<u64, OpKind>,
+    /// Next operation id. Seeded from the journal recovery so ids never repeat
+    /// across launches (each id names one journal file).
+    pub next_op: u64,
+    /// Tab that started each running operation, for the tab busy mark.
+    pub op_tabs: HashMap<u64, TabId>,
+    /// Destination roots of the running operations, refreshed while they run so
+    /// the watcher can suppress their own events.
+    pub op_roots: HashMap<u64, Vec<PathBuf>>,
+    /// Conflict the running operation waits on, shown as a modal dialog.
+    pub conflict: Option<ConflictUi>,
+    /// "Apply to all" toggle of the conflict dialog.
+    pub conflict_apply_to_all: bool,
+    /// Operations recovered from the previous run's journals.
+    pub journal_recovery: Option<JournalRecovery>,
+    /// A cleanup of recovered leftovers is waiting for the user's confirmation.
+    pub journal_cleanup_pending: bool,
+    /// Theme setting from the configuration (System follows the OS).
+    pub theme_mode: ThemeMode,
+    /// Last OS dark-mode value seen by the view (interior mutability: the view
+    /// only gets `&AppState`).
+    pub system_dark: Cell<bool>,
+    /// `appearance.icon_size` applied to mounted file views (0 = view default).
+    pub icon_size: u16,
+    /// Mounted file views (selection, filter, sort) per pane, keyed by pane id.
+    pub files: HashMap<PaneId, FilesPane>,
+    /// Stand-in file state for a pane that has not mounted its file view yet.
+    pub files_fallback: FilesState,
+}
+
+impl AppState {
+    // ---- plumbing -------------------------------------------------------------------
+
+    /// Send one command to the core. The UI is the producer, so a full command queue
+    /// applies backpressure here instead of growing memory.
+    pub fn send(&self, command: Command) -> bool {
+        match &self.core {
+            Some(core) => core.commands.send(command).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Kind of an entry by path, from the mounted listings. Never touches the disk:
+    /// deciding whether Open navigates or launches must not block the UI thread.
+    pub fn entry_kind(&self, path: &Path) -> Option<cajonera_core::EntryKind> {
+        if let Some(files) = self.files_pane()
+            && let Some(entry) = files.entries().iter().find(|entry| entry.path == path)
+        {
+            return Some(entry.kind);
+        }
+        self.workspace.tabs().iter().find_map(|tab| {
+            session::pane_leaves(&tab.root).into_iter().find_map(|id| {
+                find_pane(&tab.root, id)?
+                    .dir
+                    .entries
+                    .iter()
+                    .find(|entry| entry.path == path)
+                    .map(|entry| entry.kind)
+            })
+        })
+    }
+
+    /// Launch a file with the desktop default application through the core, so the
+    /// blocking portal / xdg-open call stays off the UI thread.
+    pub fn open_external(&mut self, path: &Path) {
+        if !self.send(Command::OpenPath {
+            path: path.to_path_buf(),
+        }) {
+            self.push_toast(format!("could not open {}", path.display()));
+        }
+    }
+
+    /// Push the toolbar query into the active pane's incremental filter.
+    pub fn apply_filter(&mut self) {
+        let query = self
+            .shell
+            .active_toolbar()
+            .map(|toolbar| toolbar.search.query.clone())
+            .unwrap_or_default();
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        if let Some(files) = self.files.get_mut(&pane) {
+            files.set_filter(&query);
+        }
+    }
+
+    /// Answer the pending conflict dialog and let the operation continue.
+    pub fn resolve_conflict(&mut self, decision: cajonera_core::ConflictDecision) {
+        let Some(conflict) = self.conflict.take() else {
+            return;
+        };
+        self.send(Command::ResolveConflict {
+            id: conflict.id,
+            decision,
+            apply_to_all: self.conflict_apply_to_all,
+        });
+        self.conflict_apply_to_all = false;
+    }
+
+    /// Dismiss the conflict dialog by cancelling the operation.
+    pub fn cancel_conflict(&mut self) {
+        self.resolve_conflict(cajonera_core::ConflictDecision::Cancel);
+    }
+
+    /// The active tab's focused pane.
+    pub fn active_pane_id(&self) -> Option<PaneId> {
+        self.workspace.active_tab().map(|tab| tab.active_pane)
+    }
+
+    /// One pane of any tab.
+    pub fn pane(&self, id: PaneId) -> Option<&PaneState> {
+        self.workspace
+            .tabs()
+            .iter()
+            .find_map(|tab| find_pane(&tab.root, id))
+    }
+
+    /// One pane of any tab, mutably.
+    pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut PaneState> {
+        // Find the tab first: returning a reference from inside the loop would keep
+        // the workspace borrowed across iterations.
+        let mut target = None;
+        for index in 0..self.workspace.tab_count() {
+            if self
+                .workspace
+                .tab(index)
+                .is_some_and(|tab| contains_pane(&tab.root, id))
+            {
+                target = Some(index);
+                break;
+            }
+        }
+        let tab = self.workspace.tab_mut(target?)?;
+        find_pane_mut(&mut tab.root, id)
+    }
+
+    /// The mounted file view of the active pane, if any.
+    pub fn files_pane(&self) -> Option<&FilesPane> {
+        let id = self.active_pane_id()?;
+        self.files.get(&id)
+    }
+
+    /// The mounted file view of the active pane, created on first use.
+    pub fn files_pane_mut(&mut self) -> &mut FilesPane {
+        let id = self.active_pane_id().unwrap_or(PaneId(0));
+        self.mount_files_pane(id)
+    }
+
+    /// Mount the file view of one pane, applying the configured icon size on creation.
+    fn mount_files_pane(&mut self, pane: PaneId) -> &mut FilesPane {
+        let appearance = self.shell.appearance;
+        let icon_size = self.icon_size;
+        self.files.entry(pane).or_insert_with(|| {
+            let mut files = FilesPane::new(appearance);
+            if icon_size > 0 {
+                files.files_mut().grid.set_icon_size(icon_size);
+            }
+            files
+        })
+    }
+
+    /// Apply `appearance.icon_size` to every mounted view (0 leaves the view default).
+    pub fn set_icon_size(&mut self, icon_size: u16) {
+        self.icon_size = icon_size;
+        for files in self.files.values_mut() {
+            files.files_mut().grid.set_icon_size(icon_size);
+        }
+    }
+
+    /// Panes of the active tab (the visible ones).
+    pub fn visible_panes(&self) -> Vec<PaneId> {
+        self.workspace
+            .active_tab()
+            .map(|tab| session::pane_leaves(&tab.root))
+            .unwrap_or_default()
+    }
+
+    fn ensure_history(&mut self, pane: PaneId) {
+        if self.histories.contains_key(&pane) {
+            return;
+        }
+        let current = self
+            .pane(pane)
+            .map(|pane| pane.nav.current.clone())
+            .unwrap_or_default();
+        self.histories.insert(pane, History::new(current));
+    }
+
+    /// Start one listing generation for \`pane\` and subscribe the watcher to it.
+    pub fn start_listing(&mut self, pane: PaneId, path: PathBuf) {
+        let generation = self.generations.next();
+        self.pane_generations.insert(pane, generation);
+        self.pane_order.remove(&pane);
+        // The file view follows the new directory: filter, selection and cursor from
+        // the old listing must never leak into it. A re-listing of the same directory
+        // (reload, watcher) keeps them, as the selection is path-keyed.
+        let appearance = self.shell.appearance;
+        let show_hidden = self.show_hidden;
+        let files = self.mount_files_pane(pane);
+        files.set_appearance(appearance);
+        let switched = files.location() != Some(path.as_path());
+        if switched {
+            files.change_directory(path.clone(), Vec::new());
+        }
+        files.set_listing(ListingUi::Loading);
+        if switched && let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
+            // The filter belonged to the previous directory.
+            view.toolbar.search = SearchField::default();
+        }
+        // Thumbnail requests belong to the previous generation; the cache keeps
+        // whatever was already decoded, so re-requesting is cheap.
+        self.requested_thumbs.clear();
+        if let Some(state) = self.pane_mut(pane) {
+            state.dir.path = path.clone();
+            state.dir.generation = generation;
+            state.dir.state = ListingState::Loading;
+            state.dir.entries.clear();
+            state.dir.by_path.clear();
+            state.dir.error = None;
+            state.dir.stats = Default::default();
+            state.dir.show_hidden = show_hidden;
+        }
+        self.send(Command::ListDir {
+            pane,
+            path: path.clone(),
+            generation,
+        });
+        self.send(Command::WatchDir { pane, path });
+        self.refresh_pane_content(pane);
+    }
+
+    /// Navigate one pane, pushing history when \`record\` is set.
+    pub fn open_path(&mut self, pane: PaneId, path: PathBuf, record: bool) {
+        let path = nav::normalize_path(&match &self.home {
+            Some(home) => nav::expand_home(&path, home),
+            None => path,
+        });
+        self.ensure_history(pane);
+        if record {
+            let moved = self
+                .histories
+                .get_mut(&pane)
+                .and_then(|history| history.navigate(&path, false));
+            if moved.is_none() {
+                // Same location: refresh without touching the history stacks.
+                self.start_listing(pane, path);
+                return;
+            }
+        }
+        if let Some(history) = self.histories.get(&pane) {
+            let navigation = history.navigation_state();
+            if let Some(state) = self.pane_mut(pane) {
+                state.nav = navigation;
+            }
+        }
+        if let Some(tab) = self.workspace.active_tab_mut() {
+            tab.title = session::tab_title_for_path(&path);
+        }
+        self.start_listing(pane, path);
+        self.sync_shell();
+        self.session_dirty = true;
+    }
+
+    /// List and watch the panes of the active tab; stop watching the others.
+    pub fn activate_visible_panes(&mut self) {
+        let visible = self.visible_panes();
+        let all: Vec<PaneId> = self
+            .workspace
+            .tabs()
+            .iter()
+            .flat_map(|tab| session::pane_leaves(&tab.root))
+            .collect();
+        for pane in all {
+            if !visible.contains(&pane) {
+                self.send(Command::WatchDir {
+                    pane,
+                    path: PathBuf::new(),
+                });
+            }
+        }
+        for pane in visible {
+            let path = self
+                .pane(pane)
+                .map(|state| state.nav.current.clone())
+                .unwrap_or_default();
+            self.ensure_history(pane);
+            self.start_listing(pane, path);
+        }
+    }
+
+    /// Set the global hidden-files option.
+    ///
+    /// The core keeps it in an atomic that only affects new listings, so the flag is
+    /// sent first and every visible pane is then re-listed (the mounted filter and
+    /// selection survive: the path does not change).
+    pub fn set_show_hidden(&mut self, show_hidden: bool) {
+        self.show_hidden = show_hidden;
+        self.send(Command::SetShowHidden { show_hidden });
+        let panes: Vec<PaneId> = self
+            .workspace
+            .tabs()
+            .iter()
+            .flat_map(|tab| session::pane_leaves(&tab.root))
+            .collect();
+        for pane in panes {
+            if let Some(pane_state) = self.pane_mut(pane) {
+                pane_state.dir.show_hidden = show_hidden;
+            }
+        }
+        for pane in self.visible_panes() {
+            if let Some(path) = self.pane(pane).map(|pane| pane.nav.current.clone()) {
+                self.start_listing(pane, path);
+            }
+        }
+        self.mark_session_dirty();
+        self.sync_shell();
+    }
+
+    /// Flip the hidden-files option (toolbar/menu entry point).
+    pub fn toggle_show_hidden(&mut self) {
+        self.set_show_hidden(!self.show_hidden);
+    }
+
+    // ---- shell projection -----------------------------------------------------------
+
+    /// Appearance for the current frame. ThemeMode::System follows the OS value the
+    /// view last reported through [`Self::system_dark`].
+    pub fn appearance(&self) -> crate::theme::Appearance {
+        if self.theme_mode == ThemeMode::System {
+            ThemeMode::System.resolve(self.system_dark.get())
+        } else {
+            self.shell.appearance
+        }
+    }
+
+    /// Rebuild the tabs, panes and active markers from the workspace.
+    pub fn sync_shell(&mut self) {
+        let busy: HashSet<TabId> = self.op_tabs.values().copied().collect();
+        let tabs: Vec<TabView> = self
+            .workspace
+            .tabs()
+            .iter()
+            .map(|tab| TabView {
+                id: tab.id.0.to_string(),
+                title: tab.title.clone(),
+                tooltip: find_pane(&tab.root, tab.active_pane)
+                    .map(|pane| pane.nav.current.display().to_string()),
+                status: if busy.contains(&tab.id) {
+                    TabStatus::Busy
+                } else {
+                    TabStatus::None
+                },
+                closable: self.workspace.tab_count() > 1,
+            })
+            .collect();
+        self.shell.tabs.tabs = tabs;
+        self.shell.tabs.active = self.workspace.active_index();
+
+        let old: HashMap<u32, PaneView> = std::mem::take(&mut self.shell.panes)
+            .into_iter()
+            .map(|pane| (pane.id, pane))
+            .collect();
+        let leaves = self.visible_panes();
+        let active = self.workspace.active_tab().map(|tab| tab.active_pane);
+        let mut panes = Vec::with_capacity(leaves.len());
+        for (index, id) in leaves.iter().enumerate() {
+            let Some(pane) = self.pane(*id) else {
+                continue;
+            };
+            panes.push(self.project_pane(pane, index, active == Some(*id), old.get(&id.0)));
+        }
+        self.shell.panes = panes;
+        self.shell.sidebar.width = self.shell.sidebar.resolved_width();
+        if let Some(path) = self
+            .active_pane_id()
+            .and_then(|id| self.pane(id))
+            .map(|pane| pane.nav.current.display().to_string())
+        {
+            self.shell.sidebar.active = Some(path);
+        }
+    }
+
+    fn project_pane(
+        &self,
+        pane: &PaneState,
+        index: usize,
+        active: bool,
+        old: Option<&PaneView>,
+    ) -> PaneView {
+        let history = self.histories.get(&pane.id);
+        let editing = old.and_then(|view| view.toolbar.path.editing.clone());
+        let overflow_open = old.map(|view| view.toolbar.overflow_open).unwrap_or(false);
+        let crumb_overflow = old
+            .map(|view| view.toolbar.path.overflow_open)
+            .unwrap_or(false);
+        let search = old
+            .map(|view| view.toolbar.search.clone())
+            .unwrap_or_default();
+        let rows: Vec<FileRow> = self
+            .display_entries(pane.id)
+            .into_iter()
+            .map(file_row)
+            .collect();
+        let has_rows = !rows.is_empty();
+        PaneView {
+            id: pane.id.0,
+            active,
+            toolbar: ToolbarView {
+                first_pane: index == 0,
+                active,
+                sidebar_collapsed: self.shell.sidebar.collapsed,
+                back: history.is_some_and(History::can_back),
+                forward: history.is_some_and(History::can_forward),
+                up: pane.nav.current.parent().is_some(),
+                path: BreadcrumbsView {
+                    segments: segments(&pane.nav.current, self.home.as_deref()),
+                    overflow_open: crumb_overflow,
+                    editing,
+                    active_pane: active,
+                    ..BreadcrumbsView::default()
+                },
+                search,
+                view: toolbar_view(pane.view),
+                narrow: self.shell.narrow,
+                overflow_open,
+                // The layout renders every visible pane side by side, so the
+                // split command is offered whenever the window is not narrow.
+                show_split: !self.shell.narrow,
+                split_active: self.visible_panes().len() >= 2,
+                show_hidden: self.show_hidden,
+            },
+            content: PaneContent {
+                title: pane_title(&pane.nav.current),
+                state: content_state(&pane.dir.state, has_rows),
+                error: pane.dir.error.as_ref().map(ToString::to_string),
+                rows,
+            },
+        }
+    }
+
+    /// Entries of one pane in display order.
+    pub fn display_entries(&self, pane: PaneId) -> Vec<&FileEntry> {
+        let Some(state) = self.pane(pane) else {
+            return Vec::new();
+        };
+        match self.pane_order.get(&pane) {
+            Some(order) => order
+                .iter()
+                .filter_map(|id| entry_by_id(&state.dir.entries, *id))
+                .collect(),
+            None => state.dir.entries.iter().collect(),
+        }
+    }
+
+    /// Refresh one pane's file area in the shell after a listing change.
+    pub fn refresh_pane_content(&mut self, pane: PaneId) {
+        let (rows, title, content_state, error, items, entries, listing, mode) = {
+            let Some(state) = self.pane(pane) else {
+                return;
+            };
+            let display = self.display_entries(pane);
+            let rows: Vec<FileRow> = display.iter().map(|entry| file_row(entry)).collect();
+            let entries: Vec<FileEntry> = display.into_iter().cloned().collect();
+            let error = state.dir.error.as_ref().map(ToString::to_string);
+            let listing = match &state.dir.state {
+                ListingState::Loading => ListingUi::Loading,
+                ListingState::Streaming | ListingState::Complete => ListingUi::Ready,
+                ListingState::Failed => ListingUi::Failed {
+                    path: state.nav.current.clone(),
+                    reason: error.clone().unwrap_or_default(),
+                },
+            };
+            (
+                rows,
+                pane_title(&state.nav.current),
+                content_state(&state.dir.state, !entries.is_empty()),
+                error,
+                state.dir.entries.len() as u64,
+                entries,
+                listing,
+                state.view,
+            )
+        };
+        if let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
+            view.content.rows = rows;
+            view.content.title = title;
+            view.content.state = content_state;
+            view.content.error = error;
+        }
+        let appearance = self.shell.appearance;
+        let focused = self.active_pane_id() == Some(pane);
+        if let Some(files) = self.files.get_mut(&pane) {
+            files.set_appearance(appearance);
+            files.set_mode(mode);
+            files.set_entries(entries);
+            files.set_listing(listing);
+            files.set_focused(focused);
+        }
+        self.shell.status.items = items;
+    }
+
+    // ---- status ---------------------------------------------------------------------
+
+    pub fn set_status(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.status = message.clone();
+        self.shell.status.message = Some(message);
+    }
+
+    /// Queue one toast, keeping the lists bounded.
+    pub fn push_toast(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.status = message.clone();
+        self.toasts.push(message.clone());
+        if self.toasts.len() > 32 {
+            self.toasts.drain(..self.toasts.len() - 32);
+        }
+        self.shell.overlays.toasts.push(ToastView { message });
+        let overflow = self.shell.overlays.toasts.len().saturating_sub(3);
+        if overflow > 0 {
+            self.shell.overlays.toasts.drain(..overflow);
+        }
+    }
+
+    // ---- search ---------------------------------------------------------------------
+
+    /// Start a recursive search from the active pane. The previous one is cancelled by
+    /// the core (latest wins).
+    pub fn start_search(&mut self, text: String) {
+        let text = text.trim().to_owned();
+        if text.is_empty() {
+            self.clear_search();
+            return;
+        }
+        let Some(root) = self
+            .active_pane_id()
+            .and_then(|id| self.pane(id))
+            .map(|pane| pane.nav.current.clone())
+        else {
+            return;
+        };
+        self.next_search = self.next_search.saturating_add(1);
+        let id = SearchId(self.next_search);
+        let generation = self.generations.next();
+        self.search = Some(SearchUi {
+            id,
+            generation,
+            query: text.clone(),
+            hits: Vec::new(),
+            done: false,
+            outcome: None,
+        });
+        if let Some(view) = self.shell.active_pane_mut() {
+            view.toolbar.search = SearchField {
+                query: text.clone(),
+                focused: true,
+                state: SearchState::Searching,
+                // The core search always walks; this is the scope the toolbar
+                // toggle shows (search.recursive_default).
+                recursive: self.recursive_search,
+            };
+        }
+        self.send(Command::Search {
+            id,
+            root,
+            query: SearchQuery {
+                text,
+                smart_case: true,
+                respect_gitignore: false,
+                max_results: 10_000,
+            },
+            generation,
+        });
+    }
+
+    /// Append one search batch, bounded.
+    pub fn push_search_hits(
+        &mut self,
+        id: SearchId,
+        generation: Generation,
+        hits: Vec<cajonera_core::SearchHit>,
+    ) {
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        if search.id != id || search.generation != generation {
+            return;
+        }
+        search.hits.extend(hits);
+        if search.hits.len() > SEARCH_HIT_LIMIT {
+            search.hits.truncate(SEARCH_HIT_LIMIT);
+        }
+        self.shell.status.search_results = Some(search.hits.len() as u64);
+    }
+
+    pub fn finish_search(&mut self, id: SearchId, generation: Generation, outcome: SearchOutcome) {
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        if search.id != id || search.generation != generation {
+            return;
+        }
+        search.done = true;
+        search.outcome = Some(outcome.clone());
+        let message = match &outcome {
+            SearchOutcome::Completed { errors, capped } => format!(
+                "{} results{}{}",
+                search.hits.len(),
+                if *capped { " (capped)" } else { "" },
+                if *errors > 0 {
+                    format!(", {errors} folders skipped")
+                } else {
+                    String::new()
+                }
+            ),
+            SearchOutcome::Cancelled => "search cancelled".to_owned(),
+            SearchOutcome::Failed(error) => format!("search failed: {error}"),
+        };
+        self.set_status(message);
+        if let Some(view) = self.shell.active_pane_mut() {
+            view.toolbar.search.state = SearchState::Idle;
+        }
+    }
+
+    /// Matches of the running (or last) search, bounded by [`SEARCH_HIT_LIMIT`].
+    /// Views render this list and open one result with [`Self::open_search_hit`].
+    pub fn search_hits(&self) -> &[cajonera_core::SearchHit] {
+        self.search
+            .as_ref()
+            .map(|search| search.hits.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Query of the running (or last) search.
+    pub fn search_query(&self) -> Option<&str> {
+        self.search.as_ref().map(|search| search.query.as_str())
+    }
+
+    /// Whether the running search already finished (its hits are final).
+    pub fn search_done(&self) -> bool {
+        self.search.as_ref().is_some_and(|search| search.done)
+    }
+
+    /// Open one search result in the active pane: folders navigate in place, files
+    /// open with their default application. Returns whether the index existed.
+    pub fn open_search_hit(&mut self, index: usize) -> bool {
+        let Some(hit) = self
+            .search
+            .as_ref()
+            .and_then(|search| search.hits.get(index))
+            .cloned()
+        else {
+            return false;
+        };
+        if hit.kind == cajonera_core::EntryKind::Dir {
+            if let Some(pane) = self.active_pane_id() {
+                self.open_path(pane, hit.path, true);
+            }
+        } else {
+            self.open_external(&hit.path);
+        }
+        true
+    }
+
+    // ---- thumbnails -----------------------------------------------------------------
+
+    // ---- operations -----------------------------------------------------------------
+
+    /// One authoritative sort path: the pane model, the mounted view and the core all
+    /// agree, and the session is marked dirty so the order survives a restart.
+    pub fn request_sort(&mut self, pane: PaneId, sort: SortSpec) {
+        if let Some(pane_state) = self.pane_mut(pane) {
+            pane_state.dir.sort = sort;
+        }
+        if let Some(files) = self.files.get_mut(&pane) {
+            files.set_sort(sort);
+        }
+        self.mark_session_dirty();
+        if let Some(generation) = self.pane_generations.get(&pane).copied() {
+            self.send(Command::SortDir {
+                pane,
+                generation,
+                sort,
+            });
+        }
+    }
+
+    /// Seed the operation counter with the first id the new process may use
+    /// (`JournalRecovery::next_op_id`), so ids never repeat across launches.
+    pub fn seed_operation_ids(&mut self, next_op_id: u64) {
+        self.next_op = self.next_op.max(next_op_id);
+    }
+
+    /// Project the running operations onto the tab strip's busy marks.
+    fn refresh_tab_status(&mut self) {
+        let busy: Vec<TabId> = self.op_tabs.values().copied().collect();
+        for view in &mut self.shell.tabs.tabs {
+            let Ok(id) = view.id.parse::<u32>() else {
+                continue;
+            };
+            let id = TabId(id);
+            view.status = if busy.contains(&id) {
+                TabStatus::Busy
+            } else {
+                TabStatus::None
+            };
+        }
+    }
+
+    /// Run one filesystem operation in the core.
+    pub fn run_op(&mut self, request: FsOpRequest) -> Option<u64> {
+        let id = self.next_op.max(1);
+        self.next_op = id.saturating_add(1);
+        self.ops.insert(id, request.kind);
+        if let Some(tab) = self.workspace.active_tab().map(|tab| tab.id) {
+            self.op_tabs.insert(id, tab);
+            self.refresh_tab_status();
+        }
+        // Suppress the watcher events this operation causes: its progress events
+        // already tell the UI what changed. Registered before the op starts.
+        let roots = op_roots(&request);
+        if !roots.is_empty() {
+            self.op_roots.insert(id, roots.clone());
+            self.send(Command::RegisterOpRoots {
+                id: cajonera_core::OpId(id),
+                roots,
+            });
+        }
+        if !self.send(Command::FsOp {
+            id: cajonera_core::OpId(id),
+            request,
+        }) {
+            // The core is gone (shutdown or a failed start): do not leave the
+            // operation looking alive forever.
+            self.ops.remove(&id);
+            self.op_tabs.remove(&id);
+            self.op_roots.remove(&id);
+            self.refresh_tab_status();
+            return None;
+        }
+        Some(id)
+    }
+
+    /// Forget one finished operation and refresh the tab busy marks.
+    pub fn finish_op(&mut self, id: u64) {
+        self.ops.remove(&id);
+        self.op_tabs.remove(&id);
+        self.refresh_tab_status();
+    }
+
+    /// Selected paths of the active pane, in listing order.
+    fn selection_in_order(&self) -> Vec<PathBuf> {
+        match self.files_pane() {
+            Some(files) => files.files().selection.selected_in_order(files.entries()),
+            None => Vec::new(),
+        }
+    }
+
+    /// Copy the active pane's selection into the clipboard. Returns the item count.
+    pub fn copy_selection(&mut self) -> usize {
+        let sources = self.selection_in_order();
+        if sources.is_empty() {
+            return 0;
+        }
+        if let Some(files) = self
+            .active_pane_id()
+            .and_then(|pane| self.files.get_mut(&pane))
+        {
+            files.files_mut().selection.clear_cut();
+        }
+        self.clipboard = ClipboardState {
+            sources,
+            cut: false,
+        };
+        self.shell.status.clipboard = self.clipboard.len() as u32;
+        self.clipboard.len()
+    }
+
+    /// Cut the active pane's selection into the clipboard. Returns the item count.
+    pub fn cut_selection(&mut self) -> usize {
+        let sources = self.selection_in_order();
+        if sources.is_empty() {
+            return 0;
+        }
+        if let Some(files) = self
+            .active_pane_id()
+            .and_then(|pane| self.files.get_mut(&pane))
+        {
+            files
+                .files_mut()
+                .selection
+                .mark_cut(sources.iter().cloned());
+        }
+        self.clipboard = ClipboardState { sources, cut: true };
+        self.shell.status.clipboard = self.clipboard.len() as u32;
+        self.clipboard.len()
+    }
+
+    /// Empty the clipboard and drop the cut marks.
+    pub fn clear_clipboard(&mut self) {
+        self.clipboard.clear();
+        self.shell.status.clipboard = 0;
+        for files in self.files.values_mut() {
+            files.files_mut().selection.clear_cut();
+        }
+    }
+
+    /// Paste the clipboard into the active pane. A copy keeps the clipboard; a cut is
+    /// consumed when the move starts.
+    pub fn paste(&mut self) -> Option<u64> {
+        if self.clipboard.is_empty() {
+            self.set_status(t("ops.nothing_to_paste"));
+            return None;
+        }
+        let directory = self
+            .active_pane_id()
+            .and_then(|pane| self.pane(pane))
+            .map(|pane| pane.nav.current.clone())?;
+        let request = paste_request(&self.clipboard, directory)?;
+        let cut = self.clipboard.cut;
+        let id = self.run_op(request)?;
+        if cut {
+            self.clear_clipboard();
+        }
+        Some(id)
+    }
+
+    /// Move the active pane's selection to the trash.
+    pub fn trash_selection(&mut self) -> Option<u64> {
+        self.selection_op(OpKind::Trash)
+    }
+
+    /// Permanently delete the active pane's selection. The caller must have confirmed.
+    pub fn delete_selection(&mut self) -> Option<u64> {
+        self.selection_op(OpKind::Delete)
+    }
+
+    fn selection_op(&mut self, kind: OpKind) -> Option<u64> {
+        let sources = self.selection_in_order();
+        if sources.is_empty() {
+            return None;
+        }
+        let directory = self
+            .active_pane_id()
+            .and_then(|pane| self.pane(pane))
+            .map(|pane| pane.nav.current.clone())?;
+        self.run_op(selection_request(kind, sources, directory)?)
+    }
+
+    /// Rename one entry inside its own folder.
+    pub fn rename_entry(&mut self, path: &Path, new_name: &str) -> Option<u64> {
+        let name = new_name.trim();
+        if !valid_entry_name(name) {
+            self.set_status(t_args("ops.invalid_name", &[("name", new_name.to_owned())]));
+            return None;
+        }
+        if path.file_name().is_some_and(|current| current == name) {
+            return None;
+        }
+        self.run_op(rename_request(path, name))
+    }
+
+    /// Create a folder in the active pane.
+    pub fn create_folder(&mut self, name: &str) -> Option<u64> {
+        self.create_entry(name, OpKind::CreateDir)
+    }
+
+    /// Create an empty file in the active pane.
+    pub fn create_file(&mut self, name: &str) -> Option<u64> {
+        self.create_entry(name, OpKind::CreateFile)
+    }
+
+    fn create_entry(&mut self, name: &str, kind: OpKind) -> Option<u64> {
+        let name = name.trim();
+        if !valid_entry_name(name) {
+            self.set_status(t_args("ops.invalid_name", &[("name", name.to_owned())]));
+            return None;
+        }
+        let directory = self
+            .active_pane_id()
+            .and_then(|pane| self.pane(pane))
+            .map(|pane| pane.nav.current.clone())?;
+        self.run_op(create_request(&directory, name, kind)?)
+    }
+
+    /// Label an operation kind with a catalog string.
+    pub fn op_label(kind: OpKind) -> String {
+        let key = match kind {
+            OpKind::Copy => "ops.copy",
+            OpKind::Move => "ops.cut",
+            OpKind::Duplicate => "ops.duplicate",
+            OpKind::Trash => "ops.trash",
+            OpKind::Delete => "ops.delete",
+            OpKind::RestoreTrash => "ops.restore",
+            OpKind::Rename => "ops.rename",
+            OpKind::CreateDir => "ops.new_folder",
+            OpKind::CreateFile => "ops.new_file",
+        };
+        t(key)
+    }
+
+    // ---- journal recovery -----------------------------------------------------------
+
+    /// Install the recovery read at startup: seed the operation ids and remember the
+    /// interrupted operations for the task panel.
+    ///
+    /// Nothing is deleted here: leftovers are only cleaned through
+    /// [`Self::confirm_journal_cleanup`] after the user confirms.
+    pub fn install_journal_recovery(&mut self, recovery: JournalRecovery) {
+        self.seed_operation_ids(recovery.next_op_id());
+        if recovery.is_empty() {
+            return;
+        }
+        let path = self
+            .paths
+            .as_ref()
+            .map(|paths| paths.journal_dir().display().to_string())
+            .unwrap_or_default();
+        self.push_toast(t_args("session.interrupted", &[("path", path)]));
+        self.journal_recovery = Some(recovery);
+    }
+
+    /// Operations recovered from the previous run, for the task panel.
+    pub fn recovered_operations(&self) -> &[cajonera_core::fsops::RecoveredOp] {
+        self.journal_recovery
+            .as_ref()
+            .map(|recovery| recovery.ops.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Paths a confirmed cleanup would delete (temporary staging files only).
+    pub fn journal_cleanup_candidates(&self) -> Vec<PathBuf> {
+        self.journal_recovery
+            .as_ref()
+            .map(JournalRecovery::cleanup_candidates)
+            .unwrap_or_default()
+    }
+
+    /// Interrupted case-only renames: reported, never deleted by cleanup.
+    pub fn journal_pending_renames(&self) -> usize {
+        self.journal_recovery
+            .as_ref()
+            .map(|recovery| recovery.ops.iter().map(|op| op.pending_renames.len()).sum())
+            .unwrap_or(0)
+    }
+
+    /// Ask to clean the recovered leftovers; the UI must confirm first.
+    pub fn request_journal_cleanup(&mut self) -> bool {
+        let available = self.journal_recovery.is_some();
+        self.journal_cleanup_pending = available;
+        available
+    }
+
+    /// Dismiss the cleanup request without deleting anything.
+    pub fn cancel_journal_cleanup(&mut self) {
+        self.journal_cleanup_pending = false;
+    }
+
+    /// Clean only after confirmation: deletes the listed staging temporaries, then
+    /// clears each attended journal. Returns (removed files, cleared journals).
+    pub fn confirm_journal_cleanup(&mut self) -> (usize, usize) {
+        if !self.journal_cleanup_pending {
+            return (0, 0);
+        }
+        self.journal_cleanup_pending = false;
+        let Some(recovery) = self.journal_recovery.take() else {
+            return (0, 0);
+        };
+        let removed = recovery.cleanup_leftovers();
+        let mut cleared = 0;
+        if let Some(paths) = &self.paths {
+            for op in &recovery.ops {
+                if Journal::clear(paths.state_dir(), op.id).is_ok() {
+                    cleared += 1;
+                }
+            }
+        }
+        (removed, cleared)
+    }
+
+    // ---- session --------------------------------------------------------------------
+
+    pub fn mark_session_dirty(&mut self) {
+        self.session_dirty = true;
+    }
+
+    /// Hand the current workspace to the debounced saver; a no-op when nothing changed.
+    pub fn schedule_session_save(&mut self) {
+        if !self.session_dirty {
+            return;
+        }
+        self.session_dirty = false;
+        let Some(saver) = &self.session else {
+            return;
+        };
+        let snapshot = snapshot_from_workspace(
+            &self.workspace,
+            WindowGeometry::default(),
+            SidebarSnapshot {
+                width: self.shell.sidebar.resolved_width(),
+                visible: !self.shell.sidebar_collapsed,
+            },
+        );
+        saver.schedule(snapshot);
+    }
+
+    // ---- shell actions ----------------------------------------------------------------
+
+    pub fn toggle_sidebar(&mut self) {
+        self.shell.sidebar_collapsed = !self.shell.sidebar_collapsed;
+        self.shell.sidebar.collapsed = self.shell.sidebar_collapsed;
+        self.mark_session_dirty();
+    }
+
+    pub fn toggle_section(&mut self, section: &str) {
+        if let Some(found) = self
+            .shell
+            .sidebar
+            .sections
+            .iter_mut()
+            .find(|candidate| candidate.id == section)
+        {
+            found.collapsed = !found.collapsed;
+        }
+    }
+
+    pub fn clear_search(&mut self) {
+        if let Some(search) = &self.search {
+            self.send(Command::CancelSearch { id: search.id });
+        }
+        self.search = None;
+        self.shell.status.search_results = None;
+        for pane in &mut self.shell.panes {
+            pane.toolbar.search = SearchField::default();
+        }
+        // The incremental filter lives in each mounted file pane; clearing the
+        // search field must bring the full listing back.
+        for files in self.files.values_mut() {
+            files.set_filter("");
+        }
+    }
+
+    pub fn navigate(&mut self, path: String) {
+        if let Some(pane) = self.active_pane_id() {
+            self.open_path(pane, PathBuf::from(path), true);
+        }
+    }
+
+    pub fn back(&mut self) {
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        self.ensure_history(pane);
+        let target = self.histories.get_mut(&pane).and_then(History::back);
+        if let Some(path) = target {
+            self.open_path(pane, path, false);
+        }
+    }
+
+    pub fn forward(&mut self) {
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        self.ensure_history(pane);
+        let target = self.histories.get_mut(&pane).and_then(History::forward);
+        if let Some(path) = target {
+            self.open_path(pane, path, false);
+        }
+    }
+
+    pub fn up(&mut self) {
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        let current = match self.pane(pane) {
+            Some(state) => state.nav.current.clone(),
+            None => return,
+        };
+        if let Some(parent) = current.parent() {
+            let parent = parent.to_path_buf();
+            self.open_path(pane, parent, true);
+        }
+    }
+
+    pub fn reload(&mut self) {
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        let path = match self.pane(pane) {
+            Some(state) => state.nav.current.clone(),
+            None => return,
+        };
+        self.start_listing(pane, path);
+    }
+
+    pub fn new_tab(&mut self) {
+        let path = self
+            .active_pane_id()
+            .and_then(|id| self.pane(id))
+            .map(|pane| pane.nav.current.clone())
+            .or_else(|| self.home.clone())
+            .unwrap_or_default();
+        let view = self
+            .active_pane_id()
+            .and_then(|id| self.pane(id))
+            .map(|pane| pane.view)
+            .unwrap_or(ViewMode::Details);
+        self.workspace.open_tab(&path, view);
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+    }
+
+    /// Split the active pane in two, or close the split. Keeps per-pane state in
+    /// step with the workspace so the closed pane stops watching and listing.
+    pub fn toggle_split(&mut self) {
+        let before = self.visible_panes();
+        if before.len() >= 2 {
+            self.workspace.close_split_active();
+        } else if let Some(pane) = self.workspace.active_pane() {
+            let path = pane.nav.current.clone();
+            let view = pane.view;
+            let _ =
+                self.workspace
+                    .split_active(cajonera_core::SplitAxis::Horizontal, 0.5, path, view);
+        }
+        let after = self.visible_panes();
+        for pane in before {
+            if after.contains(&pane) {
+                continue;
+            }
+            self.send(Command::WatchDir {
+                pane,
+                path: PathBuf::new(),
+            });
+            self.histories.remove(&pane);
+            self.pane_generations.remove(&pane);
+            self.pane_order.remove(&pane);
+            self.files.remove(&pane);
+        }
+        self.activate_visible_panes();
+        self.sync_shell();
+        self.mark_session_dirty();
+    }
+
+    pub fn select_tab(&mut self, id: String) {
+        let Ok(number) = id.parse::<u32>() else {
+            return;
+        };
+        if self.workspace.activate_tab_id(TabId(number)) {
+            self.mark_session_dirty();
+            self.sync_shell();
+            self.activate_visible_panes();
+        }
+    }
+
+    pub fn close_tab(&mut self, id: String) {
+        let Ok(number) = id.parse::<u32>() else {
+            return;
+        };
+        let Some(index) = self
+            .workspace
+            .tabs()
+            .iter()
+            .position(|tab| tab.id == TabId(number))
+        else {
+            return;
+        };
+        let closed_panes: Vec<PaneId> = self
+            .workspace
+            .tab(index)
+            .map(|tab| session::pane_leaves(&tab.root))
+            .unwrap_or_default();
+        if self.workspace.close_tab(index).is_none() {
+            return;
+        }
+        for pane in closed_panes {
+            self.send(Command::WatchDir {
+                pane,
+                path: PathBuf::new(),
+            });
+            self.histories.remove(&pane);
+            self.pane_generations.remove(&pane);
+            self.pane_order.remove(&pane);
+            self.files.remove(&pane);
+        }
+        if self.workspace.is_empty() {
+            let home = self.home.clone().unwrap_or_default();
+            self.workspace.open_tab(&home, ViewMode::Details);
+        }
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+    }
+
+    pub fn set_view_mode(&mut self, mode: ToolbarViewMode) {
+        let Some(pane_id) = self.active_pane_id() else {
+            return;
+        };
+        let view = match mode {
+            ToolbarViewMode::Details => ViewMode::Details,
+            ToolbarViewMode::List => ViewMode::List,
+            ToolbarViewMode::Icons => ViewMode::Grid,
+        };
+        if let Some(pane) = self.pane_mut(pane_id) {
+            pane.view = view;
+        }
+        if let Some(files) = self.files.get_mut(&pane_id) {
+            files.set_mode(view);
+        }
+        self.mark_session_dirty();
+        self.sync_shell();
+    }
+
+    pub fn toggle_path_edit(&mut self) {
+        let index = self.shell.panes.iter().position(|view| view.active).or(
+            if self.shell.panes.is_empty() {
+                None
+            } else {
+                Some(0)
+            },
+        );
+        let Some(index) = index else {
+            return;
+        };
+        let view = &mut self.shell.panes[index];
+        let path = view
+            .toolbar
+            .path
+            .segments
+            .last()
+            .map(|segment| segment.path.clone())
+            .unwrap_or_default();
+        view.toolbar.path.editing = match &view.toolbar.path.editing {
+            Some(_) => None,
+            None => Some(PathEdit {
+                text: path,
+                error: Default::default(),
+            }),
+        };
+    }
+
+    pub fn submit_path(&mut self, text: String) {
+        // Validate before closing the field: the path bar renders an inline error
+        // (red border, warning icon, message) and keeps the text editable.
+        let path = match &self.home {
+            Some(home) => nav::expand_home(Path::new(&text), home),
+            None => PathBuf::from(&text),
+        };
+        let path = nav::normalize_path(&path);
+        let error = if !path.exists() {
+            crate::views::breadcrumbs::PathError::NotFound
+        } else if !path.is_dir() {
+            crate::views::breadcrumbs::PathError::NotFolder
+        } else {
+            crate::views::breadcrumbs::PathError::None
+        };
+        if error != crate::views::breadcrumbs::PathError::None {
+            for pane in &mut self.shell.panes {
+                if let Some(edit) = pane.toolbar.path.editing.as_mut() {
+                    edit.error = error;
+                }
+            }
+            return;
+        }
+        for pane in &mut self.shell.panes {
+            pane.toolbar.path.editing = None;
+        }
+        self.navigate(text);
+    }
+
+    pub fn cancel_path_edit(&mut self) {
+        for pane in &mut self.shell.panes {
+            pane.toolbar.path.editing = None;
+        }
+    }
+
+    pub fn toggle_overflow(&mut self) {
+        if let Some(view) = self.shell.panes.iter_mut().find(|view| view.active) {
+            view.toolbar.overflow_open = !view.toolbar.overflow_open;
+        }
+    }
+
+    pub fn toggle_breadcrumb_overflow(&mut self) {
+        if let Some(view) = self.shell.panes.iter_mut().find(|view| view.active) {
+            view.toolbar.path.overflow_open = !view.toolbar.path.overflow_open;
+        }
+    }
+
+    pub fn cancel_operation(&mut self, id: u64) {
+        self.send(Command::CancelOp {
+            id: cajonera_core::OpId(id),
+        });
+    }
+}
+
+impl FilesHost for AppState {
+    fn files(&self) -> &FilesState {
+        self.files_pane()
+            .map(FilesPane::files)
+            .unwrap_or(&self.files_fallback)
+    }
+
+    fn files_mut(&mut self) -> &mut FilesState {
+        self.files_pane_mut().files_mut()
+    }
+
+    fn entries(&self) -> &[FileEntry] {
+        self.files_pane().map(FilesPane::entries).unwrap_or(&[])
+    }
+
+    fn filter_query(&self) -> Option<&str> {
+        self.files_pane().and_then(|pane| pane.filter_query())
+    }
+
+    fn palette(&self) -> &crate::theme::Palette {
+        // ThemeMode::System follows the OS value the view saw last frame.
+        if self.theme_mode == ThemeMode::System {
+            self.theme_mode.resolve(self.system_dark.get()).palette()
+        } else {
+            self.shell.appearance.palette()
+        }
+    }
+
+    fn view_focused(&self) -> bool {
+        self.active_pane_id().is_some()
+    }
+
+    fn open_path(&mut self, path: &Path, _tx: &mut Tx) {
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        // The kind comes from the listing already in memory: a stat here could
+        // block on a slow or network filesystem.
+        if self.entry_kind(path) == Some(cajonera_core::EntryKind::Dir) {
+            self.open_path(pane, path.to_path_buf(), true);
+        } else {
+            self.open_external(path);
+        }
+    }
+
+    fn split_mut(&mut self) -> (&mut FilesState, &[FileEntry]) {
+        self.files_pane_mut().split_mut()
+    }
+
+    fn sort_requested(&mut self, by: SortBy, reverse: bool) {
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        let sort = SortSpec {
+            by,
+            reverse,
+            ..SortSpec::default()
+        };
+        self.request_sort(pane, sort);
+    }
+
+    fn retry_listing(&mut self, _tx: &mut Tx) {
+        self.reload();
+    }
+
+    fn open_parent(&mut self, _tx: &mut Tx) {
+        self.up();
+    }
+}
+// ---- helpers -------------------------------------------------------------------------
+
+fn contains_pane(node: &PaneNode, id: PaneId) -> bool {
+    match node {
+        PaneNode::Leaf(pane) => pane.id == id,
+        PaneNode::Split { first, second, .. } => {
+            contains_pane(first, id) || contains_pane(second, id)
+        }
+    }
+}
+
+fn find_pane(node: &PaneNode, id: PaneId) -> Option<&PaneState> {
+    match node {
+        PaneNode::Leaf(pane) => (pane.id == id).then_some(pane.as_ref()),
+        PaneNode::Split { first, second, .. } => {
+            find_pane(first, id).or_else(|| find_pane(second, id))
+        }
+    }
+}
+
+fn find_pane_mut(node: &mut PaneNode, id: PaneId) -> Option<&mut PaneState> {
+    match node {
+        PaneNode::Leaf(pane) => (pane.id == id).then_some(pane.as_mut()),
+        PaneNode::Split { first, second, .. } => {
+            if let Some(pane) = find_pane_mut(first, id) {
+                Some(pane)
+            } else {
+                find_pane_mut(second, id)
+            }
+        }
+    }
+}
+
+/// Clipboard paste into `directory`: a copy, or a move for a cut.
+fn paste_request(clipboard: &ClipboardState, directory: PathBuf) -> Option<FsOpRequest> {
+    if clipboard.is_empty() {
+        return None;
+    }
+    Some(FsOpRequest {
+        sources: clipboard.sources.clone(),
+        destination: Destination::IntoDir(directory),
+        kind: if clipboard.cut {
+            OpKind::Move
+        } else {
+            OpKind::Copy
+        },
+        options: Default::default(),
+    })
+}
+
+/// An in-place operation (trash, delete) over `sources` inside `directory`.
+fn selection_request(
+    kind: OpKind,
+    sources: Vec<PathBuf>,
+    directory: PathBuf,
+) -> Option<FsOpRequest> {
+    if sources.is_empty() {
+        return None;
+    }
+    Some(FsOpRequest {
+        sources,
+        destination: Destination::IntoDir(directory),
+        kind,
+        options: Default::default(),
+    })
+}
+
+/// A file name the UI can hand to the core: non-empty, not a dot entry and free of
+/// separators or NUL. The core validates again before touching the disk.
+fn valid_entry_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+fn rename_request(path: &Path, name: &str) -> FsOpRequest {
+    let target = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .join(name);
+    FsOpRequest {
+        sources: vec![path.to_path_buf()],
+        destination: Destination::Replace(target),
+        kind: OpKind::Rename,
+        options: Default::default(),
+    }
+}
+
+fn create_request(directory: &Path, name: &str, kind: OpKind) -> Option<FsOpRequest> {
+    if !valid_entry_name(name) {
+        return None;
+    }
+    let target = directory.join(name);
+    Some(FsOpRequest {
+        sources: vec![target.clone()],
+        destination: Destination::Replace(target),
+        kind,
+        options: Default::default(),
+    })
+}
+
+/// Destination roots of one operation, for watcher self-event suppression.
+fn op_roots(request: &FsOpRequest) -> Vec<PathBuf> {
+    if matches!(request.kind, OpKind::Trash | OpKind::Delete) {
+        // These act on every source in place: guard each source's folder.
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for source in &request.sources {
+            if let Some(parent) = source
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                && !roots.iter().any(|root| root == parent)
+            {
+                roots.push(parent.to_path_buf());
+            }
+        }
+        return roots;
+    }
+    match &request.destination {
+        Destination::IntoDir(dir) => vec![dir.clone()],
+        // A replace touches the target and its siblings (temp files, directory
+        // mtime): guard the containing directory. External changes under it are
+        // reconciled by the one rescan emitted when the registration ends.
+        Destination::Replace(path) => vec![
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or(path)
+                .to_path_buf(),
+        ],
+    }
+}
+
+fn entry_by_id(entries: &[FileEntry], id: EntryId) -> Option<&FileEntry> {
+    if let Some(entry) = entries.get(id as usize)
+        && entry.id == id
+    {
+        return Some(entry);
+    }
+    entries.iter().find(|entry| entry.id == id)
+}
+
+pub(crate) fn file_row(entry: &FileEntry) -> FileRow {
+    FileRow {
+        name: entry.display_name().into_owned(),
+        size: entry.size,
+        modified: entry
+            .modified
+            .map(|modified| format_modified(Some(modified))),
+        dir: entry.kind.is_dir(),
+    }
+}
+
+fn content_state(state: &ListingState, has_rows: bool) -> PaneLoadState {
+    match state {
+        ListingState::Loading | ListingState::Streaming => PaneLoadState::Loading,
+        ListingState::Complete => {
+            if has_rows {
+                PaneLoadState::Ready
+            } else {
+                PaneLoadState::Empty
+            }
+        }
+        ListingState::Failed => PaneLoadState::Failed,
+    }
+}
+
+fn pane_title(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn segments(path: &Path, home: Option<&Path>) -> Vec<Segment> {
+    nav::breadcrumbs(path, home)
+        .into_iter()
+        .map(|crumb| Segment {
+            id: crumb.path.display().to_string(),
+            label: crumb.label.clone(),
+            home: crumb.label == "~",
+            current: crumb.path == path,
+            path: crumb.path.display().to_string(),
+        })
+        .collect()
+}
+
+fn toolbar_view(mode: ViewMode) -> ToolbarViewMode {
+    match mode {
+        ViewMode::Details => ToolbarViewMode::Details,
+        ViewMode::List => ToolbarViewMode::List,
+        ViewMode::Grid => ToolbarViewMode::Icons,
+    }
+}
+
+/// Default sort spec from the user configuration.
+pub fn sort_from_config(config: &cajonera_core::config::Config) -> SortSpec {
+    let by = match config.views.default_sort {
+        cajonera_core::config::SortKey::Name => SortBy::Name,
+        cajonera_core::config::SortKey::Size => SortBy::Size,
+        cajonera_core::config::SortKey::Type => SortBy::Type,
+        cajonera_core::config::SortKey::Modified => SortBy::Modified,
+    };
+    SortSpec {
+        by,
+        dirs_first: config.appearance.folders_first,
+        natural: true,
+        reverse: matches!(
+            config.views.default_sort_direction,
+            cajonera_core::config::SortDirection::Desc
+        ),
+    }
+}
+
+/// Session restore mode from the user configuration.
+pub fn restore_mode(config: &cajonera_core::config::Config) -> SessionRestoreMode {
+    match config.general.session_restore {
+        ConfigSessionRestore::Last => SessionRestoreMode::Last,
+        ConfigSessionRestore::Home => SessionRestoreMode::Home,
+    }
+}
+
+/// The user's home directory, from the platform environment.
+pub fn home_dir() -> Option<PathBuf> {
+    let vars: &[&str] = if cfg!(windows) {
+        &["USERPROFILE", "HOME"]
+    } else {
+        &["HOME", "USERPROFILE"]
+    };
+    vars.iter()
+        .find_map(std::env::var_os)
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+}
+
+// ---- off-thread session persistence ------------------------------------------------
+
+#[derive(Default)]
+struct SaverState {
+    pending: Option<SessionSnapshot>,
+    /// Fingerprint of the last written snapshot, so an unchanged workspace never
+    /// rewrites the file.
+    last_saved: Option<String>,
+    revision: u64,
+    stop: bool,
+}
+
+/// Stable comparison key for a snapshot (the model has no PartialEq).
+fn fingerprint(snapshot: &SessionSnapshot) -> Option<String> {
+    toml::to_string(snapshot).ok()
+}
+
+/// Debounced session writer: the UI only replaces one slot; the thread waits for a
+/// quiet period, writes atomically and never rewrites an unchanged snapshot.
+pub struct SessionSaver {
+    slot: Arc<(Mutex<SaverState>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl SessionSaver {
+    pub fn start(store: SessionStore, debounce: Duration) -> Self {
+        let slot = Arc::new((Mutex::new(SaverState::default()), Condvar::new()));
+        let thread_slot = Arc::clone(&slot);
+        let thread = std::thread::Builder::new()
+            .name("cajonera-session-save".to_owned())
+            .spawn(move || saver_loop(store, debounce, thread_slot))
+            .ok();
+        Self { slot, thread }
+    }
+
+    /// Queue the latest snapshot; a newer one replaces it.
+    pub fn schedule(&self, snapshot: SessionSnapshot) {
+        let (lock, condvar) = &*self.slot;
+        let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
+        let fingerprint = fingerprint(&snapshot);
+        if fingerprint.is_some() && state.last_saved == fingerprint {
+            return;
+        }
+        state.pending = Some(snapshot);
+        state.revision = state.revision.wrapping_add(1);
+        condvar.notify_one();
+    }
+}
+
+impl Drop for SessionSaver {
+    fn drop(&mut self) {
+        {
+            let (lock, condvar) = &*self.slot;
+            let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
+            state.stop = true;
+            condvar.notify_all();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn saver_loop(store: SessionStore, debounce: Duration, slot: Arc<(Mutex<SaverState>, Condvar)>) {
+    loop {
+        let snapshot = {
+            let (lock, condvar) = &*slot;
+            let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
+            while state.pending.is_none() && !state.stop {
+                state = condvar
+                    .wait(state)
+                    .unwrap_or_else(|error| error.into_inner());
+            }
+            if state.pending.is_none() {
+                return;
+            }
+            if !state.stop {
+                // Debounce: restart the window whenever a newer snapshot arrives.
+                let mut deadline = Instant::now() + debounce;
+                let mut seen = state.revision;
+                loop {
+                    let now = Instant::now();
+                    if now >= deadline || state.stop {
+                        break;
+                    }
+                    let (next, _) = condvar
+                        .wait_timeout(state, deadline - now)
+                        .unwrap_or_else(|error| error.into_inner());
+                    state = next;
+                    if state.revision != seen {
+                        seen = state.revision;
+                        deadline = Instant::now() + debounce;
+                    }
+                }
+            }
+            match state.pending.take() {
+                Some(snapshot) => {
+                    let fingerprint = fingerprint(&snapshot);
+                    if fingerprint.is_some() && state.last_saved == fingerprint {
+                        None
+                    } else {
+                        Some((snapshot, fingerprint))
+                    }
+                }
+                None => None,
+            }
+        };
+        if let Some((snapshot, fingerprint)) = snapshot {
+            match store.save(&snapshot) {
+                Ok(()) => {
+                    let (lock, _) = &*slot;
+                    let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
+                    state.last_saved = fingerprint;
+                }
+                Err(error) => tracing::warn!(%error, "could not save the session"),
+            }
+        }
+    }
+}
+
+/// Session debounce used by the saver (re-exported for app wiring and tests).
+pub const SAVER_DEBOUNCE: Duration = SESSION_DEBOUNCE;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state_with_pane(path: &Path) -> (AppState, PaneId) {
+        let mut workspace = Workspace::new();
+        workspace.open_tab(path, ViewMode::Details);
+        let pane = workspace.active_pane().map(|pane| pane.id).unwrap();
+        (
+            AppState {
+                workspace,
+                ..AppState::default()
+            },
+            pane,
+        )
+    }
+
+    #[test]
+    fn navigation_keeps_back_and_forward_history() {
+        let start = std::env::temp_dir().join("cajonera-nav-start");
+        let a = std::env::temp_dir().join("cajonera-nav-a");
+        let b = std::env::temp_dir().join("cajonera-nav-b");
+        let (mut state, pane) = state_with_pane(&start);
+
+        state.open_path(pane, a.clone(), true);
+        state.open_path(pane, b.clone(), true);
+        state.back();
+        assert_eq!(
+            state.pane(pane).unwrap().nav.current,
+            nav::normalize_path(&a)
+        );
+        state.forward();
+        assert_eq!(
+            state.pane(pane).unwrap().nav.current,
+            nav::normalize_path(&b)
+        );
+        // Navigating after going back truncates the forward stack.
+        state.back();
+        state.open_path(pane, start.clone(), true);
+        assert!(!state.histories[&pane].can_forward());
+    }
+
+    fn file_entry(id: u32, path: PathBuf) -> FileEntry {
+        FileEntry {
+            id,
+            name: path.file_name().unwrap_or_default().to_os_string(),
+            path,
+            kind: cajonera_core::EntryKind::File,
+            hidden: false,
+            size: None,
+            modified: None,
+            mime: None,
+            icon: String::new(),
+            meta: cajonera_core::MetaState::Pending,
+        }
+    }
+
+    #[test]
+    fn toolbar_query_filters_the_active_pane_and_is_exposed() {
+        let dir = std::env::temp_dir().join("cajonera-filter-test");
+        let (mut state, pane) = state_with_pane(&dir);
+        let entries = vec![
+            file_entry(0, dir.join("alpha.txt")),
+            file_entry(1, dir.join("beta.txt")),
+        ];
+        let mut files = FilesPane::new(crate::theme::Appearance::Dark);
+        files.change_directory(dir, entries);
+        state.files.insert(pane, files);
+        state.shell.panes = vec![crate::views::shell::PaneView {
+            id: pane.0,
+            ..Default::default()
+        }];
+
+        state.shell.panes[0].toolbar.search.query = "beta".into();
+        state.apply_filter();
+        assert_eq!(state.files_pane().unwrap().entries().len(), 1);
+        assert_eq!(state.files_pane().unwrap().filter_query(), Some("beta"));
+
+        // Clearing the field restores the whole listing.
+        state.shell.panes[0].toolbar.search.query.clear();
+        state.apply_filter();
+        assert_eq!(state.files_pane().unwrap().entries().len(), 2);
+        assert_eq!(state.files_pane().unwrap().filter_query(), None);
+    }
+
+    #[test]
+    fn session_saver_flushes_pending_snapshot_on_drop() {
+        let mut root = std::env::temp_dir();
+        root.push(format!(
+            "cajonera-saver-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        let store = SessionStore::new(root.join("session.toml"));
+
+        // A long debounce: only the drop path can write before the assertion.
+        let saver = SessionSaver::start(store.clone(), Duration::from_secs(60));
+        saver.schedule(SessionSnapshot::default());
+        drop(saver);
+
+        assert!(store.load().snapshot.is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn show_hidden_updates_every_visible_pane_and_relists() {
+        let dir = std::env::temp_dir().join("cajonera-hidden-test");
+        let (mut state, first) = state_with_pane(&dir);
+        let second = state
+            .workspace
+            .split_active(
+                cajonera_core::SplitAxis::Horizontal,
+                0.5,
+                &dir,
+                ViewMode::Details,
+            )
+            .expect("second pane");
+        state.sync_shell();
+
+        state.set_show_hidden(true);
+        assert!(state.show_hidden);
+        for pane in [first, second] {
+            assert!(state.pane(pane).unwrap().dir.show_hidden);
+            assert!(
+                state.pane_generations.contains_key(&pane),
+                "pane {pane:?} was not re-listed"
+            );
+            assert!(
+                state.files.contains_key(&pane),
+                "pane {pane:?} did not mount"
+            );
+        }
+        let generation = state.pane_generations[&first];
+        state.set_show_hidden(false);
+        assert!(!state.pane(first).unwrap().dir.show_hidden);
+        assert!(state.pane_generations[&first] > generation);
+        assert!(state.session_dirty);
+    }
+
+    #[test]
+    fn sort_request_is_authoritative_for_pane_view_and_session() {
+        let dir = std::env::temp_dir().join("cajonera-sort-test");
+        let (mut state, pane) = state_with_pane(&dir);
+        state
+            .files
+            .insert(pane, FilesPane::new(crate::theme::Appearance::Dark));
+        let sort = SortSpec {
+            by: SortBy::Size,
+            reverse: true,
+            ..SortSpec::default()
+        };
+
+        state.request_sort(pane, sort);
+
+        let persisted = state.pane(pane).unwrap().dir.sort;
+        assert_eq!(persisted.by, SortBy::Size);
+        assert!(persisted.reverse);
+        let mounted = state.files[&pane].sort();
+        assert_eq!(mounted.by, SortBy::Size);
+        assert!(mounted.reverse);
+        assert!(state.session_dirty);
+    }
+
+    #[test]
+    fn search_hits_are_bounded_and_exposed_to_views() {
+        let (mut state, _) = state_with_pane(&std::env::temp_dir().join("cajonera-search-test"));
+        state.search = Some(SearchUi {
+            id: SearchId(1),
+            generation: Generation(1),
+            query: "needle".into(),
+            hits: Vec::new(),
+            done: false,
+            outcome: None,
+        });
+        let hits: Vec<cajonera_core::SearchHit> = (0..(SEARCH_HIT_LIMIT + 10))
+            .map(|index| cajonera_core::SearchHit {
+                path: PathBuf::from(format!("hit-{index}")),
+                name: format!("hit-{index}").into(),
+                kind: cajonera_core::EntryKind::File,
+                score: index as u32,
+            })
+            .collect();
+
+        state.push_search_hits(SearchId(1), Generation(1), hits);
+
+        assert_eq!(state.search_hits().len(), SEARCH_HIT_LIMIT);
+        assert_eq!(state.search_query(), Some("needle"));
+        assert!(!state.search_done());
+        state.finish_search(SearchId(1), Generation(1), SearchOutcome::Cancelled);
+        assert!(state.search_done());
+        assert!(state.open_search_hit(0));
+        assert!(!state.open_search_hit(SEARCH_HIT_LIMIT));
+    }
+
+    #[test]
+    fn opening_a_folder_search_hit_navigates_the_active_pane() {
+        let dir = std::env::temp_dir().join("cajonera-hit-test");
+        let (mut state, pane) = state_with_pane(&dir);
+        let sub = dir.join("sub");
+        state.search = Some(SearchUi {
+            id: SearchId(1),
+            generation: Generation(1),
+            query: "sub".into(),
+            hits: vec![cajonera_core::SearchHit {
+                path: sub.clone(),
+                name: "sub".into(),
+                kind: cajonera_core::EntryKind::Dir,
+                score: 1,
+            }],
+            done: true,
+            outcome: None,
+        });
+
+        assert!(state.open_search_hit(0));
+
+        assert_eq!(
+            state.pane(pane).unwrap().nav.current,
+            nav::normalize_path(&sub)
+        );
+        assert!(!state.open_search_hit(1));
+    }
+
+    struct TestWake;
+
+    impl cajonera_core::Wake for TestWake {
+        fn wake(&self) {}
+    }
+
+    fn core_state() -> AppState {
+        AppState {
+            core: Some(
+                cajonera_core::CoreHandle::start(
+                    cajonera_core::Config::default(),
+                    Arc::new(TestWake),
+                )
+                .expect("core starts"),
+            ),
+            ..AppState::default()
+        }
+    }
+
+    fn sample_request() -> FsOpRequest {
+        FsOpRequest {
+            sources: vec![PathBuf::from("a")],
+            destination: Destination::IntoDir(PathBuf::from("b")),
+            kind: OpKind::Copy,
+            options: Default::default(),
+        }
+    }
+
+    #[test]
+    fn operation_ids_continue_after_a_journal_seed() {
+        let mut state = core_state();
+        // The seed is the first id the process may use (`next_op_id`).
+        state.seed_operation_ids(42);
+        assert_eq!(state.run_op(sample_request()), Some(42));
+        assert_eq!(state.run_op(sample_request()), Some(43));
+        assert_eq!(state.ops.len(), 2);
+        // A lower seed never rewinds the counter.
+        state.seed_operation_ids(10);
+        assert_eq!(state.run_op(sample_request()), Some(44));
+    }
+
+    #[test]
+    fn journal_recovery_seeds_ids_and_cleanup_needs_confirmation() {
+        let root = std::env::temp_dir().join(format!(
+            "cajonera-recovery-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let leftover = root.join(".cajonera-7-abc.tmp");
+        std::fs::write(&leftover, b"partial").unwrap();
+        let recovery = cajonera_core::fsops::JournalRecovery {
+            ops: vec![cajonera_core::fsops::RecoveredOp {
+                id: cajonera_core::OpId(7),
+                finished: false,
+                kind: "Copy".to_owned(),
+                sources: Vec::new(),
+                destination: None,
+                files_total: None,
+                bytes_total: None,
+                started_at_unix_ms: 0,
+                leftover_temps: vec![leftover.clone()],
+                pending_renames: Vec::new(),
+            }],
+            max_op_id: 7,
+        };
+
+        let mut state = AppState::default();
+        state.install_journal_recovery(recovery);
+        assert_eq!(state.next_op, 8, "the next id follows the recovered max");
+        assert_eq!(state.recovered_operations().len(), 1);
+        assert_eq!(state.journal_cleanup_candidates(), vec![leftover.clone()]);
+
+        // Confirmation is required: nothing is deleted without a request.
+        assert_eq!(state.confirm_journal_cleanup(), (0, 0));
+        assert!(leftover.exists());
+        assert!(state.request_journal_cleanup());
+        state.cancel_journal_cleanup();
+        assert_eq!(state.confirm_journal_cleanup(), (0, 0));
+        assert!(leftover.exists());
+
+        assert!(state.request_journal_cleanup());
+        let (removed, cleared) = state.confirm_journal_cleanup();
+        assert_eq!(removed, 1);
+        assert_eq!(cleared, 0, "no state directory is wired in this state");
+        assert!(!leftover.exists());
+        assert!(state.recovered_operations().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clipboard_and_request_builders_feed_operations() {
+        let dir = std::env::temp_dir().join("cajonera-clipboard-test");
+        let (mut state, pane) = state_with_pane(&dir);
+        let mut files = FilesPane::new(crate::theme::Appearance::Dark);
+        files.change_directory(
+            dir.clone(),
+            vec![
+                file_entry(0, dir.join("a.txt")),
+                file_entry(1, dir.join("b.txt")),
+            ],
+        );
+        files
+            .files_mut()
+            .selection
+            .set_paths([dir.join("a.txt"), dir.join("b.txt")], false);
+        state.files.insert(pane, files);
+
+        assert_eq!(state.copy_selection(), 2);
+        assert!(!state.clipboard.cut);
+        assert_eq!(state.shell.status.clipboard, 2);
+        let request = paste_request(&state.clipboard, dir.clone()).expect("paste request");
+        assert_eq!(request.kind, OpKind::Copy);
+        assert!(matches!(
+            request.destination,
+            Destination::IntoDir(ref path) if path == &dir
+        ));
+
+        assert_eq!(state.cut_selection(), 2);
+        assert!(state.clipboard.cut);
+        assert!(
+            state.files[&pane]
+                .files()
+                .selection
+                .is_cut(&dir.join("a.txt"))
+        );
+        let request = paste_request(&state.clipboard, dir.clone()).expect("move request");
+        assert_eq!(request.kind, OpKind::Move);
+
+        let request = selection_request(OpKind::Trash, vec![dir.join("a.txt")], dir.clone())
+            .expect("trash request");
+        assert_eq!(request.kind, OpKind::Trash);
+        assert!(selection_request(OpKind::Delete, Vec::new(), dir.clone()).is_none());
+
+        assert!(valid_entry_name("ok.txt"));
+        assert!(!valid_entry_name(""));
+        assert!(!valid_entry_name(".."));
+        assert!(!valid_entry_name("a/b"));
+        let rename = rename_request(&dir.join("a.txt"), "c.txt");
+        assert_eq!(rename.kind, OpKind::Rename);
+        assert!(matches!(
+            rename.destination,
+            Destination::Replace(ref target) if target == &dir.join("c.txt")
+        ));
+        let create = create_request(&dir, "new", OpKind::CreateDir).expect("create request");
+        assert!(matches!(
+            create.destination,
+            Destination::Replace(ref target) if target == &dir.join("new")
+        ));
+        assert!(create_request(&dir, "", OpKind::CreateFile).is_none());
+
+        state.clear_clipboard();
+        assert!(state.clipboard.is_empty());
+        assert!(
+            !state.files[&pane]
+                .files()
+                .selection
+                .is_cut(&dir.join("a.txt"))
+        );
+    }
+}
