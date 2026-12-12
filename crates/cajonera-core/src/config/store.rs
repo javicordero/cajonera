@@ -1,0 +1,467 @@
+//! Loading and saving `config.toml` while preserving hand-written unknown keys.
+//!
+//! A load never fails: a missing file is just the defaults, and a broken file yields the
+//! defaults plus an [`ErrorReport`](super::ErrorReport). Saves are atomic.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use toml::{Table, Value};
+
+use super::atomic::{PersistError, atomic_write, preserve_existing};
+use super::issue::{ErrorReport, Issue, Severity, line_number};
+use super::schema::Config;
+
+/// A `config.toml` loaded from disk.
+///
+/// The parsed document is kept next to the typed configuration, so saving merges the
+/// known keys back in and leaves unknown hand-written keys (and sections) untouched.
+/// TOML comments and formatting are not preserved.
+#[derive(Clone, Debug)]
+pub struct ConfigFile {
+    path: PathBuf,
+    document: Table,
+    config: Config,
+    issues: Vec<Issue>,
+    /// The document as last read from disk or written back; `None` after a load error.
+    last_saved: Option<Table>,
+    /// The loaded file could not be interpreted: back it up before the first save.
+    preserve_original: bool,
+}
+
+impl ConfigFile {
+    /// Load `path`, falling back to defaults on any error.
+    pub fn load(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        match fs::read_to_string(&path) {
+            Ok(source) => Self::from_source(path, &source),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::from_source(path, ""),
+            Err(error) => {
+                let issue =
+                    Issue::error(format!("could not read configuration: {error}")).at(path.clone());
+                Self {
+                    path,
+                    document: Table::new(),
+                    config: Config::default(),
+                    issues: vec![issue],
+                    last_saved: None,
+                    preserve_original: true,
+                }
+            }
+        }
+    }
+
+    /// Parse `source` as if it had been read from `path` (used by tests and callers that
+    /// already have the text).
+    pub fn from_source(path: impl Into<PathBuf>, source: &str) -> Self {
+        let path = path.into();
+        match source.parse::<Table>() {
+            Ok(document) => {
+                let (config, mut issues) = Config::from_document(&document);
+                for issue in &mut issues {
+                    if issue.file.is_none() {
+                        issue.file = Some(path.clone());
+                    }
+                }
+                Self {
+                    path,
+                    document: document.clone(),
+                    config,
+                    issues,
+                    last_saved: Some(document),
+                    preserve_original: false,
+                }
+            }
+            Err(error) => {
+                let line = error.span().map(|span| line_number(source, span.start));
+                let issue = Issue::error(error.message().to_string()).at(path.clone());
+                let issue = match line {
+                    Some(line) => issue.on_line(line),
+                    None => issue,
+                };
+                Self {
+                    path,
+                    document: Table::new(),
+                    config: Config::default(),
+                    issues: vec![issue],
+                    last_saved: None,
+                    preserve_original: true,
+                }
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn config_mut(&mut self) -> &mut Config {
+        &mut self.config
+    }
+
+    /// The last loaded/merged TOML document, unknown keys included.
+    pub fn document(&self) -> &Table {
+        &self.document
+    }
+
+    pub fn issues(&self) -> &[Issue] {
+        &self.issues
+    }
+
+    pub fn report(&self) -> ErrorReport {
+        self.issues.iter().cloned().collect()
+    }
+
+    pub fn has_errors(&self) -> bool {
+        self.issues
+            .iter()
+            .any(|issue| issue.severity == Severity::Error)
+    }
+
+    /// Replace the in-memory configuration, clamping values that can be fixed.
+    pub fn set(&mut self, mut config: Config) {
+        self.issues.extend(config.validate());
+        self.config = config;
+    }
+
+    /// Merge the current configuration into the original document and write it
+    /// atomically. Unknown keys from the loaded file survive.
+    ///
+    /// Nothing is written when the merged document equals what was last read or saved,
+    /// and a file that failed to load is copied to a `.bak` sibling before being
+    /// replaced, so a broken hand-written file is never destroyed by a save.
+    pub fn save(&mut self) -> Result<(), PersistError> {
+        let known = self.config.to_document()?;
+        merge_known(&mut self.document, known);
+        if self.last_saved.as_ref() == Some(&self.document) && self.path.exists() {
+            return Ok(());
+        }
+        let text = toml::to_string_pretty(&self.document)?;
+        if self.preserve_original {
+            preserve_existing(&self.path).map_err(|source| PersistError::Io {
+                path: self.path.clone(),
+                source,
+            })?;
+        }
+        atomic_write(&self.path, text.as_bytes()).map_err(|source| PersistError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+        self.last_saved = Some(self.document.clone());
+        self.preserve_original = false;
+        Ok(())
+    }
+}
+
+/// Overlay the known sections/keys on the loaded document, keeping everything else.
+fn merge_known(document: &mut Table, known: Table) {
+    for (section, value) in known {
+        match (document.get_mut(&section), value) {
+            (Some(Value::Table(existing)), Value::Table(fresh)) => {
+                for (key, value) in fresh {
+                    if section == "keymap" && key == "override" {
+                        merge_override(existing, value);
+                    } else {
+                        existing.insert(key, value);
+                    }
+                }
+            }
+            (_, value) => {
+                document.insert(section, value);
+            }
+        }
+    }
+}
+
+/// Merge `[keymap.override]` entry by entry.
+///
+/// The config map is authoritative for string chords (removed overrides disappear), but
+/// hand-written entries that are not strings are kept: they were already reported as
+/// issues on load and must not be destroyed by a save.
+fn merge_override(section: &mut Table, fresh: Value) {
+    let Value::Table(fresh) = fresh else {
+        return;
+    };
+    match section.get_mut("override") {
+        Some(Value::Table(existing)) => {
+            existing.retain(|_, value| !matches!(value, Value::String(_)));
+            for (action, chord) in fresh {
+                existing.insert(action, chord);
+            }
+        }
+        Some(other) => *other = Value::Table(fresh),
+        None => {
+            section.insert("override".to_owned(), Value::Table(fresh));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::fs;
+
+    use super::*;
+    use crate::config::schema::Language;
+
+    fn temp_config(source: &str) -> (tempfile::TempDir, ConfigFile) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, source).unwrap();
+        let file = ConfigFile::load(&path);
+        (dir, file)
+    }
+
+    fn lookup<'a>(table: &'a Table, path: &[&str]) -> Option<&'a Value> {
+        let (first, rest) = path.split_first()?;
+        let mut value = table.get(*first)?;
+        for key in rest {
+            value = value.as_table()?.get(*key)?;
+        }
+        Some(value)
+    }
+
+    #[test]
+    fn missing_file_loads_defaults_without_issues() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = ConfigFile::load(dir.path().join("config.toml"));
+        assert_eq!(*file.config(), Config::default());
+        assert!(file.issues().is_empty());
+    }
+
+    #[test]
+    fn unknown_keys_survive_save() {
+        let source = "\
+[general]
+language = \"es\"
+hand_written = 42
+
+[custom_section]
+keep = \"me\"
+
+[keymap.override]
+\"app.quit\" = \"ctrl+q\"
+";
+        let (_dir, mut file) = temp_config(source);
+        assert_eq!(file.config().general.language, Language::Es);
+        assert!(file.issues().iter().any(|issue| {
+            issue.key.as_deref() == Some("general.hand_written")
+                && issue.file.as_deref() == Some(file.path())
+        }));
+        file.save().unwrap();
+
+        let saved: Table = fs::read_to_string(file.path()).unwrap().parse().unwrap();
+        assert_eq!(
+            lookup(&saved, &["general", "hand_written"]).and_then(Value::as_integer),
+            Some(42)
+        );
+        assert_eq!(
+            lookup(&saved, &["custom_section", "keep"]).and_then(Value::as_str),
+            Some("me")
+        );
+        assert_eq!(
+            lookup(&saved, &["general", "language"]).and_then(Value::as_str),
+            Some("es")
+        );
+        assert_eq!(
+            lookup(&saved, &["keymap", "override", "app.quit"]).and_then(Value::as_str),
+            Some("ctrl+q")
+        );
+        // Every known key is present after a save, even when the file was partial.
+        assert_eq!(
+            lookup(&saved, &["appearance", "icon_size"]).and_then(Value::as_integer),
+            Some(48)
+        );
+    }
+
+    #[test]
+    fn broken_toml_reports_line_and_keeps_defaults() {
+        let (_dir, file) = temp_config("[general\nlanguage = \"es\"\n");
+        assert_eq!(*file.config(), Config::default());
+
+        let report = file.report();
+        assert!(report.has_errors());
+        let issue = &report.issues()[0];
+        assert_eq!(issue.file.as_deref(), Some(file.path()));
+        assert!(issue.line.is_some());
+        assert!(!issue.message.is_empty());
+    }
+
+    #[test]
+    fn section_with_wrong_type_is_reported_and_replaced_on_save() {
+        let (_dir, mut file) = temp_config("general = 5\n");
+        assert_eq!(*file.config(), Config::default());
+        assert_eq!(file.issues().len(), 1);
+        assert!(!file.has_errors());
+
+        file.save().unwrap();
+        let saved: Table = fs::read_to_string(file.path()).unwrap().parse().unwrap();
+        assert_eq!(
+            lookup(&saved, &["general", "language"]).and_then(Value::as_str),
+            Some("en")
+        );
+    }
+
+    #[test]
+    fn set_then_save_persists_changes() {
+        let (_dir, mut file) = temp_config("");
+        let mut config = file.config().clone();
+        config.appearance.icon_size = 64;
+        config
+            .keymap
+            .overrides
+            .insert("app.quit".to_owned(), "ctrl+q".to_owned());
+        file.set(config);
+        file.save().unwrap();
+
+        let reloaded = ConfigFile::load(file.path());
+        assert_eq!(reloaded.config().appearance.icon_size, 64);
+        assert_eq!(
+            reloaded
+                .config()
+                .keymap
+                .overrides
+                .get("app.quit")
+                .map(String::as_str),
+            Some("ctrl+q")
+        );
+    }
+
+    #[test]
+    fn non_string_keymap_entries_survive_save() {
+        let (_dir, mut file) =
+            temp_config("[keymap.override]\n\"app.quit\" = \"ctrl+q\"\n\"broken\" = 7\n");
+        assert_eq!(file.issues().len(), 1);
+        assert_eq!(file.config().keymap.overrides.len(), 1);
+
+        file.config_mut().keymap.overrides.clear();
+        file.config_mut()
+            .keymap
+            .overrides
+            .insert("app.open".to_owned(), "ctrl+o".to_owned());
+        file.save().unwrap();
+
+        let saved: Table = fs::read_to_string(file.path()).unwrap().parse().unwrap();
+        // The stale string chord is gone; the non-string hand-written entry is kept.
+        assert_eq!(lookup(&saved, &["keymap", "override", "app.quit"]), None);
+        assert_eq!(
+            lookup(&saved, &["keymap", "override", "broken"]).and_then(Value::as_integer),
+            Some(7)
+        );
+        assert_eq!(
+            lookup(&saved, &["keymap", "override", "app.open"]).and_then(Value::as_str),
+            Some("ctrl+o")
+        );
+    }
+
+    #[test]
+    fn failed_save_leaves_existing_files_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        fs::write(&blocker, "not a directory").unwrap();
+
+        let mut file = ConfigFile::from_source(
+            blocker.join("config.toml"),
+            "[general]\nlanguage = \"es\"\n",
+        );
+        assert!(file.save().is_err());
+        assert_eq!(fs::read_to_string(&blocker).unwrap(), "not a directory");
+        let entries: Vec<OsString> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![OsString::from("blocker")]);
+    }
+
+    #[test]
+    fn unreadable_config_reports_an_error_and_uses_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory cannot be read as a file.
+        let file = ConfigFile::load(dir.path());
+        assert_eq!(*file.config(), Config::default());
+        assert!(file.has_errors());
+        assert_eq!(file.report().len(), 1);
+    }
+
+    #[test]
+    fn save_leaves_no_temp_files() {
+        let (_dir, mut file) = temp_config("[general]\nlanguage = \"es\"\n");
+        file.save().unwrap();
+
+        let entries: Vec<OsString> = fs::read_dir(file.path().parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![OsString::from("config.toml")]);
+    }
+
+    #[test]
+    fn unchanged_save_leaves_the_file_untouched() {
+        let text = toml::to_string_pretty(&Config::default().to_document().unwrap()).unwrap();
+        let source = format!("# hand-written comment\n{text}");
+        let (_dir, mut file) = temp_config(&source);
+        assert!(file.issues().is_empty());
+
+        file.save().unwrap();
+        // No write happened, so comments and formatting survive a no-op save.
+        assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
+    }
+
+    #[test]
+    fn unchanged_save_recreates_a_deleted_file() {
+        let text = toml::to_string_pretty(&Config::default().to_document().unwrap()).unwrap();
+        let (_dir, mut file) = temp_config(&text);
+        fs::remove_file(file.path()).unwrap();
+
+        file.save().unwrap();
+        assert!(file.path().is_file());
+    }
+
+    #[test]
+    fn broken_config_is_backed_up_before_save() {
+        let source = "[general\nlanguage = \"es\"\n";
+        let (_dir, mut file) = temp_config(source);
+        assert!(file.has_errors());
+
+        file.save().unwrap();
+        let backup = file.path().parent().unwrap().join("config.toml.bak");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), source);
+        // The rewritten file is valid again.
+        assert!(ConfigFile::load(file.path()).issues().is_empty());
+    }
+
+    #[test]
+    fn a_repaired_file_is_not_backed_up_again() {
+        let (_dir, mut file) = temp_config("not = [ valid");
+        file.save().unwrap();
+        file.save().unwrap();
+
+        let backups = fs::read_dir(file.path().parent().unwrap())
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".bak")
+            })
+            .count();
+        assert_eq!(backups, 1);
+    }
+
+    #[test]
+    fn saving_over_an_unreadable_path_fails_without_destroying_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = ConfigFile::load(dir.path());
+        assert!(file.has_errors());
+
+        assert!(file.save().is_err());
+        assert!(dir.path().is_dir());
+    }
+}

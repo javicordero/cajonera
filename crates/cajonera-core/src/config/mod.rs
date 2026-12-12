@@ -1,0 +1,183 @@
+//! Configuration and persistence (architecture §11, features §9–§10).
+//!
+//! - [`Config`] + [`ConfigFile`]: `config.toml` schema, defaults, validation, atomic save
+//!   that preserves hand-written unknown keys and skips unchanged writes.
+//! - [`SessionStore`]: `session.toml` (schema-versioned, atomic, debounced via
+//!   [`DebouncedSave`]); a file that cannot be interpreted is copied to a `.bak`
+//!   sibling before a save replaces it.
+//! - [`Paths`]: the XDG layout, plus the journal and cache directory helpers.
+//!
+//! Everything is UI-free and injectable: the store APIs take an explicit path, so tests
+//! use tempfile roots and never touch the real home directory.
+
+mod atomic;
+mod issue;
+mod schema;
+mod session;
+mod store;
+
+pub use atomic::{PersistError, atomic_write};
+pub use issue::{ErrorReport, Issue, Severity};
+pub use schema::{
+    Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, General, ICON_SIZE_MAX, ICON_SIZE_MIN,
+    Keymap, Language, Navigation, Search, SessionRestore, SortDirection, SortKey, TERMINAL_AUTO,
+    Theme, Views,
+};
+pub use session::{DebouncedSave, SESSION_DEBOUNCE, SessionLoad, SessionNotice, SessionStore};
+pub use store::ConfigFile;
+
+use std::path::{Path, PathBuf};
+
+/// Directory name under each XDG/known-folder root.
+pub const APP_DIR: &str = "cajonera";
+
+/// Why the per-user directories could not be resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "could not resolve the user's home directory; pass explicit directories with Paths::with_roots"
+)]
+pub struct PathsError;
+
+/// The per-user directories Cajonera reads and writes.
+///
+/// On Linux these follow XDG: `$XDG_CONFIG_HOME/cajonera`,
+/// `$XDG_STATE_HOME/cajonera` and `$XDG_CACHE_HOME/cajonera` (defaults
+/// `~/.config`, `~/.local/state`, `~/.cache`). On Windows `directories` maps them to
+/// `%APPDATA%\cajonera` for config and `%LOCALAPPDATA%\cajonera` for state/cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paths {
+    config_dir: PathBuf,
+    state_dir: PathBuf,
+    cache_dir: PathBuf,
+}
+
+impl Paths {
+    /// Resolve the real per-user directories of this machine.
+    ///
+    /// Fails instead of guessing: a relative fallback would silently write into the
+    /// working directory. Callers that cannot provide a home use [`Paths::with_roots`].
+    pub fn discover() -> Result<Self, PathsError> {
+        let base = directories::BaseDirs::new().ok_or(PathsError)?;
+        let state_root = base
+            .state_dir()
+            .map_or_else(|| base.data_local_dir().to_path_buf(), Path::to_path_buf);
+        Ok(Self {
+            config_dir: base.config_dir().join(APP_DIR),
+            state_dir: state_root.join(APP_DIR),
+            cache_dir: base.cache_dir().join(APP_DIR),
+        })
+    }
+
+    /// Explicit roots, for tests and embedders (never touches the environment).
+    pub fn with_roots(
+        config_dir: impl Into<PathBuf>,
+        state_dir: impl Into<PathBuf>,
+        cache_dir: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            config_dir: config_dir.into(),
+            state_dir: state_dir.into(),
+            cache_dir: cache_dir.into(),
+        }
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    pub fn state_dir(&self) -> &Path {
+        &self.state_dir
+    }
+
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir
+    }
+
+    /// `$XDG_CONFIG_HOME/cajonera/config.toml`
+    pub fn config_file(&self) -> PathBuf {
+        self.config_dir.join("config.toml")
+    }
+
+    /// `$XDG_STATE_HOME/cajonera/session.toml` (features §9; TOML, not JSON)
+    pub fn session_file(&self) -> PathBuf {
+        self.state_dir.join("session.toml")
+    }
+
+    /// `$XDG_STATE_HOME/cajonera/journal/`: the directory where `fsops` writes one
+    /// append-only JSONL journal per operation (`op-<id>.jsonl`, one record per line).
+    /// Architecture §11.1's `journal.jsonl` names the aggregate format; the per-job
+    /// files live inside this directory.
+    pub fn journal_dir(&self) -> PathBuf {
+        self.state_dir.join("journal")
+    }
+}
+
+/// The default `config.toml` path on this machine.
+pub fn config_path() -> Result<PathBuf, PathsError> {
+    Ok(Paths::discover()?.config_file())
+}
+
+/// The default `session.toml` path on this machine.
+pub fn session_path() -> Result<PathBuf, PathsError> {
+    Ok(Paths::discover()?.session_file())
+}
+
+/// The default journal directory on this machine.
+pub fn journal_dir() -> Result<PathBuf, PathsError> {
+    Ok(Paths::discover()?.journal_dir())
+}
+
+/// The default cache directory on this machine.
+pub fn cache_dir() -> Result<PathBuf, PathsError> {
+    Ok(Paths::discover()?.cache_dir().to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_layout_uses_injected_roots() {
+        // Tests pass roots explicitly instead of mutating XDG environment variables.
+        let paths = Paths::with_roots("cfg", "state", "cache");
+        assert_eq!(paths.config_file(), Path::new("cfg").join("config.toml"));
+        assert_eq!(
+            paths.session_file(),
+            Path::new("state").join("session.toml")
+        );
+        assert_eq!(paths.journal_dir(), Path::new("state").join("journal"));
+        assert_eq!(paths.cache_dir(), Path::new("cache"));
+    }
+
+    #[test]
+    fn discover_lands_under_the_application_directory() {
+        // The `directories` crate resolves XDG variables on Linux and known folders on
+        // Windows; the exact root depends on the host, the suffix does not.
+        let paths = Paths::discover().expect("this host resolves a home directory");
+        assert!(paths.config_dir().ends_with(APP_DIR));
+        assert!(paths.state_dir().ends_with(APP_DIR));
+        assert!(paths.cache_dir().ends_with(APP_DIR));
+        assert!(
+            paths
+                .config_file()
+                .ends_with(Path::new(APP_DIR).join("config.toml"))
+        );
+        assert!(
+            paths
+                .session_file()
+                .ends_with(Path::new(APP_DIR).join("session.toml"))
+        );
+        assert!(
+            paths
+                .journal_dir()
+                .ends_with(Path::new(APP_DIR).join("journal"))
+        );
+    }
+
+    #[test]
+    fn paths_error_is_documented_and_displayable() {
+        let message = PathsError.to_string();
+        assert!(message.contains("home directory"));
+        assert!(message.contains("with_roots"));
+    }
+}

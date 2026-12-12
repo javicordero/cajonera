@@ -1,0 +1,653 @@
+//! The `config.toml` schema, its defaults and its validation.
+//!
+//! `docs/features.md` §10 is normative for keys and defaults; `docs/architecture.md` §11
+//! describes the file. Partial files work because every section and field defaults.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use toml::{Table, Value};
+
+use super::issue::Issue;
+
+/// Default `appearance.icon_size` (features §10).
+pub const DEFAULT_ICON_SIZE: u16 = 48;
+/// Smallest accepted icon size.
+pub const ICON_SIZE_MIN: u16 = 16;
+/// Largest accepted icon size.
+pub const ICON_SIZE_MAX: u16 = 256;
+/// `navigation.terminal` value that means "auto-detect the terminal".
+pub const TERMINAL_AUTO: &str = "auto";
+
+/// Sections and keys Cajonera understands (features §10). Anything else is reported as a
+/// warning but kept in the file, so hand-written keys survive a save (architecture §11.2).
+const KNOWN_KEYS: &[(&str, &[&str])] = &[
+    ("general", &["language", "session_restore"]),
+    (
+        "appearance",
+        &["theme", "icon_size", "show_hidden", "folders_first"],
+    ),
+    (
+        "views",
+        &["default_mode", "default_sort", "default_sort_direction"],
+    ),
+    ("search", &["recursive_default"]),
+    ("navigation", &["terminal"]),
+    ("keymap", &["override"]),
+];
+
+macro_rules! setting_enum {
+    (
+        $(#[$meta:meta])*
+        $name:ident {
+            $( $variant:ident => $text:literal ),+ $(,)?
+        }
+        default $default:ident
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum $name {
+            $( $variant, )+
+        }
+
+        impl $name {
+            /// Every accepted spelling, in documentation order.
+            pub const ALL: &'static [Self] = &[ $( Self::$variant, )+ ];
+
+            /// The TOML spelling.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $text, )+
+                }
+            }
+
+            /// Case-insensitive parse; `None` for anything else.
+            pub fn from_name(value: &str) -> Option<Self> {
+                let value = value.trim();
+                $( if value.eq_ignore_ascii_case($text) { return Some(Self::$variant); } )+
+                None
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::$default
+            }
+        }
+
+        impl Setting for $name {
+            fn parse(value: &str) -> Option<Self> {
+                $name::from_name(value)
+            }
+
+            fn label(self) -> &'static str {
+                $name::name(self)
+            }
+
+            fn options() -> String {
+                Self::ALL
+                    .iter()
+                    .map(|choice| choice.label())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        }
+    };
+}
+
+setting_enum! {
+    /// UI language (`docs/i18n.md` §2).
+    Language { En => "en", Es => "es" } default En
+}
+
+setting_enum! {
+    /// Session restore mode (features §9).
+    SessionRestore { Last => "last", Home => "home" } default Last
+}
+
+setting_enum! {
+    /// Color scheme.
+    Theme { Dark => "dark", Light => "light", System => "system" } default Dark
+}
+
+setting_enum! {
+    /// View for new panes (the config spelling: `icons`, not the model's `grid`).
+    DefaultView { Details => "details", List => "list", Icons => "icons" } default Details
+}
+
+setting_enum! {
+    /// Sort key for new panes.
+    SortKey { Name => "name", Size => "size", Type => "type", Modified => "modified" } default Name
+}
+
+setting_enum! {
+    /// Sort direction for new panes.
+    SortDirection { Asc => "asc", Desc => "desc" } default Asc
+}
+
+/// Enums that can be read from a TOML string with a fallback to their default.
+trait Setting: Default + Copy {
+    fn parse(value: &str) -> Option<Self>;
+    fn label(self) -> &'static str;
+    fn options() -> String;
+}
+
+/// `[general]`
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    pub language: Language,
+    pub session_restore: SessionRestore,
+}
+
+/// `[appearance]`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub theme: Theme,
+    pub icon_size: u16,
+    pub show_hidden: bool,
+    pub folders_first: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            icon_size: DEFAULT_ICON_SIZE,
+            show_hidden: false,
+            folders_first: true,
+        }
+    }
+}
+
+/// `[views]`
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Views {
+    pub default_mode: DefaultView,
+    pub default_sort: SortKey,
+    pub default_sort_direction: SortDirection,
+}
+
+/// `[search]`
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Search {
+    pub recursive_default: bool,
+}
+
+/// `[navigation]`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Navigation {
+    pub terminal: String,
+}
+
+impl Default for Navigation {
+    fn default() -> Self {
+        Self {
+            terminal: TERMINAL_AUTO.to_owned(),
+        }
+    }
+}
+
+impl Navigation {
+    /// The configured terminal command, or `None` when auto-detection should run.
+    pub fn terminal_command(&self) -> Option<&str> {
+        let command = self.terminal.trim();
+        (!command.is_empty() && !command.eq_ignore_ascii_case(TERMINAL_AUTO)).then_some(command)
+    }
+}
+
+/// `[keymap]`
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keymap {
+    /// Action → chord overrides (`docs/shortcuts.md`).
+    #[serde(rename = "override")]
+    pub overrides: BTreeMap<String, String>,
+}
+
+/// The complete user configuration: exactly the keys of features §10.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub general: General,
+    pub appearance: Appearance,
+    pub views: Views,
+    pub search: Search,
+    pub navigation: Navigation,
+    pub keymap: Keymap,
+}
+
+impl Config {
+    /// Read every known key from a TOML document.
+    ///
+    /// Unknown keys are ignored here (the caller keeps the document for the next save).
+    /// Broken values are reported and replaced by their defaults; out-of-range numbers
+    /// are clamped. This never fails.
+    pub fn from_document(document: &Table) -> (Self, Vec<Issue>) {
+        let mut issues = Vec::new();
+        let mut config = Self::default();
+
+        let general = section(document, "general", &mut issues);
+        config.general.language =
+            take_setting(general, "language", "general.language", &mut issues);
+        config.general.session_restore = take_setting(
+            general,
+            "session_restore",
+            "general.session_restore",
+            &mut issues,
+        );
+
+        let appearance = section(document, "appearance", &mut issues);
+        config.appearance.theme =
+            take_setting(appearance, "theme", "appearance.theme", &mut issues);
+        config.appearance.icon_size = take_icon_size(appearance, &mut issues);
+        config.appearance.show_hidden = take_bool(
+            appearance,
+            "show_hidden",
+            "appearance.show_hidden",
+            false,
+            &mut issues,
+        );
+        config.appearance.folders_first = take_bool(
+            appearance,
+            "folders_first",
+            "appearance.folders_first",
+            true,
+            &mut issues,
+        );
+
+        let views = section(document, "views", &mut issues);
+        config.views.default_mode =
+            take_setting(views, "default_mode", "views.default_mode", &mut issues);
+        config.views.default_sort =
+            take_setting(views, "default_sort", "views.default_sort", &mut issues);
+        config.views.default_sort_direction = take_setting(
+            views,
+            "default_sort_direction",
+            "views.default_sort_direction",
+            &mut issues,
+        );
+
+        let search = section(document, "search", &mut issues);
+        config.search.recursive_default = take_bool(
+            search,
+            "recursive_default",
+            "search.recursive_default",
+            false,
+            &mut issues,
+        );
+
+        let navigation = section(document, "navigation", &mut issues);
+        config.navigation.terminal =
+            take_string(navigation, "terminal", "navigation.terminal", &mut issues)
+                .unwrap_or_else(|| TERMINAL_AUTO.to_owned());
+
+        let keymap = section(document, "keymap", &mut issues);
+        config.keymap.overrides = take_keymap(keymap, &mut issues);
+
+        warn_unknown_keys(document, &mut issues);
+
+        (config, issues)
+    }
+
+    /// The full TOML document for this configuration (all known keys).
+    pub fn to_document(&self) -> Result<Table, toml::ser::Error> {
+        Table::try_from(self)
+    }
+
+    /// Clamp values that can be fixed programmatically, reporting each fix.
+    pub fn validate(&mut self) -> Vec<Issue> {
+        let mut issues = Vec::new();
+        if !(ICON_SIZE_MIN..=ICON_SIZE_MAX).contains(&self.appearance.icon_size) {
+            let clamped = self
+                .appearance
+                .icon_size
+                .clamp(ICON_SIZE_MIN, ICON_SIZE_MAX);
+            issues.push(Issue::warning(
+                "appearance.icon_size",
+                format!(
+                    "{} is outside {ICON_SIZE_MIN}..={ICON_SIZE_MAX}; using {clamped}",
+                    self.appearance.icon_size
+                ),
+            ));
+            self.appearance.icon_size = clamped;
+        }
+        issues
+    }
+}
+
+fn section<'a>(document: &'a Table, name: &str, issues: &mut Vec<Issue>) -> Option<&'a Table> {
+    match document.get(name) {
+        None => None,
+        Some(Value::Table(table)) => Some(table),
+        Some(other) => {
+            issues.push(Issue::warning(
+                name,
+                format!(
+                    "expected a table, found {}; using defaults",
+                    describe(other)
+                ),
+            ));
+            None
+        }
+    }
+}
+
+fn describe(value: &Value) -> &'static str {
+    match value {
+        Value::String(_) => "a string",
+        Value::Integer(_) => "an integer",
+        Value::Float(_) => "a float",
+        Value::Boolean(_) => "a boolean",
+        Value::Datetime(_) => "a datetime",
+        Value::Array(_) => "an array",
+        Value::Table(_) => "a table",
+    }
+}
+
+fn take_bool(
+    section: Option<&Table>,
+    key: &str,
+    path: &str,
+    default: bool,
+    issues: &mut Vec<Issue>,
+) -> bool {
+    match section.and_then(|table| table.get(key)) {
+        None => default,
+        Some(Value::Boolean(value)) => *value,
+        Some(other) => {
+            issues.push(Issue::warning(
+                path,
+                format!("expected a boolean, found {}", describe(other)),
+            ));
+            default
+        }
+    }
+}
+
+fn take_string(
+    section: Option<&Table>,
+    key: &str,
+    path: &str,
+    issues: &mut Vec<Issue>,
+) -> Option<String> {
+    match section.and_then(|table| table.get(key)) {
+        None => None,
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(other) => {
+            issues.push(Issue::warning(
+                path,
+                format!("expected a string, found {}", describe(other)),
+            ));
+            None
+        }
+    }
+}
+
+fn take_setting<T: Setting>(
+    section: Option<&Table>,
+    key: &str,
+    path: &str,
+    issues: &mut Vec<Issue>,
+) -> T {
+    let Some(text) = take_string(section, key, path, issues) else {
+        return T::default();
+    };
+    match T::parse(&text) {
+        Some(value) => value,
+        None => {
+            let default = T::default();
+            issues.push(Issue::warning(
+                path,
+                format!(
+                    "unknown value `{text}` (expected {}); using `{}`",
+                    T::options(),
+                    default.label()
+                ),
+            ));
+            default
+        }
+    }
+}
+
+fn take_icon_size(section: Option<&Table>, issues: &mut Vec<Issue>) -> u16 {
+    match section.and_then(|table| table.get("icon_size")) {
+        None => DEFAULT_ICON_SIZE,
+        Some(Value::Integer(size)) => {
+            let clamped = (*size).clamp(i64::from(ICON_SIZE_MIN), i64::from(ICON_SIZE_MAX)) as u16;
+            if i64::from(clamped) != *size {
+                issues.push(Issue::warning(
+                    "appearance.icon_size",
+                    format!("{size} is outside {ICON_SIZE_MIN}..={ICON_SIZE_MAX}; using {clamped}"),
+                ));
+            }
+            clamped
+        }
+        Some(other) => {
+            issues.push(Issue::warning(
+                "appearance.icon_size",
+                format!("expected an integer, found {}", describe(other)),
+            ));
+            DEFAULT_ICON_SIZE
+        }
+    }
+}
+
+fn take_keymap(section: Option<&Table>, issues: &mut Vec<Issue>) -> BTreeMap<String, String> {
+    let Some(value) = section.and_then(|table| table.get("override")) else {
+        return BTreeMap::new();
+    };
+    let Some(table) = value.as_table() else {
+        issues.push(Issue::warning(
+            "keymap.override",
+            format!("expected a table, found {}", describe(value)),
+        ));
+        return BTreeMap::new();
+    };
+    let mut overrides = BTreeMap::new();
+    for (action, chord) in table {
+        match chord.as_str() {
+            Some(chord) => {
+                overrides.insert(action.clone(), chord.to_owned());
+            }
+            None => issues.push(Issue::warning(
+                format!("keymap.override.{action}"),
+                format!("expected a string chord, found {}", describe(chord)),
+            )),
+        }
+    }
+    overrides
+}
+
+/// Report keys outside the features §10 schema. They stay in the document (the save
+/// merges known keys only), so this is a warning, never a startup failure.
+fn warn_unknown_keys(document: &Table, issues: &mut Vec<Issue>) {
+    for (section, value) in document {
+        let known = KNOWN_KEYS
+            .iter()
+            .find(|(name, _)| *name == section.as_str())
+            .map(|(_, keys)| *keys);
+        let Some(known) = known else {
+            issues.push(Issue::warning(
+                section,
+                "unknown key; ignored (kept on save)",
+            ));
+            continue;
+        };
+        let Some(table) = value.as_table() else {
+            continue; // already reported as "expected a table"
+        };
+        for key in table.keys() {
+            if section == "keymap" && key == "override" {
+                continue; // action names are user data, not schema keys
+            }
+            if !known.contains(&key.as_str()) {
+                issues.push(Issue::warning(
+                    format!("{section}.{key}"),
+                    "unknown key; ignored (kept on save)",
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Severity;
+
+    fn parse(source: &str) -> (Config, Vec<Issue>) {
+        let document: Table = source.parse().expect("test TOML must be valid");
+        Config::from_document(&document)
+    }
+
+    #[test]
+    fn defaults_match_the_settings_table() {
+        let config = Config::default();
+        assert_eq!(config.general.language, Language::En);
+        assert_eq!(config.general.session_restore, SessionRestore::Last);
+        assert_eq!(config.appearance.theme, Theme::Dark);
+        assert_eq!(config.appearance.icon_size, 48);
+        assert!(!config.appearance.show_hidden);
+        assert!(config.appearance.folders_first);
+        assert_eq!(config.views.default_mode, DefaultView::Details);
+        assert_eq!(config.views.default_sort, SortKey::Name);
+        assert_eq!(config.views.default_sort_direction, SortDirection::Asc);
+        assert!(!config.search.recursive_default);
+        assert_eq!(config.navigation.terminal, "auto");
+        assert_eq!(config.navigation.terminal_command(), None);
+        assert!(config.keymap.overrides.is_empty());
+    }
+
+    #[test]
+    fn defaults_roundtrip_through_toml() {
+        let config = Config::default();
+        let document = config.to_document().unwrap();
+        let text = toml::to_string_pretty(&document).unwrap();
+        let reparsed: Config = toml::from_str(&text).unwrap();
+        assert_eq!(reparsed, config);
+
+        let (from_document, issues) = Config::from_document(&document);
+        assert_eq!(from_document, config);
+        assert!(issues.is_empty());
+    }
+
+    #[test]
+    fn partial_file_keeps_defaults() {
+        let (config, issues) = parse("[general]\nlanguage = \"es\"\n");
+        assert_eq!(config.general.language, Language::Es);
+        assert_eq!(config.general.session_restore, SessionRestore::Last);
+        assert_eq!(config.appearance.icon_size, 48);
+        assert!(issues.is_empty());
+    }
+
+    #[test]
+    fn icon_size_is_clamped() {
+        let (config, issues) = parse("[appearance]\nicon_size = 9999\n");
+        assert_eq!(config.appearance.icon_size, 256);
+        assert_eq!(issues.len(), 1);
+
+        let (config, issues) = parse("[appearance]\nicon_size = 4\n");
+        assert_eq!(config.appearance.icon_size, 16);
+        assert_eq!(issues.len(), 1);
+
+        let (config, issues) = parse("[appearance]\nicon_size = \"big\"\n");
+        assert_eq!(config.appearance.icon_size, 48);
+        assert_eq!(issues.len(), 1);
+    }
+
+    #[test]
+    fn invalid_enums_fall_back_to_defaults() {
+        let (config, issues) = parse(
+            "[general]\nlanguage = \"fr\"\n[appearance]\ntheme = \"neon\"\n[views]\ndefault_mode = 3\n",
+        );
+        assert_eq!(config.general.language, Language::En);
+        assert_eq!(config.appearance.theme, Theme::Dark);
+        assert_eq!(config.views.default_mode, DefaultView::Details);
+        assert_eq!(issues.len(), 3);
+    }
+
+    #[test]
+    fn enums_accept_any_case() {
+        let (config, issues) =
+            parse("[general]\nlanguage = \"ES\"\n[appearance]\ntheme = \"Light\"\n");
+        assert_eq!(config.general.language, Language::Es);
+        assert_eq!(config.appearance.theme, Theme::Light);
+        assert!(issues.is_empty());
+    }
+
+    #[test]
+    fn unknown_keys_warn_but_do_not_fail() {
+        let (config, issues) = parse(
+            "[general]\nlanguage = \"es\"\nhand_written = 1\n[custom]\nx = 2\n[keymap.override]\n\"app.quit\" = \"ctrl+q\"\n",
+        );
+        assert_eq!(config.general.language, Language::Es);
+        assert_eq!(issues.len(), 2);
+        assert!(
+            issues
+                .iter()
+                .all(|issue| issue.severity == Severity::Warning)
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.key.as_deref() == Some("general.hand_written"))
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.key.as_deref() == Some("custom"))
+        );
+    }
+
+    #[test]
+    fn negative_icon_size_is_clamped() {
+        let (config, issues) = parse("[appearance]\nicon_size = -5\n");
+        assert_eq!(config.appearance.icon_size, 16);
+        assert_eq!(issues.len(), 1);
+    }
+
+    #[test]
+    fn booleans_with_wrong_type_keep_default() {
+        let (config, issues) = parse("[appearance]\nfolders_first = \"yes\"\nshow_hidden = 1\n");
+        assert!(config.appearance.folders_first);
+        assert!(!config.appearance.show_hidden);
+        assert_eq!(issues.len(), 2);
+    }
+
+    #[test]
+    fn keymap_override_parses_and_skips_bad_chords() {
+        let (config, issues) =
+            parse("[keymap.override]\n\"app.quit\" = \"ctrl+q\"\n\"app.open\" = 7\n");
+        assert_eq!(config.keymap.overrides.len(), 1);
+        assert_eq!(
+            config.keymap.overrides.get("app.quit").map(String::as_str),
+            Some("ctrl+q")
+        );
+        assert_eq!(issues.len(), 1);
+    }
+
+    #[test]
+    fn terminal_auto_means_detect() {
+        assert_eq!(Navigation::default().terminal_command(), None);
+        let navigation = Navigation {
+            terminal: "konsole --workdir %d".to_owned(),
+        };
+        assert_eq!(navigation.terminal_command(), Some("konsole --workdir %d"));
+    }
+
+    #[test]
+    fn validate_clamps_programmatic_values() {
+        let mut config = Config::default();
+        config.appearance.icon_size = 1000;
+        let issues = config.validate();
+        assert_eq!(config.appearance.icon_size, 256);
+        assert_eq!(issues.len(), 1);
+        assert!(config.validate().is_empty());
+    }
+}
