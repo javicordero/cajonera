@@ -1,0 +1,77 @@
+[package]
+name = "cajonera-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Cajonera core services and contracts (no Rune, GPU or window)."
+
+[dependencies]
+# model / events / ids / core: channels, serialization, errors, logs
+crossbeam-channel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# fs: listing, metadata, sort (non-UTF-8 names, timestamps, parallel stat)
+bstr.workspace = true
+file-id.workspace = true
+rayon.workspace = true
+same-file.workspace = true
+
+# fsops: copy/move/trash/delete, temporary files, progress
+tempfile.workspace = true
+trash.workspace = true
+
+# watch: debounced notify watcher
+notify.workspace = true
+notify-debouncer-full.workspace = true
+
+# search: matcher, filters, recursive walk
+globset.workspace = true
+ignore.workspace = true
+nucleo-matcher.workspace = true
+
+# mime: extension guess + magic sniff
+infer.workspace = true
+mime_guess.workspace = true
+
+# thumb: decode/resize, EXIF, SVG
+fast_image_resize.workspace = true
+image.workspace = true
+kamadak-exif.workspace = true
+resvg.workspace = true
+
+# config / session / state: XDG paths, TOML config, JSON session
+directories.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+# concurrency: shared caches behind parking_lot
+parking_lot.workspace = true
+
+# mounts: cross-platform volume snapshot
+sysinfo.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# desktop / platform: .desktop entries, icons, XDG paths, Unix metadata
+freedesktop-desktop-entry.workspace = true
+freedesktop-icons.workspace = true
+open.workspace = true
+rustix.workspace = true
+xattr.workspace = true
+xdg.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Linux integration: udisks2 / portals over zbus
+zbus.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Windows platform boundary
+dunce.workspace = true
+open.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

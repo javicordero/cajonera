@@ -1,0 +1,95 @@
+[workspace]
+members = ["crates/cajonera-core", "crates/cajonera"]
+resolver = "3"
+
+[workspace.lints]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+
+[workspace.dependencies]
+# The UI framework: one git URL and one rev everywhere (see [patch.crates-io]).
+rune = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
+
+# Local crates.
+cajonera-core = { path = "crates/cajonera-core" }
+
+# Third-party versions follow docs/research/rust-crates.md. They are declared here once;
+# members opt in with "dep.workspace = true" (also from target-specific sections).
+# errors & logging
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# config & state
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+serde_json = "1"
+
+# fs operations
+same-file = "1"
+file-id = "0.2"
+tempfile = "3"
+
+# traversal
+ignore = "0.4"
+
+# watching
+notify = "9"
+notify-debouncer-full = "0.8"
+
+# mime
+mime_guess = "2"
+infer = "0.22"
+
+# thumbnails
+image = { version = "0.25", default-features = false, features = [
+    "png", "jpeg", "gif", "webp", "bmp", "ico", "tiff",
+] }
+fast_image_resize = "6"
+kamadak-exif = "0.6"
+resvg = "0.51"
+
+# search
+nucleo-matcher = "0.3"
+globset = "0.4"
+
+# desktop / directories
+trash = "5"
+directories = "6"
+sysinfo = "0.40"
+
+# concurrency
+rayon = "1"
+crossbeam-channel = "0.5"
+parking_lot = "0.13"
+
+# i18n & formatting
+rust-i18n = "4"
+sys-locale = "0.3"
+human_bytes = "0.4"
+jiff = "1"
+
+# paths & text
+bstr = "1"
+xdg = "3"
+freedesktop-desktop-entry = "0.8"
+freedesktop-icons = "0.4"
+xattr = "1"
+rustix = { version = "1", features = ["fs"] }
+zbus = "6"
+open = "5"
+dunce = "1"
+
+# dev-dependencies
+proptest = "1"
+
+# Required by Rune: every Rune line and every patch must share one URL and one rev.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }

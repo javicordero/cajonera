@@ -1,0 +1,49 @@
+[package]
+name = "cajonera"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Cajonera: a native file manager built with Rust and Rune."
+
+[[bin]]
+name = "cajonera"
+path = "src/main.rs"
+
+[features]
+hot = ["rune/hot"]
+
+[dependencies]
+rune.workspace = true
+cajonera-core.workspace = true
+# Containers used by views::files::details (Table + TableState). Same Rune repo and rev.
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f", default-features = false }
+
+# i18n
+rust-i18n.workspace = true
+sys-locale.workspace = true
+
+# state / persistence
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+# logging
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+# formatting / mime
+human_bytes.workspace = true
+jiff.workspace = true
+mime_guess.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# icon theme lookup and launching
+freedesktop-icons.workspace = true
+open.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+open.workspace = true
+
+[lints]
+workspace = true
