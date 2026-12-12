@@ -44,7 +44,7 @@ use cajonera_core::{
 use rune::{El, Image, KeyEvent, Pixels, SurfaceFit, Tx, el, text};
 
 use crate::state::ThumbCacheUi;
-use crate::theme::{Appearance, Palette, TYPE_MICRO, TYPE_SMALL};
+use crate::theme::{Appearance, Palette, TYPE_MICRO};
 
 /// Row rhythm for the three views (design §3.6).
 ///
@@ -1098,22 +1098,30 @@ pub fn thumb_class(need: f32) -> ThumbClass {
 }
 
 fn placeholder_icon(entry: &FileEntry, size: f32, p: &Palette) -> El {
-    let (glyph, fill) = match entry.kind {
-        EntryKind::Dir => ("▸", p.accent_muted),
-        EntryKind::Symlink => ("↗", p.surface_active),
-        EntryKind::File => ("▤", p.surface_active),
-        EntryKind::Other => ("◆", p.surface_active),
-    };
-    let color = if entry.kind == EntryKind::Dir {
-        p.accent
-    } else {
-        p.text_secondary
+    use super::icons;
+    let mime = entry
+        .mime
+        .as_ref()
+        .map(|m| m.mime.as_str())
+        .unwrap_or_default();
+    let (icon, color) = match entry.kind {
+        EntryKind::Dir => (&icons::FOLDER_SOLID, p.accent),
+        _ if mime.starts_with("image/") => (&icons::PHOTO, p.info),
+        _ if matches!(
+            mime,
+            "application/zip"
+                | "application/x-tar"
+                | "application/gzip"
+                | "application/x-7z-compressed"
+        ) =>
+        {
+            (&icons::ARCHIVE, p.warning)
+        }
+        _ => (&icons::DOCUMENT, p.text_secondary),
     };
     el().size(size, size)
-        .radius(3.0)
-        .fill(fill.to_rune())
         .center()
-        .child(text(glyph).font(TYPE_SMALL.rune()).color(color.to_rune()))
+        .child(super::glyph(icon, (size * 0.9).round(), color.to_rune()))
 }
 
 /// Badge shown next to a symlink's name.

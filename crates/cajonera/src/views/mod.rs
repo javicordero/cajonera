@@ -189,6 +189,26 @@ pub mod icons {
         r#"<path d="M2 4.3c0-.7.6-1.3 1.3-1.3H6l1.5 2h5.2c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H3.3c-.7 0-1.3-.6-1.3-1.3V4.3Z" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
     );
     icon!(
+        DOCUMENT,
+        "cajonera-document",
+        r#"<path d="M3 2h6l4 4v8H3ZM9 2v4h4M5.5 9h5m-5 2.5H9" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round"/>"#
+    );
+    icon!(
+        PHOTO,
+        "cajonera-photo",
+        r#"<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5" cy="6" r="1.35" fill="currentColor"/><path d="M2 12l4-3 2 1.5 3-4 3 4" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        ARCHIVE,
+        "cajonera-archive",
+        r#"<path d="M2 2.5h12v3H2zM3 5.5v8h10v-8M6.5 8h3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        FOLDER_SOLID,
+        "cajonera-folder",
+        r#"<path d="M1 4a1.5 1.5 0 0 1 1.5-1.5H6L8 4h5.5A1.5 1.5 0 0 1 15 5.5H1ZM1 6.5h14V12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12Z" fill="currentColor"/>"#
+    );
+    icon!(
         DRIVE,
         "drive",
         r#"<rect x="2" y="3.5" width="12" height="9" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M2 9.5h12" stroke="currentColor" stroke-width="1.1"/><circle cx="11.5" cy="11" r=".8" fill="currentColor"/>"#

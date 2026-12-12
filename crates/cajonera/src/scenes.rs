@@ -87,6 +87,12 @@ fn entry(id: u32, path: PathBuf, kind: EntryKind, size: Option<u64>) -> FileEntr
         .map(|name| name.to_os_string())
         .unwrap_or_default();
     let hidden = name.to_string_lossy().starts_with('.');
+    let mime = mime_guess::from_path(&path)
+        .first_raw()
+        .map(|mime| cajonera_core::MimeInfo {
+            mime: mime.into(),
+            source: cajonera_core::MimeSource::Extension,
+        });
     FileEntry {
         id,
         path,
@@ -95,7 +101,7 @@ fn entry(id: u32, path: PathBuf, kind: EntryKind, size: Option<u64>) -> FileEntr
         hidden,
         size,
         modified: None,
-        mime: None,
+        mime,
         icon: String::new(),
         meta: MetaState::Ready,
     }

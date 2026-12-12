@@ -139,43 +139,43 @@ macro_rules! palette {
 }
 
 palette! {
-    bg: "color.bg" = "#121417" / "#F5F6F7",
-    surface: "color.surface" = "#171A1E" / "#FFFFFF",
-    surface_hover: "color.surface.hover" = "#1E2328" / "#F0F2F3",
-    surface_active: "color.surface.active" = "#252A31" / "#E8EBED",
-    surface_overlay: "color.surface.overlay" = "#1C2025" / "#FFFFFF",
-    surface_inset: "color.surface.inset" = "#0E1013" / "#F7F8F9",
-    border_subtle: "color.border.subtle" = "#20242A" / "#E9ECEE",
-    border: "color.border" = "#2A2F36" / "#DCE0E3",
-    border_strong: "color.border.strong" = "#3B424B" / "#C3C9CF",
-    text_primary: "color.text.primary" = "#E7EAED" / "#181B1F",
-    text_secondary: "color.text.secondary" = "#A6ADB7" / "#555D66",
-    text_muted: "color.text.muted" = "#7C8590" / "#6E7680",
-    text_disabled: "color.text.disabled" = "#4B535D" / "#A9AFB6",
-    text_on_accent: "color.text.on-accent" = "#05201C" / "#FFFFFF",
-    accent: "color.accent" = "#5BC8B8" / "#0E7C6E",
-    accent_hover: "color.accent.hover" = "#71D6C7" / "#0A6A5D",
-    accent_active: "color.accent.active" = "#46B0A1" / "#07564C",
-    accent_muted: "color.accent.muted" = "#1E3C38" / "#D7EDE9",
-    selection: "color.selection" = "#1E3A36" / "#D9EFEA",
-    selection_inactive: "color.selection.inactive" = "#23282E" / "#EDF0F2",
-    focus_ring: "color.focus-ring" = "#7ADDD0" / "#0E7C6E",
-    danger: "color.danger" = "#E8635F" / "#C2403D",
-    danger_muted: "color.danger.muted" = "#3A211F" / "#F7E3E2",
-    warning: "color.warning" = "#E3A94B" / "#996313",
-    warning_muted: "color.warning.muted" = "#3A2D18" / "#F6EBD6",
-    success: "color.success" = "#67C27F" / "#2D7A46",
-    success_muted: "color.success.muted" = "#1B3324" / "#E1F0E6",
-    info: "color.info" = "#64A9E8" / "#1F6FB2",
-    info_muted: "color.info.muted" = "#1A2C3D" / "#E1EDF7",
-    shadow: "color.shadow" = "#000000" / "#101820",
-    scrim: "color.scrim" = "#000000" / "#101820",
-    tooltip_bg: "color.tooltip.bg" = "#2B3037" / "#24292F",
-    tooltip_text: "color.tooltip.text" = "#F1F3F5" / "#F2F4F5",
-    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF2E" / "#0000002E",
-    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF47" / "#0000004A",
-    skeleton_base: "color.skeleton.base" = "#1D2126" / "#ECEEF0",
-    skeleton_shine: "color.skeleton.shine" = "#262B32" / "#F6F7F8",
+    bg: "color.bg" = "#141724" / "#FFFDF9",
+    surface: "color.surface" = "#1B1F30" / "#F5F2ED",
+    surface_hover: "color.surface.hover" = "#252A40" / "#EDEAF2",
+    surface_active: "color.surface.active" = "#303651" / "#E5E1EE",
+    surface_overlay: "color.surface.overlay" = "#22273B" / "#FFFFFF",
+    surface_inset: "color.surface.inset" = "#111420" / "#FCFBF8",
+    border_subtle: "color.border.subtle" = "#282D43" / "#E9E5DF",
+    border: "color.border" = "#373D55" / "#DBD6D0",
+    border_strong: "color.border.strong" = "#505975" / "#BCB6C1",
+    text_primary: "color.text.primary" = "#F0F1FB" / "#272538",
+    text_secondary: "color.text.secondary" = "#B9BDD4" / "#555369",
+    text_muted: "color.text.muted" = "#9CA3C0" / "#686477",
+    text_disabled: "color.text.disabled" = "#696E85" / "#A39EAA",
+    text_on_accent: "color.text.on-accent" = "#211740" / "#FFFFFF",
+    accent: "color.accent" = "#B9A5FF" / "#5542BA",
+    accent_hover: "color.accent.hover" = "#CBB9FF" / "#46339F",
+    accent_active: "color.accent.active" = "#A590F2" / "#3C2A8D",
+    accent_muted: "color.accent.muted" = "#352D55" / "#E9E4FF",
+    selection: "color.selection" = "#38315F" / "#E5DFFF",
+    selection_inactive: "color.selection.inactive" = "#292E43" / "#EBE8E5",
+    focus_ring: "color.focus-ring" = "#CCB9FF" / "#5E48C8",
+    danger: "color.danger" = "#FF878F" / "#B53249",
+    danger_muted: "color.danger.muted" = "#482632" / "#FBE3E6",
+    warning: "color.warning" = "#F1BE74" / "#885414",
+    warning_muted: "color.warning.muted" = "#423221" / "#F9EDD8",
+    success: "color.success" = "#76D5AB" / "#216C50",
+    success_muted: "color.success.muted" = "#203C38" / "#DCF2E8",
+    info: "color.info" = "#83B8FF" / "#265DA5",
+    info_muted: "color.info.muted" = "#213453" / "#DFEDFF",
+    shadow: "color.shadow" = "#060814" / "#211D36",
+    scrim: "color.scrim" = "#090B16" / "#242134",
+    tooltip_bg: "color.tooltip.bg" = "#363B56" / "#302B46",
+    tooltip_text: "color.tooltip.text" = "#F5F4FF" / "#FFFDF9",
+    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF2E" / "#29214733",
+    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF47" / "#29214752",
+    skeleton_base: "color.skeleton.base" = "#222739" / "#EBE8E3",
+    skeleton_shine: "color.skeleton.shine" = "#30354F" / "#F7F4EF",
 }
 
 // ---------------------------------------------------------------------------
@@ -340,14 +340,14 @@ mod tests {
 
     #[test]
     fn design_values_are_exact() {
-        assert_eq!(DARK.bg, Color::from_hex("#121417"));
-        assert_eq!(DARK.surface, Color::from_hex("#171A1E"));
-        assert_eq!(DARK.accent, Color::from_hex("#5BC8B8"));
+        assert_eq!(DARK.bg, Color::from_hex("#141724"));
+        assert_eq!(DARK.surface, Color::from_hex("#1B1F30"));
+        assert_eq!(DARK.accent, Color::from_hex("#B9A5FF"));
         assert_eq!(DARK.scrollbar_thumb, Color::from_hex("#FFFFFF2E"));
-        assert_eq!(LIGHT.bg, Color::from_hex("#F5F6F7"));
-        assert_eq!(LIGHT.surface, Color::from_hex("#FFFFFF"));
-        assert_eq!(LIGHT.accent, Color::from_hex("#0E7C6E"));
-        assert_eq!(format!("{}", DARK.bg), "#121417");
+        assert_eq!(LIGHT.bg, Color::from_hex("#FFFDF9"));
+        assert_eq!(LIGHT.surface, Color::from_hex("#F5F2ED"));
+        assert_eq!(LIGHT.accent, Color::from_hex("#5542BA"));
+        assert_eq!(format!("{}", DARK.bg), "#141724");
         assert_eq!(format!("{}", DARK.scrollbar_thumb), "#FFFFFF2E");
         assert_eq!(TYPE_BODY.rune().line_px(), TYPE_BODY.line_height);
     }
@@ -419,6 +419,12 @@ mod tests {
                 assert!(
                     on_surface >= 3.0,
                     "{name}: {token} on surface is {on_surface:.2}, needs 3.0"
+                );
+            }
+            for fill in [palette.accent_hover, palette.accent_active] {
+                assert!(
+                    palette.text_on_accent.contrast_ratio(fill) >= 4.5,
+                    "{name}: pressed/hovered accent contrast"
                 );
             }
             let on_accent = palette.text_on_accent.contrast_ratio(palette.accent);
