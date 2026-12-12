@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Name=Cajonera
+Name[es]=Cajonera
+GenericName=File Manager
+GenericName[es]=Gestor de archivos
+Comment=A fast, lightweight and modern native file manager built with Rust and Rune.
+Comment[es]=Un gestor de archivos nativo, moderno, rápido y ligero, creado con Rust y Rune.
+Exec=cajonera %u
+Icon=cajonera
+Terminal=false
+Categories=Utility;FileManager;System;
+MimeType=inode/directory;
+Keywords=files;folders;explorer;manager;
+Keywords[es]=archivos;carpetas;explorador;gestor;
+StartupNotify=true
+# StartupWMClass is intentionally omitted: the v1 target is Wayland, where the
+# app_id (matching the cajonera.desktop basename) is used instead. Add it only
+# after verifying the X11/XWayland WM_CLASS on a real Plasma session.
