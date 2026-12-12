@@ -18,7 +18,9 @@ Cajonera is project **#003** of **"nothing installed. time to build."**, a proje
 
 **Working today:**
 - Browsing with streaming directory listings and a second metadata pass.
-- Tabs, two-pane split rendering, and per-pane back/forward/up history (the split opens from the toolbar overflow menu; F3 is not bound).
+- Tabs, per-pane history, split view (F3) and orientation (Shift+F3).
+- Settings (Ctrl+,): preview Dark, Light or System, change language and save defaults.
+- Preview (F11), duplicate (Ctrl+D), and native Trash with restore and confirmed emptying on Linux and Windows.
 - Details, List and Icons views with keyboard and mouse selection.
 - Breadcrumbs, an editable path bar with inline validation, and live directory watching.
 - On-demand recursive search with a results panel.
@@ -27,7 +29,7 @@ Cajonera is project **#003** of **"nothing installed. time to build."**, a proje
 - Session restore, a journal-recovery notice at startup, and English/Spanish catalogs.
 - Linux desktop integration in the core library (MIME, desktop entries, mounts/udisks2, terminal detection).
 
-**In progress:** the Settings dialog, the Trash view, the preview panel, drag and drop, the remaining file-operation UI (duplicate, undo/redo, restore from Trash), and packaging/release (the Arch package builds locally but nothing is published yet).
+**In progress:** drag and drop, undo/redo and packaging/release (the Arch package builds locally but nothing is published yet).
 
 ## Features (v1 scope)
 

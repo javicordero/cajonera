@@ -14,19 +14,20 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 **Implemented**
 
-- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` reload.
+- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview.
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
-- Search field: typing filters, `Backspace` erases, `Enter` starts the recursive search, `Escape` clears and closes it.
+- Search field: typing filters, `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
 - File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file.
+- `Ctrl+D` duplicate, `Ctrl+Shift+C` copy path, `Ctrl+Shift+1..3` views, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` opens Trash for review on Windows and Linux.
 - Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection in the Icons grid.
 - Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh.
 - Toolbar overflow menu: switch Details/List/Icons, toggle hidden files, and open/close the split.
 
 **Not wired yet**
 
-- `F1` shortcuts help, `F3`/`Shift+F3` split and orientation, `F6` region cycling, `F11` preview, `Ctrl+N`, `Ctrl+Q`, `Ctrl+,`, `Ctrl+R`, `Alt+Home`, `Alt+1`/`Alt+2`.
-- File operations: `Ctrl+D` duplicate, `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, `Ctrl+O` open with, `Alt+Enter` properties, `Ctrl+Shift+C` copy path, `Ctrl+Shift+1..3` view switching, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` empty trash.
+- `F6` region cycling, `Ctrl+N`, `Ctrl+Q`, `Alt+1`/`Alt+2`.
+- File operations: `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, `Ctrl+O` open with, `Alt+Enter` properties.
 - `[keymap.override]` is parsed and preserved by the config layer, but no keymap resolver applies it yet, and there is no in-app shortcut editor.
 
 ## 1. Configuration and policy

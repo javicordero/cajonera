@@ -18,7 +18,9 @@ Cajonera es el proyecto **#003** de **«nothing installed. time to build.»**, u
 
 **Funciona hoy:**
 - Navegación con listado en streaming y una segunda pasada de metadatos.
-- Pestañas, dibujo de la división en dos paneles e historial atrás/adelante/sube por panel (la división se abre desde el menú desbordado de la barra; F3 no está asignado).
+- Pestañas, historial por panel, vista dividida (F3) y orientación (Mayús+F3).
+- Configuración (Ctrl+,): prueba los temas Oscuro, Claro y Sistema, cambia el idioma y guarda tus preferencias.
+- Vista previa (F11), duplicación (Ctrl+D) y Papelera nativa con restauración y vaciado confirmado en Linux y Windows.
 - Vistas de detalles, lista e iconos con selección por teclado y ratón.
 - Migas de pan, barra de ruta editable con validación en línea y vigilancia de la carpeta en vivo.
 - Búsqueda recursiva a demanda con panel de resultados.
@@ -27,7 +29,7 @@ Cajonera es el proyecto **#003** de **«nothing installed. time to build.»**, u
 - Restauración de sesión, aviso de recuperación del journal al arrancar y catálogos en inglés y español.
 - Integración de escritorio Linux en la librería core (MIME, entradas .desktop, montajes/udisks2, detección de terminal).
 
-**En curso:** el diálogo de Ajustes, la vista de Papelera, el panel de vista previa, arrastrar y soltar, el resto de la interfaz de operaciones (duplicar, deshacer/rehacer, restaurar desde la Papelera) y el empaquetado/release (el paquete Arch se construye en local pero aún no se publica nada).
+**En curso:** arrastrar y soltar, deshacer/rehacer y el empaquetado/release (el paquete Arch se construye en local pero aún no se publica nada).
 
 ## Funciones (alcance de v1)
 

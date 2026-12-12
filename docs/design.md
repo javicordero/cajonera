@@ -62,7 +62,7 @@ Examples:
 
 1. **Content first, chrome quiet.** The file area owns the window. Chrome is 1px lines, muted labels and small icons; the only saturated color is the accent.
 2. **Compact, never cramped.** Dense rows, but every row has a 28px rhythm and 10px of breathing room at the edges. Density is a deliberate token scale, not an accident.
-3. **One accent, earned.** Patina teal is for focus, selection, active state, progress and links. Danger red, warning amber, success green and info blue are only for status. Never decorate with accent.
+3. **One accent, earned.** Lavender (dark) or indigo (light) is for focus, selection, active state, progress and links. Danger red, warning amber, success green and info blue are only for status. Never decorate with accent.
 4. **Motion explains, never entertains.** 90–240ms, no bounce in chrome, no staggered file rows. Reduced motion removes all non-essential animation.
 5. **Familiar bones, own face.** The structure is recognizable as an explorer (sidebar, breadcrumb, tabs, details table, status bar). The identity is in the palette, typography, metrics, icon and the drawer cue.
 6. **Fast feels calm.** No blocking spinners, no jumping selection, no layout that shifts when a directory finishes loading. Skeletons and inline progress only.
@@ -70,12 +70,12 @@ Examples:
 
 ## 1.4 What makes Cajonera recognizable
 
-- **Patina teal on graphite.** `#5BC8B8` on `#121417` (dark) and `#0E7C6E` on white (light) — a calm, slightly green accent that reads as oxidized brass, not as "tech blue".
+- **Ink and ivory.** Lavender `#B9A5FF` on ink `#141724` in dark mode; indigo `#5542BA` on ivory `#FFFDF9` in light mode. Settings previews changes immediately. Cancel restores the saved mode; System follows the OS.
 - **1px discipline.** One hairline everywhere; no double borders, no heavy dividers, no card-on-card shadows.
 - **The drawer cue.** Active tab / active pane / open drawer marked by a 2px accent line and nothing else.
 - **The chrome rhythm.** 36px tab strip, 44px toolbar, 26px status bar. Compact and repeatable.
 - **Typographic restraint.** One UI family, one mono family, four sizes doing most of the work.
-- **The icon.** A graphite tile with a patina drawer front and a dark handle notch (section 8).
+- **The icon.** A ink-blue tile with a lavender drawer front and a dark handle notch (section 8).
 
 ---
 
@@ -450,99 +450,99 @@ Rules:
 
 | Token | Hex | Role |
 |---|---|---|
-| `color.bg` | `#121417` | Window and file view background |
-| `color.surface` | `#171A1E` | Toolbar, tab strip, sidebar, status bar, banners |
-| `color.surface.hover` | `#1E2328` | Hovered rows, buttons, menu items |
-| `color.surface.active` | `#252A31` | Pressed / active control background |
-| `color.surface.overlay` | `#1C2025` | Menus, dialogs, popovers, toasts |
-| `color.surface.inset` | `#0E1013` | Text fields, path field, search field |
-| `color.border.subtle` | `#20242A` | Internal separators |
-| `color.border` | `#2A2F36` | Component outlines |
-| `color.border.strong` | `#3B424B` | Input outlines, hover on outlined controls |
-| `color.text.primary` | `#E7EAED` | Primary text |
-| `color.text.secondary` | `#A6ADB7` | Secondary text, inactive pane |
-| `color.text.muted` | `#7C8590` | Metadata, placeholders, section labels |
-| `color.text.disabled` | `#4B535D` | Disabled text and icons |
-| `color.text.on-accent` | `#05201C` | Text/icons on accent fill |
-| `color.accent` | `#5BC8B8` | Focus, selection accents, active, progress, links |
-| `color.accent.hover` | `#71D6C7` | Accent hover |
-| `color.accent.active` | `#46B0A1` | Accent pressed |
-| `color.accent.muted` | `#1E3C38` | Accent-tinted backgrounds, chips, drop targets |
-| `color.selection` | `#1E3A36` | Selected rows/cells (focused) |
-| `color.selection.inactive` | `#23282E` | Selection in an unfocused pane/window |
-| `color.focus-ring` | `#7ADDD0` | Keyboard focus ring |
-| `color.danger` | `#E8635F` | Destructive actions, errors |
-| `color.danger.muted` | `#3A211F` | Error backgrounds |
-| `color.warning` | `#E3A94B` | Warnings |
-| `color.warning.muted` | `#3A2D18` | Warning backgrounds |
-| `color.success` | `#67C27F` | Success |
-| `color.success.muted` | `#1B3324` | Success backgrounds |
-| `color.info` | `#64A9E8` | Informational accents |
-| `color.info.muted` | `#1A2C3D` | Info backgrounds |
-| `color.shadow` | `#000000` | Shadow base (alpha applied per elevation) |
-| `color.scrim` | `#000000` | Modal scrim, used at 55% |
-| `color.tooltip.bg` | `#2B3037` | Tooltip surface |
-| `color.tooltip.text` | `#F1F3F5` | Tooltip text |
+| `color.bg` | `#141724` | Window and file view background |
+| `color.surface` | `#1B1F30` | Toolbar, tab strip, sidebar, status bar, banners |
+| `color.surface.hover` | `#252A40` | Hovered rows, buttons, menu items |
+| `color.surface.active` | `#303651` | Pressed / active control background |
+| `color.surface.overlay` | `#22273B` | Menus, dialogs, popovers, toasts |
+| `color.surface.inset` | `#111420` | Text fields, path field, search field |
+| `color.border.subtle` | `#282D43` | Internal separators |
+| `color.border` | `#373D55` | Component outlines |
+| `color.border.strong` | `#505975` | Input outlines, hover on outlined controls |
+| `color.text.primary` | `#F0F1FB` | Primary text |
+| `color.text.secondary` | `#B9BDD4` | Secondary text, inactive pane |
+| `color.text.muted` | `#9CA3C0` | Metadata, placeholders, section labels |
+| `color.text.disabled` | `#696E85` | Disabled text and icons |
+| `color.text.on-accent` | `#211740` | Text/icons on accent fill |
+| `color.accent` | `#B9A5FF` | Focus, selection accents, active, progress, links |
+| `color.accent.hover` | `#CBB9FF` | Accent hover |
+| `color.accent.active` | `#A590F2` | Accent pressed |
+| `color.accent.muted` | `#352D55` | Accent-tinted backgrounds, chips, drop targets |
+| `color.selection` | `#38315F` | Selected rows/cells (focused) |
+| `color.selection.inactive` | `#292E43` | Selection in an unfocused pane/window |
+| `color.focus-ring` | `#CCB9FF` | Keyboard focus ring |
+| `color.danger` | `#FF878F` | Destructive actions, errors |
+| `color.danger.muted` | `#482632` | Error backgrounds |
+| `color.warning` | `#F1BE74` | Warnings |
+| `color.warning.muted` | `#423221` | Warning backgrounds |
+| `color.success` | `#76D5AB` | Success |
+| `color.success.muted` | `#203C38` | Success backgrounds |
+| `color.info` | `#83B8FF` | Informational accents |
+| `color.info.muted` | `#213453` | Info backgrounds |
+| `color.shadow` | `#060814` | Shadow base (alpha applied per elevation) |
+| `color.scrim` | `#090B16` | Modal scrim, used at 55% |
+| `color.tooltip.bg` | `#363B56` | Tooltip surface |
+| `color.tooltip.text` | `#F5F4FF` | Tooltip text |
 | `color.scrollbar.thumb` | `#FFFFFF2E` | Scrollbar thumb |
 | `color.scrollbar.thumb.hover` | `#FFFFFF47` | Scrollbar thumb hover |
-| `color.skeleton.base` | `#1D2126` | Skeleton block |
-| `color.skeleton.shine` | `#262B32` | Skeleton shimmer highlight |
+| `color.skeleton.base` | `#222739` | Skeleton block |
+| `color.skeleton.shine` | `#30354F` | Skeleton shimmer highlight |
 
 ## 4.3 Light theme — "Cajonera Light"
 
 | Token | Hex | Role |
 |---|---|---|
-| `color.bg` | `#F5F6F7` | Window and file view background |
-| `color.surface` | `#FFFFFF` | Chrome and panels |
-| `color.surface.hover` | `#F0F2F3` | Hovered rows, buttons |
-| `color.surface.active` | `#E8EBED` | Pressed background |
+| `color.bg` | `#FFFDF9` | Window and file view background |
+| `color.surface` | `#F5F2ED` | Chrome and panels |
+| `color.surface.hover` | `#EDEAF2` | Hovered rows, buttons |
+| `color.surface.active` | `#E5E1EE` | Pressed background |
 | `color.surface.overlay` | `#FFFFFF` | Menus, dialogs, popovers |
-| `color.surface.inset` | `#F7F8F9` | Text fields |
-| `color.border.subtle` | `#E9ECEE` | Internal separators |
-| `color.border` | `#DCE0E3` | Component outlines |
-| `color.border.strong` | `#C3C9CF` | Input outlines |
-| `color.text.primary` | `#181B1F` | Primary text |
-| `color.text.secondary` | `#555D66` | Secondary text |
-| `color.text.muted` | `#6E7680` | Metadata, placeholders |
-| `color.text.disabled` | `#A9AFB6` | Disabled |
+| `color.surface.inset` | `#FCFBF8` | Text fields |
+| `color.border.subtle` | `#E9E5DF` | Internal separators |
+| `color.border` | `#DBD6D0` | Component outlines |
+| `color.border.strong` | `#BCB6C1` | Input outlines |
+| `color.text.primary` | `#272538` | Primary text |
+| `color.text.secondary` | `#555369` | Secondary text |
+| `color.text.muted` | `#686477` | Metadata, placeholders |
+| `color.text.disabled` | `#A39EAA` | Disabled |
 | `color.text.on-accent` | `#FFFFFF` | On accent fill |
-| `color.accent` | `#0E7C6E` | Interaction accent |
-| `color.accent.hover` | `#0A6A5D` | Accent hover |
-| `color.accent.active` | `#07564C` | Accent pressed |
-| `color.accent.muted` | `#D7EDE9` | Accent-tinted backgrounds |
-| `color.selection` | `#D9EFEA` | Selected rows/cells (focused) |
-| `color.selection.inactive` | `#EDF0F2` | Selection when unfocused |
-| `color.focus-ring` | `#0E7C6E` | Keyboard focus ring |
-| `color.danger` | `#C2403D` | Destructive, errors |
-| `color.danger.muted` | `#F7E3E2` | Error backgrounds |
-| `color.warning` | `#996313` | Warnings |
-| `color.warning.muted` | `#F6EBD6` | Warning backgrounds |
-| `color.success` | `#2D7A46` | Success |
-| `color.success.muted` | `#E1F0E6` | Success backgrounds |
-| `color.info` | `#1F6FB2` | Info |
-| `color.info.muted` | `#E1EDF7` | Info backgrounds |
-| `color.shadow` | `#101820` | Shadow base |
-| `color.scrim` | `#101820` | Modal scrim, used at 40% |
-| `color.tooltip.bg` | `#24292F` | Tooltip surface |
-| `color.tooltip.text` | `#F2F4F5` | Tooltip text |
-| `color.scrollbar.thumb` | `#0000002E` | Scrollbar thumb |
-| `color.scrollbar.thumb.hover` | `#0000004A` | Scrollbar thumb hover |
-| `color.skeleton.base` | `#ECEEF0` | Skeleton block |
-| `color.skeleton.shine` | `#F6F7F8` | Skeleton shimmer |
+| `color.accent` | `#5542BA` | Interaction accent |
+| `color.accent.hover` | `#46339F` | Accent hover |
+| `color.accent.active` | `#3C2A8D` | Accent pressed |
+| `color.accent.muted` | `#E9E4FF` | Accent-tinted backgrounds |
+| `color.selection` | `#E5DFFF` | Selected rows/cells (focused) |
+| `color.selection.inactive` | `#EBE8E5` | Selection when unfocused |
+| `color.focus-ring` | `#5E48C8` | Keyboard focus ring |
+| `color.danger` | `#B53249` | Destructive, errors |
+| `color.danger.muted` | `#FBE3E6` | Error backgrounds |
+| `color.warning` | `#885414` | Warnings |
+| `color.warning.muted` | `#F9EDD8` | Warning backgrounds |
+| `color.success` | `#216C50` | Success |
+| `color.success.muted` | `#DCF2E8` | Success backgrounds |
+| `color.info` | `#265DA5` | Info |
+| `color.info.muted` | `#DFEDFF` | Info backgrounds |
+| `color.shadow` | `#211D36` | Shadow base |
+| `color.scrim` | `#242134` | Modal scrim, used at 40% |
+| `color.tooltip.bg` | `#302B46` | Tooltip surface |
+| `color.tooltip.text` | `#FFFDF9` | Tooltip text |
+| `color.scrollbar.thumb` | `#29214733` | Scrollbar thumb |
+| `color.scrollbar.thumb.hover` | `#29214752` | Scrollbar thumb hover |
+| `color.skeleton.base` | `#EBE8E3` | Skeleton block |
+| `color.skeleton.shine` | `#F7F4EF` | Skeleton shimmer |
 
 ## 4.4 Contrast targets (WCAG AA)
 
 | Pair | Dark (approx.) | Light (approx.) | Requirement |
 |---|---:|---:|---|
-| `text.primary` on `bg` | 15:1 | 15:1 | >= 4.5 |
-| `text.secondary` on `bg` | 8:1 | 6.7:1 | >= 4.5 |
-| `text.muted` on `bg` | 5:1 | 4.6:1 | >= 4.5 for text; decorative otherwise |
-| `accent` on `bg` | 9.2:1 | 5.2:1 | >= 4.5 for links; >= 3 for graphics |
-| `danger` on `bg` | 5.5:1 | 5.1:1 | >= 4.5 |
-| `text.primary` on `selection` | 10:1 | 12:1 | >= 4.5 |
+| `text.primary` on `bg` | 15.9:1 | 14.7:1 | >= 4.5 |
+| `text.secondary` on `bg` | 9.6:1 | 7.3:1 | >= 4.5 |
+| `text.muted` on `bg` | 7.1:1 | 5.6:1 | >= 4.5 for text; decorative otherwise |
+| `accent` on `bg` | 8.4:1 | 7.2:1 | >= 4.5 for links; >= 3 for graphics |
+| `danger` on `bg` | 7.7:1 | 5.9:1 | >= 4.5 |
+| `text.primary` on `selection` | 10.5:1 | 11.6:1 | >= 4.5 |
 | `focus-ring` vs adjacent bg | >= 3:1 | >= 3:1 | >= 3 |
 
-Numbers are design-time estimates; CI should measure every token pair with a contrast test and fail below AA. `text.muted` is never used for critical information (errors, destructive labels, file names).
+Numbers are rounded WCAG contrast ratios; CI should measure every token pair with a contrast test and fail below AA. `text.muted` is never used for critical information (errors, destructive labels, file names).
 
 ## 4.5 Typography
 
@@ -1175,17 +1175,17 @@ Reduced motion (`motion.instant`): tab/panel/dialog animations become instant, s
 
 ## 8.1 Concept: "The Pulled Drawer"
 
-A graphite rounded-square tile holds a small chest of drawers reduced to two shapes: a muted back drawer and a patina front drawer with a single dark handle notch. It is a drawer, a stack and a file card at the same time. No wood, no brass gradient, no text.
+A ink-blue rounded-square tile holds a small chest of drawers reduced to two shapes: a muted back drawer and a lavender front drawer with a single dark handle notch. It is a drawer, a stack and a file card at the same time. No wood, no brass gradient, no text.
 
 ## 8.2 Construction
 
 - **Canvas:** 256x256, 8px grid. Tile inset 0, corner radius 58 (22.6%).
 - **Glyph:** 128px wide (x 64–192), vertically centered (y 72–184).
-- **Back drawer:** 128x44, radius 10, `#2A635C` (muted patina), y 72.
-- **Front drawer:** 128x64, radius 12, vertical gradient `#6FD8C8` → `#38A091`, y 120; 4px gap above.
-- **Handle:** 48x12 capsule, radius 6, `#0A2521` at 72%, centered (x 104–152, y 146–158); 2px top highlight `#FFFFFF` at 18%.
-- **Tile:** vertical gradient `#1D2227` → `#0F1114`; 1px inner top highlight `#FFFFFF` at 6%.
-- **Top edge of the front drawer:** 1.5px `#A6EDE2` at 40%.
+- **Back drawer:** 128x44, radius 10, `#584891` (muted lavender), y 72.
+- **Front drawer:** 128x64, radius 12, vertical gradient `#CDBBFF` → `#8A72DA`, y 120; 4px gap above.
+- **Handle:** 48x12 capsule, radius 6, `#231841` at 72%, centered (x 104–152, y 146–158); 2px top highlight `#FFFFFF` at 18%.
+- **Tile:** vertical gradient `#2A2D48` → `#121523`; 1px inner top highlight `#FFFFFF` at 6%.
+- **Top edge of the front drawer:** 1.5px `#EBE2FF` at 40%.
 
 ## 8.3 Size ladder
 
@@ -1194,9 +1194,9 @@ A graphite rounded-square tile holds a small chest of drawers reduced to two sha
 | 256 / 128 | Full construction with gradients and highlights. |
 | 48 | Highlights removed; handle 12x3; tile radius 11. |
 | 32 | Two drawers; handle 8x2.5; no highlight; tile radius 7. |
-| 16 | Back drawer removed; front drawer 9x7 at (3.5, 5.5); handle 3x1.5; tile radius 4; flat patina `#4FBFB0`. |
+| 16 | Back drawer removed; front drawer 9x7 at (3.5, 5.5); handle 3x1.5; tile radius 4; flat lavender `#B9A5FF`. |
 
-The silhouette (tile + drawer + handle notch) must remain readable at 16px in both light and dark panels; test on `#FFFFFF`, `#121417`, `#F5F6F5` and a photo wallpaper.
+The silhouette (tile + drawer + handle notch) must remain readable at 16px in both light and dark panels; test on `#FFFFFF`, `#141724`, `#F5F6F5` and a photo wallpaper.
 
 ## 8.4 Symbolic variant
 
@@ -1215,23 +1215,23 @@ For menus, window icon fallbacks and small contexts: no tile; two stacked rounde
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1D2227"/>
-      <stop offset="1" stop-color="#0F1114"/>
+      <stop offset="0" stop-color="#2A2D48"/>
+      <stop offset="1" stop-color="#121523"/>
     </linearGradient>
     <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#6FD8C8"/>
-      <stop offset="1" stop-color="#38A091"/>
+      <stop offset="0" stop-color="#CDBBFF"/>
+      <stop offset="1" stop-color="#8A72DA"/>
     </linearGradient>
   </defs>
   <rect width="256" height="256" rx="58" fill="url(#tile)"/>
   <rect x="1" y="1" width="254" height="254" rx="57" fill="none"
         stroke="#FFFFFF" stroke-opacity="0.06"/>
-  <rect x="64" y="72" width="128" height="44" rx="10" fill="#2A635C"/>
+  <rect x="64" y="72" width="128" height="44" rx="10" fill="#584891"/>
   <rect x="64" y="120" width="128" height="64" rx="12" fill="url(#front)"/>
   <rect x="66" y="122" width="124" height="1.5" rx="0.75"
-        fill="#A6EDE2" fill-opacity="0.4"/>
+        fill="#EBE2FF" fill-opacity="0.4"/>
   <rect x="104" y="146" width="48" height="12" rx="6"
-        fill="#0A2521" fill-opacity="0.72"/>
+        fill="#231841" fill-opacity="0.72"/>
   <rect x="104" y="146" width="48" height="2" rx="1"
         fill="#FFFFFF" fill-opacity="0.18"/>
 </svg>
@@ -1271,7 +1271,7 @@ This sketch is a construction reference, not final art; the 16/32 variants must 
 - Text >= 4.5:1, large text >= 3:1, focus indicators and essential boundaries >= 3:1 (see 4.4).
 - Selection, error and drop states never rely on color alone: they add an underline, icon, border pattern or text.
 - The accent is not used as the only carrier of meaning (active tab also has a border and bold title; sorted column also has an arrow).
-- Test both themes with a color-blind simulation; the teal accent and the amber warning differ in luminance, not only hue.
+- Test both themes with a color-blind simulation; the violet accent and the amber warning differ in luminance, not only hue.
 
 ## 9.5 Motion
 
@@ -1324,7 +1324,7 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 ## 10.3 Dark / light and accent
 
 - Default theme on first run: Dark (per the brief). The setting offers System / Dark / Light; System follows the freedesktop color-scheme preference and flips live without restart.
-- Cajonera keeps its own patina accent in v1 (identity). Following the KDE accent color is P2 and must never break contrast.
+- Cajonera keeps its own lavender accent in v1 (identity). Following the KDE accent color is P2 and must never break contrast.
 - Theme switches re-resolve themed icons and thumbnails; no restart.
 
 ## 10.4 Blur and transparency
