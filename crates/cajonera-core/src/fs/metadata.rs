@@ -1,0 +1,234 @@
+//! Second-pass metadata fill: size, mtime, symlink-aware kind and extension-only MIME.
+//!
+//! This pass runs on the listing pool (rayon) and never follows symlinks. Magic sniffing,
+//! shared-mime-info and icon-theme resolution belong to the `mime`/`desktop` modules.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rayon::prelude::*;
+
+use crate::events::MetaUpdate;
+use crate::model::{EntryId, EntryKind, FileEntry, MetaState, MimeInfo, MimeSource};
+
+use super::cancel::Task;
+use super::entry::{EntryError, io_error, kind_of};
+
+/// Minimal data kept after the name-first entries were sent, so the metadata pass does not
+/// have to retain whole entries.
+#[derive(Clone, Debug)]
+pub struct MetaRef {
+    pub id: EntryId,
+    pub path: PathBuf,
+    pub kind: EntryKind,
+}
+
+/// One metadata batch: updates to send to the UI plus entry errors to collect.
+#[derive(Clone, Debug, Default)]
+pub struct MetaBatch {
+    pub updates: Vec<MetaUpdate>,
+    pub errors: Vec<EntryError>,
+}
+
+/// Metadata for one entry; `meta` is `Failed` when the path cannot be inspected.
+/// Size is only reported for regular files (never for directories or symlink targets).
+pub fn fill_metadata(id: EntryId, path: &Path, kind: EntryKind) -> MetaUpdate {
+    fill_metadata_inner(id, path, kind).0
+}
+
+/// Metadata plus the typed error when the path cannot be inspected; never panics.
+fn fill_metadata_inner(
+    id: EntryId,
+    path: &Path,
+    kind: EntryKind,
+) -> (MetaUpdate, Option<EntryError>) {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            let kind = kind_of(metadata.file_type());
+            let update = MetaUpdate {
+                id,
+                size: (kind == EntryKind::File).then_some(metadata.len()),
+                modified: metadata.modified().ok(),
+                mime: extension_mime(path, kind),
+                icon: None,
+                meta: MetaState::Ready,
+            };
+            (update, None)
+        }
+        Err(error) => {
+            let update = MetaUpdate {
+                id,
+                size: None,
+                modified: None,
+                mime: extension_mime(path, kind),
+                icon: None,
+                meta: MetaState::Failed,
+            };
+            let error = EntryError {
+                path: path.to_path_buf(),
+                error: io_error(path, error),
+            };
+            (update, Some(error))
+        }
+    }
+}
+
+/// Metadata for one already-listed entry.
+pub fn fill_entry(entry: &FileEntry) -> MetaUpdate {
+    fill_metadata(entry.id, &entry.path, entry.kind)
+}
+
+/// Fill one batch in parallel on the current rayon pool; `None` when the task went stale.
+/// Failures are returned in [`MetaBatch::errors`], never dropped.
+pub fn fill_batch(items: &[MetaRef], task: &Task) -> Option<MetaBatch> {
+    if !task.is_current() {
+        return None;
+    }
+    let results: Vec<(MetaUpdate, Option<EntryError>)> = items
+        .par_iter()
+        .map(|item| fill_metadata_inner(item.id, &item.path, item.kind))
+        .collect();
+    if !task.is_current() {
+        return None;
+    }
+    let mut batch = MetaBatch::default();
+    for (update, error) in results {
+        batch.updates.push(update);
+        if let Some(error) = error {
+            batch.errors.push(error);
+        }
+    }
+    Some(batch)
+}
+
+/// Extension-only MIME: instant and never reads file contents.
+pub fn extension_mime(path: &Path, kind: EntryKind) -> Option<MimeInfo> {
+    let mime = match kind {
+        EntryKind::Dir => "inode/directory".to_owned(),
+        EntryKind::Symlink => "inode/symlink".to_owned(),
+        EntryKind::File => mime_guess::from_path(path)
+            .first()?
+            .essence_str()
+            .to_owned(),
+        EntryKind::Other => return None,
+    };
+    Some(MimeInfo {
+        mime,
+        source: MimeSource::Extension,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fs::cancel::TaskGuard;
+    use crate::ids::Generation;
+
+    #[test]
+    fn extension_mime_is_instant_and_kind_aware() {
+        assert_eq!(
+            extension_mime(Path::new("a/photo.PNG"), EntryKind::File)
+                .unwrap()
+                .mime,
+            "image/png"
+        );
+        assert_eq!(
+            extension_mime(Path::new("a/dir"), EntryKind::Dir)
+                .unwrap()
+                .mime,
+            "inode/directory"
+        );
+        assert!(extension_mime(Path::new("a/no-extension"), EntryKind::File).is_none());
+    }
+
+    #[test]
+    fn fill_metadata_reads_size_mtime_and_mime() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        fs::write(&file, b"hello").unwrap();
+
+        let update = fill_metadata(7, &file, EntryKind::File);
+        assert_eq!(update.id, 7);
+        assert_eq!(update.size, Some(5));
+        assert!(update.modified.is_some());
+        assert_eq!(update.meta, MetaState::Ready);
+        assert_eq!(update.mime.unwrap().mime, "text/plain");
+    }
+
+    #[test]
+    fn directories_have_no_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = fill_metadata(1, dir.path(), EntryKind::Dir);
+        assert_eq!(update.size, None);
+        assert_eq!(update.meta, MetaState::Ready);
+        assert_eq!(update.mime.unwrap().mime, "inode/directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.bin");
+        fs::write(&target, b"0123456789").unwrap();
+        let link = dir.path().join("link.bin");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        // Even when the caller says "file", lstat wins: it is a symlink, size is not the target.
+        let update = fill_metadata(1, &link, EntryKind::File);
+        assert_eq!(update.size, None);
+        assert_eq!(update.mime.unwrap().mime, "inode/symlink");
+        assert_eq!(update.meta, MetaState::Ready);
+    }
+
+    #[test]
+    fn missing_paths_fail_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = fill_metadata(3, &dir.path().join("gone.txt"), EntryKind::File);
+        assert_eq!(update.meta, MetaState::Failed);
+        assert_eq!(update.size, None);
+        // Extension MIME is still useful for a missing file.
+        assert_eq!(update.mime.unwrap().mime, "text/plain");
+    }
+
+    #[test]
+    fn fill_batch_stops_when_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        fs::write(&file, b"x").unwrap();
+        let items = vec![MetaRef {
+            id: 0,
+            path: file,
+            kind: EntryKind::File,
+        }];
+
+        let guard = TaskGuard::new();
+        let task = guard.begin(Generation(1));
+        assert_eq!(fill_batch(&items, &task).unwrap().updates.len(), 1);
+
+        guard.cancel();
+        assert!(fill_batch(&items, &task).is_none());
+    }
+
+    #[test]
+    fn fill_batch_collects_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("gone.txt");
+        let items = vec![MetaRef {
+            id: 0,
+            path: missing.clone(),
+            kind: EntryKind::File,
+        }];
+
+        let guard = TaskGuard::new();
+        let task = guard.begin(Generation(1));
+        let batch = fill_batch(&items, &task).unwrap();
+        assert_eq!(batch.updates.len(), 1);
+        assert_eq!(batch.updates[0].meta, MetaState::Failed);
+        assert_eq!(batch.errors.len(), 1);
+        assert_eq!(batch.errors[0].path, missing);
+        assert!(matches!(
+            batch.errors[0].error,
+            crate::events::FsError::NotFound { .. }
+        ));
+    }
+}

@@ -1,0 +1,331 @@
+//! MIME classification for files and byte slices.
+//!
+//! The pipeline is deliberately layered and every answer records where it came from:
+//!
+//! 1. extension guess (`mime_guess`) - cheap, available before the file is read;
+//! 2. magic bytes (`infer`) - content-based, wins over the extension;
+//! 3. shared-mime-info globs - the desktop's opinion, used when magic only found a
+//!    generic container or when magic found nothing.
+//!
+//! Unknown files are reported as `application/octet-stream`. Nothing in this module
+//! launches applications or touches the desktop: classification is pure data in,
+//! data out, with a small cache keyed by path + mtime + size.
+//!
+//! `MimeSource` is the provenance of the final answer. Because that enum has no
+//! "unknown" variant, the `application/octet-stream` fallback reports
+//! `MimeSource::Extension`: it is the extension stage's `first_or_octet_stream`
+//! answer.
+
+pub mod shared_mime;
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use parking_lot::Mutex;
+
+use crate::model::{MimeInfo, MimeSource};
+use shared_mime::SharedMimeDb;
+
+/// Fallback MIME type for files nothing could identify.
+pub const OCTET_STREAM: &str = "application/octet-stream";
+
+/// How many bytes are read for magic sniffing.
+pub const SNIFF_LEN: usize = 8192;
+
+/// Soft cap on cached classifications; the cache is cleared when it is exceeded.
+const CACHE_CAP: usize = 4096;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CacheKey {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+/// Stateful MIME classifier with an in-memory cache.
+///
+/// One instance is meant to be shared by all workers of a process; the cache is
+/// behind a `parking_lot::Mutex` and classification itself does no locking beyond
+/// the cache lookup/insert.
+pub struct MimeClassifier {
+    shared: Option<SharedMimeDb>,
+    cache: Mutex<HashMap<CacheKey, MimeInfo>>,
+}
+
+impl std::fmt::Debug for MimeClassifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MimeClassifier")
+            .field(
+                "shared_mime_globs",
+                &self.shared.as_ref().map_or(0, |db| db.len()),
+            )
+            .field("cached", &self.cache.lock().len())
+            .finish()
+    }
+}
+
+impl Default for MimeClassifier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MimeClassifier {
+    /// Build a classifier that consults the shared-mime-info database found in the
+    /// XDG data directories (when any is installed).
+    pub fn new() -> Self {
+        Self::with_shared_mime(SharedMimeDb::from_env())
+    }
+
+    /// Build a classifier with an explicit shared-mime-info database.
+    pub fn with_shared_mime(shared: Option<SharedMimeDb>) -> Self {
+        Self {
+            shared,
+            cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Classify a file by path: extension first, then magic bytes, then shared-mime-info.
+    ///
+    /// The answer is cached by path + mtime + size, so repeated listings are cheap and
+    /// an edited file is re-classified. Unreadable files still get the extension guess.
+    ///
+    /// Does file I/O (metadata plus up to [`SNIFF_LEN`] bytes): call it from a worker.
+    pub fn classify(&self, path: &Path) -> MimeInfo {
+        let meta = std::fs::metadata(path).ok();
+        let key = meta.as_ref().map(|m| CacheKey {
+            path: path.to_path_buf(),
+            modified: m.modified().ok(),
+            len: m.len(),
+        });
+
+        let cached = key
+            .as_ref()
+            .and_then(|key| self.cache.lock().get(key).cloned());
+        if let Some(hit) = cached {
+            return hit;
+        }
+
+        let extension = mime_guess::from_path(path).first_raw().map(str::to_owned);
+        let magic = read_magic(path);
+        let shared = self.shared_lookup(path);
+
+        let info = resolve(extension.as_deref(), magic.as_deref(), shared.as_deref());
+        self.store(key, info.clone());
+        info
+    }
+
+    /// Classify a byte slice. `file_name` (if any) feeds the extension and the
+    /// shared-mime-info glob lookup; `bytes` feed magic sniffing.
+    pub fn classify_bytes(&self, file_name: Option<&Path>, bytes: &[u8]) -> MimeInfo {
+        let extension = file_name
+            .and_then(|p| mime_guess::from_path(p).first_raw())
+            .map(str::to_owned);
+        let magic = infer::get(bytes).map(|kind| kind.mime_type().to_owned());
+        let shared = file_name.and_then(|p| self.shared_lookup(p));
+        resolve(extension.as_deref(), magic.as_deref(), shared.as_deref())
+    }
+
+    /// Number of cached classifications (diagnostics and tests).
+    pub fn cached_len(&self) -> usize {
+        self.cache.lock().len()
+    }
+
+    /// Drop every cached classification.
+    pub fn clear_cache(&self) {
+        self.cache.lock().clear();
+    }
+
+    fn shared_lookup(&self, path: &Path) -> Option<String> {
+        let name = path.file_name()?.to_str()?;
+        self.shared.as_ref()?.lookup(name).map(str::to_owned)
+    }
+
+    fn store(&self, key: Option<CacheKey>, info: MimeInfo) {
+        let Some(key) = key else { return };
+        let mut cache = self.cache.lock();
+        if cache.len() >= CACHE_CAP {
+            cache.clear();
+        }
+        cache.insert(key, info);
+    }
+}
+
+fn read_magic(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = [0u8; SNIFF_LEN];
+    let read = file.read(&mut buf).ok()?;
+    infer::get(&buf[..read]).map(|kind| kind.mime_type().to_owned())
+}
+
+/// Types that only say "some container" and are worth refining with shared-mime-info.
+fn is_generic_container(mime: &str) -> bool {
+    matches!(
+        mime,
+        "application/zip" | "application/x-tar" | "application/gzip"
+    )
+}
+
+/// Combine the three stages into one answer with provenance.
+///
+/// Precedence: specific magic > shared-mime-info > generic magic > extension >
+/// `application/octet-stream`. Shared-mime-info outranks *generic* magic because the
+/// desktop database knows the difference between a `.docx` and a plain zip.
+pub fn resolve(
+    extension: Option<&str>,
+    magic: Option<&str>,
+    shared_mime: Option<&str>,
+) -> MimeInfo {
+    let answer = |mime: &str, source| MimeInfo {
+        mime: mime.to_owned(),
+        source,
+    };
+
+    match magic {
+        Some(magic) if !is_generic_container(magic) => answer(magic, MimeSource::Magic),
+        Some(magic) => match shared_mime {
+            Some(shared) => answer(shared, MimeSource::SharedMimeInfo),
+            None => answer(magic, MimeSource::Magic),
+        },
+        None => match shared_mime {
+            Some(shared) => answer(shared, MimeSource::SharedMimeInfo),
+            None => answer(extension.unwrap_or(OCTET_STREAM), MimeSource::Extension),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mime::shared_mime::SharedMimeDb;
+
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    const ZIP: &[u8] = b"PK\x03\x04rest-of-a-zip-file";
+
+    fn classifier_with(globs: &str) -> MimeClassifier {
+        MimeClassifier::with_shared_mime(Some(SharedMimeDb::from_text(globs)))
+    }
+
+    #[test]
+    fn unknown_bytes_are_octet_stream() {
+        let info = resolve(None, None, None);
+        assert_eq!(info.mime, OCTET_STREAM);
+        assert_eq!(info.source, MimeSource::Extension);
+    }
+
+    #[test]
+    fn magic_beats_extension() {
+        let info = resolve(Some("text/plain"), Some("image/png"), None);
+        assert_eq!(info.mime, "image/png");
+        assert_eq!(info.source, MimeSource::Magic);
+    }
+
+    #[test]
+    fn shared_mime_beats_extension() {
+        let info = resolve(Some("text/plain"), None, Some("application/x-desktop"));
+        assert_eq!(info.mime, "application/x-desktop");
+        assert_eq!(info.source, MimeSource::SharedMimeInfo);
+    }
+
+    #[test]
+    fn shared_mime_refines_generic_magic() {
+        let info = resolve(None, Some("application/zip"), Some("application/vnd.docx"));
+        assert_eq!(info.mime, "application/vnd.docx");
+        assert_eq!(info.source, MimeSource::SharedMimeInfo);
+
+        let info = resolve(None, Some("application/zip"), None);
+        assert_eq!(info.mime, "application/zip");
+        assert_eq!(info.source, MimeSource::Magic);
+    }
+
+    #[test]
+    fn classify_path_uses_magic_then_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("actually-a-png.txt");
+        std::fs::write(&png, PNG).unwrap();
+        let md = dir.path().join("notes.md");
+        std::fs::write(&md, b"# hello").unwrap();
+        let unknown = dir.path().join("blob.zzz-unknown");
+        std::fs::write(&unknown, b"plain words").unwrap();
+
+        let classifier = MimeClassifier::with_shared_mime(None);
+        assert_eq!(classifier.classify(&png).mime, "image/png");
+        assert_eq!(classifier.classify(&png).source, MimeSource::Magic);
+        assert_eq!(classifier.classify(&md).mime, "text/markdown");
+        assert_eq!(classifier.classify(&md).source, MimeSource::Extension);
+        let info = classifier.classify(&unknown);
+        assert_eq!(info.mime, OCTET_STREAM);
+    }
+
+    #[test]
+    fn classification_is_cached_per_path_and_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.png");
+        std::fs::write(&file, PNG).unwrap();
+
+        let classifier = MimeClassifier::with_shared_mime(None);
+        assert_eq!(classifier.cached_len(), 0);
+        let first = classifier.classify(&file);
+        assert_eq!(first.mime, "image/png");
+        assert_eq!(classifier.cached_len(), 1);
+
+        // Same path, same metadata: served from the cache (still a PNG).
+        let second = classifier.classify(&file);
+        assert_eq!(second.mime, "image/png");
+        assert_eq!(classifier.cached_len(), 1);
+
+        classifier.clear_cache();
+        assert_eq!(classifier.cached_len(), 0);
+    }
+
+    #[test]
+    fn shared_mime_globs_feed_the_pipeline() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("project.cajonera");
+        std::fs::write(&file, b"not magic").unwrap();
+
+        let classifier = classifier_with("50:application/x-cajonera:*.cajonera\n");
+        let info = classifier.classify(&file);
+        assert_eq!(info.mime, "application/x-cajonera");
+        assert_eq!(info.source, MimeSource::SharedMimeInfo);
+    }
+
+    #[test]
+    fn classify_bytes_works_without_a_file() {
+        let classifier = MimeClassifier::with_shared_mime(None);
+        let info = classifier.classify_bytes(Some(Path::new("shot.png")), PNG);
+        assert_eq!(info.mime, "image/png");
+        assert_eq!(info.source, MimeSource::Magic);
+    }
+
+    #[test]
+    fn docx_style_refinement_from_bytes() {
+        let classifier = classifier_with(
+            "50:application/vnd.openxmlformats-officedocument.wordprocessingml.document:*.docx\n",
+        );
+        let info = classifier.classify_bytes(Some(Path::new("letter.docx")), ZIP);
+        assert_eq!(
+            info.mime,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        );
+        assert_eq!(info.source, MimeSource::SharedMimeInfo);
+    }
+
+    #[test]
+    fn writes_are_seen_by_the_cache_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data.bin");
+        std::fs::write(&file, b"first").unwrap();
+        let classifier = MimeClassifier::with_shared_mime(None);
+        let before = classifier.classify(&file);
+
+        // Different contents and length => different cache key => classified again.
+        std::fs::write(&file, PNG).unwrap();
+        let after = classifier.classify(&file);
+        assert_eq!(after.mime, "image/png");
+        assert_eq!(after.source, MimeSource::Magic);
+        assert_ne!(before.mime, after.mime);
+    }
+}

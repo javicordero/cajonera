@@ -1,0 +1,679 @@
+//! Decode, orient, resize and encode one thumbnail.
+//!
+//! Every decoder is treated as hostile input: the source size is capped by a limited
+//! reader, dimensions/pixels are checked from the header before decoding and again with
+//! \`image::Limits\`, and only PNG output is produced. SVG goes through \`resvg\`/\`usvg\`
+//! with a resolver that refuses every external resource (only inline data URIs load).
+
+use std::fs::File;
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::path::Path;
+
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
+use resvg::{tiny_skia, usvg};
+
+use crate::events::ThumbClass;
+
+/// Maximum width/height accepted from a decoder.
+pub const DEFAULT_MAX_DIMENSION: u32 = 16_384;
+/// Maximum total pixels accepted from a decoder (64 Mpx ≈ 256 MiB of RGBA).
+pub const DEFAULT_MAX_PIXELS: u64 = 64 * 1024 * 1024;
+/// Maximum source file size read for a thumbnail.
+pub const DEFAULT_MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Hard limits applied before and during decoding.
+#[derive(Clone, Copy, Debug)]
+pub struct DecodeLimits {
+    pub max_dimension: u32,
+    pub max_pixels: u64,
+    pub max_source_bytes: u64,
+}
+
+impl Default for DecodeLimits {
+    fn default() -> Self {
+        Self {
+            max_dimension: DEFAULT_MAX_DIMENSION,
+            max_pixels: DEFAULT_MAX_PIXELS,
+            max_source_bytes: DEFAULT_MAX_SOURCE_BYTES,
+        }
+    }
+}
+
+/// A successfully rendered thumbnail: encoded PNG bytes plus its pixel size.
+#[derive(Clone, Debug)]
+pub struct RenderedThumb {
+    pub bytes: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl RenderedThumb {
+    /// Long edge in pixels (the thumbnail class never upscales).
+    pub fn size(&self) -> u32 {
+        self.width.max(self.height)
+    }
+}
+
+/// Typed thumbnail failure. Any error means "show the MIME icon".
+#[derive(Debug, thiserror::Error)]
+pub enum ThumbError {
+    #[error("unsupported image format")]
+    Unsupported,
+    #[error("source file is too large")]
+    SourceTooLarge,
+    #[error("image dimensions exceed the configured limits")]
+    DimensionsTooLarge,
+    #[error("the source changed after the thumbnail was requested")]
+    Stale,
+    #[error("cancelled")]
+    Cancelled,
+    #[error("I/O error at {path}: {source}")]
+    Io {
+        path: std::path::PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("decode failed: {0}")]
+    Decode(String),
+    #[error("SVG render failed: {0}")]
+    Svg(String),
+    #[error("resize failed: {0}")]
+    Resize(String),
+    #[error("PNG encode failed: {0}")]
+    Encode(String),
+    #[error("failed to start a thumbnail worker: {0}")]
+    Spawn(String),
+}
+
+impl ThumbError {
+    fn io(path: &Path, source: io::Error) -> Self {
+        Self::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
+
+/// Worker function: validate → sniff → decode with limits → EXIF orientation → resize
+/// (never upscale) → encode PNG.
+///
+/// \`is_cancelled\` is checked before decoding and after the decoder returns; a decode
+/// already in flight is not interrupted (the caller drops its result by generation).
+pub fn render_thumbnail(
+    source: &Path,
+    class: ThumbClass,
+    limits: &DecodeLimits,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<RenderedThumb, ThumbError> {
+    if is_cancelled() {
+        return Err(ThumbError::Cancelled);
+    }
+
+    let metadata = std::fs::metadata(source).map_err(|error| ThumbError::io(source, error))?;
+    if !metadata.is_file() {
+        return Err(ThumbError::Unsupported);
+    }
+    if metadata.len() > limits.max_source_bytes {
+        return Err(ThumbError::SourceTooLarge);
+    }
+
+    let head = read_head(source, 1024).map_err(|error| ThumbError::io(source, error))?;
+    if looks_like_svg(source, &head) {
+        return render_svg(source, class, limits, is_cancelled);
+    }
+    render_raster(source, &head, class, limits, is_cancelled)
+}
+
+fn read_head(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+    let mut file = File::open(path)?;
+    let mut head = vec![0u8; max];
+    let read = file.read(&mut head)?;
+    head.truncate(read);
+    Ok(head)
+}
+
+fn looks_like_svg(path: &Path, head: &[u8]) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension == "svg" {
+        return true;
+    }
+    let text = String::from_utf8_lossy(head);
+    let trimmed = text.trim_start();
+    trimmed.starts_with("<svg") || (trimmed.starts_with("<?xml") && text.contains("<svg"))
+}
+
+fn render_raster(
+    source: &Path,
+    head: &[u8],
+    class: ThumbClass,
+    limits: &DecodeLimits,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<RenderedThumb, ThumbError> {
+    precheck_dimensions(head, limits)?;
+
+    let file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
+    let capped = CappedFile::new(file, limits.max_source_bytes.saturating_add(1));
+    let mut reader = ImageReader::new(BufReader::new(capped))
+        .with_guessed_format()
+        .map_err(|error| ThumbError::io(source, error))?;
+    if reader.format().is_none() {
+        return Err(ThumbError::Unsupported);
+    }
+
+    let mut image_limits = image::Limits::default();
+    image_limits.max_image_width = Some(limits.max_dimension);
+    image_limits.max_image_height = Some(limits.max_dimension);
+    image_limits.max_alloc = Some(limits.max_pixels.saturating_mul(4).max(1024));
+    reader.limits(image_limits);
+
+    let decoded = reader.decode().map_err(classify_image_error)?;
+    if is_cancelled() {
+        return Err(ThumbError::Cancelled);
+    }
+
+    let (width, height) = decoded.dimensions();
+    if u64::from(width) * u64::from(height) > limits.max_pixels {
+        return Err(ThumbError::DimensionsTooLarge);
+    }
+
+    let orientation = read_exif_orientation(source, limits.max_source_bytes);
+    let oriented = apply_exif_orientation(decoded, orientation);
+    resize_rgba(oriented.into_rgba8(), class)
+}
+
+fn classify_image_error(error: image::ImageError) -> ThumbError {
+    match error {
+        image::ImageError::Limits(_) => ThumbError::DimensionsTooLarge,
+        image::ImageError::Unsupported(_) => ThumbError::Unsupported,
+        other => ThumbError::Decode(other.to_string()),
+    }
+}
+
+fn render_svg(
+    source: &Path,
+    class: ThumbClass,
+    limits: &DecodeLimits,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<RenderedThumb, ThumbError> {
+    let mut file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
+    let mut data = Vec::new();
+    file.by_ref()
+        .take(limits.max_source_bytes.saturating_add(1))
+        .read_to_end(&mut data)
+        .map_err(|error| ThumbError::io(source, error))?;
+    if data.len() as u64 > limits.max_source_bytes {
+        return Err(ThumbError::SourceTooLarge);
+    }
+    if is_cancelled() {
+        return Err(ThumbError::Cancelled);
+    }
+
+    let options = usvg::Options::default();
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_href, _options, _resolvers| None),
+        },
+        ..usvg::Resolvers::default()
+    };
+    let tree = usvg::Tree::from_data(&data, &options, &resolvers)
+        .map_err(|error| ThumbError::Svg(error.to_string()))?;
+
+    let size = tree.size();
+    let (width, height) = (size.width(), size.height());
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err(ThumbError::Svg("empty viewport".to_owned()));
+    }
+    let long_edge = class.long_edge() as f32;
+    let scale = (long_edge / width.max(height)).min(1.0);
+    let target_width = ((width * scale).round() as u32).max(1);
+    let target_height = ((height * scale).round() as u32).max(1);
+
+    let mut pixmap = tiny_skia::Pixmap::new(target_width, target_height)
+        .ok_or_else(|| ThumbError::Svg("invalid pixmap size".to_owned()))?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(
+            target_width as f32 / width,
+            target_height as f32 / height,
+        ),
+        &mut pixmap.as_mut(),
+    );
+
+    if is_cancelled() {
+        return Err(ThumbError::Cancelled);
+    }
+    let image = image::RgbaImage::from_raw(target_width, target_height, pixmap.data().to_vec())
+        .ok_or_else(|| ThumbError::Svg("pixmap buffer mismatch".to_owned()))?;
+    encode_png(image)
+}
+
+fn resize_rgba(image: image::RgbaImage, class: ThumbClass) -> Result<RenderedThumb, ThumbError> {
+    let (width, height) = image.dimensions();
+    let (target_width, target_height) = fit_dimensions(width, height, class.long_edge());
+    if (target_width, target_height) == (width, height) {
+        return encode_png(image);
+    }
+
+    let source = fast_image_resize::images::Image::from_vec_u8(
+        width,
+        height,
+        image.into_raw(),
+        fast_image_resize::PixelType::U8x4,
+    )
+    .map_err(|error| ThumbError::Resize(error.to_string()))?;
+    let mut target = fast_image_resize::images::Image::new(
+        target_width,
+        target_height,
+        fast_image_resize::PixelType::U8x4,
+    );
+    let options = fast_image_resize::ResizeOptions::new().resize_alg(
+        fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Lanczos3),
+    );
+    let mut resizer = fast_image_resize::Resizer::new();
+    resizer
+        .resize(&source, &mut target, &options)
+        .map_err(|error| ThumbError::Resize(error.to_string()))?;
+
+    let image = image::RgbaImage::from_raw(target_width, target_height, target.into_vec())
+        .ok_or_else(|| ThumbError::Resize("resized buffer mismatch".to_owned()))?;
+    encode_png(image)
+}
+
+fn encode_png(image: image::RgbaImage) -> Result<RenderedThumb, ThumbError> {
+    let (width, height) = image.dimensions();
+    let mut cursor = Cursor::new(Vec::new());
+    DynamicImage::ImageRgba8(image)
+        .write_to(&mut cursor, ImageFormat::Png)
+        .map_err(|error| ThumbError::Encode(error.to_string()))?;
+    Ok(RenderedThumb {
+        bytes: cursor.into_inner(),
+        width,
+        height,
+    })
+}
+
+/// Fits inside a square box of \`long_edge\`, preserving the aspect ratio and never upscaling.
+pub(crate) fn fit_dimensions(width: u32, height: u32, long_edge: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest == 0 || longest <= long_edge {
+        return (width.max(1), height.max(1));
+    }
+    let scale = f64::from(long_edge) / f64::from(longest);
+    let scaled_width = ((f64::from(width) * scale).round() as u32).max(1);
+    let scaled_height = ((f64::from(height) * scale).round() as u32).max(1);
+    (scaled_width.min(long_edge), scaled_height.min(long_edge))
+}
+
+/// Applies an EXIF orientation value (1..=8) read with \`kamadak-exif\`.
+pub(crate) fn apply_exif_orientation(mut image: DynamicImage, orientation: u32) -> DynamicImage {
+    if let Ok(value) = u8::try_from(orientation)
+        && let Some(orientation) = image::metadata::Orientation::from_exif(value)
+    {
+        image.apply_orientation(orientation);
+    }
+    image
+}
+
+fn read_exif_orientation(path: &Path, max_source_bytes: u64) -> u32 {
+    let Ok(file) = File::open(path) else {
+        return 1;
+    };
+    let mut reader = BufReader::new(CappedFile::new(file, max_source_bytes));
+    let Ok(exif) = exif::Reader::new().read_from_container(&mut reader) else {
+        return 1;
+    };
+    exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .and_then(|field| field.value.get_uint(0))
+        .unwrap_or(1)
+}
+
+/// Reads at most \`cap\` bytes from the underlying file while still supporting seeks, so
+/// \`image\` can sniff the format without ever reading an unbounded source.
+struct CappedFile {
+    file: File,
+    cap: u64,
+    position: u64,
+}
+
+impl CappedFile {
+    fn new(file: File, cap: u64) -> Self {
+        Self {
+            file,
+            cap,
+            position: 0,
+        }
+    }
+}
+
+impl Read for CappedFile {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.cap.saturating_sub(self.position);
+        if remaining == 0 {
+            return Ok(0);
+        }
+        let allowed = remaining.min(buffer.len() as u64) as usize;
+        let read = self.file.read(&mut buffer[..allowed])?;
+        self.position += read as u64;
+        Ok(read)
+    }
+}
+
+impl Seek for CappedFile {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        let position = self.file.seek(position)?;
+        self.position = position;
+        Ok(position)
+    }
+}
+
+/// Dimension pre-check from the file header, before any decoder allocates.
+fn precheck_dimensions(head: &[u8], limits: &DecodeLimits) -> Result<(), ThumbError> {
+    let Some((width, height)) = header_dimensions(head) else {
+        return Ok(());
+    };
+    if width == 0 || height == 0 {
+        return Err(ThumbError::Decode("zero-sized image".to_owned()));
+    }
+    if width > limits.max_dimension
+        || height > limits.max_dimension
+        || u64::from(width) * u64::from(height) > limits.max_pixels
+    {
+        return Err(ThumbError::DimensionsTooLarge);
+    }
+    Ok(())
+}
+
+fn header_dimensions(head: &[u8]) -> Option<(u32, u32)> {
+    if head.len() >= 24 && head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        let width = u32::from_be_bytes(head[16..20].try_into().ok()?);
+        let height = u32::from_be_bytes(head[20..24].try_into().ok()?);
+        return Some((width, height));
+    }
+    if head.len() >= 10 && (head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a")) {
+        let width = u16::from_le_bytes([head[6], head[7]]) as u32;
+        let height = u16::from_le_bytes([head[8], head[9]]) as u32;
+        return Some((width, height));
+    }
+    if head.len() >= 26 && head.starts_with(b"BM") {
+        let width = i32::from_le_bytes(head[18..22].try_into().ok()?);
+        let height = i32::from_le_bytes(head[22..26].try_into().ok()?);
+        return Some((width.unsigned_abs(), height.unsigned_abs()));
+    }
+    if head.len() >= 4 && head[0] == 0xFF && head[1] == 0xD8 {
+        return jpeg_dimensions(head);
+    }
+    None
+}
+
+fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    let mut index = 2;
+    while index + 4 <= data.len() {
+        if data[index] != 0xFF {
+            index += 1;
+            continue;
+        }
+        let marker = data[index + 1];
+        if marker == 0xFF {
+            index += 1;
+            continue;
+        }
+        if marker == 0xD8 || marker == 0xD9 || (0xD0..=0xD7).contains(&marker) {
+            index += 2;
+            continue;
+        }
+        let length = u16::from_be_bytes([data[index + 2], data[index + 3]]) as usize;
+        if length < 2 {
+            return None;
+        }
+        let is_sof = (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
+        if is_sof {
+            if index + 9 > data.len() {
+                return None;
+            }
+            let height = u16::from_be_bytes([data[index + 5], data[index + 6]]) as u32;
+            let width = u16::from_be_bytes([data[index + 7], data[index + 8]]) as u32;
+            return Some((width, height));
+        }
+        index += 2 + length;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageFormat, Rgba, RgbaImage};
+    use std::io::Write;
+    use tempfile::tempdir;
+
+    fn write_png(path: &Path, width: u32, height: u32) {
+        let image = RgbaImage::from_fn(width, height, |x, y| {
+            Rgba([(x % 256) as u8, (y % 256) as u8, 128, 255])
+        });
+        let mut cursor = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(image)
+            .write_to(&mut cursor, ImageFormat::Png)
+            .unwrap();
+        std::fs::write(path, cursor.into_inner()).unwrap();
+    }
+
+    fn decode_png(bytes: &[u8]) -> RgbaImage {
+        image::load_from_memory_with_format(bytes, ImageFormat::Png)
+            .unwrap()
+            .into_rgba8()
+    }
+
+    fn never() -> bool {
+        false
+    }
+
+    #[test]
+    fn decodes_png_and_fits_the_class_box() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        write_png(&path, 300, 100);
+        let thumb =
+            render_thumbnail(&path, ThumbClass::Px128, &DecodeLimits::default(), &never).unwrap();
+        assert_eq!(thumb.width, 128);
+        assert_eq!(thumb.height, 43);
+        assert_eq!(
+            &thumb.bytes[..8],
+            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        );
+        assert_eq!(decode_png(&thumb.bytes).dimensions(), (128, 43));
+    }
+
+    #[test]
+    fn never_upscales() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("small.png");
+        write_png(&path, 20, 10);
+        let thumb =
+            render_thumbnail(&path, ThumbClass::Px512, &DecodeLimits::default(), &never).unwrap();
+        assert_eq!((thumb.width, thumb.height), (20, 10));
+    }
+
+    #[test]
+    fn corrupt_image_is_a_typed_error_not_a_panic() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("corrupt.png");
+        std::fs::write(&path, b"this is definitely not an image").unwrap();
+        let error = render_thumbnail(&path, ThumbClass::Px128, &DecodeLimits::default(), &never)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            ThumbError::Unsupported | ThumbError::Decode(_)
+        ));
+    }
+
+    #[test]
+    fn oversized_dimension_header_is_rejected_before_decoding() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("huge.png");
+        // Valid IHDR chunk (with correct CRC) claiming a 1_000_000 x 1_000_000 image.
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&1_000_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&1_000_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&(ihdr.len() as u32).to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&ihdr);
+        let mut crc_input = b"IHDR".to_vec();
+        crc_input.extend_from_slice(&ihdr);
+        png.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+        png.extend_from_slice(&0u32.to_be_bytes());
+        png.extend_from_slice(b"IEND");
+        png.extend_from_slice(&crc32(b"IEND").to_be_bytes());
+        std::fs::write(&path, png).unwrap();
+
+        let limits = DecodeLimits {
+            max_dimension: 4096,
+            max_pixels: 16 * 1024 * 1024,
+            ..DecodeLimits::default()
+        };
+        let error = render_thumbnail(&path, ThumbClass::Px128, &limits, &never).unwrap_err();
+        assert!(matches!(error, ThumbError::DimensionsTooLarge));
+    }
+
+    #[test]
+    fn source_size_cap_is_enforced() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("big.png");
+        write_png(&path, 8, 8);
+        let limits = DecodeLimits {
+            max_source_bytes: 4,
+            ..DecodeLimits::default()
+        };
+        let error = render_thumbnail(&path, ThumbClass::Px128, &limits, &never).unwrap_err();
+        assert!(matches!(error, ThumbError::SourceTooLarge));
+    }
+
+    #[test]
+    fn svg_renders_tiny_and_never_upscales() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("icon.svg");
+        std::fs::write(
+            &path,
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##,
+        )
+        .unwrap();
+        let thumb =
+            render_thumbnail(&path, ThumbClass::Px128, &DecodeLimits::default(), &never).unwrap();
+        assert_eq!((thumb.width, thumb.height), (10, 10));
+        let image = decode_png(&thumb.bytes);
+        assert_eq!(image.dimensions(), (10, 10));
+        let pixel = image.get_pixel(5, 5);
+        assert!(pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60);
+    }
+
+    #[test]
+    fn svg_does_not_load_external_resources() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("external.svg");
+        std::fs::write(
+            &path,
+            br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="16" height="16"><image xlink:href="file:///definitely/not/here.png" width="16" height="16"/><rect width="16" height="16" fill="#00ff00"/></svg>"##,
+        )
+        .unwrap();
+        let thumb =
+            render_thumbnail(&path, ThumbClass::Px128, &DecodeLimits::default(), &never).unwrap();
+        assert_eq!((thumb.width, thumb.height), (16, 16));
+    }
+
+    #[test]
+    fn non_ascii_paths_render() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("ñandú 日本語 🗂.png");
+        write_png(&path, 16, 16);
+        let thumb =
+            render_thumbnail(&path, ThumbClass::Px128, &DecodeLimits::default(), &never).unwrap();
+        assert_eq!((thumb.width, thumb.height), (16, 16));
+    }
+
+    #[test]
+    fn exif_orientation_is_applied_before_resizing() {
+        let mut image = RgbaImage::new(2, 1);
+        image.put_pixel(0, 0, Rgba([255, 0, 0, 255]));
+        image.put_pixel(1, 0, Rgba([0, 0, 255, 255]));
+        let rotated = apply_exif_orientation(DynamicImage::ImageRgba8(image), 6);
+        assert_eq!(rotated.dimensions(), (1, 2));
+        // Orientation 6 rotates 90° clockwise: the left (red) pixel ends up on top.
+        let rotated = rotated.into_rgba8();
+        assert_eq!(rotated.get_pixel(0, 0)[0], 255);
+        assert_eq!(rotated.get_pixel(0, 1)[2], 255);
+    }
+
+    #[test]
+    fn fit_dimensions_preserves_aspect_and_never_upscales() {
+        assert_eq!(fit_dimensions(300, 100, 128), (128, 43));
+        assert_eq!(fit_dimensions(100, 300, 128), (43, 128));
+        assert_eq!(fit_dimensions(10, 10, 128), (10, 10));
+        assert_eq!(fit_dimensions(0, 0, 128), (1, 1));
+    }
+
+    #[test]
+    fn cancelled_before_decode_returns_cancelled() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("x.png");
+        write_png(&path, 4, 4);
+        let error = render_thumbnail(&path, ThumbClass::Px128, &DecodeLimits::default(), &|| true)
+            .unwrap_err();
+        assert!(matches!(error, ThumbError::Cancelled));
+    }
+
+    #[test]
+    fn cancelled_after_decode_returns_cancelled() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("x.png");
+        write_png(&path, 4, 4);
+        let checks = std::cell::Cell::new(0u32);
+        let is_cancelled = || {
+            let count = checks.get();
+            checks.set(count + 1);
+            count >= 1
+        };
+        let error = render_thumbnail(
+            &path,
+            ThumbClass::Px128,
+            &DecodeLimits::default(),
+            &is_cancelled,
+        )
+        .unwrap_err();
+        assert!(matches!(error, ThumbError::Cancelled));
+    }
+
+    #[test]
+    fn capped_file_never_reads_past_the_cap() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("payload.bin");
+        let mut file = File::create(&path).unwrap();
+        file.write_all(&[7u8; 64]).unwrap();
+        drop(file);
+        let file = File::open(&path).unwrap();
+        let mut capped = CappedFile::new(file, 10);
+        let mut out = Vec::new();
+        capped.read_to_end(&mut out).unwrap();
+        assert_eq!(out, vec![7u8; 10]);
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    0xEDB8_8320 ^ (crc >> 1)
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+}

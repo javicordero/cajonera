@@ -1,0 +1,517 @@
+//! Thumbnail service: queue + worker threads + disk cache + negative cache.
+
+use std::collections::{HashSet, VecDeque};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+
+use crossbeam_channel::Sender;
+use parking_lot::Mutex;
+
+use crate::events::{ThumbClass, ThumbKey};
+use crate::ids::Generation;
+
+use super::cache::{
+    CacheLimits, DEFAULT_CACHE_BYTES, DEFAULT_CACHE_DECODED_BYTES, DEFAULT_CACHE_ENTRIES,
+    ThumbCache,
+};
+use super::decode::{DecodeLimits, ThumbError, render_thumbnail};
+use super::queue::{PushOutcome, ThumbQueue, ThumbRequest};
+
+/// Service tunables. Maps from \`[thumbnails]\` in config.toml at startup.
+#[derive(Clone, Debug)]
+pub struct ThumbServiceConfig {
+    pub workers: usize,
+    pub queue_capacity: usize,
+    pub cache_bytes: u64,
+    /// Cap on the RGBA bytes the cached PNGs decode to.
+    pub cache_decoded_bytes: u64,
+    /// Cap on the number of cached thumbnails.
+    pub cache_entries: usize,
+    pub limits: DecodeLimits,
+    pub negative_capacity: usize,
+}
+
+/// Hard cap on decode workers: each one can hold a full decoded image, so the
+/// configured count cannot multiply peak memory without bound.
+pub const MAX_WORKERS: usize = 4;
+
+impl Default for ThumbServiceConfig {
+    fn default() -> Self {
+        let workers = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(2)
+            .clamp(1, 3);
+        Self {
+            workers,
+            queue_capacity: 256,
+            cache_bytes: DEFAULT_CACHE_BYTES,
+            cache_decoded_bytes: DEFAULT_CACHE_DECODED_BYTES,
+            cache_entries: DEFAULT_CACHE_ENTRIES,
+            limits: DecodeLimits::default(),
+            negative_capacity: 4096,
+        }
+    }
+}
+
+/// Why the UI should show the MIME icon instead of a thumbnail.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ThumbFallback {
+    /// The format is not supported in v1 (or it is not a regular file).
+    Unsupported,
+    /// Decoding/rendering failed; remembered for the session.
+    Failed,
+    /// The image is over the size/dimension limits.
+    TooLarge,
+    /// The source changed after the request; a new request with the new key is needed.
+    Stale,
+}
+
+/// Worker output for one request.
+#[derive(Clone, Debug)]
+pub enum ThumbOutcome {
+    Ready { bytes: Vec<u8>, size: u32 },
+    Fallback(ThumbFallback),
+    Cancelled,
+}
+
+#[derive(Clone, Debug)]
+pub struct ThumbResult {
+    pub key: ThumbKey,
+    pub class: ThumbClass,
+    pub generation: Generation,
+    pub outcome: ThumbOutcome,
+}
+
+/// Bounded in-memory set of keys that failed this session, so a corrupt file is decoded
+/// once per session and then falls back to its icon immediately.
+pub struct NegativeCache {
+    capacity: usize,
+    state: Mutex<NegativeState>,
+}
+
+#[derive(Default)]
+struct NegativeState {
+    keys: HashSet<ThumbKey>,
+    order: VecDeque<ThumbKey>,
+}
+
+impl NegativeCache {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            state: Mutex::new(NegativeState::default()),
+        }
+    }
+
+    pub fn contains(&self, key: ThumbKey) -> bool {
+        self.state.lock().keys.contains(&key)
+    }
+
+    pub fn insert(&self, key: ThumbKey) {
+        let mut state = self.state.lock();
+        if !state.keys.insert(key) {
+            return;
+        }
+        state.order.push_back(key);
+        while state.order.len() > self.capacity {
+            if let Some(evicted) = state.order.pop_front() {
+                state.keys.remove(&evicted);
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.state.lock().keys.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn clear(&self) {
+        let mut state = self.state.lock();
+        state.keys.clear();
+        state.order.clear();
+    }
+}
+
+/// Owns the bounded queue, the worker threads and the caches.
+///
+/// The API never blocks on decoding: \`request\` only pushes to the bounded queue and the
+/// results arrive on the \`crossbeam\` sender given to [\`ThumbService::start\`].
+pub struct ThumbService {
+    queue: Arc<ThumbQueue>,
+    cache: Arc<ThumbCache>,
+    negative: Arc<NegativeCache>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl ThumbService {
+    /// Starts the worker pool. The cache directory is scanned and evicted to its cap first.
+    pub fn start(
+        cache_root: impl Into<PathBuf>,
+        config: ThumbServiceConfig,
+        results: Sender<ThumbResult>,
+    ) -> Result<Self, ThumbError> {
+        let cache = Arc::new(ThumbCache::with_limits(
+            cache_root,
+            CacheLimits {
+                encoded_bytes: config.cache_bytes,
+                decoded_bytes: config.cache_decoded_bytes,
+                entries: config.cache_entries,
+            },
+        ));
+        if let Err(error) = cache.scan() {
+            tracing::warn!(%error, "thumbnail cache scan failed; starting empty");
+        }
+        let queue = Arc::new(ThumbQueue::new(config.queue_capacity));
+        let negative = Arc::new(NegativeCache::new(config.negative_capacity));
+
+        let worker_count = config.workers.clamp(1, MAX_WORKERS);
+        let mut threads = Vec::with_capacity(worker_count);
+        for index in 0..worker_count {
+            let queue = Arc::clone(&queue);
+            let cache = Arc::clone(&cache);
+            let negative = Arc::clone(&negative);
+            let results = results.clone();
+            let limits = config.limits;
+            let handle = thread::Builder::new()
+                .name(format!("cajonera-thumb-{index}"))
+                .spawn(move || {
+                    while let Some(request) = queue.pop() {
+                        let outcome = process_request(&request, &cache, &negative, &queue, &limits);
+                        let generation = queue.finish(request.key, outcome.is_some());
+                        if let (Some(outcome), Some(generation)) = (outcome, generation) {
+                            // Bounded result channel: a slow consumer loses results that
+                            // will be re-requested when the row is visible again.
+                            let _ = results.try_send(ThumbResult {
+                                key: request.key,
+                                class: request.class,
+                                generation,
+                                outcome,
+                            });
+                        }
+                    }
+                })
+                .map_err(|error| ThumbError::Spawn(error.to_string()))?;
+            threads.push(handle);
+        }
+
+        Ok(Self {
+            queue,
+            cache,
+            negative,
+            threads,
+        })
+    }
+
+    /// Enqueues work without blocking. Dropped requests are re-requested when visible.
+    pub fn request(&self, request: ThumbRequest) -> PushOutcome {
+        self.queue.push(request)
+    }
+
+    /// Cancels one navigation generation (in-flight results are dropped by the caller).
+    pub fn cancel_generation(&self, generation: Generation) {
+        self.queue.cancel_generation(generation);
+    }
+
+    /// Cancels every generation older than \`generation\`: the usual call on navigation.
+    pub fn cancel_before(&self, generation: Generation) {
+        self.queue.cancel_before(generation);
+    }
+
+    pub fn queue(&self) -> &ThumbQueue {
+        &self.queue
+    }
+
+    pub fn cache(&self) -> &ThumbCache {
+        &self.cache
+    }
+
+    pub fn negative(&self) -> &NegativeCache {
+        &self.negative
+    }
+
+    /// Stops the workers (dropping queued work) and joins them.
+    pub fn shutdown(&mut self) {
+        self.queue.close();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for ThumbService {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Decodes one request off the UI thread. Returns `None` when the work was
+/// cancelled and no result should be sent.
+fn process_request(
+    request: &ThumbRequest,
+    cache: &ThumbCache,
+    negative: &NegativeCache,
+    queue: &ThumbQueue,
+    limits: &DecodeLimits,
+) -> Option<ThumbOutcome> {
+    let key = request.key;
+    let class = request.class;
+    let generation = request.generation;
+
+    if queue.is_cancelled(generation) {
+        return None;
+    }
+
+    // stat/validate: the key embeds mtime+size, so a mismatch means the row is stale.
+    let metadata = match fs::metadata(&request.source) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            // A missing/unreadable source is remembered for the session so a visible
+            // row does not retry it every frame; if the file changes it gets a new key.
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) {
+                negative.insert(key);
+            }
+            return Some(ThumbOutcome::Fallback(ThumbFallback::Failed));
+        }
+    };
+    if !metadata.is_file() {
+        negative.insert(key);
+        return Some(ThumbOutcome::Fallback(ThumbFallback::Unsupported));
+    }
+    if ThumbKey::of(&request.source, &metadata, class) != key {
+        return Some(ThumbOutcome::Fallback(ThumbFallback::Stale));
+    }
+
+    if negative.contains(key) {
+        return Some(ThumbOutcome::Fallback(ThumbFallback::Failed));
+    }
+
+    if let Some(bytes) = cache.get(key) {
+        let size = png_long_edge(&bytes).unwrap_or(class.long_edge());
+        return Some(ThumbOutcome::Ready { bytes, size });
+    }
+
+    if queue.is_cancelled(generation) {
+        return None;
+    }
+
+    match render_thumbnail(&request.source, class, limits, &|| {
+        queue.is_cancelled(generation)
+    }) {
+        Ok(thumb) => {
+            if queue.is_cancelled(generation) {
+                return None;
+            }
+            if let Err(error) = cache.put(key, &thumb.bytes) {
+                tracing::debug!(%error, "could not write thumbnail cache");
+            }
+            let size = thumb.size();
+            Some(ThumbOutcome::Ready {
+                bytes: thumb.bytes,
+                size,
+            })
+        }
+        Err(error) => match error {
+            ThumbError::Cancelled => None,
+            ThumbError::Stale => Some(ThumbOutcome::Fallback(ThumbFallback::Stale)),
+            ThumbError::Unsupported => {
+                negative.insert(key);
+                Some(ThumbOutcome::Fallback(ThumbFallback::Unsupported))
+            }
+            ThumbError::DimensionsTooLarge | ThumbError::SourceTooLarge => {
+                negative.insert(key);
+                Some(ThumbOutcome::Fallback(ThumbFallback::TooLarge))
+            }
+            other => {
+                negative.insert(key);
+                tracing::debug!(
+                    path = %request.source.display(),
+                    error = %other,
+                    "thumbnail failed"
+                );
+                Some(ThumbOutcome::Fallback(ThumbFallback::Failed))
+            }
+        },
+    }
+}
+
+fn png_long_edge(bytes: &[u8]) -> Option<u32> {
+    const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if bytes.len() < 24 || bytes[..8] != PNG_MAGIC || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    Some(width.max(height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::ThumbClass;
+    use crate::ids::Generation;
+    use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+    use std::io::Cursor;
+    use std::path::Path;
+    use std::time::Duration;
+    use tempfile::tempdir;
+
+    fn write_png(path: &Path, width: u32, height: u32) {
+        let image = RgbaImage::from_fn(width, height, |x, y| {
+            Rgba([(x % 256) as u8, (y % 256) as u8, 200, 255])
+        });
+        let mut cursor = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(image)
+            .write_to(&mut cursor, ImageFormat::Png)
+            .unwrap();
+        std::fs::write(path, cursor.into_inner()).unwrap();
+    }
+
+    fn request_for(path: &Path, generation: u64) -> ThumbRequest {
+        let metadata = fs::metadata(path).unwrap();
+        ThumbRequest::visible(
+            ThumbKey::of(path, &metadata, ThumbClass::Px128),
+            path.to_path_buf(),
+            ThumbClass::Px128,
+            Generation(generation),
+        )
+    }
+
+    #[test]
+    fn renders_then_serves_from_cache() {
+        let dir = tempdir().unwrap();
+        let cache_root = dir.path().join("cache");
+        let source = dir.path().join("photo.png");
+        write_png(&source, 64, 32);
+
+        let (tx, rx) = crossbeam_channel::bounded(8);
+        let mut service = ThumbService::start(
+            &cache_root,
+            ThumbServiceConfig {
+                workers: 1,
+                ..ThumbServiceConfig::default()
+            },
+            tx,
+        )
+        .unwrap();
+
+        let request = request_for(&source, 1);
+        assert_eq!(service.request(request.clone()), PushOutcome::Queued);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        match result.outcome {
+            ThumbOutcome::Ready { bytes, size } => {
+                assert_eq!(size, 64);
+                assert!(!bytes.is_empty());
+            }
+            other => panic!("expected a thumbnail, got {other:?}"),
+        }
+        assert!(super::super::cache::cache_path(&cache_root, request.key).exists());
+
+        // Second request hits the disk cache and produces the same ready event.
+        assert_eq!(service.request(request.clone()), PushOutcome::Queued);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(result.outcome, ThumbOutcome::Ready { .. }));
+        service.shutdown();
+    }
+
+    #[test]
+    fn corrupt_source_falls_back_and_is_remembered() {
+        let dir = tempdir().unwrap();
+        let source = dir.path().join("broken.png");
+        std::fs::write(&source, b"not really a png").unwrap();
+
+        let (tx, rx) = crossbeam_channel::bounded(8);
+        let mut service = ThumbService::start(
+            dir.path().join("cache"),
+            ThumbServiceConfig {
+                workers: 1,
+                ..ThumbServiceConfig::default()
+            },
+            tx,
+        )
+        .unwrap();
+
+        let request = request_for(&source, 1);
+        service.request(request.clone());
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(
+            result.outcome,
+            ThumbOutcome::Fallback(ThumbFallback::Unsupported)
+                | ThumbOutcome::Fallback(ThumbFallback::Failed)
+        ));
+        assert!(service.negative().contains(request.key));
+        service.shutdown();
+    }
+
+    #[test]
+    fn stale_generations_never_reach_the_queue() {
+        let dir = tempdir().unwrap();
+        let source = dir.path().join("photo.png");
+        write_png(&source, 8, 8);
+
+        let (tx, _rx) = crossbeam_channel::bounded(1);
+        let mut service = ThumbService::start(
+            dir.path().join("cache"),
+            ThumbServiceConfig {
+                workers: 1,
+                ..ThumbServiceConfig::default()
+            },
+            tx,
+        )
+        .unwrap();
+
+        service.cancel_before(Generation(2));
+        assert_eq!(
+            service.request(request_for(&source, 1)),
+            PushOutcome::DroppedStale
+        );
+        service.shutdown();
+    }
+
+    #[test]
+    fn negative_cache_is_bounded() {
+        let cache = NegativeCache::new(2);
+        cache.insert(ThumbKey(1));
+        cache.insert(ThumbKey(2));
+        cache.insert(ThumbKey(3));
+        assert_eq!(cache.len(), 2);
+        assert!(!cache.contains(ThumbKey(1)));
+        assert!(cache.contains(ThumbKey(3)));
+    }
+
+    #[test]
+    fn missing_source_falls_back_and_is_remembered() {
+        let dir = tempdir().unwrap();
+        let source = dir.path().join("gone.png");
+        write_png(&source, 8, 8);
+        let request = request_for(&source, 1);
+        std::fs::remove_file(&source).unwrap();
+
+        let (tx, rx) = crossbeam_channel::bounded(8);
+        let mut service = ThumbService::start(
+            dir.path().join("cache"),
+            ThumbServiceConfig {
+                workers: 1,
+                ..ThumbServiceConfig::default()
+            },
+            tx,
+        )
+        .unwrap();
+
+        service.request(request.clone());
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(
+            result.outcome,
+            ThumbOutcome::Fallback(ThumbFallback::Failed)
+        ));
+        assert!(service.negative().contains(request.key));
+        service.shutdown();
+    }
+}
