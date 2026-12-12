@@ -1,0 +1,249 @@
+# Performance baseline
+
+Measured: 2026-12-11, on the Windows development machine.
+Scope: a reproducible baseline, not a target-machine validation.
+
+> **This is not the target machine's performance.** The development machine is a
+> Ryzen 7 7800X3D with an RTX 4080 SUPER. The target is an HP Pavilion with an
+> i7-1255U and Iris Xe, which was not available here. None of the numbers below
+> validate the target. They exist to catch regressions and to show where time
+> goes before the target machine can be measured.
+
+## What was measured
+
+| Question | Measurement | Unit |
+|---|---|---|
+| Headless render of each scene | wall time of one process, `--snap --scene NAME --settle`, 20 reps | ms |
+| Where startup time goes | Rune launch marks and startup spans | ms since process start |
+| First usable window | marks `frame.first.presented`, `text.complete`, `input.ready` | ms since process start |
+| Memory at rest | working set / private bytes while the window is idle | MiB |
+| CPU at rest | process CPU time over a 15 s idle window | % of one core |
+| Binary size | debug and release executables | MiB |
+| Test cost | `cargo test -p cajonera` wall time and test-binary time | s |
+
+## Machine, build and date
+
+| | Development machine (measured) | Target machine (not measured) |
+|---|---|---|
+| CPU | AMD Ryzen 7 7800X3D, 8 cores / 16 threads | Intel i7-1255U (2P + 8E, 12 threads) |
+| RAM | 31.2 GiB | unknown |
+| GPU | NVIDIA GeForce RTX 4080 SUPER, driver 32.0.16.1088 | Intel Iris Xe (integrated) |
+| OS | Windows 11 Pro 10.0.26300 | Arch Linux + KDE Plasma + Wayland |
+| Rust | rustc 1.100.1, cargo 1.100.1 | same toolchain file |
+
+- Repo state: no commits; all files untracked. Nothing was committed by the
+  measurement.
+- Release binary for headless runs: `cargo build --release -p cajonera --features rune/tooling`
+  (release builds only accept `--snap`/`--tree`/... with Rune's `tooling` feature).
+- Debug binary for tests and the debug size: `cargo build -p cajonera`.
+- WSL2 (Arch, kernel 6.6.87.1, WSLg) was only used to syntax-check
+  `scripts/measure.sh` and run `--check`. No WSL timing is reported: a
+  virtualized CPU without the target GPU would not be target data.
+
+## How to reproduce
+
+Linux/WSL2/target, through the measurement runner:
+
+```bash
+scripts/measure.sh --check                       # environment and tools
+scripts/measure.sh --scenes all --reps 20 --no-window --out /tmp/scenes.md
+scripts/measure.sh --scenes large,files --scene large --tests --out /tmp/run.md
+```
+
+Windows (PowerShell), the commands the tables were built from:
+
+```powershell
+cargo build --release -p cajonera --features rune/tooling
+
+# Headless scene wall time, repeated:
+$exe = '.\target\release\cajonera.exe'
+foreach ($scene in 'empty','files','large','error','files-light') {
+    $ms = 1..20 | ForEach-Object {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        & $exe --snap "$env:TEMP\snap.png" --scene $scene --settle --size 1100x720 --scale 1 2>$null | Out-Null
+        $sw.Stop(); $sw.Elapsed.TotalMilliseconds
+    }
+    $s = $ms | Sort-Object
+    '{0}: min {1:N1} p50 {2:N1} p95 {3:N1} max {4:N1}' -f $scene,$s[0],$s[9],$s[18],$s[-1]
+}
+
+# Launch marks for one run (windowed or headless):
+$env:CAJONERA_LAUNCH_MARKS='1'; $env:RUNE_STARTUP_SPANS='1'
+& $exe --snap "$env:TEMP\snap.png" --scene large --settle --size 1100x720 --scale 1
+
+# RSS and CPU of a live window (close it afterwards):
+$p = Start-Process -FilePath $exe -ArgumentList '--scene','large' -PassThru
+Start-Sleep 10
+$p.Refresh(); '{0:N1} MiB RSS, {1} threads' -f ($p.WorkingSet64/1MB), $p.Threads.Count
+$p.CloseMainWindow() | Out-Null; $p.WaitForExit(10000) | Out-Null
+
+# Sizes and tests:
+Get-Item target\debug\cajonera.exe,target\release\cajonera.exe | ForEach-Object { '{0} {1:N1} MiB' -f $_.Name,($_.Length/1MB) }
+Measure-Command { cargo test -p cajonera | Out-Host }
+```
+
+## Reading launch marks
+
+`crates/cajonera/src/main.rs` gained a small, environment-gated reporter
+(`CAJONERA_LAUNCH_MARKS=1`). It prints Rune's marks on the first presented frame
+and again when the app exits:
+
+```text
+cajonera-mark frame.first.presented 32.929   # ms since process start
+cajonera-span startup.hooks 8.816            # duration of an opt-in span
+cajonera-note adapter NVIDIA GeForce RTX 4080 SUPER
+```
+
+- Marks come from `rune::marks::marks()`; spans pair `<step>.begin`/`.end`
+  marks and come from `rune::marks::spans()`. `rune::process_age()` places them
+  from the process's real start, so time before `main` is included.
+- Spans are only recorded with `RUNE_STARTUP_SPANS=1` (or
+  `rune::marks::record_spans()`); marks are always recorded.
+- `--realtime` prints script marks (`rune-mark NAME T`), not launch marks, so
+  it is not the way to read startup.
+- With the variable unset the reporter does nothing.
+
+## Results
+
+### Headless scene wall time
+
+One process per rep: startup, GPU init, scene build, layout, render, readback,
+PNG write. `--size 1100x720 --scale 1`, `--settle`, n = 20.
+
+| scene | min | p50 | p95 | max | mean |
+|---|---|---|---|---|---|
+| empty | 242.5 | 247.3 | 275.2 | 289.0 | 252.3 |
+| files | 251.0 | 256.2 | 290.3 | 292.5 | 261.0 |
+| large (10,000 entries) | 269.6 | 280.0 | 300.5 | 306.9 | 282.1 |
+| error | 263.3 | 271.3 | 304.0 | 324.7 | 277.1 |
+| files-light | 252.9 | 263.3 | 280.7 | 299.2 | 264.5 |
+
+Rune's own summary from one marked run per scene (same binary):
+
+| scene | GPU init | first frame (CPU) | layout nodes | glyphs |
+|---|---|---|---|---|
+| empty | 283.6 ms | 30.3 ms | 90 | 120 |
+| files | 252.6 ms | 39.9 ms | 148 | 155 |
+| large | 255.3 ms | 36.6 ms | 628 | 470 |
+| error | 222.9 ms | 19.9 ms | 96 | 197 |
+| files-light | 227.3 ms | 24.8 ms | 148 | 155 |
+
+The app's own setup is tiny: `app.setup` -> `app.setup.done` was 0.03-0.05 ms
+in the scene runs (1.98 ms in the real session). From process start to
+`app.setup.done` - Rune's runtime startup, the scene/state build and fonts -
+is 12.7-38.4 ms headless. GPU adapter and device setup was 223-314 ms: it
+dominates the wall time, and it is framework/OS cost, not app code. The `large` scene costs about 24 ms of wall p50 over `files`
+(280.0 vs 256.2), which is roughly the extra layout work (628 vs 148 nodes).
+
+### Windowed startup (real window)
+
+Five runs per scene, release binary. Values are ms since process start.
+`files` run 0 was the first launch after the build (cold driver/shader caches);
+the other runs are warm. `large` had no true cold run, so all five are shown.
+
+| mark | files, cold | files, warm p50 (range) | large p50 (range) |
+|---|---|---|---|
+| window.created | 56.1 | 20.3 (20.1-21.1) | 26.5 (25.8-52.8) |
+| frame.first.presented | 76.4 | 32.0 (31.8-37.9) | 41.7 (40.8-80.7) |
+| text.complete | 76.4 | 32.0 (31.8-37.9) | 41.7 (40.8-80.7) |
+| input.ready | 80.0 | 34.5 (34.3-40.5) | 44.0 (43.4-84.2) |
+| gpu.adapter | 409.6 | 207.9 (205.3-218.3) | 226.6 (221.4-334.0) |
+| gpu.device | 448.3 | 239.7 (237.1-251.1) | 255.9 (253.4-375.0) |
+| frame.first.build | 720.2 | 508.3 (501.4-516.8) | 524.9 (522.7-643.3) |
+| frame.first.on_display | 734.5 | 520.9 (511.4-531.7) | 537.6 (535.4-656.4) |
+
+One real-session run (no scene, real config/session/home): first frame
+presented at 37.1 ms, `input.ready` at 39.5 ms, GPU device at 303.2 ms, first
+GPU frame built at 318.0 ms, on display at 333.9 ms.
+
+Reading this:
+
+- The first frame is presented in ~32 ms (files) / ~42 ms (large) warm, before
+  the GPU is ready: Rune presents a CPU-first frame, then hands over to the GPU.
+  `gpu.adapter`/`gpu.device` do **not** gate the first usable frame.
+- The first GPU-built frame lands around 0.5 s. The gap between `gpu.device`
+  and `frame.first.build` (~270 ms in these scene runs) is not covered by any
+  span; no cause is proven here, so do not attribute it to app code.
+- A cold first launch was about 2.4x slower to first frame (76.4 vs 32.0 ms)
+  and about 1.9x slower to `gpu.device`. A true cold start (after reboot, cold
+  file cache) could not be produced without admin rights.
+
+### Memory and CPU at rest
+
+Window held idle for 15 s after a 5 s settle, sampled every 500 ms. CPU is
+percent of one core, from process CPU time, not per-sample noise.
+
+| scenario | RSS | private | threads | CPU over 15 s |
+|---|---|---|---|---|
+| `--scene files` | 110.0 MiB | 102.2 MiB | 22 | 0.10% (15.6 ms) |
+| `--scene large` (10k entries) | 123.6-124.5 MiB | 116.2-117.5 MiB | 22 | 0.21% (31.2 ms) |
+| real session/home | 117.1-118.2 MiB | 109.4-110.6 MiB | 49 | 0.0% (0.0 ms) |
+
+The scene runs skip the core (scenes mark startup Ready), hence 22 threads;
+the real session starts the core's workers (49 threads). CPU at rest is
+effectively zero: the scene runs spent 16-31 ms of CPU in 15 s, the real
+session none in the sampled window.
+
+### Binary size
+
+| build | size |
+|---|---|
+| debug (`cargo build -p cajonera`) | 126.4 MiB (132,496,896 bytes) |
+| release + `rune/tooling` (measured binary) | 57.9 MiB (60,737,024 bytes) |
+| release without tooling (before the final marks patch) | 52.5 MiB (55,006,720 bytes) |
+
+### Tests
+
+`cargo test -p cajonera` on the final code: 118 passed, 0 failed, 0 ignored on both Windows and WSL2 (the full workspace is 563 passed on Windows and 598 on WSL2).
+The test binary itself reports `finished in 0.36s`; the full cargo invocation
+(including linking) took 20.8 s wall on a warm debug build.
+
+## What could not be measured
+
+- **Target hardware.** The HP Pavilion (i7-1255U, Iris Xe) was not available.
+  No number here says anything about it.
+- **Real GPU frame times at 60/120 Hz under interaction.** This needs input
+  automation plus `--trace`/`--video` on the target; headless `--snap` is one
+  offscreen frame, not a frame-rate measurement.
+- **Real directory I/O.** The `large` scene is 10,000 synthetic entries in
+  memory; it does not scan or stat a filesystem. No path argument exists yet to
+  open a real 100k directory in the app, so that scenario is unmeasured.
+- **True cold start.** Flushing the OS file cache and GPU shader caches needs
+  admin rights or a reboot; the "cold" column is only the first run after a
+  build.
+- **Power/energy consumption.** No counters were available.
+- **Wayland/KDE Plasma behavior.** Not measurable on Windows; WSLg is not a
+  full Plasma session.
+- **WSL2 timing.** Not reported: virtualized CPU, no target GPU.
+
+## Observations backed by the numbers
+
+1. GPU adapter/device setup is the dominant cost of a headless run
+   (223-314 ms measured), and it happens after the first frame in windowed
+   runs. That is Rune/OS cost, not Cajonera work.
+2. The app's startup work is small: `app.setup` -> `app.setup.done` is
+   0.03-0.05 ms in scene runs (1.98 ms real), process start to
+   `app.setup.done` is 12.7-38.4 ms headless, and the 10k-entry scene adds
+   ~24 ms of wall p50 over `files`.
+3. Idle is quiet: 0-0.21% of one core over 15 s, and no growth of RSS while idle.
+4. 10,000 entries cost ~14 MiB of RSS over the small scene (110 -> 124 MiB).
+5. No obvious unnecessary work was found in Cajonera's startup or idle path,
+   so no optimization was applied. The only unaccounted time is between GPU
+   device ready and the first GPU frame, which is in Rune's handover, not in
+   app code that these marks can see.
+
+## Proposed budgets
+
+Only regression guards justified by the measurements above, on this machine;
+they are not target-machine budgets:
+
+| budget | measured | proposed |
+|---|---|---|
+| warm first frame (`frame.first.presented`) | p50 32-42 ms | <= 100 ms |
+| warm `input.ready` | p50 34-44 ms | <= 120 ms |
+| idle CPU | <= 0.21% of one core | <= 0.5% |
+| RSS with 10k entries | 124.5 MiB | <= 175 MiB |
+| headless scene p95 | <= 324.7 ms | <= 400 ms |
+
+A Pavilion-specific budget cannot be justified from these numbers; it needs a
+measurement on that machine first.

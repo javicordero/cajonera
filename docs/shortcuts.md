@@ -1,0 +1,227 @@
+# Cajonera v1 — Default Keymap
+
+**Scope:** the complete default keyboard and mouse bindings for Cajonera v1, by context.
+**Platform:** Linux/KDE first, Windows second. `mod` = **Ctrl** on both (no Cmd handling in v1).
+**Chord syntax:** `mod+shift+t`, `alt+left`, `f2` (used in `[keymap.override]`, see §1).
+
+Related: `docs/features.md` (behavior), `docs/i18n.md` (action names are catalog keys such as `ops.new_folder`).
+
+---
+
+## 0. Implementation status (2026-12-12)
+
+The tables below are the **v1 target keymap**. What is actually wired in the app today:
+
+**Implemented**
+
+- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` reload.
+- `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
+- Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
+- Search field: typing filters, `Backspace` erases, `Enter` starts the recursive search, `Escape` clears and closes it.
+- File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file.
+- Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection in the Icons grid.
+- Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh.
+- Toolbar overflow menu: switch Details/List/Icons, toggle hidden files, and open/close the split.
+
+**Not wired yet**
+
+- `F1` shortcuts help, `F3`/`Shift+F3` split and orientation, `F6` region cycling, `F11` preview, `Ctrl+N`, `Ctrl+Q`, `Ctrl+,`, `Ctrl+R`, `Alt+Home`, `Alt+1`/`Alt+2`.
+- File operations: `Ctrl+D` duplicate, `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, `Ctrl+O` open with, `Alt+Enter` properties, `Ctrl+Shift+C` copy path, `Ctrl+Shift+1..3` view switching, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` empty trash.
+- `[keymap.override]` is parsed and preserved by the config layer, but no keymap resolver applies it yet, and there is no in-app shortcut editor.
+
+## 1. Configuration and policy
+
+- **v1 (target):** every binding marked **v1** in the tables below can be overridden in `~/.config/cajonera/config.toml` (the override resolver is not wired yet, see §0):
+
+  ```toml
+  [keymap.override]
+  "tabs.new" = "mod+t"
+  "ops.open_terminal" = "f4"
+  "search.recursive" = "mod+shift+f"
+  ```
+
+  Action ids are the catalog keys from `docs/i18n.md`.
+
+  Values are chord strings (`mod`, `shift`, `alt`, `ctrl`, `super`, function keys `f1..f12`, `left/right/up/down`, `home/end/pageup/pagedown`, `delete`, `backspace`, `enter`, `escape`, `tab`, `space`, letters, digits, and `+`-joined modifiers). An invalid or conflicting override is ignored with a warning in the log and in Settings.
+- **fixed**: not rebindable (text editing, dialog semantics, OS conventions).
+- **later**: binding depends on a feature or preset that is not in v1 (Vim preset, in-app keymap editor, reopen-closed-tab).
+- The in-app shortcut editor, keymap presets, and per-context profiles are **later**.
+- A shortcut never fires while a text field has focus except `Ctrl+L`, `Ctrl+F`, `Ctrl+Shift+F`, `Ctrl+Q` and `Escape`; typing always wins.
+- If two actions are bound to the same chord, the more specific context wins (dialog > search > file view > global), and a conflict warning is logged.
+
+---
+
+## 2. Global / window
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| New window | `Ctrl+N` | — | — | v1 | Opens at the active pane's location. |
+| Quit Cajonera | `Ctrl+Q` | — | `:q` | v1 | Asks before quitting with running jobs. `Alt+F4` is the OS window close. |
+| Settings | `Ctrl+,` | — | — | v1 | Opens the Settings dialog. |
+| Keyboard shortcuts help | `F1` | — | — | v1 | Overlay listing all bindings; `/` filters. |
+| Focus location bar | `Ctrl+L` | — | `:` | v1 | Selects the full path. |
+| Back | `Alt+Left` | mouse button 8 | `h` | v1 | Per pane. |
+| Forward | `Alt+Right` | mouse button 9 | `l` | v1 | Per pane. |
+| Up | `Alt+Up` | `Backspace` (outside text fields) | `-` | v1 | `Backspace` is an alternative only in the file view. |
+| Home folder | `Alt+Home` | — | `~` | v1 | |
+| Reload | `F5` | `Ctrl+R` | — | v1 | Rescans the pane. |
+| Search in folder | `Ctrl+F` | — | `/` | v1 | Opens the search bar. |
+| Search incl. subfolders | `Ctrl+Shift+F` | — | — | v1 | Opens search with recursion on; toggles scope when the search bar is open. |
+| Toggle hidden files | `Ctrl+H` | — | — | v1 | All panes. |
+| Toggle sidebar | `Ctrl+B` | — | — | v1 | |
+| Toggle split view | `F3` | — | — | v1 | Closes the inactive pane when split is active. |
+| Toggle split orientation | `Shift+F3` | — | — | v1 | Only while split. |
+| Focus first pane | `Alt+1` | click pane | `Ctrl+W h` | v1 | |
+| Focus second pane | `Alt+2` | click pane | `Ctrl+W l` | v1 | |
+| Toggle preview panel | `F11` | — | — | v1 | |
+| Open terminal here | `F4` | — | — | v1 | Uses the configured terminal (§11.5 of features). |
+| Cycle focus regions | `F6` | `Shift+F6` (reverse) | — | v1 | Path bar → sidebar → view → second pane → status. |
+| Dismiss / close transient UI | `Escape` | — | — | fixed | Closes the topmost transient UI (menu, then search, then clears selection). |
+
+
+## 3. Tabs
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| New tab | `Ctrl+T` | `+` button | `t` | v1 | Opens the active pane's location. |
+| Close tab | `Ctrl+W` | middle-click tab | `q` | v1 | Closing the last tab closes the window. |
+| Next tab | `Ctrl+Tab` | `Ctrl+PageDown` | `J` | v1 | Wheel over the tab bar scrolls the strip, it does not switch tabs. |
+| Previous tab | `Ctrl+Shift+Tab` | `Ctrl+PageUp` | `K` | v1 | |
+| Go to tab 1–8 | `Ctrl+1` … `Ctrl+8` | clicking | `1`…`8` | v1 | |
+| Go to last tab | `Ctrl+9` | clicking | `9` | v1 | |
+| Reorder tab | drag | — | — | fixed | Mouse. |
+| Reopen closed tab | `Ctrl+Shift+T` | — | `u` | later | Not in v1. |
+
+## 4. File view (Details / List / Icons)
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| Open | `Enter` | double-click | `Enter` / `o` | fixed | Folders navigate; files open with the default app. |
+| Open in new tab | `Ctrl+Enter` | middle-click folder | `O` | v1 | Folders only. |
+| Open with… | `Ctrl+O` | context menu | — | v1 | Single file. |
+| Properties | `Alt+Enter` | context menu | `gp` | v1 | |
+| Rename | `F2` | context menu | `r` | v1 | Single selection. |
+| Move to Trash | `Delete` | context menu | `dd` | v1 | |
+| Delete permanently | `Shift+Delete` | context menu | `D` | v1 | Always confirms. |
+| Copy | `Ctrl+C` | context menu | `yy` | v1 | |
+| Cut | `Ctrl+X` | context menu | `x` | v1 | |
+| Paste | `Ctrl+V` | context menu | `p` | v1 | Into the current directory. |
+| Duplicate | `Ctrl+D` | context menu | — | v1 | |
+| New folder | `Ctrl+Shift+N` | context menu | `:mkdir` | v1 | Inline editor. |
+| New file | `Ctrl+Alt+N` | context menu | `:touch` | v1 | Inline editor, 0 bytes. |
+| Select all | `Ctrl+A` | — | `V` | fixed | In a text field it selects text instead. |
+| Deselect all | `Ctrl+Shift+A` | `Escape` (when nothing else to dismiss) | `Esc` | v1 | |
+| Toggle selection (focused) | `Space` | `Ctrl+Space` | `v` | v1 | |
+| Extend selection | `Shift+↑/↓/←/→` | `Shift+click` | `V` + motions | fixed | Range from anchor. |
+| Move focus (and select) | `↑/↓/←/→` | — | `h/j/k/l` | fixed | Grid: arrows move in 2D. |
+| Move focus without selecting | `Ctrl+↑/↓/←/→` | — | — | fixed | Focus outline moves; selection is unchanged. |
+| Page up / down | `PageUp` / `PageDown` | — | `Ctrl+U` / `Ctrl+D` | fixed | The Vim preset will resolve conflicts with v1 globals when it is specified. |
+| First / last item | `Home` / `End` | `Ctrl+Home` / `Ctrl+End` | `gg` / `G` | fixed | |
+| Type-ahead jump | any printable key | — | — | fixed | Selects the next item starting with the typed prefix (1 s window). |
+| Zoom in icons | `Ctrl+=` | `Ctrl+wheel ↑` | `+` | v1 | Icons view only. |
+| Zoom out icons | `Ctrl+-` | `Ctrl+wheel ↓` | `-` | v1 | Icons view only. |
+| Reset icon size | `Ctrl+0` | — | — | v1 | Back to the Settings default. |
+| Undo | `Ctrl+Z` | toast "Undo" | `u` | v1 | 20-entry session journal. |
+| Redo | `Ctrl+Shift+Z` | — | `Ctrl+R` | v1 | |
+| Copy paths | `Ctrl+Shift+C` | context menu | `Y` | v1 | Newline-separated absolute paths; current folder when empty. |
+| View: Details | `Ctrl+Shift+1` | toolbar | — | v1 | |
+| View: List | `Ctrl+Shift+2` | toolbar | — | v1 | |
+| View: Icons | `Ctrl+Shift+3` | toolbar | — | v1 | |
+| Sort by column | not bound | header click | — | later | Clicking a column header sorts in v1; a keyboard sort menu is later. |
+
+> Notes for the Vim preset column: it is a **proposal for a later preset**, not part of v1. The final preset will be specified when it is scheduled.
+
+## 5. Split panes
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| Toggle split | `F3` | toolbar | `Ctrl+W v` | v1 | Vertical split by default. |
+| Toggle orientation | `Shift+F3` | view menu | `Ctrl+W s` | v1 | Horizontal ↔ vertical. |
+| Focus first pane | `Alt+1` | click | `Ctrl+W h` | v1 | |
+| Focus second pane | `Alt+2` | click | `Ctrl+W l` | v1 | |
+| Resize divider | `←/→` (or `↑/↓`) when divider focused | drag | `Ctrl+W =` | fixed | F6 reaches the divider; arrows resize, double-click resets 50/50. |
+
+## 6. Search bar and results
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| Open search | `Ctrl+F` | toolbar | `/` | v1 | |
+| Toggle subfolders | `Ctrl+Shift+F` | scope checkbox | — | v1 | |
+| Move results ↔ field | `↑` / `↓` | `Tab` | `j`/`k` | fixed | Down from the field enters results. |
+| Open result | `Enter` | double-click | `Enter` | fixed | Navigates to the containing folder and selects it. |
+| Open result folder in new tab | `Ctrl+Enter` | middle-click | `O` | v1 | |
+| Stop scanning | Stop button | — | — | fixed | Keeps the results visible. `Esc` closes the search instead. |
+| Close search | `Esc` | clear button | `Esc` | fixed | Cancels a running scan and restores the previous view and selection. |
+| Select all results | `Ctrl+A` | — | `V` | fixed | Only when the results list has focus. |
+
+## 7. Dialogs
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| Activate default button | `Enter` | — | — | fixed | |
+| Cancel / close | `Esc` | close button | `q` | fixed | |
+| Move focus | `Tab` / `Shift+Tab` | arrows in button groups | — | fixed | |
+| Toggle checkbox | `Space` | click | — | fixed | |
+| Conflict: Replace | `Alt+R` | click | — | fixed | Dialog only. |
+| Conflict: Skip | `Alt+S` | click | — | fixed | Default focus. |
+| Conflict: Keep both | `Alt+K` | click | — | fixed | |
+| Conflict: Merge | `Alt+M` | click | — | fixed | Both sides are folders. |
+| Conflict: Apply to all | `Alt+A` | click checkbox | — | fixed | |
+| Conflict: Cancel job | `Alt+C` | `Esc` | — | fixed | |
+| Permanent delete: confirm | `Alt+D` | click | — | fixed | Default focus is Cancel. |
+| Permanent delete: cancel | `Alt+C` / `Esc` | click | — | fixed | |
+| Empty trash: confirm | `Alt+E` | click | — | fixed | Default focus is Cancel. |
+| Properties: copy value | `Ctrl+C` | context menu | — | fixed | Copies the selected field text. |
+| Rename: commit | `Enter` | click outside | — | fixed | |
+| Rename: cancel | `Esc` | — | — | fixed | |
+| Path bar: navigate | `Enter` | — | — | fixed | |
+| Path bar: cancel | `Esc` | — | — | fixed | Returns to breadcrumbs. |
+| Path bar: completion | `Tab` / `↓` | — | — | fixed | |
+
+## 8. Trash view
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| Restore selected | `Enter` | context menu | `r` | v1 | To the original location (§4.10). |
+| Delete permanently | `Delete` | context menu | `D` | v1 | Confirmation required. |
+| Empty Trash | `Ctrl+Shift+Delete` | toolbar button | `:empty` | v1 | Confirmation required. |
+| Select all | `Ctrl+A` | — | `V` | fixed | Copy and cut are disabled in the Trash view. |
+
+## 9. Mouse gestures
+
+| Gesture | Where | Action |
+|---|---|---|
+| Single click | entry | Select it and set the anchor. |
+| `Ctrl`+click | entry | Toggle selection. |
+| `Shift`+click | entry | Extend selection from the anchor. |
+| Double click | entry | Open (folder) / open with default app (file). |
+| Middle click | folder | Open in a new tab. |
+| Middle click | file | Open with the default app. |
+| Middle click | tab | Close the tab. |
+| Middle click | sidebar place / favorite / device | Open in a new tab. |
+| `Ctrl`+click | sidebar place / favorite / device | Open in a new tab. |
+| Right click | entry | Context menu (selects the item first if not selected). |
+| Right click | empty area | Background context menu (New folder/file, Paste, Select all, Open terminal…, Properties of folder, Set default view). |
+| Right click | column header | Column menu (sort, show/hide columns — later). |
+| Click column header | header | Sort by that column; click again toggles direction. |
+| Drag column edge | header | Resize column. |
+| Drag divider | split / sidebar / preview | Resize; double-click resets. |
+| Drag selection | entry → folder/sidebar/tab/pane/background | Move (same mount) or copy (other mount); `Ctrl` = copy, `Shift` = move. |
+| Drag on empty space | Icons view | Rubber-band selection; `Ctrl` adds. |
+| Wheel | view | Scroll vertically. |
+| `Shift`+wheel | view | Scroll horizontally. |
+| `Ctrl`+wheel | Icons view | Zoom icons. |
+| Mouse buttons 8 / 9 | anywhere | Back / Forward. |
+| Hover | truncated name | Tooltip with the full name. |
+| Hover on tab during drag | tab bar | Activate the tab after 600 ms. |
+
+## 10. Reserved and unbound
+
+- Reserved for later features: `Ctrl+Shift+T` (reopen tab), `F7`–`F10`, `F12`, `Alt+3`–`Alt+9`.
+- `F11` is the preview panel (not fullscreen); fullscreen is later.
+- `Alt+F4` closes the window (OS convention, not app-defined).
+- Text editing keys (`Home`, `End`, `Ctrl+←`, `Ctrl+Backspace`, select-all in fields, etc.) are fixed platform conventions and are never overridden by file-view bindings while a text field has focus.
+
+## 11. Proposed Vim-style preset (later, not v1)
+
+For planning only: `j/k` move, `h/l` back/forward, `Enter` open, `gg/G` first/last, `v` toggle selection, `V` select all, `y` copy, `x` cut, `p` paste, `dd` trash, `D` permanent delete, `r` rename, `/` search, `n/N` next/prev result (once result stepping exists), `t` new tab, `q` close tab, `J/K` next/prev tab, `1..9` tabs, `Ctrl+W h/l` pane focus, `u` undo, `Y` copy paths, `:` command line (command palette is later). The preset will be reviewed against the default map before implementation.

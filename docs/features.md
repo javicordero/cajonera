@@ -1,0 +1,735 @@
+# Cajonera v1 — Feature Specification
+
+**Project:** Cajonera, a native file manager written in Rust with the Rune UI framework (Anomaly).
+**Status:** v1 behavioral specification. This document is normative: **must** = v1 requirement, **later** = explicitly deferred (§13).
+**Targets:** Linux first (Arch Linux, KDE Plasma, Wayland), then Windows.
+**Companions:** `docs/shortcuts.md` (default keymap), `docs/i18n.md` (string catalog), `docs/research/*.md` (background).
+
+## Implementation status (2026-12-12)
+
+This is a status note, not part of the normative specification: the sections below still define v1. It reflects the working tree on 2026-12-12 (all tests inline, no release).
+
+| Area (§) | Status | What exists today |
+|---|---|---|
+| Shell, tabs, panes (1.4, 1.5, 8) | **Partial** | Window shell, tab strip (new/close/switch/activate), per-pane toolbar, and rendering/restoring of one or two panes per tab. The split opens and closes from the toolbar overflow menu; F3/Shift+F3 are not bound. Tab drag reorder and divider keyboard resize are also pending. |
+| Sidebar (1.1) | **Partial** | Places and mounted volumes render; clicking navigates. Favorites and Trash rows, unmount/eject/mount actions, capacity bars and drop targets are not wired. |
+| Path bar and breadcrumbs (1.2) | **Partial** | Breadcrumb trail, editable path field, Enter/Escape, and inline validation of the typed path: `PathError` reports a missing path or a non-folder in the field. Tab/Down completion popup is not implemented. |
+| Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
+| Views and sorting (2.1, 2.2) | **Implemented** | Details (rune-kit Table), List and Icons grid, virtualized; header sorting; empty/loading/error states. Column width persistence and icon zoom keys are pending. |
+| Hidden files (2.3) | **Partial** | Toggle in the toolbar overflow menu and Ctrl+H. |
+| Icons and thumbnails (2.4) | **Partial** | MIME-based type icons, plus image thumbnails drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
+| Status bar (2.5) | **Partial** | The region renders item/selection/operation/queued/tasks fields; several figures (free space, trash count, read-only) are not fed yet. |
+| Large directories and watching (2.6) | **Partial** | Streaming listing in batches + metadata pass, generation checks, virtualized views, watcher with coalesced re-listing and rescan on overflow. Changes are applied by re-listing, not incrementally per event. |
+| Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in the Icons grid. |
+| File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate, undo/redo and restore from Trash have no UI yet. |
+| Trash view (5) | **Pending** | Only the sidebar row exists. |
+| Search (6) | **Partial** | Typing filters the current listing in place; Enter starts the recursive search in the core worker, hits stream into a virtualized results panel, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
+| Preview panel (7) | **Pending** | The inspector region renders placeholder content; there is no preview pipeline and F11 is not bound. |
+| Session (9) | **Partial** | Session restore and debounced atomic save work. Window geometry is not captured yet and preview state is not restored (no preview panel). |
+| Settings (10) | **Pending** | No Settings dialog. Config keys are read at startup and defaults applied; `general.language` is not applied at runtime. |
+| Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with dialog and default-file-manager action are pending; KDE/Wayland runtime behavior is unverified on target hardware. |
+| Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
+| i18n | **Partial** | 280 keys in English and Spanish with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Runtime language switching has no UI. |
+
+---
+
+## 0. Conventions
+
+| Term | Meaning |
+|---|---|
+| **Entry** | A file, folder, symlink, or other directory item. |
+| **Location** | An absolute local filesystem path. v1 has no remote locations. |
+| **Pane** | An independent browser view with its own location, history, view mode, and selection. |
+| **Tab** | A container holding one pane, or two panes in a split. |
+| **Active pane** | The pane that receives keyboard input. |
+| **View** | What a pane displays: Details, List, or Icons. |
+| **Job** | One queued filesystem operation (copy, move, trash, delete, restore, empty trash). |
+| **Session** | The persisted window/tab/pane layout restored on launch. |
+
+Rules that hold everywhere:
+
+- **The UI thread never blocks on IO.** Directory reads, metadata, thumbnails, search, watching, and every filesystem operation run in workers and deliver results through bounded channels.
+- **Nothing is destroyed without a policy.** `Delete` moves to trash. Permanent deletion always requires an explicit confirmation. Copy/move/restore never silently overwrite.
+- **Every failure is actionable.** An error names the path, the operation, the OS error, and at least one recovery action (Retry, Skip, Show in folder, Open terminal).
+- **Paths** are displayed with `~` for the home directory where unambiguous; filesystem calls always use absolute paths (on Windows, `\\?\` for IO and `dunce` for display).
+- **File names are data, never UI strings.** They are not translated, sanitized, or re-encoded for display beyond invalid-UTF-8 replacement with `�`.
+- **Platform parity.** The same behavior is required on Linux and Windows; platform differences are noted inline (trash backend, terminal, default file manager registration, hidden-file attribute, reserved names).
+- **Keyboard and mouse.** Every feature's bindings are listed in `docs/shortcuts.md`; where a behavior depends on a specific binding, the binding is named inline.
+
+---
+
+## 1. Navigation
+
+### 1.1 Sidebar
+
+**Purpose:** One-click access to places, devices, and favorites; also a drop target.
+
+**Sections (top to bottom):**
+
+1. **Places:** Home, Desktop, Documents, Downloads, Pictures, Videos. Entries come from XDG user directories on Linux; missing directories are shown disabled with a tooltip ("Folder does not exist") and are created only by other system tooling, never by Cajonera.
+2. **Devices & drives:** Every mounted local filesystem from `/proc/mounts` (Linux) that is user-facing: real block-device mounts plus `tmpfs` mounts under `/mnt`, `/media` or `/run/media`. Pseudo filesystems (`proc`, `sysfs`, `devtmpfs`, `cgroup*`, `overlay`, `squashfs` snap mounts) and system `tmpfs` mounts (`/run`, `/dev/shm`) are hidden. Removable devices additionally come from `udisks2` when available (label, model, capacity, mount action). Windows: drive letters with volume labels.
+3. **Favorites:** User-managed list; "Add to Favorites" from any folder's context menu; remove/reorder via context menu (reorder by drag is later).
+4. **Trash:** Always present; shows an item count badge when non-zero.
+
+**Behavior:**
+- Click navigates the active pane (pushes history). Middle-click opens the location in a new tab. Ctrl+click opens in a new tab (foreground).
+- Device rows show a capacity bar and "X free of Y" tooltip when capacity is known. Hovering a removable device reveals Unmount/Eject buttons. Unmount is refused with a clear message when the device is busy.
+- Unmounted removable devices (udisks2 only) appear dimmed with a Mount action; mounting is done by udisks2 (polkit prompt allowed). Without udisks2, only mounted filesystems are shown.
+- The sidebar is a drop target: dropping entries on a place moves/copies them there (same conflict policy as any drop).
+- Section headers collapse/expand; collapsed state and sidebar width persist in the session.
+- Sidebar width is resizable (140–480 px, default 200 px) and the whole sidebar can be hidden (Ctrl+B).
+
+**States:** normal row, hovered, focused, active (current location), disabled (missing folder), dimmed (unmounted device), busy (unmounting).
+
+**Acceptance criteria**
+- Navigating to a place updates the active pane path bar and history.
+- A missing XDG folder is shown disabled and clicking it does nothing but show a tooltip.
+- Dropping files on a favorite performs the same operation as dropping on the folder in the view.
+- Unmounting a busy device fails with a message and leaves the device mounted.
+- Sidebar visibility and width survive a restart.
+
+### 1.2 Path bar and breadcrumbs
+
+Each pane has its own path bar.
+
+**States:**
+- **Breadcrumb (default):** one segment per path component, starting at `/` (Linux) or the drive (Windows). Clicking a segment navigates there. Clicking the empty area after the last segment, or Ctrl+L, switches to edit mode. Segments that do not fit collapse from the left into a `…` menu listing the hidden ancestors.
+- **Editing:** a single-line text field pre-filled with the current path, text fully selected. Accepts absolute paths, `~`, and relative paths (resolved against the current directory). Tab completes the first matching subdirectory inline; Down opens a completion popup (Up/Down move in it, Enter/Tab completes). Enter navigates; Escape returns to breadcrumbs without navigating.
+- **Invalid path:** the field stays open with an inline error (`This location does not exist: <path>` or `This is not a folder: <path>`) and the text is not lost.
+- **Completion popup:** open/closed; keyboard navigable; closes on Escape or focus loss.
+
+**Behavior:** navigation to a file path opens its containing folder and selects the file. Navigating adds a history entry. Trailing slashes are normalized. Case sensitivity follows the filesystem.
+
+**Acceptance criteria**
+- Ctrl+L focuses the path field with the full path selected.
+- Typing `~/Documents` + Enter navigates to the Documents folder.
+- Entering a path to a regular file opens the parent folder with the file selected.
+- Entering a nonexistent path shows an inline error and keeps the text.
+- Collapsed breadcrumbs expose every hidden ancestor in the `…` menu.
+
+### 1.3 Back, forward, up, history
+
+- **Back/Forward** (`Alt+Left` / `Alt+Right`, mouse back/forward buttons): per-pane history stack, limit 100 entries. Back/forward restores the previous location, and, when the location matches, the previous selection and scroll position.
+- **Up** (`Alt+Up`): navigates to the parent directory. At a filesystem root the action is disabled.
+- **History menu:** clicking the dropdown arrow next to the back button opens a list of the last 25 entries with icons; selecting one jumps there. Forward history is cleared when navigating to a new location from a history entry.
+- Buttons show disabled states at the ends of the stack. Ctrl+click on Back opens the previous location in a new tab (later; not v1). Middle-click on Back is not bound.
+
+**Acceptance criteria**
+- Back after navigating restores the prior folder and the prior selection.
+- Up at `/` is disabled.
+- History is per pane and does not leak between split panes.
+- Navigating forward after going back truncates the forward stack.
+
+### 1.4 Tabs
+
+- Tab bar at the top of the window; one tab bar per window. Each tab holds a pane or a split of two panes.
+- New tab (`Ctrl+T`) opens the active pane's current location and becomes active. Middle-click on a folder or sidebar entry opens it in a new tab. `Ctrl+Enter` on a selected folder opens it in a new tab.
+- Tab title = folder name of the active pane (full path as tooltip); a running job in that tab shows a small progress dot.
+- Close (`Ctrl+W` or close button, middle-click): closes the tab. Closing the last tab closes the window. Closing a tab never cancels a running job: jobs continue in the queue and the window keeps showing progress.
+- Reorder by dragging; overflow scrolls horizontally with wheel.
+- `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle; `Ctrl+1..8` jump to tab N, `Ctrl+9` jumps to the last tab.
+
+**States:** active, inactive, hovered, dragging, with-job indicator.
+
+**Acceptance criteria**
+- Opening a folder in a new tab does not change the old tab's location.
+- Closing the active tab activates the nearest neighbor tab.
+- Tab reorder persists within the session.
+- Closing a tab with a running copy does not cancel the copy.
+
+### 1.5 Split panes
+
+- `F3` toggles split (vertical by default). `Shift+F3` toggles orientation while split.
+- Two panes maximum in v1. Each pane has its own path bar, view, selection, and history.
+- `Alt+1` focuses the first (left/top) pane, `Alt+2` the second. Clicking a pane also focuses it. The active pane has an accent focus ring; the inactive pane is slightly dimmed.
+- Divider is draggable; each pane has a minimum width/height of 240 px; double-click the divider resets to 50/50. The ratio persists in the session.
+- Closing the split (`F3` again) closes the **inactive** pane, and the active pane becomes full width.
+- Copy/paste and drag & drop work between panes.
+- No more than two panes; a third split request is ignored with a status message.
+
+**Acceptance criteria**
+- Each pane keeps independent navigation and selection.
+- Alt+2 moves keyboard focus so arrow keys affect the second pane only.
+- The divider cannot make a pane smaller than 240 px.
+- Closing the split keeps the focused pane and discards the other's history without confirmation.
+
+### 1.6 Open folder in new tab
+
+Available from: folder context menu, `Ctrl+Enter` on a folder, middle-click on a folder, middle-click on sidebar places, and drop target tabs. The new tab opens adjacent to the source tab and is activated. "Open in new window" is later.
+
+---
+
+## 2. Views
+
+### 2.1 View modes
+
+Each pane shows one of:
+
+| Mode | Layout | Columns/fields |
+|---|---|---|
+| **Details** (default) | Virtualized table | Name (+ icon), Size, Type, Modified |
+| **List** | Virtualized single column | Icon, Name, right-aligned size |
+| **Icons** | Virtualized grid | Icon/thumbnail above a 2-line label |
+
+- Switch from the toolbar, the view menu, or `Ctrl+Shift+1`/`Ctrl+Shift+2`/`Ctrl+Shift+3` (Details/List/Icons) — shortcuts configurable.
+- View mode is per pane; the default for new panes comes from Settings.
+- Column widths (Details) are resizable by dragging the header edge and persist globally. Sorting by clicking a column header; the active column shows an arrow.
+- Rows/cells truncate with an ellipsis; tooltips show the full name. Long names in Icons view wrap to two lines then ellipsize.
+- Empty folder: centered "This folder is empty" with a "New folder" action.
+- Loading: entries stream in; the status bar shows "Loading folder…". No blocking spinner over the list.
+- Read error: inline error panel (path, OS message, Retry, Open parent). Partial entries remain visible.
+
+**Acceptance criteria**
+- Switching Details → Icons → List keeps the selection and the sorted order.
+- A resized Details column keeps its width after restart.
+- An empty folder shows the empty state with a working "New folder" action.
+- A folder that cannot be read shows the error panel and Retry re-attempts the read.
+
+### 2.2 Sorting
+
+- Keys: name, size, type (MIME), date modified. Directions: ascending/descending. Default: name ascending.
+- Name sorting is natural (numbers in names compare numerically: `file2` < `file10`), case-insensitive with a case-sensitive tiebreaker, and independent of UI locale.
+- Folders first: setting, default on. When on, folders group before files in every mode; the chosen key orders within each group.
+- Sort applies to search results as well (same keys, with the result path as the secondary key).
+- Sorting is stable and runs off-thread for large directories; the list remains interactive and re-sorts as metadata arrives when sorting by size/date (a "sorting…" indicator appears in the status bar).
+
+**Acceptance criteria**
+- `file2.txt` sorts before `file10.txt`.
+- Toggling direction reverses the order within groups and keeps folders first.
+- Clicking the Size header sorts by size; folders have no size, so they keep name order within their group.
+
+### 2.3 Hidden files
+
+- Hidden on Linux = name starts with `.`; on Windows = `FILE_ATTRIBUTE_HIDDEN` or a dot name.
+- `Ctrl+H` toggles visibility for all panes; state persists in the session (and can be defaulted in Settings).
+- Hidden entries are shown dimmed with the normal type icon.
+- Search and trash respect the same rule for their own listings (trash items are always shown; search only includes hidden entries when hidden files are visible).
+
+**Acceptance criteria**
+- Ctrl+H toggles hidden entries in every open pane and the state survives a restart.
+- A hidden file is dimmed and its type icon is unchanged.
+- A recursive search does not list hidden entries while hidden files are hidden.
+
+### 2.4 Icons and thumbnails
+
+- Type icons are derived from MIME (folder, generic file, image, video, audio, archive, PDF, text, code, executable, symlink). Symlinks get a link badge; broken symlinks a warning badge.
+- Icon size: configurable in Settings (16–256 px, presets 16/24/32/48/64/96/128) and with `Ctrl+wheel` / `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in Icons view. Details and List use 16 px icons.
+- **Thumbnails** (Icons view): images decodable by Rune (PNG, JPEG, WebP, GIF first frame, BMP, SVG) render as thumbnails when the entry is visible; files > 100 MiB or undecodable show the type icon. Video/PDF/office thumbnails are later.
+- Thumbnails are deferred: only visible rows enqueue decode; scrolling cancels work for rows that left the viewport; the cache is a 256 MiB LRU shared by all panes; decode failures are remembered and fall back to icons.
+- Icons view cell size derives from icon size; grid reflows on resize.
+
+**Acceptance criteria**
+- Scrolling a folder of images does not decode off-screen thumbnails.
+- A corrupt image shows the generic image icon, not an error dialog.
+- Changing icon size with Ctrl+wheel updates the grid without losing selection.
+- Thumbnails never block scrolling; rows appear with icon placeholders first.
+
+### 2.5 Status bar
+
+One status bar per window, always reflecting the active pane:
+
+- Left: `N items` (or `N of M` while search results are shown), or `N selected (size)` when a selection exists. Folder sizes are not computed recursively for the status bar.
+- Center: current job indicator (spinner, operation name, "Cancel" button) when a job is running; queued count otherwise.
+- Right: free space on the current filesystem (`X free`), a read-only badge when the filesystem is read-only, and the trash count in the Trash view.
+- Selection size = sum of selected **file** sizes; selected folders count toward `N` but contribute 0 to the size.
+
+**Acceptance criteria**
+- Selecting two 1 KiB files shows `2 selected (2 KiB)`; adding a folder shows `3 selected (2 KiB)`.
+- The free-space figure matches the filesystem's reported free space.
+- A read-only mount shows the read-only badge.
+
+### 2.6 Large directories and loading
+
+- Directory listing streams from a worker in batches (target: first rows visible < 100 ms on a warm directory; batches of 200 entries or every 50 ms).
+- Metadata (size, mtime, MIME) is resolved in a second, lower-priority pass; rows update in place.
+- The view is virtualized: only visible rows plus overscan are mounted.
+- Loading can be cancelled by navigating away; stale results for the previous location are discarded.
+- Permission errors while listing are collected per entry and shown as a summary row ("3 items could not be read") with details.
+- Watching: the current directory of every visible pane is watched (debounced 250 ms). External changes are applied incrementally (create/delete/rename/modify). Watcher overflow or unwatchable paths trigger a full rescan with a status notice. Events caused by Cajonera's own jobs are suppressed by path+time window.
+
+**Acceptance criteria**
+- Navigating into a 100,000-entry directory shows rows within the first second and stays scrollable.
+- Navigating away while loading stops the load and never paints the old directory into the new pane.
+- Creating a file in a terminal appears in the open folder within ~1 s without manual reload.
+- A watcher overflow triggers exactly one rescan.
+
+---
+
+## 3. Selection
+
+- Single selection by click; multi-selection with Ctrl+click (toggle), Shift+click (range from anchor), Shift+arrows (range), Ctrl+arrows (move focus without changing selection), Space (toggle focused), Ctrl+A (all), Ctrl+Shift+A (none), Ctrl+Space (toggle focused).
+- The anchor is the last item focused without Shift. Keyboard focus may differ from selected items (dotted focus outline vs accent selection).
+- Icons view supports rubber-band selection by dragging on empty space (Ctrl+drag adds to the existing selection).
+- Right-click on an unselected item selects it first; right-click on a selected item keeps the multi-selection.
+- Selection clears on navigation; Back/Forward restore the stored selection when the location matches.
+- When a selected entry disappears (external delete), it is removed from the selection and focus moves to the nearest surviving neighbor.
+- Shift+click with no anchor selects from the first item.
+- Status bar updates immediately with count and combined file size.
+
+**Acceptance criteria**
+- Ctrl+click toggles without clearing other selected items.
+- Shift+click after Ctrl+click ranges from the last clicked item.
+- Keyboard-only: Space toggles, Shift+Down extends, Ctrl+A selects all.
+- Deleting selected items moves focus predictably and never leaves a phantom selection.
+- Rubber-band replaces selection; Ctrl+rubber-band adds.
+
+---
+
+## 4. File operations
+
+### 4.1 Operation model
+
+- All mutating operations are **jobs** executed by a single worker queue: one job runs at a time; additional requests are queued (max shown 3 + "N more"). Jobs are visible in the status bar and in the progress panel.
+- Every job has a stable id, an operation kind, a source list, a destination, a state (`queued → running → conflict → cancelling → done | failed | cancelled`), counters (items, bytes), and an error list.
+- Operations target the active pane's directory unless stated (drop targets override).
+- A job keeps running when its tab is closed, when navigation happens, or when the window loses focus. Quitting the app with a running job asks: **Wait for operations to finish** (default) or **Cancel operations and quit**. Keeping jobs running after quit is later.
+- Operations are journaled per item to `~/.local/state/cajonera/journal/<job>.jsonl`. On next launch, an unfinished journal produces a notice: "The last operation was interrupted" with counts and the destination path, plus a review action; leftover files are cleaned only after explicit confirmation. No operation is repaired automatically.
+- Symlinks are treated as leaf entries in every operation: copied as links, trashed/deleted as links, never traversed during recursive copy/move/delete (no loops).
+
+### 4.2 Create file/folder
+
+- **New folder** (`Ctrl+Shift+N`) and **New file** (`Ctrl+Alt+N`, 0 bytes): an inline editable row appears at the top of the view with the default name (`New folder` / `New file`) selected; Enter creates, Escape cancels.
+- Invalid names are rejected inline without closing the editor: empty, `.`/`..`, names containing `/` or NUL (Windows also `\ : * ? " < > |`, reserved device names `CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`, trailing dot/space).
+- Name already exists: inline error; the editor stays open with the text intact.
+- Permission denied / read-only filesystem: error dialog with the OS message; the editor closes and no partial entry is left.
+- Created entries become selected and scrolled into view.
+- Creating in the Trash view is disabled.
+
+**Acceptance criteria**
+- Creating `a/b` is rejected as invalid.
+- Creating a folder that already exists keeps the editor open with an error.
+- A created folder is selected and visible immediately (watcher or optimistic insert).
+- Escape during creation leaves no entry behind.
+
+### 4.3 Rename
+
+- `F2` or context menu, single selection only (multi-selection shows "Select a single item to rename"). Inline editor over the name, base name selected (extension not selected).
+- Enter commits, Escape cancels, clicking outside commits. Empty/unchanged name = no-op.
+- Name validation as in §4.2.
+- Target exists: conflict dialog with **Replace** (only if the target is not a non-empty directory), **Choose another name**, **Skip**. Never silent.
+- Renaming a symlink renames the link itself.
+- Case-only rename on case-insensitive filesystems is performed via a temporary name.
+- While an item is renamed, the watcher event is suppressed; the view updates optimistically.
+- Permission denied or read-only: error dialog; the editor closes and the old name remains, with the error shown.
+- If the item vanished before commit: message and the editor closes.
+
+**Acceptance criteria**
+- F2 selects the stem up to the last dot (`report.tar` in `report.tar.gz`) and leaves the extension unselected.
+- Renaming to an existing name always shows the conflict dialog.
+- Escape restores the original name with no filesystem change.
+- Case-only rename works on a case-insensitive filesystem.
+
+### 4.4 Copy, cut, paste
+
+- **Copy** (`Ctrl+C`) puts the selected paths on the system clipboard as file URIs (Linux `text/uri-list`, Windows `CF_HDROP`) plus Cajonera-internal metadata (source pane, cut flag). **Cut** (`Ctrl+X`) additionally marks them cut: they render dimmed until paste or until the clipboard is replaced.
+- **Paste** (`Ctrl+V`) into the active pane's directory:
+  - If the clipboard is Cajonera cut data and still owns the clipboard → **move**.
+  - Otherwise → **copy**.
+  - If the clipboard lost Cajonera's ownership (another app copied something), a cut degrades to copy with a one-line notice.
+  - Pasting into the same directory with a cut source = no-op ("Already in this folder"); pasting a copy into the same directory auto-suffixes ` (copy)` without a dialog (same inode is never overwritten).
+- Clipboard content from other file managers is accepted when it exposes file URIs.
+- Directories are copied recursively; symlinks as links; special files (socket, FIFO, device) are skipped with an error entry.
+- Metadata: permissions and mtime are preserved (best effort), xattrs on Linux best effort, ownership only when permitted (silently otherwise).
+- Empty clipboard: "There is nothing to paste" status message, no dialog.
+
+**Acceptance criteria**
+- Copy in one pane and paste in the split pane creates duplicates with conflict handling.
+- Cut-paste moves (rename) entries on the same filesystem.
+- After another app replaces the clipboard, pasting a cut selection copies instead of moving and says so.
+- Copying a symlink produces a symlink, not a copy of the target.
+- Pasting a 0-byte file works.
+
+### 4.5 Move
+
+- Move is triggered by cut+paste, drag & drop with a move decision, or the context menu "Move to…" (later; not v1).
+- Same filesystem: `rename`, atomic per entry, preserves everything.
+- Cross-device: copy to a temporary name, fsync, verify size and mtime, rename to the final name, then remove the source. On any failure the source is kept and the partial destination is removed.
+- Moving a directory into itself or its descendant is rejected ("A folder cannot be moved into itself").
+- Moving onto an existing name uses the conflict policy.
+
+**Acceptance criteria**
+- Moving across mounts never loses the source if the copy fails.
+- Moving a folder into its own subfolder is rejected before any IO.
+- Same-fs move is instant for a large file.
+
+### 4.6 Duplicate
+
+- `Ctrl+D` duplicates in place. Naming: `name (copy).ext`, then `name (copy 2).ext`, `name (copy 3).ext`… Directories: `name (copy)`; the copy is recursive with the same conflict-free naming.
+- Duplicating into the same directory never shows a conflict dialog.
+- Duplicate is a copy job (progress/cancel/error like copy) and is undoable by trashing the created copies.
+
+### 4.7 Drag and drop
+
+**Internal (Cajonera → Cajonera):**
+- Drag the selection: source pane → folder row, sidebar place, tab, other pane, or empty background (background = that pane's current directory).
+- Default action: **move** within the same mount, **copy** across mounts. `Ctrl` = copy, `Shift` = move, `Alt` = rejected (link creation is later).
+- Hovering a folder row highlights it as drop target; hovering a tab activates it after 600 ms (spring-loaded folder expansion is later).
+- Drag image shows the count (`3 items`) and the current icon of the lead item.
+- Auto-scroll near view edges.
+- Invalid targets show a "no drop" indicator and no drop occurs: dropping into a file, into the source directory, into itself/descendant, or onto a read-only location (rejected with a message).
+
+**External (OS → Cajonera):** dropping files from another app copies by default; `Shift` moves when permitted. Dropping text is ignored (v1). Dropping onto a folder row targets that folder; dropping on the background targets the current directory.
+
+**Cajonera → OS:** dragging out exports file URIs with Copy (and Move where the platform allows). The receiving app decides the final action.
+
+**Acceptance criteria**
+- Drag a file from pane A to pane B on the same disk → moved; with Ctrl → copied.
+- Drop onto a folder row places the items inside that folder.
+- Dropping a folder into its own descendant is refused with a message, no job is created.
+- External drop of a file from the desktop imports it into the current folder.
+- Drop of an unsupported payload shows a rejection indicator.
+
+### 4.8 Trash (operation)
+
+- `Delete` moves the selection to trash. If the selection mixes items on several mounts, each item goes to its mount's trash.
+- Linux: freedesktop.org Trash specification (`$XDG_DATA_HOME/Trash` on the home filesystem, `.Trash/$uid` or `.Trash-$uid` per other mount). Windows: Recycle Bin.
+- If no trash is available (read-only mount, no permission, network share without trash), the app shows a dialog: "Trash is not available here. Delete permanently instead?" with **Cancel** (default) and **Delete permanently** (which then shows the permanent-delete confirmation).
+- Trashing a large directory is a job with progress.
+- Items already in the Trash view are not trashed again.
+
+### 4.9 Permanent delete
+
+- `Shift+Delete` (and `Delete` inside the Trash view) opens the confirmation dialog: count, total size (when known), first names, "This cannot be undone", primary button **Delete permanently**, safe default focus **Cancel**.
+- Confirmation is always required in v1; there is no "don't ask again".
+- After confirmation, deletion is a job; each entry is deleted recursively. Read-only files are deleted (chmod on the parent/child as needed) unless the OS denies it; locked files produce per-item errors.
+- If a job deletes some entries and fails on others, the summary lists successes and failures with retry.
+
+### 4.10 Restore from trash
+
+- In the Trash view, Enter restores the selection to the recorded original path.
+- If the original parent folder no longer exists: dialog "The original folder no longer exists" with **Recreate folder** (default), **Restore to Home**, **Cancel**.
+- If the original path is occupied: conflict dialog with **Replace**, **Skip**, **Keep both** (restores as `name (2).ext`).
+- Restore is a job (multiple items), with per-item errors. A restored item disappears from the Trash view.
+- Items with a missing/corrupt `.trashinfo` show "Unknown origin"; restore is disabled, permanent delete allowed.
+
+### 4.11 Conflict resolution policy
+
+A conflict exists when the destination path already exists for copy, move, restore, or rename. Duplicate never conflicts because it auto-names.
+
+**Default: ask.** The conflict dialog shows source and destination with name, type, size, and modified time, and the buttons:
+
+| Choice | Semantics |
+|---|---|
+| **Replace** (default focus: **Skip**) | Overwrites the destination entry. Files: write to a temp file in the destination directory, fsync, rename over the target (atomic on both platforms). Directories: only allowed if the destination is an empty directory or via Merge. A file never replaces a directory and vice versa; in that case Replace is disabled with an explanation. Symlink destination: the link itself is replaced, never its target (warning shown). |
+| **Skip** | Leaves the destination untouched, continues with the next item. |
+| **Keep both** | Copies/moves under the next free name: `name (2).ext`, `name (3).ext`… |
+| **Merge** (only when source and destination are both directories) | Recursively merges contents; inner conflicts go through the same dialog (or the apply-to-all decision). |
+| **Apply to all remaining conflicts** (checkbox) | Repeats the chosen decision for the rest of this job. Replace is never applied to a type mismatch; those fall back to asking. |
+| **Cancel** | Cancels the whole job after the current file; completed items stay. |
+
+Rules:
+- **Never silent overwrite.** Even a same-inode copy is detected and reported as "same file", skipped.
+- The dialog is modal to the job only; browsing continues.
+- Multiple conflicts in one job queue dialogs one at a time; the progress panel shows "waiting for decision".
+- Rename conflicts use Replace / Choose another name / Skip (no merge/keep both).
+- Restore conflicts use Replace / Skip / Keep both.
+
+**Acceptance criteria**
+- Copying a file over an identical name always shows the dialog first.
+- "Apply to all" repeats the decision and skips type mismatches with a second dialog.
+- Replacing a file is atomic: a crash leaves either the old or the new content, never a truncated file.
+- Skip leaves the destination byte-identical.
+- Keep both never overwrites and produces `(2)`, `(3)`, … suffixes.
+- Merging two directories preserves files unique to each side.
+
+### 4.12 Error model
+
+Every per-entry error is recorded with: operation, source path, destination path, OS error code/message, and a user-facing category. The job continues other entries unless the error makes the whole job impossible (destination disk full → ask).
+
+| Condition | Detection | Behavior | User choices | Default |
+|---|---|---|---|---|
+| **Permission denied** | `EACCES`/`EPERM` | Per-item error; continue | Retry, Skip, Cancel | Skip |
+| **Locked / in use** (Windows sharing violation; Linux `EBUSY`/`ETXTBSY`) | OS error | Per-item error with "The file is in use by another program" | Retry, Skip, Cancel | Skip |
+| **Disk full** | `ENOSPC` | Job pauses with a dialog; partial file removed | Retry, Cancel job | Cancel |
+| **I/O error** | `EIO` and other OS errors | Per-item error; continue | Retry, Skip, Cancel | Skip |
+| **Read-only destination** | `EROFS` | Whole job refused before starting | Cancel | Cancel |
+| **Symlink** | `is_symlink` | Copied/moved/trashed as a link, never followed; broken links allowed | — | — |
+| **Symlink loop** | `ELOOP` when opening | Item error; no traversal loop because links are not followed | Skip, Cancel | Skip |
+| **Path too long** | `ENAMETOOLONG` | Per-item error: "The path is too long" | Skip, Cancel | Skip |
+| **Source vanished mid-operation** | `ENOENT` after listing | Per-item warning ("The source no longer exists"); continue | OK | OK |
+| **Special file** (socket, FIFO, device) | File type check | Skipped with an info entry | OK | OK |
+| **Target inside source** | Path-prefix + canonical check | Job refused before starting | OK | OK |
+| **Invalid name** | Pre-validation | Inline error, nothing created | Edit name | Edit name |
+| **Trash unavailable** | Trash dir creation fails | Dialog before the operation | Delete permanently (then confirm), Cancel | Cancel |
+| **Cancellation** | User action | Stops after the current item; partial file removed | View summary, Retry failed | — |
+
+Error surfacing: a toast for single-item errors, a summary dialog for jobs with any failure (`X completed, Y failed, Z skipped`) with an expandable list and **Retry failed items**.
+
+### 4.13 Progress and cancellation
+
+- The progress panel appears for jobs longer than 400 ms or with more than one item; the status bar always shows a compact indicator.
+- Shows: operation, current file, items done/total, bytes done/total when known, speed, ETA (when stable), Cancel button.
+- Cancellable phases: between items always; during a large file copy at 4 MiB chunk boundaries. A cancelled job:
+  - removes the partially written destination file (never leaves a truncated file with the final name),
+  - keeps fully completed items (no rollback),
+  - keeps sources intact for moves (a file is removed from the source only after its copy is verified),
+  - reports `Cancelled: X completed, Y failed` and offers **Retry failed items**.
+- Cancel is cooperative: the dialog closes immediately, the job stops within one chunk, and the summary appears when it has stopped.
+- Queued jobs can be cancelled before they start.
+- Pause/resume and copy resume are later.
+
+**Acceptance criteria**
+- Cancelling a 10 GB copy leaves no partial file with the destination name.
+- Cancelling a cross-device move never removes a source whose copy did not complete.
+- Completed items from a cancelled job remain.
+- The UI stays interactive (scrolling, navigation) during a copy.
+- The summary counts add up to the requested items.
+
+### 4.14 Undo / redo
+
+- Session-scoped journal (20 entries). `Ctrl+Z` / `Ctrl+Shift+Z`.
+- Undoable: rename, move, trash (undo restores from trash), copy/duplicate (undo moves the created items to trash).
+- Not undoable: permanent delete, empty trash, metadata changes.
+- Undo is refused with an explanation if the target state changed (name occupied, item modified since the copy) rather than overwriting.
+- The undo action is also offered as a toast with an "Undo" button for 10 s after the operation.
+
+**Acceptance criteria**
+- Trashing a file and pressing Ctrl+Z restores it to its original path.
+- Undoing a copy moves the copies to trash, never deletes permanently.
+- Undo of a rename after the new name was occupied by another item refuses with a message.
+
+### 4.15 Open with default / another app
+
+- Enter or double-click: folders navigate in-app; files are handed to the OS default app (`xdg-open`/GIO on Linux, `open` on Windows). Cajonera itself never executes a file.
+- `Ctrl+O` or context menu **Open with…**: dialog listing installed applications that declare the file's MIME type (from `.desktop` files on Linux), with icons, filter search, and a checkbox **Always use this app for this file type** (default off). Checking it writes the user association (`mimeapps.list`) only after an explicit confirmation inside the dialog.
+- MIME detection: extension (`mime_guess`) then magic bytes (`infer`); unknown → `application/octet-stream` → "Unknown file type" with the Open With dialog.
+- If no app is found: message with "Open with…" and "Open containing folder".
+- Multi-selection: each file opens with its own default app; Open With applies only to a single file (multiple → "Select one file").
+
+### 4.16 Properties
+
+- `Alt+Enter` or context menu. Read-only in v1.
+- Single file: name, location, type (MIME + description), size (bytes and human), modified/accessed/created times (locale-formatted), permissions (`rwx` and octal on Linux; attributes on Windows), owner/group (Linux), symlink target, and "Copy path".
+- Folder: same plus item count and total size computed asynchronously with a progress indicator and Cancel (walking a large tree must never block the dialog).
+- Multi-selection: count, total size of files, common location or "Multiple locations", no per-item fields.
+- Trash item: original location and deletion date.
+- Escape or the close button closes; focus returns to the invoking item.
+
+### 4.17 Copy paths
+
+- `Ctrl+Shift+C`: absolute paths of the selection, one per line; if nothing is selected, the current directory path. Paths are copied as plain text, not URIs.
+- Context menu variant "Copy as file URI" is later.
+
+---
+
+## 5. Trash (view)
+
+- Sidebar **Trash** opens a special view of all trash entries across mounted filesystems (`~/.local/share/Trash` + per-mount trashes on Linux; Recycle Bin on Windows).
+- Columns: Name, Original location, Deleted at, Size. Sorted by deletion date descending by default. Search/filter works within the trash (name only).
+- **Restore** (Enter) uses §4.10. **Delete permanently** (Delete) uses §4.9. **Empty Trash** (`Ctrl+Shift+Delete`) confirms with count and size and permanently deletes everything shown, clearing all per-mount trashes; default focus Cancel.
+- Empty state: "The Trash is empty". Unavailable trash: "The Trash is not available" with the OS path.
+- Trashed items cannot be opened, renamed, copied into, or dragged out in v1 (drag out is later). Restore is the only way back.
+- While emptying, the view updates incrementally; errors per item are summarized.
+
+**Acceptance criteria**
+- A file trashed on a second mounted disk appears in the Trash view.
+- Restoring to a missing parent offers to recreate it.
+- Empty Trash requires confirmation and empties every mounted trash shown.
+- Corrupt trash entries are listed as "Unknown origin" and can only be deleted.
+
+---
+
+## 6. Search
+
+**Purpose:** fast, on-demand filename search in a folder, optionally recursive, with no index service.
+
+- `Ctrl+F` opens the search bar in the active pane (replaces the path bar area); `Esc` closes it and restores the previous view and selection. The search operates on the pane's current directory.
+- **Scope:** "Include subfolders" toggle, default off (= current directory only), persisted from the last search; `Ctrl+Shift+F` opens the search bar with recursion on or toggles it when open.
+- **Matching:** case-insensitive substring on the entry name. Chinese/Cyrillic/etc. compare by Unicode scalar values after simple case folding. Hidden entries are included only when hidden files are visible. Symlinked directories are never followed.
+- **Filtering:** results update as you type (debounced 150 ms). Clearing the field returns to the normal view. Query is trimmed; empty = no search.
+- **Results:** the pane shows a virtualized result list with name, icon, and relative path; sortable by the same keys, with path as tiebreaker.
+- **Streaming:** scanning runs in a worker (`ignore`/`walkdir` without following links); results stream in; the UI stays navigable; the status bar shows `Searching… N results` and a Stop button.
+- **Cancellation:** Stop cancels scanning and keeps the results visible; Esc closes the search (cancelling any running scan) and restores the previous view. Navigating away cancels the search.
+- **Result cap:** 10,000 results. At the cap, scanning stops and the banner reads "Showing the first 10,000 results. Refine your search to see more." No silent truncation.
+- **Errors:** unreadable folders are skipped and counted ("Some folders could not be read during the search" with details); they never abort the search.
+- **Jump to result:** Enter/double-click on a result navigates the pane to the containing folder and selects the entry (adding a history entry, so Back returns to the origin folder, not to the search). Ctrl+Enter opens the result's folder in a new tab.
+- **No permanent index.** No background daemon, no database, no indexing of any directory outside the active search.
+- Content search, regex, glob syntax, and search across tabs are later.
+
+**Acceptance criteria**
+- Searching a 50,000-entry tree returns the first results in under a second and remains cancellable.
+- Toggling "Include subfolders" re-runs the search.
+- Hidden files appear only when hidden files are visible.
+- The cap stops at exactly 10,000 displayed results with a visible notice.
+- Esc restores the pre-search view and selection.
+- Jump to result selects the file in its folder.
+
+---
+
+## 7. Preview panel
+
+- Toggle `F11` or the toolbar button; docked on the right of the window, width 220–600 px, resizable, persisted. Follows the active pane's selection.
+- Debounced 150 ms; stale requests are discarded. Never blocks the view.
+- Content by selection:
+  - **Image** (decodable by Rune, ≤ 100 MiB): scaled preview preserving aspect ratio, EXIF orientation applied, plus dimensions and size.
+  - **Text** (UTF-8, ≤ 1 MiB): read-only, selectable first 64 KiB in a monospace font with a "Preview truncated" notice when truncated; binary content → metadata card.
+  - **Video/audio:** metadata card (duration, dimensions when known) with the type icon; frame preview is later.
+  - **PDF / office / archives:** metadata card + type icon (rich previews are later).
+  - **Folder:** type icon, item count (async), modified time.
+  - **Symlink:** target path plus the target's metadata when readable; broken target warning.
+  - **Multi-selection:** `N items selected` summary with total size.
+  - **None:** "No preview available".
+- Errors (permission denied, unsupported encoding) show the message plus the metadata card.
+- Closing the panel restores the full view width. The panel never changes selection or focus.
+
+**Acceptance criteria**
+- Selecting a 5 MB JPEG shows a scaled preview; selecting a binary file shows metadata.
+- Rapidly arrowing through files never shows a stale preview for the previous file.
+- A 2 GB text file is not read; it shows a metadata card ("too large").
+- The panel width persists across restarts.
+
+---
+
+## 8. Tabs and panes (interaction summary)
+
+- Tabs: window-level strip; split: per tab.
+- Drag a tab to reorder; middle-click closes; `+` button opens a tab at the active pane's location.
+- Keyboard: Ctrl+T/W/Tab/Shift+Tab/1..9; F3 split; Alt+1/2 pane focus; F6 cycles focus regions (path bar → sidebar → view → other pane → status).
+- Clicking a pane focuses it; the split divider and pane borders are keyboard-focusable (F6) and resizable with arrows.
+- Tab context menu: Close, Close others (later), Duplicate (later), Copy path.
+- The tab strip scrolls when overflowing; the active tab is always scrolled into view.
+
+---
+
+## 9. Session
+
+- Saved to `~/.local/state/cajonera/session.toml` (debounced 2 s after changes and on quit; atomic write).
+- Restored: window size/position (clamped to the visible screen), sidebar visibility/width/sections, tabs, per-tab split state/orientation/ratio, per-pane location, view mode, sort key/direction, show-hidden state, active tab, preview panel visibility/width.
+- Not restored: selection, history stacks, scroll offsets (best effort), search state, clipboard, jobs.
+- Setting `general.session_restore`:
+  - `last` (default): restore the previous session.
+  - `home`: always open a single tab at Home.
+- Missing restored path → nearest existing ancestor, with a toast naming the original path. Corrupt session file → Home with a notice.
+- Only the last focused window is restored; extra windows are later.
+- A crashed session with an unfinished operation journal shows the interruption notice (§4.1).
+
+**Acceptance criteria**
+- Quit with two tabs and a split → relaunch restores them.
+- With `general.session_restore = home`, relaunch opens Home.
+- Deleting a restored folder before relaunch falls back to its nearest existing ancestor.
+- A corrupt session file does not prevent launch.
+
+---
+
+## 10. Settings
+
+Modal settings dialog (window-level), sections in a sidebar. The TOML config file is authoritative and editable by hand; the dialog reads and writes it. Unknown keys are preserved.
+
+Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\config.toml` (Windows).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `general.language` | `en` \| `es` | `en` | UI language (docs/i18n.md). |
+| `general.session_restore` | `last` \| `home` | `last` | Session restore mode. |
+| `appearance.theme` | `dark` \| `light` \| `system` | `dark` | Color scheme. |
+| `appearance.icon_size` | integer 16–256 | 48 | Icons view size. |
+| `appearance.show_hidden` | bool | false | Default hidden-file visibility. |
+| `appearance.folders_first` | bool | true | Group folders before files. |
+| `views.default_mode` | `details` \| `list` \| `icons` | `details` | View for new panes. |
+| `views.default_sort` | `name` \| `size` \| `type` \| `modified` | `name` | Sort key for new panes. |
+| `views.default_sort_direction` | `asc` \| `desc` | `asc` | Sort direction. |
+| `search.recursive_default` | bool | false | Start searches recursively. |
+| `navigation.terminal` | string \| `auto` | `auto` | Terminal command (see §11). |
+| `keymap.override` | table | `{}` | Action → chord overrides (docs/shortcuts.md). |
+
+- Changes apply immediately where safe; language changes apply after the dialog closes (no restart).
+- "Reset to defaults" per section with confirmation.
+- "Set as default file manager" is a button, not a toggle, with a confirmation (§11).
+- Config parse errors are shown with file/line and the app falls back to defaults for the broken keys.
+
+**Acceptance criteria**
+- Changing the language in Settings switches the UI without a restart.
+- Saving settings preserves unknown hand-written keys in the TOML file.
+- A malformed config shows an error with file/line and the app still launches.
+- "Reset to defaults" for a section restores exactly the documented defaults.
+
+---
+
+## 11. Integrations
+
+### 11.1 Default apps, MIME
+
+- Open files with the OS default: `xdg-open`/GIO on Linux, `open`/ShellExecute on Windows. Cajonera never executes a file itself.
+- MIME: extension first, magic bytes second; Unknown → `application/octet-stream`.
+- "Open with…" reads `.desktop` entries on Linux (via `freedesktop-desktop-entry`); writes associations only on explicit user action (§4.15).
+
+### 11.2 Trash
+
+- Linux: freedesktop.org Trash specification, per mount. Windows: Recycle Bin. See §4.8/§5.
+
+### 11.3 Mounted units and external devices
+
+- Enumerated as in §1.1; capacity via `statvfs`; removable devices via `udisks2` when present.
+- Mount/unmount/eject delegate to udisks2 (polkit may prompt). Cajonera never edits `/etc/fstab` or mounts by itself.
+- Device disappears while browsing → pane shows an error panel and offers Home.
+
+### 11.4 KDE Plasma and Wayland
+
+- Native Wayland window; no Qt/KDE runtime dependency.
+- Follows the system color scheme when theme = `system` (via portal settings); file dialogs use the XDG desktop portal when a folder picker is needed (restore location, later).
+- Drag and drop and clipboard interoperate with Dolphin/Konqueror through standard formats (`text/uri-list` for copy; a cut from Cajonera into another app is pasted as a copy).
+
+### 11.5 Open terminal
+
+- `F4` opens a terminal in the active pane's directory; folder context menu "Open Terminal Here".
+- Terminal resolution order: `navigation.terminal` setting → `$TERMINAL` → `xdg-terminal-exec` → `konsole` → `gnome-terminal` → `kitty` → `alacritty` → `xterm`. The first found on `PATH` wins. Each terminal uses its documented exec form (`konsole --workdir <dir>`, `gnome-terminal --working-directory=<dir>`); for generic terminals, `sh -c 'cd <dir> && exec $SHELL'`.
+- None found → error dialog "No terminal application was found. Set one in Settings." with a Settings button.
+- The terminal command is fully configurable; a "Detect" button fills in the first found.
+
+### 11.6 Desktop entry, icon, default file manager
+
+- Ships `cajonera.desktop` (`MimeType=inode/directory;`, `Exec=cajonera %u`), an application icon, and hicolor icons at standard sizes.
+- "Set as default file manager" in Settings runs `xdg-mime default cajonera.desktop inode/directory` **only after** a confirmation dialog ("This changes the default file manager for your user account. Continue?"). Never automatic. Result success/failure is reported.
+- The app does not change any other system default.
+- Windows: the installer offers (unchecked by default) registering as a handler; no registry changes at runtime.
+
+**Acceptance criteria**
+- Opening a `.png` launches the OS default viewer.
+- "Set as default" changes `mimeapps.list` only after confirmation.
+- F4 opens a terminal in the active pane's folder, not in the selected folder (unless invoked from that folder's context menu).
+- With no terminal installed, F4 shows the error with a Settings link.
+- Unplugging a browsed USB drive shows an error panel and Home is one click away.
+
+---
+
+## 12. Accessibility
+
+- **Keyboard-only:** every v1 feature is reachable from the keyboard; no action requires a mouse.
+- **Focus:** always visible (2 px accent ring + label), never trapped except in modal dialogs (Escape always exits), and returned to the invoking item when a dialog closes. `F6` cycles regions; `Tab` follows logical order.
+- **Semantics:** file views expose list/grid roles with item names and counts; path bar segments are buttons; tabs, panes, dialogs, checkboxes, and menu items have roles and names; icons have text alternatives (`<type> <name>`); progress and status have live-region roles.
+- **Announcements:** navigation ("Files in /home/user/Documents"), selection count, operation start/finish/failure, search result counts.
+- **Visual:** WCAG AA contrast in both themes; no meaning conveyed by color alone (icons + text for cut, hidden, error); focus ring distinct from selection; reduced-motion preference respected; system scale factor respected.
+- **Dialogs:** destructive dialogs focus the safe action (Cancel) by default; the destructive button is labeled with the verb ("Delete permanently", not "OK").
+- **Errors:** announced and readable, not only toasts.
+
+**Acceptance criteria**
+- Create, rename, copy, move, trash, restore, search, change view, and split a pane using only the keyboard.
+- Screen-reader snapshot of the file list exposes the folder path, item count, and selected item names.
+- Every dialog can be dismissed with Escape and returns focus.
+- Contrast checks pass AA for text and icons in dark and light themes.
+
+---
+
+## 13. Out of scope for v1
+
+Explicitly **not** in v1:
+
+- Remote locations: SFTP, SMB, WebDAV, FTP, MTP phones, cloud drives; network discovery.
+- Archive browsing/extraction (zip, tar, 7z) and virtual folders.
+- Content search (grep) and indexed search services.
+- Tags, labels, ratings, comments, color labels.
+- Miller/column view and tree view in the file pane.
+- Batch rename.
+- Custom actions, plugins, scripting.
+- Built-in text editor or document viewer beyond the preview panel.
+- Privileged/admin mode and permission editing.
+- Creating symlinks or hardlinks from the UI.
+- More than two panes per tab, tab tear-out windows, restoring multiple windows.
+- Pause/resume of jobs and resuming interrupted copies.
+- In-app keymap editor (config-file overrides only) and Vim keymap preset.
+- Rich previews (PDF, office, video frames, archives).
+- Drag out of the Trash, drag tabs between windows.
+- macOS, mobile, and web targets.
+- Following the system UI language automatically (English is the default; Spanish is selectable).
+
+**Later list (ordered by expected value):** SFTP/SMB, archive browsing, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, tab tear-out/multi-window session, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
