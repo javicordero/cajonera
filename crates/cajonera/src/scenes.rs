@@ -32,6 +32,7 @@ pub const ALL: &[Scene] = &[
     ("large", large),
     ("error", error),
     ("files-light", files_light),
+    ("preferences", preferences),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -43,7 +44,6 @@ fn reset(state: &mut AppState, root: &Path, appearance: Appearance) {
     state.workspace.open_tab(root, ViewMode::Details);
     state.home = Some(root.to_path_buf());
     state.shell = ShellView::launch_at(Some(root));
-    state.shell.appearance = appearance;
     state.theme_mode = match appearance {
         Appearance::Light => ThemeMode::Light,
         Appearance::Dark => ThemeMode::Dark,
@@ -67,19 +67,13 @@ fn mount(
         .active_pane()
         .map(|pane| pane.nav.current.clone())
         .unwrap_or_default();
-    let by_path: std::collections::HashMap<PathBuf, u32> = entries
-        .iter()
-        .map(|entry| (entry.path.clone(), entry.id))
-        .collect();
     if let Some(pane_state) = state.pane_mut(pane) {
-        pane_state.dir.entries = entries;
-        pane_state.dir.by_path = by_path;
         pane_state.dir.state = listing;
         pane_state.dir.error = error;
     }
-    let appearance = state.shell.appearance;
+    let appearance = state.appearance();
     let mut files = FilesPane::new(appearance);
-    files.change_directory(path, Vec::new());
+    files.change_directory(path, entries);
     files.set_focused(true);
     state.files.insert(pane, files);
     state.refresh_pane_content(pane);
@@ -212,6 +206,11 @@ fn error(state: &mut AppState) {
         ListingState::Failed,
         Some(FsError::NotFound { path: root }),
     );
+}
+
+fn preferences(state: &mut AppState) {
+    files(state);
+    crate::views::shell::preferences::open(state, true);
 }
 
 fn files_light(state: &mut AppState) {

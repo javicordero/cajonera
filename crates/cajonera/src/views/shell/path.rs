@@ -2,18 +2,6 @@
 
 use super::*;
 
-pub(super) fn home_dir() -> Option<PathBuf> {
-    let vars: &[&str] = if cfg!(windows) {
-        &["USERPROFILE", "HOME"]
-    } else {
-        &["HOME", "USERPROFILE"]
-    };
-    vars.iter()
-        .find_map(std::env::var_os)
-        .map(PathBuf::from)
-        .filter(|path| path.is_dir())
-}
-
 /// The last path component, or the whole path when there is none (a root).
 pub(super) fn folder_label(path: &Path) -> String {
     path.file_name()
@@ -68,7 +56,7 @@ pub(super) fn startup_sidebar(
     if let Some(home) = home {
         rows.push(places_row(
             home,
-            t("nav.sidebar.home"),
+            "nav.sidebar.home",
             sidebar::SidebarGlyph::Home,
             true,
         ));
@@ -114,12 +102,7 @@ pub(super) fn startup_sidebar(
         {
             continue;
         }
-        rows.push(places_row(
-            &path,
-            t(key),
-            sidebar::SidebarGlyph::Folder,
-            false,
-        ));
+        rows.push(places_row(&path, key, sidebar::SidebarGlyph::Folder, false));
     }
     let mut v = sidebar::SidebarView {
         width: metrics::SIDEBAR_WIDTH,
@@ -137,40 +120,16 @@ pub(super) fn startup_sidebar(
     v
 }
 
-/// The mounted volumes as sidebar Devices rows (real launch only: the snapshot is
-/// the platform's, not a fixture, so headless scenes never read it).
-pub(super) fn add_volumes(sidebar: &mut sidebar::SidebarView) {
-    let volumes = cajonera_core::platform::volumes();
-    if volumes.is_empty() {
-        return;
-    }
-    let rows = volumes
-        .into_iter()
-        .map(|volume| sidebar::SidebarRowView {
-            id: volume.mount_point.display().to_string(),
-            label: volume.label,
-            glyph: sidebar::SidebarGlyph::Drive,
-            ejectable: volume.removable,
-            ..sidebar::SidebarRowView::default()
-        })
-        .collect();
-    sidebar.sections.push(sidebar::SidebarSectionView {
-        id: "devices".into(),
-        title: t("nav.sidebar.devices"),
-        collapsed: false,
-        rows,
-    });
-}
-
 pub(super) fn places_row(
     path: &Path,
-    label: String,
+    key: &'static str,
     glyph: sidebar::SidebarGlyph,
     active: bool,
 ) -> sidebar::SidebarRowView {
     sidebar::SidebarRowView {
         id: path.display().to_string(),
-        label,
+        label: t(key),
+        label_key: Some(key),
         glyph,
         active,
         ..sidebar::SidebarRowView::default()

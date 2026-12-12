@@ -1,16 +1,13 @@
 //! Rune app hooks: core startup, the Wake adapter and the root view.
 
-use std::sync::Arc;
-
-use cajonera_core::config::Paths;
-use cajonera_core::{Config, CoreHandle, Wake};
+use cajonera_core::Wake;
 use rune::{Cx, El, Waker};
 
 use crate::state::{AppState, Startup};
 use crate::views::shell::{self, ShellView};
 
 /// Bridges the core's Wake contract to Rune's waker.
-struct RuneWake(Waker);
+pub(crate) struct RuneWake(pub rune::Waker);
 
 impl Wake for RuneWake {
     fn wake(&self) {
@@ -18,7 +15,7 @@ impl Wake for RuneWake {
     }
 }
 
-/// AppSpec setup: pick the locale, build the startup shell and start the core.
+/// AppSpec setup: pick the locale, build the startup shell without touching the filesystem.
 ///
 /// Nothing heavy runs here: the core only spawns its (blocked) workers, and config /
 /// session files are read from `App::on_ready`, after the first frame.
@@ -33,28 +30,7 @@ pub fn setup(state: &mut AppState, waker: Waker) {
         return;
     }
     state.shell = ShellView::from_state(state);
-    state.home = crate::state::home_dir();
-
-    let mut config = Config::default();
-    match Paths::discover() {
-        Ok(paths) => {
-            config.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
-            config.state_dir = Some(paths.state_dir().to_path_buf());
-            state.paths = Some(paths);
-        }
-        Err(error) => {
-            state.status = format!("using default directories: {error}");
-        }
-    }
-
-    let wake = Arc::new(RuneWake(waker));
-    match CoreHandle::start(config, wake) {
-        Ok(core) => state.core = Some(core),
-        Err(error) => {
-            state.status = format!("core failed to start: {error}");
-            state.shell.status.message = Some(state.status.clone());
-        }
-    }
+    state.wake = Some(waker);
 }
 
 /// Root view: the explorer shell (tabs, sidebar, panes, status bar, overlays).

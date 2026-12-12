@@ -1,11 +1,11 @@
 //! Breadcrumb trail and the editable path field, including the invalid-path state.
 
-use super::shell::{close_breadcrumb_overflow, path_key};
-use super::{Ink, icons, metrics, mono, txt};
+use super::shell::close_breadcrumb_overflow;
+use super::{Ink, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_MONO};
-use rune::{El, KeyEvent, Tx, col, el, row};
+use rune::{El, Tx, col, el, row};
 
 /// One path segment in the trail.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl PathError {
 #[derive(Clone, Debug, Default)]
 pub struct PathEdit {
     /// Current text, prefilled with the pane path.
-    pub text: String,
+    pub text: rune::TextEdit,
     /// Inline validation state; the text stays editable when it is set.
     pub error: PathError,
 }
@@ -126,7 +126,7 @@ impl BreadcrumbsView {
     pub fn sample_invalid() -> Self {
         let mut s = Self::sample();
         s.editing = Some(PathEdit {
-            text: "/home/usuario/Documnts".into(),
+            text: rune::TextEdit::new("/home/usuario/Documnts"),
             error: PathError::NotFound,
         });
         s
@@ -323,10 +323,10 @@ fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let invalid = !matches!(edit.error, PathError::None);
     let border = if invalid { p.danger } else { p.border };
-    let message = edit.error.message(&edit.text);
+    let message = edit.error.message(&edit.text.text);
 
     let mut field = row()
-        .key("path-field")
+        .key("path-field/container")
         .h(metrics::BREADCRUMB)
         .grow(1.0)
         .min_w(0.0)
@@ -334,19 +334,35 @@ fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
         .gap(6.0)
         .center_y()
         .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .role("textbox")
-        .label(t("nav.path.edit"))
         .fill(p.surface_inset.ink())
         .border(1.0, border.ink())
-        .focus_ring(2.0, 0.0, p.accent.ink())
-        .on_key(|s: &mut AppState, ev: &KeyEvent, _: &mut Tx| path_key(s, ev))
         .child(
-            mono(edit.text.clone(), TYPE_MONO, p.text_primary.ink())
-                .shrink()
-                .truncate(),
+            rune::text_input(&edit.text, TYPE_MONO.rune().mono())
+                .key("path-field")
+                .grow(1.0)
+                .min_w(0.0)
+                .h(24.0)
+                .single_line()
+                .select_all_on_focus(true)
+                .color(p.text_primary.ink())
+                .label(t("nav.path.edit"))
+                .focus_ring(1.0, 1.0, p.accent.ink())
+                .on_edit_opt(|s: &mut AppState| {
+                    Some(&mut s.shell.active_toolbar_mut()?.path.editing.as_mut()?.text)
+                })
+                .on_input_change(|s: &mut AppState, _| {
+                    s.path_check = None;
+                    if let Some(edit) = s
+                        .shell
+                        .active_toolbar_mut()
+                        .and_then(|b| b.path.editing.as_mut())
+                    {
+                        edit.error = PathError::None;
+                    }
+                })
+                .on_escape(|s: &mut AppState, _| s.cancel_path_edit())
+                .on_submit(|s: &mut AppState, _| s.submit_path()),
         );
-
     if invalid {
         field = field.child(super::glyph(&icons::WARNING, 12.0, p.danger.ink()));
     }

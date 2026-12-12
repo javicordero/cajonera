@@ -23,9 +23,17 @@ pub enum NavOutcome {
     Open(usize),
 }
 
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Summary {
+    pub count: u64,
+    pub size: u64,
+    pub single: Option<usize>,
+}
+
 /// Multi-selection plus keyboard focus for one pane.
 #[derive(Clone, Debug, Default)]
 pub struct SelectionModel {
+    summary: std::cell::Cell<Option<Summary>>,
     selected: BTreeSet<PathBuf>,
     cut: BTreeSet<PathBuf>,
     anchor: Option<PathBuf>,
@@ -35,6 +43,33 @@ pub struct SelectionModel {
 }
 
 impl SelectionModel {
+    pub fn invalidate(&self) {
+        self.summary.set(None);
+    }
+
+    pub fn summary(&self, entries: &[FileEntry]) -> Summary {
+        if let Some(summary) = self.summary.get() {
+            return summary;
+        }
+        let mut summary = Summary::default();
+        if !self.selected.is_empty() {
+            for (i, e) in entries.iter().enumerate() {
+                if self.is_selected(&e.path) {
+                    summary.count += 1;
+                    if !e.kind.is_dir() {
+                        summary.size = summary.size.saturating_add(e.size.unwrap_or_default());
+                    }
+                    summary.single = (summary.count == 1).then_some(i);
+                    if summary.count as usize == self.selected.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        self.summary.set(Some(summary));
+        summary
+    }
+
     /// An empty selection.
     pub fn new() -> Self {
         Self::default()
@@ -51,6 +86,7 @@ impl SelectionModel {
     }
 
     /// Number of selected paths.
+    #[cfg(test)]
     pub fn selected_len(&self) -> usize {
         self.selected.len()
     }
@@ -121,6 +157,7 @@ impl SelectionModel {
 
     /// Selects `path` alone and puts the cursor and anchor on it.
     pub fn select_only(&mut self, path: &Path) {
+        self.invalidate();
         self.selected.clear();
         self.selected.insert(path.to_path_buf());
         self.cursor = Some(path.to_path_buf());
@@ -129,6 +166,7 @@ impl SelectionModel {
 
     /// Adds or removes `path`, and focuses it.
     pub fn toggle(&mut self, path: &Path) {
+        self.invalidate();
         if !self.selected.remove(path) {
             self.selected.insert(path.to_path_buf());
         }
@@ -138,6 +176,7 @@ impl SelectionModel {
 
     /// Replaces (or adds to) the selection with `paths`, keeping the cursor.
     pub fn set_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>, additive: bool) {
+        self.invalidate();
         if !additive {
             self.selected.clear();
         }
@@ -148,6 +187,7 @@ impl SelectionModel {
 
     /// A pointer click on `path` with the given modifiers (design §7.1).
     pub fn click(&mut self, path: &Path, mods: Mods, entries: &[FileEntry]) {
+        self.invalidate();
         let primary = mods.cmd || mods.ctrl;
         if mods.shift {
             let anchor = self.range_origin(entries);
@@ -175,6 +215,7 @@ impl SelectionModel {
 
     /// Selects every entry.
     pub fn select_all(&mut self, entries: &[FileEntry]) {
+        self.invalidate();
         for entry in entries {
             self.selected.insert(entry.path.clone());
         }
@@ -186,6 +227,7 @@ impl SelectionModel {
 
     /// Clears the selection but keeps the keyboard cursor.
     pub fn none(&mut self) {
+        self.invalidate();
         self.selected.clear();
     }
 
@@ -194,6 +236,7 @@ impl SelectionModel {
     /// Call it when the pane navigates to another directory: paths from the old listing
     /// must never leak into the new one.
     pub fn clear(&mut self) {
+        self.invalidate();
         self.selected.clear();
         self.cut.clear();
         self.anchor = None;
@@ -226,6 +269,14 @@ impl SelectionModel {
     /// When the cursor disappears it moves to the nearest surviving row (the old row
     /// index clamped into the new listing), as features.md §3 requires.
     pub fn retain_entries(&mut self, entries: &[FileEntry]) {
+        self.invalidate();
+        if self.selected.is_empty()
+            && self.cut.is_empty()
+            && self.cursor.is_none()
+            && self.anchor.is_none()
+        {
+            return;
+        }
         let alive: std::collections::HashSet<&Path> =
             entries.iter().map(|e| e.path.as_path()).collect();
         self.selected.retain(|p| alive.contains(p.as_path()));
@@ -252,6 +303,7 @@ impl SelectionModel {
     /// the filter restores the selection. The cursor never stays on a row the view cannot
     /// show, so the focus ring and keyboard navigation keep working while filtering.
     pub fn retain_visible(&mut self, entries: &[FileEntry]) {
+        self.invalidate();
         if entries.is_empty() {
             self.cursor = None;
             self.anchor = None;
@@ -338,6 +390,7 @@ impl SelectionModel {
         extend: bool,
         keep_selection: bool,
     ) {
+        self.invalidate();
         let Some(entry) = entries.get(target) else {
             return;
         };

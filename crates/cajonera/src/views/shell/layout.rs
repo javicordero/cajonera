@@ -38,18 +38,25 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     body = body.child(main_area(s, m, appearance));
     if m.inspector_open && !m.narrow {
         body = body.child(split_divider(appearance, "inspector"));
-        body = body.child(inspector(m, appearance));
+        body = body.child(inspector(s, m, appearance));
     }
     root = root.child(body);
 
-    root = root.child(status::status_bar(&m.status, appearance));
+    let mut status = m.status.clone();
+    if let Some(files) = s.files_pane() {
+        let summary = files.summary();
+        status.items = files.entries().len() as u64;
+        status.selected = summary.count;
+        status.selected_size = summary.size;
+    }
+    root = root.child(status::status_bar(&status, appearance));
 
     // Overlays, bottom to top.
     if m.narrow && m.sidebar_collapsed && m.sidebar_peek {
         root = root.child(sidebar_peek(m, appearance));
     }
     if m.narrow && m.inspector_open {
-        root = root.child(inspector_sheet(m, appearance));
+        root = root.child(inspector_sheet(s, m, appearance));
     }
     if m.overlays.task_center {
         root = root.child(task_center(s, appearance));
@@ -68,6 +75,13 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             m.overlays.menu_trigger.as_deref(),
             appearance,
         ));
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    if s.trash.open {
+        root = root.child(trash::view(s, appearance));
+    }
+    if let Some(panel) = &m.overlays.preferences {
+        root = root.child(preferences::view(panel, appearance));
     }
     if let Some(dialog) = &m.overlays.dialog {
         root = root.child(dialog_overlay(dialog, appearance));
@@ -96,10 +110,25 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
 pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
     if m.panes.len() >= 2 {
-        let mut panes = row().key("panes").w_full().h_full().min_h(0.0);
+        let stacked = matches!(
+            s.workspace.active_tab().map(|t| &t.root),
+            Some(cajonera_core::PaneNode::Split {
+                axis: cajonera_core::SplitAxis::Vertical,
+                ..
+            })
+        );
+        let mut panes = (if stacked { col() } else { row() })
+            .key("panes")
+            .w_full()
+            .h_full()
+            .min_h(0.0);
         for (i, pane) in m.panes.iter().enumerate() {
             if i > 0 {
-                panes = panes.child(split_divider(appearance, "panes"));
+                panes = panes.child(if stacked {
+                    hairline(appearance.palette().border_subtle.ink())
+                } else {
+                    split_divider(appearance, "panes")
+                });
             }
             panes = panes.child(pane_view(s, pane, appearance, m.narrow));
         }
@@ -142,13 +171,6 @@ pub(super) fn pane_view(
             let inside =
                 press.x >= 0.0 && press.y >= 0.0 && press.x <= press.w && press.y <= press.h;
             if inside {
-                // A press in the file area leaves the search field: file-operation
-                // chords must not be stolen while the user is typing a query.
-                if press.y > metrics::TAB_STRIP + metrics::TOOLBAR
-                    && let Some(toolbar) = s.shell.active_toolbar_mut()
-                {
-                    toolbar.search.focused = false;
-                }
                 activate_pane(s, id);
             }
         })
@@ -158,12 +180,11 @@ pub(super) fn pane_view(
             activate_pane(s, id);
             open_context_menu(s, Some((press.x, press.y)), tx);
         });
-    let mut bar = pane.toolbar.clone();
-    bar.active = pane.active;
-    bar.path.active_pane = pane.active;
-    // The scope toggle reads the live flag, not the last search's snapshot.
-    bar.search.recursive = s.recursive_search;
-    view = view.child(toolbar::toolbar(&bar, appearance));
+    view = view.child(toolbar::toolbar(
+        &pane.toolbar,
+        s.recursive_search,
+        appearance,
+    ));
     let content = pane_content(s, pane, appearance, narrow);
     view.child(if pane.active {
         content
@@ -195,7 +216,7 @@ pub(super) fn pane_content(
             PaneLoadState::Empty => empty_state(appearance),
             PaneLoadState::Loading => loading_state(appearance),
             PaneLoadState::Failed => error_state(pane, appearance),
-            PaneLoadState::Ready => file_list(&pane.content, appearance, narrow),
+            PaneLoadState::Ready => empty_state(appearance),
         }
     };
     col()
@@ -421,116 +442,6 @@ pub(super) fn inactive_row(
     line
 }
 
-pub(super) fn file_list(content: &PaneContent, appearance: theme::Appearance, narrow: bool) -> El {
-    let p = appearance.palette();
-    if content.rows.is_empty() {
-        return empty_state(appearance);
-    }
-    let header = row()
-        .key("files/header")
-        .h(30.0)
-        .px(10.0)
-        .gap(8.0)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
-        .child(
-            txt(
-                t("view.column.name"),
-                TYPE_SMALL_MEDIUM,
-                p.text_secondary.ink(),
-            )
-            .grow(1.0),
-        )
-        .child(row().w(96.0).justify_end().child(txt(
-            t("view.column.size"),
-            TYPE_SMALL_MEDIUM,
-            p.text_secondary.ink(),
-        )))
-        .child(row().w(160.0).child(txt(
-            t("view.column.modified"),
-            TYPE_SMALL_MEDIUM,
-            p.text_secondary.ink(),
-        )));
-
-    let rows = content
-        .rows
-        .iter()
-        .enumerate()
-        .map(|(i, r)| file_row(i, r, appearance, narrow));
-
-    col()
-        .key("files")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .role("list")
-        .label(content.title.clone())
-        .child(header)
-        .child(
-            col()
-                .key("files/rows")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .children(rows),
-        )
-}
-
-pub(super) fn file_row(
-    index: usize,
-    r: &FileRow,
-    appearance: theme::Appearance,
-    narrow: bool,
-) -> El {
-    let p = appearance.palette();
-    let size = r.size.map(i18n::size).unwrap_or_else(|| "-".into());
-    let modified = r.modified.clone().unwrap_or_default();
-    let mut line = row()
-        .key(format!("files/row/{index}"))
-        .h(28.0)
-        .px(10.0)
-        .gap(8.0)
-        .center_y()
-        .hover_fill(p.surface_hover.ink())
-        .child(super::glyph(
-            if r.dir {
-                &icons::FOLDER
-            } else {
-                &icons::DETAILS
-            },
-            16.0,
-            if r.dir {
-                p.accent.ink()
-            } else {
-                p.text_muted.ink()
-            },
-        ))
-        .child(
-            txt(r.name.clone(), TYPE_BODY, p.text_primary.ink())
-                .grow(1.0)
-                .shrink()
-                .truncate(),
-        )
-        .child(
-            row()
-                .w(96.0)
-                .justify_end()
-                .child(mono(size, TYPE_MONO, p.text_muted.ink())),
-        );
-    if !narrow {
-        line = line.child(
-            row()
-                .w(160.0)
-                .child(mono(modified, TYPE_MONO, p.text_muted.ink()).truncate()),
-        );
-    }
-    line
-}
-
-/// Empty folder state, shared with the mounted file views.
 pub(super) fn empty_state(appearance: theme::Appearance) -> El {
     files::empty::empty_folder(appearance.palette())
 }
@@ -602,18 +513,33 @@ pub(super) fn text_button(
         .role("button")
         .label(label.clone())
         .fill(bg.ink())
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .hover_fill(
+            if accent {
+                p.accent_hover
+            } else {
+                p.surface_hover
+            }
+            .ink(),
+        )
+        .press_fill(
+            if accent {
+                p.accent_active
+            } else {
+                p.surface_active
+            }
+            .ink(),
+        )
         .on_press(on_press)
         .child(txt(label, TYPE_BODY_MEDIUM, fg.ink()))
 }
 
-pub(super) fn inspector(m: &ShellView, appearance: theme::Appearance) -> El {
+pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let width = m
         .inspector_width
         .clamp(metrics::INSPECTOR_MIN, metrics::INSPECTOR_MAX);
-    col()
+    let panel = col()
         .key("inspector")
         .w(width)
         .h_full()
@@ -642,35 +568,67 @@ pub(super) fn inspector(m: &ShellView, appearance: theme::Appearance) -> El {
                         .on_press(|s: &mut AppState, _: &mut Tx| s.shell.inspector_open = false)
                         .child(super::glyph(&icons::CLOSE, 12.0, p.text_muted.ink())),
                 ),
-        )
+        );
+    let Some(entry) = s.selected_entry() else {
+        let n = s.files_pane().map_or(0, |files| files.summary().count);
+        let label = if n > 1 {
+            i18n::plural("preview.multiple", n)
+        } else {
+            t("preview.select")
+        };
+        return panel.child(txt(label, TYPE_BODY, p.text_muted.ink()));
+    };
+    let mut panel = panel
         .child(
-            row()
-                .key("inspector-thumb")
-                .w_full()
-                .h(120.0)
-                .center()
-                .radius(theme::RADIUS_MD)
-                .fill(p.surface_inset.ink())
-                .border(1.0, p.border.ink())
-                .child(super::glyph(&icons::GRID, 32.0, p.text_muted.ink())),
+            txt(
+                entry.display_name().into_owned(),
+                TYPE_BODY_MEDIUM,
+                p.text_primary.ink(),
+            )
+            .truncate(),
         )
-        .child(txt("main.rs", TYPE_BODY_MEDIUM, p.text_primary.ink()))
         .child(meta_row(
-            t("dialog.properties.size"),
-            i18n::size(4_312),
+            t("dialog.properties.type"),
+            files::type_label(entry),
             appearance,
         ))
         .child(meta_row(
-            t("dialog.properties.type"),
-            "text/x-rust".into(),
+            t("dialog.properties.size"),
+            files::format_size(entry.size),
             appearance,
         ))
         .child(meta_row(
             t("dialog.properties.modified"),
-            "10:24".into(),
+            files::format_modified(entry.modified),
             appearance,
-        ))
-        .child(text_button(t("preview.open"), appearance, false, |_, _| {}))
+        ));
+    if let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
+        panel = panel.child(
+            el().key("inspector-thumb")
+                .w_full()
+                .h(180.0)
+                .pixels_fit(&pixels, rune::SurfaceFit::Fit),
+        );
+    } else if let Some(text) = s.preview.text_for(entry) {
+        panel = panel.child(
+            mono(text, TYPE_MONO, p.text_secondary.ink())
+                .key("inspector-text")
+                .w_full()
+                .min_h(0.0)
+                .grow(1.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                }),
+        );
+    }
+    panel.child(
+        text_button(t("preview.open"), appearance, true, |s, tx| {
+            if let Some(path) = s.selected_entry().map(|e| e.path.clone()) {
+                FilesHost::open_path(s, &path, tx);
+            }
+        })
+        .key("inspector/open"),
+    )
 }
 
 pub(super) fn meta_row(label: String, value: String, appearance: theme::Appearance) -> El {
@@ -705,7 +663,7 @@ pub(super) fn sidebar_peek(m: &ShellView, appearance: theme::Appearance) -> El {
         )
 }
 
-pub(super) fn inspector_sheet(m: &ShellView, appearance: theme::Appearance) -> El {
+pub(super) fn inspector_sheet(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     el().key("inspector-sheet")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -718,6 +676,6 @@ pub(super) fn inspector_sheet(m: &ShellView, appearance: theme::Appearance) -> E
             row()
                 .key("inspector-sheet/panel")
                 .pin(None, Some(0.0), Some(0.0), Some(0.0))
-                .child(inspector(m, appearance)),
+                .child(inspector(s, m, appearance)),
         )
 }

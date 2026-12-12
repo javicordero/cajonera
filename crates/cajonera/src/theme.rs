@@ -293,6 +293,17 @@ impl Appearance {
     }
 }
 
+impl From<cajonera_core::config::Theme> for ThemeMode {
+    fn from(value: cajonera_core::config::Theme) -> Self {
+        use cajonera_core::config::Theme;
+        match value {
+            Theme::Dark => Self::Dark,
+            Theme::Light => Self::Light,
+            Theme::System => Self::System,
+        }
+    }
+}
+
 impl ThemeMode {
     /// Resolve to an appearance, consulting the OS only for [`ThemeMode::System`].
     pub const fn resolve(self, system_dark: bool) -> Appearance {

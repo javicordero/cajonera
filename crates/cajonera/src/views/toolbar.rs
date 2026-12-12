@@ -1,12 +1,12 @@
 //! The per-pane toolbar: history buttons, path bar, search entry, view switcher and
 //! overflow menu, folded for narrow windows (design §2.3 and §3.3).
 
-use super::shell::{close_overflow, search_key};
+use super::shell::close_overflow;
 use super::{Ink, breadcrumbs, icons, metrics, txt};
 use crate::i18n::t;
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_MICRO};
-use rune::{El, KeyEvent, Tx, el, row};
+use rune::{El, Tx, el, row};
 
 /// The file view modes, in the order the segmented switcher shows them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -68,13 +68,9 @@ pub enum SearchState {
 #[derive(Clone, Debug, Default)]
 pub struct SearchField {
     /// Query typed so far.
-    pub query: String,
-    /// Whether the field owns the keyboard.
-    pub focused: bool,
+    pub query: rune::TextEdit,
     /// What the search is doing.
     pub state: SearchState,
-    /// Scope: include subfolders.
-    pub recursive: bool,
 }
 
 /// One pane's toolbar state.
@@ -143,7 +139,7 @@ impl ToolbarView {
 }
 
 /// One pane's toolbar, 44px tall (design §3.3).
-pub fn toolbar(m: &ToolbarView, appearance: theme::Appearance) -> El {
+pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let mut bar = row()
         .key("toolbar")
@@ -218,9 +214,14 @@ pub fn toolbar(m: &ToolbarView, appearance: theme::Appearance) -> El {
         .child(el().w(metrics::CLUSTER_GAP))
         .child(breadcrumbs::breadcrumbs(&m.path, appearance))
         .child(el().w(metrics::CLUSTER_GAP))
-        .child(search_field(&m.search, m.narrow, appearance));
+        .child(search_field(
+            &m.search,
+            m.narrow || m.split_active,
+            recursive,
+            appearance,
+        ));
 
-    if !m.narrow {
+    if !m.narrow && !m.split_active {
         bar = bar.child(view_switcher(m, appearance));
     }
 
@@ -252,32 +253,23 @@ pub fn toolbar(m: &ToolbarView, appearance: theme::Appearance) -> El {
     }
 }
 
-fn search_field(m: &SearchField, narrow: bool, appearance: theme::Appearance) -> El {
+fn search_field(
+    m: &SearchField,
+    narrow: bool,
+    recursive: bool,
+    appearance: theme::Appearance,
+) -> El {
     let p = appearance.palette();
-    let border = if m.focused { p.accent } else { p.border };
+
     let mut field = row()
-        .key("toolbar/search")
+        .key("toolbar/search/container")
         .h(28.0)
         .px(8.0)
         .gap(6.0)
         .center_y()
         .radius(theme::RADIUS_SM)
         .fill(p.surface_inset.ink())
-        .border(1.0, border.ink())
-        .focusable(true)
-        .role("textbox")
-        .label(t("search.placeholder"))
-        .help(t("search.open"))
-        .focus_ring(2.0, 0.0, p.focus_ring.ink())
-        // Taking a press in the field marks it as the keyboard owner, so the shell
-        // knows not to treat Ctrl+C/X/V as file operations while typing.
-        .on_press(|s: &mut AppState, _: &mut Tx| {
-            if let Some(toolbar) = s.shell.active_toolbar_mut() {
-                toolbar.search.focused = true;
-            }
-        })
-        .on_key(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| search_key(s, ev, tx));
-
+        .border(1.0, p.border.ink());
     field = if narrow {
         field.grow(1.0).min_w(96.0)
     } else {
@@ -286,10 +278,6 @@ fn search_field(m: &SearchField, narrow: bool, appearance: theme::Appearance) ->
 
     field = field.child(super::glyph(&icons::SEARCH, 12.0, p.text_muted.ink()));
 
-    // Scope toggle, bound to AppState::recursive_search (the same flag the core
-    // search reads through start_search). There is no setter, so the view writes
-    // the field directly: the minimal documented seam.
-    let recursive = m.recursive;
     field = field.child(
         row()
             .key("toolbar/search/recursive")
@@ -306,6 +294,7 @@ fn search_field(m: &SearchField, narrow: bool, appearance: theme::Appearance) ->
             .focus_ring(2.0, 1.0, p.focus_ring.ink())
             .on_press(|s: &mut AppState, _: &mut Tx| {
                 s.recursive_search = !s.recursive_search;
+                s.query_changed();
             })
             .child(super::glyph(
                 &icons::FOLDER,
@@ -318,25 +307,35 @@ fn search_field(m: &SearchField, narrow: bool, appearance: theme::Appearance) ->
             )),
     );
 
-    if m.query.is_empty() {
-        field = field.child(
-            txt(t("search.placeholder"), TYPE_BODY, p.text_muted.ink())
-                .shrink()
-                .truncate(),
-        );
-    } else {
-        field = field.child(
-            txt(m.query.clone(), TYPE_BODY, p.text_primary.ink())
-                .shrink()
-                .truncate(),
-        );
-    }
-
+    field = field.child(
+        rune::text_input(&m.query, TYPE_BODY.rune())
+            .key("toolbar/search")
+            .grow(1.0)
+            .min_w(0.0)
+            .h(23.0)
+            .single_line()
+            .placeholder(t("search.placeholder"), p.text_muted.ink())
+            .label(t("search.placeholder"))
+            .color(p.text_primary.ink())
+            .focus_ring(1.0, 1.0, p.focus_ring.ink())
+            .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.active_toolbar_mut()?.search.query))
+            .on_input_change(|s: &mut AppState, _| s.query_changed())
+            .on_escape(|s: &mut AppState, _| s.clear_search())
+            .on_submit(|s: &mut AppState, tx| {
+                if s.recursive_search {
+                    if let Some(bar) = s.shell.active_toolbar() {
+                        s.start_search(bar.search.query.text.clone());
+                    }
+                } else {
+                    super::shell::focus_file_view(s, tx);
+                }
+            }),
+    );
     if m.state == SearchState::Searching {
         field = field.child(super::glyph(&icons::RELOAD, 12.0, p.accent.ink()));
     }
 
-    if !m.query.is_empty() {
+    if !m.query.text.is_empty() {
         field = field.child(
             row()
                 .key("toolbar/search/clear")
@@ -443,7 +442,9 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
                     // The authoritative path: flips the global flag, re-lists every
                     // visible pane and reprojects the shell (toolbar checkbox included).
                     MenuAction::Hidden => s.toggle_show_hidden(),
-                    MenuAction::Settings | MenuAction::Shortcuts => {}
+                    MenuAction::Settings => super::shell::preferences::open(s, true),
+                    MenuAction::Shortcuts => super::shell::preferences::open(s, false),
+                    MenuAction::Preview => s.shell.inspector_open = !s.shell.inspector_open,
                 }
                 close_overflow(s);
             })
@@ -498,6 +499,13 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
     }
     menu = menu
         .child(item(
+            "preview",
+            &icons::GRID,
+            t("preview.title"),
+            false,
+            MenuAction::Preview,
+        ))
+        .child(item(
             "settings",
             &icons::TASK,
             t("app.settings"),
@@ -529,6 +537,7 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
 enum MenuAction {
     View(ViewMode),
     Split,
+    Preview,
     Settings,
     Shortcuts,
     Hidden,

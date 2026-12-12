@@ -12,7 +12,7 @@ pub(super) fn file_view_key(s: &AppState) -> &'static str {
     }
 }
 
-pub(super) fn focus_file_view(s: &AppState, tx: &mut Tx) {
+pub(crate) fn focus_file_view(s: &AppState, tx: &mut Tx) {
     tx.focus(file_view_key(s), true);
 }
 
@@ -33,7 +33,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
         return false;
     }
     match s.shell.active_toolbar() {
-        Some(toolbar) => toolbar.path.editing.is_none() && !toolbar.search.focused,
+        Some(toolbar) => toolbar.path.editing.is_none(),
         None => true,
     }
 }
@@ -72,7 +72,7 @@ pub(super) fn menu_entry(
 pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     let selection = s
         .files_pane()
-        .map(|files| files.files().selection.selected_len())
+        .map(|files| files.summary().count)
         .unwrap_or(0);
     let entries = s
         .files_pane()
@@ -111,6 +111,24 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             false,
             MenuCmd::Copy,
+        ),
+        menu_entry(
+            "duplicate",
+            t("ops.duplicate"),
+            Some("Ctrl+D"),
+            selection > 0,
+            false,
+            false,
+            MenuCmd::Duplicate,
+        ),
+        menu_entry(
+            "copy-path",
+            t("ops.copy_path"),
+            Some("Ctrl+Shift+C"),
+            selection > 0,
+            false,
+            false,
+            MenuCmd::CopyPath,
         ),
         menu_entry(
             "cut",
@@ -260,6 +278,21 @@ pub(super) fn run_menu_cmd(s: &mut AppState, cmd: MenuCmd, tx: &mut Tx) {
         MenuCmd::Copy => {
             s.copy_selection();
         }
+        MenuCmd::Duplicate => {
+            s.duplicate_selection();
+        }
+        MenuCmd::CopyPath => {
+            let paths = s.selection_in_order();
+            if !paths.is_empty() {
+                tx.copy(
+                    paths
+                        .iter()
+                        .map(|p| p.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
+        }
         MenuCmd::Cut => {
             s.cut_selection();
         }
@@ -301,24 +334,28 @@ pub(super) fn open_in_new_tab(s: &mut AppState, path: PathBuf) {
 }
 
 pub(super) fn open_rename_dialog(s: &mut AppState, tx: &mut Tx) {
-    let selected = s
-        .files_pane()
-        .map(|files| files.files().selection.selected_len())
-        .unwrap_or(0);
-    if selected != 1 {
+    let Some(entry) = s.selected_entry() else {
         s.set_status(t("ops.rename_multi"));
         return;
-    }
-    let Some(path) = cursor_path(s) else {
-        return;
     };
+    let path = entry.path.clone();
+    let folder = entry.kind.is_dir();
     let text = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let end = if folder {
+        text.len()
+    } else {
+        Path::new(&text)
+            .file_stem()
+            .map_or(text.len(), |stem| stem.len())
+    };
+    let mut edit = rune::TextEdit::new(text);
+    edit.set_selection(0, end);
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::Rename(path),
-        text,
+        text: edit,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -326,45 +363,16 @@ pub(super) fn open_rename_dialog(s: &mut AppState, tx: &mut Tx) {
 pub(super) fn open_name_dialog(s: &mut AppState, kind: NameKind, tx: &mut Tx) {
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind,
-        text: String::new(),
+        text: rune::TextEdit::default(),
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
 
-/// Keys of the rename / new-entry field.
-pub(super) fn name_dialog_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    match &ev.key {
-        Key::Escape => {
-            s.shell.overlays.name_dialog = None;
-            focus_file_view(s, tx);
-            true
-        }
-        Key::Enter => {
-            commit_name_dialog(s, tx);
-            true
-        }
-        Key::Backspace => {
-            if let Some(dialog) = &mut s.shell.overlays.name_dialog {
-                dialog.text.pop();
-            }
-            true
-        }
-        Key::Text(text) if plain(ev) => {
-            if let Some(dialog) = &mut s.shell.overlays.name_dialog {
-                dialog.text.push_str(text);
-            }
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Validate locally (so a bad name never closes the field), then call the pane API.
 pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
     let Some(dialog) = s.shell.overlays.name_dialog.clone() else {
         return;
     };
-    let name = dialog.text.trim().to_owned();
+    let name = dialog.text.text.trim().to_owned();
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
         s.set_status(t_args("ops.invalid_name", &[("name", name)]));
         return;
@@ -392,10 +400,8 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
 
 /// Permanent delete always asks first; trash is the default Delete action.
 pub(super) fn request_delete(s: &mut AppState) {
-    let count = s
-        .files_pane()
-        .map(|files| files.files().selection.selected_len())
-        .unwrap_or(0);
+    let targets = s.selection_in_order();
+    let count = targets.len();
     if count == 0 {
         return;
     }
@@ -404,6 +410,7 @@ pub(super) fn request_delete(s: &mut AppState) {
         message: i18n::plural("delete.message", count as u64),
         confirm: t("delete.confirm"),
         action: ConfirmCmd::DeleteSelection,
+        targets,
     });
 }
 
@@ -441,8 +448,89 @@ pub(super) fn open_terminal(s: &mut AppState) {
 /// These are the bindings in docs/shortcuts.md that the chrome can serve today; the
 /// state methods own the behaviour, this only maps keys to them.
 pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    #[cfg(any(windows, target_os = "linux"))]
+    if state.trash.open {
+        return false;
+    }
+    let overlays = &state.shell.overlays;
+    if overlays.name_dialog.is_some()
+        || overlays.preferences.is_some()
+        || overlays.confirm.is_some()
+        || overlays.dialog.is_some()
+        || overlays.menu.is_some()
+        || state.conflict.is_some()
+        || state.journal_cleanup_pending
+    {
+        return false;
+    }
     let mods = ev.mods;
     match &ev.key {
+        Key::Function(1) => {
+            preferences::open(state, false);
+            true
+        }
+        Key::Command(',') if mods.cmd => {
+            preferences::open(state, true);
+            true
+        }
+        Key::Function(3) => {
+            if mods.shift {
+                if state.workspace.toggle_orientation_active().is_some() {
+                    state.mark_session_dirty();
+                }
+            } else {
+                state.toggle_split();
+            }
+            focus_file_view(state, tx);
+            true
+        }
+        Key::Function(11) => {
+            state.shell.inspector_open = !state.shell.inspector_open;
+            true
+        }
+        Key::Command('c') if mods.cmd && mods.shift && ops_allowed(state, tx) => {
+            run_menu_cmd(state, MenuCmd::CopyPath, tx);
+            true
+        }
+        Key::Command('d') if mods.cmd && !mods.shift && ops_allowed(state, tx) => {
+            state.duplicate_selection();
+            true
+        }
+        Key::Command('r') if mods.cmd => {
+            state.reload();
+            true
+        }
+        Key::Home if mods.alt => {
+            if let (Some(pane), Some(home)) = (state.active_pane_id(), state.home.clone()) {
+                state.open_path(pane, home, true);
+            }
+            true
+        }
+        Key::Command(c @ '1'..='3') if mods.cmd && mods.shift => {
+            state.set_view_mode(toolbar::ViewMode::ALL[*c as usize - '1' as usize]);
+            focus_file_view(state, tx);
+            true
+        }
+        Key::Command(c @ ('+' | '=' | '-' | '0')) if mods.cmd && ops_allowed(state, tx) => {
+            let default = state
+                .config
+                .as_ref()
+                .map_or(48, |f| f.config().appearance.icon_size);
+            let current = if state.icon_size == 0 {
+                default
+            } else {
+                state.icon_size
+            };
+            state.set_icon_size(
+                match c {
+                    '0' => default,
+                    '-' => current.saturating_sub(8),
+                    _ => current.saturating_add(8),
+                }
+                .clamp(16, 256),
+            );
+            true
+        }
         Key::Command('b') if mods.cmd && !mods.shift && !mods.alt => {
             state.toggle_sidebar();
             true
@@ -460,8 +548,14 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         Key::Command('l') if mods.cmd => {
-            state.toggle_path_edit();
-            tx.focus("path-field", true);
+            if state
+                .shell
+                .active_toolbar()
+                .is_some_and(|b| b.path.editing.is_none())
+            {
+                state.toggle_path_edit();
+            }
+            tx.focus_when_shown("path-field", true);
             true
         }
         Key::Command('f') if mods.cmd && !mods.shift => {
@@ -515,7 +609,8 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         }
         Key::Command('f') if mods.cmd && mods.shift => {
             // Same scope flag the toolbar checkbox shows; the core search always walks.
-            state.recursive_search = !state.recursive_search;
+            state.recursive_search = true;
+            state.query_changed();
             tx.focus("toolbar/search", true);
             true
         }
@@ -535,7 +630,12 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             open_terminal(state);
             true
         }
-        Key::Delete if mods.shift && ops_allowed(state, tx) => {
+        #[cfg(any(windows, target_os = "linux"))]
+        Key::Delete if mods.cmd && mods.shift && ops_allowed(state, tx) => {
+            trash::open(state);
+            true
+        }
+        Key::Delete if mods.shift && !mods.cmd && ops_allowed(state, tx) => {
             request_delete(state);
             true
         }
@@ -596,6 +696,9 @@ pub(super) fn focus_active_tab(state: &AppState, tx: &mut Tx) {
 /// Focus is handed back explicitly for surfaces that are keyed by state rather than
 /// by an element trigger (dialogs, the search panel), so Escape never drops it.
 pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
+    if state.shell.overlays.preferences.take().is_some() {
+        return true;
+    }
     if state.conflict.is_some() {
         // Closing the conflict dialog means cancelling the blocked operation.
         state.cancel_conflict();
@@ -648,128 +751,13 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
         || state
             .shell
             .active_toolbar()
-            .is_some_and(|toolbar| !toolbar.search.query.is_empty());
+            .is_some_and(|toolbar| !toolbar.search.query.text.is_empty());
     if search_open {
         state.clear_search();
         tx.focus("toolbar/search", true);
         return true;
     }
     false
-}
-
-/// Whether the search field itself (not one of its child buttons) owns the key.
-pub(super) fn search_owns_key(tx: &Tx) -> bool {
-    match tx.focused() {
-        None => true,
-        Some(key) => key == "toolbar/search",
-    }
-}
-
-/// Search entry keys: type to filter, Backspace to erase, Enter to search, Escape to clear.
-pub fn search_key(state: &mut AppState, ev: &KeyEvent, tx: &Tx) -> bool {
-    match &ev.key {
-        Key::Escape => {
-            if state
-                .shell
-                .active_toolbar()
-                .is_some_and(|toolbar| !toolbar.search.query.is_empty())
-            {
-                state.clear_search();
-                true
-            } else {
-                false
-            }
-        }
-        Key::Text(text) if plain(ev) => {
-            // Space on the focused scope/clear button must activate it, not type.
-            if !search_owns_key(tx) {
-                return false;
-            }
-            if let Some(toolbar) = state.shell.active_toolbar_mut() {
-                toolbar.search.query.push_str(text);
-                toolbar.search.state = toolbar::SearchState::Filtering;
-            }
-            // Incremental filter over the pane's cached listing (one linear pass).
-            state.apply_filter();
-            true
-        }
-        Key::Backspace => {
-            if !search_owns_key(tx) {
-                return false;
-            }
-            if let Some(toolbar) = state.shell.active_toolbar_mut() {
-                toolbar.search.query.pop();
-                if toolbar.search.query.is_empty() {
-                    toolbar.search.state = toolbar::SearchState::Idle;
-                }
-            }
-            state.apply_filter();
-            true
-        }
-        Key::Enter => {
-            if !search_owns_key(tx) {
-                return false;
-            }
-            if let Some(query) = state
-                .shell
-                .active_toolbar()
-                .map(|toolbar| toolbar.search.query.clone())
-                && !query.trim().is_empty()
-            {
-                state.start_search(query);
-            }
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Path field keys: type to edit, Enter to open, Escape to cancel.
-pub fn path_key(state: &mut AppState, ev: &KeyEvent) -> bool {
-    match &ev.key {
-        Key::Enter => {
-            let text = state
-                .shell
-                .active_pane()
-                .and_then(|pane| pane.toolbar.path.editing.as_ref())
-                .map(|edit| edit.text.clone())
-                .unwrap_or_default();
-            state.submit_path(text);
-            true
-        }
-        Key::Escape => {
-            state.cancel_path_edit();
-            true
-        }
-        Key::Text(text) if plain(ev) => {
-            if let Some(edit) = state
-                .shell
-                .active_pane_mut()
-                .and_then(|pane| pane.toolbar.path.editing.as_mut())
-            {
-                edit.text.push_str(text);
-                edit.error = breadcrumbs::PathError::None;
-            }
-            true
-        }
-        Key::Backspace => {
-            if let Some(edit) = state
-                .shell
-                .active_pane_mut()
-                .and_then(|pane| pane.toolbar.path.editing.as_mut())
-            {
-                edit.text.pop();
-                edit.error = breadcrumbs::PathError::None;
-            }
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Whether the key carries no command modifier (plain typing).
-pub(super) fn plain(ev: &KeyEvent) -> bool {
-    !ev.mods.cmd && !ev.mods.alt && !ev.mods.logo
 }
 
 /// Close the active pane's overflow menu.
@@ -798,6 +786,10 @@ pub(super) fn activate_pane(state: &mut AppState, id: u32) {
         };
         tab.active_pane = pane;
     }
-    state.activate_visible_panes();
+    state.cancel_results();
+    for (id, files) in &mut state.files {
+        files.set_focused(*id == pane);
+    }
+    state.mark_session_dirty();
     state.sync_shell();
 }

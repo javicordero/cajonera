@@ -8,7 +8,9 @@
 mod app;
 mod i18n;
 mod poll;
+mod preview;
 mod scenes;
+mod startup;
 mod state;
 mod theme;
 mod views;
@@ -40,7 +42,7 @@ fn main() {
     app.on_ready(move |_window| {
         handle.update(|state, tx| {
             if state.startup == state::Startup::Pending {
-                poll::start_deferred(state);
+                startup::start(state);
                 tx.request_poll();
             }
         });

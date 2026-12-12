@@ -19,10 +19,9 @@ use cajonera_core::fsops::{Journal, JournalRecovery};
 use cajonera_core::nav::{self, History};
 use cajonera_core::session::{self, SessionRestoreMode, Workspace, snapshot_from_workspace};
 use cajonera_core::{
-    Command, CoreHandle, Destination, EntryId, FileEntry, FsOpRequest, Generation,
-    GenerationSource, ListingState, OpKind, PaneId, PaneNode, PaneState, SearchId, SearchOutcome,
-    SearchQuery, SessionSnapshot, SidebarSnapshot, SortBy, SortSpec, TabId, ThumbKey, ViewMode,
-    WindowGeometry,
+    Command, CoreHandle, Destination, FileEntry, FsOpRequest, Generation, GenerationSource,
+    ListingState, OpKind, PaneId, PaneNode, PaneState, SearchId, SearchOutcome, SearchQuery,
+    SessionSnapshot, SidebarSnapshot, SortBy, SortSpec, TabId, ThumbKey, ViewMode, WindowGeometry,
 };
 
 use rune::Tx;
@@ -30,8 +29,8 @@ use rune::Tx;
 use crate::i18n::{t, t_args};
 use crate::theme::ThemeMode;
 use crate::views::breadcrumbs::{BreadcrumbsView, PathEdit, Segment};
-use crate::views::files::{FilesHost, FilesPane, FilesState, ListingUi, format_modified};
-use crate::views::shell::{FileRow, PaneContent, PaneLoadState, PaneView, ShellView, ToastView};
+use crate::views::files::{FilesHost, FilesPane, FilesState, ListingUi};
+use crate::views::shell::{PaneContent, PaneLoadState, PaneView, ShellView, ToastView};
 use crate::views::tabs::{TabStatus, TabView};
 use crate::views::toolbar::{SearchField, SearchState, ToolbarView, ViewMode as ToolbarViewMode};
 
@@ -130,6 +129,21 @@ impl ThumbCacheUi {
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
 pub struct AppState {
+    #[cfg(any(windows, target_os = "linux"))]
+    pub trash: crate::views::shell::trash::Trash,
+    pub path_check: Option<
+        rune::task::Reply<(
+            PaneId,
+            String,
+            PathBuf,
+            crate::views::breadcrumbs::PathError,
+        )>,
+    >,
+    pub launch: Option<rune::task::Reply<Result<crate::startup::Launch, String>>>,
+    pub wake: Option<rune::Waker>,
+    pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
+    pub preview: crate::preview::Preview,
+    pub toast_until: Option<std::time::Instant>,
     /// The core handle, installed by app::setup.
     pub core: Option<CoreHandle>,
     /// Last human-readable status line.
@@ -161,8 +175,6 @@ pub struct AppState {
     pub generations: GenerationSource,
     /// Generation of the latest listing requested per pane.
     pub pane_generations: HashMap<PaneId, Generation>,
-    /// Last display order returned by the sort worker, per pane.
-    pub pane_order: HashMap<PaneId, Vec<EntryId>>,
     /// Panes with watcher events waiting for one coalesced re-listing.
     pub dirty_panes: HashSet<PaneId>,
     /// Hidden files are listed. Every change goes through [`Self::set_show_hidden`],
@@ -180,10 +192,6 @@ pub struct AppState {
     pub next_search: u64,
     /// `search.recursive_default`: initial scope shown by the search field.
     pub recursive_search: bool,
-    /// Decoded thumbnails waiting for a file view that draws images.
-    pub thumbs: ThumbCacheUi,
-    /// Paths already requested this generation (bounded, avoids queue spam).
-    pub requested_thumbs: HashSet<PathBuf>,
     /// Filesystem clipboard filled by copy/cut and consumed by paste.
     pub clipboard: ClipboardState,
     /// Running operations by id, with the kind that labels progress.
@@ -237,20 +245,9 @@ impl AppState {
         {
             return Some(entry.kind);
         }
-        self.workspace.tabs().iter().find_map(|tab| {
-            session::pane_leaves(&tab.root).into_iter().find_map(|id| {
-                find_pane(&tab.root, id)?
-                    .dir
-                    .entries
-                    .iter()
-                    .find(|entry| entry.path == path)
-                    .map(|entry| entry.kind)
-            })
-        })
+        None
     }
 
-    /// Launch a file with the desktop default application through the core, so the
-    /// blocking portal / xdg-open call stays off the UI thread.
     pub fn open_external(&mut self, path: &Path) {
         if !self.send(Command::OpenPath {
             path: path.to_path_buf(),
@@ -264,7 +261,7 @@ impl AppState {
         let query = self
             .shell
             .active_toolbar()
-            .map(|toolbar| toolbar.search.query.clone())
+            .map(|toolbar| toolbar.search.query.text.clone())
             .unwrap_or_default();
         let Some(pane) = self.active_pane_id() else {
             return;
@@ -338,7 +335,7 @@ impl AppState {
 
     /// Mount the file view of one pane, applying the configured icon size on creation.
     fn mount_files_pane(&mut self, pane: PaneId) -> &mut FilesPane {
-        let appearance = self.shell.appearance;
+        let appearance = self.appearance();
         let icon_size = self.icon_size;
         self.files.entry(pane).or_insert_with(|| {
             let mut files = FilesPane::new(appearance);
@@ -380,11 +377,12 @@ impl AppState {
     pub fn start_listing(&mut self, pane: PaneId, path: PathBuf) {
         let generation = self.generations.next();
         self.pane_generations.insert(pane, generation);
-        self.pane_order.remove(&pane);
+        self.dirty_panes.remove(&pane);
+
         // The file view follows the new directory: filter, selection and cursor from
         // the old listing must never leak into it. A re-listing of the same directory
         // (reload, watcher) keeps them, as the selection is path-keyed.
-        let appearance = self.shell.appearance;
+        let appearance = self.appearance();
         let show_hidden = self.show_hidden;
         let files = self.mount_files_pane(pane);
         files.set_appearance(appearance);
@@ -392,20 +390,17 @@ impl AppState {
         if switched {
             files.change_directory(path.clone(), Vec::new());
         }
+        files.begin_stream(generation);
         files.set_listing(ListingUi::Loading);
         if switched && let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
             // The filter belonged to the previous directory.
             view.toolbar.search = SearchField::default();
         }
-        // Thumbnail requests belong to the previous generation; the cache keeps
-        // whatever was already decoded, so re-requesting is cheap.
-        self.requested_thumbs.clear();
+
         if let Some(state) = self.pane_mut(pane) {
             state.dir.path = path.clone();
             state.dir.generation = generation;
             state.dir.state = ListingState::Loading;
-            state.dir.entries.clear();
-            state.dir.by_path.clear();
             state.dir.error = None;
             state.dir.stats = Default::default();
             state.dir.show_hidden = show_hidden;
@@ -425,6 +420,7 @@ impl AppState {
             Some(home) => nav::expand_home(&path, home),
             None => path,
         });
+        self.cancel_results();
         self.ensure_history(pane);
         if record {
             let moved = self
@@ -453,22 +449,29 @@ impl AppState {
 
     /// List and watch the panes of the active tab; stop watching the others.
     pub fn activate_visible_panes(&mut self) {
+        self.cancel_results();
         let visible = self.visible_panes();
-        let all: Vec<PaneId> = self
-            .workspace
-            .tabs()
-            .iter()
-            .flat_map(|tab| session::pane_leaves(&tab.root))
+        let leaving: Vec<_> = self
+            .pane_generations
+            .keys()
+            .copied()
+            .filter(|id| !visible.contains(id))
             .collect();
-        for pane in all {
-            if !visible.contains(&pane) {
-                self.send(Command::WatchDir {
-                    pane,
-                    path: PathBuf::new(),
-                });
+        for pane in leaving {
+            self.send(Command::WatchDir {
+                pane,
+                path: PathBuf::new(),
+            });
+            self.pane_generations.remove(&pane);
+            self.dirty_panes.remove(&pane);
+            if let Some(files) = self.files.get_mut(&pane) {
+                files.suspend();
             }
         }
         for pane in visible {
+            if self.pane_generations.contains_key(&pane) {
+                continue;
+            }
             let path = self
                 .pane(pane)
                 .map(|state| state.nav.current.clone())
@@ -516,14 +519,15 @@ impl AppState {
     /// Appearance for the current frame. ThemeMode::System follows the OS value the
     /// view last reported through [`Self::system_dark`].
     pub fn appearance(&self) -> crate::theme::Appearance {
-        if self.theme_mode == ThemeMode::System {
-            ThemeMode::System.resolve(self.system_dark.get())
-        } else {
-            self.shell.appearance
-        }
+        self.shell
+            .overlays
+            .preferences
+            .as_ref()
+            .and_then(|panel| panel.preview_theme())
+            .unwrap_or(self.theme_mode)
+            .resolve(self.system_dark.get())
     }
 
-    /// Rebuild the tabs, panes and active markers from the workspace.
     pub fn sync_shell(&mut self) {
         let busy: HashSet<TabId> = self.op_tabs.values().copied().collect();
         let tabs: Vec<TabView> = self
@@ -586,12 +590,10 @@ impl AppState {
         let search = old
             .map(|view| view.toolbar.search.clone())
             .unwrap_or_default();
-        let rows: Vec<FileRow> = self
-            .display_entries(pane.id)
-            .into_iter()
-            .map(file_row)
-            .collect();
-        let has_rows = !rows.is_empty();
+        let has_rows = self
+            .files
+            .get(&pane.id)
+            .is_some_and(|files| !files.entries().is_empty());
         PaneView {
             id: pane.id.0,
             active,
@@ -620,76 +622,50 @@ impl AppState {
                 show_hidden: self.show_hidden,
             },
             content: PaneContent {
-                title: pane_title(&pane.nav.current),
                 state: content_state(&pane.dir.state, has_rows),
                 error: pane.dir.error.as_ref().map(ToString::to_string),
-                rows,
             },
         }
     }
 
     /// Entries of one pane in display order.
-    pub fn display_entries(&self, pane: PaneId) -> Vec<&FileEntry> {
-        let Some(state) = self.pane(pane) else {
-            return Vec::new();
-        };
-        match self.pane_order.get(&pane) {
-            Some(order) => order
-                .iter()
-                .filter_map(|id| entry_by_id(&state.dir.entries, *id))
-                .collect(),
-            None => state.dir.entries.iter().collect(),
-        }
-    }
-
-    /// Refresh one pane's file area in the shell after a listing change.
     pub fn refresh_pane_content(&mut self, pane: PaneId) {
-        let (rows, title, content_state, error, items, entries, listing, mode) = {
-            let Some(state) = self.pane(pane) else {
-                return;
-            };
-            let display = self.display_entries(pane);
-            let rows: Vec<FileRow> = display.iter().map(|entry| file_row(entry)).collect();
-            let entries: Vec<FileEntry> = display.into_iter().cloned().collect();
-            let error = state.dir.error.as_ref().map(ToString::to_string);
-            let listing = match &state.dir.state {
-                ListingState::Loading => ListingUi::Loading,
-                ListingState::Streaming | ListingState::Complete => ListingUi::Ready,
-                ListingState::Failed => ListingUi::Failed {
-                    path: state.nav.current.clone(),
-                    reason: error.clone().unwrap_or_default(),
-                },
-            };
-            (
-                rows,
-                pane_title(&state.nav.current),
-                content_state(&state.dir.state, !entries.is_empty()),
-                error,
-                state.dir.entries.len() as u64,
-                entries,
-                listing,
-                state.view,
-            )
+        let Some(state) = self.pane(pane) else { return };
+        let items = self
+            .files
+            .get(&pane)
+            .map_or(0, |files| files.entries().len());
+        let error = state.dir.error.as_ref().map(ToString::to_string);
+        let listing = match state.dir.state {
+            ListingState::Loading => ListingUi::Loading,
+            ListingState::Streaming | ListingState::Complete => ListingUi::Ready,
+            ListingState::Failed => ListingUi::Failed {
+                path: state.nav.current.clone(),
+                reason: error.clone().unwrap_or_default(),
+            },
+        };
+        let mode = state.view;
+        let sort = state.dir.sort;
+        let content = PaneContent {
+            state: content_state(&state.dir.state, items > 0),
+            error,
         };
         if let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
-            view.content.rows = rows;
-            view.content.title = title;
-            view.content.state = content_state;
-            view.content.error = error;
+            view.content = content;
         }
-        let appearance = self.shell.appearance;
         let focused = self.active_pane_id() == Some(pane);
+        let appearance = self.appearance();
         if let Some(files) = self.files.get_mut(&pane) {
             files.set_appearance(appearance);
             files.set_mode(mode);
-            files.set_entries(entries);
+            files.set_sort(sort);
             files.set_listing(listing);
             files.set_focused(focused);
         }
-        self.shell.status.items = items;
+        if focused {
+            self.shell.status.items = items as u64;
+        }
     }
-
-    // ---- status ---------------------------------------------------------------------
 
     pub fn set_status(&mut self, message: impl Into<String>) {
         let message = message.into();
@@ -705,6 +681,7 @@ impl AppState {
         if self.toasts.len() > 32 {
             self.toasts.drain(..self.toasts.len() - 32);
         }
+        self.toast_until = Some(std::time::Instant::now() + Duration::from_secs(5));
         self.shell.overlays.toasts.push(ToastView { message });
         let overflow = self.shell.overlays.toasts.len().saturating_sub(3);
         if overflow > 0 {
@@ -741,14 +718,10 @@ impl AppState {
             outcome: None,
         });
         if let Some(view) = self.shell.active_pane_mut() {
-            view.toolbar.search = SearchField {
-                query: text.clone(),
-                focused: true,
-                state: SearchState::Searching,
-                // The core search always walks; this is the scope the toolbar
-                // toggle shows (search.recursive_default).
-                recursive: self.recursive_search,
-            };
+            view.toolbar.search.state = SearchState::Searching;
+            if view.toolbar.search.query.text != text {
+                view.toolbar.search.query = rune::TextEdit::new(text.clone());
+            }
         }
         self.send(Command::Search {
             id,
@@ -866,7 +839,11 @@ impl AppState {
             files.set_sort(sort);
         }
         self.mark_session_dirty();
-        if let Some(generation) = self.pane_generations.get(&pane).copied() {
+        if self
+            .pane(pane)
+            .is_some_and(|p| p.dir.state == ListingState::Complete)
+            && let Some(generation) = self.pane_generations.get(&pane).copied()
+        {
             self.send(Command::SortDir {
                 pane,
                 generation,
@@ -922,6 +899,7 @@ impl AppState {
         }) {
             // The core is gone (shutdown or a failed start): do not leave the
             // operation looking alive forever.
+            self.push_toast(t("ops.error.unknown"));
             self.ops.remove(&id);
             self.op_tabs.remove(&id);
             self.op_roots.remove(&id);
@@ -939,7 +917,7 @@ impl AppState {
     }
 
     /// Selected paths of the active pane, in listing order.
-    fn selection_in_order(&self) -> Vec<PathBuf> {
+    pub fn selection_in_order(&self) -> Vec<PathBuf> {
         match self.files_pane() {
             Some(files) => files.files().selection.selected_in_order(files.entries()),
             None => Vec::new(),
@@ -947,6 +925,12 @@ impl AppState {
     }
 
     /// Copy the active pane's selection into the clipboard. Returns the item count.
+    pub fn selected_entry(&self) -> Option<&FileEntry> {
+        let files = self.files_pane()?;
+        let i = files.summary().single?;
+        files.entries().get(i)
+    }
+
     pub fn copy_selection(&mut self) -> usize {
         let sources = self.selection_in_order();
         if sources.is_empty() {
@@ -1021,8 +1005,17 @@ impl AppState {
     }
 
     /// Permanently delete the active pane's selection. The caller must have confirmed.
-    pub fn delete_selection(&mut self) -> Option<u64> {
-        self.selection_op(OpKind::Delete)
+    pub fn duplicate_selection(&mut self) -> Option<u64> {
+        self.selection_op(OpKind::Duplicate)
+    }
+
+    pub fn delete_targets(&mut self, sources: Vec<PathBuf>) -> Option<u64> {
+        if self.selection_in_order() != sources {
+            self.push_toast(t("ops.selection_changed"));
+            return None;
+        }
+        let directory = self.workspace.active_pane()?.nav.current.clone();
+        self.run_op(selection_request(OpKind::Delete, sources, directory)?)
     }
 
     fn selection_op(&mut self, kind: OpKind) -> Option<u64> {
@@ -1214,20 +1207,33 @@ impl AppState {
         }
     }
 
-    pub fn clear_search(&mut self) {
-        if let Some(search) = &self.search {
+    pub fn cancel_results(&mut self) {
+        if let Some(search) = self.search.take()
+            && !search.done
+        {
             self.send(Command::CancelSearch { id: search.id });
         }
-        self.search = None;
         self.shell.status.search_results = None;
-        for pane in &mut self.shell.panes {
-            pane.toolbar.search = SearchField::default();
+    }
+
+    pub fn query_changed(&mut self) {
+        self.cancel_results();
+        if let Some(bar) = self.shell.active_toolbar_mut() {
+            bar.search.state = if bar.search.query.text.is_empty() {
+                SearchState::Idle
+            } else {
+                SearchState::Filtering
+            };
         }
-        // The incremental filter lives in each mounted file pane; clearing the
-        // search field must bring the full listing back.
-        for files in self.files.values_mut() {
-            files.set_filter("");
+        self.apply_filter();
+    }
+
+    pub fn clear_search(&mut self) {
+        self.cancel_results();
+        if let Some(bar) = self.shell.active_toolbar_mut() {
+            bar.search = SearchField::default();
         }
+        self.apply_filter();
     }
 
     pub fn navigate(&mut self, path: String) {
@@ -1273,6 +1279,10 @@ impl AppState {
     }
 
     pub fn reload(&mut self) {
+        if self.core.is_none() && self.startup == Startup::Pending && self.wake.is_some() {
+            crate::startup::start(self);
+            return;
+        }
         let Some(pane) = self.active_pane_id() else {
             return;
         };
@@ -1325,7 +1335,7 @@ impl AppState {
             });
             self.histories.remove(&pane);
             self.pane_generations.remove(&pane);
-            self.pane_order.remove(&pane);
+
             self.files.remove(&pane);
         }
         self.activate_visible_panes();
@@ -1371,7 +1381,7 @@ impl AppState {
             });
             self.histories.remove(&pane);
             self.pane_generations.remove(&pane);
-            self.pane_order.remove(&pane);
+
             self.files.remove(&pane);
         }
         if self.workspace.is_empty() {
@@ -1424,42 +1434,79 @@ impl AppState {
         view.toolbar.path.editing = match &view.toolbar.path.editing {
             Some(_) => None,
             None => Some(PathEdit {
-                text: path,
+                text: rune::TextEdit::new(path),
                 error: Default::default(),
             }),
         };
     }
 
-    pub fn submit_path(&mut self, text: String) {
-        // Validate before closing the field: the path bar renders an inline error
-        // (red border, warning icon, message) and keeps the text editable.
-        let path = match &self.home {
-            Some(home) => nav::expand_home(Path::new(&text), home),
-            None => PathBuf::from(&text),
-        };
-        let path = nav::normalize_path(&path);
-        let error = if !path.exists() {
-            crate::views::breadcrumbs::PathError::NotFound
-        } else if !path.is_dir() {
-            crate::views::breadcrumbs::PathError::NotFolder
-        } else {
-            crate::views::breadcrumbs::PathError::None
-        };
-        if error != crate::views::breadcrumbs::PathError::None {
-            for pane in &mut self.shell.panes {
-                if let Some(edit) = pane.toolbar.path.editing.as_mut() {
-                    edit.error = error;
-                }
-            }
+    pub fn submit_path(&mut self) {
+        use crate::views::breadcrumbs::PathError;
+        let Some(pane) = self.workspace.active_pane() else {
             return;
+        };
+        let Some(edit) = self
+            .shell
+            .active_toolbar()
+            .and_then(|b| b.path.editing.as_ref())
+        else {
+            return;
+        };
+        let text = edit.text.text.clone();
+        let path = self.home.as_ref().map_or_else(
+            || PathBuf::from(&text),
+            |home| nav::expand_home(Path::new(&text), home),
+        );
+        let path = nav::normalize_path(&pane.nav.current.join(path));
+        let id = pane.id;
+        match rune::task::spawn_reply("validate-path", self.wake.clone(), move || {
+            let error = match path.metadata() {
+                Ok(m) if m.is_dir() => PathError::None,
+                Ok(_) => PathError::NotFolder,
+                Err(_) => PathError::NotFound,
+            };
+            (id, text, path, error)
+        }) {
+            Ok(reply) => self.path_check = Some(reply),
+            Err(error) => self.push_toast(error.to_string()),
         }
-        for pane in &mut self.shell.panes {
-            pane.toolbar.path.editing = None;
+    }
+
+    pub fn finish_path_check(&mut self) -> bool {
+        let Some(result) = self.path_check.as_mut().and_then(|job| job.take()) else {
+            return false;
+        };
+        self.path_check = None;
+        let (pane, text, path, error) = match result {
+            Ok(data) => data,
+            Err(e) => {
+                self.push_toast(e.to_string());
+                return true;
+            }
+        };
+        if self.active_pane_id() != Some(pane) {
+            return false;
         }
-        self.navigate(text);
+        let Some(bar) = self.shell.active_toolbar_mut() else {
+            return false;
+        };
+        let Some(edit) = bar.path.editing.as_mut() else {
+            return false;
+        };
+        if edit.text.text != text {
+            return false;
+        }
+        if error == crate::views::breadcrumbs::PathError::None {
+            bar.path.editing = None;
+            self.open_path(pane, path, true);
+        } else {
+            edit.error = error;
+        }
+        true
     }
 
     pub fn cancel_path_edit(&mut self) {
+        self.path_check = None;
         for pane in &mut self.shell.panes {
             pane.toolbar.path.editing = None;
         }
@@ -1504,12 +1551,7 @@ impl FilesHost for AppState {
     }
 
     fn palette(&self) -> &crate::theme::Palette {
-        // ThemeMode::System follows the OS value the view saw last frame.
-        if self.theme_mode == ThemeMode::System {
-            self.theme_mode.resolve(self.system_dark.get()).palette()
-        } else {
-            self.shell.appearance.palette()
-        }
+        self.appearance().palette()
     }
 
     fn view_focused(&self) -> bool {
@@ -1683,26 +1725,6 @@ fn op_roots(request: &FsOpRequest) -> Vec<PathBuf> {
     }
 }
 
-fn entry_by_id(entries: &[FileEntry], id: EntryId) -> Option<&FileEntry> {
-    if let Some(entry) = entries.get(id as usize)
-        && entry.id == id
-    {
-        return Some(entry);
-    }
-    entries.iter().find(|entry| entry.id == id)
-}
-
-pub(crate) fn file_row(entry: &FileEntry) -> FileRow {
-    FileRow {
-        name: entry.display_name().into_owned(),
-        size: entry.size,
-        modified: entry
-            .modified
-            .map(|modified| format_modified(Some(modified))),
-        dir: entry.kind.is_dir(),
-    }
-}
-
 fn content_state(state: &ListingState, has_rows: bool) -> PaneLoadState {
     match state {
         ListingState::Loading | ListingState::Streaming => PaneLoadState::Loading,
@@ -1715,12 +1737,6 @@ fn content_state(state: &ListingState, has_rows: bool) -> PaneLoadState {
         }
         ListingState::Failed => PaneLoadState::Failed,
     }
-}
-
-fn pane_title(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
 }
 
 fn segments(path: &Path, home: Option<&Path>) -> Vec<Segment> {
@@ -1980,13 +1996,13 @@ mod tests {
             ..Default::default()
         }];
 
-        state.shell.panes[0].toolbar.search.query = "beta".into();
+        state.shell.panes[0].toolbar.search.query.text = "beta".into();
         state.apply_filter();
         assert_eq!(state.files_pane().unwrap().entries().len(), 1);
         assert_eq!(state.files_pane().unwrap().filter_query(), Some("beta"));
 
         // Clearing the field restores the whole listing.
-        state.shell.panes[0].toolbar.search.query.clear();
+        state.shell.panes[0].toolbar.search.query.text.clear();
         state.apply_filter();
         assert_eq!(state.files_pane().unwrap().entries().len(), 2);
         assert_eq!(state.files_pane().unwrap().filter_query(), None);

@@ -292,6 +292,7 @@ impl FilesState {
         if !wanted {
             return false;
         }
+        self.thumb_requested.remove(path);
         self.thumb_keys.insert(path.to_path_buf(), key);
         self.thumbs.insert(key, bytes, size);
         self.thumb_decoded.borrow_mut().remove(&key);
@@ -499,6 +500,82 @@ pub(crate) const TEST_PNG_1X1: &[u8] = &[
 ];
 
 impl FilesPane {
+    pub fn summary(&self) -> selection::Summary {
+        self.files.selection.summary(self.entries())
+    }
+
+    /// Inactive tabs will re-list on activation. Keep their interaction state only.
+    pub fn suspend(&mut self) {
+        self.listing = Vec::new();
+        self.entries = Vec::new();
+        self.stream_generation = None;
+        self.files.selection.invalidate();
+        self.files.thumbs = ThumbCacheUi::default();
+        self.files.thumb_keys.clear();
+        self.files.thumb_pending.clear();
+        self.files.thumb_requested.clear();
+        self.files.thumb_decoded.get_mut().clear();
+    }
+
+    pub fn finish_stream(&mut self) {
+        self.stream_generation = None;
+        self.files.selection.retain_entries(&self.listing);
+        if !self.filter_lower.is_empty() {
+            self.files.selection.retain_visible(&self.entries);
+        }
+    }
+
+    // Metadata always precedes ListingDone; only completed listings are sorted.
+    pub fn update_metadata(&mut self, updates: Vec<cajonera_core::MetaUpdate>) {
+        self.files.selection.invalidate();
+        self.files.visible_dirty = true;
+        for update in updates {
+            if let Some(entry) = self.listing.get_mut(update.id as usize)
+                && entry.id == update.id
+            {
+                entry.size = update.size;
+                entry.modified = update.modified;
+                entry.mime = update.mime;
+                if let Some(icon) = update.icon {
+                    entry.icon = icon;
+                }
+                entry.meta = update.meta;
+                if !self.filter_lower.is_empty()
+                    && let Ok(i) = self.entries.binary_search_by_key(&entry.id, |e| e.id)
+                {
+                    self.entries[i].clone_from(entry);
+                }
+            }
+        }
+    }
+
+    /// Apply a worker permutation in place. IDs are dense within one listing;
+    /// positions, unlike IDs, change on every sort.
+    pub fn apply_order(&mut self, order: &[u32]) -> bool {
+        if order.len() != self.listing.len()
+            || self.listing.iter().map(|e| e.id).eq(order.iter().copied())
+        {
+            return false;
+        }
+        let mut positions = vec![0; order.len()];
+        for (i, entry) in self.listing.iter().enumerate() {
+            let Some(pos) = positions.get_mut(entry.id as usize) else {
+                return false;
+            };
+            *pos = i;
+        }
+        for (i, &id) in order.iter().enumerate() {
+            let Some(&j) = positions.get(id as usize) else {
+                return false;
+            };
+            positions[self.listing[i].id as usize] = j;
+            self.listing.swap(i, j);
+        }
+        self.files.entries_changed();
+        self.refilter();
+        true
+    }
+
     /// A pane in Details mode.
     pub fn new(appearance: Appearance) -> Self {
         let mut files = FilesState::new(ViewMode::Details);
@@ -529,6 +606,7 @@ impl FilesPane {
     /// Clears the filter, selection, cut marks, anchor and cursor: paths from the old
     /// listing must never leak into the new one.
     pub fn change_directory(&mut self, path: impl Into<PathBuf>, entries: Vec<FileEntry>) {
+        self.files.entries_changed();
         self.location = Some(path.into());
         self.files.selection.clear();
         self.filter.clear();
@@ -554,7 +632,11 @@ impl FilesPane {
     /// §"Background sort") and the UI never re-sorts a large listing. Selection and cursor
     /// survive by path; vanished paths are dropped, filtered-out paths stay selected. The
     /// filter runs once here, not per frame.
+    #[cfg(test)]
     pub fn set_entries(&mut self, entries: Vec<FileEntry>) {
+        if rows_delta(&self.listing, &entries) == RowsDelta::Rekeyed {
+            self.files.entries_changed();
+        }
         self.listing = entries;
         self.stream_generation = None;
         self.rebuild();
@@ -567,6 +649,7 @@ impl FilesPane {
     /// batches to the previous listing would duplicate rows. Selection survives
     /// (it is path-keyed); the row version is bumped because the row list shrank.
     pub fn begin_stream(&mut self, generation: Generation) {
+        self.files.selection.invalidate();
         if self.stream_generation == Some(generation) {
             return;
         }
@@ -587,26 +670,19 @@ impl FilesPane {
     /// so Rune's append-only fast path stays enabled. Selection is path-keyed, so it
     /// survives; with a filter the cursor is kept on a visible row.
     pub fn append_entries(&mut self, entries: Vec<FileEntry>) {
+        self.files.selection.invalidate();
         if entries.is_empty() {
             return;
         }
-        let filtering = !self.filter_lower.is_empty();
-        self.listing.extend(entries.iter().cloned());
-        if filtering {
-            for entry in entries {
-                if entry
-                    .display_name()
-                    .to_lowercase()
-                    .contains(&self.filter_lower)
-                {
-                    self.entries.push(entry);
-                }
-            }
-            self.files.selection.retain_visible(&self.entries);
-        } else {
-            // No filter: the delta is visible verbatim; old rows keep index and path.
-            self.entries.extend(entries);
+        if !self.filter_lower.is_empty() {
+            self.entries.extend(
+                entries
+                    .iter()
+                    .filter(|e| e.display_name().to_lowercase().contains(&self.filter_lower))
+                    .cloned(),
+            );
         }
+        self.listing.extend(entries);
         self.files.visible_dirty = true;
     }
 
@@ -616,6 +692,8 @@ impl FilesPane {
     /// [`FilesAction::Sort`] and the next listing arrives already ordered.
     pub fn set_sort(&mut self, sort: SortSpec) {
         self.sort = sort;
+        self.files.details.sort_by = sort.by;
+        self.files.details.sort_reverse = sort.reverse;
     }
 
     /// The current sort order.
@@ -629,6 +707,9 @@ impl FilesPane {
     /// Only the filter pass runs over the cached listing, never a re-sort.
     pub fn set_filter(&mut self, query: &str) {
         if self.filter != query {
+            if self.filter.is_empty() || query.is_empty() {
+                self.files.entries_changed();
+            }
             self.filter = query.to_owned();
             self.filter_lower = query.to_lowercase();
             self.refilter();
@@ -673,7 +754,11 @@ impl FilesPane {
 
     /// The visible entries, in display order.
     pub fn entries(&self) -> &[FileEntry] {
-        &self.entries
+        if self.filter_lower.is_empty() {
+            &self.listing
+        } else {
+            &self.entries
+        }
     }
 
     /// The full listing in display order (before filtering).
@@ -686,7 +771,7 @@ impl FilesPane {
 
     /// The entry window the views can show, before the first `on_visible_rows` report.
     fn visible_entries(&self) -> Range<usize> {
-        let len = self.entries.len();
+        let len = self.entries().len();
         let range = if self.files.visible.is_empty() {
             let page = match self.files.mode {
                 ViewMode::Grid => {
@@ -715,7 +800,7 @@ impl FilesPane {
     pub fn plan_thumb_requests(&mut self, limit: usize) -> Vec<PathBuf> {
         let range = self.visible_entries();
         let mut wanted = Vec::new();
-        for entry in &self.entries[range] {
+        for entry in &self.entries()[range] {
             if entry.kind != EntryKind::File || !is_thumbnail_candidate(entry) {
                 continue;
             }
@@ -752,16 +837,20 @@ impl FilesPane {
 
     /// Filters the cached listing and reconciles row identity and the cursor.
     fn refilter(&mut self) {
+        if self.filter_lower.is_empty() {
+            self.entries = Vec::new();
+            self.files.selection.retain_visible(&self.listing);
+            return;
+        }
         let filter = &self.filter_lower;
         let visible: Vec<FileEntry> = self
             .listing
             .iter()
             .filter(|entry| {
-                filter.is_empty()
-                    || entry
-                        .display_name()
-                        .to_lowercase()
-                        .contains(filter.as_str())
+                entry
+                    .display_name()
+                    .to_lowercase()
+                    .contains(filter.as_str())
             })
             .cloned()
             .collect();
@@ -784,7 +873,11 @@ impl FilesHost for FilesPane {
     }
 
     fn entries(&self) -> &[FileEntry] {
-        &self.entries
+        if self.filter_lower.is_empty() {
+            &self.listing
+        } else {
+            &self.entries
+        }
     }
 
     fn filter_query(&self) -> Option<&str> {
@@ -804,7 +897,14 @@ impl FilesHost for FilesPane {
     }
 
     fn split_mut(&mut self) -> (&mut FilesState, &[FileEntry]) {
-        (&mut self.files, &self.entries)
+        (
+            &mut self.files,
+            if self.filter_lower.is_empty() {
+                &self.listing
+            } else {
+                &self.entries
+            },
+        )
     }
 
     fn sort_requested(&mut self, by: SortBy, reverse: bool) {

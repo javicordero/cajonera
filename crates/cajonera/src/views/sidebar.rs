@@ -36,6 +36,7 @@ impl SidebarGlyph {
 /// One row in the sidebar.
 #[derive(Clone, Debug, Default)]
 pub struct SidebarRowView {
+    pub label_key: Option<&'static str>,
     /// Stable id used as the row key.
     pub id: String,
     /// Already-translated label.
@@ -193,19 +194,6 @@ pub fn sidebar(m: &SidebarView, appearance: theme::Appearance) -> El {
         return el().w(0.0);
     }
     let p = appearance.palette();
-    let mut sections = m.sections.clone();
-    for section in &mut sections {
-        for row in &mut section.rows {
-            if m.active.as_deref() == Some(row.id.as_str()) {
-                row.active = true;
-            }
-            if row.glyph == SidebarGlyph::Trash && m.trash_count > 0 {
-                row.badge = Some(m.trash_count);
-            }
-        }
-    }
-    let (trash, rest): (Vec<_>, Vec<_>) = sections.iter().partition(|s| s.id == "trash");
-
     let mut root = col()
         .key("sidebar")
         .w(m.resolved_width())
@@ -229,21 +217,33 @@ pub fn sidebar(m: &SidebarView, appearance: theme::Appearance) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .children(rest.into_iter().map(|s| section(s, appearance))),
+            .children(
+                m.sections
+                    .iter()
+                    .filter(|s| s.id != "trash")
+                    .map(|s| section(s, m.active.as_deref(), appearance)),
+            ),
     );
 
     if let Some(capacity) = &m.capacity {
         root = root.child(capacity_hint(capacity, appearance));
     }
 
-    for s in trash {
-        root = root.child(section(s, appearance));
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let trash = SidebarRowView {
+            id: "trash".into(),
+            label: t("nav.sidebar.trash"),
+            glyph: SidebarGlyph::Trash,
+            badge: (m.trash_count > 0).then_some(m.trash_count),
+            ..Default::default()
+        };
+        root = root.child(row_view(&trash, false, appearance));
     }
-
     root
 }
 
-fn section(s: &SidebarSectionView, appearance: theme::Appearance) -> El {
+fn section(s: &SidebarSectionView, current: Option<&str>, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let header = row()
         .key(format!("sidebar/section/{}/header", s.id))
@@ -282,26 +282,32 @@ fn section(s: &SidebarSectionView, appearance: theme::Appearance) -> El {
         .child(header);
 
     if !s.collapsed {
-        group = group.children(s.rows.iter().map(|r| row_view(r, appearance)));
+        group = group.children(
+            s.rows
+                .iter()
+                .map(|r| row_view(r, current.map_or(r.active, |path| path == r.id), appearance)),
+        );
     }
 
     group
 }
 
-fn row_view(r: &SidebarRowView, appearance: theme::Appearance) -> El {
+fn row_view(r: &SidebarRowView, active: bool, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let fg = if r.disabled {
         p.text_disabled
     } else {
         p.text_primary
     };
-    let icon_fg = if r.active {
+    let icon_fg = if active {
         p.accent
     } else if r.disabled {
         p.text_disabled
     } else {
         p.text_secondary
     };
+    #[cfg(any(windows, target_os = "linux"))]
+    let trash = r.glyph == SidebarGlyph::Trash;
     let disabled = r.disabled;
     let id = r.id.clone();
 
@@ -321,6 +327,11 @@ fn row_view(r: &SidebarRowView, appearance: theme::Appearance) -> El {
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, _: &mut Tx| {
+            #[cfg(any(windows, target_os = "linux"))]
+            if trash {
+                super::shell::trash::open(s);
+                return;
+            }
             if !disabled {
                 s.navigate(id.clone());
             }
@@ -329,14 +340,14 @@ fn row_view(r: &SidebarRowView, appearance: theme::Appearance) -> El {
     if disabled {
         line = line.disabled(true).opacity(theme::OPACITY_MUTED);
     }
-    if r.active {
+    if active {
         line = line.fill(p.selection.ink());
     }
     if r.drop_target {
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
 
-    line = line.child(el().w(2.0).h(16.0).radius(1.0).fill(if r.active {
+    line = line.child(el().w(2.0).h(16.0).radius(1.0).fill(if active {
         p.accent.ink()
     } else {
         rune::Color {

@@ -11,16 +11,12 @@ use std::time::{Duration, Instant};
 
 use cajonera_core::config::{ConfigFile, SessionStore};
 use cajonera_core::nav::History;
-use cajonera_core::{
-    Command, Generation, ListingState, MetaUpdate, OpStatus, PaneId, UiEvent, ViewMode,
-};
+use cajonera_core::{Command, Generation, ListingState, OpStatus, PaneId, UiEvent, ViewMode};
 use rune::Tx;
 
 use crate::i18n;
-use crate::state::{
-    AppState, SAVER_DEBOUNCE, SessionSaver, Startup, home_dir, restore_mode, sort_from_config,
-};
-use crate::views::files::{FilesAction, FilesHost, format_modified};
+use crate::state::{AppState, SAVER_DEBOUNCE, SessionSaver, Startup, sort_from_config};
+use crate::views::files::{FilesAction, FilesHost};
 use crate::views::shell::PaneLoadState;
 use crate::views::sidebar::{CapacityHint, SidebarGlyph, SidebarRowView, SidebarSectionView};
 use crate::views::status::OpProgressView;
@@ -37,11 +33,27 @@ const DRAIN_MAX: usize = 256;
 pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     // Deferred startup runs from App::on_ready (see main.rs), after the first
     // frame: AppSpec has no on_ready field, so the app builder installs it.
-    let mut changed = false;
+    let mut changed = crate::startup::poll(state);
     track_visibility(state, tx);
     changed |= drain_file_actions(state);
     changed |= drain(state, tx);
     changed |= settle(state);
+    changed |= state.finish_path_check();
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        changed |= crate::views::shell::trash::poll(state);
+    }
+    changed |= crate::views::shell::preferences::settle(state);
+    changed |= crate::preview::poll(state, tx.window_visible());
+    if let Some(deadline) = state.toast_until {
+        if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
+            tx.wake_after(delay);
+        } else {
+            state.toast_until = None;
+            state.shell.overlays.toasts.clear();
+            changed = true;
+        }
+    }
     changed |= request_visible_thumbnails(state, tx);
     changed
 }
@@ -108,65 +120,49 @@ fn apply_file_action(state: &mut AppState, pane: PaneId, action: FilesAction) ->
 }
 // ---- deferred startup ---------------------------------------------------------------
 
-/// Runs once from App::on_ready, after the first frame: config and session are small
-/// files, but they must not gate the window opening.
-pub fn start_deferred(state: &mut AppState) -> bool {
-    state.startup = Startup::Running;
-    let home = state
-        .home
-        .clone()
-        .or_else(home_dir)
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    state.home = Some(home.clone());
-
-    let mut restored = false;
-    if state.paths.is_none() {
-        state.paths = cajonera_core::config::Paths::discover().ok();
+pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
+    let crate::startup::Launch {
+        core,
+        home,
+        paths,
+        config,
+        recovery,
+        restored,
+        outcome,
+        notices,
+        places,
+    } = launch;
+    if let Some(core) = core {
+        state.core = Some(core);
     }
-    match state.paths.clone() {
-        Some(paths) => {
-            let config = ConfigFile::load(paths.config_file());
-            for issue in config.issues().iter().take(4) {
-                state.push_toast(issue.to_string());
-            }
-            apply_language(&config);
-            state.show_hidden = config.config().appearance.show_hidden;
-            let mode = restore_mode(config.config());
-            state.config = Some(config);
-
-            // Report (never repair) the operations a previous run left behind, and
-            // reserve their ids so no journal file is ever reused.
-            match cajonera_core::fsops::Journal::recover(paths.state_dir()) {
-                Ok(recovery) => state.install_journal_recovery(recovery),
-                Err(error) => {
-                    state.push_toast(format!("could not read the operation journal: {error}"));
-                }
-            }
-
-            let store = SessionStore::new(paths.session_file());
-            let loaded = store.load();
-            if let Some(notice) = loaded.notice {
-                state.push_toast(notice.to_string());
-            }
-            let saved = loaded.snapshot.is_some();
-            let outcome = match loaded.snapshot {
-                Some(snapshot) => cajonera_core::session::restore(&snapshot, mode, &home),
-                None => cajonera_core::session::restore_from_toml(None, mode, &home),
-            };
-            restored = saved;
-            for issue in outcome.report {
-                state.push_toast(issue.to_string());
-            }
-            state.workspace = outcome.workspace;
-            state.shell.sidebar.width = outcome.sidebar.width;
-            state.shell.sidebar_collapsed = !outcome.sidebar.visible;
-            state.shell.sidebar.collapsed = state.shell.sidebar_collapsed;
-            state.session = Some(SessionSaver::start(store, SAVER_DEBOUNCE));
-        }
-        None => {
-            state.push_toast("configuration directory unavailable; using defaults");
-            state.workspace.open_tab(&home, ViewMode::Details);
-        }
+    state.visible = None;
+    state.home = Some(home.clone());
+    state.paths = paths;
+    for notice in notices {
+        state.push_toast(notice);
+    }
+    if let Some(file) = &config {
+        apply_language(file);
+        state.show_hidden = file.config().appearance.show_hidden;
+    }
+    state.config = config;
+    if let Some(recovery) = recovery {
+        state.install_journal_recovery(recovery);
+    }
+    for issue in outcome.report {
+        state.push_toast(issue.to_string());
+    }
+    state.workspace = outcome.workspace;
+    state.shell.sidebar = places;
+    state.shell.localize_places();
+    state.shell.sidebar.width = outcome.sidebar.width;
+    state.shell.sidebar_collapsed = !outcome.sidebar.visible;
+    state.shell.sidebar.collapsed = state.shell.sidebar_collapsed;
+    if let Some(paths) = &state.paths {
+        state.session = Some(SessionSaver::start(
+            SessionStore::new(paths.session_file()),
+            SAVER_DEBOUNCE,
+        ));
     }
     if state.workspace.is_empty() {
         state.workspace.open_tab(&home, ViewMode::Details);
@@ -199,7 +195,6 @@ pub fn start_deferred(state: &mut AppState) -> bool {
     state.sync_shell();
     state.activate_visible_panes();
     state.startup = Startup::Ready;
-    true
 }
 
 fn pane_states(node: &cajonera_core::PaneNode) -> Vec<&cajonera_core::PaneState> {
@@ -266,25 +261,13 @@ fn language_setting(config: &ConfigFile) -> Option<&'static str> {
     Some(config.config().general.language.name())
 }
 
-fn apply_theme(state: &mut AppState) {
-    use crate::theme::{Appearance, ThemeMode};
-    let mode = match state
+pub(crate) fn apply_theme(state: &mut AppState) {
+    state.theme_mode = state
         .config
         .as_ref()
-        .map(|config| config.config().appearance.theme)
-    {
-        Some(cajonera_core::config::Theme::Light) => ThemeMode::Light,
-        Some(cajonera_core::config::Theme::Dark) | None => ThemeMode::Dark,
-        Some(cajonera_core::config::Theme::System) => ThemeMode::System,
-    };
-    state.theme_mode = mode;
-    // ThemeMode::System is resolved per frame in app::view from Cx::system_dark();
-    // this is only the startup fallback (dark) until the first frame reports it.
-    let appearance: Appearance = mode.resolve(true);
-    state.shell.appearance = appearance;
+        .map(|file| file.config().appearance.theme.into())
+        .unwrap_or_default();
 }
-
-// ---- visibility ---------------------------------------------------------------------
 
 fn track_visibility(state: &mut AppState, tx: &mut Tx) {
     let visible = tx.window_visible();
@@ -303,46 +286,34 @@ fn track_visibility(state: &mut AppState, tx: &mut Tx) {
 // ---- event drain --------------------------------------------------------------------
 
 fn drain(state: &mut AppState, tx: &mut Tx) -> bool {
-    let (events, more) = match state.core.as_ref() {
-        Some(core) => drain_batches(DRAIN_BUDGET, DRAIN_MAX, || core.events.try_recv().ok()),
-        None => (Vec::new(), false),
-    };
     let mut changed = false;
-    for event in events {
+    let (_, more) = drain_batches(DRAIN_BUDGET, DRAIN_MAX, || {
+        let event = state.core.as_ref()?.events.try_recv().ok()?;
         changed |= apply_event(state, event);
-    }
+        Some(())
+    });
     if more {
-        // Events remain (or the 4 ms budget ran out before the queue was empty):
-        // ask Rune for another poll without waiting for input.
         tx.request_poll();
     }
     changed
 }
 
-/// Drains at most `max` events, stopping after `budget`. The second value says
-/// whether another poll is needed: the cap was reached or the deadline expired.
-fn drain_batches(
+// Budget includes applying each event, not just removing it from the channel.
+fn drain_batches<T>(
     budget: Duration,
     max: usize,
-    mut next: impl FnMut() -> Option<UiEvent>,
-) -> (Vec<UiEvent>, bool) {
+    mut next: impl FnMut() -> Option<T>,
+) -> (usize, bool) {
     let deadline = Instant::now() + budget;
-    let mut events = Vec::new();
-    let mut more = false;
-    while events.len() < max {
+    for count in 0..max {
         if Instant::now() >= deadline {
-            more = true;
-            break;
+            return (count, true);
         }
-        match next() {
-            Some(event) => events.push(event),
-            None => break,
+        if next().is_none() {
+            return (count, false);
         }
     }
-    if events.len() >= max {
-        more = true;
-    }
-    (events, more)
+    (max, true)
 }
 
 /// Applies one event. Every pane-tagged event is checked against the pane's latest
@@ -363,7 +334,14 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             if state.pane_generations.get(&pane) != Some(&generation) {
                 return false;
             }
-            apply_metadata(state, pane, &updates)
+            if updates.is_empty() {
+                return false;
+            }
+            let Some(files) = state.files.get_mut(&pane) else {
+                return false;
+            };
+            files.update_metadata(updates);
+            true
         }
         UiEvent::Sorted {
             pane,
@@ -373,9 +351,10 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             if state.pane_generations.get(&pane) != Some(&generation) {
                 return false;
             }
-            state.pane_order.insert(pane, order);
-            state.refresh_pane_content(pane);
-            true
+            state
+                .files
+                .get_mut(&pane)
+                .is_some_and(|files| files.apply_order(&order))
         }
         UiEvent::ListingDone {
             pane,
@@ -388,6 +367,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             if let Some(pane_state) = state.pane_mut(pane) {
                 pane_state.dir.state = ListingState::Complete;
                 pane_state.dir.stats = stats;
+            }
+            if let Some(files) = state.files.get_mut(&pane) {
+                files.finish_stream();
             }
             state.refresh_pane_content(pane);
             // The display order is authoritative: read_dir order is not sorted.
@@ -416,13 +398,18 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 pane_state.dir.state = ListingState::Failed;
                 pane_state.dir.error = Some(error.clone());
             }
+            if let Some(files) = state.files.get_mut(&pane) {
+                files.finish_stream();
+            }
             state.refresh_pane_content(pane);
             state.push_toast(error.to_string());
             true
         }
         UiEvent::DirChanged { pane, .. } => {
             // Coalesced: settle() sends one re-listing per pane after the drain.
-            state.dirty_panes.insert(pane);
+            if state.pane_generations.contains_key(&pane) {
+                state.dirty_panes.insert(pane);
+            }
             false
         }
         UiEvent::OpProgress(progress) => {
@@ -486,6 +473,10 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 .copied()
                 .map(AppState::op_label)
                 .unwrap_or_else(|| i18n::t("app.name"));
+            // A suppressed watcher event cannot be relied on for reconciliation.
+            if state.ops.contains_key(&outcome.id.0) {
+                state.dirty_panes.extend(state.visible_panes());
+            }
             state.finish_op(outcome.id.0);
             state.shell.status.operation = None;
             state.shell.status.tasks = state.ops.len() as u32;
@@ -528,21 +519,14 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             // The result carries the request generation, not the path: route it
             // back to the entry that asked for it (a path may be pending in more
             // than one pane, so deliver to every pane that wants it).
-            let path = state
-                .files
-                .values()
-                .find_map(|files| files.files().pending_path(generation));
-            let mut delivered = false;
-            if let Some(path) = path {
-                for files in state.files.values_mut() {
-                    delivered |=
-                        files
-                            .files_mut()
-                            .accept_thumb(generation, &path, key, bytes.clone(), size);
+            for files in state.files.values_mut() {
+                if let Some(path) = files.files().pending_path(generation) {
+                    return files
+                        .files_mut()
+                        .accept_thumb(generation, &path, key, bytes, size);
                 }
             }
-            state.thumbs.insert(key, bytes, size);
-            delivered
+            false
         }
         UiEvent::SearchBatch {
             id,
@@ -585,26 +569,17 @@ fn apply_listing_batch(
         return false;
     };
     pane_state.dir.state = ListingState::Streaming;
-    for entry in &entries {
-        pane_state.dir.by_path.insert(entry.path.clone(), entry.id);
-    }
-    pane_state.dir.entries.extend(entries.iter().cloned());
-    let items = pane_state.dir.entries.len() as u64;
     if let Some(view) = state.shell.panes.iter_mut().find(|view| view.id == pane.0) {
         view.content.state = PaneLoadState::Loading;
-        view.content
-            .rows
-            .extend(entries.iter().map(crate::state::file_row));
     }
-    // Stream the same delta into the mounted file view: a pure append (no filter
-    // pass when no filter is active) instead of waiting for ListingDone. The
-    // generation reset makes a watcher re-list replace rows instead of duplicating
-    // the paths it re-sends.
+    let active = state.active_pane_id() == Some(pane);
     if let Some(files) = state.files.get_mut(&pane) {
         files.begin_stream(generation);
         files.append_entries(entries);
+        if active {
+            state.shell.status.items = files.entries().len() as u64;
+        }
     }
-    state.shell.status.items = items;
     true
 }
 
@@ -619,6 +594,9 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(pane) = state.active_pane_id() else {
         return false;
     };
+    if !tx.window_visible() {
+        return false;
+    }
     let scale = tx.scale();
     let due = match state.files.get_mut(&pane) {
         Some(files) => files.files_mut().thumb_scan_due(scale),
@@ -651,41 +629,6 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         });
     }
     true
-}
-
-fn apply_metadata(state: &mut AppState, pane: PaneId, updates: &[MetaUpdate]) -> bool {
-    let sorted = state.pane_order.contains_key(&pane);
-    let Some(pane_state) = state.pane_mut(pane) else {
-        return false;
-    };
-    for update in updates {
-        if let Some(entry) = pane_state.dir.entries.get_mut(update.id as usize)
-            && entry.id == update.id
-        {
-            entry.size = update.size;
-            entry.modified = update.modified;
-            entry.mime = update.mime.clone();
-            if let Some(icon) = &update.icon {
-                entry.icon = icon.clone();
-            }
-            entry.meta = update.meta;
-        }
-    }
-    if sorted {
-        state.refresh_pane_content(pane);
-        return !updates.is_empty();
-    }
-    if let Some(view) = state.shell.panes.iter_mut().find(|view| view.id == pane.0) {
-        for update in updates {
-            if let Some(row) = view.content.rows.get_mut(update.id as usize) {
-                row.size = update.size;
-                row.modified = update
-                    .modified
-                    .map(|modified| format_modified(Some(modified)));
-            }
-        }
-    }
-    !updates.is_empty()
 }
 
 fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volume]) {
@@ -746,6 +689,7 @@ fn settle(state: &mut AppState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cajonera_core::MetaUpdate;
     use std::path::PathBuf;
 
     use crate::views::files::FilesHost;
@@ -777,6 +721,7 @@ mod tests {
             ..AppState::default()
         };
         state.pane_generations.insert(pane, Generation(1));
+        state.files_pane_mut();
         // Keep the source ahead of the manually installed generation.
         state.generations.next();
         state.shell.panes = vec![crate::views::shell::PaneView {
@@ -798,8 +743,8 @@ mod tests {
                 entries: vec![entry(0, "stale.txt")],
             }
         ));
-        assert!(state.pane(pane).unwrap().dir.entries.is_empty());
-        assert!(state.shell.panes[0].content.rows.is_empty());
+
+        assert!(state.files_pane().unwrap().entries().is_empty());
 
         assert!(apply_event(
             &mut state,
@@ -809,8 +754,8 @@ mod tests {
                 entries: vec![entry(0, "fresh.txt")],
             }
         ));
-        assert_eq!(state.shell.panes[0].content.rows.len(), 1);
-        assert_eq!(state.shell.panes[0].content.rows[0].name, "fresh.txt");
+        assert_eq!(state.files_pane().unwrap().entries().len(), 1);
+        assert_eq!(state.files_pane().unwrap().entries()[0].name, "fresh.txt");
     }
 
     #[test]
@@ -840,8 +785,7 @@ mod tests {
                 }],
             },
         );
-        assert_eq!(state.shell.panes[0].content.rows[0].size, Some(42));
-        assert_eq!(state.pane(pane).unwrap().dir.entries[0].size, Some(42));
+        assert_eq!(state.files_pane().unwrap().entries()[0].size, Some(42));
     }
 
     #[test]
@@ -864,11 +808,12 @@ mod tests {
                 order: vec![1, 0],
             },
         );
-        let names: Vec<&str> = state.shell.panes[0]
-            .content
-            .rows
+        let names: Vec<&str> = state
+            .files_pane()
+            .unwrap()
+            .entries()
             .iter()
-            .map(|row| row.name.as_str())
+            .map(|row| row.name.to_str().unwrap())
             .collect();
         assert_eq!(names, ["a.txt", "b.txt"]);
     }
@@ -960,7 +905,8 @@ mod tests {
             shell: crate::views::shell::ShellView::launch(),
             ..AppState::default()
         };
-        assert!(start_deferred(&mut state));
+        let launch = crate::startup::load_fixture(&state);
+        install(&mut state, launch);
         assert_eq!(state.startup, Startup::Ready);
 
         let mut sorted = false;
@@ -981,11 +927,12 @@ mod tests {
             }
         }
         assert!(sorted, "the listing never produced a sorted order");
-        let names: Vec<&str> = state.shell.panes[0]
-            .content
-            .rows
+        let names: Vec<&str> = state
+            .files_pane()
+            .unwrap()
+            .entries()
             .iter()
-            .map(|row| row.name.as_str())
+            .map(|row| row.name.to_str().unwrap())
             .collect();
         assert!(names.contains(&"alpha.txt"), "rows: {names:?}");
         assert!(names.contains(&"beta.txt"), "rows: {names:?}");
@@ -1008,7 +955,7 @@ mod tests {
         let mut queue = std::collections::VecDeque::from([UiEvent::VolumesChanged(Vec::new())]);
         let (events, more) = drain_batches(Duration::ZERO, DRAIN_MAX, || queue.pop_front());
         assert!(
-            events.is_empty(),
+            events == 0,
             "the deadline is checked before the first event"
         );
         assert!(more, "an exhausted budget must request another poll");
@@ -1022,15 +969,15 @@ mod tests {
             .collect();
         let (events, more) =
             drain_batches(Duration::from_secs(60), DRAIN_MAX, || queue.pop_front());
-        assert_eq!(events.len(), DRAIN_MAX);
+        assert_eq!(events, DRAIN_MAX);
         assert!(more);
         assert_eq!(queue.len(), 10);
     }
 
     #[test]
     fn empty_queue_does_not_keep_polling() {
-        let (events, more) = drain_batches(Duration::from_secs(60), DRAIN_MAX, || None);
-        assert!(events.is_empty());
+        let (events, more) = drain_batches(Duration::from_secs(60), DRAIN_MAX, || None::<()>);
+        assert!(events == 0);
         assert!(!more);
     }
 
@@ -1052,7 +999,7 @@ mod tests {
                     entries: vec![entry(index as u32, name)],
                 }
             ));
-            assert_eq!(state.shell.panes[0].content.rows.len(), index + 1);
+            assert_eq!(state.files_pane().unwrap().entries().len(), index + 1);
             assert_eq!(state.shell.panes[0].content.state, PaneLoadState::Loading);
             assert_eq!(
                 state.files_pane().unwrap().entries().len(),
@@ -1245,7 +1192,8 @@ mod tests {
             shell: crate::views::shell::ShellView::launch(),
             ..AppState::default()
         };
-        assert!(start_deferred(&mut state));
+        let launch = crate::startup::load_fixture(&state);
+        install(&mut state, launch);
         assert_eq!(state.next_op, 8, "the recovered id is never reused");
         assert_eq!(state.recovered_operations().len(), 1);
         assert!(

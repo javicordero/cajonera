@@ -32,30 +32,13 @@ pub enum PaneLoadState {
     Failed,
 }
 
-/// One file row in the shell's placeholder file view (W11 owns the real views).
-#[derive(Clone, Debug, Default)]
-pub struct FileRow {
-    /// Display name.
-    pub name: String,
-    /// Size in bytes (None for folders).
-    pub size: Option<u64>,
-    /// Already-formatted modified time.
-    pub modified: Option<String>,
-    /// Whether it is a folder.
-    pub dir: bool,
-}
-
 /// The file area of one pane.
 #[derive(Clone, Debug, Default)]
 pub struct PaneContent {
-    /// Directory title.
-    pub title: String,
     /// Loading state.
     pub state: PaneLoadState,
     /// OS error message when the read failed.
     pub error: Option<String>,
-    /// Entries in display order.
-    pub rows: Vec<FileRow>,
 }
 
 /// One pane: its toolbar, its file area and whether it owns the keyboard.
@@ -80,35 +63,8 @@ impl PaneView {
             active,
             toolbar: toolbar::ToolbarView::sample(),
             content: PaneContent {
-                title: "proyecto".into(),
                 state: PaneLoadState::Ready,
                 error: None,
-                rows: vec![
-                    FileRow {
-                        name: "src".into(),
-                        size: None,
-                        modified: Some("10:24".into()),
-                        dir: true,
-                    },
-                    FileRow {
-                        name: "assets".into(),
-                        size: None,
-                        modified: Some("09:12".into()),
-                        dir: true,
-                    },
-                    FileRow {
-                        name: "main.rs".into(),
-                        size: Some(4_312),
-                        modified: Some("10:24".into()),
-                        dir: false,
-                    },
-                    FileRow {
-                        name: "README.md".into(),
-                        size: Some(1_126),
-                        modified: Some("09:12".into()),
-                        dir: false,
-                    },
-                ],
             },
         }
     }
@@ -126,6 +82,8 @@ pub enum MenuCmd {
     OpenTab,
     /// Copy the selection into the clipboard.
     Copy,
+    CopyPath,
+    Duplicate,
     /// Cut the selection into the clipboard.
     Cut,
     /// Paste the clipboard into the active pane.
@@ -233,7 +191,7 @@ pub struct NameDialog {
     /// Commit target.
     pub kind: NameKind,
     /// Text being typed.
-    pub text: String,
+    pub text: rune::TextEdit,
 }
 
 impl NameDialog {
@@ -268,6 +226,7 @@ pub struct ConfirmDialog {
     pub confirm: String,
     /// What the primary button runs.
     pub action: ConfirmCmd,
+    pub targets: Vec<PathBuf>,
 }
 
 /// A toast.
@@ -280,6 +239,7 @@ pub struct ToastView {
 /// Everything that floats above the shell.
 #[derive(Clone, Debug, Default)]
 pub struct OverlayView {
+    pub preferences: Option<preferences::Panel>,
     /// Context menu, if open.
     pub menu: Option<MenuView>,
     /// Where the context menu was requested (window points); None anchors it top right.
@@ -304,8 +264,6 @@ pub struct OverlayView {
 /// with ShellView::from_state). All fields are plain data.
 #[derive(Clone, Debug)]
 pub struct ShellView {
-    /// Resolved appearance.
-    pub appearance: theme::Appearance,
     /// Narrow window layout (design §2.3).
     pub narrow: bool,
     /// Sidebar hidden.
@@ -331,7 +289,6 @@ pub struct ShellView {
 impl Default for ShellView {
     fn default() -> Self {
         Self {
-            appearance: theme::Appearance::Dark,
             narrow: false,
             sidebar_collapsed: false,
             sidebar_peek: false,
@@ -405,20 +362,25 @@ impl ShellView {
         v
     }
 
-    /// The startup window: the user's home in one pane, Places in the sidebar, one tab.
-    ///
-    /// No listing runs yet, so the pane starts in the empty state. Everything shown is
-    /// real (existing directories); missing places are simply omitted.
+    pub fn localize_places(&mut self) {
+        for section in &mut self.sidebar.sections {
+            match section.id.as_str() {
+                "devices" => section.title = t("nav.sidebar.devices"),
+                "places" => {
+                    section.title = t("nav.sidebar.title");
+                    for row in &mut section.rows {
+                        if let Some(key) = row.label_key {
+                            row.label = t(key);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn launch() -> Self {
-        let home = home_dir();
-        let mut v = Self::launch_at(home.as_deref());
-        // The real launch reads the platform's user directories (XDG on Linux,
-        // Known Folders on Windows) and the mounted volumes. launch_at stays
-        // deterministic for headless scenes and tests.
-        let user = cajonera_core::platform::UserDirs::discover();
-        v.sidebar = startup_sidebar(home.as_deref(), Some(&user));
-        add_volumes(&mut v.sidebar);
-        v
+        Self::launch_at(None)
     }
 
     /// [`Self::launch`] for an explicit home. Headless scenes pass a deterministic
@@ -456,10 +418,8 @@ impl ShellView {
                 ..toolbar::ToolbarView::default()
             },
             content: PaneContent {
-                title,
-                state: PaneLoadState::Empty,
+                state: PaneLoadState::Loading,
                 error: None,
-                rows: Vec::new(),
             },
         };
         v.panes = vec![pane];
@@ -539,9 +499,20 @@ mod keys;
 mod layout;
 mod overlays;
 mod path;
+pub mod preferences;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod trash;
 
-use self::path::{add_volumes, folder_label, home_dir, path_segments, startup_sidebar};
-pub use keys::{close_breadcrumb_overflow, close_overflow, path_key, search_key};
+pub(crate) fn discover_places(home: &Path) -> sidebar::SidebarView {
+    startup_sidebar(
+        Some(home),
+        Some(&cajonera_core::platform::UserDirs::discover()),
+    )
+}
+
+use self::path::{folder_label, path_segments, startup_sidebar};
+pub(crate) use keys::focus_file_view;
+pub use keys::{close_breadcrumb_overflow, close_overflow};
 pub use layout::view;
 
 #[cfg(test)]
@@ -648,9 +619,10 @@ mod tests {
     fn split_view_renders_two_independent_panes_in_light_theme() {
         on_big_stack(|| {
             let mut m = ShellView::sample();
-            m.appearance = theme::Appearance::Light;
             m.panes = vec![PaneView::sample(0, true), PaneView::sample(1, false)];
-            let rt = runtime(m, 1180.0);
+            let mut rt = runtime(m, 1180.0);
+            rt.state.0.theme_mode = theme::ThemeMode::Light;
+            let _ = rt.frame(0.0);
             assert!(rt.find("pane/0").is_some(), "first pane");
             assert!(rt.find("pane/1").is_some(), "second pane");
             assert!(
@@ -712,6 +684,30 @@ mod tests {
     fn press(rt: &mut Runtime<AppState>, key: Key, mods: rune::Mods) {
         rt.key(KeyEvent { key, mods });
         let _ = rt.frame(0.0);
+    }
+
+    #[test]
+    fn theme_preview_follows_system_and_cancel_restores_saved_mode() {
+        on_big_stack(|| {
+            use theme::{Appearance, ThemeMode};
+            let mut rt = app_runtime(ShellView::sample());
+            rt.state.theme_mode = ThemeMode::Dark;
+            preferences::open(&mut rt.state, true);
+            let _ = rt.frame(0.0);
+            rt.click("settings.theme.light");
+            let _ = rt.frame(0.0);
+            rt.state.system_dark.set(true);
+            assert_eq!(rt.state.appearance(), Appearance::Light);
+            rt.click("settings.theme.system");
+            let _ = rt.frame(0.0);
+            assert_eq!(rt.state.appearance(), Appearance::Dark);
+            rt.state.system_dark.set(false);
+            assert_eq!(rt.state.appearance(), Appearance::Light);
+            rt.click("preferences/close");
+            let _ = rt.frame(0.0);
+            assert_eq!(rt.state.appearance(), Appearance::Dark);
+            assert!(rt.state.shell.overlays.preferences.is_none());
+        });
     }
 
     #[test]

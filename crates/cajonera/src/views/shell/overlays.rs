@@ -1,6 +1,6 @@
 //! Overlays: task center, search results, menus and dialogs.
 
-use super::keys::{commit_name_dialog, focus_file_view, name_dialog_key, run_menu_cmd};
+use super::keys::{commit_name_dialog, focus_file_view, run_menu_cmd};
 use super::layout::text_button;
 use super::*;
 
@@ -129,28 +129,21 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
 pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let title = dialog.title();
-    let field = row()
+    let field = rune::text_input(&dialog.text, TYPE_BODY.rune())
         .key("name-dialog/field")
-        .h(30.0)
+        .single_line()
+        .h(32.0)
         .w_full()
         .px(8.0)
-        .gap(6.0)
-        .center_y()
         .radius(theme::RADIUS_SM)
         .fill(p.surface_inset.ink())
-        .border(1.0, p.accent.ink())
-        .focusable(true)
+        .color(p.text_primary.ink())
+        .border(1.0, p.border.ink())
         .autofocus()
-        .role("textbox")
         .label(title.clone())
         .focus_ring(2.0, 0.0, p.focus_ring.ink())
-        .on_key(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| name_dialog_key(s, ev, tx))
-        .child(
-            txt(dialog.text.clone(), TYPE_BODY, p.text_primary.ink())
-                .shrink()
-                .truncate(),
-        )
-        .child(el().size(1.0, 16.0).fill(p.accent.ink()));
+        .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.name_dialog.as_mut()?.text))
+        .on_submit(commit_name_dialog);
     let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
         s.shell.overlays.name_dialog = None;
         focus_file_view(s, tx);
@@ -202,19 +195,10 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
         cancel
     };
     let confirm = text_button(dialog.confirm.clone(), appearance, true, |s, tx| {
-        let action = s
-            .shell
-            .overlays
-            .confirm
-            .as_ref()
-            .map(|dialog| dialog.action)
-            .unwrap_or_default();
-        s.shell.overlays.confirm = None;
-        match action {
-            ConfirmCmd::None => {}
-            ConfirmCmd::DeleteSelection => {
-                s.delete_selection();
-            }
+        if let Some(dialog) = s.shell.overlays.confirm.take()
+            && dialog.action == ConfirmCmd::DeleteSelection
+        {
+            s.delete_targets(dialog.targets);
         }
         focus_file_view(s, tx);
     })
