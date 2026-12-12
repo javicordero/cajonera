@@ -1,0 +1,664 @@
+//! Path-keyed selection shared by the details, list and icon views.
+//!
+//! Selection is a set of paths, never indices, so a watcher refresh that reorders or
+//! replaces entries keeps it: [`SelectionModel::retain_entries`] drops only paths that
+//! disappeared. The keyboard cursor is separate from the selection (focus may sit on an
+//! unselected row), and the anchor is the last item focused without Shift, which is what
+//! Shift+click and Shift+arrows extend from.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use cajonera_core::FileEntry;
+use rune::{Key, KeyEvent, Mods};
+
+/// What the shared keyboard handler did with one key event.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NavOutcome {
+    /// The key is not a file-view navigation key.
+    Ignored,
+    /// The cursor or selection changed (the view should reveal the cursor).
+    Handled,
+    /// Enter: open the entry at this index.
+    Open(usize),
+}
+
+/// Multi-selection plus keyboard focus for one pane.
+#[derive(Clone, Debug, Default)]
+pub struct SelectionModel {
+    selected: BTreeSet<PathBuf>,
+    cut: BTreeSet<PathBuf>,
+    anchor: Option<PathBuf>,
+    cursor: Option<PathBuf>,
+    /// Last known row of the cursor, to find it again without a full scan.
+    cursor_hint: usize,
+}
+
+impl SelectionModel {
+    /// An empty selection.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether `path` is selected.
+    pub fn is_selected(&self, path: &Path) -> bool {
+        self.selected.contains(path)
+    }
+
+    /// Whether `path` is marked as cut (rows render at 55% opacity).
+    pub fn is_cut(&self, path: &Path) -> bool {
+        self.cut.contains(path)
+    }
+
+    /// Number of selected paths.
+    pub fn selected_len(&self) -> usize {
+        self.selected.len()
+    }
+
+    /// The selected paths, in path order.
+    #[cfg(test)]
+    pub fn selected(&self) -> impl Iterator<Item = &Path> {
+        self.selected.iter().map(PathBuf::as_path)
+    }
+
+    /// The selected paths in listing order (for operations and the status bar).
+    pub fn selected_in_order(&self, entries: &[FileEntry]) -> Vec<PathBuf> {
+        entries
+            .iter()
+            .map(|e| &e.path)
+            .filter(|p| self.selected.contains(*p))
+            .cloned()
+            .collect()
+    }
+
+    /// Sum of the sizes of the selected regular files (folders contribute zero).
+    #[cfg(test)]
+    pub fn selected_size(&self, entries: &[FileEntry]) -> u64 {
+        entries
+            .iter()
+            .filter(|e| self.selected.contains(&e.path))
+            .filter_map(|e| (!e.kind.is_dir()).then_some(e.size).flatten())
+            .sum()
+    }
+
+    /// The anchor, if any.
+    #[cfg(test)]
+    pub fn anchor(&self) -> Option<&Path> {
+        self.anchor.as_deref()
+    }
+
+    /// The keyboard cursor, if any.
+    pub fn cursor(&self) -> Option<&Path> {
+        self.cursor.as_deref()
+    }
+
+    /// Row index of the cursor in `entries`.
+    pub fn cursor_index(&mut self, entries: &[FileEntry]) -> Option<usize> {
+        let path = self.cursor.clone()?;
+        let index = Self::find(&path, entries, self.cursor_hint)?;
+        self.cursor_hint = index;
+        Some(index)
+    }
+
+    fn find(path: &Path, entries: &[FileEntry], hint: usize) -> Option<usize> {
+        if entries.get(hint).is_some_and(|e| e.path == path) {
+            return Some(hint);
+        }
+        entries.iter().position(|e| e.path == path)
+    }
+
+    /// Row a shift range extends from: the anchor, else the cursor, else the first row.
+    ///
+    /// The fallbacks keep Shift+click meaningful after a filter hid the anchor or after a
+    /// fresh listing where nothing was focused yet.
+    fn range_origin(&self, entries: &[FileEntry]) -> usize {
+        self.anchor
+            .as_deref()
+            .or(self.cursor.as_deref())
+            .and_then(|path| entries.iter().position(|e| e.path == path))
+            .unwrap_or(0)
+    }
+
+    /// Selects `path` alone and puts the cursor and anchor on it.
+    pub fn select_only(&mut self, path: &Path) {
+        self.selected.clear();
+        self.selected.insert(path.to_path_buf());
+        self.cursor = Some(path.to_path_buf());
+        self.anchor = Some(path.to_path_buf());
+    }
+
+    /// Adds or removes `path`, and focuses it.
+    pub fn toggle(&mut self, path: &Path) {
+        if !self.selected.remove(path) {
+            self.selected.insert(path.to_path_buf());
+        }
+        self.cursor = Some(path.to_path_buf());
+        self.anchor = Some(path.to_path_buf());
+    }
+
+    /// Replaces (or adds to) the selection with `paths`, keeping the cursor.
+    pub fn set_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>, additive: bool) {
+        if !additive {
+            self.selected.clear();
+        }
+        for path in paths {
+            self.selected.insert(path);
+        }
+    }
+
+    /// A pointer click on `path` with the given modifiers (design §7.1).
+    pub fn click(&mut self, path: &Path, mods: Mods, entries: &[FileEntry]) {
+        let primary = mods.cmd || mods.ctrl;
+        if mods.shift {
+            let anchor = self.range_origin(entries);
+            let Some(target) = entries.iter().position(|e| e.path == path) else {
+                return;
+            };
+            let (first, last) = (anchor.min(target), anchor.max(target));
+            if !primary {
+                self.selected.clear();
+            }
+            for entry in &entries[first..=last] {
+                self.selected.insert(entry.path.clone());
+            }
+            self.cursor = Some(path.to_path_buf());
+            self.cursor_hint = target;
+        } else if primary {
+            self.toggle(path);
+        } else {
+            self.select_only(path);
+        }
+        if let Some(index) = entries.iter().position(|e| e.path == path) {
+            self.cursor_hint = index;
+        }
+    }
+
+    /// Selects every entry.
+    pub fn select_all(&mut self, entries: &[FileEntry]) {
+        for entry in entries {
+            self.selected.insert(entry.path.clone());
+        }
+        if self.cursor.is_none() {
+            self.cursor = entries.first().map(|e| e.path.clone());
+            self.anchor = self.cursor.clone();
+        }
+    }
+
+    /// Clears the selection but keeps the keyboard cursor.
+    pub fn none(&mut self) {
+        self.selected.clear();
+    }
+
+    /// Clears the selection, cut marks, anchor and cursor.
+    ///
+    /// Call it when the pane navigates to another directory: paths from the old listing
+    /// must never leak into the new one.
+    pub fn clear(&mut self) {
+        self.selected.clear();
+        self.cut.clear();
+        self.anchor = None;
+        self.cursor = None;
+        self.cursor_hint = 0;
+    }
+
+    /// Toggles the cursor's row.
+    pub fn toggle_cursor(&mut self, entries: &[FileEntry]) {
+        if let Some(path) = self.cursor.clone() {
+            self.toggle(&path);
+        } else if let Some(first) = entries.first() {
+            self.toggle(&first.path);
+        }
+    }
+
+    /// Marks `paths` as cut (replacing any previous cut set).
+    pub fn mark_cut(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.cut.clear();
+        self.cut.extend(paths);
+    }
+
+    /// Clears the cut marks after a paste or a cancelled cut.
+    pub fn clear_cut(&mut self) {
+        self.cut.clear();
+    }
+
+    /// Drops selected, cut, cursor and anchor paths that no longer exist.
+    ///
+    /// When the cursor disappears it moves to the nearest surviving row (the old row
+    /// index clamped into the new listing), as features.md §3 requires.
+    pub fn retain_entries(&mut self, entries: &[FileEntry]) {
+        let alive: std::collections::HashSet<&Path> =
+            entries.iter().map(|e| e.path.as_path()).collect();
+        self.selected.retain(|p| alive.contains(p.as_path()));
+        self.cut.retain(|p| alive.contains(p.as_path()));
+        if let Some(cursor) = &self.cursor
+            && !alive.contains(cursor.as_path())
+        {
+            let nearest = entries
+                .get(self.cursor_hint.min(entries.len().saturating_sub(1)))
+                .map(|e| e.path.clone());
+            self.cursor = nearest.clone();
+            self.anchor = nearest;
+        }
+        if let Some(anchor) = &self.anchor
+            && !alive.contains(anchor.as_path())
+        {
+            self.anchor = self.cursor.clone();
+        }
+    }
+
+    /// Keeps selected and cut paths, but moves the cursor and anchor onto visible rows.
+    ///
+    /// Unlike [`Self::retain_entries`], paths hidden by a filter stay selected: clearing
+    /// the filter restores the selection. The cursor never stays on a row the view cannot
+    /// show, so the focus ring and keyboard navigation keep working while filtering.
+    pub fn retain_visible(&mut self, entries: &[FileEntry]) {
+        if entries.is_empty() {
+            self.cursor = None;
+            self.anchor = None;
+            return;
+        }
+        let visible = |path: &Path| entries.iter().any(|e| e.path == path);
+        if let Some(cursor) = &self.cursor
+            && !visible(cursor)
+        {
+            let nearest = self.cursor_hint.min(entries.len() - 1);
+            self.cursor = Some(entries[nearest].path.clone());
+            self.cursor_hint = nearest;
+        }
+        if let Some(anchor) = &self.anchor
+            && !visible(anchor)
+        {
+            self.anchor = self.cursor.clone();
+        }
+    }
+
+    /// Applies one key event to the selection. `page` is the number of rows in a viewport.
+    pub fn handle_key(&mut self, entries: &[FileEntry], ev: &KeyEvent, page: usize) -> NavOutcome {
+        if entries.is_empty() {
+            return NavOutcome::Ignored;
+        }
+        let len = entries.len();
+        let ctrl = ev.mods.cmd || ev.mods.ctrl;
+        let shift = ev.mods.shift;
+        let at = self.cursor_index(entries);
+        let step: isize = match &ev.key {
+            Key::Up => -1,
+            Key::Down => 1,
+            Key::PageUp => -((page.max(1)) as isize),
+            Key::PageDown => page.max(1) as isize,
+            Key::Home => {
+                self.move_to(0, entries, shift, ctrl);
+                return NavOutcome::Handled;
+            }
+            Key::End => {
+                self.move_to(len - 1, entries, shift, ctrl);
+                return NavOutcome::Handled;
+            }
+            Key::Enter => return NavOutcome::Open(at.unwrap_or(0)),
+            Key::Text(t) if t == " " => {
+                self.toggle_cursor(entries);
+                return NavOutcome::Handled;
+            }
+            Key::Command(c) if *c == ' ' => {
+                self.toggle_cursor(entries);
+                return NavOutcome::Handled;
+            }
+            Key::Command(c) if *c == 'a' && !shift => {
+                self.select_all(entries);
+                return NavOutcome::Handled;
+            }
+            Key::Command(c) if *c == 'a' && shift => {
+                self.none();
+                return NavOutcome::Handled;
+            }
+            _ => return NavOutcome::Ignored,
+        };
+        if shift && self.anchor.is_none() {
+            self.anchor = at.map(|i| entries[i].path.clone());
+        }
+        let target = match at {
+            Some(at) => (at as isize + step).clamp(0, len as isize - 1) as usize,
+            // With no cursor yet, Down/PageDown land on the first row and Up on the last.
+            None if step < 0 => len - 1,
+            None => 0,
+        };
+        self.move_to(target, entries, shift, ctrl);
+        NavOutcome::Handled
+    }
+
+    /// Moves the cursor to row `target`.
+    ///
+    /// - Shift extends the selection from the anchor (replacing it, as a file manager does).
+    /// - Ctrl (without Shift) moves focus without changing the selection.
+    /// - Otherwise the row is selected alone.
+    fn move_to(
+        &mut self,
+        target: usize,
+        entries: &[FileEntry],
+        extend: bool,
+        keep_selection: bool,
+    ) {
+        let Some(entry) = entries.get(target) else {
+            return;
+        };
+        let path = entry.path.clone();
+        if extend {
+            let anchor = self.range_origin(entries);
+            let (first, last) = (anchor.min(target), anchor.max(target));
+            self.selected.clear();
+            for e in &entries[first..=last] {
+                self.selected.insert(e.path.clone());
+            }
+        } else if !keep_selection {
+            self.selected.clear();
+            self.selected.insert(path.clone());
+            self.anchor = Some(path.clone());
+        } else {
+            self.anchor = Some(path.clone());
+        }
+        self.cursor = Some(path);
+        self.cursor_hint = target;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cajonera_core::{EntryKind, MetaState};
+    use rune::KeyEvent;
+
+    fn entry(i: u32) -> FileEntry {
+        FileEntry {
+            id: i,
+            path: PathBuf::from(format!("/tmp/f{i}")),
+            name: format!("f{i}").into(),
+            kind: if i.is_multiple_of(2) {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            },
+            hidden: false,
+            size: Some(u64::from(i) * 10),
+            modified: None,
+            mime: None,
+            icon: String::new(),
+            meta: MetaState::Ready,
+        }
+    }
+
+    fn entries(n: u32) -> Vec<FileEntry> {
+        (0..n).map(entry).collect()
+    }
+
+    fn key(k: Key, mods: Mods) -> KeyEvent {
+        KeyEvent { key: k, mods }
+    }
+
+    #[test]
+    fn ctrl_click_toggles_without_clearing() {
+        let es = entries(5);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[0].path, Mods::NONE, &es);
+        sel.click(&es[2].path, Mods::CTRL, &es);
+        assert!(sel.is_selected(&es[0].path));
+        assert!(sel.is_selected(&es[2].path));
+        assert_eq!(sel.selected_len(), 2);
+        sel.click(&es[2].path, Mods::CTRL, &es);
+        assert!(!sel.is_selected(&es[2].path));
+        assert_eq!(sel.selected_len(), 1);
+        assert_eq!(
+            sel.cursor(),
+            Some(es[2].path.as_path()),
+            "focus stays on the toggled row"
+        );
+    }
+
+    #[test]
+    fn shift_click_ranges_from_the_anchor() {
+        let es = entries(6);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[1].path, Mods::NONE, &es);
+        sel.click(&es[4].path, Mods::SHIFT, &es);
+        let got: Vec<_> = sel.selected().collect();
+        assert_eq!(
+            got,
+            vec![
+                es[1].path.as_path(),
+                es[2].path.as_path(),
+                es[3].path.as_path(),
+                es[4].path.as_path()
+            ]
+        );
+        assert_eq!(sel.anchor(), Some(es[1].path.as_path()));
+    }
+
+    #[test]
+    fn shift_click_without_anchor_starts_at_the_first_row() {
+        let es = entries(4);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[2].path, Mods::SHIFT, &es);
+        assert_eq!(sel.selected_len(), 3);
+    }
+
+    #[test]
+    fn ctrl_shift_click_adds_a_range() {
+        let es = entries(6);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[0].path, Mods::NONE, &es);
+        sel.click(&es[4].path, Mods::CTRL, &es);
+        assert_eq!(sel.anchor(), Some(es[4].path.as_path()));
+        sel.click(&es[1].path, Mods::CTRL.union(Mods::SHIFT), &es);
+        assert_eq!(sel.selected_len(), 5, "kept 0 and 4, added the 1..=4 range");
+    }
+
+    #[test]
+    fn arrows_select_shift_extends_ctrl_moves_focus_only() {
+        let es = entries(5);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[0].path, Mods::NONE, &es);
+
+        assert_eq!(
+            sel.handle_key(&es, &key(Key::Down, Mods::NONE), 3),
+            NavOutcome::Handled
+        );
+        assert_eq!(sel.cursor(), Some(es[1].path.as_path()));
+        assert_eq!(sel.selected_len(), 1);
+
+        assert_eq!(
+            sel.handle_key(&es, &key(Key::Down, Mods::SHIFT), 3),
+            NavOutcome::Handled
+        );
+        assert_eq!(sel.selected_len(), 2, "shift extends from the anchor");
+
+        assert_eq!(
+            sel.handle_key(&es, &key(Key::Down, Mods::CTRL), 3),
+            NavOutcome::Handled
+        );
+        assert_eq!(sel.cursor(), Some(es[3].path.as_path()));
+        assert_eq!(
+            sel.selected_len(),
+            2,
+            "ctrl moves focus without changing selection"
+        );
+    }
+
+    #[test]
+    fn page_home_end_and_wrapping_bounds() {
+        let es = entries(20);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[0].path, Mods::NONE, &es);
+        sel.handle_key(&es, &key(Key::PageDown, Mods::NONE), 5);
+        assert_eq!(sel.cursor_index(&es.clone()), Some(5));
+        sel.handle_key(&es, &key(Key::End, Mods::NONE), 5);
+        assert_eq!(sel.cursor_index(&es.clone()), Some(19));
+        sel.handle_key(&es, &key(Key::PageDown, Mods::NONE), 5);
+        assert_eq!(
+            sel.cursor_index(&es.clone()),
+            Some(19),
+            "clamped at the end"
+        );
+        sel.handle_key(&es, &key(Key::Home, Mods::NONE), 5);
+        assert_eq!(sel.cursor_index(&es.clone()), Some(0));
+        sel.handle_key(&es, &key(Key::Up, Mods::NONE), 5);
+        assert_eq!(
+            sel.cursor_index(&es.clone()),
+            Some(0),
+            "clamped at the start"
+        );
+    }
+
+    #[test]
+    fn space_toggles_and_ctrl_a_selects_all_then_none() {
+        let es = entries(4);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[1].path, Mods::NONE, &es);
+        sel.handle_key(&es, &key(Key::Text(" ".into()), Mods::NONE), 2);
+        assert!(!sel.is_selected(&es[1].path));
+        sel.handle_key(&es, &key(Key::Command('a'), Mods::CTRL), 2);
+        assert_eq!(sel.selected_len(), 4);
+        sel.handle_key(
+            &es,
+            &key(Key::Command('a'), Mods::CTRL.union(Mods::SHIFT)),
+            2,
+        );
+        assert_eq!(sel.selected_len(), 0);
+    }
+
+    #[test]
+    fn enter_opens_the_cursor_row() {
+        let es = entries(3);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[2].path, Mods::NONE, &es);
+        assert_eq!(
+            sel.handle_key(&es, &key(Key::Enter, Mods::NONE), 2),
+            NavOutcome::Open(2)
+        );
+    }
+
+    #[test]
+    fn refresh_drops_vanished_paths_and_moves_the_cursor() {
+        let es = entries(5);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[0].path, Mods::NONE, &es);
+        sel.click(&es[2].path, Mods::CTRL, &es);
+        sel.click(&es[4].path, Mods::CTRL, &es);
+        // f2 and f4 disappear; f3 shifts into index 2.
+        let after = vec![entry(0), entry(1), entry(3)];
+        sel.retain_entries(&after);
+        assert_eq!(sel.selected_len(), 1);
+        assert!(sel.is_selected(&after[0].path));
+        assert_eq!(
+            sel.cursor(),
+            Some(after[2].path.as_path()),
+            "nearest surviving row"
+        );
+    }
+
+    #[test]
+    fn cut_marks_survive_until_cleared() {
+        let es = entries(2);
+        let mut sel = SelectionModel::new();
+        sel.mark_cut(vec![es[0].path.clone()]);
+        assert!(sel.is_cut(&es[0].path));
+        assert!(!sel.is_cut(&es[1].path));
+        sel.clear_cut();
+        assert!(!sel.is_cut(&es[0].path));
+    }
+
+    #[test]
+    fn selected_size_ignores_folders() {
+        let es = entries(4); // even ids are dirs
+        let mut sel = SelectionModel::new();
+        sel.select_all(&es);
+        assert_eq!(sel.selected_size(&es), 10 + 30);
+    }
+
+    #[test]
+    fn arrow_from_no_cursor_lands_on_the_first_row() {
+        let es = entries(4);
+        let mut sel = SelectionModel::new();
+        sel.handle_key(&es, &key(Key::Down, Mods::NONE), 2);
+        assert_eq!(sel.cursor(), Some(es[0].path.as_path()));
+        let mut sel = SelectionModel::new();
+        sel.handle_key(&es, &key(Key::Up, Mods::NONE), 2);
+        assert_eq!(sel.cursor(), Some(es[3].path.as_path()));
+    }
+
+    #[test]
+    fn reorder_keeps_selection_cursor_and_anchor_by_path() {
+        let es = entries(5);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[1].path, Mods::NONE, &es);
+        let after = vec![es[3].clone(), es[1].clone(), es[4].clone()];
+        sel.retain_entries(&after);
+        assert_eq!(sel.selected_len(), 1);
+        assert!(sel.is_selected(&es[1].path));
+        assert_eq!(sel.cursor(), Some(es[1].path.as_path()));
+        assert_eq!(sel.anchor(), Some(es[1].path.as_path()));
+        assert_eq!(sel.cursor_index(&after), Some(1));
+    }
+
+    #[test]
+    fn filter_keeps_hidden_selection_and_clamps_the_cursor() {
+        let es = entries(5);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[0].path, Mods::NONE, &es);
+        sel.click(&es[4].path, Mods::CTRL, &es);
+        let visible = vec![es[0].clone(), es[2].clone()];
+        sel.retain_visible(&visible);
+        assert_eq!(
+            sel.selected_len(),
+            2,
+            "filtering must not drop selected paths"
+        );
+        assert_eq!(
+            sel.cursor(),
+            Some(visible[1].path.as_path()),
+            "the cursor clamps to the nearest visible row"
+        );
+        sel.retain_visible(&es);
+        assert_eq!(
+            sel.selected_len(),
+            2,
+            "clearing the filter restores the rows"
+        );
+        assert!(sel.is_selected(&es[4].path));
+    }
+
+    #[test]
+    fn clear_drops_everything_for_a_directory_change() {
+        let es = entries(3);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[0].path, Mods::NONE, &es);
+        sel.mark_cut(vec![es[1].path.clone()]);
+        sel.clear();
+        assert_eq!(sel.selected_len(), 0);
+        assert_eq!(sel.cursor(), None);
+        assert_eq!(sel.anchor(), None);
+        assert!(!sel.is_cut(&es[1].path));
+    }
+
+    #[test]
+    fn shift_ranges_are_deduplicated_and_follow_the_new_order() {
+        let es = entries(5);
+        let mut sel = SelectionModel::new();
+        sel.click(&es[1].path, Mods::NONE, &es);
+        sel.click(&es[3].path, Mods::SHIFT, &es);
+        sel.click(&es[2].path, Mods::SHIFT, &es);
+        assert_eq!(sel.selected_len(), 2, "no duplicates from repeated shifts");
+
+        let after = vec![es[3].clone(), es[0].clone(), es[1].clone()];
+        sel.retain_entries(&after);
+        sel.click(&after[0].path, Mods::SHIFT, &after);
+        let got: Vec<_> = sel.selected().collect();
+        assert_eq!(
+            got,
+            vec![
+                after[1].path.as_path(),
+                after[2].path.as_path(),
+                after[0].path.as_path()
+            ],
+            "the range walks the current display order (selected() is path order)"
+        );
+    }
+}

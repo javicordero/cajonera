@@ -1,0 +1,208 @@
+//! List view: one virtualized column of icon + name + right-aligned size rows.
+
+use std::borrow::Cow;
+
+use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+
+use super::{
+    FilesHost, empty, entry_icon, format_size, name_color, nav_key, page_rows, row_flags,
+    style_row, symlink_badge, tr,
+};
+use crate::theme::{TYPE_BODY, TYPE_MONO};
+
+/// State the list view keeps across frames.
+#[derive(Clone, Debug, Default)]
+pub struct ListState {
+    /// Height of the scrolling viewport, for PageUp/PageDown.
+    pub viewport_h: f32,
+}
+
+impl ListState {
+    /// Width dead-band before a layout change counts, so fractional DPI jitter is ignored.
+    pub const LAYOUT_EPSILON: f32 = 0.5;
+
+    /// Fresh state.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records the viewport height, ignoring sub-pixel changes; returns whether it changed.
+    pub fn update_viewport(&mut self, height: f32) -> bool {
+        let height = if height.is_finite() {
+            height.max(0.0)
+        } else {
+            0.0
+        };
+        if (height - self.viewport_h).abs() <= Self::LAYOUT_EPSILON {
+            return false;
+        }
+        self.viewport_h = height;
+        true
+    }
+}
+
+/// Mono face with tabular digits for sizes.
+fn mono_style() -> rune::tok::TextStyle {
+    TYPE_MONO.rune().mono().features("'tnum' 1")
+}
+
+/// Renders the list view for one pane.
+pub fn view<S: FilesHost>(s: &S) -> El {
+    let p = s.palette();
+    let row_h = s.files().density.list_row();
+    let count = s.entries().len();
+
+    let mut root = col()
+        .key("files/list")
+        .w_full()
+        .h_full()
+        .focusable(true)
+        .role("listbox")
+        .label(tr("view.mode.list", "List"))
+        .multiselectable(true)
+        .on_key(move |s: &mut S, ev, tx| {
+            let page = {
+                let files = s.files();
+                page_rows(files.list.viewport_h, row_h)
+            };
+            nav_key(s, ev, page, "files/list/rows", tx)
+        });
+
+    if let Some(cursor) = s.files().selection.cursor() {
+        root = root.active_descendant(format!("list/{}", cursor.display()));
+    }
+
+    if let Some(notice) = empty::render(s) {
+        if count == 0 {
+            return root.child(notice);
+        }
+        root = root.child(notice);
+    }
+    if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
+        root = root.child(empty::loading_line(p));
+    }
+
+    let mut rows = col()
+        .key("files/list/rows")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            count,
+            row_h,
+            move |s: &S, i| {
+                s.entries()
+                    .get(i)
+                    .map(|e| e.path.to_string_lossy())
+                    .unwrap_or(Cow::Borrowed(""))
+            },
+            move |s: &S, i| row_el::<S>(s, i, row_h),
+        );
+    if let Some(version) = s.files().rows_version {
+        rows = rows
+            .virtual_rows_version(version)
+            .virtual_rows_append_only();
+    }
+    rows = rows.on_visible_rows(|s: &mut S, range| {
+        s.files_mut().set_visible(range);
+        // Bookkeeping only: the view does not read the range, so no extra run.
+        false
+    });
+
+    root.child(
+        col()
+            .key("files/list/viewport")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_layout(|s: &mut S, r: [f32; 4]| {
+                let _ = s.files_mut().list.update_viewport(r[3]);
+            })
+            .child(rows),
+    )
+}
+
+fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
+    let Some(entry) = s.entries().get(i) else {
+        return row().h(row_h);
+    };
+    let p = s.palette();
+    let flags = row_flags(s.files(), entry, s.view_focused());
+    let size = format_size(entry.size);
+
+    let mut r = row()
+        .key(format!("list/{}", entry.path.display()))
+        .role("option")
+        .checked(flags.selected)
+        .w_full()
+        .h(row_h)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .child(entry_icon(s, entry, 20.0).a11y_hidden())
+        .child(
+            text(entry.display_name())
+                .font(TYPE_BODY.rune())
+                .color(name_color(p, flags))
+                .max_lines(1)
+                .grow(1.0)
+                .shrink(),
+        );
+    if flags.symlink {
+        r = r.child(symlink_badge(p).a11y_hidden());
+    }
+    r = r.child(
+        text(size)
+            .font(mono_style())
+            .color(p.text_muted.to_rune())
+            .align(Align::End)
+            .max_lines(1),
+    );
+    r = style_row(r, p, flags);
+    if !flags.selected && !flags.drag_over {
+        r = r.press_fill(p.surface_active.to_rune());
+    }
+    let press_path = entry.path.clone();
+    r = r.on_press(move |s: &mut S, tx: &mut Tx| {
+        let mods = tx.mods();
+        let (files, entries) = s.split_mut();
+        if entries.iter().any(|e| e.path == press_path) {
+            files.selection.click(&press_path, mods, entries);
+        }
+    });
+    let open_path = entry.path.clone();
+    let menu_path = entry.path.clone();
+    r.on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
+        .on_secondary_press(move |s: &mut S, _press, _tx| {
+            let (files, entries) = s.split_mut();
+            if entries.iter().any(|e| e.path == menu_path)
+                && !files.selection.is_selected(&menu_path)
+            {
+                files.selection.select_only(&menu_path);
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_state_starts_unmeasured() {
+        let state = ListState::new();
+        assert_eq!(state.viewport_h, 0.0);
+    }
+
+    #[test]
+    fn viewport_updates_ignore_subpixel_noise() {
+        let mut state = ListState::new();
+        assert!(state.update_viewport(260.0), "first measure applies");
+        assert!(!state.update_viewport(260.2));
+        assert!(state.update_viewport(261.0));
+        assert_eq!(state.viewport_h, 261.0);
+        assert!(state.update_viewport(f32::NAN));
+        assert_eq!(state.viewport_h, 0.0);
+    }
+}
