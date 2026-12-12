@@ -1,0 +1,347 @@
+//! Volume snapshot and hotplug integration.
+//!
+//! On Linux the list comes from `/proc/self/mountinfo` (the truth about what is
+//! mounted) and is enriched with `sysinfo` disk information (capacity, removable
+//! flag) plus `statvfs` for mounts sysinfo does not list (tmpfs). Pseudo
+//! filesystems and system tmpfs are filtered out per features §1.1.
+//!
+//! udisks2 integration (signals, unmount, eject) lives in [`udisks2`] and is only
+//! compiled on Linux; the stubs here return [`MountError::UdisksUnavailable`].
+
+pub mod mountinfo;
+
+#[cfg(target_os = "linux")]
+pub mod udisks2;
+
+use std::path::{Path, PathBuf};
+
+use crate::events::Volume;
+use mountinfo::{MountRecord, USER_MEDIA_DIRS};
+
+/// Errors from mount/volume actions.
+#[derive(Debug, thiserror::Error)]
+pub enum MountError {
+    #[error("udisks2 is not available on this system")]
+    UdisksUnavailable,
+    #[error("not a block-device mount: {0}")]
+    NotABlockDevice(PathBuf),
+    #[error("udisks2/dbus error: {0}")]
+    Dbus(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// Capacity and removability for one mount point, from `sysinfo` or `statvfs`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub mount_point: PathBuf,
+    pub total: u64,
+    pub available: u64,
+    pub removable: bool,
+}
+
+/// Snapshot of the user-facing mounted volumes, ready for `UiEvent::VolumesChanged`.
+///
+/// Blocking (reads the mount table and stats every disk): call it from a worker
+/// and publish the result as an event.
+pub fn snapshot() -> Vec<Volume> {
+    let disks = disk_spaces();
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut volumes = {
+        #[cfg(target_os = "linux")]
+        {
+            let mounts = read_mountinfo();
+            if mounts.is_empty() {
+                // mountinfo unreadable (container, permission): do not hide every
+                // drive, fall back to what sysinfo reported.
+                volumes_from_disks(&disks)
+            } else {
+                let records = mountinfo::user_facing_mounts(&mounts);
+                volumes_from_mounts(&records, &disks, label_for)
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            volumes_from_disks(&disks)
+        }
+    };
+    #[cfg(target_os = "linux")]
+    fill_missing_capacity(&mut volumes);
+    volumes
+}
+
+/// Merge already-filtered mount records with disk capacity information.
+///
+/// `label` lets the caller resolve a human-readable label (e.g. from
+/// `/dev/disk/by-label`); returning `None` falls back to the device or mount point
+/// name. Removable is true when sysinfo says so or the mount lives under a media
+/// directory (`/mnt`, `/media`, `/run/media`).
+pub fn volumes_from_mounts<F>(
+    mounts: &[&MountRecord],
+    disks: &[DiskSpace],
+    mut label: F,
+) -> Vec<Volume>
+where
+    F: FnMut(&MountRecord) -> Option<String>,
+{
+    mounts
+        .iter()
+        .map(|record| {
+            let disk = disks
+                .iter()
+                .find(|disk| disk.mount_point == record.mount_point);
+            let removable = disk.is_some_and(|disk| disk.removable)
+                || mountinfo::under(&record.mount_point, USER_MEDIA_DIRS);
+            Volume {
+                id: record.mount_point.to_string_lossy().into_owned(),
+                label: label(record).unwrap_or_else(|| default_label(record)),
+                mount_point: record.mount_point.clone(),
+                fs_type: Some(record.fs_type.clone()),
+                total_bytes: disk.map(|disk| disk.total),
+                free_bytes: disk.map(|disk| disk.available),
+                removable,
+            }
+        })
+        .collect()
+}
+
+/// Fallback volume list from sysinfo disks alone (Windows drive letters, or a
+/// Linux system whose mount table could not be read).
+pub fn volumes_from_disks(disks: &[DiskSpace]) -> Vec<Volume> {
+    disks
+        .iter()
+        .map(|disk| Volume {
+            id: disk.mount_point.to_string_lossy().into_owned(),
+            label: disk.mount_point.to_string_lossy().into_owned(),
+            mount_point: disk.mount_point.clone(),
+            fs_type: None,
+            total_bytes: Some(disk.total),
+            free_bytes: Some(disk.available),
+            removable: disk.removable,
+        })
+        .collect()
+}
+
+fn default_label(record: &MountRecord) -> String {
+    if record.mount_point == Path::new("/") {
+        return "Filesystem".to_owned();
+    }
+    if record.source.starts_with("/dev/")
+        && let Some(name) = Path::new(&record.source).file_name()
+    {
+        return name.to_string_lossy().into_owned();
+    }
+    record
+        .mount_point
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| record.mount_point.to_string_lossy().into_owned())
+}
+
+fn disk_spaces() -> Vec<DiskSpace> {
+    let disks = match sysinfo::Disks::new_with_refreshed_list() {
+        Ok(disks) => disks,
+        Err(error) => {
+            tracing::warn!(%error, "could not enumerate disks");
+            return Vec::new();
+        }
+    };
+    disks
+        .iter()
+        .map(|disk| DiskSpace {
+            mount_point: disk.mount_point().to_path_buf(),
+            total: disk.total_space(),
+            available: disk.available_space(),
+            removable: disk.is_removable(),
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn read_mountinfo() -> Vec<MountRecord> {
+    match std::fs::read("/proc/self/mountinfo") {
+        // Lossy on purpose: one non-UTF-8 mount point must not hide every volume.
+        Ok(bytes) => mountinfo::parse(&String::from_utf8_lossy(&bytes)),
+        Err(error) => {
+            tracing::warn!(%error, "could not read /proc/self/mountinfo");
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn label_for(record: &MountRecord) -> Option<String> {
+    if !record.source.starts_with("/dev/") {
+        return None;
+    }
+    let source = std::fs::canonicalize(&record.source).ok()?;
+    let labels = std::fs::read_dir("/dev/disk/by-label").ok()?;
+    for entry in labels.flatten() {
+        if std::fs::canonicalize(entry.path()).ok().as_deref() == Some(source.as_path()) {
+            return entry.file_name().to_str().map(str::to_owned);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn fill_missing_capacity(volumes: &mut [Volume]) {
+    for volume in volumes {
+        if volume.total_bytes.is_some() {
+            continue;
+        }
+        if let Ok(stat) = rustix::fs::statvfs(volume.mount_point.as_path()) {
+            let unit = if stat.f_frsize > 0 {
+                stat.f_frsize
+            } else {
+                stat.f_bsize
+            };
+            volume.total_bytes = Some(stat.f_blocks.saturating_mul(unit));
+            volume.free_bytes = Some(stat.f_bavail.saturating_mul(unit));
+        }
+    }
+}
+// --- udisks2 boundary -------------------------------------------------------
+
+/// Whether udisks2 is reachable on the system bus (never assumed).
+#[cfg(target_os = "linux")]
+pub use udisks2::{
+    Listener as Udisks2Listener, available as udisks2_available, eject, mount, spawn_listener,
+    unmount,
+};
+
+/// Handle of a running udisks2 signal listener (non-Linux stub).
+#[cfg(not(target_os = "linux"))]
+pub struct Udisks2Listener;
+
+#[cfg(not(target_os = "linux"))]
+impl Udisks2Listener {
+    /// Ask the listener thread to stop.
+    pub fn stop(&self) {}
+}
+
+/// udisks2 is a Linux daemon.
+#[cfg(not(target_os = "linux"))]
+pub fn udisks2_available() -> bool {
+    false
+}
+
+/// Spawn the udisks2 listener (no-op without udisks2).
+#[cfg(not(target_os = "linux"))]
+pub fn spawn_listener(_tx: crossbeam_channel::Sender<()>) -> Option<Udisks2Listener> {
+    None
+}
+
+/// Ask udisks2 to mount `device` (requires caller confirmation in the UI).
+#[cfg(not(target_os = "linux"))]
+pub fn mount(_device: &str) -> Result<(), MountError> {
+    Err(MountError::UdisksUnavailable)
+}
+
+/// Ask udisks2 to unmount `mount_point` (requires caller confirmation in the UI).
+#[cfg(not(target_os = "linux"))]
+pub fn unmount(_mount_point: &Path) -> Result<(), MountError> {
+    Err(MountError::UdisksUnavailable)
+}
+
+/// Ask udisks2 to eject `device` (requires caller confirmation in the UI).
+#[cfg(not(target_os = "linux"))]
+pub fn eject(_device: &str) -> Result<(), MountError> {
+    Err(MountError::UdisksUnavailable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn records(text: &str) -> Vec<MountRecord> {
+        mountinfo::parse(text)
+    }
+
+    #[test]
+    fn merges_capacity_and_labels() {
+        let mounts = records(
+            "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n\
+             30 22 8:17 / /run/media/me/USB rw - vfat /dev/sdb1 rw\n\
+             29 22 0:10 / /run/media/me/TMP rw - tmpfs tmpfs rw\n",
+        );
+        let refs = mountinfo::user_facing_mounts(&mounts);
+        let disks = vec![
+            DiskSpace {
+                mount_point: "/".into(),
+                total: 500,
+                available: 100,
+                removable: false,
+            },
+            DiskSpace {
+                mount_point: "/run/media/me/USB".into(),
+                total: 64,
+                available: 32,
+                removable: true,
+            },
+        ];
+        let volumes = volumes_from_mounts(&refs, &disks, |record| {
+            (record.source == "/dev/sdb1").then(|| "KINGSTON".to_owned())
+        });
+
+        assert_eq!(volumes.len(), 3);
+        let root = &volumes[0];
+        assert_eq!(root.mount_point, Path::new("/"));
+        assert_eq!(root.label, "Filesystem");
+        assert_eq!(root.fs_type.as_deref(), Some("ext4"));
+        assert_eq!((root.total_bytes, root.free_bytes), (Some(500), Some(100)));
+        assert!(!root.removable);
+
+        let usb = volumes
+            .iter()
+            .find(|v| v.mount_point == Path::new("/run/media/me/USB"))
+            .unwrap();
+        assert_eq!(usb.label, "KINGSTON");
+        assert_eq!((usb.total_bytes, usb.free_bytes), (Some(64), Some(32)));
+        assert!(usb.removable);
+
+        // No sysinfo entry: capacity unknown, but the media path still marks it removable.
+        let tmp = volumes
+            .iter()
+            .find(|v| v.mount_point == Path::new("/run/media/me/TMP"))
+            .unwrap();
+        assert_eq!(tmp.total_bytes, None);
+        assert!(tmp.removable);
+        assert_eq!(tmp.fs_type.as_deref(), Some("tmpfs"));
+    }
+
+    #[test]
+    fn default_labels_use_device_then_mount_point() {
+        let mounts = records(
+            "1 1 8:1 / /mnt/data rw - ext4 /dev/sdc1 rw\n\
+             2 1 0:2 / /mnt/plain rw - tmpfs tmpfs rw\n",
+        );
+        let refs = mountinfo::user_facing_mounts(&mounts);
+        let volumes = volumes_from_mounts(&refs, &[], |_| None);
+        assert_eq!(volumes[0].label, "sdc1");
+        assert_eq!(volumes[1].label, "plain");
+    }
+
+    #[test]
+    fn windows_style_drive_list_from_disks() {
+        let disks = vec![
+            DiskSpace {
+                mount_point: "C:\\".into(),
+                total: 1000,
+                available: 400,
+                removable: false,
+            },
+            DiskSpace {
+                mount_point: "D:\\".into(),
+                total: 2000,
+                available: 1500,
+                removable: true,
+            },
+        ];
+        let volumes = volumes_from_disks(&disks);
+        assert_eq!(volumes.len(), 2);
+        assert_eq!(volumes[0].mount_point, Path::new("C:\\"));
+        assert_eq!(volumes[1].total_bytes, Some(2000));
+        assert!(volumes[1].removable);
+    }
+}
