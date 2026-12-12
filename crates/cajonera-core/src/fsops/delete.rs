@@ -1,0 +1,101 @@
+//! Permanent delete: recursive, cancellable, never follows symlinks.
+
+use std::fs;
+use std::path::Path;
+
+use super::{FlowError, Job, PlanPair, map_io};
+
+impl Job<'_> {
+    pub(crate) fn delete_pairs(&mut self, pairs: &[PlanPair]) {
+        for pair in pairs {
+            if self.check_cancel().is_err() {
+                return;
+            }
+            match self.remove_path(&pair.source) {
+                Ok(()) => {}
+                Err(flow) => {
+                    if !self.handle(flow) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Remove one entry recursively, counting it in progress.
+    pub(crate) fn remove_path(&mut self, path: &Path) -> Result<(), FlowError> {
+        self.remove_path_counting(path, true)
+    }
+
+    /// Remove one entry recursively. `count` controls progress accounting so a move can
+    /// clean the source after the copy already reported the entries.
+    pub(crate) fn remove_path_counting(
+        &mut self,
+        path: &Path,
+        count: bool,
+    ) -> Result<(), FlowError> {
+        self.check_cancel()?;
+        let meta =
+            fs::symlink_metadata(path).map_err(|error| FlowError::Io(map_io(path, error)))?;
+
+        if meta.is_dir() && !meta.file_type().is_symlink() {
+            let entries = fs::read_dir(path).map_err(|error| FlowError::Io(map_io(path, error)))?;
+            for entry in entries {
+                self.check_cancel()?;
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        self.record(map_io(path, error));
+                        continue;
+                    }
+                };
+                match self.remove_path_counting(&entry.path(), count) {
+                    Ok(()) => {}
+                    Err(FlowError::Cancel) => return Err(FlowError::Cancel),
+                    Err(flow) => {
+                        if !self.handle(flow) {
+                            return Err(FlowError::Cancel);
+                        }
+                    }
+                }
+            }
+            clear_readonly(path);
+            fs::remove_dir(path).map_err(|error| FlowError::Io(map_io(path, error)))?;
+        } else {
+            super::remove_file_force(path).map_err(|error| FlowError::Io(map_io(path, error)))?;
+        }
+
+        if count {
+            self.progress.files_done += 1;
+            // count_tree only adds bytes for non-directories; match it so the reported
+            // totals can actually be reached.
+            if !meta.is_dir() {
+                self.progress.bytes_done += meta.len();
+            }
+        }
+        self.set_current(path);
+        self.emit(false);
+        Ok(())
+    }
+}
+
+/// Read-only attributes block deletion on Windows; clear them best effort.
+fn clear_readonly(path: &Path) {
+    #[cfg(windows)]
+    {
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            let mut permissions = meta.permissions();
+            if permissions.readonly() {
+                // Windows-only: clears FILE_ATTRIBUTE_READONLY. The Unix caveat of
+                // `set_readonly(false)` (making the file world-writable) cannot apply.
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                let _ = fs::set_permissions(path, permissions);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+}

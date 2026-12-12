@@ -1,0 +1,265 @@
+//! Filesystem operations worker: one operation at a time, cancellable, with
+//! progress and conflict events routed to the UI.
+//!
+//! The engine in [`crate::fsops`] is synchronous. This module owns its thread, the
+//! per-operation control block (cancel token + conflict answer channel) and the
+//! progress sink that coalesces events into the UI channel.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
+use parking_lot::Mutex;
+
+use crate::events::{ConflictDecision, FsOpRequest, OpConflict, OpProgress, UiEvent};
+use crate::fsops::{ConflictAnswer, ConflictResolver, Journal, OpContext, ProgressSink, run};
+use crate::ids::{CancelToken, OpId};
+
+use super::{Config, CoreError, Shared};
+
+/// How long a producer waits for room in the ops queue before re-checking shutdown.
+const QUEUE_POLL: Duration = Duration::from_millis(50);
+/// How often a waiting conflict re-checks cancellation.
+const CONFLICT_POLL: Duration = Duration::from_millis(50);
+
+struct OpControl {
+    cancel: CancelToken,
+    decisions: Sender<ConflictAnswer>,
+}
+
+/// The control blocks of the running (and queued) operations. Shared with the
+/// dispatcher so CancelOp and ResolveConflict never wait behind the running job.
+#[derive(Clone, Default)]
+pub(crate) struct OpRegistry {
+    controls: Arc<Mutex<HashMap<OpId, OpControl>>>,
+}
+
+impl OpRegistry {
+    /// Cancel one operation; returns whether it was known.
+    pub(crate) fn cancel(&self, id: OpId) -> bool {
+        let token = self.controls.lock().get(&id).map(|op| op.cancel.clone());
+        match token {
+            Some(token) => {
+                token.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Answer one pending conflict; returns whether the operation is waiting.
+    pub(crate) fn resolve(&self, id: OpId, decision: ConflictDecision, apply_to_all: bool) -> bool {
+        let sender = self.controls.lock().get(&id).map(|op| op.decisions.clone());
+        match sender {
+            Some(sender) => sender
+                .try_send(ConflictAnswer {
+                    decision,
+                    apply_to_all,
+                })
+                .is_ok(),
+            None => false,
+        }
+    }
+
+    /// Cancel every operation (shutdown).
+    pub(crate) fn cancel_all(&self) {
+        let tokens: Vec<CancelToken> = self
+            .controls
+            .lock()
+            .values()
+            .map(|op| op.cancel.clone())
+            .collect();
+        for token in tokens {
+            token.cancel();
+        }
+    }
+}
+
+enum OpsJob {
+    Run {
+        id: OpId,
+        request: FsOpRequest,
+    },
+    /// Launch the desktop default application; blocking on Linux.
+    OpenPath(PathBuf),
+}
+
+/// Front-end of the operations worker.
+pub(crate) struct OpsWorker {
+    queue: Sender<OpsJob>,
+    registry: OpRegistry,
+}
+
+impl OpsWorker {
+    pub(crate) fn start(
+        config: &Config,
+        shared: Arc<Shared>,
+    ) -> Result<(Self, JoinHandle<()>), CoreError> {
+        let (queue, jobs) = bounded::<OpsJob>(16);
+        let registry = OpRegistry::default();
+        let worker_registry = registry.clone();
+        let state_dir = config.state_dir.clone();
+        let handle = std::thread::Builder::new()
+            .name("cajonera-ops".to_owned())
+            .spawn(move || ops_worker(jobs, shared, worker_registry, state_dir))?;
+        Ok((Self { queue, registry }, handle))
+    }
+
+    pub(crate) fn registry(&self) -> OpRegistry {
+        self.registry.clone()
+    }
+
+    /// Queue one operation. A full queue applies backpressure to the dispatcher, not
+    /// to the UI thread.
+    pub(crate) fn run(&self, shared: &Shared, id: OpId, request: FsOpRequest) {
+        self.enqueue(shared, OpsJob::Run { id, request });
+    }
+
+    /// Queue one desktop launch. It runs on the operations worker, so a slow
+    /// xdg-open / portal round trip never touches the UI thread.
+    pub(crate) fn open(&self, shared: &Shared, path: PathBuf) {
+        self.enqueue(shared, OpsJob::OpenPath(path));
+    }
+
+    fn enqueue(&self, shared: &Shared, mut job: OpsJob) {
+        loop {
+            match self.queue.send_timeout(job, QUEUE_POLL) {
+                Ok(()) => return,
+                Err(crossbeam_channel::SendTimeoutError::Timeout(returned)) => {
+                    if shared.cancelled() {
+                        return;
+                    }
+                    job = returned;
+                }
+                Err(crossbeam_channel::SendTimeoutError::Disconnected(_)) => return,
+            }
+        }
+    }
+}
+
+fn ops_worker(
+    jobs: Receiver<OpsJob>,
+    shared: Arc<Shared>,
+    registry: OpRegistry,
+    state_dir: Option<PathBuf>,
+) {
+    while let Ok(job) = jobs.recv() {
+        if shared.cancelled() {
+            break;
+        }
+        match job {
+            OpsJob::Run { id, request } => {
+                run_op(&shared, &registry, state_dir.as_deref(), id, request)
+            }
+            OpsJob::OpenPath(path) => {
+                if let Err(error) = crate::desktop::open_path(&path) {
+                    shared.try_send(UiEvent::Toast(crate::events::Toast {
+                        level: crate::events::ToastLevel::Error,
+                        message: format!("could not open {}: {error}", path.display()),
+                    }));
+                }
+            }
+        }
+    }
+}
+
+fn run_op(
+    shared: &Arc<Shared>,
+    registry: &OpRegistry,
+    state_dir: Option<&std::path::Path>,
+    id: OpId,
+    request: FsOpRequest,
+) {
+    let cancel = CancelToken::default();
+    let (decisions_tx, decisions_rx) = bounded(4);
+    registry.controls.lock().insert(
+        id,
+        OpControl {
+            cancel: cancel.clone(),
+            decisions: decisions_tx,
+        },
+    );
+
+    let mut resolver = UiResolver {
+        shared,
+        decisions: decisions_rx,
+    };
+    let mut progress = UiProgress { shared };
+    // Journaling is best effort: an unwritable state directory must never block the
+    // operation the user asked for.
+    let mut journal = state_dir.and_then(|dir| match Journal::open(dir, id) {
+        Ok(journal) => Some(journal),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                state_dir = %dir.display(),
+                "could not open the operation journal; the operation continues without one"
+            );
+            None
+        }
+    });
+
+    let outcome = {
+        let mut ctx = OpContext::new(id, cancel.clone(), &mut resolver, &mut progress);
+        if let Some(journal) = journal.as_mut() {
+            ctx = ctx.with_journal(journal);
+        }
+        run(request, &mut ctx)
+    };
+
+    registry.controls.lock().remove(&id);
+    // A finished operation with nothing left to recover should not leave a journal
+    // behind; an interrupted one (or one whose temps survived) keeps it for recovery.
+    if let Some(journal) = journal
+        && let Err(error) = journal.discard_if_settled()
+    {
+        tracing::debug!(%error, "could not prune the operation journal");
+    }
+    shared.send(UiEvent::OpFinished(outcome));
+}
+
+/// Shows the conflict dialog and waits for the answer, cancellably.
+struct UiResolver<'a> {
+    shared: &'a Arc<Shared>,
+    decisions: Receiver<ConflictAnswer>,
+}
+
+impl ConflictResolver for UiResolver<'_> {
+    fn decide(&mut self, conflict: &OpConflict, cancel: &CancelToken) -> ConflictAnswer {
+        let give_up = || ConflictAnswer {
+            decision: ConflictDecision::Cancel,
+            apply_to_all: false,
+        };
+        if cancel.is_cancelled() || self.shared.cancelled() {
+            return give_up();
+        }
+        if !self.shared.send(UiEvent::OpConflict(conflict.clone())) {
+            return give_up();
+        }
+        loop {
+            match self.decisions.recv_timeout(CONFLICT_POLL) {
+                Ok(answer) => return answer,
+                Err(RecvTimeoutError::Timeout) => {
+                    if cancel.is_cancelled() || self.shared.cancelled() {
+                        return give_up();
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return give_up(),
+            }
+        }
+    }
+}
+
+/// Coalesced progress: dropped when the UI channel is full instead of slowing the op.
+struct UiProgress<'a> {
+    shared: &'a Arc<Shared>,
+}
+
+impl ProgressSink for UiProgress<'_> {
+    fn progress(&mut self, progress: OpProgress) {
+        self.shared.try_send(UiEvent::OpProgress(progress));
+    }
+}

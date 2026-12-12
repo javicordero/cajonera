@@ -1,0 +1,513 @@
+//! Copy and duplicate: recursive, conflict-aware, cancellable, atomic per file.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::Path;
+
+use crate::events::FsError;
+use crate::model::EntryKind;
+
+use super::{
+    FlowError, Job, NameStyle, PlanPair, Stop, TargetAction, kind_of, map_io, unique_name,
+};
+
+/// Copy chunk size mandated by the architecture.
+pub(crate) const CHUNK: usize = 64 * 1024;
+
+impl Job<'_> {
+    pub(crate) fn copy_pairs(&mut self, pairs: &[PlanPair]) {
+        for pair in pairs {
+            if self.check_cancel().is_err() {
+                return;
+            }
+            match self.copy_one(&pair.source, &pair.target, false) {
+                Ok(()) => {}
+                Err(flow) => {
+                    if !self.handle(flow) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn duplicate_pairs(&mut self, pairs: &[PlanPair]) {
+        for pair in pairs {
+            if self.check_cancel().is_err() {
+                return;
+            }
+            match self.copy_one(&pair.source, &pair.target, true) {
+                Ok(()) => {}
+                Err(flow) => {
+                    if !self.handle(flow) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Copy one top-level entry. `auto_name` skips the conflict dialog and picks a
+    /// `name (copy)` variant (Duplicate).
+    fn copy_one(&mut self, source: &Path, target: &Path, auto_name: bool) -> Result<(), FlowError> {
+        let source_meta =
+            fs::symlink_metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let source_kind = kind_of(&source_meta);
+
+        // Pasting a copy into the same directory (same inode) auto-suffixes instead of
+        // showing a conflict dialog; Duplicate always auto-names.
+        let target_exists = fs::symlink_metadata(target).is_ok();
+        let same_inode = target_exists && same_file::is_same_file(source, target).unwrap_or(false);
+        let action = if target_exists && (auto_name || same_inode) {
+            let parent = target.parent().unwrap_or_else(|| Path::new("."));
+            let name = target.file_name().unwrap_or_default();
+            TargetAction::Create(unique_name(
+                parent,
+                name,
+                NameStyle::Copy,
+                source_kind == EntryKind::Dir,
+            ))
+        } else {
+            self.resolve_target(source, target)?
+        };
+
+        match action {
+            TargetAction::Skip => Ok(()),
+            TargetAction::Merge(target) => self.copy_merge(source, &target),
+            TargetAction::Create(target) => {
+                self.copy_into(source, &source_meta, source_kind, &target, false)
+            }
+            TargetAction::Overwrite(target) => {
+                self.copy_into(source, &source_meta, source_kind, &target, true)
+            }
+        }
+    }
+
+    fn copy_into(
+        &mut self,
+        source: &Path,
+        source_meta: &fs::Metadata,
+        source_kind: EntryKind,
+        target: &Path,
+        overwrite: bool,
+    ) -> Result<(), FlowError> {
+        match source_kind {
+            EntryKind::Dir => {
+                if overwrite && fs::symlink_metadata(target).is_ok() {
+                    self.copy_dir_replacing(source, target)
+                } else {
+                    self.copy_dir_new(source, target)
+                }
+            }
+            EntryKind::Symlink if !self.options.follow_symlinks => {
+                self.copy_symlink(source, target, overwrite)
+            }
+            EntryKind::Symlink => {
+                // Follow the link: copy what it points at.
+                match fs::metadata(source) {
+                    Ok(meta) if meta.is_dir() => {
+                        if overwrite && fs::symlink_metadata(target).is_ok() {
+                            self.copy_dir_replacing(source, target)
+                        } else {
+                            self.copy_dir_new(source, target)
+                        }
+                    }
+                    Ok(meta) => self.copy_file_with_meta(source, target, overwrite, &meta),
+                    Err(error) => Err(FlowError::Io(map_io(source, error))),
+                }
+            }
+            EntryKind::File => self.copy_file_with_meta(source, target, overwrite, source_meta),
+            EntryKind::Other => Err(FlowError::Io(special_file_error(source))),
+        }
+    }
+
+    /// Copy a directory that does not exist yet at the destination.
+    pub(crate) fn copy_dir_new(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+        self.check_cancel()?;
+        fs::create_dir(target).map_err(|error| FlowError::Io(map_io(target, error)))?;
+        self.progress.files_done += 1;
+        self.set_current(target);
+        self.emit(false);
+
+        let entries = fs::read_dir(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+
+        // Track only the current traversal path (insert/remove) so a loop is broken
+        // without skipping a directory legitimately copied twice.
+        let visited_id = file_id::get_file_id(source).ok();
+        if let Some(id) = visited_id
+            && !self.visited.insert(id)
+        {
+            return Ok(()); // already on this path: a loop, stop here
+        }
+
+        for entry in entries {
+            self.check_cancel()?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.record(map_io(source, error));
+                    continue;
+                }
+            };
+            let child_source = entry.path();
+            let child_target = target.join(entry.file_name());
+            match self.copy_one(&child_source, &child_target, false) {
+                Ok(()) => {}
+                Err(flow) => {
+                    if !self.handle(flow) {
+                        if let Some(id) = visited_id {
+                            self.visited.remove(&id);
+                        }
+                        return Err(FlowError::Cancel);
+                    }
+                }
+            }
+        }
+
+        if let Some(id) = visited_id {
+            self.visited.remove(&id);
+        }
+        self.apply_dir_metadata(source, target);
+        Ok(())
+    }
+
+    /// Merge the contents of `source` into the existing directory `target`.
+    fn copy_merge(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+        self.check_cancel()?;
+        let meta =
+            fs::symlink_metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        let entries = fs::read_dir(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let visited_id = file_id::get_file_id(source).ok();
+        if let Some(id) = visited_id
+            && !self.visited.insert(id)
+        {
+            return Ok(());
+        }
+        for entry in entries {
+            self.check_cancel()?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.record(map_io(source, error));
+                    continue;
+                }
+            };
+            let child_source = entry.path();
+            let child_target = target.join(entry.file_name());
+            match self.copy_one(&child_source, &child_target, false) {
+                Ok(()) => {}
+                Err(flow) => {
+                    if !self.handle(flow) {
+                        if let Some(id) = visited_id {
+                            self.visited.remove(&id);
+                        }
+                        return Err(FlowError::Cancel);
+                    }
+                }
+            }
+        }
+        if let Some(id) = visited_id {
+            self.visited.remove(&id);
+        }
+        Ok(())
+    }
+
+    /// Copy one regular file through a temporary file in the destination directory.
+    pub(crate) fn copy_file(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        overwrite: bool,
+    ) -> Result<(), FlowError> {
+        let meta = fs::metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        self.copy_file_with_meta(source, target, overwrite, &meta)
+    }
+
+    fn copy_file_with_meta(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        overwrite: bool,
+        meta: &fs::Metadata,
+    ) -> Result<(), FlowError> {
+        if !meta.is_file() {
+            return Err(FlowError::Io(special_file_error(source)));
+        }
+        let parent = target.parent().ok_or_else(|| {
+            FlowError::Io(FsError::Io {
+                path: target.to_path_buf(),
+                source: io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"),
+            })
+        })?;
+        self.set_current(source);
+
+        let temp = tempfile::Builder::new()
+            .prefix(&format!(".cajonera-{}-", self.id.0))
+            .suffix(".tmp")
+            .tempfile_in(parent)
+            .map_err(|error| FlowError::Io(map_io(parent, error)))?;
+        let temp_path_recorded = temp.path().to_path_buf();
+        if let Some(journal) = self.journal.as_deref_mut() {
+            journal.temp_file(&temp_path_recorded);
+        }
+
+        let mut reader =
+            File::open(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        // Reuse the job buffer: a job with 100k small files should not allocate 64 KiB
+        // per file. It is put back even when the stream fails.
+        let mut buffer = std::mem::take(&mut self.buffer);
+        if buffer.len() < CHUNK {
+            buffer.resize(CHUNK, 0);
+        }
+        let streamed = {
+            let mut writer = temp.as_file();
+            self.copy_stream(&mut reader, &mut writer, source, target, &mut buffer)
+        };
+        self.buffer = buffer;
+        streamed?;
+        temp.as_file()
+            .sync_all()
+            .map_err(|error| fatal_io(target, error))?;
+
+        if self.options.preserve_metadata {
+            let _ = fs::set_permissions(temp.path(), meta.permissions());
+            if let Ok(modified) = meta.modified() {
+                let _ = std::fs::set_times(
+                    temp.path(),
+                    std::fs::FileTimes::new().set_modified(modified),
+                );
+            }
+            #[cfg(unix)]
+            copy_xattrs(source, temp.path());
+        }
+
+        let temp_path = temp.into_temp_path();
+        let renamed = if overwrite {
+            super::atomic_replace_file(&temp_path, target)
+        } else {
+            fs::rename(&temp_path, target)
+        };
+        match renamed {
+            Ok(()) => {
+                let _ = temp_path.keep();
+                self.journal_temp_removed(&temp_path_recorded);
+                super::fsync_parent(parent);
+                self.progress.files_done += 1;
+                self.emit(false);
+                Ok(())
+            }
+            Err(error) => {
+                drop(temp_path);
+                self.journal_temp_removed(&temp_path_recorded);
+                Err(fatal_io(target, error))
+            }
+        }
+    }
+
+    /// Stream one file into `writer` in cancel-checked chunks, reporting progress.
+    fn copy_stream(
+        &mut self,
+        reader: &mut File,
+        writer: &mut dyn Write,
+        source: &Path,
+        target: &Path,
+        buffer: &mut [u8],
+    ) -> Result<(), FlowError> {
+        loop {
+            if self.cancel.is_cancelled() {
+                self.stop(Stop::Cancelled);
+                return Err(FlowError::Cancel);
+            }
+            let read = reader
+                .read(buffer)
+                .map_err(|error| FlowError::Io(map_io(source, error)))?;
+            if read == 0 {
+                return Ok(());
+            }
+            writer
+                .write_all(&buffer[..read])
+                .map_err(|error| fatal_io(target, error))?;
+            self.progress.bytes_done += read as u64;
+            self.emit(false);
+        }
+    }
+
+    /// Copy a symlink as a symlink (never traversed by default).
+    pub(crate) fn copy_symlink(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        overwrite: bool,
+    ) -> Result<(), FlowError> {
+        let link_target =
+            fs::read_link(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let parent = target.parent().ok_or_else(|| {
+            FlowError::Io(FsError::Io {
+                path: target.to_path_buf(),
+                source: io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"),
+            })
+        })?;
+        self.set_current(source);
+
+        let reservation = tempfile::Builder::new()
+            .prefix(&format!(".cajonera-{}-", self.id.0))
+            .suffix(".tmp")
+            .tempfile_in(parent)
+            .map_err(|error| FlowError::Io(map_io(parent, error)))?;
+        let temp_path = reservation.into_temp_path();
+        fs::remove_file(&temp_path).map_err(|error| FlowError::Io(map_io(&temp_path, error)))?;
+        let temp_recorded = temp_path.to_path_buf();
+        if let Some(journal) = self.journal.as_deref_mut() {
+            journal.temp_file(&temp_recorded);
+        }
+        // From here on a drop removes the temporary link, never the target.
+        create_symlink(&link_target, &temp_path, source)?;
+
+        let renamed = if overwrite {
+            super::atomic_replace_file(&temp_path, target)
+        } else {
+            fs::rename(&temp_path, target)
+        };
+        match renamed {
+            Ok(()) => {
+                let _ = temp_path.keep();
+                self.journal_temp_removed(&temp_recorded);
+                self.progress.files_done += 1;
+                self.emit(false);
+                Ok(())
+            }
+            Err(error) => {
+                drop(temp_path);
+                self.journal_temp_removed(&temp_recorded);
+                Err(FlowError::Io(map_io(target, error)))
+            }
+        }
+    }
+
+    /// Replace an existing directory with a copy of `source` without touching the
+    /// destination until the new tree is complete. The copy is staged beside the target
+    /// and swapped in, keeping the old tree until the swap succeeds, so a cancel or a
+    /// failure mid-copy never loses the destination.
+    fn copy_dir_replacing(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+        let parent = target.parent().unwrap_or_else(|| Path::new("."));
+        let prefix = format!(".cajonera-{}-", self.id.0);
+        let staging = super::reserved_temp_path(parent, &prefix, ".tmp")
+            .map_err(|error| FlowError::Io(map_io(parent, error)))?;
+        if let Some(journal) = self.journal.as_deref_mut() {
+            journal.temp_file(&staging);
+        }
+        if let Err(flow) = self.copy_dir_new(source, &staging) {
+            super::remove_path_best_effort(&staging);
+            self.journal_temp_removed(&staging);
+            return Err(flow);
+        }
+        match super::swap_into_place(&staging, target, &prefix, self.journal.as_deref_mut()) {
+            Ok(backup) => {
+                if let Some(backup) = backup {
+                    super::remove_path_best_effort(&backup);
+                    self.journal_temp_removed(&backup);
+                }
+                self.journal_temp_removed(&staging);
+                Ok(())
+            }
+            Err(error) => {
+                super::remove_path_best_effort(&staging);
+                self.journal_temp_removed(&staging);
+                Err(FlowError::Io(map_io(target, error)))
+            }
+        }
+    }
+
+    fn apply_dir_metadata(&mut self, source: &Path, target: &Path) {
+        if !self.options.preserve_metadata {
+            return;
+        }
+        if let Ok(meta) = fs::metadata(source) {
+            let _ = fs::set_permissions(target, meta.permissions());
+            if let Ok(modified) = meta.modified() {
+                let _ =
+                    std::fs::set_times(target, std::fs::FileTimes::new().set_modified(modified));
+            }
+            #[cfg(unix)]
+            copy_xattrs(source, target);
+        }
+    }
+}
+
+/// An IO failure while writing the destination: disk full, a vanished destination or a
+/// disconnected device aborts the job; everything else is a per-file error.
+fn fatal_io(path: &Path, error: io::Error) -> FlowError {
+    let device_gone = is_device_gone(&error);
+    let mapped = map_io(path, error);
+    match mapped {
+        FsError::NoSpace | FsError::NotFound { .. } => FlowError::Fatal(mapped),
+        other if device_gone => FlowError::Fatal(other),
+        other => FlowError::Io(other),
+    }
+}
+
+/// The destination volume disappeared (USB unplugged, network share lost): abort instead
+/// of reporting one error per remaining file.
+fn is_device_gone(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        matches!(error.raw_os_error(), Some(6) | Some(19)) // ENXIO, ENODEV
+    }
+    #[cfg(windows)]
+    {
+        // ERROR_NOT_READY, ERROR_BAD_NETPATH, ERROR_DEVICE_NOT_CONNECTED.
+        matches!(error.raw_os_error(), Some(21) | Some(53) | Some(1167))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+fn special_file_error(path: &Path) -> FsError {
+    FsError::Io {
+        path: path.to_path_buf(),
+        source: io::Error::new(io::ErrorKind::InvalidInput, "special file skipped"),
+    }
+}
+
+fn create_symlink(target: &Path, link: &Path, original: &Path) -> Result<(), FlowError> {
+    #[cfg(unix)]
+    {
+        let _ = original;
+        std::os::unix::fs::symlink(target, link).map_err(|error| FlowError::Io(map_io(link, error)))
+    }
+    #[cfg(windows)]
+    {
+        let is_dir = fs::metadata(original)
+            .map(|meta| meta.is_dir())
+            .unwrap_or(false);
+        let result = if is_dir {
+            std::os::windows::fs::symlink_dir(target, link)
+        } else {
+            std::os::windows::fs::symlink_file(target, link)
+        };
+        result.map_err(|error| FlowError::Io(map_io(link, error)))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link, original);
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn copy_xattrs(source: &Path, target: &Path) {
+    let Ok(names) = xattr::list(source) else {
+        return;
+    };
+    for name in names {
+        if let Ok(Some(value)) = xattr::get(source, &name) {
+            let _ = xattr::set(target, &name, &value);
+        }
+    }
+}

@@ -1,0 +1,939 @@
+//! Filesystem operations engine: copy, move, duplicate, trash, restore, delete, rename and
+//! create.
+//!
+//! The engine is synchronous and free of UI types. A worker calls [`run`] with an
+//! [`OpContext`] that supplies cancellation, a conflict resolver, a progress sink and an
+//! optional journal. Requests and results use the shared contracts in [`crate::events`].
+//!
+//! Rules implemented here (architecture §7, features §4):
+//! - validate before touching the disk: sources exist, the destination is not inside a
+//!   source, the destination directory is writable/creatable and names are valid;
+//! - never overwrite without a decision or an explicit policy;
+//! - files are copied into `.cajonera-<opid>-<rand>.tmp` in the destination directory and
+//!   renamed into place, so a cancelled copy never leaves a truncated final file; a
+//!   replaced directory is staged and swapped in, keeping the old tree until the new one
+//!   is complete;
+//! - symlinks are leaves unless `follow_symlinks` is set; directories keep a visited
+//!   `(dev, ino)` set to break loops;
+//! - per-file errors are aggregated, fatal errors (`ENOSPC`, destination vanished) abort;
+//! - cancellation is cooperative: between entries and inside every 64 KiB copy chunk.
+
+mod conflict;
+mod copy;
+mod create;
+mod delete;
+mod journal;
+mod move_op;
+mod progress;
+mod rename;
+#[cfg(test)]
+mod tests;
+mod trash;
+mod validate;
+
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use crate::events::{
+    ConflictDecision, ConflictMetadata, ConflictPolicy, Destination, FsError, FsOpRequest,
+    OpConflict, OpError, OpKind, OpOptions, OpOutcome, OpPhase, OpProgress, OpStatus,
+};
+use crate::ids::{CancelToken, OpId};
+use crate::model::EntryKind;
+
+pub use conflict::{
+    ChannelResolver, ConflictAnswer, ConflictResolver, NameStyle, PolicyResolver, ScriptedResolver,
+    unique_name,
+};
+pub use journal::{Journal, JournalRecord, JournalRecovery, PendingRename, RecoveredOp};
+pub use progress::{ProgressReporter, ProgressSink};
+pub use trash::TrashError;
+pub use validate::{canonicalize_lenient, validate};
+
+/// Typed errors raised while validating or starting an operation.
+#[derive(Debug, thiserror::Error)]
+pub enum FsOpsError {
+    #[error("source does not exist: {path}")]
+    SourceMissing {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("destination {destination} is inside source {source_path}")]
+    DestinationInsideSource {
+        source_path: PathBuf,
+        destination: PathBuf,
+    },
+    #[error("source and destination are the same file: {0}")]
+    SameFile(PathBuf),
+    #[error("not a directory: {0}")]
+    NotADirectory(PathBuf),
+    #[error("destination is read-only: {0}")]
+    ReadOnlyDestination(PathBuf),
+    #[error("invalid name {name:?}: {reason}")]
+    InvalidName { name: OsString, reason: String },
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+    #[error("trash is not available for {path}")]
+    TrashUnavailable {
+        path: PathBuf,
+        #[source]
+        source: ::trash::Error,
+    },
+    #[error("restore from trash is not available on this platform")]
+    RestoreUnavailable,
+    #[error("no trash item for {0}")]
+    TrashItemNotFound(PathBuf),
+    #[error("i/o error at {path}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+}
+
+impl FsOpsError {
+    /// Contract error reported through [`OpOutcome::errors`].
+    pub fn into_fs_error(self) -> FsError {
+        match self {
+            FsOpsError::SourceMissing { path, source } => map_io(&path, source),
+            FsOpsError::DestinationInsideSource { destination, .. } => FsError::Io {
+                path: destination,
+                source: io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a folder cannot be copied or moved into itself",
+                ),
+            },
+            FsOpsError::SameFile(path) => FsError::Io {
+                path,
+                source: io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "source and destination are the same file",
+                ),
+            },
+            FsOpsError::NotADirectory(path) => FsError::NotADirectory { path },
+            FsOpsError::ReadOnlyDestination(path) => FsError::ReadOnly { path },
+            FsOpsError::InvalidName { name, reason } => FsError::Io {
+                path: PathBuf::from(name),
+                source: io::Error::new(io::ErrorKind::InvalidInput, reason),
+            },
+            FsOpsError::InvalidRequest(message) => FsError::Io {
+                path: PathBuf::new(),
+                source: io::Error::new(io::ErrorKind::InvalidInput, message),
+            },
+            FsOpsError::TrashUnavailable { path, source } => trash_error_to_fs(path, source),
+            FsOpsError::RestoreUnavailable => FsError::Io {
+                path: PathBuf::new(),
+                source: io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "restore from trash is not available",
+                ),
+            },
+            FsOpsError::TrashItemNotFound(path) => FsError::NotFound { path },
+            FsOpsError::Io { path, source } => map_io(&path, source),
+        }
+    }
+}
+
+/// Everything a running operation needs from its worker.
+pub struct OpContext<'a> {
+    pub id: OpId,
+    pub cancel: CancelToken,
+    pub resolver: &'a mut dyn ConflictResolver,
+    pub progress: &'a mut dyn ProgressSink,
+    pub journal: Option<&'a mut Journal>,
+    /// Minimum time between coalesced progress events.
+    pub progress_interval: Duration,
+    /// Test-only: force the cross-device move path on a single filesystem.
+    #[cfg(test)]
+    pub force_cross_device: bool,
+    /// Test-only: fail after copying to exercise the cross-device rollback.
+    #[cfg(test)]
+    pub fail_verify: bool,
+}
+
+impl<'a> OpContext<'a> {
+    pub fn new(
+        id: OpId,
+        cancel: CancelToken,
+        resolver: &'a mut dyn ConflictResolver,
+        progress: &'a mut dyn ProgressSink,
+    ) -> Self {
+        Self {
+            id,
+            cancel,
+            resolver,
+            progress,
+            journal: None,
+            progress_interval: Duration::from_millis(100),
+            #[cfg(test)]
+            force_cross_device: false,
+            #[cfg(test)]
+            fail_verify: false,
+        }
+    }
+
+    pub fn with_journal(mut self, journal: &'a mut Journal) -> Self {
+        self.journal = Some(journal);
+        self
+    }
+}
+
+/// A validated operation: one source/target pair per top-level entry plus its planned size.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub kind: OpKind,
+    pub options: OpOptions,
+    pub pairs: Vec<PlanPair>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlanPair {
+    pub source: PathBuf,
+    pub target: PathBuf,
+    /// Entries (files, dirs, links) under the source; 1 for a leaf.
+    pub entries: u64,
+    pub bytes: u64,
+}
+
+/// Run one filesystem operation and report its outcome. Never panics on IO errors.
+pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
+    let started = Instant::now();
+    let id = ctx.id;
+    let kind = request.kind;
+
+    let mut plan = match validate(&request) {
+        Ok(plan) => plan,
+        Err(error) => {
+            let path = match &error {
+                FsOpsError::SourceMissing { path, .. }
+                | FsOpsError::NotADirectory(path)
+                | FsOpsError::ReadOnlyDestination(path)
+                | FsOpsError::TrashItemNotFound(path)
+                | FsOpsError::Io { path, .. } => path.clone(),
+                FsOpsError::DestinationInsideSource { destination, .. } => destination.clone(),
+                FsOpsError::SameFile(path) => path.clone(),
+                FsOpsError::InvalidName { name, .. } => PathBuf::from(name),
+                FsOpsError::InvalidRequest(_)
+                | FsOpsError::TrashUnavailable { .. }
+                | FsOpsError::RestoreUnavailable => PathBuf::new(),
+            };
+            return failed_outcome(id, started, path, error.into_fs_error(), ctx.progress);
+        }
+    };
+
+    // The destination directory is part of the operation contract: create it when the
+    // request writes into a directory that does not exist yet.
+    if matches!(kind, OpKind::Copy | OpKind::Move | OpKind::Duplicate)
+        && let Destination::IntoDir(dir) = &request.destination
+        && let Err(error) = fs::create_dir_all(dir)
+    {
+        let error = map_io(dir, error);
+        return failed_outcome(id, started, dir.clone(), error, ctx.progress);
+    }
+
+    // Plan sizes for progress. Walk errors are ignored: the real operation reports them.
+    // Only operations whose accounting consumes entries and bytes are walked; rename,
+    // create and restore report single entries, so walking a whole tree for them would be
+    // wasted IO (and for a trashed path, meaningless).
+    // Trash is a single relocation per source: walking a huge tree just to report one
+    // progress event would be wasted IO, so it is not counted.
+    let account_totals = matches!(
+        kind,
+        OpKind::Copy | OpKind::Move | OpKind::Duplicate | OpKind::Delete
+    );
+    if account_totals {
+        for pair in &mut plan.pairs {
+            if ctx.cancel.is_cancelled() {
+                break;
+            }
+            let counts = count_tree(&pair.source, &ctx.cancel);
+            pair.entries = counts.entries;
+            pair.bytes = counts.bytes;
+        }
+    }
+
+    let mut job = Job {
+        id,
+        cancel: ctx.cancel.clone(),
+        options: plan.options,
+        resolver: &mut *ctx.resolver,
+        sink: &mut *ctx.progress,
+        progress: ProgressReporter::new(ctx.progress_interval),
+        journal: ctx.journal.as_deref_mut(),
+        errors: Vec::new(),
+        apply_to_all: None,
+        stopped: None,
+        visited: std::collections::HashSet::new(),
+        buffer: Vec::new(),
+        #[cfg(test)]
+        force_cross_device: ctx.force_cross_device,
+        #[cfg(test)]
+        fail_verify: ctx.fail_verify,
+    };
+
+    job.progress.files_total = Some(plan.pairs.iter().map(|p| p.entries).sum());
+    job.progress.bytes_total = Some(plan.pairs.iter().map(|p| p.bytes).sum());
+    job.progress.phase = OpPhase::Planning;
+    job.emit(true);
+    job.progress.phase = OpPhase::Running;
+
+    let files_total = job.progress.files_total;
+    let bytes_total = job.progress.bytes_total;
+    if let Some(journal) = job.journal.as_deref_mut() {
+        journal.record(&JournalRecord::start(
+            id,
+            &kind,
+            &request,
+            files_total,
+            bytes_total,
+        ));
+    }
+
+    match kind {
+        OpKind::Copy => job.copy_pairs(&plan.pairs),
+        OpKind::Duplicate => job.duplicate_pairs(&plan.pairs),
+        OpKind::Move => job.move_pairs(&plan.pairs),
+        OpKind::Trash => job.trash_pairs(&plan.pairs),
+        OpKind::Delete => job.delete_pairs(&plan.pairs),
+        OpKind::RestoreTrash => job.restore_pairs(&plan.pairs),
+        OpKind::Rename => job.rename_pair(&plan.pairs),
+        OpKind::CreateDir | OpKind::CreateFile => job.create_pair(&plan.pairs, kind),
+    }
+
+    job.progress.phase = OpPhase::Finalizing;
+    job.emit(true);
+    job.progress.phase = OpPhase::Done;
+    job.emit(true);
+
+    let status = match job.stopped {
+        Some(Stop::Cancelled) => OpStatus::Cancelled,
+        Some(Stop::Failed) => OpStatus::Failed,
+        None if job.cancel.is_cancelled() => OpStatus::Cancelled,
+        None => OpStatus::Completed,
+    };
+    let outcome = OpOutcome {
+        id,
+        status,
+        files_done: job.progress.files_done,
+        bytes_done: job.progress.bytes_done,
+        errors: job.errors,
+        elapsed: started.elapsed(),
+    };
+    if let Some(journal) = job.journal.as_deref_mut() {
+        journal.record(&JournalRecord::end(&outcome));
+    }
+    outcome
+}
+
+// ---------------------------------------------------------------------------------------
+// The job
+// ---------------------------------------------------------------------------------------
+
+/// Upper bound on the per-file errors kept in an outcome (progress still counts all).
+const MAX_RECORDED_ERRORS: usize = 10_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Stop {
+    Cancelled,
+    Failed,
+}
+
+/// Internal control flow: recoverable IO error, cancellation, or a fatal IO error.
+pub(crate) enum FlowError {
+    Io(FsError),
+    Cancel,
+    Fatal(FsError),
+}
+
+/// What the conflict step decided for one destination path.
+#[derive(Clone, Debug)]
+pub(crate) enum TargetAction {
+    Create(PathBuf),
+    Overwrite(PathBuf),
+    Merge(PathBuf),
+    Skip,
+}
+
+pub(crate) struct Job<'a> {
+    pub id: OpId,
+    pub cancel: CancelToken,
+    pub options: OpOptions,
+    pub resolver: &'a mut dyn ConflictResolver,
+    pub sink: &'a mut dyn ProgressSink,
+    pub progress: ProgressReporter,
+    pub journal: Option<&'a mut Journal>,
+    pub errors: Vec<OpError>,
+    pub apply_to_all: Option<ConflictDecision>,
+    pub stopped: Option<Stop>,
+    pub visited: std::collections::HashSet<file_id::FileId>,
+    /// Copy chunk buffer reused across files so a many-small-files job does not allocate
+    /// 64 KiB per file.
+    pub buffer: Vec<u8>,
+    #[cfg(test)]
+    pub force_cross_device: bool,
+    #[cfg(test)]
+    pub fail_verify: bool,
+}
+
+impl Job<'_> {
+    pub(crate) fn emit(&mut self, force: bool) {
+        self.progress.maybe_emit(self.id, self.sink, force);
+    }
+
+    pub(crate) fn set_current(&mut self, path: &Path) {
+        self.progress.current = path.to_path_buf();
+    }
+
+    /// Journal that a temporary path is gone, but only if it really is: a leftover that
+    /// could not be deleted must stay visible to recovery.
+    pub(crate) fn journal_temp_removed(&mut self, path: &Path) {
+        if fs::symlink_metadata(path).is_ok() {
+            return;
+        }
+        if let Some(journal) = self.journal.as_deref_mut() {
+            journal.temp_removed(path);
+        }
+    }
+
+    pub(crate) fn stop(&mut self, stop: Stop) {
+        if self.stopped.is_none() {
+            self.stopped = Some(stop);
+        }
+    }
+
+    /// Check cancellation; on cancel records the stop state and returns `Cancel`.
+    pub(crate) fn check_cancel(&mut self) -> Result<(), FlowError> {
+        if self.cancel.is_cancelled() {
+            self.stop(Stop::Cancelled);
+            Err(FlowError::Cancel)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn record(&mut self, error: FsError) {
+        let path = error_path(&error).unwrap_or_else(|| self.progress.current.clone());
+        if matches!(error, FsError::NoSpace) {
+            self.stop(Stop::Failed);
+        }
+        // Keep memory bounded on a tree where every file fails: the progress error
+        // count stays exact, the detailed list keeps the first entries.
+        if self.errors.len() < MAX_RECORDED_ERRORS {
+            self.errors.push(OpError { path, error });
+        }
+        self.progress.errors += 1;
+        self.emit(true);
+    }
+
+    /// Handle a flow error: recoverable errors are recorded and the job continues.
+    /// Returns false when the job must stop.
+    pub(crate) fn handle(&mut self, flow: FlowError) -> bool {
+        match flow {
+            FlowError::Io(error) => {
+                self.record(error);
+                self.stopped != Some(Stop::Failed)
+            }
+            FlowError::Fatal(error) => {
+                self.record(error);
+                self.stop(Stop::Failed);
+                false
+            }
+            FlowError::Cancel => {
+                self.stop(Stop::Cancelled);
+                false
+            }
+        }
+    }
+
+    /// Record an error that ends a single-entry operation (create, rename).
+    pub(crate) fn fail(&mut self, error: FsError) {
+        self.record(error);
+        self.stop(Stop::Failed);
+    }
+
+    /// Resolve what to do when `target` already exists.
+    pub(crate) fn resolve_target(
+        &mut self,
+        source: &Path,
+        target: &Path,
+    ) -> Result<TargetAction, FlowError> {
+        if fs::symlink_metadata(target).is_err() {
+            return Ok(TargetAction::Create(target.to_path_buf()));
+        }
+
+        let decision = if let Some(decision) = self.apply_to_all {
+            decision
+        } else {
+            let policy = match self.options.conflict {
+                ConflictPolicy::Ask => None,
+                ConflictPolicy::Overwrite => Some(ConflictDecision::Overwrite),
+                ConflictPolicy::Skip => Some(ConflictDecision::Skip),
+                ConflictPolicy::Rename => Some(ConflictDecision::Rename),
+                ConflictPolicy::KeepBoth => Some(ConflictDecision::KeepBoth),
+                ConflictPolicy::Merge => Some(ConflictDecision::Merge),
+            };
+            match policy {
+                Some(decision) => decision,
+                None => {
+                    let conflict = self.build_conflict(source, target);
+                    let answer = self.resolver.decide(&conflict, &self.cancel);
+                    if answer.apply_to_all {
+                        self.apply_to_all = Some(answer.decision);
+                    }
+                    answer.decision
+                }
+            }
+        };
+
+        let source_kind = kind_of_path(source);
+        let destination_kind = kind_of_path(target);
+        let decision = normalize_decision(source_kind, destination_kind, decision);
+
+        match decision {
+            ConflictDecision::Overwrite => Ok(TargetAction::Overwrite(target.to_path_buf())),
+            ConflictDecision::Skip => Ok(TargetAction::Skip),
+            ConflictDecision::Merge => Ok(TargetAction::Merge(target.to_path_buf())),
+            ConflictDecision::Rename | ConflictDecision::KeepBoth => {
+                let style = if decision == ConflictDecision::Rename {
+                    NameStyle::Numbered
+                } else {
+                    NameStyle::Copy
+                };
+                let parent = target.parent().unwrap_or_else(|| Path::new("."));
+                let name = target.file_name().unwrap_or_default();
+                // The new entry has the source kind, so extension splitting follows the
+                // source, not whatever already sits at the destination.
+                Ok(TargetAction::Create(unique_name(
+                    parent,
+                    name,
+                    style,
+                    source_kind == EntryKind::Dir,
+                )))
+            }
+            ConflictDecision::Cancel => {
+                self.stop(Stop::Cancelled);
+                Err(FlowError::Cancel)
+            }
+        }
+    }
+
+    fn build_conflict(&self, source: &Path, target: &Path) -> OpConflict {
+        let source_meta = fs::symlink_metadata(source).ok();
+        let target_meta = fs::symlink_metadata(target).ok();
+        OpConflict {
+            id: self.id,
+            source: source.to_path_buf(),
+            destination: target.to_path_buf(),
+            kind: source_meta
+                .as_ref()
+                .map(kind_of)
+                .unwrap_or(EntryKind::Other),
+            metadata: ConflictMetadata {
+                source_kind: source_meta.as_ref().map(kind_of),
+                source_size: source_meta.as_ref().map(|meta| meta.len()),
+                source_modified: source_meta.as_ref().and_then(|meta| meta.modified().ok()),
+                destination_kind: target_meta.as_ref().map(kind_of),
+                destination_size: target_meta.as_ref().map(|meta| meta.len()),
+                destination_modified: target_meta.as_ref().and_then(|meta| meta.modified().ok()),
+            },
+        }
+    }
+}
+
+/// Type mismatches (file vs directory) never Replace or Merge.
+pub(crate) fn normalize_decision(
+    source: EntryKind,
+    destination: EntryKind,
+    decision: ConflictDecision,
+) -> ConflictDecision {
+    let source_dir = source == EntryKind::Dir;
+    let destination_dir = destination == EntryKind::Dir;
+    if source_dir != destination_dir {
+        // Replacing or merging across kinds is never safe; renaming aside is.
+        return match decision {
+            ConflictDecision::Overwrite | ConflictDecision::Merge => ConflictDecision::Skip,
+            other => other,
+        };
+    }
+    if decision == ConflictDecision::Merge && !source_dir {
+        return ConflictDecision::Skip;
+    }
+    decision
+}
+
+pub(crate) fn kind_of(meta: &fs::Metadata) -> EntryKind {
+    let file_type = meta.file_type();
+    if file_type.is_symlink() {
+        EntryKind::Symlink
+    } else if file_type.is_dir() {
+        EntryKind::Dir
+    } else if file_type.is_file() {
+        EntryKind::File
+    } else {
+        EntryKind::Other
+    }
+}
+
+pub(crate) fn kind_of_path(path: &Path) -> EntryKind {
+    fs::symlink_metadata(path)
+        .map(|meta| kind_of(&meta))
+        .unwrap_or(EntryKind::Other)
+}
+
+fn error_path(error: &FsError) -> Option<PathBuf> {
+    match error {
+        FsError::PermissionDenied { path }
+        | FsError::NotFound { path }
+        | FsError::NotADirectory { path }
+        | FsError::ReadOnly { path }
+        | FsError::Busy { path }
+        | FsError::NameTooLong { path }
+        | FsError::Io { path, .. } => Some(path.clone()),
+        FsError::NoSpace => None,
+    }
+}
+
+/// Map an IO error to the shared typed error without losing the path.
+pub(crate) fn map_io(path: &Path, error: io::Error) -> FsError {
+    use io::ErrorKind;
+    let mapped = match error.kind() {
+        ErrorKind::PermissionDenied => Some(FsError::PermissionDenied {
+            path: path.to_path_buf(),
+        }),
+        ErrorKind::NotFound => Some(FsError::NotFound {
+            path: path.to_path_buf(),
+        }),
+        ErrorKind::NotADirectory => Some(FsError::NotADirectory {
+            path: path.to_path_buf(),
+        }),
+        _ => None,
+    };
+    if let Some(mapped) = mapped {
+        return mapped;
+    }
+
+    #[cfg(unix)]
+    {
+        match error.raw_os_error() {
+            Some(28) => return FsError::NoSpace, // ENOSPC
+            Some(30) => {
+                return FsError::ReadOnly {
+                    path: path.to_path_buf(),
+                };
+            } // EROFS
+            Some(36) => {
+                return FsError::NameTooLong {
+                    path: path.to_path_buf(),
+                };
+            } // ENAMETOOLONG
+            Some(16) | Some(26) => {
+                return FsError::Busy {
+                    path: path.to_path_buf(),
+                };
+            } // EBUSY, ETXTBSY
+            _ => {}
+        }
+    }
+    #[cfg(windows)]
+    {
+        match error.raw_os_error() {
+            Some(112) | Some(39) => return FsError::NoSpace, // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+            Some(19) => {
+                return FsError::ReadOnly {
+                    path: path.to_path_buf(),
+                };
+            } // ERROR_WRITE_PROTECT
+            Some(206) => {
+                return FsError::NameTooLong {
+                    path: path.to_path_buf(),
+                };
+            } // ERROR_FILENAME_EXCED_RANGE
+            Some(32) | Some(33) => {
+                return FsError::Busy {
+                    path: path.to_path_buf(),
+                };
+            } // sharing/lock violation
+            _ => {}
+        }
+    }
+
+    FsError::Io {
+        path: path.to_path_buf(),
+        source: error,
+    }
+}
+
+pub(crate) fn trash_error_to_fs(path: PathBuf, error: ::trash::Error) -> FsError {
+    match &error {
+        ::trash::Error::CouldNotAccess { .. } => FsError::PermissionDenied { path },
+        #[cfg(all(
+            unix,
+            not(target_os = "macos"),
+            not(target_os = "ios"),
+            not(target_os = "android")
+        ))]
+        ::trash::Error::FileSystem { source, .. } => {
+            map_io(&path, io::Error::new(source.kind(), source.to_string()))
+        }
+        _ => FsError::Io {
+            path,
+            source: io::Error::other(format!("trash is not available: {error}")),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Helpers shared by the operation modules
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TreeCounts {
+    pub entries: u64,
+    pub bytes: u64,
+}
+
+/// Count entries and bytes below `path` without following symlinks and without looping.
+pub(crate) fn count_tree(path: &Path, cancel: &CancelToken) -> TreeCounts {
+    let mut counts = TreeCounts::default();
+    let mut visited = std::collections::HashSet::new();
+    count_tree_inner(path, cancel, &mut counts, &mut visited);
+    counts
+}
+
+fn count_tree_inner(
+    path: &Path,
+    cancel: &CancelToken,
+    counts: &mut TreeCounts,
+    visited: &mut std::collections::HashSet<file_id::FileId>,
+) {
+    if cancel.is_cancelled() {
+        return;
+    }
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    counts.entries += 1;
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        if let Ok(id) = file_id::get_file_id(path)
+            && !visited.insert(id)
+        {
+            return;
+        }
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                count_tree_inner(&entry.path(), cancel, counts, visited);
+            }
+        }
+    } else {
+        counts.bytes += meta.len();
+    }
+}
+
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    a == b
+}
+
+/// Best-effort same-filesystem check using the file id (device / volume serial).
+pub(crate) fn same_device(a: &Path, b: &Path) -> Option<bool> {
+    let a = file_id::get_file_id(a).ok()?;
+    let b = file_id::get_file_id(b).ok()?;
+    Some(match (a, b) {
+        (
+            file_id::FileId::Inode { device_id: x, .. },
+            file_id::FileId::Inode { device_id: y, .. },
+        ) => x == y,
+        (
+            file_id::FileId::LowRes {
+                volume_serial_number: x,
+                ..
+            },
+            file_id::FileId::LowRes {
+                volume_serial_number: y,
+                ..
+            },
+        ) => x == y,
+        (
+            file_id::FileId::HighRes {
+                volume_serial_number: x,
+                ..
+            },
+            file_id::FileId::HighRes {
+                volume_serial_number: y,
+                ..
+            },
+        ) => x == y,
+        _ => return None,
+    })
+}
+
+fn failed_outcome(
+    id: OpId,
+    started: Instant,
+    path: PathBuf,
+    error: FsError,
+    progress: &mut dyn ProgressSink,
+) -> OpOutcome {
+    progress.progress(OpProgress {
+        id,
+        phase: OpPhase::Done,
+        files_done: 0,
+        files_total: None,
+        bytes_done: 0,
+        bytes_total: None,
+        current: path.clone(),
+        errors: 1,
+    });
+    OpOutcome {
+        id,
+        status: OpStatus::Failed,
+        files_done: 0,
+        bytes_done: 0,
+        errors: vec![OpError { path, error }],
+        elapsed: started.elapsed(),
+    }
+}
+
+pub(crate) fn is_cross_device(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::CrossesDevices {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(18) // EXDEV
+    }
+    #[cfg(windows)]
+    {
+        error.raw_os_error() == Some(17) // ERROR_NOT_SAME_DEVICE
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
+/// Rename over an existing file where the platform supports it. On Windows a read-only
+/// destination blocks the replace, so the attribute is cleared and the rename retried;
+/// the destination is never deleted first.
+pub(crate) fn atomic_replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::rename(from, to)
+    }
+    #[cfg(windows)]
+    {
+        // MoveFileEx replaces an existing file, but a read-only destination blocks it.
+        // Clear the attribute and retry instead of deleting the destination first: if
+        // the rename still fails, the old destination must survive.
+        match fs::rename(from, to) {
+            Ok(()) => Ok(()),
+            Err(first) => {
+                if let Ok(meta) = fs::symlink_metadata(to) {
+                    let mut permissions = meta.permissions();
+                    if permissions.readonly() {
+                        // Windows-only: clears FILE_ATTRIBUTE_READONLY; see delete.rs.
+                        #[allow(clippy::permissions_set_readonly_false)]
+                        permissions.set_readonly(false);
+                        fs::set_permissions(to, permissions)?;
+                        return fs::rename(from, to);
+                    }
+                }
+                Err(first)
+            }
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        if fs::symlink_metadata(to).is_ok() {
+            fs::remove_file(to)?;
+        }
+        fs::rename(from, to)
+    }
+}
+
+pub(crate) fn remove_file_force(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            let mut permissions = meta.permissions();
+            if permissions.readonly() {
+                // Windows-only: clears FILE_ATTRIBUTE_READONLY; see delete.rs.
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                fs::set_permissions(path, permissions)?;
+            }
+        }
+    }
+    fs::remove_file(path)
+}
+
+/// Reserve a unique, non-existent path in `dir` for a temporary file or directory.
+pub(crate) fn reserved_temp_path(dir: &Path, prefix: &str, suffix: &str) -> io::Result<PathBuf> {
+    let file = tempfile::Builder::new()
+        .prefix(prefix)
+        .suffix(suffix)
+        .tempfile_in(dir)?;
+    let temp = file.into_temp_path();
+    let path = temp.to_path_buf();
+    fs::remove_file(&path)?;
+    let _ = temp.keep();
+    Ok(path)
+}
+
+/// Replace `target` with `source` without losing the old target if the swap fails.
+///
+/// The previous target is renamed to a reserved backup beside it first; on any failure
+/// it is restored. On success the backup path is returned so the caller can delete it.
+pub(crate) fn swap_into_place(
+    source: &Path,
+    target: &Path,
+    prefix: &str,
+    mut journal: Option<&mut Journal>,
+) -> io::Result<Option<PathBuf>> {
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let backup = reserved_temp_path(parent, prefix, ".bak")?;
+    // Record the backup before the target moves into it: a crash between the two
+    // renames must not lose track of the only copy of the old target. Recovery reports
+    // it but never deletes a `.bak` automatically.
+    if let Some(journal) = journal.as_deref_mut() {
+        journal.temp_file(&backup);
+    }
+    fs::rename(target, &backup)?;
+    match fs::rename(source, target) {
+        Ok(()) => Ok(Some(backup)),
+        Err(error) => {
+            if fs::rename(&backup, target).is_ok()
+                && let Some(journal) = journal
+            {
+                journal.temp_removed(&backup);
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Remove a leftover staging/backup path best effort, never following symlinks.
+pub(crate) fn remove_path_best_effort(path: &Path) {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            let _ = fs::remove_dir_all(path);
+        }
+        Ok(_) => {
+            let _ = remove_file_force(path);
+        }
+        Err(_) => {}
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn fsync_parent(path: &Path) {
+    if let Ok(dir) = fs::File::open(path) {
+        let _ = dir.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn fsync_parent(_path: &Path) {}
