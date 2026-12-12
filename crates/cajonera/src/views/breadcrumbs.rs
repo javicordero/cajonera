@@ -1,0 +1,375 @@
+//! Breadcrumb trail and the editable path field, including the invalid-path state.
+
+use super::shell::{close_breadcrumb_overflow, path_key};
+use super::{Ink, icons, metrics, mono, txt};
+use crate::i18n::{self, t};
+use crate::state::AppState;
+use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_MONO};
+use rune::{El, KeyEvent, Tx, col, el, row};
+
+/// One path segment in the trail.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Segment {
+    /// Stable id (the path).
+    pub id: String,
+    /// Display label (the folder name, or ~ for home).
+    pub label: String,
+    /// Absolute path this segment navigates to.
+    pub path: String,
+    /// Whether this is the current directory.
+    pub current: bool,
+    /// Whether this is the home segment (draws the home icon).
+    pub home: bool,
+}
+
+/// Why the path typed in the field cannot be opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PathError {
+    /// The path is valid (or nothing was submitted yet).
+    #[default]
+    None,
+    /// Nothing exists at the path.
+    NotFound,
+    /// The path exists but is not a directory.
+    NotFolder,
+}
+
+impl PathError {
+    /// The translated inline message for this error, if any.
+    pub fn message(self, path: &str) -> Option<String> {
+        let path = path.to_owned();
+        match self {
+            Self::None => None,
+            Self::NotFound => Some(i18n::t_args("nav.path.invalid", &[("path", path)])),
+            Self::NotFolder => Some(i18n::t_args("nav.path.not_folder", &[("path", path)])),
+        }
+    }
+}
+
+/// The editable path field's state.
+#[derive(Clone, Debug, Default)]
+pub struct PathEdit {
+    /// Current text, prefilled with the pane path.
+    pub text: String,
+    /// Inline validation state; the text stays editable when it is set.
+    pub error: PathError,
+}
+
+/// The path bar's state: breadcrumbs by default, a field while editing.
+#[derive(Clone, Debug, Default)]
+pub struct BreadcrumbsView {
+    /// Segments from root to current.
+    pub segments: Vec<Segment>,
+    /// Maximum segments shown before the middle collapses into an overflow menu
+    /// (0 means the default of 4: root, ellipsis, parent, current).
+    pub max_visible: usize,
+    /// Whether the ellipsis menu of hidden ancestors is open.
+    pub overflow_open: bool,
+    /// The editable field, when editing.
+    pub editing: Option<PathEdit>,
+    /// Whether this pane owns the keyboard.
+    pub active_pane: bool,
+}
+
+impl BreadcrumbsView {
+    fn limit(&self) -> usize {
+        if self.max_visible == 0 {
+            4
+        } else {
+            self.max_visible
+        }
+    }
+
+    /// Split the trail into the root, the hidden middle and the tail that stays visible.
+    pub fn visible_parts(&self) -> (Option<&Segment>, Vec<&Segment>, Vec<&Segment>) {
+        let n = self.segments.len();
+        let limit = self.limit();
+        if n <= limit {
+            return (None, Vec::new(), self.segments.iter().collect());
+        }
+        let root = self.segments.first();
+        let tail_len = 2.min(n.saturating_sub(1));
+        let split = n - tail_len;
+        (
+            root,
+            self.segments[1..split].iter().collect(),
+            self.segments[split..].iter().collect(),
+        )
+    }
+
+    /// A representative path bar for previews and headless tests.
+    #[cfg(test)]
+    pub fn sample() -> Self {
+        let seg = |label: &str, path: &str, current: bool, home: bool| Segment {
+            id: path.into(),
+            label: label.into(),
+            path: path.into(),
+            current,
+            home,
+        };
+        Self {
+            segments: vec![
+                seg("~", "/home/usuario", false, true),
+                seg("Usuario", "/home/usuario", false, false),
+                seg("Documents", "/home/usuario/Documents", false, false),
+                seg("proyecto", "/home/usuario/Documents/proyecto", true, false),
+            ],
+            max_visible: 3,
+            overflow_open: false,
+            editing: None,
+            active_pane: true,
+        }
+    }
+
+    /// The same trail with the field open on an invalid path.
+    #[cfg(test)]
+    pub fn sample_invalid() -> Self {
+        let mut s = Self::sample();
+        s.editing = Some(PathEdit {
+            text: "/home/usuario/Documnts".into(),
+            error: PathError::NotFound,
+        });
+        s
+    }
+}
+
+/// The path bar: breadcrumbs with an overflow menu, or the editable field.
+pub fn breadcrumbs(m: &BreadcrumbsView, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    if let Some(edit) = &m.editing {
+        return path_field(edit, appearance);
+    }
+
+    let (root, hidden, tail) = m.visible_parts();
+    // One Tab stop for the whole trail: Left/Right rove the segments, so a deep path
+    // never floods the window's tab order.
+    let mut trail = row()
+        .key("breadcrumbs")
+        .h(metrics::BREADCRUMB)
+        .gap(2.0)
+        .center_y()
+        .shrink()
+        .focus_group()
+        .role("navigation");
+
+    if let Some(root) = root {
+        trail = trail.child(segment(root, 0, m.active_pane, appearance));
+    } else if tail.is_empty() {
+        trail = trail.child(txt("/", TYPE_BODY, p.text_muted.ink()));
+    }
+
+    if !hidden.is_empty() {
+        trail = trail.child(chevron(p.text_muted.ink()));
+        trail = trail.child(overflow(hidden, m.overflow_open, appearance));
+    }
+
+    for (i, s) in tail.iter().enumerate() {
+        trail = trail.child(chevron(p.text_muted.ink()));
+        trail = trail.child(segment(s, i + 1, m.active_pane, appearance));
+    }
+
+    row()
+        .key("breadcrumbs-row")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(metrics::BREADCRUMB)
+        .gap(2.0)
+        .center_y()
+        .child(trail)
+        .child(
+            el().key("breadcrumbs/edit-target")
+                .grow(1.0)
+                .h_full()
+                .role("button")
+                .label(t("nav.path.edit"))
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    s.toggle_path_edit();
+                    tx.focus("path-field", true);
+                }),
+        )
+}
+
+fn chevron(color: rune::Color) -> El {
+    super::glyph(&icons::CHEVRON_RIGHT, 10.0, color)
+}
+
+fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let color = if s.current {
+        p.text_primary
+    } else {
+        p.text_secondary
+    };
+    let mut seg = row()
+        .key(format!("crumb/{index}/{}", s.id))
+        .h(metrics::SEGMENT)
+        .px(6.0)
+        .gap(4.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .focusable(true)
+        .role("button")
+        .label(s.label.clone())
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .on_press({
+            let path = s.path.clone();
+            move |st: &mut AppState, _: &mut Tx| st.navigate(path.clone())
+        });
+    if s.home {
+        seg = seg.child(super::glyph(&icons::HOME, 14.0, color.ink()));
+    }
+    seg = seg.child(
+        txt(
+            s.label.clone(),
+            if s.current {
+                TYPE_BODY_MEDIUM
+            } else {
+                TYPE_BODY
+            },
+            color.ink(),
+        )
+        .shrink()
+        .truncate(),
+    );
+    // The drawer cue: 2px accent under the current segment of the active pane.
+    // TODO(design): move the underline to the toolbar's bottom edge when the
+    // toolbar has a dedicated active-pane indicator.
+    if s.current && active_pane {
+        seg = seg.border_sides([0.0, 0.0, 2.0, 0.0], p.accent.ink());
+    }
+    seg
+}
+
+fn overflow(hidden: Vec<&Segment>, open: bool, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let mut button = row()
+        .key("crumb/overflow")
+        .h(metrics::SEGMENT)
+        .px(6.0)
+        .center()
+        .radius(theme::RADIUS_SM)
+        .focusable(true)
+        .role("button")
+        .label(t("nav.path.hidden"))
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .help(t("nav.path.hidden"))
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.toggle_breadcrumb_overflow();
+            if s.shell
+                .active_toolbar()
+                .is_some_and(|toolbar| toolbar.path.overflow_open)
+            {
+                tx.focus_when_shown("crumb/overflow/0", true);
+            }
+        })
+        .child(txt("...", TYPE_BODY, p.text_muted.ink()));
+    if open {
+        button = button.child(overflow_menu(hidden, appearance));
+    }
+    button
+}
+
+fn overflow_menu(hidden: Vec<&Segment>, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    col()
+        .key("crumb/overflow-menu")
+        .absolute(0.0, metrics::SEGMENT)
+        .w(240.0)
+        .padding(4.0)
+        .gap(1.0)
+        .radius(theme::RADIUS_LG)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .role("menu")
+        .focus_return("crumb/overflow")
+        .on_escape(|s: &mut AppState, _| close_breadcrumb_overflow(s))
+        .children(hidden.into_iter().enumerate().map(|(i, s)| {
+            row()
+                .key(format!("crumb/overflow/{i}"))
+                .h(metrics::SIDEBAR_ROW)
+                .px(8.0)
+                .gap(8.0)
+                .center_y()
+                .radius(theme::RADIUS_SM)
+                .focusable(true)
+                .hover_fill(p.surface_hover.ink())
+                .press_fill(p.surface_active.ink())
+                .focus_fill(p.surface_active.ink())
+                .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                .role("menuitem")
+                .label(s.label.clone())
+                .on_press({
+                    let path = s.path.clone();
+                    move |st: &mut AppState, _: &mut Tx| {
+                        st.navigate(path.clone());
+                    }
+                })
+                .child(super::glyph(&icons::FOLDER, 14.0, p.text_muted.ink()))
+                .child(
+                    txt(s.label.clone(), TYPE_BODY, p.text_primary.ink())
+                        .shrink()
+                        .truncate(),
+                )
+        }))
+}
+
+fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let invalid = !matches!(edit.error, PathError::None);
+    let border = if invalid { p.danger } else { p.border };
+    let message = edit.error.message(&edit.text);
+
+    let mut field = row()
+        .key("path-field")
+        .h(metrics::BREADCRUMB)
+        .grow(1.0)
+        .min_w(0.0)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .focusable(true)
+        .role("textbox")
+        .label(t("nav.path.edit"))
+        .fill(p.surface_inset.ink())
+        .border(1.0, border.ink())
+        .focus_ring(2.0, 0.0, p.accent.ink())
+        .on_key(|s: &mut AppState, ev: &KeyEvent, _: &mut Tx| path_key(s, ev))
+        .child(
+            mono(edit.text.clone(), TYPE_MONO, p.text_primary.ink())
+                .shrink()
+                .truncate(),
+        );
+
+    if invalid {
+        field = field.child(super::glyph(&icons::WARNING, 12.0, p.danger.ink()));
+    }
+    if let Some(message) = message {
+        field = field.help(message);
+    }
+
+    field.child(
+        row()
+            .key("path-field/cancel")
+            .size(16.0, 16.0)
+            .center()
+            .radius(theme::RADIUS_XS)
+            .focusable(true)
+            .role("button")
+            .label(t("common.cancel"))
+            .hover_fill(p.surface_active.ink())
+            .press_fill(p.surface_hover.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                s.cancel_path_edit();
+                tx.focus("breadcrumbs", true);
+            })
+            .child(super::glyph(&icons::CLOSE, 10.0, p.text_muted.ink())),
+    )
+}

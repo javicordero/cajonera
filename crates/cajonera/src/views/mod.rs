@@ -1,0 +1,296 @@
+//! Cajonera's views: the window shell and the regions that compose it.
+//!
+//! Every region is a pure renderer over a small view-model struct: shell::ShellView
+//! and the models in sidebar, toolbar, breadcrumbs, tabs and status. The models are
+//! local on purpose. AppState (owned by W1) does not carry UI-only state yet, so the
+//! views keep it in plain structs that shell::ShellView::from_state fills from
+//! AppState and that can move into it later without touching the drawing code.
+//!
+//! Sizes and spacing are the design.md §3 values. theme.rs (W9) exposes colours,
+//! type, spacing, radii and motion; the layout metrics below are local until it grows
+//! a metrics module.
+
+pub mod breadcrumbs;
+pub mod files;
+pub mod shell;
+pub mod sidebar;
+pub mod status;
+pub mod tabs;
+pub mod toolbar;
+
+use crate::state::AppState;
+use crate::theme;
+use rune::{El, Tx, icon, text};
+
+/// Layout metrics from design §3 (logical px at 96 dpi, scale 1x).
+// TODO(theme): move these into theme once W9 adds a metrics module.
+pub mod metrics {
+    /// Sidebar width (design §3.1).
+    pub const SIDEBAR_WIDTH: f32 = 232.0;
+    /// Sidebar minimum while resizing.
+    pub const SIDEBAR_MIN: f32 = 176.0;
+    /// Sidebar maximum while resizing.
+    pub const SIDEBAR_MAX: f32 = 360.0;
+    /// Width of the sidebar while it peeks over the content.
+    pub const SIDEBAR_PEEK: f32 = 280.0;
+    /// Sidebar inner padding.
+    pub const SIDEBAR_PADDING: f32 = 8.0;
+    /// Sidebar row height (default density).
+    pub const SIDEBAR_ROW: f32 = 28.0;
+    /// Sidebar section header height.
+    pub const SECTION_HEADER: f32 = 24.0;
+    /// Tab strip height.
+    pub const TAB_STRIP: f32 = 36.0;
+    /// Tab height.
+    pub const TAB_HEIGHT: f32 = 30.0;
+    /// Tab minimum width.
+    pub const TAB_MIN: f32 = 120.0;
+    /// Tab maximum width.
+    pub const TAB_MAX: f32 = 220.0;
+    /// Toolbar height, per pane.
+    pub const TOOLBAR: f32 = 44.0;
+    /// Toolbar icon button.
+    pub const TOOLBAR_BUTTON: f32 = 28.0;
+    /// Breadcrumb row height.
+    pub const BREADCRUMB: f32 = 28.0;
+    /// Breadcrumb segment height.
+    pub const SEGMENT: f32 = 24.0;
+    /// Status bar height.
+    pub const STATUS: f32 = 26.0;
+    /// Preview / inspector width.
+    pub const INSPECTOR: f32 = 320.0;
+    /// Inspector minimum width.
+    pub const INSPECTOR_MIN: f32 = 240.0;
+    /// Inspector maximum width.
+    pub const INSPECTOR_MAX: f32 = 520.0;
+    /// Divider hit area (1px visible line inside).
+    pub const DIVIDER_HIT: f32 = 8.0;
+    /// Gap between icon buttons in a toolbar cluster.
+    pub const TOOLBAR_GAP: f32 = 4.0;
+    /// Gap between toolbar clusters.
+    pub const CLUSTER_GAP: f32 = 8.0;
+}
+
+/// Converts a design-token colour into the colour type Rune paints with.
+pub(crate) trait Ink {
+    /// The Rune colour for this token.
+    fn ink(self) -> rune::Color;
+}
+
+impl Ink for theme::Color {
+    fn ink(self) -> rune::Color {
+        self.to_rune()
+    }
+}
+
+/// A single-line text run in one of the design's type tokens.
+pub(crate) fn txt(value: impl Into<String>, style: theme::TypeToken, color: rune::Color) -> El {
+    text(value.into()).font(style.rune()).color(color)
+}
+
+/// A monospace text run (paths, sizes, counts with units).
+pub(crate) fn mono(value: impl Into<String>, style: theme::TypeToken, color: rune::Color) -> El {
+    text(value.into()).font(style.rune().mono()).color(color)
+}
+
+/// A themed static icon.
+pub(crate) fn glyph(g: &'static rune::Icon, size: f32, color: rune::Color) -> El {
+    icon(g, size).color(color)
+}
+
+/// A 28x28 toolbar icon button with hover, press, focus, toggle and disabled states.
+pub(crate) fn icon_button(
+    appearance: theme::Appearance,
+    g: &'static rune::Icon,
+    help: Option<String>,
+    enabled: bool,
+    toggled: bool,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let p = appearance.palette();
+    let fg = if !enabled {
+        p.text_disabled
+    } else if toggled {
+        p.accent
+    } else {
+        p.text_secondary
+    };
+    let mut button = rune::row()
+        .size(metrics::TOOLBAR_BUTTON, metrics::TOOLBAR_BUTTON)
+        .center()
+        .radius(theme::RADIUS_SM)
+        .focusable(enabled)
+        .role("button")
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .child(glyph(g, 16.0, fg.ink()));
+    if toggled {
+        button = button.fill(p.selection.ink());
+    }
+    if !enabled {
+        button = button.disabled(true);
+    }
+    if let Some(help) = help {
+        button = button.label(help.clone()).help(help);
+    }
+    button.on_press(on_press)
+}
+
+/// A 1px separator that stretches across its parent.
+pub(crate) fn hairline(color: rune::Color) -> El {
+    rune::el().w_full().h(1.0).fill(color)
+}
+
+/// A small rounded count badge.
+pub(crate) fn badge(appearance: theme::Appearance, n: u32, accent: bool) -> El {
+    let p = appearance.palette();
+    let (bg, fg) = if accent {
+        (p.accent, p.text_on_accent)
+    } else {
+        (p.surface_active, p.text_secondary)
+    };
+    rune::row()
+        .min_w(16.0)
+        .h(16.0)
+        .px(4.0)
+        .center()
+        .radius(theme::RADIUS_PILL)
+        .fill(bg.ink())
+        .child(txt(n.to_string(), theme::TYPE_MICRO, fg.ink()))
+}
+
+/// The icon set used by the shell views.
+///
+/// Icons are inline SVGs tinted with currentColor, the same mechanism Rune's own
+/// components use, so no external icon theme or asset is needed at this stage.
+pub mod icons {
+    use rune::Icon;
+
+    macro_rules! icon {
+        ($name:ident, $id:literal, $body:literal) => {
+            #[doc = concat!("The ", $id, " icon.")]
+            pub(crate) static $name: Icon = Icon {
+                name: $id,
+                view: 16.0,
+                body: $body,
+            };
+        };
+    }
+
+    icon!(
+        HOME,
+        "home",
+        r#"<path d="M2.5 7.2L8 2.5l5.5 4.7V13a.5.5 0 0 1-.5.5H9.8V9.8H6.2v3.7H3a.5.5 0 0 1-.5-.5V7.2Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        FOLDER,
+        "folder",
+        r#"<path d="M2 4.3c0-.7.6-1.3 1.3-1.3H6l1.5 2h5.2c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H3.3c-.7 0-1.3-.6-1.3-1.3V4.3Z" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+    );
+    icon!(
+        DRIVE,
+        "drive",
+        r#"<rect x="2" y="3.5" width="12" height="9" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M2 9.5h12" stroke="currentColor" stroke-width="1.1"/><circle cx="11.5" cy="11" r=".8" fill="currentColor"/>"#
+    );
+    icon!(
+        TRASH,
+        "trash",
+        r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.2 4.5l.6 8.3c0 .4.4.7.8.7h4.8c.4 0 .8-.3.8-.7l.6-8.3M6.5 7v4M9.5 7v4" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/>"#
+    );
+    icon!(
+        CHEVRON_RIGHT,
+        "chevron-right",
+        r#"<path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        CHEVRON_DOWN,
+        "chevron-down",
+        r#"<path d="M3.5 6L8 10.5L12.5 6" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        ARROW_LEFT,
+        "arrow-left",
+        r#"<path d="M13 8H3M7 4L3 8l4 4" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        ARROW_RIGHT,
+        "arrow-right",
+        r#"<path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        ARROW_UP,
+        "arrow-up",
+        r#"<path d="M8 13V3M4 7l4-4 4 4" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        RELOAD,
+        "reload",
+        r#"<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V6h-3.4" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        SEARCH,
+        "search",
+        r#"<circle cx="7" cy="7" r="4" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M10 10l3.5 3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#
+    );
+    icon!(
+        DETAILS,
+        "view-details",
+        r#"<path d="M5 3.5h9M5 8h9M5 12.5h9" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><circle cx="2.5" cy="3.5" r=".8" fill="currentColor"/><circle cx="2.5" cy="8" r=".8" fill="currentColor"/><circle cx="2.5" cy="12.5" r=".8" fill="currentColor"/>"#
+    );
+    icon!(
+        LIST,
+        "view-list",
+        r#"<path d="M5.5 3.5h8M5.5 8h8M5.5 12.5h8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><circle cx="3" cy="3.5" r=".9" fill="currentColor"/><circle cx="3" cy="8" r=".9" fill="currentColor"/><circle cx="3" cy="12.5" r=".9" fill="currentColor"/>"#
+    );
+    icon!(
+        GRID,
+        "view-grid",
+        r#"<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+    );
+    icon!(
+        MORE,
+        "more",
+        r#"<circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/>"#
+    );
+    icon!(
+        TASK,
+        "task",
+        r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M5.5 8l1.8 1.8L10.8 6" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        CLIPBOARD,
+        "clipboard",
+        r#"<rect x="3.5" y="3" width="9" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M6 3V2h4v1" stroke="currentColor" stroke-width="1.1"/><path d="M6 7h4M6 10h4" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>"#
+    );
+    icon!(
+        CLOSE,
+        "close",
+        r#"<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"#
+    );
+    icon!(
+        PLUS,
+        "plus",
+        r#"<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"#
+    );
+    icon!(
+        SIDEBAR,
+        "sidebar",
+        r#"<rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M6 3.5v9" stroke="currentColor" stroke-width="1.1"/>"#
+    );
+    icon!(
+        EJECT,
+        "eject",
+        r#"<path d="M8 3.5L12 8H4l4-4.5Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/><path d="M4 10.5h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#
+    );
+    icon!(
+        WARNING,
+        "warning",
+        r#"<path d="M8 2.8l5.7 10.4H2.3L8 2.8Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/><path d="M8 6v3.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="8" cy="11.3" r=".7" fill="currentColor"/>"#
+    );
+    icon!(
+        EMPTY,
+        "empty-folder",
+        r#"<path d="M2 4.3c0-.7.6-1.3 1.3-1.3H6l1.5 2h5.2c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H3.3c-.7 0-1.3-.6-1.3-1.3V4.3Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-dasharray="2 1.6"/>"#
+    );
+}
