@@ -672,12 +672,7 @@ pub(crate) fn map_io(path: &Path, error: io::Error) -> FsError {
 pub(crate) fn trash_error_to_fs(path: PathBuf, error: ::trash::Error) -> FsError {
     match &error {
         ::trash::Error::CouldNotAccess { .. } => FsError::PermissionDenied { path },
-        #[cfg(all(
-            unix,
-            not(target_os = "macos"),
-            not(target_os = "ios"),
-            not(target_os = "android")
-        ))]
+        #[cfg(target_os = "linux")]
         ::trash::Error::FileSystem { source, .. } => {
             map_io(&path, io::Error::new(source.kind(), source.to_string()))
         }

@@ -782,7 +782,7 @@ pub(super) fn dialog_overlay(dialog: &DialogView, appearance: theme::Appearance)
         let cancel = text_button(cancel.clone(), appearance, false, |s: &mut AppState, _| {
             s.shell.overlays.dialog = None;
         });
-        // A destructive dialog opens on Cancel and Return presses it, as AppKit does.
+        // A destructive dialog opens on Cancel and Return presses it.
         buttons = buttons.child(if dialog.danger {
             cancel.autofocus().default_button()
         } else {

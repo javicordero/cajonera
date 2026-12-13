@@ -1,4 +1,4 @@
-//! Unix (Linux/macOS) implementations of the platform boundary.
+//! Unix (Linux) implementations of the platform boundary.
 
 use std::path::{Path, PathBuf};
 
