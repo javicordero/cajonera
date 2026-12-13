@@ -16,6 +16,9 @@ mod theme;
 mod views;
 
 fn main() {
+    if rune_updater::entry("cajonera", env!("CARGO_PKG_VERSION")) {
+        return;
+    }
     init_tracing();
     let spec = rune::AppSpec::<state::AppState> {
         setup: Some(app::setup),
@@ -39,15 +42,20 @@ fn main() {
     let handle = app.handle();
     // Runs once after the first frame: config, session and the thumbnail pool
     // never gate the window opening.
-    app.on_ready(move |_window| {
-        handle.update(|state, tx| {
-            if state.startup == state::Startup::Pending {
-                startup::start(state);
-                tx.request_poll();
-            }
-        });
-    })
-    .run();
+    let updates = handle.clone();
+    rune_updater::watch_boot!(app)
+        .on_quit(|_, _| rune_updater::on_quit())
+        .on_ready(move |_window| {
+            let updates = updates.clone();
+            rune_updater::start(move || updates.update(|_, _| {}));
+            handle.update(|state, tx| {
+                if state.startup == state::Startup::Pending {
+                    startup::start(state);
+                    tx.request_poll();
+                }
+            });
+        })
+        .run();
     report_launch_marks();
 }
 

@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Create a signed update from a finished, platform-specific binary."""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", help="e.g. capturador-linux-x86_64")
+    parser.add_argument("version", help="stable SemVer, without v")
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--key", required=True, type=Path, help="Ed25519 private PEM")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[a-z][a-z0-9-]*-(linux|windows)-(x86_64|aarch64)", args.target):
+        parser.error("invalid target")
+    if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", args.version):
+        parser.error("expected a stable version")
+    size = args.binary.stat().st_size
+    if not 0 < size <= 512 * 1024**2:
+        parser.error("invalid binary size")
+    args.output.mkdir(parents=True, exist_ok=True)
+    artifact = args.output / f"{args.target}.bin"
+    if args.binary.resolve() != artifact.resolve():
+        shutil.copyfile(args.binary, artifact)
+    with artifact.open("rb") as src:
+        sha = hashlib.file_digest(src, "sha256").hexdigest()
+    data = f"{args.target}\n{args.version}\n{size}\n{sha}\n".encode("ascii")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "manifest"
+        path.write_bytes(data)
+        signature = subprocess.check_output([
+            "openssl", "pkeyutl", "-sign", "-rawin", "-inkey", args.key, "-in", path
+        ])
+    if len(signature) != 64:
+        parser.error("expected Ed25519 signature")
+    (args.output / f"{args.target}.update").write_bytes(signature + data)
+
+
+if __name__ == "__main__":
+    main()

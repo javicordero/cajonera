@@ -28,6 +28,18 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         });
 
     // The tab strip is always visible in v1, even with one tab (design §2.1).
+    root = rune_updater::pill!(
+        on_press,
+        root,
+        crate::i18n::current() == crate::i18n::Locale::Es,
+        p.accent.ink(),
+        s.ops.is_empty(),
+        |s: &mut AppState, tx: &mut rune::Tx| {
+            if s.ops.is_empty() && rune_updater::restart() {
+                tx.quit();
+            }
+        }
+    );
     root = root.child(tabs::tab_strip(&m.tabs, appearance));
 
     let mut body = row().key("shell/body").w_full().grow(1.0).min_h(0.0);

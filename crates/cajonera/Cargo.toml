@@ -13,6 +13,7 @@ path = "src/main.rs"
 hot = ["rune/hot"]
 
 [dependencies]
+rune-updater = { path = "../../vendor/rune-updater" }
 rune.workspace = true
 cajonera-core.workspace = true
 # Containers used by views::files::details (Table + TableState). Same Rune repo and rev.

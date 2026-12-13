@@ -1,0 +1,14 @@
+[package]
+name = "rune-updater"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+aws-lc-rs = "1"
+semver = "1"
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+
+# This crate also builds standalone outside the host workspace.
+[lints.rust]
+unsafe_code = "forbid"
