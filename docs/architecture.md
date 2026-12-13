@@ -24,7 +24,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; dark theme by default, light available.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
-**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, PDF/video/office thumbnails, privilege escalation, mounting arbitrary network shares from the UI (udisks2-covered devices only), and macOS.
+**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, PDF/video/office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
 
 ---
 
@@ -925,7 +925,7 @@ Destructive tests only ever operate inside `tempfile`/`assert_fs` roots. A test 
 - **`rune check`** verifies the pins and runs `cargo check`; it is part of the merge gate. `rune pins sync` is the intended way to align pins if a tool writes them.
 - **Local CLI caveat:** this machine's installed CLI is `rune 0.0.1 (a32440d3cf78)`, older than the pinned rev. It may scaffold with older pins; pins are kept in version control and reviewed, never blindly rewritten by the CLI. If the CLI cannot work against the newer pin, scaffold manually and use the CLI only for `rune check`/`rune dev` after syncing.
 - **Toolchain:** `rust-toolchain.toml` pins `1.100.1` (researched). Any CI must use the same file; there is no CI configuration in the repository yet.
-- **Hot reload:** on Linux/macOS `rune dev` can hot-patch when `dx` 0.7.10 is installed; on Windows it is watch-and-restart. Developer convenience only.
+- **Hot reload:** on Linux `rune dev` can hot-patch when `dx` 0.7.10 is installed; on Windows it is watch-and-restart. Developer convenience only.
 
 ---
 

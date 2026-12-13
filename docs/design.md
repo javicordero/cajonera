@@ -1073,7 +1073,7 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 
 ## 7.2 Keyboard
 
-`Ctrl` on Linux/Windows; `Cmd` on macOS (the same logical shortcut).
+`Ctrl` on Linux/Windows.
 
 | Action | Shortcut |
 |---|---|
@@ -1129,7 +1129,7 @@ Type-ahead: typing letters selects the next entry starting with the prefix (1 s 
 - **Auto-scroll:** within 24px of the top/bottom edge, speed ramps from 4 to 16px per frame.
 - **Drop:** the operation is queued in the task center; the source selection stays until the operation commits.
 - **Inbound OS drop:** files dropped anywhere in the window go to the current folder; dropped on a folder row they go into that folder.
-- **Drag-out:** files and folders can be dragged to other apps (Wayland/Windows/macOS), with the OS-provided image and the current selection as payload.
+- **Drag-out:** files and folders can be dragged to other apps (Wayland/Windows), with the OS-provided image and the current selection as payload.
 
 ## 7.6 Scrolling and zoom
 

@@ -729,7 +729,7 @@ Explicitly **not** in v1:
 - In-app keymap editor (config-file overrides only) and Vim keymap preset.
 - Rich previews (PDF, office, video frames, archives).
 - Drag out of the Trash, drag tabs between windows.
-- macOS, mobile, and web targets.
+- Mobile and web targets.
 - Following the system UI language automatically (English is the default; Spanish is selectable).
 
 **Later list (ordered by expected value):** SFTP/SMB, archive browsing, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, tab tear-out/multi-window session, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.

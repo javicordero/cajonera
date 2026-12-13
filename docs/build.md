@@ -47,7 +47,7 @@ The binary is written to `target/release/cajonera` (`target\release\cajonera.exe
 
 From `crates/cajonera` (where `rune.toml` lives):
 
-- `rune dev` starts the dev loop. On Windows it is **watch-and-restart** (rebuild and relaunch on change). On Linux/macOS it can **hot patch** function bodies when Dioxus CLI `dx` 0.7.10 is installed; otherwise it falls back to restart. `--mode hot` / `--mode restart` force one.
+- `rune dev` starts the dev loop. On Windows it is **watch-and-restart** (rebuild and relaunch on change). On Linux it can **hot patch** function bodies when Dioxus CLI `dx` 0.7.10 is installed; otherwise it falls back to restart. `--mode hot` / `--mode restart` force one.
 - `rune check` verifies the Rune git/`[patch.crates-io]` pins and runs `cargo check`. It is part of the merge gate.
 - `rune doctor` checks toolchain, platform and `dx`.
 
