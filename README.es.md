@@ -8,9 +8,9 @@ Cajonera es un gestor de archivos de escritorio: recorre carpetas, abre archivos
 
 El nombre viene del mueble: muchos cajones organizados como una sola pieza.
 
-## Parte de «nothing installed. time to build.»
+## Parte de «My PC, My Software»
 
-Cajonera es el proyecto **#003** de **«nothing installed. time to build.»**, un proyecto de Javier Cordero.
+Cajonera es el proyecto **#003** de **«My PC, My Software»**, un proyecto de Javier Cordero.
 
 ## Estado
 

@@ -8,9 +8,9 @@ Cajonera is a desktop file manager: it browses folders, opens files, and copies,
 
 The name is Spanish for *chest of drawers*: many containers organized as one calm piece of furniture.
 
-## Part of "nothing installed. time to build."
+## Part of "My PC, My Software"
 
-Cajonera is project **#003** of **"nothing installed. time to build."**, a project by Javier Cordero.
+Cajonera is project **#003** of **"My PC, My Software"**, a project by Javier Cordero.
 
 ## Status
 

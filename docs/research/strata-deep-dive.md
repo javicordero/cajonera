@@ -938,7 +938,7 @@ MIT requires that the copyright notice and permission notice be included in all 
 - **Short excerpts** quoted in this document (a handful of lines each, with file paths) are for study and commentary. They are not intended as paste-ready code.
 - **If literal code is reused** in Cajonera (for example the token-registry shape, the merge rules, or the bounded-read helpers): keep the `SPDX-License-Identifier: MIT` header, add a comment such as `// Adapted from Strata (https://github.com/lgse/strata), Copyright (c) 2026 LGSE Ltd.`, include the full MIT notice (in `THIRD_PARTY_LICENSES.md` or a `LICENSE-STRATA` file), and note the commit. Attribution in the README is good practice in addition.
 - **Do not assume** the MIT license covers Strata's bundled fonts, icons or themes; `THIRD_PARTY_LICENSES.md` in the Strata repo lists them separately. This deep dive does not reuse any assets.
-- Cajonera itself is by Javier Cordero, part of "nothing installed. time to build."; the MIT notice above is about Strata, not about Cajonera's own licensing.
+- Cajonera itself is by Javier Cordero, part of "My PC, My Software"; the MIT notice above is about Strata, not about Cajonera's own licensing.
 
 ---
 
