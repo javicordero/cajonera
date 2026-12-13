@@ -14,7 +14,7 @@
 <p align="center">
   <a href="docs/platform-linux.md"><img alt="Linux · Wayland" src="https://img.shields.io/badge/Linux-Wayland-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/features.md"><img alt="v0.1.0 · en desarrollo" src="https://img.shields.io/badge/v0.1.0-in_development-5542BA?style=flat-square&amp;labelColor=141724"></a>
+  <a href="docs/features.md"><img alt="v0.1.0 · en desarrollo" src="https://img.shields.io/badge/v0.1.0-in_development-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
