@@ -33,6 +33,8 @@ Instalé Arch Linux y KDE Plasma en un viejo HP Pavilion y paré justo antes de 
 
 Cajonera es el proyecto **#003**. El nombre viene del mueble: muchos cajones organizados como una sola pieza.
 
+![My PC, My Software: el portátil del proyecto y las seis fichas de proyecto, con #003 Cajonera resaltada en lavanda](docs/assets/desktop-es.png)
+
 ### ¿Cómo ordenaría una semana de descargas?
 
 | Proyecto | Un paso |

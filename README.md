@@ -33,6 +33,8 @@ I put Arch Linux and KDE Plasma on an old HP Pavilion and stopped just before in
 
 Cajonera is project **#003**. Its name is Spanish for a chest of drawers: many containers organized as one calm piece of furniture.
 
+![My PC, My Software: the project laptop and six project cards, with #003 Cajonera highlighted in lavender](docs/assets/desktop-en.png)
+
 ### How would I tidy a week of downloads?
 
 | Project | One step |
