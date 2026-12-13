@@ -1,83 +1,152 @@
-# Cajonera
+<h1 align="center">Cajonera</h1>
 
-Un gestor de archivos nativo escrito en Rust con el framework de interfaz [Rune](https://github.com/anomalyco/rune).
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/cajonera-header-light.png">
+    <img src="docs/assets/cajonera-icon.png" alt="Cajonera" width="72">
+  </picture>
+</p>
 
-## Qué es Cajonera
+<p align="center"><strong>Cada carpeta en su cajón.</strong></p>
 
-Cajonera es un gestor de archivos de escritorio: recorre carpetas, abre archivos y los copia, mueve, renombra, envía a la papelera o borra, con pestañas, paneles divididos, búsqueda, vista previa y una vista de Papelera. Rune dibuja la interfaz; el trabajo de sistema de archivos corre en workers nativos de Rust, nunca en el hilo de la interfaz.
+<p align="center">Gestor de archivos nativo para Linux · Proyecto #003 de <em>My PC, My Software</em></p>
 
-El nombre viene del mueble: muchos cajones organizados como una sola pieza.
+<p align="center">
+  <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-B9A5FF?style=flat-square&amp;logo=rust&amp;labelColor=141724"></a>
+  <a href="docs/platform-linux.md"><img alt="Linux · Wayland" src="https://img.shields.io/badge/Linux-Wayland-B9A5FF?style=flat-square&amp;logo=linux&amp;logoColor=white&amp;labelColor=141724"></a>
+  <a href="docs/features.md"><img alt="v0.1.0 · en desarrollo" src="https://img.shields.io/badge/v0.1.0-in_development-5542BA?style=flat-square&amp;labelColor=141724"></a>
+</p>
 
-## Parte de «My PC, My Software»
+<p align="center"><a href="README.md">English</a> · <b>Español</b></p>
 
-Cajonera es el proyecto **#003** de **«My PC, My Software»**, un proyecto de Javier Cordero.
+<p align="center">
+  <a href="#my-pc-my-software">El proyecto</a> · <a href="#instalar-con-ia">Instalar con IA</a> · <a href="#instalación-manual">Instalación manual</a> · <a href="#funciones-destacadas">Funciones destacadas</a> · <a href="#atajos">Atajos</a> · <a href="#rendimiento">Rendimiento</a> · <a href="#documentación">Documentación</a>
+</p>
 
-## Estado
+**Estado:** v0.1.0, v1 en desarrollo. Aún no hay versiones publicadas; se compila desde el código fuente. Linux es el objetivo principal, con Arch Linux, KDE Plasma y Wayland como escritorio de referencia.
 
-**v1 en desarrollo, sin versiones publicadas.** Hoy Cajonera se compila y ejecuta desde el código fuente.
+**Pruébalo desde una copia:** compila con `cargo build --release -p cajonera`, ejecuta `./target/release/cajonera` y pulsa `Ctrl+T` para abrir una segunda pestaña. `F11` abre el panel de vista previa del archivo seleccionado.
 
-**Funciona hoy:**
-- Navegación con listado en streaming y una segunda pasada de metadatos.
-- Pestañas, historial por panel, vista dividida (F3) y orientación (Mayús+F3).
-- Configuración (Ctrl+,): prueba los temas Oscuro, Claro y Sistema, cambia el idioma y guarda tus preferencias.
-- Vista previa (F11), duplicación (Ctrl+D) y Papelera nativa con restauración y vaciado confirmado en Linux y Windows.
-- Vistas de detalles, lista e iconos con selección por teclado y ratón.
-- Migas de pan, barra de ruta editable con validación en línea y vigilancia de la carpeta en vivo.
-- Búsqueda recursiva a demanda con panel de resultados.
-- Operaciones de archivos desde el menú contextual y atajos: copiar, cortar, pegar, renombrar, papelera, borrado definitivo y crear carpeta/archivo, con diálogo de conflictos.
-- Miniaturas de imágenes en las vistas de archivos, dibujadas desde una caché acotada.
-- Restauración de sesión, aviso de recuperación del journal al arrancar y catálogos en inglés y español.
-- Integración de escritorio Linux en la librería core (MIME, entradas .desktop, montajes/udisks2, detección de terminal).
+## My PC, My Software
 
-**En curso:** arrastrar y soltar, deshacer/rehacer y el empaquetado/release (el paquete Arch se construye en local pero aún no se publica nada).
+Instalé Arch Linux y KDE Plasma en un viejo HP Pavilion y paré justo antes de descargar los programas de siempre. ¿Y si me hacía mis propias herramientas con Rust y [Rune](https://github.com/anomalyco/rune)?
 
-## Funciones (alcance de v1)
+Cajonera es el proyecto **#003**. El nombre viene del mueble: muchos cajones organizados como una sola pieza.
 
-Este es el objetivo completo de v1, no una promesa de que todo esté ya en la interfaz:
+### ¿Cómo ordenaría una semana de descargas?
 
-- **Navegación:** barra lateral con lugares, dispositivos y favoritos, migas de pan y barra de ruta editable, historial atrás/adelante/sube por panel.
-- **Vistas:** detalles, lista e iconos, virtualizadas para carpetas grandes.
-- **Pestañas y paneles divididos:** pestañas reordenables y división en dos paneles por pestaña.
-- **Operaciones de archivos:** copiar, mover, duplicar, renombrar, papelera y borrado definitivo, con resolución de conflictos, progreso, cancelación y reintento.
-- **Papelera:** ver, restaurar y vaciar la Papelera.
-- **Búsqueda:** filtra la carpeta actual o busca en subcarpetas a demanda, sin índice persistente.
-- **Vista previa:** inspector opcional con metadatos, imágenes y texto limitado.
-- **Temas:** oscuro por defecto, claro disponible.
-- **Idiomas:** inglés y español.
+| Proyecto | Un paso |
+| :--- | :--- |
+| `#001` Capturador | Capturo las imágenes. |
+| `#003` **[Cajonera](#funciones-destacadas)** | **Las muevo a carpetas y envío el resto a la Papelera.** |
+| `#005` Papelillo | Escribo las notas en Markdown. |
+| `#004` Chivato | Miro qué procesos consumen CPU. |
+| `#002` Mandao | Lanzo la limpieza en la terminal. |
+| `#000` My PC, My Software | Publico la entrada en español e inglés. |
 
-La especificación completa de comportamiento está en [docs/features.md](docs/features.md) (en inglés); su tabla de estado indica qué está implementado, parcial o pendiente.
+## Instalar con IA
 
-## Plataformas
+**Linux:** copia este bloque en un agente con acceso a la terminal. El repositorio es privado, así que el agente necesita acceso. La compilación está verificada en Arch Linux bajo WSL2; la instalación real en KDE Plasma sigue pendiente.
 
-- **Linux (objetivo principal):** Arch Linux, KDE Plasma, Wayland.
-- **Windows (más adelante):** el código mantiene una frontera de plataforma para Windows y Windows es el host de desarrollo actual, pero v1 apunta primero a Linux.
-
-## Compilar y ejecutar
-
-Requiere Rust **1.100.1** (fijado en `rust-toolchain.toml`) y, en Linux, las bibliotecas libxkbcommon y cliente de Wayland.
-
-```sh
+```text
+Instala Cajonera para mi usuario de Linux desde el repositorio privado
+github.com/javicordero/cajonera (main). Necesitas acceso al repositorio.
+Comprueba los requisitos de docs/install.md: rustup selecciona Rust 1.100.1
+desde rust-toolchain.toml, y Linux necesita libxkbcommon, wayland y un
+controlador Vulkan que funcione. Usa una copia limpia y no sobrescribas mi trabajo.
+Desde la raíz del repositorio:
 cargo build --release -p cajonera
-./target/release/cajonera
+./packaging/install.sh
+Comprueba el ejecutable y la entrada de escritorio:
+test -x ~/.local/bin/cajonera
+test -f ~/.local/share/applications/cajonera.desktop
+Dime cómo abrirlo o qué falta.
 ```
 
-Para el ciclo de desarrollo de Rune usa `rune dev` (reinicio al detectar cambios en Windows; parche en caliente en Linux cuando la CLI de Dioxus está disponible). Consulta [docs/build.md](docs/build.md) para requisitos, tests y solución de problemas, y [docs/install.md](docs/install.md) para la instalación.
+## Instalación manual
+
+Requisitos: [rustup](https://rustup.rs/) (el repositorio fija Rust **1.100.1** en `rust-toolchain.toml`), Git para descargar Rune en su revisión fijada y, en Linux, `libxkbcommon`, `wayland` y un controlador Vulkan que funcione. Windows solo es un host de desarrollo por ahora.
+
+```sh
+git clone https://github.com/javicordero/cajonera.git
+cd cajonera
+cargo build --release -p cajonera
+./packaging/install.sh
+~/.local/bin/cajonera
+```
+
+El instalador escribe en `~/.local` por defecto (`PREFIX` lo cambia) e instala el binario, la entrada de escritorio y los iconos de hicolor. Si `~/.local/bin` no está en tu `PATH`, la entrada de escritorio (`Exec=cajonera`) no resolverá.
+
+<details>
+<summary>Ejecutar el ciclo de desarrollo de Rune</summary>
+
+Desde `crates/cajonera`, donde vive `rune.toml`:
+
+```sh
+rune dev
+```
+
+En Windows reinicia al detectar cambios; en Linux puede parchear en caliente si está instalada la CLI de Dioxus 0.7.10. `rune check` verifica las revisiones de Rune.
+
+</details>
+
+<details>
+<summary>Paquete de Arch (solo local)</summary>
+
+`packaging/arch/PKGBUILD` se compila en local, pero todavía no es publicable: la URL de origen es un marcador, la suma es `SKIP` y la licencia es `custom` sin archivo LICENSE. No hay nada publicado. Consulta [Empaquetado](packaging/README.md).
+
+</details>
+
+## Funciones destacadas
+
+- **Pestañas y dos paneles.** Pestañas, historial por panel y vista dividida (`F3`) con orientación intercambiable (`Shift+F3`).
+- **Las carpetas grandes no se atascan.** El listado llega en streaming, los metadatos se completan en una segunda pasada y las vistas de detalles, lista e iconos están virtualizadas.
+- **Mueve archivos sin perderlos.** Copiar, mover, renombrar, duplicar, enviar a la Papelera y borrar definitivamente, con diálogo de conflictos, progreso, cancelación y diario de operaciones.
+- **Vacía la Papelera a propósito.** Consulta la Papelera del sistema, restaura elementos y solo la vacía tras confirmar.
+- **Busca sin índice.** Filtra la carpeta actual mientras escribes o busca en subcarpetas a demanda, con resultados en streaming y un botón de parada.
+- **Se adapta a tu escritorio.** Tema Oscuro, Claro o Sistema, inglés y español, e integración con Linux para tipos MIME, volúmenes montados y la terminal.
+
+## Atajos
+
+Valores por defecto en Linux y Windows (`mod` = `Ctrl`). Solo aparecen los atajos cableados hoy en la aplicación.
+
+| Acción | Teclas |
+| --- | --- |
+| Nueva pestaña / cerrar pestaña | `Ctrl+T` / `Ctrl+W` |
+| Pestaña siguiente / anterior | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Editar la ruta | `Ctrl+L` |
+| Buscar en la carpeta | `Ctrl+F` |
+| Buscar en subcarpetas | `Ctrl+Shift+F` |
+| Mostrar u ocultar archivos ocultos | `Ctrl+H` |
+| Atrás / adelante / subir | `Alt+Left` / `Alt+Right` / `Alt+Up` |
+| Abrir la terminal aquí | `F4` |
+| Recargar | `F5` o `Ctrl+R` |
+| Vista dividida / orientación | `F3` / `Shift+F3` |
+| Panel de vista previa | `F11` |
+| Configuración | `Ctrl+,` |
+
+Los atajos personalizados de `config.toml` (`[keymap.override]`) se leen y se conservan, pero todavía no hay un resolutor que los aplique.
+
+## Rendimiento
+
+Todavía no hay mediciones en el portátil de referencia (HP Pavilion 15). El método reproducible está en [scripts/measure.sh](scripts/measure.sh); la base de [docs/performance.md](docs/performance.md) se midió en el equipo de desarrollo Windows, no en el objetivo.
 
 ## Documentación
 
-- [Instalación](docs/install.md) · [Compilación](docs/build.md)
+- [Instalación](docs/install.md) · [Compilación](docs/build.md) · [Empaquetado](packaging/README.md)
 - [Funciones](docs/features.md) · [Atajos](docs/shortcuts.md)
 - [Arquitectura](docs/architecture.md) · [Diseño](docs/design.md) · [i18n](docs/i18n.md)
+- [Capa de plataforma Linux](docs/platform-linux.md) · [Base de rendimiento](docs/performance.md)
 - Investigación: [Rune](docs/research/rune.md) · [Crates de Rust](docs/research/rust-crates.md) · [Gestores de archivos](docs/research/file-managers.md)
 
-## Capturas de pantalla
+## Datos y privacidad
 
-**Pendientes.** Aún no hay capturas: la interfaz de v1 se está construyendo. TODO: añadir capturas reales cuando la interfaz esté lista.
+Cajonera guarda la configuración, la sesión y las miniaturas en caché en tu equipo, en los directorios XDG (`~/.config/cajonera/`, `~/.local/state/cajonera/` y `~/.cache/cajonera/`). Los archivos borrados van a la Papelera del sistema. La búsqueda no mantiene un índice persistente.
 
 ## Licencia
 
-**TODO:** la licencia aún no se ha decidido.
+La licencia aún no está decidida; no hay archivo `LICENSE`. El paquete de Arch usa `license=('custom')` hasta que cambie.
 
 ---
 
-[English](README.md)
+<p align="center"><a href="https://github.com/javicordero"><strong>Javier Cordero</strong></a></p>

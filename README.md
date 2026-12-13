@@ -1,83 +1,152 @@
-# Cajonera
+<h1 align="center">Cajonera</h1>
 
-A native file manager written in Rust with the [Rune](https://github.com/anomalyco/rune) UI framework.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/cajonera-header-light.png">
+    <img src="docs/assets/cajonera-icon.png" alt="Cajonera" width="72">
+  </picture>
+</p>
 
-## What is Cajonera
+<p align="center"><strong>Every folder in its drawer.</strong></p>
 
-Cajonera is a desktop file manager: it browses folders, opens files, and copies, moves, renames, trashes or deletes them, with tabs, split panes, search, previews and a Trash view. Rune renders the interface; filesystem work runs on native Rust workers, never on the UI thread.
+<p align="center">Native file manager for Linux · Project #003 in <em>My PC, My Software</em></p>
 
-The name is Spanish for *chest of drawers*: many containers organized as one calm piece of furniture.
+<p align="center">
+  <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-B9A5FF?style=flat-square&amp;logo=rust&amp;labelColor=141724"></a>
+  <a href="docs/platform-linux.md"><img alt="Linux · Wayland" src="https://img.shields.io/badge/Linux-Wayland-B9A5FF?style=flat-square&amp;logo=linux&amp;logoColor=white&amp;labelColor=141724"></a>
+  <a href="docs/features.md"><img alt="v0.1.0 · in development" src="https://img.shields.io/badge/v0.1.0-in_development-5542BA?style=flat-square&amp;labelColor=141724"></a>
+</p>
 
-## Part of "My PC, My Software"
+<p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
 
-Cajonera is project **#003** of **"My PC, My Software"**, a project by Javier Cordero.
+<p align="center">
+  <a href="#my-pc-my-software">The project</a> · <a href="#install-with-ai">Install with AI</a> · <a href="#manual-installation">Manual installation</a> · <a href="#highlights">Highlights</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#performance">Performance</a> · <a href="#documentation">Documentation</a>
+</p>
 
-## Status
+**Status:** v0.1.0, v1 in development. There are no releases yet; build it from source. Linux is the primary target, with Arch Linux, KDE Plasma and Wayland as the reference desktop.
 
-**v1 in development, no releases yet.** Today Cajonera is built and run from source.
+**Try it from a checkout:** build with `cargo build --release -p cajonera`, run `./target/release/cajonera` and press `Ctrl+T` for a second tab. `F11` opens the preview panel for the selected file.
 
-**Working today:**
-- Browsing with streaming directory listings and a second metadata pass.
-- Tabs, per-pane history, split view (F3) and orientation (Shift+F3).
-- Settings (Ctrl+,): preview Dark, Light or System, change language and save defaults.
-- Preview (F11), duplicate (Ctrl+D), and native Trash with restore and confirmed emptying on Linux and Windows.
-- Details, List and Icons views with keyboard and mouse selection.
-- Breadcrumbs, an editable path bar with inline validation, and live directory watching.
-- On-demand recursive search with a results panel.
-- File operations from the context menu and shortcuts: copy, cut, paste, rename, trash, permanent delete, and new folder/file, with a conflict dialog.
-- Image thumbnails in the file views, drawn from a bounded cache.
-- Session restore, a journal-recovery notice at startup, and English/Spanish catalogs.
-- Linux desktop integration in the core library (MIME, desktop entries, mounts/udisks2, terminal detection).
+## My PC, My Software
 
-**In progress:** drag and drop, undo/redo and packaging/release (the Arch package builds locally but nothing is published yet).
+I put Arch Linux and KDE Plasma on an old HP Pavilion and stopped just before installing my usual apps. What if I built the tools I needed myself, using Rust and [Rune](https://github.com/anomalyco/rune)?
 
-## Features (v1 scope)
+Cajonera is project **#003**. Its name is Spanish for a chest of drawers: many containers organized as one calm piece of furniture.
 
-This is the full v1 target, not a promise that every item is already in the UI:
+### How would I tidy a week of downloads?
 
-- **Navigation:** sidebar with places, devices and favorites, breadcrumbs and an editable path bar, per-pane back/forward/up history.
-- **Views:** details, list and icons, all virtualized for large folders.
-- **Tabs and split panes:** reorderable tabs and a two-pane split per tab.
-- **File operations:** copy, move, duplicate, rename, trash and permanent delete, with conflict resolution, progress, cancellation and retry.
-- **Trash:** browse, restore and empty the Trash.
-- **Search:** filter the current folder or search subfolders on demand, with no persistent index.
-- **Preview:** optional inspector with metadata, image and capped text previews.
-- **Themes:** dark by default, light available.
-- **Languages:** English and Spanish.
+| Project | One step |
+| :--- | :--- |
+| `#001` Capturador | Capture the screenshots. |
+| `#003` **[Cajonera](#highlights)** | **Move them into folders and send the rest to the Trash.** |
+| `#005` Papelillo | Write the notes in Markdown. |
+| `#004` Chivato | Check which processes are using the CPU. |
+| `#002` Mandao | Run the cleanup in the terminal. |
+| `#000` My PC, My Software | Publish the entry in English and Spanish. |
 
-The full behavioral specification is in [docs/features.md](docs/features.md); its status table tracks what is implemented, partial or pending.
+## Install with AI
 
-## Platform support
+**Linux:** paste this into an agent with terminal access. The repository is private, so the agent needs access to it. The build is verified on Arch Linux under WSL2; a real install on KDE Plasma is still pending.
 
-- **Linux (primary target):** Arch Linux, KDE Plasma, Wayland.
-- **Windows (later):** a Windows platform boundary exists in the code, and Windows is the current development host, but v1 targets Linux first.
-
-## Build and run
-
-Requires Rust **1.100.1** (pinned in `rust-toolchain.toml`) and, on Linux, the libxkbcommon and Wayland client libraries.
-
-```sh
+```text
+Install Cajonera for my Linux user from the private repository
+github.com/javicordero/cajonera (main). You need access to the repository.
+Check the requirements in docs/install.md: rustup selects Rust 1.100.1 from
+rust-toolchain.toml, and Linux needs libxkbcommon, wayland and a working
+Vulkan driver. Use a clean checkout and do not overwrite my work.
+From the repository root:
 cargo build --release -p cajonera
-./target/release/cajonera
+./packaging/install.sh
+Verify the executable and the desktop entry:
+test -x ~/.local/bin/cajonera
+test -f ~/.local/share/applications/cajonera.desktop
+Tell me how to launch it or what is missing.
 ```
 
-For the Rune dev loop use `rune dev` (watch-and-restart on Windows; hot patching on Linux when the Dioxus CLI is available). See [docs/build.md](docs/build.md) for prerequisites, tests and troubleshooting, and [docs/install.md](docs/install.md) for installation.
+## Manual installation
+
+Requirements: [rustup](https://rustup.rs/) (the repository pins Rust **1.100.1** in `rust-toolchain.toml`), Git to fetch Rune at its pinned revision, and on Linux `libxkbcommon`, `wayland` and a working Vulkan driver. Windows is only a development host for now.
+
+```sh
+git clone https://github.com/javicordero/cajonera.git
+cd cajonera
+cargo build --release -p cajonera
+./packaging/install.sh
+~/.local/bin/cajonera
+```
+
+The install script writes to `~/.local` by default (`PREFIX` overrides it) and installs the binary, the desktop entry and the hicolor icons. If `~/.local/bin` is not on your `PATH`, the desktop entry's `Exec=cajonera` will not resolve.
+
+<details>
+<summary>Run the Rune dev loop</summary>
+
+From `crates/cajonera`, where `rune.toml` lives:
+
+```sh
+rune dev
+```
+
+On Windows this is watch-and-restart; on Linux it can hot patch when Dioxus CLI 0.7.10 is installed. `rune check` verifies the Rune pins.
+
+</details>
+
+<details>
+<summary>Arch package (local only)</summary>
+
+`packaging/arch/PKGBUILD` builds locally, but it is not publishable yet: the source URL is a placeholder, the checksum is `SKIP` and the license is `custom` with no LICENSE file. Nothing is published. See [Packaging](packaging/README.md).
+
+</details>
+
+## Highlights
+
+- **Tabs and two panes.** Tabs, per-pane history and a split view (`F3`) with a switchable orientation (`Shift+F3`).
+- **Large folders stay responsive.** Directory listings stream in, metadata fills a second pass and the Details, List and Icons views are virtualized.
+- **Move files without losing them.** Copy, move, rename, duplicate, trash and permanent delete, with a conflict dialog, progress, cancellation and an operation journal.
+- **Empty the Trash on purpose.** Browse the system Trash, restore items and empty it only after confirmation.
+- **Search without an index.** Filter the current folder as you type, or search subfolders on demand with streaming results and a Stop button.
+- **Fits your desktop.** Dark, Light or System theme, English and Spanish, plus Linux integration for MIME types, mounted volumes and the terminal.
+
+## Shortcuts
+
+Defaults on Linux and Windows (`mod` = `Ctrl`). Only bindings wired in the app today are listed.
+
+| Action | Keys |
+| --- | --- |
+| New tab / close tab | `Ctrl+T` / `Ctrl+W` |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Edit location | `Ctrl+L` |
+| Search in folder | `Ctrl+F` |
+| Search including subfolders | `Ctrl+Shift+F` |
+| Toggle hidden files | `Ctrl+H` |
+| Back / forward / up | `Alt+Left` / `Alt+Right` / `Alt+Up` |
+| Open terminal here | `F4` |
+| Reload | `F5` or `Ctrl+R` |
+| Split view / orientation | `F3` / `Shift+F3` |
+| Preview panel | `F11` |
+| Settings | `Ctrl+,` |
+
+Shortcut overrides in `config.toml` (`[keymap.override]`) are parsed and preserved, but no resolver applies them yet.
+
+## Performance
+
+There are no measurements on the reference laptop (HP Pavilion 15) yet. The reproducible method is in [scripts/measure.sh](scripts/measure.sh); the baseline in [docs/performance.md](docs/performance.md) was taken on the Windows development machine, not the target.
 
 ## Documentation
 
-- [Install](docs/install.md) · [Build](docs/build.md)
+- [Installation](docs/install.md) · [Build](docs/build.md) · [Packaging](packaging/README.md)
 - [Features](docs/features.md) · [Shortcuts](docs/shortcuts.md)
 - [Architecture](docs/architecture.md) · [Design](docs/design.md) · [i18n](docs/i18n.md)
+- [Linux platform layer](docs/platform-linux.md) · [Performance baseline](docs/performance.md)
 - Research: [Rune](docs/research/rune.md) · [Rust crates](docs/research/rust-crates.md) · [File managers](docs/research/file-managers.md)
 
-## Screenshots
+## Data and privacy
 
-**Pending.** No screenshots yet: the v1 UI is still being built. TODO: add real screenshots once the interface is ready.
+Cajonera keeps its configuration, session and cached thumbnails on your computer, in the XDG directories (`~/.config/cajonera/`, `~/.local/state/cajonera/` and `~/.cache/cajonera/`). Deleted files go to the system Trash. Search has no persistent index.
 
 ## License
 
-**TODO:** the license has not been decided yet.
+The license is not decided yet; there is no `LICENSE` file. The Arch package uses `license=('custom')` until that changes.
 
 ---
 
-[Español](README.es.md)
+<p align="center"><a href="https://github.com/javicordero"><strong>Javier Cordero</strong></a></p>
