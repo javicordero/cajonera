@@ -34,7 +34,7 @@ I put Arch Linux and KDE Plasma on an old HP Pavilion and stopped just before in
 
 Cajonera is project **#003**. Its name is Spanish for a chest of drawers: many containers organized as one calm piece of furniture.
 
-![My PC, My Software: the project laptop and six project cards, with #003 Cajonera highlighted in lavender](docs/assets/desktop-en.png)
+![My PC, My Software: the project laptop and seven project cards, with #003 Cajonera highlighted in lavender](docs/assets/desktop-en.png)
 
 ### How would I tidy a week of downloads?
 
@@ -44,7 +44,7 @@ Cajonera is project **#003**. Its name is Spanish for a chest of drawers: many c
 | `#003` **[Cajonera](#highlights)** | **Move them into folders and send the rest to the Trash.** |
 | `#005` Papelillo | Write the notes in Markdown. |
 | `#004` Chivato | Check which processes are using the CPU. |
-| `#002` Mandao | Run the cleanup in the terminal. |
+| `#002` Cacharrito | Run the cleanup in the terminal. |
 | `#000` My PC, My Software | Publish the entry in English and Spanish. |
 
 ## Install with AI

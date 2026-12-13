@@ -34,7 +34,7 @@ Instalé Arch Linux y KDE Plasma en un viejo HP Pavilion y paré justo antes de 
 
 Cajonera es el proyecto **#003**. El nombre viene del mueble: muchos cajones organizados como una sola pieza.
 
-![My PC, My Software: el portátil del proyecto y las seis fichas de proyecto, con #003 Cajonera resaltada en lavanda](docs/assets/desktop-es.png)
+![My PC, My Software: el portátil del proyecto y las siete fichas de proyecto, con #003 Cajonera resaltada en lavanda](docs/assets/desktop-es.png)
 
 ### ¿Cómo ordenaría una semana de descargas?
 
@@ -44,7 +44,7 @@ Cajonera es el proyecto **#003**. El nombre viene del mueble: muchos cajones org
 | `#003` **[Cajonera](#funciones-destacadas)** | **Las muevo a carpetas y envío el resto a la Papelera.** |
 | `#005` Papelillo | Escribo las notas en Markdown. |
 | `#004` Chivato | Miro qué procesos consumen CPU. |
-| `#002` Mandao | Lanzo la limpieza en la terminal. |
+| `#002` Cacharrito | Lanzo la limpieza en la terminal. |
 | `#000` My PC, My Software | Publico la entrada en español e inglés. |
 
 ## Instalar con IA

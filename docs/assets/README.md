@@ -29,7 +29,7 @@ the documented exception allowed by the icon procedure.
 
 Project map for the "My PC, My Software" section of the English (`README.md`)
 and Spanish (`README.es.md`) READMEs. These are generated images, not
-screenshots: the project laptop (workbench) and the six project cards, each
+screenshots: the project laptop (workbench) and the seven project cards, each
 with its pixel-art icon, number, official name and role. The Cajonera card
 (#003) is highlighted with the lavender accent `#B9A5FF`.
 
@@ -41,12 +41,12 @@ node ../rune-desktop-guidelines/mapa-readme.mjs cajonera docs/assets
 
 The script reads `paletas/cajonera.md` and the web assets from the
 `my-pc-my-software` repository, and resolves `sharp` (0.35.6) from that
-repository's `node_modules`. Guide revision used: `030cf92`
+repository's `node_modules`. Guide revision: `a6eefa5`
 (`git -C ../rune-desktop-guidelines rev-parse --short HEAD`).
 
-Both files are 1200 × 1110 px, RGBA. SHA-256:
+Both files are 1200 × 1298 px, RGBA. SHA-256:
 
-- `desktop-en.png` (117642 bytes):
-  `59d449443202f94736edaabf97ee8f07ac879012fb65df7b73483069276075f0`
-- `desktop-es.png` (120955 bytes):
-  `935d295870e72b5fcc3e419356a042b0a2904b6220bd15abf0190b2215d9d429`
+- `desktop-en.png` (133723 bytes):
+  `7a6e773b580b2b3edd3f54ee6f94c2992a151e3af8eaa20d7036d1fef8cd1535`
+- `desktop-es.png` (138199 bytes):
+  `78041ae990f286f4f21beed8a4a8dfb51f5ae1cba5a2b1cacda03af317874f49`
