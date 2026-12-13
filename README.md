@@ -12,9 +12,10 @@
 <p align="center">Native file manager for Linux · Project #003 in <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-B9A5FF?style=flat-square&amp;logo=rust&amp;labelColor=141724"></a>
-  <a href="docs/platform-linux.md"><img alt="Linux · Wayland" src="https://img.shields.io/badge/Linux-Wayland-B9A5FF?style=flat-square&amp;logo=linux&amp;logoColor=white&amp;labelColor=141724"></a>
+  <a href="docs/platform-linux.md"><img alt="Linux · Wayland" src="https://img.shields.io/badge/Linux-Wayland-5542BA?style=flat-square&amp;logo=linux&amp;logoColor=B9A5FF&amp;labelColor=141724"></a>
+  <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;logo=rust&amp;logoColor=B9A5FF&amp;labelColor=141724"></a>
   <a href="docs/features.md"><img alt="v0.1.0 · in development" src="https://img.shields.io/badge/v0.1.0-in_development-5542BA?style=flat-square&amp;labelColor=141724"></a>
+  <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/X-@javicordero__dev-5542BA?style=flat-square&amp;logo=x&amp;logoColor=white&amp;labelColor=141724"></a>
 </p>
 
 <p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
