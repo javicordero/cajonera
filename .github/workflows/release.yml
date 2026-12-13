@@ -1,0 +1,114 @@
+name: Signed desktop release
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: "Test the signing key without building or publishing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  APP: cajonera
+  RUNE_UPDATE_KEY: ${{ vars.RUNE_UPDATE_KEY }}
+  LC_ALL: C.UTF-8
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_only && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: {}
+    steps:
+      - name: Verify Ed25519 signing and the embedded public key
+        env:
+          SIGNING_KEY: ${{ secrets.RUNE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$dir/key"
+          unset SIGNING_KEY
+          openssl pkey -in "$dir/key" -pubout -outform DER -out "$dir/pub"
+          actual=$(tail -c32 "$dir/pub" | od -An -v -tx1 | tr -d ' \n')
+          test "$actual" = "$RUNE_UPDATE_KEY"
+          printf 'verification only: %s %s\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$dir/message"
+          openssl pkeyutl -sign -rawin -inkey "$dir/key" -in "$dir/message" -out "$dir/sig"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$dir/pub" -keyform DER -in "$dir/message" -sigfile "$dir/sig"
+
+  build:
+    if: github.event_name == 'push' || !inputs.verify_only
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate stable release identity
+        env:
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        run: |
+          set -eu
+          [[ "$RUNE_UPDATE_KEY" =~ ^[0-9a-f]{64}$ ]]
+          version=$(python3 -c 'import tomllib; m=tomllib.load(open("Cargo.toml","rb")); print(m.get("workspace", m)["package"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "v$version" = "$GITHUB_REF_NAME"; fi
+          # A private GitHub feed requires credentials that must never ship in a binary.
+          if [[ "$PRIVATE_REPO" == false ]]; then
+            echo "RUNE_UPDATE_FEED=https://github.com/$GITHUB_REPOSITORY/releases/latest/download" >> "$GITHUB_ENV"
+          fi
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked --bin "$APP"
+      - name: Stage Linux executable
+        run: |
+          mkdir dist
+          cp "target/release/$APP" "dist/$APP-linux-x86_64.bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: dist
+      - name: Sign stable manifest
+        env:
+          SIGNING_KEY: ${{ secrets.RUNE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          unset SIGNING_KEY
+          actual=$(openssl pkey -in "$key" -pubout -outform DER | tail -c32 | od -An -v -tx1 | tr -d ' \n')
+          test "$actual" = "$RUNE_UPDATE_KEY"
+          target="$APP-linux-x86_64"
+          python3 vendor/rune-updater/sign.py "$target" "${GITHUB_REF_NAME#v}" "dist/$target.bin" dist --key "$key"
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Publish to this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
