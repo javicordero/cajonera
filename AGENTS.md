@@ -110,3 +110,7 @@ publiques rutas locales, datos privados ni mediciones sin contexto.
   `sha256sums=('SKIP')` y ninguna release.
 - La integración real en Plasma/Wayland (iconos, portal, udisks2, terminal)
   sigue sin verificar en el equipo objetivo.
+
+## Integración de escritorio en Linux
+
+Antes de crear o cambiar una integración Linux, consulta el catálogo y los candidatos de `../rune-desktop-guidelines/arquitectura-linux.md` y revisa `../desktop-platform/README.md` (privado, si tienes acceso). Reutiliza el contrato existente o la API de Rune antes de duplicar código. Registra necesidades comunes en la guía; extrae solo con dos consumidores del mismo contrato. No exijas acceso privado para compilar.
