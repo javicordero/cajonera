@@ -143,7 +143,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             "paste",
             t("ops.paste"),
             Some("Ctrl+V"),
-            clipboard > 0,
+            true, // External file offers are resolved asynchronously on paste.
             false,
             false,
             MenuCmd::Paste,
@@ -255,6 +255,61 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     MenuView { title: None, items }
 }
 
+/// The OS receives ordinary file URIs. Only the still-owned local cut may move files.
+fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let count = if cut {
+        s.cut_selection()
+    } else {
+        s.copy_selection()
+    };
+    if count == 0 {
+        return;
+    }
+    let owned = Arc::new(AtomicBool::new(true));
+    s.clipboard_owner = Some(owned.clone());
+    let signal = owned.clone();
+    let wake = s.wake.clone();
+    let offer = rune::ClipboardOffer::new()
+        .files(s.clipboard.sources.clone())
+        .on_lost(move || {
+            signal.store(false, Ordering::Release);
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+    tx.copy_formats_then(offer, move |s: &mut AppState, result, _| {
+        if let Err(error) = result
+            && s.clipboard_owner
+                .as_ref()
+                .is_some_and(|o| Arc::ptr_eq(o, &owned))
+        {
+            s.clear_clipboard();
+            s.set_status(error.to_string());
+        }
+    });
+}
+
+fn paste_files(s: &mut AppState, tx: &mut Tx) {
+    let Some(id) = s.active_pane_id() else { return };
+    let Some(dest) = s.pane(id).map(|p| p.nav.current.clone()) else {
+        return;
+    };
+    let generation = s.clipboard_revision;
+    tx.read_clipboard(move |s: &mut AppState, content, _| {
+        if s.clipboard_revision != generation
+            || s.active_pane_id() != Some(id)
+            || s.pane(id).is_none_or(|p| p.nav.current != dest)
+        {
+            return;
+        }
+        s.accept_files(content.files());
+        s.paste();
+    });
+}
 /// Run one menu entry (and the matching keyboard shortcut).
 pub(super) fn run_menu_cmd(s: &mut AppState, cmd: MenuCmd, tx: &mut Tx) {
     match cmd {
@@ -276,7 +331,7 @@ pub(super) fn run_menu_cmd(s: &mut AppState, cmd: MenuCmd, tx: &mut Tx) {
             }
         }
         MenuCmd::Copy => {
-            s.copy_selection();
+            publish_files(s, tx, false);
         }
         MenuCmd::Duplicate => {
             s.duplicate_selection();
@@ -294,10 +349,10 @@ pub(super) fn run_menu_cmd(s: &mut AppState, cmd: MenuCmd, tx: &mut Tx) {
             }
         }
         MenuCmd::Cut => {
-            s.cut_selection();
+            publish_files(s, tx, true);
         }
         MenuCmd::Paste => {
-            s.paste();
+            paste_files(s, tx);
         }
         MenuCmd::Rename => open_rename_dialog(s, tx),
         MenuCmd::Trash => {
@@ -592,15 +647,15 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         Key::Command('c') if mods.cmd && !mods.shift && !mods.alt && ops_allowed(state, tx) => {
-            state.copy_selection();
+            publish_files(state, tx, false);
             true
         }
         Key::Command('x') if mods.cmd && !mods.shift && !mods.alt && ops_allowed(state, tx) => {
-            state.cut_selection();
+            publish_files(state, tx, true);
             true
         }
         Key::Command('v') if mods.cmd && !mods.shift && !mods.alt && ops_allowed(state, tx) => {
-            state.paste();
+            paste_files(state, tx);
             true
         }
         Key::Command('h') if mods.cmd && !mods.shift && ops_allowed(state, tx) => {

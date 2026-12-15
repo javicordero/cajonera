@@ -194,6 +194,8 @@ pub struct AppState {
     pub recursive_search: bool,
     /// Filesystem clipboard filled by copy/cut and consumed by paste.
     pub clipboard: ClipboardState,
+    pub clipboard_owner: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub clipboard_revision: u64,
     /// Running operations by id, with the kind that labels progress.
     pub ops: HashMap<u64, OpKind>,
     /// Next operation id. Seeded from the journal recovery so ids never repeat
@@ -936,12 +938,7 @@ impl AppState {
         if sources.is_empty() {
             return 0;
         }
-        if let Some(files) = self
-            .active_pane_id()
-            .and_then(|pane| self.files.get_mut(&pane))
-        {
-            files.files_mut().selection.clear_cut();
-        }
+        self.clear_clipboard();
         self.clipboard = ClipboardState {
             sources,
             cut: false,
@@ -956,6 +953,7 @@ impl AppState {
         if sources.is_empty() {
             return 0;
         }
+        self.clear_clipboard();
         if let Some(files) = self
             .active_pane_id()
             .and_then(|pane| self.files.get_mut(&pane))
@@ -972,10 +970,31 @@ impl AppState {
 
     /// Empty the clipboard and drop the cut marks.
     pub fn clear_clipboard(&mut self) {
+        self.clipboard_owner = None;
+        self.clipboard_revision = self.clipboard_revision.wrapping_add(1);
         self.clipboard.clear();
         self.shell.status.clipboard = 0;
         for files in self.files.values_mut() {
             files.files_mut().selection.clear_cut();
+        }
+    }
+
+    pub fn accept_files(&mut self, files: &[PathBuf]) {
+        if self
+            .clipboard_owner
+            .as_ref()
+            .is_some_and(|o| o.load(std::sync::atomic::Ordering::Acquire))
+            && files == self.clipboard.sources
+        {
+            return;
+        }
+        self.clear_clipboard();
+        if files
+            .iter()
+            .all(|p| p.is_absolute() && p.file_name().is_some())
+        {
+            self.clipboard.sources = files.to_vec();
+            self.shell.status.clipboard = files.len() as u32;
         }
     }
 
@@ -2239,6 +2258,26 @@ mod tests {
         assert!(!leftover.exists());
         assert!(state.recovered_operations().is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn losing_ownership_turns_even_the_same_paths_into_a_copy() {
+        let mut state = AppState::default();
+        let paths = vec![PathBuf::from("/tmp/photo.png")];
+        state.clipboard = ClipboardState {
+            sources: paths.clone(),
+            cut: true,
+        };
+        let owner = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        state.clipboard_owner = Some(owner.clone());
+        state.accept_files(&paths);
+        assert!(state.clipboard.cut);
+        owner.store(false, std::sync::atomic::Ordering::Release);
+        state.accept_files(&paths);
+        assert!(!state.clipboard.cut);
+        assert_eq!(state.clipboard.sources, paths);
+        state.accept_files(&[]);
+        assert!(state.clipboard.is_empty());
     }
 
     #[test]

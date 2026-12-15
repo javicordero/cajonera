@@ -34,6 +34,15 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     // Deferred startup runs from App::on_ready (see main.rs), after the first
     // frame: AppSpec has no on_ready field, so the app builder installs it.
     let mut changed = crate::startup::poll(state);
+    // The clipboard worker wakes us when another application replaces our offer.
+    if state
+        .clipboard_owner
+        .as_ref()
+        .is_some_and(|owned| !owned.load(std::sync::atomic::Ordering::Acquire))
+    {
+        state.clear_clipboard();
+        changed = true;
+    }
     track_visibility(state, tx);
     changed |= drain_file_actions(state);
     changed |= drain(state, tx);
