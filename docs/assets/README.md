@@ -1,7 +1,7 @@
 # Documentation assets
 
 - `cajonera-icon.png` is the official Cajonera icon, copied byte for byte from
-  the shared icon registry (`iconos/file-manager/icon.png`, state: published)
+  the shared icon registry (`projects/cajonera/identity/icon.png`, state: published)
   of the Rune Desktop Guidelines. 36 × 32 px, RGBA. SHA-256:
   `9d66dc42ac6dbc2d09f11317c5c3b5dd9d349e2499188688e64eed8c54d6ccbe`.
   Do not recolor, resize or redraw it.
@@ -36,13 +36,13 @@ with its pixel-art icon, number, official name and role. The Cajonera card
 Regenerate from the repository root with Node.js (v26.15.0 used):
 
 ```sh
-node ../rune-desktop-guidelines/mapa-readme.mjs cajonera docs/assets
+node ../mypc/mapa-readme.mjs cajonera docs/assets
 ```
 
-The script reads `paletas/cajonera.md` and the web assets from the
+The script reads `projects/cajonera/identity/palette.md` and the web assets from the
 `my-pc-my-software` repository, and resolves `sharp` (0.35.6) from that
 repository's `node_modules`. Guide revision: `a6eefa5`
-(`git -C ../rune-desktop-guidelines rev-parse --short HEAD`).
+(`git -C ../mypc rev-parse --short HEAD`).
 
 Both files are 1200 × 1298 px, RGBA. SHA-256:
 
