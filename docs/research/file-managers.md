@@ -247,6 +247,11 @@ Star counts are rounded values read from shields.io on 2026-12-11. For projects 
 - **Views/UX:** Tabs, details/grid layouts, sidebar, tags, archives, Git/FTP integration, shell integration.
 - **Lessons:** Modern Windows shell app architecture with a separate server process; tags via SQLite are a good example of persistent metadata.
 
+#### Glint
+- **Stack:** Rust, GPUI, MIT, Windows 10/11. "The file explorer for Windows that doesn't make you wait." https://github.com/shadijhade/glint · https://glint.rafd.tech/
+- **Reference:** Added to check what Glint does — fast folder opening, per-folder sizes, instant NTFS search and content search (see its README/`docs/features.md`). Published timings are vendor claims, not independently verified here.
+- **Deep dive (2026-12-18):** Read-ahead on pointer/keyboard rest and an honest status bar (elapsed + answering engine) transfer cheaply; folder sizes, content search and disk-usage maps are adaptable only as on-demand walks, never via its opt-in NTFS index service, which Cajonera's no-daemon/no-index v1 rules reject. See [glint-deep-dive.md](glint-deep-dive.md). Rune/Linux applicability (patterns, not code or figures; only the primitives exist so far) is documented in [glint-deep-dive.md §5.1](glint-deep-dive.md).
+
 ### 3.5 Commercial / closed source
 
 #### Windows File Explorer
@@ -476,5 +481,6 @@ https://github.com/pop-os/cosmic-files · https://github.com/sxyazi/yazi · http
 - Total Commander: https://www.ghisler.com/
 - Finder: https://en.wikipedia.org/wiki/Finder_(software), https://support.apple.com/guide/mac-help/
 - Windows File Explorer: https://en.wikipedia.org/wiki/File_Explorer, https://learn.microsoft.com/windows/
+- Glint (added 2026-12-18): https://github.com/shadijhade/glint and https://glint.rafd.tech/
 
-**Licenses of the studied projects:** MIT (Yazi, Xplr, Felix, Broot, Strata, Flea, Elio, Kiorg, fm, Rustyfiles, lf, Superfile, Files), Apache-2.0 (Spacedrive), GPL-3.0 (COSMIC Files, Nautilus, Ranger, MC), GPL-2.0+ (Dolphin, Thunar, Nemo, PCManFM-Qt, Vifm), GPL-2.0 (Double Commander), LGPL-3.0 (Joshuto), BSD-2-Clause (nnn), WTFPL (Hunter). Any code reuse must respect these terms.
+**Licenses of the studied projects:** MIT (Yazi, Xplr, Felix, Broot, Strata, Flea, Elio, Kiorg, fm, Rustyfiles, lf, Superfile, Files, Glint), Apache-2.0 (Spacedrive), GPL-3.0 (COSMIC Files, Nautilus, Ranger, MC), GPL-2.0+ (Dolphin, Thunar, Nemo, PCManFM-Qt, Vifm), GPL-2.0 (Double Commander), LGPL-3.0 (Joshuto), BSD-2-Clause (nnn), WTFPL (Hunter). Any code reuse must respect these terms.

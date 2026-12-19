@@ -363,7 +363,7 @@ One status bar per window, always reflecting the active pane:
 **Internal (Cajonera → Cajonera):**
 - Drag the selection: source pane → folder row, sidebar place, tab, other pane, or empty background (background = that pane's current directory).
 - Default action: **move** within the same mount, **copy** across mounts. `Ctrl` = copy, `Shift` = move, `Alt` = rejected (link creation is later).
-- Hovering a folder row highlights it as drop target; hovering a tab activates it after 600 ms (spring-loaded folder expansion is later).
+- Hovering a folder row highlights it as drop target; hovering a tab activates it after 600 ms (spring-loaded folder expansion during a drag is later; see "Deferred" below).
 - Drag image shows the count (`3 items`) and the current icon of the lead item.
 - Auto-scroll near view edges.
 - Invalid targets show a "no drop" indicator and no drop occurs: dropping into a file, into the source directory, into itself/descendant, or onto a read-only location (rejected with a message).
@@ -378,6 +378,10 @@ One status bar per window, always reflecting the active pane:
 - Dropping a folder into its own descendant is refused with a message, no job is created.
 - External drop of a file from the desktop imports it into the current folder.
 - Drop of an unsupported payload shows a rejection indicator.
+
+**Deferred — spring-loaded folder expansion during a drag (later; not v1):**
+
+*Observed behavior:* In a ~9.8 s silent macOS video from the post "putting a file 4 folders deep should be this easy. 📁" (@iamdavidoti), `Invoice December.pdf` is dragged over `Clients`; holding the cursor over each folder expands its subfolders in a cascade level by level (`Juniper Studio` → `2026` → `Invoices`), and the file is dropped inside `Invoices` in a single continuous drag, without opening Finder or navigating folder by folder. The post/video do not name the application that enables this behavior; it is not attributed to Finder or any other tool.
 
 ### 4.8 Trash (operation)
 
