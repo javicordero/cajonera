@@ -390,7 +390,7 @@ Icon grid cell size = `icon + 44` in both dimensions (two-line label included):
 | 96 | 140x140 | 124 | Cozy |
 | 128 | 172x172 | 156 | Media folders |
 
-Grid container padding 12, gap 4, cell padding 6.
+Grid container padding 12, gap 4, cell padding 5. Grid names use two 12/16 lines with a 2px gap below the icon.
 
 ## 3.5 Panels, dialogs and overlays
 
@@ -1015,11 +1015,11 @@ Rules:
 
 ## 6.3 Folder and special icons
 
-- Folders use the theme folder icons (`folder`, `folder-open`, `folder-drag-accept` when available) so the app feels native on KDE.
+- File views use the bundled folder SVG with an accent front, a paper edge and a short drawer pull. Active tabs and favorites repeat this glyph; inactive ones use an outline. Custom sidebar icons take precedence.
 - Special places (Home, Desktop, Documents, Downloads, Pictures, Videos) use the matching theme icon when it exists (`folder-home`, `folder-documents`, …); otherwise the folder icon plus a 10px glyph badge.
 - Trash uses `user-trash` / `user-trash-full`; the sidebar shows the full variant when the trash has items.
 - Network and remote mounts use `network-workgroup` / `folder-remote` equivalents when available.
-- The drawer metaphor is **not** applied to folder icons; it lives in the app icon and the 2px active-state cue.
+- The folder front follows the active palette in both themes.
 
 ## 6.4 Device icons
 
@@ -1053,7 +1053,7 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 
 ## 6.6 Coherence with the desktop
 
-- Follow the icon theme (Breeze by default on Plasma) for file types, folders and places; use only our UI and device glyphs where the theme is inconsistent.
+- Follow the icon theme (Breeze by default on Plasma) for file types and special places; use only our UI and device glyphs where the theme is inconsistent.
 - Do not mix icon packs: if the theme is missing, use the bundled fallback set consistently for that file type.
 - The app icon is independent of the theme (it is the brand), but it should sit well next to Breeze icons: simple silhouette, no photorealism, no text.
 
