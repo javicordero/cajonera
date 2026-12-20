@@ -24,6 +24,7 @@ fn load(
     home: Option<PathBuf>,
     paths: Option<Paths>,
     wake: Option<rune::Waker>,
+    requested: Option<PathBuf>,
 ) -> Result<Launch, String> {
     let home = home
         .or_else(home_dir)
@@ -55,10 +56,11 @@ fn load(
         notices.push("Configuration directory unavailable; using defaults".into());
     }
     let restored = snapshot.is_some() && matches!(mode, SessionRestoreMode::Last);
-    let outcome = match snapshot {
+    let mut outcome = match snapshot {
         Some(snapshot) => session::restore(&snapshot, mode, &home),
         None => session::restore_from_toml(None, mode, &home),
     };
+    open_requested_folder(&mut outcome.workspace, restored, requested);
     let places = crate::views::shell::discover_places(&home);
     let core = wake
         .map(|w| CoreHandle::start(options, std::sync::Arc::new(crate::app::RuneWake(w))))
@@ -83,7 +85,12 @@ pub fn start(s: &mut AppState) {
     let paths = s.paths.clone();
     let wake = s.wake.clone();
     match rune::task::spawn_reply("cajonera-start", wake.clone(), move || {
-        load(home, paths, wake)
+        load(
+            home,
+            paths,
+            wake,
+            std::env::args_os().nth(1).map(PathBuf::from),
+        )
     }) {
         Ok(job) => s.launch = Some(job),
         Err(error) => failed(s, error.to_string()),
@@ -113,5 +120,52 @@ pub fn poll(s: &mut AppState) -> bool {
 
 #[cfg(test)]
 pub fn load_fixture(s: &AppState) -> Launch {
-    load(s.home.clone(), s.paths.clone(), None).unwrap()
+    load(s.home.clone(), s.paths.clone(), None, None).unwrap()
+}
+
+// %f supplies one absolute local path. Leave Rune flags and the real home alone.
+fn open_requested_folder(
+    workspace: &mut session::Workspace,
+    restored: bool,
+    requested: Option<PathBuf>,
+) {
+    let Some(path) = requested.filter(|path| path.is_absolute()) else {
+        return;
+    };
+    if workspace
+        .active_pane()
+        .is_some_and(|pane| pane.dir.path == path)
+    {
+        return;
+    }
+    if !restored {
+        *workspace = session::Workspace::new();
+    }
+    workspace.open_tab(path, cajonera_core::ViewMode::Details);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_folder_replaces_only_the_default_tab() {
+        for restored in [false, true] {
+            let mut workspace = session::Workspace::new();
+            workspace.open_tab("/home", cajonera_core::ViewMode::Details);
+            for arg in [None, Some(PathBuf::from("--scene"))] {
+                open_requested_folder(&mut workspace, restored, arg);
+                assert_eq!(
+                    workspace.active_pane().unwrap().dir.path,
+                    PathBuf::from("/home")
+                );
+            }
+            let target = PathBuf::from("/tmp/Música #100%");
+            for _ in 0..2 {
+                open_requested_folder(&mut workspace, restored, Some(target.clone()));
+                assert_eq!(workspace.active_pane().unwrap().dir.path, target);
+                assert_eq!(workspace.tabs().len(), if restored { 2 } else { 1 });
+            }
+        }
+    }
 }
