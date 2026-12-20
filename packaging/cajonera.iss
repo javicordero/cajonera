@@ -97,5 +97,9 @@ Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Comment: "{#AppName
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
+[CustomMessages]
+english.RunOpenApp=Open Cajonera
+spanish.RunOpenApp=Abrir Cajonera
+
 [Run]
 Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Description: "{cm:RunOpenApp}"; Flags: postinstall nowait skipifsilent unchecked
