@@ -146,7 +146,13 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
         .w_full()
         .h(metrics::TOOLBAR)
         .px(8.0)
-        .gap(metrics::TOOLBAR_GAP)
+        .gap(
+            if m.first_pane && !m.narrow && m.search.query.text.trim().is_empty() {
+                2.
+            } else {
+                metrics::TOOLBAR_GAP
+            },
+        )
         .center_y()
         .fill(p.surface.ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
@@ -168,6 +174,19 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
         );
     }
 
+    if m.first_pane && !searching && !m.narrow {
+        bar = bar.child(
+            super::icon_button(
+                appearance,
+                &rune_settings::GEAR,
+                Some(t("app.settings")),
+                true,
+                false,
+                |s, tx| super::shell::preferences::launch(s, tx, true),
+            )
+            .key("toolbar/settings"),
+        );
+    }
     // Search mode (design B): the breadcrumb and the central navigation
     // actions give way to a back button that exits search and the expanded
     // search field (same input element, so text, focus and caret survive).
@@ -492,15 +511,15 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             .focusable(true)
             .role("menuitem")
             .label(label.clone())
-            .on_press(move |s: &mut AppState, _: &mut Tx| {
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
                 match action {
                     MenuAction::View(mode) => s.set_view_mode(mode),
                     MenuAction::Split => s.toggle_split(),
                     // The authoritative path: flips the global flag, re-lists every
                     // visible pane and reprojects the shell (toolbar checkbox included).
                     MenuAction::Hidden => s.toggle_show_hidden(),
-                    MenuAction::Settings => super::shell::preferences::open(s, true),
-                    MenuAction::Shortcuts => super::shell::preferences::open(s, false),
+                    MenuAction::Settings => super::shell::preferences::launch(s, tx, true),
+                    MenuAction::Shortcuts => super::shell::preferences::launch(s, tx, false),
                     MenuAction::Preview => s.shell.inspector_open = !s.shell.inspector_open,
                 }
                 close_overflow(s);

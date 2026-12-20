@@ -1,0 +1,716 @@
+//! Shared Rune settings components. Hosts supply colours, strings, actions and storage.
+use rune::{Align, Color, Cursor, El, Icon, Key, Side, TextStyle, col, el, icon, row, text};
+pub const WINDOW_SIZE: (f32, f32) = (800., 640.);
+pub const SIDEBAR: f32 = 190.;
+pub const ROW_HEIGHT: f32 = 34.;
+pub const PADDING: f32 = 20.;
+pub const TITLE: TextStyle = TextStyle::new(15., 600.);
+pub const BODY: TextStyle = TextStyle::new(13., 400.);
+pub const LABEL: TextStyle = TextStyle::new(12., 500.);
+pub const CAPTION: TextStyle = TextStyle::new(11., 600.);
+
+#[derive(Clone, Copy)]
+pub struct Look {
+    /// Apps may change the family without changing sizes or weights.
+    pub family: rune::Family,
+    pub background: Color,
+    pub surface: Color,
+    pub text: Color,
+    pub muted: Color,
+    pub border: Color,
+    pub accent: Color,
+}
+pub fn sidebar(background: Color) -> El {
+    col().w(SIDEBAR).h_full().fill(background)
+}
+pub fn navigation() -> El {
+    row()
+        .w_full()
+        .min_h(30.)
+        .gap(8.)
+        .px(10.)
+        .center_y()
+        .radius(7.)
+}
+pub fn content() -> El {
+    col().w_full().padding(PADDING).gap(12.)
+}
+pub fn card(surface: Color, border: Color, line: f32) -> El {
+    col()
+        .w_full()
+        .fill(surface)
+        .radius(12.)
+        .border(line, border)
+}
+pub fn header(title: &str, muted: Color, family: rune::Family) -> El {
+    row().w_full().px(14.).py(7.).child(
+        text(title.to_owned())
+            .font(CAPTION.family(family))
+            .color(muted),
+    )
+}
+pub fn field() -> El {
+    row().w_full().min_h(ROW_HEIGHT).gap(10.).px(14.).center_y()
+}
+pub fn chip() -> El {
+    row().center_y().px(7.).py(2.).radius(5.)
+}
+pub fn divider(border: Color) -> El {
+    el().w_full().h(1.).fill(border)
+}
+pub fn layout(side: El, body: El, border: Color) -> El {
+    row()
+        .w_full()
+        .h_full()
+        .child(side)
+        .child(el().w(1.).h_full().fill(border))
+        .child(body.min_w(0.).grow(1.))
+}
+impl Look {
+    pub fn group(self, title: &str) -> El {
+        card(self.surface, self.border, 1.).child(header(title, self.muted, self.family))
+    }
+    /// Style an editable Rune control while retaining its host edit binding.
+    pub fn input(self, control: El) -> El {
+        control
+            .single_line()
+            .color(self.text)
+            .fill(self.background)
+            .border(1., self.border)
+            .radius(6.)
+            .px(10.)
+            .py(5.)
+            .min_h(28.)
+            .min_w(0.)
+            .focus_ring(1.5, 1., self.accent)
+    }
+    pub fn row(self, label: &str, control: El) -> El {
+        field()
+            .child(
+                text(label.to_owned())
+                    .font(BODY.family(self.family))
+                    .color(self.text)
+                    .min_w(0.)
+                    .grow(1.)
+                    .truncate(),
+            )
+            .child(control)
+    }
+    pub fn side(self, title: &str) -> El {
+        sidebar(self.background).child(
+            row()
+                .px(14.)
+                .py(14.)
+                .gap(8.)
+                .center_y()
+                .child(icon(&GEAR, 16.).color(self.muted))
+                .child(
+                    text(title.to_owned())
+                        .font(TITLE.family(self.family))
+                        .color(self.text),
+                ),
+        )
+    }
+    pub fn section(self, kind: Section, title: &str, active: bool) -> El {
+        navigation()
+            .fill(if active {
+                self.accent.alpha(0.16)
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(icon(kind.icon(), 16.).color(if active { self.accent } else { self.muted }))
+            .child(
+                text(title.to_owned())
+                    .font(BODY.family(self.family))
+                    .color(self.text)
+                    .min_w(0.)
+                    .truncate(),
+            )
+    }
+    pub fn nav_item(self, kind: Section, title: &str, active: bool) -> El {
+        self.section(kind, title, active)
+            .role("button")
+            .label(title.to_owned())
+            .a11y_selected(active)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 1., self.accent)
+            .cursor(Cursor::Pointer)
+            .hover_fill(if active {
+                self.accent.alpha(0.18)
+            } else {
+                self.text.alpha(0.055)
+            })
+    }
+    pub fn general(self, title: &str, section: &str, footer: El, body: El) -> El {
+        self.single(title, Section::General, section, footer, body)
+    }
+    pub fn single(self, title: &str, kind: Section, section: &str, footer: El, body: El) -> El {
+        let side = self
+            .side(title)
+            .child(
+                col()
+                    .w_full()
+                    .px(8.)
+                    .child(self.section(kind, section, true)),
+            )
+            .child(el().grow(1.).min_h(0.))
+            .child(footer);
+        layout(
+            side,
+            content()
+                .w(0.)
+                .child(
+                    text(section.to_owned())
+                        .font(TITLE.family(self.family))
+                        .color(self.text),
+                )
+                .child(body),
+            self.border,
+        )
+        .fill(self.background)
+    }
+    pub fn gear(self, key: &str, label: &str) -> El {
+        el().key(key.to_owned())
+            .size(32., 32.)
+            .radius(7.)
+            .center()
+            .role("button")
+            .label(label.to_owned())
+            .help(label.to_owned())
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2., 1., self.accent)
+            .cursor(Cursor::Pointer)
+            .hover_fill(self.accent.alpha(0.15))
+            .child(icon(&GEAR, 18.).color(self.text))
+    }
+}
+
+/// One per settings surface. Values live in the consumer until confirmed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Choice {
+    open: Option<&'static str>,
+    highlight: usize,
+}
+impl Choice {
+    pub fn open_at(&mut self, id: &'static str, selected: usize) {
+        self.open = Some(id);
+        self.highlight = selected;
+    }
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+    pub fn is_open(self) -> bool {
+        self.open.is_some()
+    }
+}
+/// Builds rows and the matching anchored list. Attach the list once at the root.
+pub struct Form<S> {
+    look: Look,
+    choice: Choice,
+    edit: fn(&mut S) -> &mut Choice,
+    overlay: Option<(El, El)>,
+}
+impl<S: 'static> Form<S> {
+    pub fn new(look: Look, choice: Choice, edit: fn(&mut S) -> &mut Choice) -> Self {
+        Self {
+            look,
+            choice,
+            edit,
+            overlay: None,
+        }
+    }
+    pub fn select(
+        &mut self,
+        id: &'static str,
+        title: &str,
+        options: &[&str],
+        selected: usize,
+        pick: impl Fn(&mut S, usize) + 'static,
+    ) -> El {
+        self.select_tx(id, title, options, selected, move |s, i, _| pick(s, i))
+    }
+    pub fn select_tx(
+        &mut self,
+        id: &'static str,
+        title: &str,
+        options: &[&str],
+        selected: usize,
+        pick: impl Fn(&mut S, usize, &mut rune::Tx) + 'static,
+    ) -> El {
+        let look = self.look;
+        let edit = self.edit;
+        let open = self.choice.open == Some(id);
+        let Some(&value) = options.get(selected) else {
+            return chip().disabled(true).child(text("—").color(look.muted));
+        };
+        let trigger = selector()
+            .key(format!("{id}-value"))
+            .role("button")
+            .label(format!("{title}: {value}"))
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 2., look.accent)
+            .cursor(Cursor::Pointer)
+            .hover_fill(look.text.alpha(0.05))
+            .child(
+                text(value.to_owned())
+                    .font(TextStyle::new(13., 500.).family(look.family))
+                    .color(look.text)
+                    .max_w(220.)
+                    .truncate(),
+            )
+            .child(icon(&DOWN, 12.).color(if open { look.accent } else { look.muted }))
+            .on_press(move |s: &mut S| {
+                if open {
+                    edit(s).close();
+                    return;
+                }
+                edit(s).open_at(id, selected);
+            });
+        if open {
+            let anchor = format!("{id}-value");
+            let backdrop = el()
+                .absolute(0., 0.)
+                .w_full()
+                .h_full()
+                .anchored_backdrop(anchor.clone())
+                .on_press(move |s: &mut S| edit(s).close());
+            let n = options.len();
+            let pick = std::rc::Rc::new(pick);
+            let confirm = pick.clone();
+            let mut list = menu_surface(look.surface, look.text)
+                .key(format!("{id}-popup"))
+                .role("listbox")
+                .label(title.to_owned())
+                .w(if options.iter().any(|v| v.chars().count() > 18) {
+                    244.
+                } else {
+                    166.
+                })
+                .anchored_fit(anchor, Side::Bottom, Align::End, 4.)
+                .on_escape(move |s: &mut S, _| edit(s).close())
+                .key_layer(move |s: &mut S, e, tx| {
+                    let c = edit(s);
+                    if c.open != Some(id) {
+                        return false;
+                    }
+                    match e.key {
+                        Key::Up => c.highlight = (c.highlight + n - 1) % n,
+                        Key::Down => c.highlight = (c.highlight + 1) % n,
+                        Key::Enter => {
+                            let i = c.highlight.min(n - 1);
+                            c.close();
+                            confirm(s, i, tx)
+                        }
+                        Key::Escape => c.close(),
+                        Key::Tab => {
+                            c.close();
+                            return false;
+                        }
+                        _ => return false,
+                    }
+                    true
+                });
+            if n > 8 {
+                list = list.max_h(240.).scroll(rune::ScrollSpec::default())
+            }
+            for (i, &name) in options.iter().enumerate() {
+                let pick = pick.clone();
+                let choose = move |s: &mut S, tx: &mut rune::Tx| {
+                    edit(s).close();
+                    pick(s, i, tx)
+                };
+                let option = menu_item(look.text, i == self.choice.highlight)
+                    .key(format!("{id}-option-{i}"))
+                    .role("option")
+                    .label(name.to_owned())
+                    .a11y_selected(i == selected)
+                    .child(
+                        text(name.to_owned())
+                            .font(
+                                TextStyle::new(13., if i == selected { 550. } else { 400. })
+                                    .family(look.family),
+                            )
+                            .color(option_ink(look.text, look.accent, i == selected))
+                            .max_lines(1)
+                            .truncate()
+                            .grow(1.),
+                    );
+                let mut option = press(option, choose);
+                if i == selected {
+                    option = option.child(icon(&TICK, 14.).color(look.accent))
+                }
+                list = list.child(option);
+            }
+            self.overlay = Some((backdrop, list));
+        }
+        trigger
+    }
+    pub fn finish(self, root: El) -> El {
+        match self.overlay {
+            Some((backdrop, list)) => root.child(backdrop).child(list),
+            None => root,
+        }
+    }
+}
+macro_rules! glyph {
+    ($name:ident,$path:literal) => {
+        pub static $name: Icon = Icon {
+            name: concat!("rune-settings-", stringify!($name)),
+            view:24.,
+            body:concat!(r#"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=""#, $path, r#""/>"#),
+        };
+    };
+}
+glyph!(
+    GEAR,
+    "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
+);
+glyph!(DOWN, "M6 9l6 6 6-6");
+glyph!(TICK, "M4 12L10 18L20 6");
+pub const THEMES: [Option<bool>; 3] = [None, Some(true), Some(false)];
+pub fn theme_index(dark: Option<bool>) -> usize {
+    match dark {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    }
+}
+pub fn theme_names(es: bool) -> [&'static str; 3] {
+    if es {
+        ["Sistema", "Oscuro", "Claro"]
+    } else {
+        ["System", "Dark", "Light"]
+    }
+}
+pub fn version(es: bool, number: &str, color: Color) -> El {
+    version_with_family(es, number, color, rune::Family::Sans)
+}
+pub fn version_with_family(es: bool, number: &str, color: Color, family: rune::Family) -> El {
+    col().px(14.).py(12.).gap(2.).child(
+        text(format!(
+            "{} {}",
+            if es { "Versión" } else { "Version" },
+            number
+        ))
+        .font(CAPTION.family(family))
+        .color(color),
+    )
+}
+pub fn shortcut(action: El, chord: El) -> El {
+    field().child(action.grow(1.)).child(chord)
+}
+/// Keep the quiet state neutral; the focus ring and check use the product accent.
+pub fn button_surface() -> El {
+    row().center().min_w(78.).h(32.).px(13.).gap(6.).radius(6.)
+}
+pub fn button_face(surface: Color, ink: Color, primary: bool) -> El {
+    let dark = surface.luminance() < 0.35;
+    let lift = if dark {
+        if primary { 0.036 } else { 0.014 }
+    } else if primary {
+        0.09
+    } else {
+        0.035
+    };
+    let fill = surface.mix(ink, lift);
+    button_surface()
+        .fill(fill)
+        .border(1., ink.alpha(if primary { 0.18 } else { 0.12 }))
+        .hover_fill(fill.mix(ink, if dark { 0.03 } else { 0.06 }))
+        .press_fill(fill.mix(ink, if dark { 0.055 } else { 0.10 }))
+}
+pub fn selector() -> El {
+    row().center_y().gap(7.).min_h(26.).px(4.).radius(5.)
+}
+pub fn option_ink(ink: Color, accent: Color, selected: bool) -> Color {
+    if selected { ink.mix(accent, 0.24) } else { ink }
+}
+pub fn menu_surface(surface: Color, ink: Color) -> El {
+    let surface = surface.alpha(1.);
+    let dark = surface.luminance() < 0.35;
+    col()
+        .padding(4.)
+        .gap(1.)
+        .radius(9.)
+        .fill(if dark {
+            surface.mix(ink, 0.014)
+        } else {
+            surface.mix(Color::WHITE, 0.65)
+        })
+        .border(1., ink.alpha(0.15))
+        .shadow(4., 14., Color::BLACK.alpha(if dark { 0.28 } else { 0.13 }))
+}
+pub fn menu_item(ink: Color, highlight: bool) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .px(10.)
+        .min_h(30.)
+        .radius(5.)
+        .fill(if highlight {
+            ink.alpha(0.065)
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(ink.alpha(0.10))
+        .cursor(Cursor::Pointer)
+}
+impl Look {
+    pub fn button(self, label: &str, primary: bool) -> El {
+        button_face(self.surface, self.text, primary)
+            .role("button")
+            .label(label.to_owned())
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2., 2., self.accent)
+            .cursor(Cursor::Pointer)
+            .child(
+                text(label.to_owned())
+                    .font(
+                        TextStyle::new(13., if primary { 600. } else { 500. }).family(self.family),
+                    )
+                    .color(self.text),
+            )
+    }
+    pub fn step(self, sign: &str) -> El {
+        self.button(sign, false).min_w(26.).size(26., 26.).px(0.)
+    }
+    /// Keep the action bar visible while the content scrolls.
+    pub fn frame(self, body: El, bar: El) -> El {
+        col()
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .gap(12.)
+            .child(col().w_full().grow(1.).min_h(0.).child(body))
+            .child(divider(self.border))
+            .child(bar)
+    }
+    pub fn bar(self, notice: &str) -> El {
+        row().w_full().center_y().gap(8.).child(
+            text(notice.to_owned())
+                .font(CAPTION.family(self.family))
+                .color(self.muted)
+                .min_w(0.)
+                .grow(1.)
+                .truncate(),
+        )
+    }
+    pub fn immediate<S: 'static>(self, body: El, es: bool) -> El {
+        self.with_close::<S>(
+            body,
+            es,
+            if es {
+                "Los cambios se aplican al instante."
+            } else {
+                "Changes take effect immediately."
+            },
+        )
+    }
+    pub fn with_close<S: 'static>(self, body: El, es: bool, notice: &str) -> El {
+        let close = press(
+            self.button(if es { "Cerrar" } else { "Close" }, true)
+                .key("settings-close"),
+            |_: &mut S, tx| tx.close_window(),
+        );
+        self.frame(body, self.bar(notice).child(close))
+    }
+    pub fn confirm<S: 'static>(
+        self,
+        body: El,
+        es: bool,
+        cancel_key: &str,
+        accept_key: &str,
+        cancel: fn(&mut S, &mut rune::Tx),
+        accept: fn(&mut S, &mut rune::Tx),
+    ) -> El {
+        let cancel = press(
+            self.button(if es { "Cancelar" } else { "Cancel" }, false)
+                .key(cancel_key.to_owned()),
+            cancel,
+        );
+        let accept = press(
+            self.button(if es { "Aceptar" } else { "OK" }, true)
+                .key(accept_key.to_owned()),
+            accept,
+        );
+        self.frame(body, self.bar("").child(cancel).child(accept))
+    }
+}
+pub fn press<S: 'static>(control: El, handler: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
+    #[cfg(feature = "legacy-press")]
+    return control.on_press(handler);
+    #[cfg(not(feature = "legacy-press"))]
+    control.on_press_tx(handler)
+}
+pub fn action(label: &str, look: Look) -> El {
+    look.button(label, false)
+}
+pub fn toggle(label: &str, on: bool, look: Look) -> El {
+    let mut rail = row()
+        .size(32., 18.)
+        .padding(3.)
+        .radius(9.)
+        .center_y()
+        .role("switch")
+        .checked(on)
+        .label(label.to_owned())
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2., 1., look.accent)
+        .cursor(Cursor::Pointer)
+        .fill(if on { look.accent } else { look.muted });
+    if on {
+        rail = rail.child(el().grow(1.))
+    }
+    rail.child(el().size(12., 12.).radius(6.).fill(look.background))
+}
+impl<S: 'static> Form<S> {
+    pub fn application(
+        &mut self,
+        es: bool,
+        dark: Option<bool>,
+        language: fn(&mut S, bool),
+        theme: fn(&mut S, Option<bool>),
+    ) -> El {
+        let lang = if es { "Idioma" } else { "Language" };
+        let mode = if es { "Tema" } else { "Theme" };
+        let first = self.select(
+            "settings-lang",
+            lang,
+            &["Español", "English"],
+            usize::from(!es),
+            move |s, i| language(s, i == 0),
+        );
+        let second = self.select(
+            "settings-theme",
+            mode,
+            &theme_names(es),
+            theme_index(dark),
+            move |s, i| theme(s, THEMES[i]),
+        );
+        let l = self.look;
+        l.group(if es { "Aplicación" } else { "Application" })
+            .key("settings-group")
+            .child(
+                field()
+                    .key("settings-lang-row")
+                    .child(icon(&GLOBE, 16.).color(l.muted))
+                    .child(
+                        text(lang)
+                            .font(BODY.family(l.family))
+                            .color(l.text)
+                            .grow(1.),
+                    )
+                    .child(first),
+            )
+            .child(divider(l.border))
+            .child(
+                field()
+                    .key("settings-theme-row")
+                    .child(icon(&MONITOR, 16.).color(l.muted))
+                    .child(
+                        text(mode)
+                            .font(BODY.family(l.family))
+                            .color(l.text)
+                            .grow(1.),
+                    )
+                    .child(second),
+            )
+    }
+}
+glyph!(
+    GLOBE,
+    "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2C6 6 6 18 12 22C18 18 18 6 12 2Z"
+);
+glyph!(
+    MONITOR,
+    "M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Z M12 17v4 M8 21h8"
+);
+/// Per-app window state. Rune shares the host model across both native windows.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Window {
+    pub choice: Choice,
+    pub visible: bool,
+}
+impl Window {
+    pub fn open<S: 'static>(
+        s: &mut S,
+        tx: &mut rune::Tx,
+        title: &str,
+        access: fn(&mut S) -> &mut Window,
+        close: fn(&mut S, &mut rune::Tx),
+        view: fn(&S, &mut rune::Cx<S>) -> El,
+    ) {
+        let state = access(s);
+        if state.visible {
+            tx.focus_window("settings");
+            return;
+        }
+        state.visible = true;
+        state.choice.close();
+        tx.open_shared_window(window(title, view).on_close(close));
+    }
+}
+pub fn window<S: 'static>(
+    title: &str,
+    view: fn(&S, &mut rune::Cx<S>) -> El,
+) -> rune::SharedWindowSpec<S> {
+    rune::SharedWindowSpec::new("settings", title, WINDOW_SIZE, view).min_size((580., 420.))
+}
+/// Stable visual identity for the same section across products and locales.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    General,
+    Shortcuts,
+    Files,
+    Connection,
+    Terminal,
+    Notifications,
+    Updates,
+    ConfigFile,
+}
+impl Section {
+    pub fn icon(self) -> &'static Icon {
+        match self {
+            Self::General => &SLIDERS,
+            Self::Shortcuts => &KEYBOARD,
+            Self::Files => &FOLDER,
+            Self::Connection => &NETWORK,
+            Self::Terminal => &TERMINAL,
+            Self::Notifications => &BELL,
+            Self::Updates => &REFRESH,
+            Self::ConfigFile => &DOCUMENT,
+        }
+    }
+}
+glyph!(
+    SLIDERS,
+    "M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0"
+);
+glyph!(
+    KEYBOARD,
+    "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2Z M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"
+);
+glyph!(
+    FOLDER,
+    "M3 7V5q0-1 1-1h5l3 3h8q1 0 1 1v10q0 2-2 2H5q-2 0-2-2Z M3 10h18"
+);
+glyph!(
+    NETWORK,
+    "M9 3h6v5H9ZM12 8v4M5 16v-4h14v4M2 16h6v5H2ZM16 16h6v5h-6Z"
+);
+glyph!(TERMINAL, "M4 6l6 6-6 6M12 18h8");
+glyph!(
+    BELL,
+    "M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3ZM10 20a2.5 2.5 0 0 0 4 0"
+);
+glyph!(
+    REFRESH,
+    "M3 4v5h5M21 20v-5h-5M3 9a9.5 9.5 0 0 1 17-2M21 15A9.5 9.5 0 0 1 4 17"
+);
+glyph!(DOCUMENT, "M6 2h8l5 5v14H5V2ZM14 2v6h5M9 12h6M9 16h4");
