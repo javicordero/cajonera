@@ -517,6 +517,21 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 - `Ctrl+Shift+C`: absolute paths of the selection, one per line; if nothing is selected, the current directory path. Paths are copied as plain text, not URIs.
 - Context menu variant "Copy as file URI" is later.
 
+### 4.18 Throw to Trash (desktop overlay)
+
+- The file and folder context menu offers **Throw to Trash** alongside **Move to Trash** when the selection is non-empty. The menu item is localized (Spanish: "Eliminar tirando").
+- Choosing it opens a transparent, full-screen, non-activating desktop overlay (Wayland layer-shell on KDE Plasma) instead of a normal application window: the desktop stays visible behind it and no taskbar or Alt+Tab entry appears. The overlay is created with the app and shown only for the attempt.
+- A paper ball starts at the bottom of the screen and a bin sits in the upper half with a small per-attempt horizontal offset. Dragging upward and releasing throws the ball toward the bin; a dotted trajectory preview follows the drag while aiming.
+- The ball scores only if it descends through the bin mouth inside the mouth width. Scoring shows a success message briefly, then hides the overlay and queues the normal **Trash** operation for the selection captured when the menu item was chosen.
+- Missing the bin (too short, too strong/off-screen, wrong aim) or cancelling (`Esc`, right-click, or the visible **Cancel** button) hides the overlay without touching any file. A failed overlay surface reports that the desktop overlay is unavailable and leaves the selection intact.
+- No shortcut is bound; the feature is mouse/touch driven.
+
+**Acceptance criteria**
+- **Throw to Trash** appears only with a non-empty selection and applies to the right-clicked selection (single item or multi-selection).
+- A scored throw moves exactly the captured selection to the Trash; a missed or cancelled throw leaves every source untouched.
+- Cancelling with `Esc`, right-click or **Cancel** always closes the overlay without starting an operation.
+- No normal window is opened; only the transparent full-screen overlay is shown for the attempt.
+
 ---
 
 ## 5. Trash (view)
