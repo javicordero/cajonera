@@ -171,10 +171,12 @@ mod tests {
                 !settled,
                 "the mounted shell must be at rest before hovering"
             );
-            let (x0, y0) = rt.find("/work/f0").expect("list row 0 mounted");
+            let row0 = root.join("f0").display().to_string();
+            let row1 = root.join("f1").display().to_string();
+            let (x0, y0) = rt.find(&row0).expect("list row 0 mounted");
             rt.pointer_move(x0, y0);
             let _ = rt.frame(1.0 / 60.0);
-            let (x1, y1) = rt.find("/work/f1").expect("list row 1 mounted");
+            let (x1, y1) = rt.find(&row1).expect("list row 1 mounted");
             rt.pointer_move(x1, y1);
             let animating = rt.frame(1.0 / 120.0);
             assert!(

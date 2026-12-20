@@ -258,7 +258,7 @@ mod tests {
         let gone = root.join("no-such-folder");
         fs::write(
             root.join("config.toml"),
-            format!("[favorites]\npaths = [\"{}\"]\n", gone.display()),
+            format!("[favorites]\npaths = ['{}']\n", gone.display()),
         )
         .unwrap();
         let mut s = state_with_config(&root);

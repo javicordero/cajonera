@@ -2160,9 +2160,15 @@ mod tests {
         // Home itself reuses the sidebar's home label.
         state.open_path(pane, PathBuf::from("/home/user"), true);
         assert_eq!(state.window_title(), format!("Home — {prd}"));
-        // The root keeps the path-bar label for /
-        state.open_path(pane, PathBuf::from("/"), true);
-        assert_eq!(state.window_title(), format!("/ — {prd}"));
+        // The root keeps the path-bar label.
+        let root = std::env::current_dir()
+            .unwrap()
+            .ancestors()
+            .last()
+            .unwrap()
+            .to_path_buf();
+        state.open_path(pane, root.clone(), true);
+        assert_eq!(state.window_title(), format!("{} — {prd}", root.display()));
         // No folder at all: the plain product name (the AppSpec fallback).
         assert_eq!(AppState::default().window_title(), prd);
     }
@@ -2530,7 +2536,7 @@ mod tests {
     #[test]
     fn losing_ownership_turns_even_the_same_paths_into_a_copy() {
         let mut state = AppState::default();
-        let paths = vec![PathBuf::from("/tmp/photo.png")];
+        let paths = vec![std::env::temp_dir().join("photo.png")];
         state.clipboard = ClipboardState {
             sources: paths.clone(),
             cut: true,
