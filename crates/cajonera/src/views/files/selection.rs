@@ -346,7 +346,8 @@ impl SelectionModel {
                 self.move_to(len - 1, entries, shift, ctrl);
                 return NavOutcome::Handled;
             }
-            Key::Enter => return NavOutcome::Open(at.unwrap_or(0)),
+            // Alt+Enter belongs to the shell (Properties).
+            Key::Enter if !ev.mods.alt => return NavOutcome::Open(at.unwrap_or(0)),
             Key::Text(t) if t == " " => {
                 self.toggle_cursor(entries);
                 return NavOutcome::Handled;

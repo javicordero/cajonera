@@ -84,7 +84,7 @@ pub(crate) fn open_device_menu(
     items.push(MenuItemView::separator());
     items.push(
         MenuItemView::new("properties", t("ops.properties"))
-            .action(MenuCmd::Properties)
+            .action(MenuCmd::VolumeProperties)
             .target(mount),
     );
     let menu = MenuView { title: None, items };

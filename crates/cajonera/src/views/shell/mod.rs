@@ -128,6 +128,7 @@ pub enum MenuCmd {
     ResetIcon,
     /// Show the full properties of the target (or the selection).
     Properties,
+    VolumeProperties,
     /// Copy the item target path as text.
     CopyTargetPath,
     /// Open the item target folder in a new tab.
@@ -154,6 +155,7 @@ pub enum BlockingKind {
     /// Open a file with a chosen application.
     OpenWith,
     /// Record a new default application and open with it.
+    #[cfg(unix)]
     SetDefault,
     /// A mount action finished: refresh the device list on success.
     MountAction,
@@ -308,16 +310,7 @@ pub struct ConfirmDialog {
     pub targets: Vec<PathBuf>,
 }
 
-/// The full properties dialog: label/value rows for one target or a selection.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PropertiesView {
-    /// Dialog title (the target name, or the properties heading).
-    pub title: String,
-    /// Label/value rows in display order (labels already translated).
-    pub rows: Vec<(String, String)>,
-    /// Index of the size row a running recursive-size job will fill, if any.
-    pub size_row: Option<usize>,
-}
+pub use properties::PropertiesView;
 
 /// A toast.
 #[derive(Clone, Debug, Default)]
@@ -1829,7 +1822,9 @@ mod tests {
                     "terminal",
                     "refresh",
                     "hidden",
-                    "select-all"
+                    "select-all",
+                    "",
+                    "properties"
                 ]
             );
             assert!(menu_item(&menu, "paste").enabled);
@@ -1880,6 +1875,195 @@ mod tests {
         rt.secondary_up(x, y);
         let _ = rt.frame(1.0 / 60.0);
         let _ = rt.frame(1.0 / 60.0);
+    }
+
+    fn settle_properties(rt: &mut Runtime<AppState>) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while rt.state.properties_job.is_some() || rt.state.property_task.is_some() {
+            assert!(std::time::Instant::now() < until, "worker did not finish");
+            properties::poll(&mut rt.state);
+            std::thread::yield_now();
+        }
+        rt.update(|_, _| {});
+        let _ = rt.frame(0.016);
+    }
+
+    #[test]
+    fn properties_tabs_edit_a_fixture_and_hash_only_on_request() {
+        on_big_stack(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("example.txt");
+            std::fs::write(&file, b"abc").unwrap();
+            let (mut state, _, _) = state_with_files();
+            properties::open_properties(&mut state, vec![file.clone()]);
+            let mut rt = runtime_with(state);
+            settle_properties(&mut rt);
+            rt.update(|_, tx| tx.focus("properties/general", true));
+            let _ = rt.frame(0.);
+            press(&mut rt, Key::Down, Default::default());
+            assert!(rt.find("properties/apply").is_none());
+            press(&mut rt, Key::Down, Default::default());
+            settle_properties(&mut rt);
+            assert!(text_rect(&rt, "MIME")[2] > 0.);
+            rt.click("properties/permissions");
+            let _ = rt.frame(0.016);
+            let mode = cajonera_core::properties::access(&file.metadata().unwrap());
+            let mask = if cfg!(unix) { 0o100 } else { 1 };
+            rt.click(&format!("properties/mode-{mask}"));
+            let _ = rt.frame(0.016);
+            assert_eq!(
+                cajonera_core::properties::access(&file.metadata().unwrap()),
+                mode
+            );
+            rt.click("properties/apply");
+            settle_properties(&mut rt);
+            assert_eq!(
+                cajonera_core::properties::access(&file.metadata().unwrap()),
+                mode ^ mask
+            );
+            rt.click("properties/integrity");
+            let _ = rt.frame(0.016);
+            assert!(rt.state.property_task.is_none());
+            rt.click("properties/hash");
+            settle_properties(&mut rt);
+            assert!(
+                text_rect(
+                    &rt,
+                    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                )[2] > 0.
+            );
+        });
+    }
+
+    #[test]
+    fn properties_device_never_walks_the_mount() {
+        on_big_stack(|| {
+            let (mut state, _, path) = state_with_files();
+            state.volumes.push(cajonera_core::Volume {
+                id: "disk".into(),
+                label: "Example".into(),
+                mount_point: path.clone(),
+                fs_type: Some("NTFS".into()),
+                total_bytes: Some(1024),
+                free_bytes: Some(512),
+                removable: true,
+                uuid: None,
+                source: None,
+            });
+            properties::open_volume(&mut state, &path);
+            let mut rt = runtime_with(state);
+            settle_properties(&mut rt);
+            assert!(rt.find("properties/information").is_some());
+            assert!(rt.find("properties/integrity").is_none());
+            assert!(rt.find("properties/permissions").is_none());
+            assert!(text_rect(&rt, "NTFS")[2] > 0.);
+        });
+    }
+
+    #[test]
+    fn loaded_properties_fit_small_and_large_windows() {
+        on_big_stack(|| {
+            for (height, theme) in [
+                (400.0, theme::ThemeMode::Light),
+                (760.0, theme::ThemeMode::Dark),
+            ] {
+                let (mut state, _, _) = state_with_files();
+                state.theme_mode = theme;
+                let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+                properties::open_properties(&mut state, vec![path.clone()]);
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while !properties::poll(&mut state) {
+                    assert!(std::time::Instant::now() < until, "metadata timeout");
+                    std::thread::yield_now();
+                }
+                let mut rt = Runtime::new(state, app_view, (800.0, height), Env::new(true, 1.0));
+                let _ = rt.frame(0.0);
+                let rect = |key: &str| {
+                    rt.elements()
+                        .into_iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap()
+                        .target
+                };
+                let [_, top, _, h] = rect("properties-dialog");
+                assert!(h <= height * 0.84 + 1.0);
+                let [x, y, _, body] = rect("properties/rows");
+                let [left, _, width, _] = rect("properties/sidebar");
+                assert!(left + width <= x);
+                assert!(rect("properties/general")[1] < rect("properties/permissions")[1]);
+                assert!(
+                    y > top && body >= 84.0 && y + body <= rect("properties/close")[1],
+                    "top={top} y={y} body={body} close={:?}",
+                    rect("properties/close")
+                );
+                let [_, first, _, line] = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| {
+                        e.path.contains("properties-dialog")
+                            && e.text.as_deref() == Some(&t("dialog.properties.location"))
+                    })
+                    .unwrap()
+                    .target;
+                assert!(first >= y && first + line <= y + body);
+                rt.click("properties/copy");
+                assert_eq!(rt.take_copy_request().as_deref(), path.to_str());
+                rt.click("properties/dismiss");
+                assert!(rt.state.shell.overlays.properties.is_none());
+            }
+        });
+    }
+
+    #[test]
+    fn properties_from_context_menu() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .set_mode(cajonera_core::ViewMode::List);
+            let mut rt = runtime_with(state);
+            secondary_click(&mut rt, &format!("list/{}", root.join("b.txt").display()));
+            rt.click("menu/properties");
+            let _ = rt.frame(0.016);
+            assert!(rt.state.shell.overlays.menu.is_none());
+            assert!(rt.state.shell.overlays.properties.is_some());
+            assert_eq!(
+                rt.state
+                    .shell
+                    .overlays
+                    .properties
+                    .as_ref()
+                    .unwrap()
+                    .paths
+                    .as_ref(),
+                &[root.join("b.txt")]
+            );
+            let rows = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("properties/rows"))
+                .unwrap();
+            assert!(
+                rows.target[3] >= 28.0,
+                "metadata must have a visible viewport"
+            );
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.properties.is_none());
+            press(
+                &mut rt,
+                Key::Enter,
+                rune::Mods {
+                    alt: true,
+                    ..rune::Mods::NONE
+                },
+            );
+            assert!(rt.state.shell.overlays.properties.is_some());
+            assert!(rt.find("properties-dialog").is_some());
+            rt.click("properties/close");
+            assert!(rt.state.shell.overlays.properties.is_none());
+        });
     }
 
     #[test]

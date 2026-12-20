@@ -1,240 +1,546 @@
 //! Full properties dialog data: one target or a whole selection.
 //!
-//! Everything is read synchronously except recursive folder sizes, which
-//! run on a worker (`rune::task::spawn_reply`) and fill the size row when
-//! they finish; a superseded job's result is dropped by token. Unreadable
-//! metadata degrades to a dash, never a panic.
+//! Both metadata and recursive sizes are loaded off the UI thread.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
-use super::{PropertiesView, layout::text_button};
+use super::layout::text_button;
 use crate::i18n::{self, t};
 use crate::state::AppState;
-use crate::theme::{self, TYPE_BODY, TYPE_SMALL};
 use crate::views::files::format_size;
-use crate::views::{Ink, glyph, icons, txt};
-use rune::{El, ScrollSpec, Tx, col, el, row};
+use cajonera_core::{EntryKind, Volume, properties as core};
+use rune::task::{Reply, spawn_reply};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Label of the size row whose value a dir-size job will fill.
-const SIZE_PENDING: &str = "…";
+mod panel;
+pub(crate) use panel::view;
+type Rows = Vec<(String, String)>;
 
-/// Open the properties dialog for `targets` (empty selection opens nothing).
-pub(crate) fn open_properties(s: &mut AppState, targets: Vec<PathBuf>) {
-    if targets.is_empty() {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    General,
+    Permissions,
+    Details,
+    Integrity,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PropertiesView {
+    pub title: String,
+    pub paths: Arc<[PathBuf]>,
+    rows: Rows,
+    kind: Option<EntryKind>,
+    volume: Option<Volume>,
+    size_row: Option<usize>,
+    bytes: u64,
+    access: Option<core::Access>,
+    mode: u32,
+    permissions: Rows,
+    tab: Tab,
+    mime: String,
+    details: Rows,
+    inspected: bool,
+    association: Option<String>,
+    #[cfg(unix)]
+    apps: Vec<(String, String)>,
+    choosing: bool,
+    expected: rune::TextEdit,
+    digest: Option<String>,
+    error: Option<String>,
+}
+
+fn label(key: &str) -> String {
+    t(&format!("dialog.properties.{key}"))
+}
+
+pub(crate) enum Job {
+    Metadata(Reply<PropertiesView>),
+    Size(Reply<Option<core::Totals>>, Progress),
+}
+
+#[derive(Default)]
+pub(crate) struct Progress {
+    lifetime: Arc<()>,
+    done: Arc<AtomicU64>,
+    shown: u64,
+}
+impl Progress {
+    fn update(&mut self) -> bool {
+        let n = self.done.load(Ordering::Relaxed);
+        if self.shown == n {
+            return false;
+        }
+        self.shown = n;
+        true
+    }
+}
+
+pub(crate) enum Task {
+    Details(Reply<Rows>, Arc<()>),
+    Hash(Reply<std::io::Result<String>>, Progress),
+    Save(Reply<std::io::Result<()>>),
+}
+
+fn close(s: &mut AppState) {
+    if matches!(s.property_task, Some(Task::Save(_))) {
         return;
     }
-    let (mut view, size_targets) = build(&targets);
-    if let Some(dirs) = size_targets {
-        s.next_dir_size = s.next_dir_size.wrapping_add(1);
-        let token = s.next_dir_size;
-        view.size_row = view.rows.iter().position(|(label, value)| {
-            value == SIZE_PENDING && label == &t("dialog.properties.size")
-        });
-        match rune::task::spawn_reply("folder-size", s.wake.clone(), move || {
-            dirs.iter().map(|dir| dir_size(dir)).sum::<u64>()
-        }) {
-            Ok(task) => s.dir_size_job = Some((token, task)),
-            Err(_) => view.size_row = None,
-        }
+    s.properties_job = None;
+    s.property_task = None;
+    s.shell.overlays.properties = None;
+}
+
+pub(crate) fn open_properties(s: &mut AppState, targets: Vec<PathBuf>) {
+    open(s, targets, None)
+}
+
+pub(super) fn open_volume(s: &mut AppState, path: &Path) {
+    let Some(volume) = s.volumes.iter().find(|v| v.mount_point == path).cloned() else {
+        s.push_toast(label("unavailable"));
+        return;
+    };
+    open(s, vec![path.to_owned()], Some(volume))
+}
+
+fn open(s: &mut AppState, targets: Vec<PathBuf>, volume: Option<Volume>) {
+    if targets.is_empty() || matches!(s.property_task, Some(Task::Save(_))) {
+        return;
     }
+    close(s);
+    let paths: Arc<[PathBuf]> = targets.into();
+    let mut view = PropertiesView {
+        title: if let Some(v) = &volume {
+            v.label.clone()
+        } else if paths.len() == 1 {
+            paths[0]
+                .file_name()
+                .unwrap_or(paths[0].as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            i18n::plural("dialog.properties.items", paths.len() as u64)
+        },
+        paths,
+        volume,
+        ..Default::default()
+    };
+    let pending = view.clone();
+    s.properties_job = spawn_reply("properties", s.wake.clone(), move || build(pending))
+        .ok()
+        .map(Job::Metadata);
+    view.rows.push((
+        label("type"),
+        if s.properties_job.is_some() {
+            t("common.loading")
+        } else {
+            label("unavailable")
+        },
+    ));
     s.shell.overlays.properties = Some(view);
 }
 
-/// Poll the recursive-size worker; fill the pending size row when ready.
-pub(crate) fn poll_dir_size(s: &mut AppState) -> bool {
-    let Some((token, mut task)) = s.dir_size_job.take() else {
+pub(crate) fn poll(s: &mut AppState) -> bool {
+    let Some(view) = &mut s.shell.overlays.properties else {
         return false;
     };
-    let Some(result) = task.take() else {
-        s.dir_size_job = Some((token, task));
-        return false;
-    };
-    let bytes = result.unwrap_or_default();
-    if let Some(view) = &mut s.shell.overlays.properties
-        && let Some(index) = view.size_row
-        && view
-            .rows
-            .get(index)
-            .is_some_and(|(_, value)| value == SIZE_PENDING)
-    {
-        view.rows[index].1 = format_size(Some(bytes));
-        view.size_row = None;
-    }
-    true
-}
-
-/// Recursive size of one folder in bytes (files only; symlinks not followed,
-/// unreadable entries skipped). Worker-side only: never call on the UI thread.
-pub(crate) fn dir_size(root: &Path) -> u64 {
-    let mut total = 0u64;
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            match fs::symlink_metadata(&path) {
-                Ok(meta) if meta.file_type().is_dir() => stack.push(path),
-                Ok(meta) if meta.file_type().is_file() => total = total.saturating_add(meta.len()),
-                _ => {}
+    let mut changed = false;
+    match &mut s.properties_job {
+        Some(Job::Metadata(reply)) => {
+            if let Some(result) = reply.take() {
+                changed = true;
+                s.properties_job = None;
+                let Ok(loaded) = result else {
+                    view.error = Some(label("unavailable"));
+                    view.rows.clear();
+                    return true;
+                };
+                let tab = view.tab;
+                *view = loaded;
+                if view.paths.len() > 1 {
+                    view.tab = tab;
+                }
+                if view.size_row.is_some() {
+                    let paths = view.paths.clone();
+                    let progress = Progress::default();
+                    let weak = Arc::downgrade(&progress.lifetime);
+                    let done = progress.done.clone();
+                    match spawn_reply("properties-size", s.wake.clone(), move || {
+                        core::scan(&paths, &done, || weak.strong_count() == 0)
+                    }) {
+                        Ok(task) => s.properties_job = Some(Job::Size(task, progress)),
+                        Err(_) => stop_scan(view),
+                    }
+                }
             }
         }
-    }
-    total
-}
-
-/// Build the dialog rows for `targets`; the second return lists the folders
-/// whose recursive size still has to be computed on a worker, when any.
-fn build(targets: &[PathBuf]) -> (PropertiesView, Option<Vec<PathBuf>>) {
-    if targets.len() == 1 {
-        build_single(&targets[0])
-    } else {
-        build_multi(targets)
-    }
-}
-
-fn build_single(path: &Path) -> (PropertiesView, Option<Vec<PathBuf>>) {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string());
-    let mut rows: Vec<(String, String)> = vec![
-        (t("dialog.properties.name"), name.clone()),
-        (t("dialog.properties.type"), type_of(path)),
-    ];
-    let symlink = fs::symlink_metadata(path).ok();
-    let metadata = fs::metadata(path).ok().or(symlink.clone());
-    let is_dir = symlink
-        .as_ref()
-        .is_some_and(|meta| meta.file_type().is_dir());
-    let needs_size = is_dir;
-    let size_label = t("dialog.properties.size");
-    match metadata.as_ref() {
-        Some(_meta) if is_dir => rows.push((size_label, SIZE_PENDING.to_owned())),
-        Some(meta) => rows.push((size_label, format_size(Some(meta.len())))),
-        None => rows.push((size_label, format_size(None))),
-    }
-    let location = path
-        .parent()
-        .map(|parent| parent.display().to_string())
-        .unwrap_or_else(|| "/".to_owned());
-    rows.push((t("dialog.properties.location"), location));
-    if let Some(meta) = &metadata {
-        rows.push((
-            t("dialog.properties.modified"),
-            format_datetime(meta.modified().ok()),
-        ));
-        let created = meta.created().ok();
-        if created.is_some() {
-            rows.push((t("dialog.properties.created"), format_datetime(created)));
+        Some(Job::Size(task, progress)) => {
+            changed |= progress.update();
+            if let Some(result) = task.take() {
+                s.properties_job = None;
+                if let Ok(Some(stats)) = result {
+                    finish_scan(view, stats);
+                } else {
+                    stop_scan(view);
+                }
+                changed = true;
+            }
         }
-        let accessed = meta.accessed().ok();
-        if accessed.is_some() {
-            rows.push((t("dialog.properties.accessed"), format_datetime(accessed)));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            rows.push((
-                t("dialog.properties.permissions"),
-                format_permissions(meta.mode()),
-            ));
-            rows.push((
-                t("dialog.properties.owner"),
-                user_name(meta.uid()).unwrap_or_else(|| meta.uid().to_string()),
-            ));
-            rows.push((
-                t("dialog.properties.group"),
-                group_name(meta.gid()).unwrap_or_else(|| meta.gid().to_string()),
-            ));
-        }
+        None => {}
     }
-    if symlink
-        .as_ref()
-        .is_some_and(|meta| meta.file_type().is_symlink())
-        && let Ok(target) = fs::read_link(path)
-    {
-        rows.push((
-            t("dialog.properties.link_target"),
-            target.display().to_string(),
-        ));
-    }
-    let view = PropertiesView {
-        title: name,
-        rows,
-        size_row: None,
+    let finished = match &mut s.property_task {
+        Some(Task::Details(reply, _lifetime)) => reply.take().map(|r| match r {
+            Ok(rows) => {
+                view.details.extend(rows);
+                view.inspected = true;
+            }
+            Err(e) => view.error = Some(e.to_string()),
+        }),
+        Some(Task::Hash(reply, progress)) => {
+            changed |= progress.update();
+            reply.take().map(|r| match r {
+                Ok(Ok(hash)) => view.digest = Some(hash),
+                Ok(Err(e)) => view.error = Some(e.to_string()),
+                Err(e) => view.error = Some(e.to_string()),
+            })
+        }
+        Some(Task::Save(reply)) => reply.take().map(|r| match r {
+            Ok(Ok(())) => {
+                if let Some(a) = &mut view.access {
+                    a.mode = view.mode;
+                }
+            }
+            Ok(Err(e)) => view.error = Some(e.to_string()),
+            Err(e) => view.error = Some(e.to_string()),
+        }),
+        None => None,
     };
-    let job = needs_size.then(|| vec![path.to_path_buf()]);
-    (view, job)
+    if finished.is_some() {
+        s.property_task = None;
+        changed = true;
+    }
+    changed
 }
 
-fn build_multi(targets: &[PathBuf]) -> (PropertiesView, Option<Vec<PathBuf>>) {
-    let mut rows: Vec<(String, String)> = vec![(
-        t("dialog.properties.title"),
-        i18n::plural("dialog.properties.items", targets.len() as u64),
-    )];
-    let first_parent = targets.first().and_then(|path| path.parent());
-    let same_parent = targets.iter().all(|path| path.parent() == first_parent);
-    rows.push((
-        t("dialog.properties.location"),
-        if same_parent {
-            first_parent
-                .map(|parent| parent.display().to_string())
-                .unwrap_or_else(|| "/".to_owned())
-        } else {
-            t("dialog.properties.multiple_locations")
-        },
-    ));
-    let dirs: Vec<PathBuf> = targets
-        .iter()
-        .filter(|path| fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir()))
-        .cloned()
-        .collect();
-    let files_size: u64 = targets
-        .iter()
-        .filter(|path| fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()))
-        .filter_map(|path| fs::metadata(path).ok())
-        .map(|meta| meta.len())
-        .sum();
-    if dirs.is_empty() {
-        rows.push((t("dialog.properties.size"), format_size(Some(files_size))));
+fn stop_scan(view: &mut PropertiesView) {
+    if let Some(i) = view.size_row.take() {
+        view.rows[i].1 = label("unavailable");
+    }
+}
+fn finish_scan(view: &mut PropertiesView, stats: core::Totals) {
+    let Some(i) = view.size_row.take() else {
+        return;
+    };
+    view.rows[i].1 = size_text(Some(stats.bytes));
+    view.rows
+        .insert(i + 1, (label("disk"), size_text(stats.disk)));
+    view.rows.insert(
+        i + 2,
         (
-            PropertiesView {
-                title: t("dialog.properties.title"),
-                rows,
-                size_row: None,
-            },
-            None,
-        )
+            label("contains"),
+            format!(
+                "{} · {}",
+                i18n::plural("dialog.properties.files", stats.files),
+                i18n::plural("dialog.properties.folders", stats.folders)
+            ),
+        ),
+    );
+    if stats.skipped > 0 {
+        view.rows
+            .insert(i + 3, (label("partial"), stats.skipped.to_string()));
+    }
+    if view.paths.len() > 1 {
+        view.permissions.push((
+            label("permissions"),
+            stats
+                .common_access
+                .map(mode_label)
+                .unwrap_or_else(|| label("mixed")),
+        ));
+    }
+}
+
+fn choose_tab(s: &mut AppState, tab: Tab) {
+    let Some(v) = &mut s.shell.overlays.properties else {
+        return;
+    };
+    if matches!(s.property_task, Some(Task::Save(_))) {
+        return;
+    }
+    if matches!(s.property_task, Some(Task::Details(..))) {
+        s.property_task = None;
+    }
+    v.tab = tab;
+    v.choosing = false;
+    v.error = None;
+    if tab != Tab::Details || v.inspected || s.property_task.is_some() {
+        return;
+    }
+    let path = v.paths[0].clone();
+    let mime = v.mime.clone();
+    let lifetime = Arc::new(());
+    let weak = Arc::downgrade(&lifetime);
+    let volume = v.volume.is_some();
+    match spawn_reply("properties-details", s.wake.clone(), move || {
+        let mut rows = vec![];
+        if volume {
+            if let Some((fs, ro)) = core::details::disk(&path) {
+                rows.push((label("filesystem"), fs));
+                rows.push((
+                    label("access"),
+                    label(if ro { "readonly" } else { "readwrite" }),
+                ));
+            }
+        } else if !mime.is_empty() {
+            match core::details::media(&path, &mime, || weak.strong_count() == 0) {
+                Ok(fields) => rows.extend(fields.into_iter().map(|(key, value)| {
+                    (
+                        label(if key == "title" { "media_title" } else { key }),
+                        value,
+                    )
+                })),
+                Err(e) => {
+                    let msg = if e.kind() == std::io::ErrorKind::NotFound {
+                        label(if mime == "application/pdf" {
+                            "need_pdf"
+                        } else {
+                            "need_media"
+                        })
+                    } else {
+                        e.to_string()
+                    };
+                    rows.push((label("details"), msg));
+                }
+            }
+        }
+        rows
+    }) {
+        Ok(reply) => s.property_task = Some(Task::Details(reply, lifetime)),
+        Err(e) => v.error = Some(e.to_string()),
+    }
+}
+
+fn start_hash(s: &mut AppState) {
+    let Some(v) = &mut s.shell.overlays.properties else {
+        return;
+    };
+    if s.property_task.is_some() || v.kind != Some(EntryKind::File) {
+        return;
+    }
+    let path = v.paths[0].clone();
+    let progress = Progress::default();
+    let weak = Arc::downgrade(&progress.lifetime);
+    let done = progress.done.clone();
+    v.digest = None;
+    v.error = None;
+    match spawn_reply("sha256", s.wake.clone(), move || {
+        core::sha256(&path, &done, || weak.strong_count() == 0)
+    }) {
+        Ok(reply) => s.property_task = Some(Task::Hash(reply, progress)),
+        Err(e) => v.error = Some(e.to_string()),
+    }
+}
+
+fn save_mode(s: &mut AppState) {
+    let Some(v) = &mut s.shell.overlays.properties else {
+        return;
+    };
+    let Some(access) = v.access.clone() else {
+        return;
+    };
+    if s.property_task.is_some() || access.mode == v.mode {
+        return;
+    }
+    let path = v.paths[0].clone();
+    let mode = v.mode;
+    v.error = None;
+    match spawn_reply("properties-permissions", s.wake.clone(), move || {
+        access.apply(&path, mode)
+    }) {
+        Ok(reply) => s.property_task = Some(Task::Save(reply)),
+        Err(e) => v.error = Some(e.to_string()),
+    }
+}
+
+fn mode_label(mode: u32) -> String {
+    #[cfg(unix)]
+    {
+        format!("{}   {:03o}", format_permissions(mode), mode)
+    }
+    #[cfg(windows)]
+    {
+        label(if mode != 0 { "readonly" } else { "readwrite" })
+    }
+}
+fn size_text(bytes: Option<u64>) -> String {
+    match bytes {
+        Some(n) if n >= 1024 => {
+            let digits = n.to_string();
+            let mut exact = String::new();
+            for (i, ch) in digits.chars().enumerate() {
+                if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                    exact.push('\u{202f}');
+                }
+                exact.push(ch);
+            }
+            let mut size = format_size(bytes);
+            if i18n::current() == i18n::Locale::Es {
+                size = size.replace('.', ",");
+            }
+            format!("{size} ({exact} bytes)")
+        }
+        _ => format_size(bytes),
+    }
+}
+
+fn build(mut v: PropertiesView) -> PropertiesView {
+    let path = &v.paths[0];
+    if let Some(vol) = &v.volume {
+        let used = vol
+            .total_bytes
+            .zip(vol.free_bytes)
+            .map(|(a, b)| a.saturating_sub(b));
+        v.rows = vec![
+            (label("used"), size_text(used)),
+            (label("free"), size_text(vol.free_bytes)),
+            (label("capacity"), size_text(vol.total_bytes)),
+            (label("mount"), path.display().to_string()),
+        ];
+        v.details.push((
+            label("device"),
+            vol.source.as_ref().unwrap_or(path).display().to_string(),
+        ));
+        if let Some(id) = &vol.uuid {
+            v.details.push(("UUID".into(), id.clone()));
+        }
+        if let Some(fs) = &vol.fs_type {
+            v.rows.push((label("filesystem"), fs.clone()));
+        }
+        return v;
+    }
+    let parent = path.parent();
+    let location = if v.paths.iter().all(|p| p.parent() == parent) {
+        parent.unwrap_or(path).display().to_string()
     } else {
-        rows.push((t("dialog.properties.size"), SIZE_PENDING.to_owned()));
-        (
-            PropertiesView {
-                title: t("dialog.properties.title"),
-                rows,
-                size_row: None,
-            },
-            Some(dirs),
-        )
+        label("multiple_locations")
+    };
+    if v.paths.len() > 1 {
+        v.size_row = Some(1);
+        v.rows = vec![
+            (label("location"), location),
+            (label("size"), t("common.loading")),
+        ];
+        return v;
     }
-}
-
-/// Human type of `path` without following symlinks.
-fn type_of(path: &Path) -> String {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_dir() => t("view.type.folder"),
-        Ok(meta) if meta.file_type().is_symlink() => "inode/symlink".to_owned(),
-        Ok(_) => mime_guess::from_path(path)
-            .first()
-            .map(|mime| mime.essence_str().to_owned())
-            .unwrap_or_else(|| "application/octet-stream".to_owned()),
-        Err(_) => "–".to_owned(),
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        v.rows = vec![
+            (label("location"), location),
+            (label("size"), format_size(None)),
+        ];
+        v.error = Some(label("unavailable"));
+        return v;
+    };
+    let kind = if core::is_link(&meta) {
+        EntryKind::Symlink
+    } else {
+        cajonera_core::fs::kind_of(meta.file_type())
+    };
+    v.kind = Some(kind);
+    let kind_text = match kind {
+        EntryKind::File => {
+            v.mime = cajonera_core::mime::MimeClassifier::with_shared_mime(None)
+                .classify(path)
+                .mime;
+            v.bytes = meta.len();
+            v.details.push(("MIME".into(), v.mime.clone()));
+            if let Some(ext) = path.extension() {
+                v.details
+                    .push((label("extension"), ext.to_string_lossy().into_owned()));
+            }
+            #[cfg(unix)]
+            {
+                let db = cajonera_core::desktop::DesktopApps::load();
+                v.association = db.default_for(&v.mime).map(|e| e.name.clone());
+                v.apps = db
+                    .open_with_candidates(&v.mime)
+                    .into_iter()
+                    .map(|e| (e.desktop_id().to_owned(), e.name.clone()))
+                    .collect();
+            }
+            #[cfg(windows)]
+            {
+                v.association = core::windows_default(path);
+            }
+            crate::views::files::mime_label(&v.mime)
+        }
+        EntryKind::Dir => t("view.type.folder"),
+        EntryKind::Symlink => label("link"),
+        EntryKind::Other => label("special"),
+    };
+    v.rows.push((label("type"), kind_text));
+    v.rows.push((label("location"), location));
+    if kind == EntryKind::Dir {
+        v.size_row = Some(v.rows.len());
+        v.rows.push((label("size"), t("common.loading")));
+    } else {
+        v.rows.push((label("size"), size_text(Some(meta.len()))));
+        if kind == EntryKind::File {
+            v.rows
+                .push((label("disk"), size_text(core::allocated(path, &meta))));
+        }
     }
+    if kind == EntryKind::Symlink {
+        if let Ok(target) = fs::read_link(path) {
+            v.rows
+                .push((label("link_target"), target.display().to_string()));
+        }
+        v.details.push((
+            label("link_target"),
+            fs::canonicalize(path)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| label("unavailable")),
+        ));
+    }
+    for (key, stamp) in [
+        ("created", meta.created()),
+        ("modified", meta.modified()),
+        ("accessed", meta.accessed()),
+    ] {
+        if let Ok(time) = stamp {
+            v.rows.push((label(key), format_datetime(Some(time))));
+        }
+    }
+    v.access = core::Access::snapshot(path, &meta);
+    v.mode = core::access(&meta);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        v.permissions.push((
+            label("owner"),
+            user_name(meta.uid()).unwrap_or_else(|| meta.uid().to_string()),
+        ));
+        v.permissions.push((
+            label("group"),
+            group_name(meta.gid()).unwrap_or_else(|| meta.gid().to_string()),
+        ));
+        if kind != EntryKind::Dir {
+            v.details.push((label("inode"), meta.ino().to_string()));
+            v.details.push((label("links"), meta.nlink().to_string()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        v.details.push((
+            label("attributes"),
+            format!("0x{:X}", meta.file_attributes()),
+        ));
+    }
+    v
 }
-
 /// Full local date/time for properties rows (the compact form lives in the
 /// file views); "–" when unavailable.
 fn format_datetime(when: Option<SystemTime>) -> String {
@@ -244,7 +550,11 @@ fn format_datetime(when: Option<SystemTime>) -> String {
     match jiff::Timestamp::try_from(when) {
         Ok(ts) => ts
             .to_zoned_datetime(jiff::tz::TimeZone::system())
-            .strftime("%Y-%m-%d %H:%M")
+            .strftime(if i18n::current() == i18n::Locale::Es {
+                "%d/%m/%Y %H:%M"
+            } else {
+                "%Y-%m-%d %H:%M"
+            })
             .to_string(),
         Err(_) => "–".to_owned(),
     }
@@ -295,80 +605,6 @@ fn account_name(file: &str, id: u32) -> Option<String> {
     None
 }
 
-/// The properties dialog: centered modal over a scrim, rows in a scroll area.
-pub(crate) fn view(view: &PropertiesView, appearance: theme::Appearance) -> El {
-    let p = appearance.palette();
-    let mut rows = col().key("properties/rows").w_full().gap(2.0);
-    for (label, value) in &view.rows {
-        rows = rows.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(txt(label.clone(), TYPE_SMALL, p.text_muted.ink()).w(140.0))
-                .child(txt(value.clone(), TYPE_BODY, p.text_primary.ink()).grow(1.0)),
-        );
-    }
-    el().key("overlay/properties")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .child(
-            el().key("properties/scrim")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG)),
-        )
-        .child(
-            col()
-                .key("properties-dialog")
-                .w(480.0)
-                .max_h(480.0)
-                .padding(20.0)
-                .gap(12.0)
-                .radius(theme::RADIUS_XL)
-                .fill(p.surface_overlay.ink())
-                .border(1.0, p.border.ink())
-                .role("dialog")
-                .label(view.title.clone())
-                .modal(true, |s: &mut AppState| s.shell.overlays.properties = None)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(8.0)
-                        .child(txt(view.title.clone(), TYPE_BODY, p.text_primary.ink()).grow(1.0))
-                        .child(
-                            row()
-                                .size(24.0, 24.0)
-                                .center()
-                                .radius(theme::RADIUS_SM)
-                                .focusable(true)
-                                .role("button")
-                                .label(t("preview.close"))
-                                .hover_fill(p.surface_hover.ink())
-                                .press_fill(p.surface_active.ink())
-                                .on_press(|s: &mut AppState, _: &mut Tx| {
-                                    s.shell.overlays.properties = None;
-                                })
-                                .child(glyph(&icons::CLOSE, 12.0, p.text_muted.ink())),
-                        ),
-                )
-                .child(
-                    rows.scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .grow(1.0)
-                    .min_h(0.0),
-                )
-                .child(row().w_full().justify_end().child(text_button(
-                    t("common.ok"),
-                    appearance,
-                    true,
-                    |s, _| {
-                        s.shell.overlays.properties = None;
-                    },
-                ))),
-        )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,7 +618,33 @@ mod tests {
         fs::write(root.join("sub/b.txt"), b"1234567").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("a.txt"), root.join("link")).unwrap();
-        assert_eq!(dir_size(&root), 12);
+        assert_eq!(
+            core::scan(std::slice::from_ref(&root), &AtomicU64::default(), || false)
+                .unwrap()
+                .bytes,
+            12
+        );
+        let mixed = [root.join("a.txt"), root.join("sub")];
+        assert!(core::scan(&mixed, &AtomicU64::default(), || true).is_none());
+
+        let mut state = AppState::default();
+        open_properties(&mut state, mixed.to_vec());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while state.properties_job.is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "selection size timeout"
+            );
+            poll(&mut state);
+            std::thread::yield_now();
+        }
+        let view = state.shell.overlays.properties.as_ref().unwrap();
+        assert!(view.size_row.is_none());
+        assert!(
+            view.rows
+                .iter()
+                .any(|(_, value)| *value == size_text(Some(12)))
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -402,10 +664,14 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let file = root.join("a.txt");
         fs::write(&file, b"1234").unwrap();
-        let (view, job) = build(std::slice::from_ref(&file));
-        assert!(job.is_none());
+        let view = build(PropertiesView {
+            paths: vec![file].into(),
+            title: "a.txt".into(),
+            ..Default::default()
+        });
+        assert!(view.size_row.is_none());
         let labels: Vec<&str> = view.rows.iter().map(|(label, _)| label.as_str()).collect();
-        assert!(labels.contains(&t("dialog.properties.name").as_str()));
+        assert!(labels.contains(&t("dialog.properties.type").as_str()));
         assert!(labels.contains(&t("dialog.properties.size").as_str()));
         assert!(labels.contains(&t("dialog.properties.location").as_str()));
         assert!(labels.contains(&t("dialog.properties.modified").as_str()));
@@ -418,15 +684,20 @@ mod tests {
         let root = std::env::temp_dir().join(format!("cajonera-props2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let (view, job) = build(std::slice::from_ref(&root));
-        assert_eq!(job, Some(vec![root.clone()]));
-        assert!(view.rows.iter().any(|(_, value)| value == SIZE_PENDING));
+        let view = build(PropertiesView {
+            paths: vec![root.clone()].into(),
+            ..Default::default()
+        });
+        assert_eq!(view.rows[view.size_row.unwrap()].1, t("common.loading"));
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn missing_target_yields_dashes_not_panic() {
-        let (view, _) = build(&[PathBuf::from("/no/such/path-cajonera-xyz")]);
+        let view = build(PropertiesView {
+            paths: vec![PathBuf::from("/no/such/path-cajonera-xyz")].into(),
+            ..Default::default()
+        });
         assert!(view.rows.iter().any(|(_, value)| value == "–"));
     }
 }

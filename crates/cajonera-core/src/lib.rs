@@ -21,6 +21,7 @@ pub mod model;
 pub mod mounts;
 pub mod nav;
 pub mod platform;
+pub mod properties;
 pub mod search;
 pub mod session;
 pub mod terminal;

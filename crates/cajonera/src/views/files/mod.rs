@@ -1180,6 +1180,9 @@ pub fn name_color(p: &Palette, f: RowFlags) -> rune::Color {
 /// Folders keep the same silhouette across views. Files prefer thumbnails and theme icons.
 pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
     if entry.kind.is_dir() {
+        if let Some(pixels) = s.icon(entry, size) {
+            return el().size(size, size).pixels_fit(&pixels, SurfaceFit::Fit);
+        }
         return super::glyph(
             &super::icons::FOLDER_SOLID,
             size,
@@ -1294,6 +1297,10 @@ pub fn type_label(entry: &FileEntry) -> String {
                 .first_raw()
                 .unwrap_or("application/octet-stream")
         });
+    mime_label(mime)
+}
+
+pub(crate) fn mime_label(mime: &str) -> String {
     match mime {
         "application/octet-stream" => crate::i18n::t("view.type.binary"),
         "text/plain" => crate::i18n::t("view.type.text"),

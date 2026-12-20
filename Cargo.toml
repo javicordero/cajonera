@@ -30,6 +30,9 @@ serde_json = "1"
 
 # fs operations
 same-file = "1"
+sha2 = "0.10"
+filesize = "0.2"
+windows-registry = "0.6"
 file-id = "0.2"
 tempfile = "3"
 

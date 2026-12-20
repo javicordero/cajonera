@@ -4,8 +4,7 @@
 //! ([`cajonera_core::thumb::render_thumbnail`]) on a worker, stores the PNG
 //! under `<state_dir>/icons/<content-hash>.png`, and records
 //! key -> file name in `[icon-overrides]` of `config.toml`. Removing the
-//! last reference to a file deletes it. The override only affects the
-//! sidebar in this release; the map is global-ready.
+//! last reference to a file deletes it. Folder overrides are shared by the sidebar, listing and Properties.
 
 use std::path::{Path, PathBuf};
 
@@ -35,7 +34,48 @@ pub(crate) fn load_override_pixels(s: &AppState, key: &str) -> Option<Pixels> {
     let dir = icons_dir(s)?;
     let file = s.config.as_ref()?;
     let name = file.config().icon_overrides.get(key)?;
-    let bytes = std::fs::read(dir.join(name)).ok()?;
+    decode(dir.join(name))
+}
+
+pub(crate) type FolderIcons = std::collections::HashMap<PathBuf, Pixels>;
+
+/// Keep filesystem reads out of virtualized rows and property headers.
+pub(crate) fn refresh_folder_icons(s: &mut AppState) {
+    s.folder_icons.clear();
+    s.folder_icon_job = None;
+    let (Some(dir), Some(file)) = (icons_dir(s), s.config.as_ref()) else {
+        return;
+    };
+    let paths: Vec<_> = file
+        .config()
+        .icon_overrides
+        .0
+        .iter()
+        .filter_map(|(k, f)| Some((PathBuf::from(k.strip_prefix("path:")?), dir.join(f))))
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    s.folder_icon_job = rune::task::spawn_reply("folder-icons", s.wake.clone(), move || {
+        paths
+            .into_iter()
+            .filter_map(|(path, file)| Some((path, decode(file)?)))
+            .collect()
+    })
+    .ok();
+}
+
+pub(crate) fn poll_folder_icons(s: &mut AppState) -> bool {
+    let Some(result) = s.folder_icon_job.as_mut().and_then(|job| job.take()) else {
+        return false;
+    };
+    s.folder_icon_job = None;
+    s.folder_icons = result.unwrap_or_default();
+    true
+}
+
+fn decode(path: PathBuf) -> Option<Pixels> {
+    let bytes = std::fs::read(path).ok()?;
     let (width, height, rgba) = rune::image::png_rgba_bytes(&bytes)?;
     if width == 0 || height == 0 {
         return None;
@@ -188,6 +228,7 @@ pub(crate) fn reset_icon(s: &mut AppState, key: &str) -> bool {
 
 /// Rebuild both sidebar icon sources from the current config and volumes.
 pub(crate) fn refresh_sidebar_icons(s: &mut AppState) {
+    refresh_folder_icons(s);
     favorites::rebuild_section(s);
     let volumes = std::mem::take(&mut s.volumes);
     crate::poll::apply_volumes(s, &volumes);

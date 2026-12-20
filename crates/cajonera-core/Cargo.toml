@@ -17,6 +17,8 @@ bstr.workspace = true
 file-id.workspace = true
 rayon.workspace = true
 same-file.workspace = true
+sha2.workspace = true
+filesize.workspace = true
 
 # fsops: copy/move/trash/delete, temporary files, progress
 tempfile.workspace = true
@@ -68,6 +70,7 @@ zbus.workspace = true
 [target.'cfg(windows)'.dependencies]
 # Windows platform boundary
 dunce.workspace = true
+windows-registry.workspace = true
 open.workspace = true
 
 [dev-dependencies]

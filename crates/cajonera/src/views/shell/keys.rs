@@ -49,6 +49,18 @@ pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx:
     s.shell.overlays.menu_trigger = Some(file_view_key(s).to_owned());
 }
 
+fn properties_entry() -> MenuItemView {
+    menu_entry(
+        "properties",
+        t("ops.properties"),
+        Some("Alt+Enter"),
+        true,
+        false,
+        false,
+        MenuCmd::Properties,
+    )
+}
+
 /// One menu entry with every field spelled out.
 pub(super) fn menu_entry(
     key: &str,
@@ -154,6 +166,8 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     false,
                     MenuCmd::SelectAll,
                 ),
+                MenuItemView::separator(),
+                properties_entry(),
             ],
         };
     }
@@ -323,15 +337,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             MenuCmd::OpenTerminal,
         ),
-        menu_entry(
-            "properties",
-            t("ops.properties"),
-            None,
-            true,
-            false,
-            false,
-            MenuCmd::Properties,
-        ),
+        properties_entry(),
         MenuItemView::separator(),
         menu_entry(
             "select-all",
@@ -586,12 +592,26 @@ pub(super) fn run_menu_cmd_on(
                 super::icon_overrides::reset_icon(s, &key);
             }
         }
+        MenuCmd::VolumeProperties => {
+            if let Some(path) = target {
+                super::properties::open_volume(s, path);
+            }
+        }
         MenuCmd::Properties => {
             let targets = match target {
                 Some(path) => vec![path.to_path_buf()],
-                None => s.selection_in_order(),
+                None => {
+                    let mut paths = s.selection_in_order();
+                    if paths.is_empty()
+                        && let Some(pane) = s.workspace.active_pane()
+                    {
+                        paths.push(pane.nav.current.clone());
+                    }
+                    paths
+                }
             };
             super::properties::open_properties(s, targets);
+            tx.request_poll();
         }
         MenuCmd::CopyTargetPath => {
             if let Some(path) = target {
@@ -657,6 +677,19 @@ pub(super) fn run_menu_cmd_on(
 
 /// Load "Open with" candidates on a worker; `set_default` selects the
 /// variant whose choice also records the chosen app as the default.
+#[cfg(windows)]
+fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
+    super::devices::start_blocking_job(s, super::BlockingKind::OpenWith, move || {
+        cajonera_core::properties::windows_open_with(&path, set_default).map_err(|e| e.to_string())
+    });
+}
+
+#[cfg(windows)]
+fn launch_with_app(s: &mut AppState, path: PathBuf, _id: String, set_default: bool) {
+    start_open_with(s, path, set_default);
+}
+
+#[cfg(unix)]
 fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
     let mime = mime_of(s, &path);
     s.open_with_set_default = set_default;
@@ -681,6 +714,7 @@ fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
 }
 
 /// MIME essence of `path` from the listing entry when known, else by extension.
+#[cfg(unix)]
 fn mime_of(s: &AppState, path: &Path) -> String {
     if let Some(files) = s.files_pane()
         && let Some(entry) = files.entries().iter().find(|entry| entry.path == path)
@@ -696,6 +730,7 @@ fn mime_of(s: &AppState, path: &Path) -> String {
 
 /// Open `path` with the application `desktop_id` on a worker, optionally
 /// recording it as the default for its MIME type first (core `mimeapps`).
+#[cfg(unix)]
 fn launch_with_app(s: &mut AppState, path: PathBuf, desktop_id: String, set_default: bool) {
     let mime = mime_of(s, &path);
     let config_home = s
@@ -731,6 +766,7 @@ fn launch_with_app(s: &mut AppState, path: PathBuf, desktop_id: String, set_defa
 }
 
 /// Absolute `file://` URI with percent-encoding (same rule as core launch).
+#[cfg(unix)]
 fn file_uri(path: &Path) -> String {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let text = absolute.to_string_lossy();
@@ -765,6 +801,9 @@ pub(super) fn open_rename_dialog(s: &mut AppState, tx: &mut Tx) {
     };
     let path = entry.path.clone();
     let folder = entry.kind.is_dir();
+    rename_path(s, path, folder, tx);
+}
+pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mut Tx) {
     let text = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -897,6 +936,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
     }
     let overlays = &state.shell.overlays;
     if overlays.name_dialog.is_some()
+        || overlays.properties.is_some()
         || overlays.preferences.is_some()
         || overlays.confirm.is_some()
         || overlays.dialog.is_some()
@@ -908,6 +948,12 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
     }
     let mods = ev.mods;
     match &ev.key {
+        Key::Enter
+            if mods.alt && !mods.ctrl && !mods.cmd && !mods.shift && ops_allowed(state, tx) =>
+        {
+            run_menu_cmd(state, MenuCmd::Properties, tx);
+            true
+        }
         Key::Function(1) => {
             preferences::open(state, false);
             true

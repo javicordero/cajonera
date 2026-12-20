@@ -105,7 +105,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         root = root.child(confirm_overlay(confirm, appearance));
     }
     if let Some(properties) = &m.overlays.properties {
-        root = root.child(properties::view(properties, appearance));
+        root = root.child(properties::view(s, properties, appearance));
     }
     // Journal cleanup only exists after the user asked for it; the confirm
     // dialog is the only path that ever deletes anything.

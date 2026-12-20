@@ -157,16 +157,20 @@ pub struct AppState {
     pub wake: Option<rune::Waker>,
     pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
     pub preview: crate::preview::Preview,
+    /// Custom folder icons decoded off the UI thread.
+    pub folder_icons: crate::views::shell::icon_overrides::FolderIcons,
+    pub folder_icon_job:
+        Option<rune::task::Reply<crate::views::shell::icon_overrides::FolderIcons>>,
     /// Running custom-icon normalization: override key + worker reply (file name).
     pub icon_job: Option<(String, rune::task::Reply<Result<String, String>>)>,
     /// Whether the pending Open with submenu sets the default application.
     pub open_with_set_default: bool,
     /// Anchor (point + trigger) captured for the pending Open with submenu.
     pub open_with_anchor: Option<OpenWithAnchor>,
-    /// Running recursive folder-size job: token + worker reply (bytes).
-    pub dir_size_job: Option<(u64, rune::task::Reply<u64>)>,
-    /// Next dir-size job token.
-    pub next_dir_size: u64,
+    /// Details, hash or permission write, independent of the folder scan.
+    pub property_task: Option<crate::views::shell::properties::Task>,
+    /// Pending metadata or recursive size for the open Properties dialog.
+    pub properties_job: Option<crate::views::shell::properties::Job>,
     /// Running blocking shell job (open-with launch, set default, mount actions).
     pub blocking_job: Option<(
         crate::views::shell::BlockingKind,
@@ -1767,6 +1771,9 @@ impl FilesHost for AppState {
     /// pass stores the candidate name; the raster comes from the cached
     /// theme lookup. Unresolved names fall back to the drawn placeholder.
     fn icon(&self, entry: &FileEntry, size: f32) -> Option<Pixels> {
+        if entry.kind.is_dir() {
+            return self.folder_icons.get(&entry.path).cloned();
+        }
         crate::theme_icons::themed_icon(entry, size)
     }
 }

@@ -185,7 +185,7 @@ mod tests {
             en_keys, es_keys,
             "en.json and es.json must contain the same keys"
         );
-        assert_eq!(en.len(), 305, "the v1 inventory expands to 305 entries");
+        assert_eq!(en.len(), 386, "the v1 inventory expands to 386 entries");
 
         for (key, english) in &en {
             let spanish = &es[key];

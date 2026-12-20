@@ -54,7 +54,11 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     }
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::views::shell::icon_overrides::poll_icon_job(state);
-    changed |= crate::views::shell::properties::poll_dir_size(state);
+    changed |= crate::views::shell::icon_overrides::poll_folder_icons(state);
+    changed |= crate::views::shell::properties::poll(state);
+    if state.properties_job.is_some() || state.property_task.is_some() {
+        tx.wake_after(std::time::Duration::from_millis(120));
+    }
     changed |= crate::views::shell::devices::poll_blocking_job(state);
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
@@ -165,6 +169,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         state.show_hidden = file.config().appearance.show_hidden;
     }
     state.config = config;
+    crate::views::shell::icon_overrides::refresh_folder_icons(state);
     if let Some(recovery) = recovery {
         state.install_journal_recovery(recovery);
     }
