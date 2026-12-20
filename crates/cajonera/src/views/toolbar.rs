@@ -296,7 +296,7 @@ fn search_field(
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(theme::RADIUS_SM)
+        .radius(theme::RADIUS_LG)
         .fill(p.surface_inset.ink())
         .border(1.0, p.border.ink());
     field = if narrow {
@@ -317,7 +317,7 @@ fn search_field(
     let (bg, fg) = if recursive {
         (p.accent_muted, p.accent)
     } else {
-        (p.surface_active, p.text_muted)
+        (p.surface_inset, p.text_secondary)
     };
     let mut recursive_toggle = row()
         .key("toolbar/search/recursive")
@@ -353,7 +353,7 @@ fn search_field(
             // press the toggle again.
             tx.focus("toolbar/search", true);
         })
-        .child(super::glyph(&icons::FOLDER, 11.0, fg.ink()));
+        .child(super::glyph(&icons::FOLDER, 14.0, fg.ink()));
     if recursive {
         recursive_toggle = recursive_toggle.border(1.0, p.accent.ink());
     }
@@ -418,7 +418,7 @@ fn view_switcher(m: &ToolbarView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     row()
         .key("toolbar/views")
-        .h(26.0)
+        .h(28.0)
         .padding(2.0)
         .radius(theme::RADIUS_MD)
         .fill(p.surface_inset.ink())
@@ -440,7 +440,8 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
     let fg = if on { p.accent } else { p.text_secondary };
     let mut seg = row()
         .key(format!("toolbar/view/{}", mode.key()))
-        .size(26.0, 22.0)
+        .size(26.0, 24.0)
+        .a11y_selected(on)
         .center()
         .radius(theme::RADIUS_SM)
         .focusable(true)
@@ -454,7 +455,7 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
         .on_press(move |s: &mut AppState, _: &mut Tx| s.set_view_mode(mode))
         .child(super::glyph(mode.icon(), 14.0, fg.ink()));
     if on {
-        seg = seg.fill(p.surface.ink()).border(1.0, p.border.ink());
+        seg = seg.fill(p.selection.ink()).border(1.0, p.accent.ink());
     }
     seg
 }

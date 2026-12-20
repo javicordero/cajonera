@@ -186,7 +186,7 @@ pub mod icons {
     icon!(
         FOLDER,
         "folder",
-        r#"<path d="M2 4.3c0-.7.6-1.3 1.3-1.3H6l1.5 2h5.2c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H3.3c-.7 0-1.3-.6-1.3-1.3V4.3Z" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+        r#"<path d="M1.5 4q0-1.5 1.5-1.5h2.5q.6 0 1 .4L8 4.4h5q1.5 0 1.5 1.5V12q0 1.5-1.5 1.5H3q-1.5 0-1.5-1.5ZM1.5 6.6h5.7l1.2-1.2h5.9" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
     );
     icon!(
         DOCUMENT,
@@ -203,10 +203,22 @@ pub mod icons {
         "cajonera-archive",
         r#"<path d="M2 2.5h12v3H2zM3 5.5v8h10v-8M6.5 8h3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" fill="none" stroke-linejoin="round"/>"#
     );
+    // Keep the tab and paper distinct even at 16 px. The front follows the
+    // current accent; the translucent highlight also works on light surfaces.
     icon!(
         FOLDER_SOLID,
         "cajonera-folder",
-        r#"<path d="M1 4a1.5 1.5 0 0 1 1.5-1.5H6L8 4h5.5A1.5 1.5 0 0 1 15 5.5H1ZM1 6.5h14V12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12Z" fill="currentColor"/>"#
+        r##"<defs>
+          <linearGradient id="face" x2="0" y2="1">
+            <stop stop-color="#fff" stop-opacity=".24"/>
+            <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <path fill="#7964D4" d="M.8 3.6Q.8 2 2.4 2h3q.7 0 1.2.5l.8.8q.4.4 1 .4h4.4q1.6 0 1.6 1.6v6.8H.8Z"/>
+        <rect x="2" y="4.65" width="11.4" height="6" rx=".7" fill="#F0F1FB"/>
+        <g fill="currentColor"><path id="front" d="M.65 7.6q0-1.3 1.3-1.3h5.3q.6 0 1-.4l.5-.5q.4-.4 1-.4h4.3q1.3 0 1.3 1.3v6q0 1.7-1.7 1.7H2.35q-1.7 0-1.7-1.7Z"/></g>
+        <use xlink:href="#front" fill="url(#face)"/>
+        <rect x="6" y="8.1" width="4" height=".85" rx=".425" fill="#211740" fill-opacity=".52"/>"##
     );
     icon!(
         DRIVE,

@@ -403,6 +403,8 @@ fn row_view(
                 .radius(3.0)
                 .pixels_fit(pixels, rune::SurfaceFit::Fit),
         )
+    } else if active && r.glyph == SidebarGlyph::Folder {
+        line.child(super::glyph(&icons::FOLDER_SOLID, 16.0, icon_fg.ink()))
     } else {
         line.child(super::glyph(r.glyph.icon(), 16.0, icon_fg.ink()))
     };

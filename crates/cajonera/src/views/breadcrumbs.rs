@@ -164,7 +164,9 @@ pub fn breadcrumbs(m: &BreadcrumbsView, appearance: theme::Appearance) -> El {
     }
 
     for (i, s) in tail.iter().enumerate() {
-        trail = trail.child(chevron(p.text_muted.ink()));
+        if i > 0 || root.is_some() {
+            trail = trail.child(chevron(p.text_muted.ink()));
+        }
         trail = trail.child(segment(s, i + 1, m.active_pane, appearance));
     }
 

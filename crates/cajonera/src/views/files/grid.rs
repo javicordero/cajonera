@@ -27,7 +27,7 @@ use super::{
     symlink_badge, tr,
 };
 use crate::i18n::Locale;
-use crate::theme::{TYPE_CAPTION, TYPE_SMALL_MEDIUM};
+use crate::theme::{TYPE_SMALL, TYPE_SMALL_MEDIUM};
 use rune_kit::ScrollBar as _;
 
 /// Icon size in logical points, clamped to the 48-128 range the icon grid supports.
@@ -623,14 +623,14 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         .checked(flags.selected)
         .position_in_set(i + 1, count)
         .size(cell, cell)
-        .padding(6.0)
-        .radius(6.0)
+        .padding(5.0)
+        .radius(8.0)
         .gap(2.0)
         .items_center()
         .child(entry_icon(s, entry, icon_size).a11y_hidden())
         .child(
             text(entry.display_name())
-                .font(TYPE_CAPTION.rune())
+                .font(TYPE_SMALL.rune())
                 .color(name_color(p, flags))
                 .align(Align::Center)
                 .max_lines(2)

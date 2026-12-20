@@ -249,8 +249,12 @@ fn tab_item(
             }
         })
         .child(super::glyph(
-            &icons::FOLDER,
-            14.0,
+            if active {
+                &icons::FOLDER_SOLID
+            } else {
+                &icons::FOLDER
+            },
+            16.0,
             if active {
                 p.accent.ink()
             } else {
@@ -319,7 +323,7 @@ fn tab_item(
 
     if active {
         item = item
-            .fill(p.surface_active.ink())
+            .fill(p.accent_muted.ink())
             .border_sides([0.0, 0.0, 2.0, 0.0], p.accent.ink());
     }
 

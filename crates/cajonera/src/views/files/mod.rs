@@ -1177,8 +1177,15 @@ pub fn name_color(p: &Palette, f: RowFlags) -> rune::Color {
     }
 }
 
-/// 20 px (or `size`) icon for an entry: thumbnail, themed icon, then a drawn placeholder.
+/// Folders keep the same silhouette across views. Files prefer thumbnails and theme icons.
 pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
+    if entry.kind.is_dir() {
+        return super::glyph(
+            &super::icons::FOLDER_SOLID,
+            size,
+            s.palette().accent.to_rune(),
+        );
+    }
     if let Some(thumb) = s.thumbnail(entry) {
         return match thumb {
             Thumbnail(pixels) => el()
@@ -1218,19 +1225,12 @@ fn placeholder_icon(entry: &FileEntry, size: f32, p: &Palette) -> El {
         .as_ref()
         .map(|m| m.mime.as_str())
         .unwrap_or_default();
-    let (icon, color) = match entry.kind {
-        EntryKind::Dir => (&icons::FOLDER_SOLID, p.accent),
-        _ if mime.starts_with("image/") => (&icons::PHOTO, p.info),
-        _ if matches!(
-            mime,
-            "application/zip"
-                | "application/x-tar"
-                | "application/gzip"
-                | "application/x-7z-compressed"
-        ) =>
-        {
-            (&icons::ARCHIVE, p.warning)
-        }
+    let (icon, color) = match mime {
+        m if m.starts_with("image/") => (&icons::PHOTO, p.info),
+        "application/zip"
+        | "application/x-tar"
+        | "application/gzip"
+        | "application/x-7z-compressed" => (&icons::ARCHIVE, p.warning),
         _ => (&icons::DOCUMENT, p.text_secondary),
     };
     el().size(size, size)
@@ -1280,17 +1280,36 @@ pub fn format_modified(modified: Option<SystemTime>) -> String {
     }
 }
 
-/// Type column: the detected MIME, or a friendly folder label.
+/// Use short labels for common formats and retain unfamiliar MIME types.
 pub fn type_label(entry: &FileEntry) -> String {
     if entry.kind.is_dir() {
         return tr("view.type.folder", "Folder");
     }
-    if let Some(mime) = &entry.mime {
-        return mime.mime.clone();
+    let mime = entry
+        .mime
+        .as_ref()
+        .map(|m| m.mime.as_str())
+        .unwrap_or_else(|| {
+            mime_guess::from_path(&entry.path)
+                .first_raw()
+                .unwrap_or("application/octet-stream")
+        });
+    match mime {
+        "application/octet-stream" => crate::i18n::t("view.type.binary"),
+        "text/plain" => crate::i18n::t("view.type.text"),
+        "image/png" => crate::i18n::t("view.type.png"),
+        "image/jpeg" => crate::i18n::t("view.type.jpeg"),
+        "image/webp" => crate::i18n::t("view.type.webp"),
+        "image/svg+xml" => crate::i18n::t("view.type.svg"),
+        "application/zip" => crate::i18n::t("view.type.zip"),
+        "application/pdf" => crate::i18n::t("view.type.pdf"),
+        "video/mp4" => crate::i18n::t("view.type.mp4"),
+        "audio/mpeg" => crate::i18n::t("view.type.mpeg"),
+        "text/markdown" => "Markdown".into(),
+        "text/html" => "HTML".into(),
+        "application/json" => "JSON".into(),
+        _ => mime.to_owned(),
     }
-    mime_guess::from_path(&entry.path)
-        .first_or_octet_stream()
-        .to_string()
 }
 
 /// Translate `key`, falling back to `fallback` while the catalog lacks it.
@@ -1379,6 +1398,19 @@ mod tests {
             icon: String::new(),
             meta: cajonera_core::MetaState::Ready,
         }
+    }
+
+    #[test]
+    fn type_labels_prefer_detected_mime_and_preserve_unrecognized_types() {
+        let mut file = entry(1, "picture.png");
+        assert_eq!(type_label(&file), crate::i18n::t("view.type.png"));
+        file.mime = Some(cajonera_core::MimeInfo {
+            mime: "application/x-example".into(),
+            source: cajonera_core::MimeSource::Extension,
+        });
+        assert_eq!(type_label(&file), "application/x-example");
+        file.kind = EntryKind::Dir;
+        assert_eq!(type_label(&file), crate::i18n::t("view.type.folder"));
     }
 
     fn listing(names: &[&str]) -> Vec<FileEntry> {
