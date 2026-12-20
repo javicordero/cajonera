@@ -101,7 +101,7 @@ impl Shared {
     /// Deliver an event, waiting for room while the UI catches up. Returns `false`
     /// when the event was dropped because the core is shutting down or the UI is gone.
     pub(crate) fn send(&self, event: UiEvent) -> bool {
-        event::send_event(&self.events, self.wake.as_ref(), &self.cancel, event)
+        event::send_event(&self.events, self.wake.as_ref(), || self.cancelled(), event)
     }
 
     /// Deliver an event only if there is room right now (coalesced progress, thumbnails).

@@ -1261,6 +1261,7 @@ mod tests {
                 generation: Generation(1),
                 query: "needle".into(),
                 root: root.clone(),
+                has_nested_hits: true,
                 hits: vec![
                     cajonera_core::SearchHit {
                         path: root.join("docs").join("a.txt"),
@@ -1342,6 +1343,7 @@ mod tests {
                 generation: Generation(1),
                 query: "docs".into(),
                 root: root.clone(),
+                has_nested_hits: false,
                 hits: vec![cajonera_core::SearchHit {
                     path: root.join("docs"),
                     name: "docs".into(),
@@ -1402,6 +1404,7 @@ mod tests {
                 generation: Generation(1),
                 query: "needle".into(),
                 root: PathBuf::from("C:/root"),
+                has_nested_hits: true,
                 hits: (0..2000)
                     .map(|i| cajonera_core::SearchHit {
                         path: PathBuf::from(format!("C:/root/dir/file-{i}.txt")),

@@ -474,7 +474,10 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
     // a second small line, so the list grows taller rows only then. The
     // virtual list has one fixed row height, so it is tall for the whole
     // list when any hit is below the root.
-    let two_line = hits.iter().any(|hit| parent_relative(&root, hit).is_some());
+    let two_line = s
+        .search
+        .as_ref()
+        .is_some_and(|search| search.has_nested_hits);
     let row_height = if two_line { 40.0 } else { 28.0 };
 
     // Design B: results occupy the pane's main area (layout renders this

@@ -9,7 +9,6 @@ use std::time::Duration;
 use crossbeam_channel::{SendTimeoutError, Sender, TrySendError};
 
 use crate::events::UiEvent;
-use crate::ids::CancelToken;
 
 use super::Wake;
 
@@ -17,14 +16,14 @@ use super::Wake;
 const SEND_POLL: Duration = Duration::from_millis(50);
 
 /// Deliver `event`, waiting for room while the UI catches up. Returns `false` when
-/// the event was dropped because `cancel` fired or the receiver is gone.
+/// the event was dropped because `cancelled` returned true or the receiver is gone.
 pub(crate) fn send_event(
     events: &Sender<UiEvent>,
     wake: &dyn Wake,
-    cancel: &CancelToken,
+    cancelled: impl Fn() -> bool,
     event: UiEvent,
 ) -> bool {
-    if cancel.is_cancelled() {
+    if cancelled() {
         return false;
     }
     let mut event = event;
@@ -35,7 +34,7 @@ pub(crate) fn send_event(
                 return true;
             }
             Err(SendTimeoutError::Timeout(returned)) => {
-                if cancel.is_cancelled() {
+                if cancelled() {
                     return false;
                 }
                 event = returned;

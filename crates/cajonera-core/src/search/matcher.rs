@@ -106,10 +106,24 @@ impl NameMatcher {
         if self.query.is_empty() {
             return None;
         }
+        // For ASCII both literal and fuzzy matches require the first byte.
+        // Slice::contains uses a vectorized byte search on supported CPUs.
+        let ascii = name.is_ascii();
+        if ascii && self.query.is_ascii() {
+            let first = self.query.as_bytes()[0];
+            if name.len() < self.query.len()
+                || (!name.as_bytes().contains(&first)
+                    && (self.case_sensitive
+                        || !first.is_ascii_alphabetic()
+                        || !name.as_bytes().contains(&(first ^ 0x20))))
+            {
+                return None;
+            }
+        }
         // Fold the candidate at most once per attempt. ASCII keeps the
         // allocation-free fast path; a folded copy is only needed when
         // case-insensitive matching meets a non-ASCII name.
-        let lower = (!self.case_sensitive && !name.is_ascii()).then(|| name.to_lowercase());
+        let lower = (!self.case_sensitive && !ascii).then(|| name.to_lowercase());
         // The character count is only needed to build a score, so it is paid
         // once a tier matched instead of on every non-matching name.
         if self.eq_fold(name, lower.as_deref()) {
@@ -261,7 +275,8 @@ fn find_bytes(hay: &[u8], needle: &[u8], ignore_case: bool) -> Option<usize> {
     }
     hay.windows(needle.len()).position(|window| {
         if ignore_case {
-            window.eq_ignore_ascii_case(needle)
+            window[0].eq_ignore_ascii_case(&needle[0])
+                && window[1..].eq_ignore_ascii_case(&needle[1..])
         } else {
             window == needle
         }

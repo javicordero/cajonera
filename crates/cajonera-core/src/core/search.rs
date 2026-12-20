@@ -1,21 +1,18 @@
 //! Search runners: latest-wins, streaming, cancellable.
 //!
-//! A search command cancels the previous runner and starts a new one. The runner
-//! thread runs the walk; a forwarder thread drains its bounded batch channel into
-//! UI events, so the walk is never blocked by the UI and the UI streams results
-//! while the walk continues. Both threads are joined on shutdown.
+//! One worker streams directly to the bounded UI queue, then sends its
+//! own terminal event. This keeps completion ordered after the last batch.
 
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use crossbeam_channel::{Receiver, bounded};
 use parking_lot::Mutex;
 
 use crate::events::{FsError, SearchOutcome, SearchQuery, UiEvent};
 use crate::ids::{Generation, SearchId};
-use crate::search::{SearchHandle, SearchJob, SearchOptions, SearchSummary};
+use crate::search::{SearchHandle, SearchJob, SearchOptions};
 
 use super::Shared;
 
@@ -121,17 +118,31 @@ impl SearchController {
         };
         self.gate.begin(id, generation, job.handle());
 
-        let (batches_tx, batches_rx) = bounded(4);
-        let summary: Arc<Mutex<Option<SearchSummary>>> = Arc::new(Mutex::new(None));
-
-        let runner_summary = Arc::clone(&summary);
-        let runner = match std::thread::Builder::new()
+        let shared = Arc::clone(&self.shared);
+        let gate = Arc::clone(&self.gate);
+        match std::thread::Builder::new()
             .name("cajonera-search".to_owned())
             .spawn(move || {
-                let outcome = job.run(batches_tx);
-                *runner_summary.lock() = Some(outcome);
+                let summary = job.run_ui(|hits| {
+                    super::event::send_event(
+                        &shared.events,
+                        shared.wake.as_ref(),
+                        || shared.cancelled() || job.is_cancelled(),
+                        UiEvent::SearchBatch {
+                            id,
+                            generation,
+                            hits,
+                        },
+                    )
+                });
+                gate.clear_if_current(id, generation);
+                shared.send(UiEvent::SearchDone {
+                    id,
+                    generation,
+                    outcome: summary.outcome(),
+                });
             }) {
-            Ok(thread) => thread,
+            Ok(thread) => self.threads.push(thread),
             Err(error) => {
                 tracing::warn!(%error, "could not start the search runner");
                 self.gate.clear_if_current(id, generation);
@@ -140,33 +151,7 @@ impl SearchController {
                     generation,
                     outcome: SearchOutcome::Cancelled,
                 });
-                return;
             }
-        };
-
-        let forward_shared = Arc::clone(&self.shared);
-        let forward_gate = Arc::clone(&self.gate);
-        let forwarder = std::thread::Builder::new()
-            .name("cajonera-search-forward".to_owned())
-            .spawn(move || {
-                forward_batches(&forward_shared, batches_rx, id, generation);
-                let outcome = summary
-                    .lock()
-                    .take()
-                    .map(|summary| summary.outcome())
-                    .unwrap_or(SearchOutcome::Cancelled);
-                forward_gate.clear_if_current(id, generation);
-                forward_shared.send(UiEvent::SearchDone {
-                    id,
-                    generation,
-                    outcome,
-                });
-            });
-
-        self.threads.push(runner);
-        match forwarder {
-            Ok(thread) => self.threads.push(thread),
-            Err(error) => tracing::warn!(%error, "could not start the search forwarder"),
         }
     }
 
@@ -194,25 +179,5 @@ impl SearchController {
 impl Drop for SearchController {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-/// Drain batches into UI events. Returning on a failed send drops the receiver, which
-/// unblocks the walker at its next flush.
-fn forward_batches(
-    shared: &Shared,
-    batches: Receiver<crate::search::SearchBatch>,
-    id: SearchId,
-    generation: Generation,
-) {
-    while let Ok(batch) = batches.recv() {
-        let hits = batch.into_events();
-        if !shared.send(UiEvent::SearchBatch {
-            id,
-            generation,
-            hits,
-        }) {
-            return;
-        }
     }
 }

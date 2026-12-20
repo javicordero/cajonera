@@ -64,6 +64,8 @@ pub struct SearchUi {
     pub root: PathBuf,
     /// Matches received so far, in arrival order, at most [`SEARCH_HIT_LIMIT`].
     pub hits: Vec<cajonera_core::SearchHit>,
+    /// Once a nested hit arrives, the virtual list needs two-line rows.
+    pub has_nested_hits: bool,
     pub done: bool,
     pub outcome: Option<SearchOutcome>,
 }
@@ -779,6 +781,7 @@ impl AppState {
             generation,
             query: text.clone(),
             root: root.clone(),
+            has_nested_hits: false,
             hits: Vec::new(),
             done: false,
             outcome: None,
@@ -815,9 +818,17 @@ impl AppState {
         if search.id != id || search.generation != generation {
             return;
         }
-        search.hits.extend(hits);
-        if search.hits.len() > SEARCH_HIT_LIMIT {
-            search.hits.truncate(SEARCH_HIT_LIMIT);
+        let start = search.hits.len();
+        search.hits.extend(
+            hits.into_iter()
+                .take(SEARCH_HIT_LIMIT.saturating_sub(start)),
+        );
+        if !search.has_nested_hits {
+            search.has_nested_hits = search.hits[start..].iter().any(|hit| {
+                hit.path
+                    .parent()
+                    .is_some_and(|parent| parent != search.root)
+            });
         }
         self.shell.status.search_results = Some(search.hits.len() as u64);
     }
@@ -2195,6 +2206,7 @@ mod tests {
             generation: Generation(1),
             query: "needle".into(),
             root: PathBuf::from("/elsewhere"),
+            has_nested_hits: false,
             hits: Vec::new(),
             done: false,
             outcome: None,
@@ -2367,6 +2379,7 @@ mod tests {
             generation: Generation(1),
             query: "needle".into(),
             root: std::env::temp_dir().join("cajonera-search-test"),
+            has_nested_hits: false,
             hits: Vec::new(),
             done: false,
             outcome: None,
@@ -2401,6 +2414,7 @@ mod tests {
             generation: Generation(1),
             query: "sub".into(),
             root: dir.clone(),
+            has_nested_hits: false,
             hits: vec![cajonera_core::SearchHit {
                 path: sub.clone(),
                 name: "sub".into(),

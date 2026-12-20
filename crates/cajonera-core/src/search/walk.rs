@@ -27,6 +27,9 @@ use crate::model::EntryKind;
 
 use super::matcher::NameMatcher;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 /// Default hard cap on streamed results (`search.max_results`).
 pub const DEFAULT_MAX_RESULTS: usize = 10_000;
 
@@ -128,7 +131,7 @@ impl From<SearchMatch> for SearchHit {
 /// A batch of hits, ranked best-first `within the batch`.
 ///
 /// Batches arrive in walk order, so the stream as a whole is not globally
-/// ranked: the UI merges batches by score. Global ordering would require
+/// ranked: the UI appends batches in arrival order. Global ordering would require
 /// buffering every hit before emitting anything and defeat streaming
 /// (architecture §8.2); v1 accepts per-batch ranking.
 #[derive(Clone, Debug)]
@@ -254,6 +257,17 @@ impl SearchJob {
 /// Walk `job`'s root and stream ranked batches into `tx`. Runs on whatever
 /// thread the caller provides: the dedicated search thread is core's business.
 pub fn run_search(job: &SearchJob, tx: Sender<SearchBatch>) -> SearchSummary {
+    run(job, Sink::Detailed(tx, Vec::new()))
+}
+
+impl SearchJob {
+    /// Stream just the fields displayed by the shell, without per-hit stat calls.
+    pub(crate) fn run_ui(&self, mut send: impl FnMut(Vec<SearchHit>) -> bool) -> SearchSummary {
+        run(self, Sink::Ui(&mut send, Vec::new()))
+    }
+}
+
+fn run<'a>(job: &'a SearchJob, mut sink: Sink<'a>) -> SearchSummary {
     let options = job.options();
     let mut summary = SearchSummary::default();
     if job.is_cancelled() {
@@ -278,7 +292,6 @@ pub fn run_search(job: &SearchJob, tx: Sender<SearchBatch>) -> SearchSummary {
     } else {
         options.max_results
     };
-    let mut batch: Vec<SearchMatch> = Vec::with_capacity(batch_size.min(max_results.max(1)));
 
     if !root_meta.is_dir() {
         // Degenerate root: a single file.
@@ -290,7 +303,7 @@ pub fn run_search(job: &SearchJob, tx: Sender<SearchBatch>) -> SearchSummary {
                 && let Some(score) = matcher.score_os(name)
             {
                 summary.found = 1;
-                batch.push(SearchMatch {
+                let hit = SearchMatch {
                     path: root.to_path_buf(),
                     name: name.to_os_string(),
                     parent: root.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -298,8 +311,21 @@ pub fn run_search(job: &SearchJob, tx: Sender<SearchBatch>) -> SearchSummary {
                     size: Some(root_meta.len()),
                     modified: root_meta.modified().ok(),
                     score,
-                });
-                match flush(&tx, &mut batch, &job.cancel) {
+                };
+                let result = match &mut sink {
+                    Sink::Detailed(tx, batch) => {
+                        batch.push(hit);
+                        flush(tx, batch, &job.cancel)
+                    }
+                    Sink::Ui(send, _) => {
+                        if send(vec![hit.into()]) {
+                            FlushOutcome::Delivered(1)
+                        } else {
+                            FlushOutcome::Disconnected
+                        }
+                    }
+                };
+                match result {
                     FlushOutcome::Delivered(count) => summary.delivered = count as u64,
                     FlushOutcome::Cancelled => summary.cancelled = true,
                     FlushOutcome::Disconnected => summary.receiver_closed = true,
@@ -309,107 +335,201 @@ pub fn run_search(job: &SearchJob, tx: Sender<SearchBatch>) -> SearchSummary {
         return summary;
     }
 
-    let walk_root = options.root.clone();
-    let filter_root = walk_root.clone();
-    let exclude = job.filters.exclude.clone();
-    let walker = WalkBuilder::new(&walk_root)
-        .follow_links(false)
-        .hidden(!options.show_hidden)
-        .ignore(options.respect_gitignore)
-        .git_ignore(options.respect_gitignore)
-        .git_global(options.respect_gitignore)
-        .git_exclude(options.respect_gitignore)
-        .parents(options.respect_gitignore)
-        .require_git(false)
-        .max_depth(options.max_depth)
-        .filter_entry(move |entry| {
-            if entry.depth() == 0 {
+    let mut scan = Scan {
+        job,
+        matcher,
+        summary,
+        sink,
+        batch_size,
+        max_results,
+    };
+    #[cfg(target_os = "linux")]
+    if !options.respect_gitignore && job.filters.include.is_none() && job.filters.exclude.is_none()
+    {
+        linux::walk(&mut scan, root);
+        scan.flush();
+        return scan.summary;
+    }
+    scan.portable(root, 0);
+    scan.flush();
+    scan.summary
+}
+
+const FIRST_BATCH_SCAN_LIMIT: u64 = 2048;
+
+enum Sink<'a> {
+    Detailed(Sender<SearchBatch>, Vec<SearchMatch>),
+    Ui(&'a mut dyn FnMut(Vec<SearchHit>) -> bool, Vec<SearchHit>),
+}
+
+struct Scan<'a> {
+    job: &'a SearchJob,
+    matcher: NameMatcher,
+    summary: SearchSummary,
+    sink: Sink<'a>,
+    batch_size: usize,
+    max_results: usize,
+}
+
+impl Scan<'_> {
+    fn cancelled(&mut self) -> bool {
+        self.summary.cancelled |= self.job.is_cancelled();
+        self.summary.cancelled
+    }
+
+    // Flush even a solitary early hit when the rest of the tree is large.
+    fn scanned_entry(&mut self) -> bool {
+        self.summary.scanned += 1;
+        if self.summary.scanned == FIRST_BATCH_SCAN_LIMIT
+            && matches!(self.sink, Sink::Ui(..))
+            && self.summary.delivered == 0
+        {
+            return self.flush() && !self.cancelled();
+        }
+        true
+    }
+
+    fn error(&mut self, error: impl std::fmt::Display) {
+        self.summary.errors += 1;
+        tracing::debug!(%error, "search skipped an unreadable entry");
+    }
+
+    fn hit(&mut self, path: PathBuf, name: &OsStr, kind: EntryKind, score: u32) -> bool {
+        let hit = SearchHit {
+            path,
+            name: name.to_owned(),
+            kind,
+            score,
+        };
+        self.summary.found += 1;
+        let len = match &mut self.sink {
+            Sink::Detailed(_, batch) => {
+                let meta = hit.path.symlink_metadata().ok();
+                batch.push(SearchMatch {
+                    parent: hit.path.parent().unwrap_or(Path::new("")).to_owned(),
+                    path: hit.path,
+                    name: hit.name,
+                    kind,
+                    score,
+                    size: meta.as_ref().filter(|m| !m.is_dir()).map(|m| m.len()),
+                    modified: meta.and_then(|m| m.modified().ok()),
+                });
+                batch.len()
+            }
+            Sink::Ui(_, batch) => {
+                batch.push(hit);
+                batch.len()
+            }
+        };
+        if self.summary.found >= self.max_results as u64 {
+            self.summary.capped = true;
+            return false;
+        }
+        // Sparse UI searches should not wait for 256 hits or end-of-tree.
+        let early = matches!(self.sink, Sink::Ui(..))
+            && self.summary.delivered == 0
+            && self.summary.scanned >= FIRST_BATCH_SCAN_LIMIT;
+        (len < self.batch_size && !early) || self.flush()
+    }
+
+    fn flush(&mut self) -> bool {
+        let outcome = match &mut self.sink {
+            Sink::Detailed(tx, batch) => flush(tx, batch, &self.job.cancel),
+            Sink::Ui(send, hits) => {
+                if hits.is_empty() {
+                    return true;
+                }
+                hits.sort_unstable_by(|a, b| {
+                    b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path))
+                });
+                let count = hits.len();
+                if send(std::mem::take(hits)) {
+                    FlushOutcome::Delivered(count)
+                } else {
+                    FlushOutcome::Disconnected
+                }
+            }
+        };
+        match outcome {
+            FlushOutcome::Delivered(n) => {
+                self.summary.delivered += n as u64;
                 return true;
             }
-            let path = entry.path();
-            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
-            if is_dir && is_skipped_dir(path) {
+            FlushOutcome::Cancelled => self.summary.cancelled = true,
+            FlushOutcome::Disconnected => {
+                // A caller can cancel and drop its receiver while a batch
+                // is blocked. Preserve both facts even if send wakes first.
+                self.summary.receiver_closed = true;
+                self.summary.cancelled |= self.job.is_cancelled();
+            }
+        }
+        false
+    }
+
+    fn portable(&mut self, root: &Path, depth: usize) -> bool {
+        let job = self.job;
+        let options = job.options();
+        let walk_root = root.to_path_buf();
+        let filter_root = walk_root.clone();
+        let exclude = job.filters.exclude.clone();
+        let walker = WalkBuilder::new(&walk_root)
+            .follow_links(false)
+            .hidden(!options.show_hidden)
+            .ignore(options.respect_gitignore)
+            .git_ignore(options.respect_gitignore)
+            .git_global(options.respect_gitignore)
+            .git_exclude(options.respect_gitignore)
+            .parents(options.respect_gitignore)
+            .require_git(false)
+            .max_depth(options.max_depth.map(|max| max - depth))
+            .filter_entry(move |entry| {
+                if entry.depth() == 0 {
+                    return true;
+                }
+                let path = entry.path();
+                let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+                if is_dir && is_skipped_dir(path) {
+                    return false;
+                }
+                match &exclude {
+                    Some(globs) => !globs.is_match(path.strip_prefix(&filter_root).unwrap_or(path)),
+                    None => true,
+                }
+            })
+            .build();
+
+        for result in walker {
+            if self.cancelled() {
                 return false;
             }
-            match &exclude {
-                Some(globs) => !globs.is_match(path.strip_prefix(&filter_root).unwrap_or(path)),
-                None => true,
+            let entry = match result {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.error(error);
+                    continue;
+                }
+            };
+            if (depth == 0 || entry.depth() != 0) && !self.scanned_entry() {
+                return false;
             }
-        })
-        .build();
-
-    for result in walker {
-        if job.is_cancelled() {
-            summary.cancelled = true;
-            break;
-        }
-        let entry = match result {
-            Ok(entry) => entry,
-            Err(error) => {
-                summary.errors += 1;
-                tracing::debug!(error = %error, "search skipped an unreadable entry");
+            if entry.depth() == 0 {
                 continue;
             }
-        };
-        summary.scanned += 1;
-        if entry.depth() == 0 {
-            continue;
-        }
-        let path = entry.path();
-        let relative = path.strip_prefix(root).unwrap_or(path);
-        if !job.filters.includes(relative) {
-            continue;
-        }
-        let name = entry.file_name();
-        let Some(score) = matcher.score_os(name) else {
-            continue;
-        };
-        let metadata = entry.metadata().ok();
-        let (size, modified) = match &metadata {
-            Some(meta) => (
-                if meta.is_dir() {
-                    None
-                } else {
-                    Some(meta.len())
-                },
-                meta.modified().ok(),
-            ),
-            None => (None, None),
-        };
-        batch.push(SearchMatch {
-            path: path.to_path_buf(),
-            name: name.to_os_string(),
-            parent: path.parent().map(Path::to_path_buf).unwrap_or_default(),
-            kind: kind_of(entry.file_type()),
-            size,
-            modified,
-            score,
-        });
-        summary.found += 1;
-        if summary.found >= max_results as u64 {
-            summary.capped = true;
-            break;
-        }
-        if batch.len() >= batch_size {
-            match flush(&tx, &mut batch, &job.cancel) {
-                FlushOutcome::Delivered(count) => summary.delivered += count as u64,
-                FlushOutcome::Cancelled => {
-                    summary.cancelled = true;
-                    break;
-                }
-                FlushOutcome::Disconnected => {
-                    summary.receiver_closed = true;
-                    break;
-                }
+            let path = entry.path();
+            let relative = path.strip_prefix(root).unwrap_or(path);
+            if !job.filters.includes(relative) {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(score) = self.matcher.score_os(name) else {
+                continue;
+            };
+            if !self.hit(path.to_owned(), name, kind_of(entry.file_type()), score) {
+                return false;
             }
         }
+        true
     }
-    match flush(&tx, &mut batch, &job.cancel) {
-        FlushOutcome::Delivered(count) => summary.delivered += count as u64,
-        FlushOutcome::Cancelled => summary.cancelled = true,
-        FlushOutcome::Disconnected => summary.receiver_closed = true,
-    }
-    summary
 }
 
 /// How one batch delivery ended.
@@ -510,7 +630,7 @@ fn kind_of(file_type: Option<std::fs::FileType>) -> EntryKind {
 }
 
 fn is_hidden_name(name: &OsStr) -> bool {
-    name.to_string_lossy().starts_with('.')
+    name.as_encoded_bytes().starts_with(b".")
 }
 
 /// Trash and pseudo filesystems are never worth walking.

@@ -615,3 +615,68 @@ fn symlink_entries_are_reported_as_symlinks() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].kind, EntryKind::Symlink);
 }
+
+#[test]
+fn ui_stream_preserves_detailed_hits_across_deep_subtrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let deep = "level/".repeat(20);
+    write_file(dir.path(), &format!("{deep}Über-needle.txt"));
+    write_file(dir.path(), "needle.txt");
+    write_file(dir.path(), "n-e-e-d-l-e");
+    write_file(dir.path(), ".hidden/needle");
+    for depth in [None, Some(16), Some(20), Some(21)] {
+        let mut options = opts(dir.path(), "needle");
+        options.max_depth = depth;
+        let mut ui = Vec::new();
+        let summary = SearchJob::new(options.clone()).unwrap().run_ui(|batch| {
+            ui.extend(batch);
+            true
+        });
+        // A non-matching exclusion selects the portable walker.
+        options.exclude_globs.push("unused".into());
+        let (expected, reference) = run_collect(options);
+        assert_eq!(summary.scanned, reference.scanned);
+        assert_eq!(summary.delivered, reference.delivered);
+        assert_eq!(ui.len(), expected.len());
+        for (hit, detail) in ui.iter().zip(expected) {
+            assert_eq!(
+                (&hit.path, &hit.name, hit.kind, hit.score),
+                (&detail.path, &detail.name, detail.kind, detail.score)
+            );
+            assert_eq!(detail.size, Some(1));
+        }
+    }
+}
+
+#[test]
+fn sparse_ui_search_can_cancel_after_first_partial_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..24 {
+        for j in 0..100 {
+            write_file(dir.path(), &format!("{i}/{j}.txt"));
+        }
+        write_file(dir.path(), &format!("{i}/needle"));
+    }
+    let job = SearchJob::new(opts(dir.path(), "needle")).unwrap();
+    let result = job.run_ui(|batch| {
+        assert!(!batch.is_empty() && batch.len() < 24);
+        job.cancel();
+        true
+    });
+    assert!(result.cancelled);
+    assert!(result.scanned < 2400);
+    assert_eq!(result.found, result.delivered);
+}
+
+#[test]
+fn cancellation_during_delivery_is_preserved_when_receiver_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    write_file(dir.path(), "match.txt");
+    let job = SearchJob::new(opts(dir.path(), "match")).unwrap();
+    let summary = job.run_ui(|_| {
+        job.cancel();
+        false
+    });
+    assert!(summary.cancelled && summary.receiver_closed);
+    assert_eq!(summary.delivered, 0);
+}

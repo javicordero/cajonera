@@ -508,6 +508,15 @@ pub(crate) const TEST_PNG_1X1: &[u8] = &[
 ];
 
 fn matches_filter(entry: &FileEntry, lower: &str) -> bool {
+    let name = entry.name.as_encoded_bytes();
+    if name.is_ascii() {
+        let Some((&first, rest)) = lower.as_bytes().split_first() else {
+            return true;
+        };
+        return name.windows(lower.len()).any(|window| {
+            window[0].to_ascii_lowercase() == first && window[1..].eq_ignore_ascii_case(rest)
+        });
+    }
     entry.display_name().to_lowercase().contains(lower)
 }
 
@@ -1458,6 +1467,20 @@ mod tests {
                 }
                 times.sort();
                 println!("{count} {queries:?}: median {:?}", times[3]);
+            }
+        }
+    }
+
+    #[test]
+    fn fast_filter_matches_unicode_lowercase_semantics() {
+        for name in ["README.TXT", "aB-x-ABC", "İstanbul", "ΟΣ", "Árbol", ""] {
+            let item = entry(1, name);
+            for query in ["read", "TXT", "-abc", "i", "ΟΣ", "ÁR", "", "é"] {
+                let lower = query.to_lowercase();
+                assert_eq!(
+                    matches_filter(&item, &lower),
+                    name.to_lowercase().contains(&lower)
+                );
             }
         }
     }
