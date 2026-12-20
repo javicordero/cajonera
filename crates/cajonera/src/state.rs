@@ -147,6 +147,8 @@ type OpenWithJob = (
 pub struct AppState {
     #[cfg(any(windows, target_os = "linux"))]
     pub trash: crate::views::shell::trash::Trash,
+    /// "Throw to Trash" desktop overlay handle and pending selection.
+    pub throw: crate::throw::ThrowUi,
     pub path_check: Option<
         rune::task::Reply<(
             PaneId,
@@ -1101,6 +1103,71 @@ impl AppState {
         self.selection_op(OpKind::Trash)
     }
 
+    /// Start the "Throw to Trash" desktop overlay for the active pane's selection.
+    /// Nothing is moved until the overlay reports a scored throw.
+    pub fn begin_throw_to_trash(&mut self) {
+        if self.throw.pending.is_some() {
+            return;
+        }
+        let sources = self.selection_in_order();
+        if sources.is_empty() {
+            return;
+        }
+        let Some(directory) = self
+            .active_pane_id()
+            .and_then(|pane| self.pane(pane))
+            .map(|pane| pane.nav.current.clone())
+        else {
+            return;
+        };
+        let Some(overlay) = self.throw.overlay.clone() else {
+            self.push_toast(t("throw.unavailable"));
+            return;
+        };
+        if overlay.availability() == rune::Availability::Unavailable {
+            self.push_toast(t("throw.unavailable"));
+            return;
+        }
+        let target = throw_target_label(&sources);
+        let appearance = self.appearance();
+        let seed = crate::throw::next_seed();
+        self.throw.pending = Some(crate::throw::PendingThrow { sources, directory });
+        overlay.update(move |game, _| game.begin(appearance, seed, target));
+        overlay.show();
+        overlay.request_keys();
+    }
+
+    /// Consume the overlay outcome: only a scored throw queues the Trash job.
+    pub fn finish_throw(&mut self, outcome: crate::throw::ThrowOutcome) {
+        if let Some(overlay) = self.throw.overlay.clone() {
+            overlay.hide();
+            overlay.release_keys();
+        }
+        let Some(pending) = self.throw.pending.take() else {
+            return;
+        };
+        if outcome != crate::throw::ThrowOutcome::Scored {
+            return;
+        }
+        if let Some(request) = selection_request(OpKind::Trash, pending.sources, pending.directory)
+        {
+            self.run_op(request);
+        }
+    }
+
+    /// The overlay surface could not be shown: cancel the pending attempt without
+    /// touching the selection and explain why nothing happened.
+    pub fn throw_unavailable(&mut self) {
+        let active = self.throw.pending.take().is_some();
+        if let Some(overlay) = self.throw.overlay.clone() {
+            overlay.hide();
+            overlay.release_keys();
+        }
+        if active {
+            self.push_toast(t("throw.unavailable"));
+        }
+    }
+
     /// Permanently delete the active pane's selection. The caller must have confirmed.
     pub fn duplicate_selection(&mut self) -> Option<u64> {
         self.selection_op(OpKind::Duplicate)
@@ -1838,6 +1905,18 @@ fn paste_request(clipboard: &ClipboardState, directory: PathBuf) -> Option<FsOpR
     })
 }
 
+fn throw_target_label(sources: &[PathBuf]) -> String {
+    if let [path] = sources {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| path.display().to_string());
+        return t_args("throw.target.name", &[("name", name)]);
+    }
+    crate::i18n::plural("throw.target.many", sources.len() as u64)
+}
+
 /// An in-place operation (trash, delete) over `sources` inside `directory`.
 fn selection_request(
     kind: OpKind,
@@ -2479,6 +2558,57 @@ mod tests {
         // A lower seed never rewinds the counter.
         state.seed_operation_ids(10);
         assert_eq!(state.run_op(sample_request()), Some(44));
+    }
+
+    #[test]
+    fn throw_outcome_trashes_only_after_a_scored_throw() {
+        let directory = std::env::temp_dir().join("cajonera-throw-state-test");
+        let sources = vec![directory.join("a.txt"), directory.join("b.txt")];
+
+        for outcome in [
+            crate::throw::ThrowOutcome::Cancelled,
+            crate::throw::ThrowOutcome::Missed,
+        ] {
+            let mut state = core_state();
+            state.throw.pending = Some(crate::throw::PendingThrow {
+                sources: sources.clone(),
+                directory: directory.clone(),
+            });
+            state.finish_throw(outcome);
+            assert!(state.throw.pending.is_none());
+            assert!(
+                state.ops.is_empty(),
+                "{outcome:?} must not start an operation"
+            );
+            assert_eq!(state.next_op, 0);
+        }
+
+        let mut state = core_state();
+        state.throw.pending = Some(crate::throw::PendingThrow {
+            sources: sources.clone(),
+            directory: directory.clone(),
+        });
+        state.finish_throw(crate::throw::ThrowOutcome::Scored);
+        assert!(state.throw.pending.is_none());
+        assert_eq!(state.ops.len(), 1);
+        assert_eq!(state.ops.values().next(), Some(&OpKind::Trash));
+    }
+
+    #[test]
+    fn throw_without_an_overlay_leaves_the_selection_and_reports_unavailable() {
+        let dir = std::env::temp_dir().join("cajonera-throw-no-overlay");
+        let (mut state, pane) = state_with_pane(&dir);
+        let mut files = FilesPane::new(crate::theme::Appearance::Dark);
+        files.change_directory(dir.clone(), vec![file_entry(0, dir.join("a.txt"))]);
+        files
+            .files_mut()
+            .selection
+            .set_paths([dir.join("a.txt")], false);
+        state.files.insert(pane, files);
+        state.begin_throw_to_trash();
+        assert!(state.throw.pending.is_none());
+        assert!(state.ops.is_empty());
+        assert!(!state.toasts.is_empty());
     }
 
     #[test]

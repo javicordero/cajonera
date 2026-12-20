@@ -281,6 +281,15 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             MenuCmd::Trash,
         ),
         menu_entry(
+            "throw-trash",
+            t("ops.throw_to_trash"),
+            None,
+            selection > 0,
+            false,
+            false,
+            MenuCmd::ThrowToTrash,
+        ),
+        menu_entry(
             "delete",
             t("ops.delete"),
             Some("Shift+Del"),
@@ -526,6 +535,7 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::Trash => {
             s.trash_selection();
         }
+        MenuCmd::ThrowToTrash => s.begin_throw_to_trash(),
         MenuCmd::Delete => request_delete(s),
         MenuCmd::NewFolder => open_name_dialog(s, NameKind::NewFolder, tx),
         MenuCmd::NewFile => open_name_dialog(s, NameKind::NewFile, tx),

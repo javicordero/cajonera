@@ -92,6 +92,8 @@ pub enum MenuCmd {
     Rename,
     /// Move the selection to the trash.
     Trash,
+    /// Throw the selection into the trash through the desktop overlay game.
+    ThrowToTrash,
     /// Delete the selection permanently (asks first).
     Delete,
     /// Create a folder (name dialog).
@@ -2179,6 +2181,7 @@ mod tests {
             assert!(!menu_item(&menu, "open-with").enabled);
             assert!(menu_item(&menu, "copy").enabled);
             assert!(menu_item(&menu, "trash").enabled);
+            assert!(menu_item(&menu, "throw-trash").enabled);
         });
     }
 }

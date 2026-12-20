@@ -18,6 +18,7 @@ mod startup;
 mod state;
 mod theme;
 mod theme_icons;
+mod throw;
 mod views;
 
 fn main() {
@@ -48,7 +49,7 @@ fn main() {
     {
         eprintln!("cajonera: could not apply the application icon: {error}");
     }
-    let app = rune::App::new(spec)
+    let mut app = rune::App::new(spec)
         .on_frame_presented(|_| {
             // Windowed runs exit through the platform quit path, so the marks printed
             // after `run()` never appear there: print them once on the first frame.
@@ -59,6 +60,7 @@ fn main() {
             }
         })
         .app_id("cajonera");
+    let throw_overlay = crate::throw::create(&mut app);
     let handle = app.handle();
     // Runs once after the first frame: config, session and the thumbnail pool
     // never gate the window opening.
@@ -68,7 +70,9 @@ fn main() {
         .on_ready(move |_window| {
             let updates = updates.clone();
             rune_updater::start(move || updates.update(|_, _| {}));
-            handle.update(|state, tx| {
+            let throw_for_state = throw_overlay.clone();
+            handle.update(move |state, tx| {
+                state.throw.overlay = Some(throw_for_state);
                 if state.startup == state::Startup::Pending {
                     startup::start(state);
                     tx.request_poll();

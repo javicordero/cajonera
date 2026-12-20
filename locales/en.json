@@ -243,6 +243,7 @@
   "ops.select_all": "Select All",
   "ops.select_one_file": "Select one file",
   "ops.trash": "Move to Trash",
+  "ops.throw_to_trash": "Throw to Trash",
   "ops.trash_unavailable": "Trash is not available here. Delete permanently instead?",
   "ops.undo": "Undo",
   "panes.close_split": "Close Split",
@@ -384,5 +385,14 @@
   "view.unreadable.other": "{{count}} items could not be read",
   "view.zoom.in": "Larger Icons",
   "view.zoom.out": "Smaller Icons",
-  "view.zoom.reset": "Reset Icon Size"
+  "view.zoom.reset": "Reset Icon Size",
+  "throw.title": "Throw to Trash",
+  "throw.hint": "Drag upward and release to throw the paper ball into the bin",
+  "throw.cancel_hint": "Esc or right-click to cancel",
+  "throw.target.name": "Target: {{name}}",
+  "throw.target.many.one": "{{count}} item selected",
+  "throw.target.many.other": "{{count}} items selected",
+  "throw.result.scored": "Nice shot! Sending to Trash…",
+  "throw.result.missed": "Missed! Nothing was moved",
+  "throw.unavailable": "The desktop throw overlay is not available"
 }

@@ -243,6 +243,7 @@
   "ops.select_all": "Seleccionar todo",
   "ops.select_one_file": "Selecciona un archivo",
   "ops.trash": "Mover a la papelera",
+  "ops.throw_to_trash": "Eliminar tirando",
   "ops.trash_unavailable": "La papelera no está disponible aquí. ¿Eliminar permanentemente?",
   "ops.undo": "Deshacer",
   "panes.close_split": "Cerrar vista dividida",
@@ -384,5 +385,14 @@
   "view.unreadable.other": "No se pudieron leer {{count}} elementos",
   "view.zoom.in": "Iconos más grandes",
   "view.zoom.out": "Iconos más pequeños",
-  "view.zoom.reset": "Restablecer tamaño de iconos"
+  "view.zoom.reset": "Restablecer tamaño de iconos",
+  "throw.title": "Eliminar tirando",
+  "throw.hint": "Arrastra hacia arriba y suelta para lanzar la bola de papel a la papelera",
+  "throw.cancel_hint": "Esc o clic derecho para cancelar",
+  "throw.target.name": "Objetivo: {{name}}",
+  "throw.target.many.one": "{{count}} elemento seleccionado",
+  "throw.target.many.other": "{{count}} elementos seleccionados",
+  "throw.result.scored": "¡Encestado! Enviando a la papelera…",
+  "throw.result.missed": "¡Fallaste! No se movió nada",
+  "throw.unavailable": "La superposición de lanzamiento no está disponible en el escritorio"
 }
