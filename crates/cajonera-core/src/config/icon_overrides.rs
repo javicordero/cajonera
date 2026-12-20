@@ -159,9 +159,12 @@ mod tests {
 
     #[test]
     fn keys_are_namespaced_and_uuid_preferred() {
+        let root = if cfg!(windows) { "C:/tmp" } else { "/tmp" };
+        let raw = format!("{root}/./a/../b");
+        let normalized = normalize_absolute(Path::new(&raw)).unwrap();
         assert_eq!(
-            favorite_key(Path::new("/tmp/./a/../b")).as_deref(),
-            Some("path:/tmp/b")
+            favorite_key(Path::new(&raw)),
+            Some(format!("path:{}", normalized.display()))
         );
         assert_eq!(favorite_key(Path::new("relative")), None);
         assert_eq!(

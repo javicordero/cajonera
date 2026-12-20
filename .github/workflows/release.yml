@@ -81,7 +81,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
-      - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --workspace
       - run: cargo build --release --locked -p cajonera
       - if: runner.os == 'Linux'

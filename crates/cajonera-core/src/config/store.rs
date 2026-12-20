@@ -309,21 +309,19 @@ keep = \"me\"
 
     #[test]
     fn favorites_survive_a_save_reload_roundtrip() {
+        let base = if cfg!(windows) {
+            std::path::PathBuf::from(r"C:\tmp")
+        } else {
+            std::path::PathBuf::from("/tmp")
+        };
+        let a = base.join("cajonera-fav-a");
+        let b = base.join("cajonera-fav-b");
         let (_dir, mut file) = temp_config("");
-        file.config_mut().favorites.paths = vec![
-            std::path::PathBuf::from("/tmp/cajonera-fav-a"),
-            std::path::PathBuf::from("/tmp/cajonera-fav-b"),
-        ];
+        file.config_mut().favorites.paths = vec![a.clone(), b.clone()];
         file.save().unwrap();
 
         let reloaded = ConfigFile::load(file.path());
-        assert_eq!(
-            reloaded.config().favorites.paths(),
-            [
-                std::path::PathBuf::from("/tmp/cajonera-fav-a"),
-                std::path::PathBuf::from("/tmp/cajonera-fav-b"),
-            ]
-        );
+        assert_eq!(reloaded.config().favorites.paths(), [a, b]);
         let saved: Table = fs::read_to_string(file.path()).unwrap().parse().unwrap();
         assert_eq!(
             lookup(&saved, &["favorites", "paths"])

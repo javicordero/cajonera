@@ -692,13 +692,21 @@ mod tests {
         assert_eq!(issues.len(), 1);
     }
 
+    fn normalized_path(raw: &str) -> PathBuf {
+        crate::config::favorites::normalize_absolute(std::path::Path::new(raw)).unwrap()
+    }
+
     #[test]
     fn favorites_parse_dedup_and_drop_relative_paths() {
-        let (config, issues) =
-            parse("[favorites]\npaths = [\"/tmp/a\", \"/tmp/a\", \"rel\", \"/tmp/b\"]\n");
+        let root = if cfg!(windows) { "C:/tmp" } else { "/tmp" };
+        let a = format!("{root}/a");
+        let b = format!("{root}/b");
+        let (config, issues) = parse(&format!(
+            "[favorites]\npaths = [\"{a}\", \"{a}\", \"rel\", \"{b}\"]\n"
+        ));
         assert_eq!(
             config.favorites.paths(),
-            [PathBuf::from("/tmp/a"), PathBuf::from("/tmp/b")]
+            [normalized_path(&a), normalized_path(&b)]
         );
         assert!(issues.is_empty());
     }
@@ -709,8 +717,10 @@ mod tests {
         assert!(config.favorites.paths().is_empty());
         assert_eq!(issues.len(), 1);
 
-        let (config, issues) = parse("[favorites]\npaths = [\"/tmp/a\", 7]\n");
-        assert_eq!(config.favorites.paths(), [PathBuf::from("/tmp/a")]);
+        let root = if cfg!(windows) { "C:/tmp" } else { "/tmp" };
+        let a = format!("{root}/a");
+        let (config, issues) = parse(&format!("[favorites]\npaths = [\"{a}\", 7]\n"));
+        assert_eq!(config.favorites.paths(), [normalized_path(&a)]);
         assert_eq!(issues.len(), 1);
     }
 

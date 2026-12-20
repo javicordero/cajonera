@@ -551,6 +551,7 @@ fn move_into_itself_is_refused_before_io() {
 // Trash, restore, delete
 // ---------------------------------------------------------------------------------------
 
+#[cfg(target_os = "linux")]
 #[test]
 fn trash_then_restore_round_trips() {
     let root = tempfile::tempdir().unwrap();

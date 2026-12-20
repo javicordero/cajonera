@@ -120,42 +120,53 @@ fn dedup_key(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
+    fn absolute_base() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"C:\tmp")
+        } else {
+            PathBuf::from("/tmp")
+        }
+    }
+
     #[test]
     fn add_remove_and_insertion_order() {
+        let base = absolute_base();
+        let a = base.join("cajonera-fav-a");
+        let b = base.join("cajonera-fav-b");
         let mut favorites = Favorites::default();
-        assert!(favorites.add(Path::new("/tmp/cajonera-fav-a")));
-        assert!(favorites.add(Path::new("/tmp/cajonera-fav-b")));
-        assert!(!favorites.add(Path::new("/tmp/cajonera-fav-a")));
-        assert_eq!(
-            favorites.paths(),
-            [
-                PathBuf::from("/tmp/cajonera-fav-a"),
-                PathBuf::from("/tmp/cajonera-fav-b")
-            ]
-        );
-        assert!(favorites.contains(Path::new("/tmp/cajonera-fav-b")));
-        assert!(favorites.remove(Path::new("/tmp/cajonera-fav-a")));
-        assert!(!favorites.remove(Path::new("/tmp/cajonera-fav-a")));
-        assert_eq!(favorites.paths(), [PathBuf::from("/tmp/cajonera-fav-b")]);
+        assert!(favorites.add(&a));
+        assert!(favorites.add(&b));
+        assert!(!favorites.add(&a));
+        assert_eq!(favorites.paths(), [a.clone(), b.clone()]);
+        assert!(favorites.contains(&b));
+        assert!(favorites.remove(&a));
+        assert!(!favorites.remove(&a));
+        assert_eq!(favorites.paths(), [b]);
     }
 
     #[test]
     fn lexical_dedup_resolves_dot_components_without_the_disk() {
+        let base = absolute_base();
+        let raw = base.join("cajonera-fav").join("..").join("fav-b");
+        let normalized = base.join("fav-b");
+        let lookalike = base.join(".").join("fav-b");
         let mut favorites = Favorites::default();
-        assert!(favorites.add(Path::new("/tmp/cajonera-fav/../fav-b")));
-        assert_eq!(favorites.paths(), [PathBuf::from("/tmp/fav-b")]);
-        assert!(!favorites.add(Path::new("/tmp/./fav-b")));
-        assert!(favorites.contains(Path::new("/tmp/fav-b")));
+        assert!(favorites.add(&raw));
+        assert_eq!(favorites.paths(), std::slice::from_ref(&normalized));
+        assert!(!favorites.add(&lookalike));
+        assert!(favorites.contains(&normalized));
     }
 
     #[test]
     fn relative_paths_are_never_stored() {
+        let base = absolute_base();
+        let absolute = base.join("abs");
         let mut favorites = Favorites::default();
         assert!(!favorites.add(Path::new("relative/folder")));
         assert!(!favorites.toggle(Path::new("relative/folder")));
         assert!(favorites.paths().is_empty());
-        let built = Favorites::from_paths([PathBuf::from("rel"), PathBuf::from("/abs")]);
-        assert_eq!(built.paths(), [PathBuf::from("/abs")]);
+        let built = Favorites::from_paths([PathBuf::from("rel"), absolute.clone()]);
+        assert_eq!(built.paths(), [absolute]);
     }
 
     #[test]
