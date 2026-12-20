@@ -17,9 +17,20 @@ pub struct Preview {
     target: Option<(Generation, PathBuf)>,
     pending: Option<rune::task::Reply<Content>>,
     result: Option<Content>,
+    #[cfg(target_os = "linux")]
+    cancel: Option<cajonera_core::CancelToken>,
 }
 
-fn read_text(path: &Path) -> Content {
+#[cfg(target_os = "linux")]
+impl Drop for Preview {
+    fn drop(&mut self) {
+        if let Some(token) = self.cancel.take() {
+            token.cancel();
+        }
+    }
+}
+
+pub(crate) fn read_text(path: &Path) -> Content {
     let read = || -> std::io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         if std::fs::symlink_metadata(path)?.is_file() {
@@ -89,6 +100,13 @@ pub fn poll(state: &mut AppState, visible: bool) -> bool {
     } else {
         current.zip(generation).map(|(e, g)| (g, e.path.clone()))
     };
+    #[cfg(target_os = "linux")]
+    if !same && state.preview.pending.is_some() {
+        if let Some(token) = state.preview.cancel.take() {
+            token.cancel();
+        }
+        state.preview.target = None;
+    }
     if let Some(task) = &mut state.preview.pending {
         let Some(result) = task.take() else {
             return false;
@@ -107,7 +125,22 @@ pub fn poll(state: &mut AppState, visible: bool) -> bool {
     };
     state.preview.target = Some((generation, path.clone()));
     state.preview.result = None;
-    match rune::task::spawn_reply("file-preview", state.wake.clone(), move || read_text(&path)) {
+    #[cfg(target_os = "linux")]
+    let cancel = {
+        let token = cajonera_core::CancelToken::default();
+        state.preview.cancel = Some(token.clone());
+        token
+    };
+    match rune::task::spawn_reply("file-preview", state.wake.clone(), move || {
+        #[cfg(target_os = "linux")]
+        {
+            crate::preview_worker::text(&path, &cancel)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            read_text(&path)
+        }
+    }) {
         Ok(task) => state.preview.pending = Some(task),
         Err(error) => state.preview.result = Some(Err(error.to_string())),
     }

@@ -280,7 +280,8 @@ impl ThumbQueue {
     }
 
     pub fn is_cancelled(&self, generation: Generation) -> bool {
-        self.state.lock().is_stale(generation)
+        let state = self.state.lock();
+        state.closed || state.is_stale(generation)
     }
 
     /// Drops all queued work and wakes every worker so they can exit.

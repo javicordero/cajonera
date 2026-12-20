@@ -148,7 +148,17 @@ impl ThumbCache {
     /// Reads a cached thumbnail, refreshing its LRU position.
     pub fn get(&self, key: ThumbKey) -> Option<Vec<u8>> {
         let path = cache_path(&self.root, key);
-        match fs::read(&path) {
+        // The largest class is 512 x 512 RGBA. A corrupt cache file must
+        // never cause an unbounded allocation before header validation.
+        const MAX_PNG: u64 = 2 * 1024 * 1024;
+        match fs::File::open(&path).and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(MAX_PNG + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_PNG {
+                return Err(io::Error::from(io::ErrorKind::InvalidData));
+            }
+            Ok(bytes)
+        }) {
             Ok(bytes) => {
                 let mut state = self.state.lock();
                 state.tick += 1;

@@ -9,6 +9,10 @@ mod app;
 mod i18n;
 mod poll;
 mod preview;
+#[cfg(target_os = "linux")]
+mod preview_worker;
+#[cfg(target_os = "linux")]
+mod read_ahead;
 mod scenes;
 mod startup;
 mod state;
@@ -16,6 +20,10 @@ mod theme;
 mod views;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if let Some(code) = preview_worker::entry() {
+        std::process::exit(code);
+    }
     if rune_updater::entry("cajonera", env!("CARGO_PKG_VERSION")) {
         return;
     }

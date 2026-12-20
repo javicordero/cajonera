@@ -43,6 +43,7 @@ impl ThumbHost {
         let cache_root = config.thumb_cache.clone();
         let service_config = ThumbServiceConfig {
             workers: config.thumbnail_threads,
+            renderer: config.thumbnail_renderer,
             ..ThumbServiceConfig::default()
         };
         let thread = std::thread::Builder::new()

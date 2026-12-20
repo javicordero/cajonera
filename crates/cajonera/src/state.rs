@@ -100,7 +100,7 @@ impl ClipboardState {
     }
 }
 
-/// Small bounded cache of decoded thumbnails, ready for the file views.
+/// Small bounded cache of encoded PNG thumbnails, ready for the file views.
 #[derive(Default)]
 pub struct ThumbCacheUi {
     order: VecDeque<ThumbKey>,
@@ -108,17 +108,19 @@ pub struct ThumbCacheUi {
 }
 
 impl ThumbCacheUi {
-    const CAPACITY: usize = 64;
+    pub(crate) const CAPACITY: usize = 64;
 
-    pub fn insert(&mut self, key: ThumbKey, bytes: Vec<u8>, size: u32) {
+    /// Return the evicted key so the pane can release its pixels and path.
+    pub fn insert(&mut self, key: ThumbKey, bytes: Vec<u8>, size: u32) -> Option<ThumbKey> {
         if self.map.insert(key, (bytes, size)).is_none() {
             self.order.push_back(key);
         }
-        while self.order.len() > Self::CAPACITY {
-            if let Some(evicted) = self.order.pop_front() {
-                self.map.remove(&evicted);
-            }
+        if self.order.len() > Self::CAPACITY {
+            let evicted = self.order.pop_front()?;
+            self.map.remove(&evicted);
+            return Some(evicted);
         }
+        None
     }
 
     pub fn get(&self, key: ThumbKey) -> Option<&(Vec<u8>, u32)> {
@@ -143,6 +145,8 @@ pub struct AppState {
     pub wake: Option<rune::Waker>,
     pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
     pub preview: crate::preview::Preview,
+    #[cfg(target_os = "linux")]
+    pub read_ahead: crate::read_ahead::ReadAhead,
     pub toast_until: Option<std::time::Instant>,
     /// The core handle, installed by app::setup.
     pub core: Option<CoreHandle>,

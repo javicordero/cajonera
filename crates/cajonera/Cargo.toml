@@ -38,6 +38,9 @@ human_bytes.workspace = true
 jiff.workspace = true
 mime_guess.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+
 [target.'cfg(unix)'.dependencies]
 # icon theme lookup and launching
 freedesktop-icons.workspace = true

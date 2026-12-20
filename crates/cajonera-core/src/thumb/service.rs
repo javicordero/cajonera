@@ -19,10 +19,19 @@ use super::cache::{
 use super::decode::{DecodeLimits, ThumbError, render_thumbnail};
 use super::queue::{PushOutcome, ThumbQueue, ThumbRequest};
 
+/// Injected by the Linux window host; standalone core users can render locally.
+pub type Renderer = fn(
+    &std::path::Path,
+    ThumbClass,
+    &DecodeLimits,
+    &dyn Fn() -> bool,
+) -> Result<super::RenderedThumb, ThumbError>;
+
 /// Service tunables. Maps from \`[thumbnails]\` in config.toml at startup.
 #[derive(Clone, Debug)]
 pub struct ThumbServiceConfig {
     pub workers: usize,
+    pub renderer: Renderer,
     pub queue_capacity: usize,
     pub cache_bytes: u64,
     /// Cap on the RGBA bytes the cached PNGs decode to.
@@ -45,6 +54,7 @@ impl Default for ThumbServiceConfig {
             .clamp(1, 3);
         Self {
             workers,
+            renderer: render_thumbnail,
             queue_capacity: 256,
             cache_bytes: DEFAULT_CACHE_BYTES,
             cache_decoded_bytes: DEFAULT_CACHE_DECODED_BYTES,
@@ -177,11 +187,13 @@ impl ThumbService {
             let negative = Arc::clone(&negative);
             let results = results.clone();
             let limits = config.limits;
+            let render = config.renderer;
             let handle = thread::Builder::new()
                 .name(format!("cajonera-thumb-{index}"))
                 .spawn(move || {
                     while let Some(request) = queue.pop() {
-                        let outcome = process_request(&request, &cache, &negative, &queue, &limits);
+                        let outcome =
+                            process_request(&request, &cache, &negative, &queue, &limits, render);
                         let generation = queue.finish(request.key, outcome.is_some());
                         if let (Some(outcome), Some(generation)) = (outcome, generation) {
                             // Bounded result channel: a slow consumer loses results that
@@ -257,6 +269,7 @@ fn process_request(
     negative: &NegativeCache,
     queue: &ThumbQueue,
     limits: &DecodeLimits,
+    render: Renderer,
 ) -> Option<ThumbOutcome> {
     let key = request.key;
     let class = request.class;
@@ -285,6 +298,9 @@ fn process_request(
         negative.insert(key);
         return Some(ThumbOutcome::Fallback(ThumbFallback::Unsupported));
     }
+    if metadata.len() > limits.max_source_bytes {
+        return Some(ThumbOutcome::Fallback(ThumbFallback::TooLarge));
+    }
     if ThumbKey::of(&request.source, &metadata, class) != key {
         return Some(ThumbOutcome::Fallback(ThumbFallback::Stale));
     }
@@ -293,8 +309,10 @@ fn process_request(
         return Some(ThumbOutcome::Fallback(ThumbFallback::Failed));
     }
 
-    if let Some(bytes) = cache.get(key) {
-        let size = png_long_edge(&bytes).unwrap_or(class.long_edge());
+    if let Some(bytes) = cache.get(key)
+        && let Some((width, height)) = png_dimensions(&bytes, class)
+    {
+        let size = width.max(height);
         return Some(ThumbOutcome::Ready { bytes, size });
     }
 
@@ -302,12 +320,18 @@ fn process_request(
         return None;
     }
 
-    match render_thumbnail(&request.source, class, limits, &|| {
+    match render(&request.source, class, limits, &|| {
         queue.is_cancelled(generation)
     }) {
         Ok(thumb) => {
             if queue.is_cancelled(generation) {
                 return None;
+            }
+            // A file can be replaced while a slow decoder is running.
+            if !fs::metadata(&request.source).is_ok_and(|metadata| {
+                metadata.is_file() && ThumbKey::of(&request.source, &metadata, class) == key
+            }) {
+                return Some(ThumbOutcome::Fallback(ThumbFallback::Stale));
             }
             if let Err(error) = cache.put(key, &thumb.bytes) {
                 tracing::debug!(%error, "could not write thumbnail cache");
@@ -342,14 +366,19 @@ fn process_request(
     }
 }
 
-fn png_long_edge(bytes: &[u8]) -> Option<u32> {
+/// Check framing and dimensions cheaply. Rune still decodes the pixel data.
+pub fn png_dimensions(bytes: &[u8], class: ThumbClass) -> Option<(u32, u32)> {
     const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    if bytes.len() < 24 || bytes[..8] != PNG_MAGIC || &bytes[12..16] != b"IHDR" {
+    if bytes.len() < 45
+        || bytes[..8] != PNG_MAGIC
+        || &bytes[8..16] != b"\0\0\0\rIHDR"
+        || !bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+    {
         return None;
     }
     let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
     let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-    Some(width.max(height))
+    (width > 0 && height > 0 && width.max(height) <= class.long_edge()).then_some((width, height))
 }
 
 #[cfg(test)]
@@ -418,6 +447,46 @@ mod tests {
         assert_eq!(service.request(request.clone()), PushOutcome::Queued);
         let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(result.outcome, ThumbOutcome::Ready { .. }));
+
+        let cached = super::super::cache::cache_path(&cache_root, request.key);
+        let original = fs::read(&cached).unwrap();
+        fs::write(&cached, &original[..original.len() - 1]).unwrap();
+        assert_eq!(service.request(request), PushOutcome::Queued);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(result.outcome, ThumbOutcome::Ready { .. }));
+        assert_eq!(fs::read(cached).unwrap(), original);
+        service.shutdown();
+    }
+
+    #[test]
+    fn changed_during_render_is_neither_cached_nor_delivered() {
+        let dir = tempdir().unwrap();
+        let source = dir.path().join("photo.png");
+        write_png(&source, 64, 32);
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let mut service = ThumbService::start(
+            dir.path().join("cache"),
+            ThumbServiceConfig {
+                workers: 1,
+                renderer: |path, class, limits, cancelled| {
+                    let thumb = render_thumbnail(path, class, limits, cancelled)?;
+                    fs::write(path, b"changed").unwrap();
+                    Ok(thumb)
+                },
+                ..ThumbServiceConfig::default()
+            },
+            tx,
+        )
+        .unwrap();
+        let request = request_for(&source, 1);
+        let key = request.key;
+        assert_eq!(service.request(request), PushOutcome::Queued);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(
+            result.outcome,
+            ThumbOutcome::Fallback(ThumbFallback::Stale)
+        ));
+        assert!(!service.cache().contains(key));
         service.shutdown();
     }
 

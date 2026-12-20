@@ -55,6 +55,8 @@ pub struct Config {
     pub event_queue: usize,
     pub listing_threads: usize,
     pub thumbnail_threads: usize,
+    /// The application may delegate cache misses to an isolated renderer.
+    pub thumbnail_renderer: crate::thumb::Renderer,
     /// On-disk thumbnail cache root (`$XDG_CACHE_HOME/cajonera/thumbnails`). The
     /// thumbnail subsystem is disabled when this is `None`.
     pub thumb_cache: Option<PathBuf>,
@@ -72,7 +74,8 @@ impl Default for Config {
             command_queue: 256,
             event_queue: 2048,
             listing_threads: parallelism.saturating_sub(1).clamp(2, 4),
-            thumbnail_threads: parallelism.clamp(1, 3),
+            thumbnail_threads: parallelism.clamp(1, 2),
+            thumbnail_renderer: crate::thumb::render_thumbnail,
             thumb_cache: None,
             state_dir: None,
         }

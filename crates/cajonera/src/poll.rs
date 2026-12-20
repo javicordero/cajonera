@@ -54,6 +54,8 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     }
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::preview::poll(state, tx.window_visible());
+    #[cfg(target_os = "linux")]
+    crate::read_ahead::poll(state, tx);
     if let Some(deadline) = state.toast_until {
         if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
             tx.wake_after(delay);

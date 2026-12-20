@@ -16,10 +16,10 @@ use crate::events::ThumbClass;
 
 /// Maximum width/height accepted from a decoder.
 pub const DEFAULT_MAX_DIMENSION: u32 = 16_384;
-/// Maximum total pixels accepted from a decoder (64 Mpx ≈ 256 MiB of RGBA).
-pub const DEFAULT_MAX_PIXELS: u64 = 64 * 1024 * 1024;
+/// Maximum total pixels accepted from a decoder (32 Mi pixels = 128 MiB of RGBA).
+pub const DEFAULT_MAX_PIXELS: u64 = 32 * 1024 * 1024;
 /// Maximum source file size read for a thumbnail.
-pub const DEFAULT_MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_MAX_SOURCE_BYTES: u64 = 100 * 1024 * 1024;
 
 /// Hard limits applied before and during decoding.
 #[derive(Clone, Copy, Debug)]
@@ -182,7 +182,7 @@ fn render_raster(
 
     let orientation = read_exif_orientation(source, limits.max_source_bytes);
     let oriented = apply_exif_orientation(decoded, orientation);
-    resize_rgba(oriented.into_rgba8(), class)
+    resize_image(oriented, class)
 }
 
 fn classify_image_error(error: image::ImageError) -> ThumbError {
@@ -199,13 +199,15 @@ fn render_svg(
     limits: &DecodeLimits,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<RenderedThumb, ThumbError> {
+    // SVG parsing expands a text tree and may include inline data.
+    let max_svg = limits.max_source_bytes.min(8 * 1024 * 1024);
     let mut file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
     let mut data = Vec::new();
     file.by_ref()
-        .take(limits.max_source_bytes.saturating_add(1))
+        .take(max_svg.saturating_add(1))
         .read_to_end(&mut data)
         .map_err(|error| ThumbError::io(source, error))?;
-    if data.len() as u64 > limits.max_source_bytes {
+    if data.len() as u64 > max_svg {
         return Err(ThumbError::SourceTooLarge);
     }
     if is_cancelled() {
@@ -252,25 +254,23 @@ fn render_svg(
     encode_png(image)
 }
 
-fn resize_rgba(image: image::RgbaImage, class: ThumbClass) -> Result<RenderedThumb, ThumbError> {
+fn resize_image(image: DynamicImage, class: ThumbClass) -> Result<RenderedThumb, ThumbError> {
     let (width, height) = image.dimensions();
     let (target_width, target_height) = fit_dimensions(width, height, class.long_edge());
     if (target_width, target_height) == (width, height) {
-        return encode_png(image);
+        return encode_png(image.into_rgba8());
     }
 
-    let source = fast_image_resize::images::Image::from_vec_u8(
-        width,
-        height,
-        image.into_raw(),
-        fast_image_resize::PixelType::U8x4,
-    )
-    .map_err(|error| ThumbError::Resize(error.to_string()))?;
-    let mut target = fast_image_resize::images::Image::new(
-        target_width,
-        target_height,
-        fast_image_resize::PixelType::U8x4,
-    );
+    // Keep opaque photos at three bytes per pixel until the image is small.
+    // Converting an entire RGB photo to RGBA first keeps both full buffers live.
+    use fast_image_resize::PixelType;
+    let (bytes, pixel_type) = match image {
+        DynamicImage::ImageRgb8(rgb) => (rgb.into_raw(), PixelType::U8x3),
+        other => (other.into_rgba8().into_raw(), PixelType::U8x4),
+    };
+    let source = fast_image_resize::images::Image::from_vec_u8(width, height, bytes, pixel_type)
+        .map_err(|error| ThumbError::Resize(error.to_string()))?;
+    let mut target = fast_image_resize::images::Image::new(target_width, target_height, pixel_type);
     let options = fast_image_resize::ResizeOptions::new().resize_alg(
         fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Lanczos3),
     );
@@ -279,8 +279,14 @@ fn resize_rgba(image: image::RgbaImage, class: ThumbClass) -> Result<RenderedThu
         .resize(&source, &mut target, &options)
         .map_err(|error| ThumbError::Resize(error.to_string()))?;
 
-    let image = image::RgbaImage::from_raw(target_width, target_height, target.into_vec())
-        .ok_or_else(|| ThumbError::Resize("resized buffer mismatch".to_owned()))?;
+    let bytes = target.into_vec();
+    let image = if pixel_type == PixelType::U8x3 {
+        image::RgbImage::from_raw(target_width, target_height, bytes)
+            .map(|rgb| DynamicImage::ImageRgb8(rgb).into_rgba8())
+    } else {
+        image::RgbaImage::from_raw(target_width, target_height, bytes)
+    }
+    .ok_or_else(|| ThumbError::Resize("resized buffer mismatch".to_owned()))?;
     encode_png(image)
 }
 
@@ -470,6 +476,15 @@ mod tests {
 
     fn never() -> bool {
         false
+    }
+
+    #[test]
+    fn opaque_rgb_resizes_before_expanding_to_rgba() {
+        let photo = image::RgbImage::from_pixel(600, 300, image::Rgb([17, 81, 197]));
+        let result = resize_image(DynamicImage::ImageRgb8(photo), ThumbClass::Px128).unwrap();
+        let pixels = decode_png(&result.bytes);
+        assert_eq!(pixels.dimensions(), (128, 64));
+        assert!(pixels.pixels().all(|p| p.0 == [17, 81, 197, 255]));
     }
 
     #[test]

@@ -147,7 +147,7 @@ pub struct FilesState {
     pub visible: Range<usize>,
     /// The visible window changed since the last thumbnail scan.
     visible_dirty: bool,
-    /// Decoded thumbnail bytes by cache key (the shared UI cache type).
+    /// Encoded PNG bytes by cache key (the shared UI cache type).
     thumbs: ThumbCacheUi,
     /// Entry path -> thumbnail key, learned when a `ThumbReady` is routed back.
     thumb_keys: HashMap<PathBuf, ThumbKey>,
@@ -294,8 +294,12 @@ impl FilesState {
         }
         self.thumb_requested.remove(path);
         self.thumb_keys.insert(path.to_path_buf(), key);
-        self.thumbs.insert(key, bytes, size);
-        self.thumb_decoded.borrow_mut().remove(&key);
+        let decoded = self.thumb_decoded.get_mut();
+        if let Some(evicted) = self.thumbs.insert(key, bytes, size) {
+            decoded.remove(&evicted);
+            self.thumb_keys.retain(|_, cached| *cached != evicted);
+        }
+        decoded.remove(&key);
         true
     }
 
@@ -310,11 +314,7 @@ impl FilesState {
         let (bytes, _) = self.thumbs.get(key)?;
         let (width, height, rgba) = rune::image::png_rgba_bytes(bytes)?;
         let pixels = Pixels::from_rgba(width, height, rgba);
-        let mut decoded = self.thumb_decoded.borrow_mut();
-        if decoded.len() >= THUMB_DECODED_CAP {
-            decoded.clear();
-        }
-        decoded.insert(key, pixels.clone());
+        self.thumb_decoded.borrow_mut().insert(key, pixels.clone());
         Some(Thumbnail(pixels))
     }
 
@@ -474,7 +474,9 @@ pub struct FilesPane {
     location: Option<PathBuf>,
     /// Full listing in display order (the core sorts off-thread).
     listing: Vec<FileEntry>,
-    /// Filtered slice the views index.
+    /// Unfiltered or every entry matches: all views borrow the original slice.
+    use_listing: bool,
+    /// Only materialized when the filter excludes some entries.
     entries: Vec<FileEntry>,
     actions: Vec<FilesAction>,
     /// Listing generation the current listing was streamed for.
@@ -483,8 +485,6 @@ pub struct FilesPane {
 
 /// Thumbnail requests one scan may queue (the core queue is bounded too).
 pub const THUMB_REQUEST_LIMIT: usize = 48;
-/// Decoded thumbnails kept per pane before the cache starts over.
-const THUMB_DECODED_CAP: usize = 64;
 /// Pending request correlations kept before the oldest are dropped.
 const THUMB_PENDING_CAP: usize = 512;
 
@@ -499,6 +499,10 @@ pub(crate) const TEST_PNG_1X1: &[u8] = &[
     0x42, 0x60, 0x82,
 ];
 
+fn matches_filter(entry: &FileEntry, lower: &str) -> bool {
+    entry.display_name().to_lowercase().contains(lower)
+}
+
 impl FilesPane {
     pub fn summary(&self) -> selection::Summary {
         self.files.selection.summary(self.entries())
@@ -506,6 +510,7 @@ impl FilesPane {
 
     /// Inactive tabs will re-list on activation. Keep their interaction state only.
     pub fn suspend(&mut self) {
+        self.use_listing = true;
         self.listing = Vec::new();
         self.entries = Vec::new();
         self.stream_generation = None;
@@ -520,7 +525,7 @@ impl FilesPane {
     pub fn finish_stream(&mut self) {
         self.stream_generation = None;
         self.files.selection.retain_entries(&self.listing);
-        if !self.filter_lower.is_empty() {
+        if !self.use_listing {
             self.files.selection.retain_visible(&self.entries);
         }
     }
@@ -540,7 +545,7 @@ impl FilesPane {
                     entry.icon = icon;
                 }
                 entry.meta = update.meta;
-                if !self.filter_lower.is_empty()
+                if !self.use_listing
                     && let Ok(i) = self.entries.binary_search_by_key(&entry.id, |e| e.id)
                 {
                     self.entries[i].clone_from(entry);
@@ -590,6 +595,7 @@ impl FilesPane {
             filter_lower: String::new(),
             location: None,
             listing: Vec::new(),
+            use_listing: true,
             entries: Vec::new(),
             actions: Vec::new(),
             stream_generation: None,
@@ -654,10 +660,14 @@ impl FilesPane {
             return;
         }
         self.stream_generation = Some(generation);
+        self.use_listing = true;
         self.listing.clear();
         self.entries.clear();
         self.files.visible = 0..0;
         self.files.visible_dirty = true;
+        // A watcher refresh can replace an image at the same path. Ask the
+        // host for a fresh metadata key before showing the cached pixels.
+        self.files.thumb_keys.clear();
         self.files.thumb_pending.clear();
         self.files.thumb_requested.clear();
         self.files.entries_changed();
@@ -674,11 +684,26 @@ impl FilesPane {
         if entries.is_empty() {
             return;
         }
-        if !self.filter_lower.is_empty() {
+        if self.use_listing && !self.filter_lower.is_empty() {
+            if let Some(gap) = entries
+                .iter()
+                .position(|e| !matches_filter(e, &self.filter_lower))
+            {
+                self.use_listing = false;
+                self.entries.extend_from_slice(&self.listing);
+                self.entries.extend_from_slice(&entries[..gap]);
+                self.entries.extend(
+                    entries[gap + 1..]
+                        .iter()
+                        .filter(|e| matches_filter(e, &self.filter_lower))
+                        .cloned(),
+                );
+            }
+        } else if !self.use_listing {
             self.entries.extend(
                 entries
                     .iter()
-                    .filter(|e| e.display_name().to_lowercase().contains(&self.filter_lower))
+                    .filter(|e| matches_filter(e, &self.filter_lower))
                     .cloned(),
             );
         }
@@ -706,13 +731,78 @@ impl FilesPane {
     ///
     /// Only the filter pass runs over the cached listing, never a re-sort.
     pub fn set_filter(&mut self, query: &str) {
-        if self.filter != query {
-            if self.filter.is_empty() || query.is_empty() {
-                self.files.entries_changed();
+        if self.filter == query {
+            return;
+        }
+        let lower = query.to_lowercase();
+        self.filter = query.to_owned();
+        if self.filter_lower == lower {
+            return;
+        }
+
+        // Test the folded strings: Unicode lowercasing can change earlier
+        // characters as the query grows (for example, Greek final sigma).
+        let narrower = !self.filter_lower.is_empty() && lower.contains(&self.filter_lower);
+        let wider = !lower.is_empty() && self.filter_lower.contains(&lower);
+        if self.filter_lower.is_empty() || lower.is_empty() {
+            self.files.entries_changed();
+        }
+        self.filter_lower = lower;
+        self.files.visible_dirty = true;
+        if self.use_listing {
+            if !wider {
+                self.refilter();
             }
-            self.filter = query.to_owned();
-            self.filter_lower = query.to_lowercase();
+        } else if narrower {
+            // Every possible match is already visible. Retain keeps listing
+            // order and owns the same paths, icons and metadata as before.
+            let old_len = self.entries.len();
+            self.entries
+                .retain(|entry| matches_filter(entry, &self.filter_lower));
+            if self.entries.len() != old_len {
+                self.files.entries_changed();
+                if self.entries.len() < self.entries.capacity() / 4 {
+                    self.entries.shrink_to_fit();
+                }
+                self.files.selection.retain_visible(&self.entries);
+            }
+        } else if wider {
+            self.widen_filter();
+        } else {
             self.refilter();
+        }
+    }
+
+    /// The previous matches are an ordered subsequence and all still match.
+    /// Keep the common prefix and rebuild only from the first new match.
+    fn widen_filter(&mut self) {
+        let mut next = 0;
+        for (i, entry) in self.listing.iter().enumerate() {
+            if self.entries.get(next).is_some_and(|old| {
+                old.id == entry.id && old.path.as_os_str() == entry.path.as_os_str()
+            }) {
+                next += 1;
+            } else if matches_filter(entry, &self.filter_lower) {
+                if i == next {
+                    // Everything through this new match is visible. The wider
+                    // query may now cover the whole folder again.
+                    self.refilter_after_prefix(i + 1);
+                    return;
+                }
+                if next < self.entries.len() {
+                    self.files.entries_changed();
+                }
+                self.entries.truncate(next);
+                self.entries.push(entry.clone());
+                self.entries.extend(
+                    self.listing[i + 1..]
+                        .iter()
+                        .filter(|e| matches_filter(e, &self.filter_lower))
+                        .cloned(),
+                );
+                self.files.selection.retain_visible(&self.entries);
+                return;
+            }
         }
     }
 
@@ -754,7 +844,7 @@ impl FilesPane {
 
     /// The visible entries, in display order.
     pub fn entries(&self) -> &[FileEntry] {
-        if self.filter_lower.is_empty() {
+        if self.use_listing {
             &self.listing
         } else {
             &self.entries
@@ -837,28 +927,42 @@ impl FilesPane {
 
     /// Filters the cached listing and reconciles row identity and the cursor.
     fn refilter(&mut self) {
-        if self.filter_lower.is_empty() {
+        self.refilter_after_prefix(0);
+    }
+
+    fn refilter_after_prefix(&mut self, matched: usize) {
+        let filter = &self.filter_lower;
+        // A broad first query (e.g. ".jpg") can cover the entire folder.
+        // Borrow the listing until the first gap, then copy only matching rows.
+        let gap = if filter.is_empty() {
+            None
+        } else {
+            self.listing[matched..]
+                .iter()
+                .position(|e| !matches_filter(e, filter))
+                .map(|offset| matched + offset)
+        };
+        let Some(gap) = gap else {
+            if !self.use_listing {
+                self.files.entries_changed();
+            }
+            self.use_listing = true;
             self.entries = Vec::new();
             self.files.selection.retain_visible(&self.listing);
             return;
-        }
-        let filter = &self.filter_lower;
-        let visible: Vec<FileEntry> = self
-            .listing
-            .iter()
-            .filter(|entry| {
-                entry
-                    .display_name()
-                    .to_lowercase()
-                    .contains(filter.as_str())
-            })
-            .cloned()
-            .collect();
-        if rows_delta(&self.entries, &visible) == RowsDelta::Rekeyed {
+        };
+        let mut visible = self.listing[..gap].to_vec();
+        visible.extend(
+            self.listing[gap + 1..]
+                .iter()
+                .filter(|e| matches_filter(e, filter))
+                .cloned(),
+        );
+        if self.use_listing || rows_delta(&self.entries, &visible) == RowsDelta::Rekeyed {
             self.files.entries_changed();
         }
+        self.use_listing = false;
         self.entries = visible;
-        // Keep the cursor on screen while a filter hides rows.
         self.files.selection.retain_visible(&self.entries);
     }
 }
@@ -873,7 +977,7 @@ impl FilesHost for FilesPane {
     }
 
     fn entries(&self) -> &[FileEntry] {
-        if self.filter_lower.is_empty() {
+        if self.use_listing {
             &self.listing
         } else {
             &self.entries
@@ -899,7 +1003,7 @@ impl FilesHost for FilesPane {
     fn split_mut(&mut self) -> (&mut FilesState, &[FileEntry]) {
         (
             &mut self.files,
-            if self.filter_lower.is_empty() {
+            if self.use_listing {
                 &self.listing
             } else {
                 &self.entries
@@ -1276,6 +1380,143 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual timing, run with --ignored --nocapture"]
+    fn filter_typing_timings() {
+        for count in [10_000, 100_000] {
+            let mut pane = FilesPane::new(Appearance::Dark);
+            pane.set_entries(
+                (0..count)
+                    .map(|id| {
+                        let prefix = if id % 10 == 0 { "Photo" } else { "Report" };
+                        entry(id, &format!("{prefix}-{id:06}.jpg"))
+                    })
+                    .collect(),
+            );
+            for queries in [
+                &["p", "ph", "pho", "phot", "photo", "photo-", "photo-0"][..],
+                &[".j", ".jp", ".jpg"][..],
+                &["photo", "phot", "pho", "ph", "p"][..],
+            ] {
+                let mut times = Vec::new();
+                for _ in 0..7 {
+                    pane.set_filter("");
+                    let start = std::time::Instant::now();
+                    for query in queries {
+                        pane.set_filter(query);
+                        std::hint::black_box(pane.entries());
+                    }
+                    times.push(start.elapsed());
+                }
+                times.sort();
+                println!("{count} {queries:?}: median {:?}", times[3]);
+            }
+        }
+    }
+
+    #[test]
+    fn broad_filter_borrows_listing_until_a_streamed_row_breaks_the_match() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.begin_stream(Generation(9));
+        pane.append_entries(listing(&["a.jpg", "b.JPG"]));
+        pane.set_filter(".j");
+        pane.set_filter(".jpg");
+        assert!(std::ptr::eq(pane.entries(), pane.source_entries()));
+        assert_eq!(pane.entries.capacity(), 0);
+        pane.append_entries(vec![entry(2, "c.jpg")]);
+        assert!(std::ptr::eq(pane.entries(), pane.source_entries()));
+        pane.append_entries(vec![entry(3, "d.txt"), entry(4, "e.JPG")]);
+        assert_eq!(
+            pane.entries().iter().map(|e| e.id).collect::<Vec<_>>(),
+            [0, 1, 2, 4]
+        );
+        pane.finish_stream();
+        pane.set_filter("txt");
+        assert_eq!(pane.entries()[0].id, 3);
+        pane.set_filter(".txt");
+        pane.set_filter(".");
+        assert!(std::ptr::eq(pane.entries(), pane.source_entries()));
+        assert_eq!(pane.entries.capacity(), 0);
+        pane.set_filter("");
+        assert_eq!(pane.entries().len(), 5);
+    }
+
+    #[test]
+    fn filter_edits_match_a_fresh_scan_across_streaming_and_sorting() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.begin_stream(Generation(1));
+        pane.append_entries(listing(&["Alpha", "άλφα", "ΟΣ", "ΟΣΑ", "beta", "alphabet"]));
+        pane.set_filter("a");
+        pane.append_entries(vec![entry(6, "Alpine")]);
+        pane.finish_stream();
+        for query in [
+            "al",
+            "ALP",
+            "alp",
+            "al",
+            "a",
+            "bet",
+            "b",
+            "lph",
+            "alpha",
+            "alphabet!",
+            "abet",
+            "ΟΣ",
+            "ΟΣΑ",
+            "άλ",
+            "",
+        ] {
+            pane.set_filter(query);
+            let lower = query.to_lowercase();
+            let expected: Vec<_> = pane
+                .source_entries()
+                .iter()
+                .filter(|e| e.display_name().to_lowercase().contains(&lower))
+                .map(|e| e.id)
+                .collect();
+            assert_eq!(
+                pane.entries().iter().map(|e| e.id).collect::<Vec<_>>(),
+                expected,
+                "{query}"
+            );
+        }
+        pane.set_filter("al");
+        assert!(pane.apply_order(&[6, 5, 4, 3, 2, 1, 0]));
+        pane.set_filter("alph");
+        assert_eq!(
+            pane.entries().iter().map(|e| e.id).collect::<Vec<_>>(),
+            [5, 0]
+        );
+    }
+
+    #[test]
+    fn narrowing_preserves_surviving_paths_and_refreshes_thumbnail_range() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_entries(listing(&["alpha", "alpine", "beta", "zoo"]));
+        pane.set_filter("a");
+        let path = pane.entries()[0]
+            .path
+            .as_os_str()
+            .as_encoded_bytes()
+            .as_ptr();
+        let version = pane.files().rows_version;
+        pane.files_mut().take_visible_dirty();
+        pane.set_filter("al");
+        assert!(pane.files_mut().take_visible_dirty());
+        assert_ne!(pane.files().rows_version, version);
+        let version = pane.files().rows_version;
+        pane.set_filter("AlP");
+        assert_eq!(pane.files().rows_version, version);
+        assert_eq!(
+            pane.entries()[0]
+                .path
+                .as_os_str()
+                .as_encoded_bytes()
+                .as_ptr(),
+            path
+        );
+    }
+
+    #[test]
     fn filter_keeps_hidden_selection_and_moves_the_cursor() {
         let mut pane = FilesPane::new(Appearance::Dark);
         let es = listing(&["alpha", "beta", "gamma"]);
@@ -1490,6 +1731,33 @@ mod tests {
     }
 
     #[test]
+    fn scrolling_evicts_only_the_oldest_thumbnail_and_its_path() {
+        let mut files = FilesState::default();
+        for i in 0..256_u32 {
+            let item = image_entry(i, &format!("image-{i}.png"));
+            let generation = Generation(u64::from(i));
+            files.note_thumb_request(generation, item.path.clone());
+            assert!(files.accept_thumb(
+                generation,
+                &item.path,
+                ThumbKey(u64::from(i)),
+                TEST_PNG_1X1.to_vec(),
+                1
+            ));
+            assert!(files.thumbnail(&item).is_some());
+            let expected = (i as usize + 1).min(ThumbCacheUi::CAPACITY);
+            assert_eq!(files.thumb_keys.len(), expected);
+            assert_eq!(files.thumb_decoded.borrow().len(), expected);
+        }
+        assert!(files.thumbnail(&image_entry(0, "image-0.png")).is_none());
+        assert!(
+            files
+                .thumbnail(&image_entry(255, "image-255.png"))
+                .is_some()
+        );
+    }
+
+    #[test]
     fn ready_thumbnail_is_routed_by_generation_and_drawn_once() {
         let mut pane = FilesPane::new(Appearance::Dark);
         pane.set_entries(vec![image_entry(0, "a.png")]);
@@ -1531,6 +1799,9 @@ mod tests {
             TEST_PNG_1X1.to_vec(),
             1
         ));
+        pane.begin_stream(Generation(44));
+        pane.append_entries(vec![entry.clone()]);
+        assert!(pane.files().thumbnail(&entry).is_none());
     }
 
     #[test]

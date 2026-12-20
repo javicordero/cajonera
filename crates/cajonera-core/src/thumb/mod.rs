@@ -3,7 +3,7 @@
 //! Flow: the app turns a visible row into a [\`ThumbRequest\`] (key + source + class +
 //! navigation generation) and calls [\`ThumbService::request\`]. The bounded
 //! [\`ThumbQueue\`] deduplicates by key and serves visible rows before background work;
-//! navigating calls [\`ThumbService::cancel_before\`] so stale generations are dropped.
+//! clients can cancel stale generations with [`ThumbService::cancel_before`].
 //! Worker threads then stat/validate the source, consult the [\`ThumbCache\`] on disk,
 //! decode with hard limits, apply EXIF orientation, resize with \`fast_image_resize\`
 //! (never upscaling), encode PNG, write the cache atomically and send a [\`ThumbResult\`].
@@ -34,6 +34,6 @@ pub use decode::{
 pub use key::CODEC_VERSION;
 pub use queue::{PushOutcome, ThumbPriority, ThumbQueue, ThumbRequest};
 pub use service::{
-    MAX_WORKERS, NegativeCache, ThumbFallback, ThumbOutcome, ThumbResult, ThumbService,
-    ThumbServiceConfig,
+    MAX_WORKERS, NegativeCache, Renderer, ThumbFallback, ThumbOutcome, ThumbResult, ThumbService,
+    ThumbServiceConfig, png_dimensions,
 };

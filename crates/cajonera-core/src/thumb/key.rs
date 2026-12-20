@@ -12,7 +12,7 @@ use std::time::UNIX_EPOCH;
 use crate::events::{ThumbClass, ThumbKey};
 
 /// Bumped whenever the decode/resize pipeline changes its output, invalidating cached PNGs.
-pub const CODEC_VERSION: u32 = 1;
+pub const CODEC_VERSION: u32 = 2;
 
 const DOMAIN: &[u8] = b"cajonera/thumbnails/v1";
 
