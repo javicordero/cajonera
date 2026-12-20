@@ -93,7 +93,7 @@ Legend: `☰` sidebar toggle · `← → ↑ ⟳` back / forward / up / reload �
 ├──────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ☰   ←  →  ↑  ⟳    ⌂ › Usuario › Documents › proyecto          🔍   [≡] [▤] [▦]   ⋮          │  toolbar, 44
 ├───────────────────────┬───────────────────────────────────────────────────────────┬──────────┤
-│ PLACES                │ Name                     Size       Modified            │ PREVIEW  │
+│ FAVORITES             │ Name                     Size       Modified            │ PREVIEW  │
 │ ★ Home                │ ────────────────────────────────────────────────────────  │ ┌──────┐ │
 │ ▤ Documents           │ ▸ src/                   –          Today 10:24         │ │ IMG  │ │
 │ ▤ Downloads           │ ▤ assets/                –          Yesterday           │ └──────┘ │
@@ -209,7 +209,7 @@ Search replaces the breadcrumb in the active pane's toolbar. Results replace the
 │ ← → ↑ ⟳   🔍 report-final                                    ✕    [≡] [▤] [▦]   ⋮          │
 │           [ This folder ] [ Include subfolders ]  Type: [ All ▾ ]  Modified: [ Any ▾ ]  │  chips row, 32
 ├───────────────────────┬──────────────────────────────────────────────────────────────────────┤
-│ PLACES                │ Results for "report-final" · 6 found                                 │
+│ FAVORITES             │ Results for "report-final" · 6 found                                 │
 │ …                     │ Name                          Path                 Size      Modified │
 │                       │ ▤ report-final.pdf            .                     2.4 MiB   Nov 12   │
 │                       │ ▤ report-final-v2.pdf         drafts/               2.6 MiB   Dec 2    │
@@ -219,17 +219,18 @@ Search replaces the breadcrumb in the active pane's toolbar. Results replace the
 └──────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Field: 320px wide (grows to fill when the toolbar is narrow), height 28px, search icon left, clear `×` right.
+- Field: 320px wide (grows to fill when the toolbar is narrow, shrinks to a 96px minimum when the inspector narrows the pane), height 28px, search icon left, icon-only "Include subfolders" toggle button (folder glyph, `color.accent.muted` fill when pressed, name as hover tooltip) after the icon, clear `×` right.
+- Search mode (design B): with a non-empty query the pane header becomes the search header — a back button (exits search, not history) replaces the breadcrumb and central navigation actions, and the same search field expands to fill the header (same element, so text and caret survive the transform; toggle and clear stay inside it). The clear button and Escape leave search mode the same way, restoring the normal header on the current folder. Opening a result folder also leaves search mode.
 - Debounce: 150 ms (features §6). The search runs on demand in a worker over the current folder (optionally recursive); there is no background indexer in v1.
-- Chips row (32px): `Include subfolders` toggle, `Type` and `Modified` filters (multi-choice popovers), plus `Clear` text button when any filter is active.
+- Chips row (32px): the `Include subfolders` toggle lives inside the search field as an icon-only button (see Field above); `Type` and `Modified` filters (multi-choice popovers), plus a `Clear` text button when any filter is active, are later.
 - Match highlight: matched substring on `color.accent.muted` with `color.accent` text; never bold-only.
-- Result rows show a `Path` column (relative to the search root, mono, truncated at the left with a leading ellipsis if needed). Folder grouping is P1.
+- Result rows occupy the pane's main area in place of the file view (no floating card) and are two-line when a hit is below the search root: name on the main line and its parent folder (relative to the search root, small and muted, truncated if needed, full path as hover tooltip) below it, with the same typed entry icon as the main view. Hits directly in the root have no second line. Folder grouping is P1.
 
 ## 2.6 Trash view
 
 ```text
 ├───────────────────────┬──────────────────────────────────────────────────────────────────────┤
-│ PLACES                │ ♲ Trash                                                       ⟳     │
+│ FAVORITES             │ ♲ Trash                                                       ⟳     │
 │ …                     │                                                  [ Restore ] [ Empty Trash ] │
 │ ♲ Trash               │ ─────────────────────────────────────────────────────────────────── │
 │                       │ Name                 Original location        Deleted       Size    │
@@ -342,13 +343,14 @@ From bottom to top: window content → sidebar peek overlay → menus and popove
 - Row trailing slot: 16px (eject button for devices on hover, count badge for Trash).
 - Row gap: 1px; section gap: 8px.
 - Bookmark drag-over: row shows `color.accent.muted` background + 1px `color.accent` inner border.
+- Favorites is the first section and is always present, even when empty (a muted hint row keeps it discoverable as a drop target; its highlight on file-drag hover is the same accent-muted fill). Favorite rows show the full path as a tooltip and a context menu (Open, Change/Reset icon, Remove from Favorites, Properties). Device rows carry the same icon entries plus Unmount/Eject (with confirmation) and Properties; the eject glyph asks for the same confirmation. A custom icon replaces the row's 16px glyph with its raster image (fitted, same slot); the tinted glyph remains the fallback. There is no fixed Places section: Home/Desktop/etc. appear only when pinned.
 - Sidebar toggle `☰` lives at the left of the first pane's toolbar (28x28). When the sidebar is collapsed, the same button expands it.
 
 ## 3.3 Tab strip and toolbar
 
 Tab strip:
 - Height 36; padding 0 8; gap 2; bottom border 1px `border.subtle`; background `color.surface`.
-- Tab: height 30, padding 0 8, gap 6, radius 6, icon 14, title 12/16 500, close 16 (visible on hover/active).
+- Tab: height 30, padding 0 8, gap 6, radius 6, icon 14, title 12/16 500, close 16 (visible on hover/active). Right-click opens the tab menu (Close, Close others, Close to the right, Duplicate). Context menus group related entries with 1px separators (9px row, hairline inset 8px).
 - `+` button 28x28 at the right end, margin-left 4.
 - Overflow: horizontal scroll with 24px fade masks; a dropdown chevron lists all tabs (P1).
 
@@ -452,24 +454,24 @@ Rules:
 |---|---|---|
 | `color.bg` | `#141724` | Window and file view background |
 | `color.surface` | `#1B1F30` | Toolbar, tab strip, sidebar, status bar, banners |
-| `color.surface.hover` | `#252A40` | Hovered rows, buttons, menu items |
-| `color.surface.active` | `#303651` | Pressed / active control background |
-| `color.surface.overlay` | `#22273B` | Menus, dialogs, popovers, toasts |
+| `color.surface.hover` | `#2B314C` | Hovered rows, buttons, menu items |
+| `color.surface.active` | `#353D5A` | Pressed / active control background |
+| `color.surface.overlay` | `#2A3049` | Menus, dialogs, popovers, toasts |
 | `color.surface.inset` | `#111420` | Text fields, path field, search field |
-| `color.border.subtle` | `#282D43` | Internal separators |
-| `color.border` | `#373D55` | Component outlines |
-| `color.border.strong` | `#505975` | Input outlines, hover on outlined controls |
+| `color.border.subtle` | `#333A56` | Internal separators |
+| `color.border` | `#454E6E` | Component outlines |
+| `color.border.strong` | `#606B8F` | Input outlines, hover on outlined controls |
 | `color.text.primary` | `#F0F1FB` | Primary text |
-| `color.text.secondary` | `#B9BDD4` | Secondary text, inactive pane |
-| `color.text.muted` | `#9CA3C0` | Metadata, placeholders, section labels |
-| `color.text.disabled` | `#696E85` | Disabled text and icons |
+| `color.text.secondary` | `#C4C8DF` | Secondary text, inactive pane |
+| `color.text.muted` | `#AAB0CB` | Metadata, placeholders, section labels |
+| `color.text.disabled` | `#8D93AB` | Disabled text and icons |
 | `color.text.on-accent` | `#211740` | Text/icons on accent fill |
 | `color.accent` | `#B9A5FF` | Focus, selection accents, active, progress, links |
 | `color.accent.hover` | `#CBB9FF` | Accent hover |
 | `color.accent.active` | `#A590F2` | Accent pressed |
 | `color.accent.muted` | `#352D55` | Accent-tinted backgrounds, chips, drop targets |
 | `color.selection` | `#38315F` | Selected rows/cells (focused) |
-| `color.selection.inactive` | `#292E43` | Selection in an unfocused pane/window |
+| `color.selection.inactive` | `#353A4E` | Selection in an unfocused pane/window |
 | `color.focus-ring` | `#CCB9FF` | Keyboard focus ring |
 | `color.danger` | `#FF878F` | Destructive actions, errors |
 | `color.danger.muted` | `#482632` | Error backgrounds |
@@ -483,8 +485,8 @@ Rules:
 | `color.scrim` | `#090B16` | Modal scrim, used at 55% |
 | `color.tooltip.bg` | `#363B56` | Tooltip surface |
 | `color.tooltip.text` | `#F5F4FF` | Tooltip text |
-| `color.scrollbar.thumb` | `#FFFFFF2E` | Scrollbar thumb |
-| `color.scrollbar.thumb.hover` | `#FFFFFF47` | Scrollbar thumb hover |
+| `color.scrollbar.thumb` | `#FFFFFF66` | Scrollbar thumb |
+| `color.scrollbar.thumb.hover` | `#FFFFFF80` | Scrollbar thumb hover |
 | `color.skeleton.base` | `#222739` | Skeleton block |
 | `color.skeleton.shine` | `#30354F` | Skeleton shimmer highlight |
 
@@ -525,8 +527,8 @@ Rules:
 | `color.scrim` | `#242134` | Modal scrim, used at 40% |
 | `color.tooltip.bg` | `#302B46` | Tooltip surface |
 | `color.tooltip.text` | `#FFFDF9` | Tooltip text |
-| `color.scrollbar.thumb` | `#29214733` | Scrollbar thumb |
-| `color.scrollbar.thumb.hover` | `#29214752` | Scrollbar thumb hover |
+| `color.scrollbar.thumb` | `#2921478C` | Scrollbar thumb |
+| `color.scrollbar.thumb.hover` | `#292147A6` | Scrollbar thumb hover |
 | `color.skeleton.base` | `#EBE8E3` | Skeleton block |
 | `color.skeleton.shine` | `#F7F4EF` | Skeleton shimmer |
 
@@ -535,8 +537,8 @@ Rules:
 | Pair | Dark (approx.) | Light (approx.) | Requirement |
 |---|---:|---:|---|
 | `text.primary` on `bg` | 15.9:1 | 14.7:1 | >= 4.5 |
-| `text.secondary` on `bg` | 9.6:1 | 7.3:1 | >= 4.5 |
-| `text.muted` on `bg` | 7.1:1 | 5.6:1 | >= 4.5 for text; decorative otherwise |
+| `text.secondary` on `bg` | 10.8:1 | 7.3:1 | >= 4.5 |
+| `text.muted` on `bg` | 8.3:1 | 5.6:1 | >= 4.5 for text; decorative otherwise |
 | `accent` on `bg` | 8.4:1 | 7.2:1 | >= 4.5 for links; >= 3 for graphics |
 | `danger` on `bg` | 7.7:1 | 5.9:1 | >= 4.5 |
 | `text.primary` on `selection` | 10.5:1 | 11.6:1 | >= 4.5 |
@@ -822,7 +824,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 ## 5.11 Scrollbar
 
 - Overlay, 10px wide track (transparent), 6px thumb inset 2, radius 3, min length 24.
-- Hidden at rest; fades in on scroll or hover over the scrollable area; auto-hides after 800ms.
+- Always visible while the content overflows (no fade); hidden only when it fits.
 - Thumb `scrollbar.thumb`; hover `scrollbar.thumb.hover`; dragging keeps the hover color.
 - Horizontal bar identical, 10px tall, appears only when content overflows.
 - No arrow buttons, no track fill.

@@ -12,7 +12,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Area (§) | Status | What exists today |
 |---|---|---|
 | Shell, tabs, panes (1.4, 1.5, 8) | **Partial** | Window shell, tab strip (new/close/switch/activate), per-pane toolbar, and rendering/restoring of one or two panes per tab. The split opens and closes from the toolbar overflow menu; F3 toggles the split and Shift+F3 switches orientation. Tab drag reorder and divider keyboard resize are also pending. |
-| Sidebar (1.1) | **Partial** | Places and mounted volumes render; clicking navigates. Trash opens a virtualized native list on Windows and Linux. Favorites, unmount/eject/mount actions, capacity bars and drop targets are not wired. |
+| Sidebar (1.1) | **Partial** | Favorites (pin/unpin via context menu and drag-drop, persisted in config) and mounted volumes render; clicking navigates. Trash opens a virtualized native list on Windows and Linux. Unmount/eject actions are wired with confirmation through udisks2; a capacity hint shows for the first volume with capacity. Custom per-row sidebar icons (§1.1) apply to the sidebar only in this release. |
 | Path bar and breadcrumbs (1.2) | **Partial** | Breadcrumb trail, editable path field, Enter/Escape, and inline validation of the typed path: `PathError` reports a missing path or a non-folder in the field. Tab/Down completion popup is not implemented. |
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
 | Views and sorting (2.1, 2.2) | **Implemented** | Details (rune-kit Table), List and Icons grid, virtualized; header sorting; empty/loading/error states. Icon zoom keys work; column width persistence is pending. |
@@ -23,11 +23,11 @@ This is a status note, not part of the normative specification: the sections bel
 | Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in the Icons grid. |
 | File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate and restore from Trash are available; undo/redo is pending. |
 | Trash view (5) | **Partial** | On-demand listing, restore by native item, confirmed purge of a revalidated snapshot. |
-| Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into a virtualized results panel, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
+| Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into the pane's main file area in place of the listing, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
 | Session (9) | **Partial** | Session restore and debounced atomic save work. Window geometry is not captured yet and preview state is not restored. |
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files and search defaults; asynchronous atomic save. |
-| Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with dialog and default-file-manager action are pending; KDE/Wayland runtime behavior is unverified on target hardware. |
+| Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with submenu (including setting the default app) is wired; the default-file-manager action is pending; KDE/Wayland runtime behavior is unverified on target hardware. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
 | i18n | **Partial** | 283 keys in English and Spanish with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between Spanish and English. |
 
@@ -62,29 +62,30 @@ Rules that hold everywhere:
 
 ### 1.1 Sidebar
 
-**Purpose:** One-click access to places, devices, and favorites; also a drop target.
+**Purpose:** One-click access to pinned folders and devices; also a drop target.
 
 **Sections (top to bottom):**
 
-1. **Places:** Home, Desktop, Documents, Downloads, Pictures, Videos. Entries come from XDG user directories on Linux; missing directories are shown disabled with a tooltip ("Folder does not exist") and are created only by other system tooling, never by Cajonera.
-2. **Devices & drives:** Every mounted local filesystem from `/proc/mounts` (Linux) that is user-facing: real block-device mounts plus `tmpfs` mounts under `/mnt`, `/media` or `/run/media`. Pseudo filesystems (`proc`, `sysfs`, `devtmpfs`, `cgroup*`, `overlay`, `squashfs` snap mounts) and system `tmpfs` mounts (`/run`, `/dev/shm`) are hidden. Removable devices additionally come from `udisks2` when available (label, model, capacity, mount action). Windows: drive letters with volume labels.
-3. **Favorites:** User-managed list; "Add to Favorites" from any folder's context menu; remove/reorder via context menu (reorder by drag is later).
+1. **Favorites:** The folders the user pinned; always first and always present, even when empty (it stays visible as a drop target with a hint). Pin three ways: "Add to Favorites" in a folder's context menu ("Remove from Favorites" when already pinned), the same via a Favorites row's context menu, or by dragging folders from the file view onto the section — dropping a file pins nothing. Only folders can be pinned. The list is Cajonera's own (`[favorites] paths` in `config.toml`, §10; absolute paths, insertion order, deduplicated by canonical path when the folder exists); GTK bookmarks are never read. There is no fixed Places section: Home, Desktop and the other XDG folders appear only when pinned. A pinned folder that no longer exists stays listed; activating it shows the usual listing error in the pane, and it can still be removed from its context menu.
+2. **Devices & drives:** Every mounted local filesystem from `/proc/mounts` (Linux) that is user-facing: real block-device mounts plus `tmpfs` mounts under `/mnt`, `/media` or `/run/media`. Pseudo filesystems (`proc`, `sysfs`, `devtmpfs`, `cgroup*`, `overlay`, `squashfs` snap mounts) and system `tmpfs` mounts (`/run`, `/dev/shm`) are hidden. Removable devices additionally come from `udisks2` when available (label, model, capacity, mount action). Windows: drive letters with volume labels. Each mounted volume also carries its filesystem UUID (from `/dev/disk/by-uuid`) and backing device path, used as stable identity for custom icons and mount actions.
 4. **Trash:** Always present; shows an item count badge when non-zero.
 
 **Behavior:**
 - Click navigates the active pane (pushes history). Middle-click opens the location in a new tab. Ctrl+click opens in a new tab (foreground).
 - Device rows show a capacity bar and "X free of Y" tooltip when capacity is known. Hovering a removable device reveals Unmount/Eject buttons. Unmount is refused with a clear message when the device is busy.
 - Unmounted removable devices (udisks2 only) appear dimmed with a Mount action; mounting is done by udisks2 (polkit prompt allowed). Without udisks2, only mounted filesystems are shown.
-- The sidebar is a drop target: dropping entries on a place moves/copies them there (same conflict policy as any drop).
-- Section headers collapse/expand; collapsed state and sidebar width persist in the session.
+- The Favorites section is a drop target: dropping folders from the file view pins them; dropping files pins nothing. (Dropping entries on a device/place to move or copy them there is not wired.)
+- Right-click menus: Favorites rows offer Open, Change/Reset icon, Remove from Favorites and Properties; device rows offer Open, Change/Reset icon, Unmount/Eject (confirmed, udisks2) and Properties of the mounted folder. The eject glyph on a removable row asks for the same confirmation.
+- Custom icons (sidebar only): "Change icon…" opens the native image chooser (portal on Linux); the chosen image is normalized to a PNG of at most 256 px by the thumbnail pipeline on a worker, copied to `<state_dir>/icons/<content-hash>.png`, and mapped in `[icon-overrides]` (§10) — Favorites by normalized absolute folder path, devices by filesystem UUID (mount point when no UUID). Moving or deleting the source image afterwards does not affect the copy; "Reset icon" removes the mapping and deletes the PNG when no other key references it. An invalid image reports an error and leaves the config untouched.
 - Sidebar width is resizable (140–480 px, default 200 px) and the whole sidebar can be hidden (Ctrl+B).
 
-**States:** normal row, hovered, focused, active (current location), disabled (missing folder), dimmed (unmounted device), busy (unmounting).
+**States:** normal row, hovered, focused, active (current location), dimmed (unmounted device), busy (unmounting).
 
 **Acceptance criteria**
-- Navigating to a place updates the active pane path bar and history.
-- A missing XDG folder is shown disabled and clicking it does nothing but show a tooltip.
-- Dropping files on a favorite performs the same operation as dropping on the folder in the view.
+- Navigating to a favorite updates the active pane path bar and history.
+- A pinned folder that no longer exists stays in the list; activating it shows a listing error instead of crashing, and it can be removed from its context menu.
+- Dropping folders onto Favorites pins them (once each, in drop order); dropping a file pins nothing.
+- Favorites persist in `config.toml` across restarts; a missing or malformed config starts with an empty list.
 - Unmounting a busy device fails with a message and leaves the device mounted.
 - Sidebar visibility and width survive a restart.
 
@@ -212,8 +213,8 @@ Each pane shows one of:
 
 ### 2.4 Icons and thumbnails
 
-- Type icons are derived from MIME (folder, generic file, image, video, audio, archive, PDF, text, code, executable, symlink). Symlinks get a link badge; broken symlinks a warning badge.
-- Icon size: configurable in Settings (16–256 px, presets 16/24/32/48/64/96/128) and with `Ctrl+wheel` / `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in Icons view. Details and List use 16 px icons.
+- Type icons come from the active freedesktop icon theme (KDE `kdeglobals`, then GTK): exact MIME name (`application-pdf`, `text-plain`, `application-json`), then archive/family names (`package-x-generic`, `video-x-generic`, …), then the extension map, rasterized at the row/grid size and cached (design §6.2). Names the theme lacks fall back to the bundled glyphs (folder, image, archive, generic document), so unknown types always show the neutral glyph. Folders use the theme's `folder` icon with the same glyph fallback. Symlinks get a link badge; broken symlinks a warning badge.
+- Icon size: configurable in Settings (16–256 px; the −/+ buttons step through the presets 16/24/32/48/64/96/128/192/256 and the value pill cycles them) and with `Ctrl+wheel` / `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in Icons view. Details and List use 16 px icons.
 - **Thumbnails** (Icons view): images decodable by Rune (PNG, JPEG, WebP, GIF first frame, BMP, SVG) render as thumbnails when the entry is visible; files > 100 MiB or undecodable show the type icon. Video/PDF/office thumbnails are later.
 - Thumbnails are deferred: only visible rows enqueue decode; scrolling cancels work for rows that left the viewport; the cache is a 256 MiB LRU shared by all panes; decode failures are remembered and fall back to icons.
 - Icons view cell size derives from icon size; grid reflows on resize.
@@ -495,7 +496,7 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 ### 4.15 Open with default / another app
 
 - Enter or double-click: folders navigate in-app; files are handed to the OS default app (`xdg-open`/GIO on Linux, `open` on Windows). Cajonera itself never executes a file.
-- `Ctrl+O` or context menu **Open with…**: dialog listing installed applications that declare the file's MIME type (from `.desktop` files on Linux), with icons, filter search, and a checkbox **Always use this app for this file type** (default off). Checking it writes the user association (`mimeapps.list`) only after an explicit confirmation inside the dialog.
+- Context menu **Open with…** (single file): a submenu listing the installed applications that declare the file's MIME type (from `.desktop` files on Linux), default handler first. A trailing **Set as Default Application…** entry opens the same list; choosing there writes the user association (`mimeapps.list`, through the core `mimeapps` writer, which backs up the previous file) and then opens the file with that app. No filter field or per-app icons in the submenu in this release.
 - MIME detection: extension (`mime_guess`) then magic bytes (`infer`); unknown → `application/octet-stream` → "Unknown file type" with the Open With dialog.
 - If no app is found: message with "Open with…" and "Open containing folder".
 - Multi-selection: each file opens with its own default app; Open With applies only to a single file (multiple → "Select one file").
@@ -503,11 +504,11 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 ### 4.16 Properties
 
 - `Alt+Enter` or context menu. Read-only in v1.
-- Single file: name, location, type (MIME + description), size (bytes and human), modified/accessed/created times (locale-formatted), permissions (`rwx` and octal on Linux; attributes on Windows), owner/group (Linux), symlink target, and "Copy path".
-- Folder: same plus item count and total size computed asynchronously with a progress indicator and Cancel (walking a large tree must never block the dialog).
-- Multi-selection: count, total size of files, common location or "Multiple locations", no per-item fields.
-- Trash item: original location and deletion date.
-- Escape or the close button closes; focus returns to the invoking item.
+- Single file (implemented modal dialog, read-only): name, type (folder or MIME essence), size, location, modified time and created/accessed times when the OS provides them, Unix permissions as an `rwx` string with owner/group names (ids when unnamed), and symlink target when applicable.
+- Folder: same fields, with total size computed asynchronously on a worker (no progress indicator or Cancel in this release; closing the dialog discards the result).
+- Multi-selection: item count, total size (regular files plus recursive folder sizes), common location or "Multiple locations", no per-item fields.
+- Trash item: original location and deletion date (not shown yet).
+- Escape, the close button or OK closes the dialog.
 
 ### 4.17 Copy paths
 
@@ -538,10 +539,10 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 **Purpose:** fast, on-demand filename search in a folder, optionally recursive, with no index service.
 
 - `Ctrl+F` opens the search bar in the active pane (replaces the path bar area); `Esc` closes it and restores the previous view and selection. The search operates on the pane's current directory.
-- **Scope:** "Include subfolders" toggle, default off (= current directory only), persisted from the last search; `Ctrl+Shift+F` opens the search bar with recursion on or toggles it when open.
+- **Scope:** while the query is non-empty the pane header is in search mode (design B): a back button that exits search (not history) and the expanded search field replace the breadcrumb and central navigation actions; the clear button and Escape exit the same way, restoring the normal header on the current folder, and opening a result folder leaves search mode too. "Include subfolders" is an icon-only toggle button inside the search field (folder glyph; pressed state shown with the accent-muted fill and accent glyph, name shown as the hover tooltip; accessible name from the same string). Default off (= current directory only), seeded at launch and on Settings save from `search.recursive_default` (§10). The toggle is session-only: turning it on with a typed query starts the recursive search immediately, typing with it already on relaunches it per change (latest wins in the core worker), Enter also starts it, and turning it off cancels any running recursive search and returns to filtering the current listing; it is not persisted by itself — the persisted default is the Settings checkbox. `Ctrl+Shift+F` focuses the search field with recursion on.
 - **Matching:** case-insensitive substring on the entry name. Chinese/Cyrillic/etc. compare by Unicode scalar values after simple case folding. Hidden entries are included only when hidden files are visible. Symlinked directories are never followed.
 - **Filtering:** results update as you type (debounced 150 ms). Clearing the field returns to the normal view. Query is trimmed; empty = no search.
-- **Results:** the pane shows a virtualized result list with name, icon, and relative path; sortable by the same keys, with path as tiebreaker.
+- **Results:** recursive hits replace the pane's file view at full pane width (no floating panel): a virtualized list with the same typed entry icon as the main view and the name; a hit below the search root also shows its parent folder (relative to that root) on a second small line under the name, omitted for hits directly in the root; sortable by the same keys, with path as tiebreaker. While streaming, a slim status line with Stop shows in the same area; the empty/loading and capped/error states render there too.
 - **Streaming:** scanning runs in a worker (`ignore`/`walkdir` without following links); results stream in; the UI stays navigable; the status bar shows `Searching… N results` and a Stop button.
 - **Cancellation:** Stop cancels scanning and keeps the results visible; Esc closes the search (cancelling any running scan) and restores the previous view. Navigating away cancels the search.
 - **Result cap:** 10,000 results. At the cap, scanning stops and the banner reads "Showing the first 10,000 results. Refine your search to see more." No silent truncation.
@@ -552,7 +553,8 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 
 **Acceptance criteria**
 - Searching a 50,000-entry tree returns the first results in under a second and remains cancellable.
-- Toggling "Include subfolders" re-runs the search.
+- In search mode the header shows the exit back button and expanded field instead of the breadcrumb; the back button, clear button and Escape restore the normal header on the current folder, and opening a result folder leaves search mode.
+- Toggling the "Include subfolders" button on with a typed query starts the recursive search at once; typing with it on relaunches the search per change without accumulating results; turning it off cancels any running recursive search and returns to filtering the current listing; Enter with it on also starts the recursive search.
 - Hidden files appear only when hidden files are visible.
 - The cap stops at exactly 10,000 displayed results with a visible notice.
 - Esc restores the pre-search view and selection.
@@ -590,7 +592,7 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 - Drag a tab to reorder; middle-click closes; `+` button opens a tab at the active pane's location.
 - Keyboard: Ctrl+T/W/Tab/Shift+Tab/1..9; F3 split; Alt+1/2 pane focus; F6 cycles focus regions (path bar → sidebar → view → other pane → status).
 - Clicking a pane focuses it; the split divider and pane borders are keyboard-focusable (F6) and resizable with arrows.
-- Tab context menu: Close, Close others (later), Duplicate (later), Copy path.
+- Tab context menu (right-click a tab): Close tab, Close other tabs, Close tabs to the right, Duplicate tab.
 - The tab strip scrolls when overflowing; the active tab is always scrolled into view.
 
 ---
@@ -634,6 +636,8 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `views.default_sort_direction` | `asc` \| `desc` | `asc` | Sort direction. |
 | `search.recursive_default` | bool | false | Start searches recursively. |
 | `navigation.terminal` | string \| `auto` | `auto` | Terminal command (see §11). |
+| `favorites.paths` | array of strings | `[]` | Pinned sidebar folders: absolute paths in insertion order (see §1.1). Hand-editable; relative paths and non-folders are ignored on load. |
+| `icon-overrides.*` | string map | `{}` | Custom sidebar icons: target key -> file name inside `<state_dir>/icons/`. Keys are `path:<normalized absolute folder>`, `uuid:<filesystem UUID>` or `mount:<mount point>`; values must be plain file names. Hand-editable; path-like values are ignored on load (see §1.1). |
 | `keymap.override` | table | `{}` | Action → chord overrides (docs/shortcuts.md). |
 
 - Changes apply immediately where safe; language changes apply after the dialog closes (no restart).
@@ -675,14 +679,14 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 
 ### 11.5 Open terminal
 
-- `F4` opens a terminal in the active pane's directory; folder context menu "Open Terminal Here".
+- `F4` opens a terminal in the active pane's directory; the context menu opens it in the clicked folder (a file's parent folder for files), and from a sidebar row in that row's folder.
 - Terminal resolution order: `navigation.terminal` setting → `$TERMINAL` → `xdg-terminal-exec` → `konsole` → `gnome-terminal` → `kitty` → `alacritty` → `xterm`. The first found on `PATH` wins. Each terminal uses its documented exec form (`konsole --workdir <dir>`, `gnome-terminal --working-directory=<dir>`); for generic terminals, `sh -c 'cd <dir> && exec $SHELL'`.
 - None found → error dialog "No terminal application was found. Set one in Settings." with a Settings button.
 - The terminal command is fully configurable; a "Detect" button fills in the first found.
 
 ### 11.6 Desktop entry, icon, default file manager
 
-- Ships `cajonera.desktop` (`MimeType=inode/directory;`, `Exec=cajonera %u`), an application icon, and hicolor icons at standard sizes.
+- Ships `cajonera.desktop` (`MimeType=inode/directory;`, `Exec=cajonera %f`), an application icon, and hicolor icons at standard sizes. An explicit local folder becomes active while preserving restored tabs.
 - "Set as default file manager" in Settings runs `xdg-mime default cajonera.desktop inode/directory` **only after** a confirmation dialog ("This changes the default file manager for your user account. Continue?"). Never automatic. Result success/failure is reported.
 - The app does not change any other system default.
 - Windows: the installer offers (unchecked by default) registering as a handler; no registry changes at runtime.
@@ -690,7 +694,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 **Acceptance criteria**
 - Opening a `.png` launches the OS default viewer.
 - "Set as default" changes `mimeapps.list` only after confirmation.
-- F4 opens a terminal in the active pane's folder, not in the selected folder (unless invoked from that folder's context menu).
+- F4 opens a terminal in the active pane's folder; from an entry's context menu it opens in that entry's folder (or parent folder for a file).
 - With no terminal installed, F4 shows the error with a Settings link.
 - Unplugging a browsed USB drive shows an error panel and Home is one click away.
 
@@ -737,3 +741,13 @@ Explicitly **not** in v1:
 - Following the system UI language automatically (English is the default; Spanish is selectable).
 
 **Later list (ordered by expected value):** SFTP/SMB, archive browsing, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, tab tear-out/multi-window session, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
+
+---
+
+## Pending tasks
+
+User-requested follow-ups, outside the normative specification above:
+
+- [ ] Record a comparison video: run the same search (same folder tree and query) in Windows Explorer and in Cajonera, timing each search from start to finished results. Requires a Windows environment for Explorer.
+- [ ] Visually review and polish the properties dialog in a fresh build. Already built — not from scratch: `properties::open_properties` / `properties::view` in `crates/cajonera/src/views/shell/properties.rs` (centered modal, §4.16); check layout and readability and refine as needed.
+- [ ] Make Cajonera run on Windows (future task, beyond the Linux/Plasma v1 target; Windows is currently only a platform frontier in the code, and some features such as freedesktop theme icons are Unix-only today). No scope or date committed yet.

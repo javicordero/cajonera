@@ -465,7 +465,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
 | Region | Content |
 |---|---|
-| Sidebar | Places (Home, Desktop, Documents, Downloads, Pictures, Videos), Devices/Drives, Favorites, Trash; collapsible sections; free-space hint |
+| Sidebar | Favorites (user-pinned folders from config), Devices/Drives, Trash; collapsible sections; free-space hint |
 | Toolbar | Back/forward/up, breadcrumb segments, editable path bar, search field, view-mode toggle, new tab, split, overflow menu |
 | Tab strip | Keyed tabs with close buttons; drag reorder; active tab |
 | Main area | Active tab's pane tree; each pane has its own file view and optional header |
@@ -588,7 +588,7 @@ Listing batches are 256 entries and 512 metadata updates. Search batches are 256
 
 - Every navigation gets a new `Generation`. The listing pool keeps one slot per `PaneId` with a `TaskGuard`; a new `ListDir` for a pane begins a new generation there and the previous worker stops between entries. Results whose generation no longer matches are dropped.
 - A new search cancels the previous one (`SearchId` + generation).
-- Navigating a pane cancels its thumbnail requests by generation (`cancel_before`); in-flight decodes finish but their results are dropped.
+- A pane drops pending thumbnail correlations when starting a new listing. An old decode may finish, but its result cannot populate a new listing. The service also supports explicit generation cancellation and closes its queue on shutdown.
 - Operations have explicit cancellation (`CancelOp`); a conflict wait is cancellable.
 - Thumbnail work checks its generation before decoding and again before delivering a result.
 
@@ -705,9 +705,9 @@ An index must be maintained against external changes, permissions, removals and 
 visible row requests thumb
   → app sends Command::Thumb { key, source, class, generation }
   → thumbnail queue (bounded, priority = visible first, stale generations dropped)
-  → worker: stat/validate → check disk cache → decode with limits → EXIF orientation
-           → fast_image_resize to class → encode PNG → write cache atomically
-  → UiEvent::ThumbReady { bytes } → app uploads via ImageCache::load_keyed → El::pixels_fit
+  → worker: stat/validate → check disk cache → on miss render within limits
+           → recheck source identity → write PNG atomically
+  → UiEvent::ThumbReady { bytes } → pane matches generation → lazy PNG decode to Pixels
 ```
 
 ### 9.2 Cache layout and bounds
@@ -716,11 +716,12 @@ visible row requests thumb
 - Path: `$XDG_CACHE_HOME/cajonera/thumbnails/<2-char shard>/<hash>.png`.
 - Classes: 128, 256, 512 px on the long edge; never upscale.
 - Disk cap 512 MiB, LRU eviction at startup and when exceeding the cap.
-- In-memory decoded thumbnails are bounded by Rune's `ImageCache` plus an app-level 256 MiB LRU of image keys shared by all panes.
+- Each pane holds up to 64 PNG keys in insertion order. Evicting a key also releases its decoded pixels and path associations. On re-listing, paths need fresh metadata keys. Cache reads are capped at 2 MiB and checked for PNG framing and class dimensions before lazy decoding.
 
 ### 9.3 Safety and fallbacks
 
-- Decode only after checking dimensions and total pixels (`image::Limits`), with a hard source cap of 256 MiB and a pixel-count cap. Files above the 100 MiB thumbnail eligibility limit still get the type icon (features §2.4).
+- Source cap: 100 MiB (8 MiB for SVG). Raster limits: 16,384 px per side and 33,554,432 pixels. Check recognized headers early, apply decoder limits and check the decoded dimensions. Resize RGB8 before expanding to RGBA.
+- Linux uses up to two thumbnail workers by default. Cache misses and text previews run in child processes of the same executable before Rune startup. Each child has limits of 384 MiB virtual address space, 5 CPU seconds and 2 MiB file output. The parent kills and reaps on cancellation or an 8 s timeout. Filesystem access remains unrestricted by this mechanism.
 - SVG via `resvg` with no external resource loading.
 - Treat every decoder as hostile; a failed decode falls back to the MIME icon and is cached as a negative result for the session.
 - Formats in v1: raster images (`image`: PNG/JPEG/GIF/WebP/BMP/ICO/TIFF) and SVG. PDF/HEIC/JPEG XL/video are optional features later.
@@ -744,7 +745,9 @@ notify events → debouncer (pair renames, coalesce bursts) → self-event filte
               → UiEvent::DirChanged { pane, path, event }
 ```
 
-Events applied to the UI model: Created, Removed, Renamed, Modified, Rescan (overflow), each carrying a path; the UI updates `DirectoryModel` in place, preserves selection by path, and re-sorts only when the sort key is affected.
+After suppression, more than 64 changes in a batch yield a single Rescan. Overflow takes priority even at the end of the batch. The UI collects dirty pane IDs and requests one fresh listing per dirty pane after draining events. Selection is keyed by path.
+
+On Linux, a selected directory in a complete listing can trigger one speculative read after 350 ms of stability. A background job checks the local mount type and opens without following symlinks. It reads up to 128 entries with a cooperative 20 ms budget. Navigation always obtains a fresh listing.
 
 ### 10.3 Self-event suppression
 
@@ -767,7 +770,7 @@ Before an operation, its destination roots are registered with the `OpId`. Watch
 |---|---|
 | Config | `$XDG_CONFIG_HOME/cajonera/config.toml` (default `~/.config/cajonera/`) |
 | Cache | `$XDG_CACHE_HOME/cajonera/` (thumbnails, icon cache manifests) |
-| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `journal/<job>.jsonl`, logs) |
+| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, logs) |
 | Data | `$XDG_DATA_HOME/cajonera/` (reserved; no database in v1) |
 
 `directories`/`xdg` provide these paths on Linux; `platform` maps them on Windows later.
@@ -796,8 +799,8 @@ Only the last focused window is restored; extra windows are later. Favorites liv
 - **Default applications:** `open` (xdg-open chain, which includes KDE's `kde-open`) for "Open"; "Open with" lists desktop entries parsed by `freedesktop-desktop-entry` and launches their `Exec` as argv (never through a shell), honoring `TryExec`, `NoDisplay`, `OnlyShowIn`, localized names and field codes.
 - **Icons:** `freedesktop-icons` with the active theme (Breeze on KDE), hicolor fallback, cached.
 - **Trash:** `trash` crate (FreeDesktop spec); Trash entry in the sidebar; restore view.
-- **Mounts/devices:** `/proc/self/mountinfo` decides what exists, `sysinfo` adds capacity/removable and `statvfs` fills tmpfs mounts; udisks2 signals over zbus on its listener thread for hotplug/mount changes; labels, filesystem type, free space, removable flag. `mount()`, `unmount()` and `eject()` go through udisks2 and require confirmation in the UI (polkit may prompt); without udisks2 only the mounted filesystems are shown.
-- **Portals:** availability is a zbus name check for `org.freedesktop.portal.Desktop` on the session bus, never assumed. `ashpd` is not a dependency, so OpenURI is called directly over zbus; otherwise the `open` (xdg-open) chain is used. File-chooser/trash portals are not used in v1 yet.
+- **Mounts/devices:** `/proc/self/mountinfo` decides what exists, `sysinfo` adds capacity/removable and `statvfs` fills tmpfs mounts; udisks2 signals over zbus on its listener thread for hotplug/mount changes; labels, filesystem type, free space, removable flag, filesystem UUID (`/dev/disk/by-uuid`) and backing device path. `mount()`, `unmount()` and `eject()` go through udisks2 and require confirmation in the UI (polkit may prompt); without udisks2 only the mounted filesystems are shown.
+- **Portals:** availability is a zbus name check for `org.freedesktop.portal.Desktop` on the session bus, never assumed. `ashpd` is not a dependency, so OpenURI is called directly over zbus; otherwise the `open` (xdg-open) chain is used. The native file chooser for custom sidebar icons uses Rune's `native-file-dialog` feature (the `rfd` dependency is enabled for that feature only; on Linux it speaks the FileChooser portal over zbus).
 - **Terminal:** config template with `%d`; resolution order `navigation.terminal` → `$TERMINAL` → `xdg-terminal-exec` → `konsole` → `gnome-terminal` → `kitty` → `alacritty` → `xterm` (first found on `PATH` wins). Spawn argv with `current_dir`, detached.
 - **KDE specifics:** Breeze icons, Konsole, KDE default-app chooser; Rune uses client-side decorations on Wayland (`sctk-adwaita`), which is a visual check item on Plasma. No KIO dependency, no global menu.
 - **`.desktop` entry** (`assets/linux/cajonera.desktop`):
@@ -808,10 +811,10 @@ Type=Application
 Name=Cajonera
 GenericName=File Manager
 Comment=A fast, lightweight and modern native file manager built with Rust and Rune.
-Exec=cajonera %U
+Exec=cajonera %f
 Icon=cajonera
 Terminal=false
-Categories=Utility;FileManager;System;
+Categories=System;FileTools;FileManager;
 MimeType=inode/directory;
 Keywords=files;folders;explorer;manager;
 StartupNotify=true

@@ -78,7 +78,7 @@ cargo build --release -p cajonera
 ~/.local/bin/cajonera
 ```
 
-El instalador escribe en `~/.local` por defecto (`PREFIX` lo cambia) e instala el binario, la entrada de escritorio y los iconos de hicolor. Si `~/.local/bin` no está en tu `PATH`, la entrada de escritorio (`Exec=cajonera`) no resolverá.
+El instalador escribe en `~/.local` por defecto (`PREFIX` lo cambia) e instala el binario, la entrada de escritorio y los iconos de hicolor. El lanzador usa la ruta absoluta. Para abrir las carpetas locales con Cajonera, responde `y` cuando lo pregunte el instalador. También puedes elegirla después en KDE Plasma desde **Preferencias del sistema → Aplicaciones → Aplicaciones predeterminadas → Gestor de archivos**.
 
 <details>
 <summary>Ejecutar el ciclo de desarrollo de Rune</summary>

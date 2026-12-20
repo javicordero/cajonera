@@ -74,8 +74,7 @@ It installs into `~/.local` by default (override with `PREFIX=/some/prefix`):
 - `$PREFIX/share/applications/cajonera.desktop`
 - `$PREFIX/share/icons/hicolor/{16x16,...,512x512,scalable}/apps/cajonera.*`
 
-Rerunning it is safe (idempotent). If `~/.local/bin` is not on `PATH`, the
-desktop entry's `Exec=cajonera` will not resolve; the script warns about this.
+Rerunning it is safe (idempotent). The installed launcher uses an absolute executable path and `%f` for one local folder, even when Plasma has a different `PATH`.
 Use `CAJONERA_BINARY=/path/to/cajonera` to install a binary from elsewhere.
 
 ## KDE integration

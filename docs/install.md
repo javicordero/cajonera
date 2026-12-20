@@ -40,7 +40,7 @@ cargo build --release
 ./packaging/install.sh
 ```
 
-It installs into `~/.local` by default (override with `PREFIX=/some/prefix`) and is idempotent. `CAJONERA_BINARY=/path/to/cajonera` installs a binary from elsewhere. If `~/.local/bin` is not on `PATH`, the desktop entry's `Exec=cajonera` will not resolve.
+It installs into `~/.local` by default (override with `PREFIX=/some/prefix`) and is idempotent. `CAJONERA_BINARY=/path/to/cajonera` installs a binary from elsewhere. The launcher uses the absolute executable path and accepts one local folder (`%f`).
 
 Smoke test performed: two runs with a fake binary and `PREFIX=/tmp/...` both succeeded (idempotent), installing the binary (755), the desktop entry and the 9 icons (644), generating a valid `mimeinfo.cache` (`inode/directory=cajonera.desktop`), and writing no `mimeapps.list` without a TTY confirmation. A real install on a Plasma session is **PENDING**.
 
@@ -59,13 +59,13 @@ makepkg -si
 
 ## Set as default file manager (explicit action only)
 
-Cajonera **never** changes your file associations on its own. The planned v1 Settings action *Set default file manager* explains the change, asks for confirmation and only then writes the user-level association:
+The interactive installer asks whether to open local folders in Cajonera. The default is No. With confirmation, it backs up an existing user `mimeapps.list` before setting `inode/directory`. Package installs and unattended installs leave the choice to the user. On Plasma choose **System Settings → Applications → Default Applications → File Manager** or run:
 
 ```sh
 xdg-mime default cajonera.desktop inode/directory
 ```
 
-It backs up `~/.config/mimeapps.list` first. On KDE Plasma the system component chooser may still take precedence; Cajonera links to it instead of overriding it. No system-wide changes are made. **PENDING:** the Settings dialog is not implemented yet; the core `desktop::mimeapps` writer exists and is tested.
+The command alone does not back up your settings. Check the result with `xdg-mime query default inode/directory`. KDE settings can take precedence. The in-app Settings action is still pending.
 
 ## Configuration and data locations
 

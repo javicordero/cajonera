@@ -78,7 +78,7 @@ cargo build --release -p cajonera
 ~/.local/bin/cajonera
 ```
 
-The install script writes to `~/.local` by default (`PREFIX` overrides it) and installs the binary, the desktop entry and the hicolor icons. If `~/.local/bin` is not on your `PATH`, the desktop entry's `Exec=cajonera` will not resolve.
+The install script writes to `~/.local` by default (`PREFIX` overrides it) and installs the binary, the desktop entry and the hicolor icons. The launcher uses the absolute path. To open local folders in Cajonera, answer `y` when the installer asks. To choose it later in KDE Plasma, go to **System Settings → Applications → Default Applications → File Manager**.
 
 <details>
 <summary>Run the Rune dev loop</summary>
