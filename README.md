@@ -9,24 +9,40 @@
 
 <p align="center"><strong>Every folder in its drawer.</strong></p>
 
-<p align="center">Native file manager for Linux · Project #003 in <em>My PC, My Software</em></p>
+<p align="center">Native file manager for Linux and Windows · Pre-alpha · Project #003 in <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="docs/platform-linux.md"><img alt="Linux · Wayland" src="https://img.shields.io/badge/Linux-Wayland-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.1.0"><img alt="Linux · 0.1.0" src="https://img.shields.io/badge/Linux-0.1.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.1.0"><img alt="Windows x64 · 0.1.0" src="https://img.shields.io/badge/Windows_x64-0.1.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/features.md"><img alt="v0.1.0 · in development" src="https://img.shields.io/badge/v0.1.0-in_development-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.1.0.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
 <p align="center"><b>English</b> · <a href="README.es.md">Español</a></p>
 
 <p align="center">
-  <a href="#my-pc-my-software">The project</a> · <a href="#install-with-ai">Install with AI</a> · <a href="#manual-installation">Manual installation</a> · <a href="#highlights">Highlights</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#performance">Performance</a> · <a href="#documentation">Documentation</a>
+  <a href="#download-cajonera-010">Download</a> · <a href="#my-pc-my-software">The project</a> · <a href="#install-with-ai">Install with AI</a> · <a href="#manual-installation">Manual installation</a> · <a href="#highlights">Highlights</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#performance">Performance</a> · <a href="#documentation">Documentation</a>
 </p>
 
-**Status:** v0.1.0, v1 in development. There are no releases yet; build it from source. Linux is the primary target, with Arch Linux, KDE Plasma and Wayland as the reference desktop. Packaging scripts for Linux (tarball, .deb, AppImage) and a per-user Windows x64 installer exist for local builds; nothing is published yet.
+**Status:** v0.1.0 is the first public release, still pre-alpha while v1 is in development. Linux is the primary target, with Arch Linux, KDE Plasma and Wayland as the reference desktop; Windows x64 packages are experimental until validated on a physical Windows machine. See [Release notes](docs/release-notes-0.1.0.md) or build from source below.
 
 **Try it from a checkout:** build with `cargo build --release -p cajonera`, run `./target/release/cajonera` and press `Ctrl+T` for a second tab. `F11` opens the preview panel for the selected file.
+
+## Download Cajonera 0.1.0
+
+First public release, still pre-alpha (0.1.0, not 1.0). Linux artifacts are built on Ubuntu 24.04 (glibc 2.39 or later); the product target remains Arch Linux + KDE Plasma 6 + Wayland, whose validation on the real target machine is still pending. On Windows the installer is unsigned, so SmartScreen may warn, and native Windows validation is pending.
+
+| Platform | Direct download |
+| --- | --- |
+| Windows x64 | [Installer (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.1.0/Cajonera-0.1.0-x64-setup.exe) |
+| Debian / Ubuntu amd64 | [Package (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.1.0/cajonera_0.1.0-1_amd64.deb) |
+| Linux x86_64 | [Per-user install (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.1.0/Cajonera-0.1.0-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.1.0/Cajonera-0.1.0-x86_64.AppImage) |
+
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.1.0/SHA256SUMS) · [Release notes](docs/release-notes-0.1.0.md)
+
+The Windows installer and Linux per-user tarball are managed installs and can check for signed updates in the app. The .deb updates with your package manager and the AppImage by downloading the new file; your configuration is kept either way.
 
 ## My PC, My Software
 

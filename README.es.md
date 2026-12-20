@@ -9,24 +9,40 @@
 
 <p align="center"><strong>Cada carpeta en su cajón.</strong></p>
 
-<p align="center">Gestor de archivos nativo para Linux · Proyecto #003 de <em>My PC, My Software</em></p>
+<p align="center">Gestor de archivos nativo para Linux y Windows · Pre-alfa · Proyecto #003 de <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="docs/platform-linux.md"><img alt="Linux · Wayland" src="https://img.shields.io/badge/Linux-Wayland-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.1.0"><img alt="Linux · 0.1.0" src="https://img.shields.io/badge/Linux-0.1.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.1.0"><img alt="Windows x64 · 0.1.0" src="https://img.shields.io/badge/Windows_x64-0.1.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/features.md"><img alt="v0.1.0 · en desarrollo" src="https://img.shields.io/badge/v0.1.0-in_development-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.1.0.md"><img alt="Pre-alfa" src="https://img.shields.io/badge/Pre--alfa-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <b>Español</b></p>
 
 <p align="center">
-  <a href="#my-pc-my-software">El proyecto</a> · <a href="#instalar-con-ia">Instalar con IA</a> · <a href="#instalación-manual">Instalación manual</a> · <a href="#funciones-destacadas">Funciones destacadas</a> · <a href="#atajos">Atajos</a> · <a href="#rendimiento">Rendimiento</a> · <a href="#documentación">Documentación</a>
+  <a href="#descargar-cajonera-010">Descargar</a> · <a href="#my-pc-my-software">El proyecto</a> · <a href="#instalar-con-ia">Instalar con IA</a> · <a href="#instalación-manual">Instalación manual</a> · <a href="#funciones-destacadas">Funciones destacadas</a> · <a href="#atajos">Atajos</a> · <a href="#rendimiento">Rendimiento</a> · <a href="#documentación">Documentación</a>
 </p>
 
-**Estado:** v0.1.0, v1 en desarrollo. Aún no hay versiones publicadas; se compila desde el código fuente. Linux es el objetivo principal, con Arch Linux, KDE Plasma y Wayland como escritorio de referencia. Hay scripts de empaquetado para Linux (tarball, .deb, AppImage) y un instalador por usuario para Windows x64 para compilaciones locales; todavía no hay nada publicado.
+**Estado:** v0.1.0 es la primera release pública, todavía pre-alfa mientras v1 sigue en desarrollo. Linux es el objetivo principal, con Arch Linux, KDE Plasma y Wayland como escritorio de referencia; los paquetes de Windows x64 son experimentales hasta validarse en una máquina Windows física. Consulta las [notas de la versión](docs/release-notes-0.1.0.md) o compila desde el código fuente.
 
 **Pruébalo desde una copia:** compila con `cargo build --release -p cajonera`, ejecuta `./target/release/cajonera` y pulsa `Ctrl+T` para abrir una segunda pestaña. `F11` abre el panel de vista previa del archivo seleccionado.
+
+## Descargar Cajonera 0.1.0
+
+Primera release pública, todavía pre-alfa (0.1.0, no 1.0). Los artefactos Linux están compilados en Ubuntu 24.04 (glibc 2.39 o posterior); la plataforma objetivo sigue siendo Arch Linux + KDE Plasma 6 + Wayland, cuya validación en la máquina real está aún pendiente. En Windows el instalador no está firmado, así que SmartScreen puede avisar, y la validación nativa en Windows sigue pendiente.
+
+| Plataforma | Descarga directa |
+| --- | --- |
+| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.1.0/Cajonera-0.1.0-x64-setup.exe) |
+| Debian / Ubuntu amd64 | [Paquete (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.1.0/cajonera_0.1.0-1_amd64.deb) |
+| Linux x86_64 | [Instalación por usuario (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.1.0/Cajonera-0.1.0-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.1.0/Cajonera-0.1.0-x86_64.AppImage) |
+
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.1.0/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.1.0.md)
+
+El instalador de Windows y el tarball por usuario de Linux son instalaciones gestionadas y pueden buscar actualizaciones firmadas en la app. El .deb se actualiza con el gestor de paquetes y el AppImage descargando el archivo nuevo; tu configuración se conserva en ambos casos.
 
 ## My PC, My Software
 
