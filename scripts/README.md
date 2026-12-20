@@ -83,6 +83,13 @@ find /var/tmp/cajonera-quick -maxdepth 1 -mindepth 1 | sort
 find /var/tmp/cajonera-quick/small-10 -type f | wc -l
 ```
 
+## Search comparison (`compare-search.py`)
+
+See [Search latency on Linux](../docs/research/search-latency.md) for the
+release builds, fixture and timing boundaries. Run the comparison from
+the filesystem to be measured; it creates and removes 50,000 empty files
+under a temporary directory there.
+
 ## Measuring (`measure.sh`)
 
 A reproducible measurement runner for the real target machine
