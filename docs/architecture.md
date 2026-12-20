@@ -15,7 +15,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 **Decisions that shape everything else:**
 
 1. **Rune is the only UI toolkit.** No GTK/Qt/egui/Iced/Electron/Tauri. Native Rust modules do filesystem and desktop work; Rune renders and handles input.
-2. **Linux first.** Arch Linux + KDE Plasma + Wayland is the primary target. Windows support is kept possible through small `cfg` modules, but v1 does not design around Windows.
+2. **Linux first.** Arch Linux + KDE Plasma + Wayland is the primary target. Windows x64 also builds and has a per-user installer for packaging, kept behind small `cfg` modules; v1 does not design its native integration around Windows yet.
 3. **The UI thread never blocks.** All filesystem IO, decoding, watching and D-Bus work runs on worker threads; results reach the UI as events over bounded channels.
 4. **Two crates, one product.** `cajonera-core` holds all file-manager logic as plain Rust with no Rune dependency; `cajonera` is the thin Rune application. This keeps the hard logic testable without a window or a GPU.
 5. **No speculative abstraction.** Platform code is `cfg`-selected modules, not a trait hierarchy. A third crate is only justified when Windows support actually grows.
@@ -824,7 +824,9 @@ StartupNotify=true
 
 ### 12.2 Windows later
 
-Keep the same core APIs and swap the platform module: drive letters and volumes instead of mounts, `Recycle Bin` instead of XDG trash, `ShellExecute`/`open` and registry associations instead of desktop entries, `ReadDirectoryChangesW` through the same `notify` API, Windows Terminal/`cmd` instead of Konsole, `\\?\` long paths with `dunce` display, junctions and sharing violations handled explicitly, system theme/DPI instead of XDG portals. No XDG paths, no `.desktop`, no udisks. v1 only needs the `cfg` boundary to exist; Windows code is not written until the Linux product is solid.
+Windows x64 builds (including the `cfg` platform boundary) and has a per-user
+Inno Setup installer in `packaging/`, while its native integration remains
+pending. Keep the same core APIs and swap the platform module: drive letters and volumes instead of mounts, `Recycle Bin` instead of XDG trash, `ShellExecute`/`open` and registry associations instead of desktop entries, `ReadDirectoryChangesW` through the same `notify` API, Windows Terminal/`cmd` instead of Konsole, `\\?\` long paths with `dunce` display, junctions and sharing violations handled explicitly, system theme/DPI instead of XDG portals. No XDG paths, no `.desktop`, no udisks. v1 only needs the `cfg` boundary to exist; Windows code is not written until the Linux product is solid.
 
 ---
 
@@ -1003,4 +1005,4 @@ M0 (skeleton) is long done: the app integrates the full pipeline today, so the t
 Only two decisions could change the plan; both have a proposal:
 
 1. **Rune rev:** the plan pins `45c195d…` (the researched rev). If the orchestrator prefers a newer `dev` rev, it must be re-researched and all pins updated together.
-2. **Linux distribution target:** the plan ships an Arch PKGBUILD plus a portable binary first. If AppImage or Flatpak is required for v1, packaging work (W16) grows.
+2. **Distribution targets:** Linux has local packaging scripts for a portable tarball, a `.deb` and an AppImage (plus an unpublished Arch PKGBUILD); Windows x64 has a per-user Inno Setup installer and the release workflow matrix covers both platforms. No release is published yet; licensing, a real upstream URL and native validation remain pending.

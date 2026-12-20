@@ -24,7 +24,7 @@
   <a href="#my-pc-my-software">The project</a> · <a href="#install-with-ai">Install with AI</a> · <a href="#manual-installation">Manual installation</a> · <a href="#highlights">Highlights</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#performance">Performance</a> · <a href="#documentation">Documentation</a>
 </p>
 
-**Status:** v0.1.0, v1 in development. There are no releases yet; build it from source. Linux is the primary target, with Arch Linux, KDE Plasma and Wayland as the reference desktop.
+**Status:** v0.1.0, v1 in development. There are no releases yet; build it from source. Linux is the primary target, with Arch Linux, KDE Plasma and Wayland as the reference desktop. Packaging scripts for Linux (tarball, .deb, AppImage) and a per-user Windows x64 installer exist for local builds; nothing is published yet.
 
 **Try it from a checkout:** build with `cargo build --release -p cajonera`, run `./target/release/cajonera` and press `Ctrl+T` for a second tab. `F11` opens the preview panel for the selected file.
 
@@ -79,6 +79,27 @@ cargo build --release -p cajonera
 ```
 
 The install script writes to `~/.local` by default (`PREFIX` overrides it) and installs the binary, the desktop entry and the hicolor icons. The launcher uses the absolute path. To open local folders in Cajonera, answer `y` when the installer asks. To choose it later in KDE Plasma, go to **System Settings → Applications → Default Applications → File Manager**.
+
+<details>
+<summary>Build the release packages locally</summary>
+
+On Linux, after `cargo build --release --locked -p cajonera`:
+
+```sh
+bash packaging/linux/build-tarball.sh --skip-build
+bash packaging/linux/build-deb.sh --skip-build
+bash packaging/linux/build-appimage.sh --skip-build
+```
+
+On Windows x64, with Inno Setup 6:
+
+```powershell
+.\packaging\build-installer.ps1 -SkipBuild
+```
+
+Outputs land in `packaging/linux/out/` and `packaging/out/`. The workflows build both platforms for future tags, but there are no public releases yet. See [Packaging](packaging/README.md).
+
+</details>
 
 <details>
 <summary>Run the Rune dev loop</summary>

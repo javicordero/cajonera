@@ -24,7 +24,7 @@
   <a href="#my-pc-my-software">El proyecto</a> · <a href="#instalar-con-ia">Instalar con IA</a> · <a href="#instalación-manual">Instalación manual</a> · <a href="#funciones-destacadas">Funciones destacadas</a> · <a href="#atajos">Atajos</a> · <a href="#rendimiento">Rendimiento</a> · <a href="#documentación">Documentación</a>
 </p>
 
-**Estado:** v0.1.0, v1 en desarrollo. Aún no hay versiones publicadas; se compila desde el código fuente. Linux es el objetivo principal, con Arch Linux, KDE Plasma y Wayland como escritorio de referencia.
+**Estado:** v0.1.0, v1 en desarrollo. Aún no hay versiones publicadas; se compila desde el código fuente. Linux es el objetivo principal, con Arch Linux, KDE Plasma y Wayland como escritorio de referencia. Hay scripts de empaquetado para Linux (tarball, .deb, AppImage) y un instalador por usuario para Windows x64 para compilaciones locales; todavía no hay nada publicado.
 
 **Pruébalo desde una copia:** compila con `cargo build --release -p cajonera`, ejecuta `./target/release/cajonera` y pulsa `Ctrl+T` para abrir una segunda pestaña. `F11` abre el panel de vista previa del archivo seleccionado.
 
@@ -79,6 +79,27 @@ cargo build --release -p cajonera
 ```
 
 El instalador escribe en `~/.local` por defecto (`PREFIX` lo cambia) e instala el binario, la entrada de escritorio y los iconos de hicolor. El lanzador usa la ruta absoluta. Para abrir las carpetas locales con Cajonera, responde `y` cuando lo pregunte el instalador. También puedes elegirla después en KDE Plasma desde **Preferencias del sistema → Aplicaciones → Aplicaciones predeterminadas → Gestor de archivos**.
+
+<details>
+<summary>Generar los paquetes de release en local</summary>
+
+En Linux, después de `cargo build --release --locked -p cajonera`:
+
+```sh
+bash packaging/linux/build-tarball.sh --skip-build
+bash packaging/linux/build-deb.sh --skip-build
+bash packaging/linux/build-appimage.sh --skip-build
+```
+
+En Windows x64, con Inno Setup 6:
+
+```powershell
+.\packaging\build-installer.ps1 -SkipBuild
+```
+
+La salida queda en `packaging/linux/out/` y `packaging/out/`. Los workflows compilan ambas plataformas para futuras etiquetas, pero aún no hay releases públicas. Consulta [Empaquetado](packaging/README.md).
+
+</details>
 
 <details>
 <summary>Ejecutar el ciclo de desarrollo de Rune</summary>

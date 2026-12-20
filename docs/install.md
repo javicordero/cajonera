@@ -1,19 +1,20 @@
 # Installing Cajonera
 
-**Status (2026-12-12):** v1 is in development and there are no releases yet. Packaging has been **verified locally** on WSL2 Arch Linux (the Arch package builds), but there is **no publishable package and no release**: the PKGBUILD still has a placeholder `source`, `url="https://example.invalid/cajonera"`, `sha256sums=('SKIP')` and `license=('custom')` with no LICENSE file. The built package was never installed and is unsigned, and nothing is published (no AUR, no release tarball, no signature).
+**Status:** v1 is in development and there are no releases yet. Linux release packaging scripts build a portable tarball, a `.deb` and an AppImage, and `packaging/build-installer.ps1` builds a per-user Windows x64 installer with Inno Setup 6; see [Packaging](../packaging/README.md). Nothing is published (no AUR package, no release artifacts, no signature). The Arch `PKGBUILD` remains an unpublished template with a placeholder `source`, `url="https://example.invalid/cajonera"`, `sha256sums=('SKIP')` and `license=('custom')` with no LICENSE file. Windows x64 builds and packaging are experimental until validated on a physical Windows machine.
 
 ## Requirements
 
 - **Rust toolchain 1.100.1.** It is pinned in `rust-toolchain.toml`; [rustup](https://rustup.rs/) installs and selects it automatically.
 - **Rune UI framework.** Fetched from git at the pinned rev by Cargo during the build (see [build.md](build.md)); no manual step.
 - **Linux:** `libxkbcommon` and `wayland` (the two `depends` declared by the Arch package, verified by real library load), plus a working Vulkan graphics driver.
-- **Windows:** a development target only for now (see [build.md](build.md)).
+- **Windows x64:** MSVC toolchain and Windows SDK to build; Inno Setup 6 to make the installer. Native Windows validation is pending (see [build.md](build.md)).
 
 ## What is verified today
 
 - Building and running from source (below).
 - Building the Arch package locally with `makepkg --nodeps` (below). It was never installed.
 - `packaging/install.sh` smoke-tested twice into a temporary prefix: idempotent. Not verified in a real desktop session.
+- Local Linux release packaging scripts for the tarball, `.deb` and AppDir; Windows installer execution and native Windows integration remain pending (see [Packaging](../packaging/README.md)).
 
 ## Build from source
 
@@ -22,6 +23,26 @@ cargo build --release -p cajonera
 ```
 
 The binary is `target/release/cajonera` (`target\release\cajonera.exe` on Windows). See [build.md](build.md) for prerequisites, tests and troubleshooting.
+
+## Build release packages locally
+
+On Linux, the release scripts produce a per-user tarball, a Debian/Ubuntu `.deb` and a portable AppImage in `packaging/linux/out/`:
+
+```sh
+cargo build --release --locked -p cajonera
+bash packaging/linux/build-tarball.sh --skip-build
+bash packaging/linux/build-deb.sh --skip-build
+bash packaging/linux/build-appimage.sh --skip-build
+```
+
+On Windows x64, Inno Setup 6 builds the per-user installer in `packaging/out/`:
+
+```powershell
+cargo build --release --locked -p cajonera
+.\packaging\build-installer.ps1 -SkipBuild
+```
+
+The `.deb` installs system-wide under `/usr` and updates with the package manager; the tarball, Windows installer and signed updater channel are per-user managed installs; the AppImage is portable and updated by downloading a new file. The Windows installer is unsigned (SmartScreen may warn). See [Packaging](../packaging/README.md) for details.
 
 ## Install the binary, desktop entry and icons
 

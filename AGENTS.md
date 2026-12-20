@@ -21,11 +21,12 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   `45c195d24a0bd86f388a9f17d3a4446b45262c8f`, en
   `[workspace.dependencies]` y en cada entrada de `[patch.crates-io]` de
   `Cargo.toml`. No mezcles URLs ni revisiones.
-- Objetivo principal: Arch Linux + KDE Plasma + Wayland. Windows solo es una
-  frontera de plataforma en el código y el host de desarrollo actual; v1 no
-  diseña para Windows.
-- No hay CI (no existe `.github/`): no afirmes comprobaciones en CI. Las
-  puertas se ejecutan a mano.
+- Objetivo principal: Arch Linux + KDE Plasma + Wayland. Windows x64 también
+  es objetivo de compilación y empaquetado (instalador Inno por usuario); la
+  integración nativa de Windows sigue pendiente de validar en una máquina
+  física y v1 no diseña aún esa capa.
+- Hay workflows de CI y release en `.github/workflows/`; las puertas locales se
+  ejecutan a mano. No afirmes que CI esté en verde sin una ejecución real.
 
 ## Comandos y puertas
 
@@ -40,6 +41,10 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   (`docs/install.md`, `packaging/arch/PKGBUILD`).
 - Instalación local: `./packaging/install.sh` (`PREFIX=` y
   `CAJONERA_BINARY=`); paquete Arch: `makepkg --nodeps`, solo local.
+- Empaquetado Linux: `packaging/linux/build-{tarball,deb,appimage}.sh`
+  (salida en `packaging/linux/out/`); instalador Windows:
+  `packaging/build-installer.ps1` (salida en `packaging/out/`). Ver
+  `packaging/README.md`; los artefactos no se versionan.
 
 ## Iconos y cabecera del README
 

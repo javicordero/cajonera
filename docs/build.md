@@ -13,17 +13,16 @@
 - A working Vulkan graphics driver (Rune renders through wgpu).
 - On Arch Linux the package declares `libxkbcommon` and `wayland` as dependencies (verified by real library load); install those packages.
 
-**Windows (development host)**
+**Windows x64 (build and packaging target)**
 
-- rustup with the MSVC toolchain and the Visual Studio C++ build tools.
-- Windows is a development target in v1; the product target is Linux.
+- rustup with the MSVC toolchain, the Visual Studio C++ build tools and the Windows SDK (its `rc.exe` embeds the executable icon when present).
+- Inno Setup 6 for the per-user installer (`packaging/build-installer.ps1`).
+- Windows x64 build/package support exists alongside the Linux target; native validation of Windows integration remains pending, and the product target is Linux.
 
 ## Clone
 
-TODO: this checkout has no commits yet and no git remote configured, so the repository URL is not recorded here.
-
 ```sh
-git clone <repository-url> cajonera
+git clone https://github.com/javicordero/cajonera.git
 cd cajonera
 ```
 
@@ -42,6 +41,24 @@ cargo build --release -p cajonera
 ```
 
 The binary is written to `target/release/cajonera` (`target\release\cajonera.exe` on Windows). For a debug build use `cargo build -p cajonera`; `cargo run -p cajonera` builds and runs.
+
+## Packaging
+
+Release packaging for both platforms follows the suite pattern (see [packaging/README.md](../packaging/README.md)):
+
+```sh
+# Linux, after cargo build --release --locked -p cajonera
+bash packaging/linux/build-tarball.sh --skip-build
+bash packaging/linux/build-deb.sh --skip-build
+bash packaging/linux/build-appimage.sh --skip-build   # needs linuxdeploy + appimagetool
+```
+
+```powershell
+# Windows, after cargo build --release --locked -p cajonera
+.\packaging\build-installer.ps1 -SkipBuild
+```
+
+Linux artifacts land in `packaging/linux/out/` and the Windows installer in `packaging/out/`. The version comes from `[workspace.package]` in `Cargo.toml`; the workflow also checks `AppVersion` in `packaging/cajonera.iss`. No release has been published yet.
 
 ## Rune dev loop
 
