@@ -22,8 +22,8 @@
 //!
 //! - `notify-debouncer-full` coalesces raw backend bursts for a quiet period of 300 ms by
 //!   default (clamped to 250-500 ms) and pairs rename halves into one event.
-//! - Fine-grained events are never throttled away after that; dropping a create/remove
-//!   would desynchronize the model.
+//! - Small batches keep their paths. Larger batches request one throttled rescan
+//!   before path revalidation; a reported overflow takes priority.
 //! - Refresh-type events (`Overflow`, `Rescan`) pass through [`RefreshThrottle`]: the first
 //!   refresh is delivered immediately, then at most one refresh per 500 ms, and the most
 //!   recent buffered refresh is always delivered when the window elapses (Overflow wins over
@@ -539,20 +539,17 @@ impl Worker {
             // A registration expired after dropping events: reconcile them.
             self.request_refresh(FsEvent::Rescan);
         }
-        for debounced in events {
-            for event in normalize::normalize_notify_event(&debounced.event) {
-                if self.suppression.should_drop(&event, now) {
-                    continue;
-                }
-                // Paths can be gone by now (delete right after create, rename races):
-                // re-validate before the model applies anything.
-                for event in revalidate::revalidate(event) {
-                    match event {
-                        FsEvent::Overflow | FsEvent::Rescan => self.request_refresh(event),
-                        fine_grained => {
-                            if !self.deliver_fs(fine_grained) {
-                                return false;
-                            }
+        let events = events
+            .into_iter()
+            .flat_map(|e| normalize::normalize_notify_event(&e.event))
+            .filter(|event| !self.suppression.should_drop(event, now));
+        for change in compact_batch(events) {
+            for event in revalidate::revalidate(change) {
+                match event {
+                    FsEvent::Overflow | FsEvent::Rescan => self.request_refresh(event),
+                    fine_grained => {
+                        if !self.deliver_fs(fine_grained) {
+                            return false;
                         }
                     }
                 }
@@ -692,6 +689,28 @@ fn flush_coalesced(events: &Sender<WatchEvent>, pending: &mut Option<FsEvent>) -
     }
 }
 
+/// One queue's worth of mutations is cheaper to reconcile with a single
+/// authoritative scan. Keep consuming the iterator so suppression bookkeeping
+/// sees the tail and a late overflow still takes precedence.
+const MAX_FINE_EVENTS: usize = 64;
+
+fn compact_batch(events: impl Iterator<Item = FsEvent>) -> Vec<FsEvent> {
+    let mut batch = Vec::new();
+    let mut refresh = None;
+    for event in events {
+        if matches!(event, FsEvent::Overflow | FsEvent::Rescan) || batch.len() == MAX_FINE_EVENTS {
+            coalesce(&mut refresh, event);
+        } else if refresh.is_none() {
+            batch.push(event);
+        }
+    }
+    if let Some(event) = refresh {
+        vec![event]
+    } else {
+        batch
+    }
+}
+
 fn coalesce(pending: &mut Option<FsEvent>, next: FsEvent) {
     *pending = Some(match (pending.take(), next) {
         (Some(FsEvent::Overflow), _) | (_, FsEvent::Overflow) => FsEvent::Overflow,
@@ -707,6 +726,24 @@ mod tests {
 
     use crossbeam_channel::{RecvTimeoutError, bounded};
     use tempfile::tempdir;
+
+    #[test]
+    fn large_batches_skip_path_revalidation_and_preserve_overflow() {
+        let changes = |n| (0..n).map(|i| FsEvent::Modified(PathBuf::from(i.to_string())));
+        assert_eq!(
+            compact_batch(changes(MAX_FINE_EVENTS)).len(),
+            MAX_FINE_EVENTS
+        );
+        assert!(matches!(
+            compact_batch(changes(10_000)).as_slice(),
+            [FsEvent::Rescan]
+        ));
+        assert!(matches!(
+            compact_batch(changes(1000).chain([FsEvent::Overflow, FsEvent::Rescan])).as_slice(),
+            [FsEvent::Overflow]
+        ));
+        assert!(compact_batch(changes(0)).is_empty());
+    }
 
     fn start_service(poll: Option<Duration>) -> (WatcherService, Receiver<WatchEvent>) {
         let (tx, rx) = bounded(512);
