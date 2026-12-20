@@ -43,38 +43,108 @@ jobs:
 
   build:
     if: github.event_name == 'push' || !inputs.verify_only
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+            exe: cajonera
+          - os: windows-latest
+            platform: windows
+            exe: cajonera.exe
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate stable release identity
+      - name: Validate release identity
         env:
           PRIVATE_REPO: ${{ github.event.repository.private }}
+        shell: bash
         run: |
           set -eu
           [[ "$RUNE_UPDATE_KEY" =~ ^[0-9a-f]{64}$ ]]
-          version=$(python3 -c 'import tomllib; m=tomllib.load(open("Cargo.toml","rb")); print(m.get("workspace", m)["package"]["version"])')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "v$version" = "$GITHUB_REF_NAME"; fi
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          grep -Fqx "#define AppVersion \"$version\"" packaging/cajonera.iss
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            test "${tag_version%%-*}" = "$version"
+          fi
           # A private GitHub feed requires credentials that must never ship in a binary.
           if [[ "$PRIVATE_REPO" == false ]]; then
             echo "RUNE_UPDATE_FEED=https://github.com/$GITHUB_REPOSITORY/releases/latest/download" >> "$GITHUB_ENV"
           fi
-      - name: Install build dependencies
+      - if: runner.os == 'Linux'
+        name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --workspace
-      - run: cargo build --release --locked --bin "$APP"
-      - name: Stage Linux executable
+      - run: cargo build --release --locked -p cajonera
+      - if: runner.os == 'Linux'
+        name: Download AppImage tools
+        # Same pinned tools and strip workaround as Capturador's release.
+        run: |
+          set -eu
+          tools="$RUNNER_TEMP/appimage-tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage appimagetool-x86_64.AppImage
+          ./linuxdeploy-x86_64.AppImage --appimage-extract >/dev/null
+          cp "$(command -v strip)" squashfs-root/usr/bin/strip
+          printf '#!/bin/sh\nexec "%s/appimagetool-x86_64.AppImage" --appimage-extract-and-run "$@"\n' "$tools" > appimagetool
+          chmod +x appimagetool squashfs-root/usr/bin/linuxdeploy
+          echo "LINUXDEPLOY=$tools/squashfs-root/usr/bin/linuxdeploy" >> "$GITHUB_ENV"
+          echo "APPIMAGETOOL=$tools/appimagetool" >> "$GITHUB_ENV"
+      - if: runner.os == 'Linux'
+        name: Build Linux packages (tarball, .deb, AppImage)
+        run: |
+          bash packaging/linux/build-tarball.sh --skip-build
+          bash packaging/linux/build-deb.sh --skip-build
+          bash packaging/linux/build-appimage.sh --skip-build
+      - if: runner.os == 'Windows'
+        name: Show dependent DLLs (VC++ redistributable check)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $candidates = @()
+          $command = Get-Command dumpbin -ErrorAction SilentlyContinue
+          if ($command) { $candidates += $command.Source }
+          if (${env:ProgramFiles(x86)}) {
+            $vs = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio'
+            if (Test-Path -LiteralPath $vs) {
+              $candidates += Get-ChildItem -LiteralPath $vs -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match '\\HostX64\\x64\\' } |
+                ForEach-Object { $_.FullName }
+            }
+          }
+          if ($candidates.Count -gt 0) {
+            & $candidates[0] /dependents target\release\cajonera.exe
+          } else {
+            Write-Host 'dumpbin not found; dependent DLL check skipped'
+          }
+      - if: runner.os == 'Windows'
+        run: ./packaging/build-installer.ps1 -SkipBuild
+      - name: Stage release artifacts
+        shell: bash
         run: |
           mkdir dist
-          cp "target/release/$APP" "dist/$APP-linux-x86_64.bin"
+          cp target/release/${{ matrix.exe }} dist/cajonera-${{ matrix.platform }}-x86_64.bin
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cp packaging/linux/out/*.tar.gz dist/
+            cp packaging/linux/out/*.deb dist/
+            cp packaging/linux/out/*.AppImage dist/
+          else
+            cp packaging/out/*-setup.exe dist/
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: release-linux
+          name: release-${{ matrix.platform }}
           path: dist/
           if-no-files-found: error
 
@@ -91,24 +161,48 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: release-linux
+          pattern: release-*
+          merge-multiple: true
           path: dist
-      - name: Sign stable manifest
+      - name: Prepare pre-release checksums
+        if: ${{ contains(github.ref_name, '-') }}
+        run: |
+          set -eu
+          rm -f dist/*.bin
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Sign stable manifests
+        if: ${{ !contains(github.ref_name, '-') }}
         env:
           SIGNING_KEY: ${{ secrets.RUNE_UPDATE_SIGNING_KEY }}
         run: |
-          set -euo pipefail
+          set -eu
           umask 077
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
-          unset SIGNING_KEY
           actual=$(openssl pkey -in "$key" -pubout -outform DER | tail -c32 | od -An -v -tx1 | tr -d ' \n')
           test "$actual" = "$RUNE_UPDATE_KEY"
-          target="$APP-linux-x86_64"
-          python3 vendor/rune-updater/sign.py "$target" "${GITHUB_REF_NAME#v}" "dist/$target.bin" dist --key "$key"
+          for platform in linux windows; do
+            target=cajonera-$platform-x86_64
+            python3 vendor/rune-updater/sign.py "$target" "${GITHUB_REF_NAME#v}" "dist/$target.bin" dist --key "$key"
+          done
           (cd dist && sha256sum * > SHA256SUMS)
-      - name: Publish to this repository
+      - name: Publish both platforms together
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          title="Cajonera $version"
+          args=()
+          if [[ "$version" == *-* ]]; then
+            title="$title (pre-release)"
+            args+=(--prerelease)
+          fi
+          notes="docs/release-notes-$version.md"
+          if [[ -f "$notes" ]]; then
+            args+=(--notes-file "$notes")
+          else
+            args+=(--generate-notes)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$title" "${args[@]}" dist/*

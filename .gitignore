@@ -33,3 +33,7 @@ Desktop.ini
 .idea/
 *.swp
 *~
+
+# Release packaging output
+packaging/out/
+packaging/linux/out/

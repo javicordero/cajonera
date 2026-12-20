@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux tests and checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo check --locked --workspace --all-targets
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  windows:
+    name: Windows x64 build and tests
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked -p cajonera
+      - name: Show dependent DLLs (VC++ redistributable check)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $candidates = @()
+          $command = Get-Command dumpbin -ErrorAction SilentlyContinue
+          if ($command) { $candidates += $command.Source }
+          if (${env:ProgramFiles(x86)}) {
+            $vs = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio'
+            if (Test-Path -LiteralPath $vs) {
+              $candidates += Get-ChildItem -LiteralPath $vs -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match '\\HostX64\\x64\\' } |
+                ForEach-Object { $_.FullName }
+            }
+          }
+          if ($candidates.Count -gt 0) {
+            & $candidates[0] /dependents target\release\cajonera.exe
+          } else {
+            Write-Host 'dumpbin not found; dependent DLL check skipped'
+          }
+      - name: Build Windows installer (Inno Setup, verification only)
+        run: ./packaging/build-installer.ps1 -SkipBuild
+      - name: Stage Windows verification artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist -Force | Out-Null
+          Copy-Item target\release\cajonera.exe dist\cajonera.exe
+          Copy-Item packaging\out\*.exe dist\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cajonera-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+
+  linux-package:
+    name: Linux packaging (tarball, .deb and AppImage)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --workspace
+      - run: cargo build --release --locked -p cajonera
+      - name: Download AppImage tools
+        # Same pinned tools and strip workaround as Capturador's release.
+        run: |
+          set -eu
+          tools="$RUNNER_TEMP/appimage-tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x linuxdeploy-x86_64.AppImage appimagetool-x86_64.AppImage
+          ./linuxdeploy-x86_64.AppImage --appimage-extract >/dev/null
+          cp "$(command -v strip)" squashfs-root/usr/bin/strip
+          printf '#!/bin/sh\nexec "%s/appimagetool-x86_64.AppImage" --appimage-extract-and-run "$@"\n' "$tools" > appimagetool
+          chmod +x appimagetool squashfs-root/usr/bin/linuxdeploy
+          echo "LINUXDEPLOY=$tools/squashfs-root/usr/bin/linuxdeploy" >> "$GITHUB_ENV"
+          echo "APPIMAGETOOL=$tools/appimagetool" >> "$GITHUB_ENV"
+      - name: Build Linux packages
+        run: |
+          bash packaging/linux/build-tarball.sh --skip-build
+          bash packaging/linux/build-deb.sh --skip-build
+          bash packaging/linux/build-appimage.sh --skip-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cajonera-linux-packages
+          path: |
+            packaging/linux/out/*.tar.gz
+            packaging/linux/out/*.deb
+            packaging/linux/out/*.AppImage
+          if-no-files-found: error
