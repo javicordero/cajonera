@@ -217,6 +217,28 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
         .on_press({
             let path = s.path.clone();
             move |st: &mut AppState, _: &mut Tx| st.navigate(path.clone())
+        })
+        .on_secondary_press({
+            let path = std::path::PathBuf::from(&s.path);
+            let trigger = format!("crumb/{}/{}", index, s.id);
+            move |st: &mut AppState, press, tx| {
+                use crate::views::shell::{MenuCmd, MenuItemView, MenuView};
+                let menu = MenuView {
+                    title: None,
+                    items: vec![
+                        MenuItemView::new("copy-path", t("dialog.properties.copy_path"))
+                            .action(MenuCmd::CopyTargetPath)
+                            .target(path.clone()),
+                        MenuItemView::new("open-new-tab", t("ops.open_new_tab"))
+                            .action(MenuCmd::OpenTargetInNewTab)
+                            .target(path.clone()),
+                    ],
+                };
+                tx.focus_when_shown("menu/copy-path", true);
+                st.shell.overlays.menu = Some(menu);
+                st.shell.overlays.menu_point = Some((press.x, press.y));
+                st.shell.overlays.menu_trigger = Some(trigger.clone());
+            }
         });
     if s.home {
         seg = seg.child(super::glyph(&icons::HOME, 14.0, color.ink()));

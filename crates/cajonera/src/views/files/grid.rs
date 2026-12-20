@@ -18,7 +18,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use cajonera_core::FileEntry;
-use rune::{Align, El, GridSection, GridSectionItem, Phase, ScrollSpec, Tx, col, row, text};
+use rune::{
+    Align, DragItem, El, GridSection, GridSectionItem, Phase, ScrollSpec, Tx, col, row, text,
+};
 
 use super::{
     FilesHost, entry_icon, grid_cols, name_color, nav_key, page_rows, row_flags, style_row,
@@ -26,6 +28,7 @@ use super::{
 };
 use crate::i18n::Locale;
 use crate::theme::{TYPE_CAPTION, TYPE_SMALL_MEDIUM};
+use rune_kit::ScrollBar as _;
 
 /// Icon size in logical points, clamped to the 48-128 range the icon grid supports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -602,7 +605,8 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                     grid.viewport = (r[2], r[3]);
                 }
             })
-            .child(grid),
+            .child(grid)
+            .scroll_bar_styled(p.scroll_bar_style()),
     )
 }
 
@@ -650,11 +654,23 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         }
     })
     .on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
-    .on_secondary_press(move |s: &mut S, _press, _tx| {
-        let (files, entries) = s.split_mut();
-        if entries.iter().any(|e| e.path == menu_path) && !files.selection.is_selected(&menu_path) {
-            files.selection.select_only(&menu_path);
+    .on_secondary_press(move |s: &mut S, press, tx| {
+        let exists = {
+            let (files, entries) = s.split_mut();
+            let exists = entries.iter().any(|e| e.path == menu_path);
+            if exists && !files.selection.is_selected(&menu_path) {
+                files.selection.select_only(&menu_path);
+            }
+            exists
+        };
+        if exists {
+            s.entry_context_menu(&menu_path, (press.x, press.y), tx);
         }
+    })
+    .drag_out({
+        let drag_path = entry.path.clone();
+        let drag_is_dir = entry.kind.is_dir();
+        move |_s: &S| drag_is_dir.then(|| DragItem::new().file(drag_path.clone()).within_app())
     })
 }
 

@@ -1,4 +1,4 @@
-//! Path helpers: home, breadcrumb segments and the startup Places sidebar.
+//! Path helpers: home, breadcrumb segments and the Favorites sidebar.
 
 use super::*;
 
@@ -40,98 +40,21 @@ pub(super) fn path_segments(path: &Path, home: Option<&Path>) -> Vec<breadcrumbs
     segments
 }
 
-/// The startup sidebar: a Places section with the home folder and the standard
-/// folders that actually exist, so nothing points at a missing directory.
-///
-/// `user` carries the platform directories (from `cajonera_core::platform::UserDirs`,
-/// which wraps `directories` already compiled into the core): on Linux this honours
-/// XDG user dirs and on Windows the Known Folders, instead of assuming
-/// `$HOME/Desktop`. Without it (headless scenes and tests) the same names are
-/// resolved under the given home so the result stays deterministic.
-pub(super) fn startup_sidebar(
-    home: Option<&Path>,
-    user: Option<&cajonera_core::platform::UserDirs>,
-) -> sidebar::SidebarView {
-    let mut rows = Vec::new();
-    if let Some(home) = home {
-        rows.push(places_row(
-            home,
-            "nav.sidebar.home",
-            sidebar::SidebarGlyph::Home,
-            true,
-        ));
-    }
-    for (key, name, known) in [
-        (
-            "nav.sidebar.desktop",
-            "Desktop",
-            user.and_then(|dirs| dirs.desktop.clone()),
-        ),
-        (
-            "nav.sidebar.documents",
-            "Documents",
-            user.and_then(|dirs| dirs.documents.clone()),
-        ),
-        (
-            "nav.sidebar.downloads",
-            "Downloads",
-            user.and_then(|dirs| dirs.downloads.clone()),
-        ),
-        (
-            "nav.sidebar.pictures",
-            "Pictures",
-            user.and_then(|dirs| dirs.pictures.clone()),
-        ),
-        (
-            "nav.sidebar.videos",
-            "Videos",
-            user.and_then(|dirs| dirs.videos.clone()),
-        ),
-    ] {
-        let path = known.or_else(|| home.map(|home| home.join(name)));
-        let Some(path) = path else {
-            continue;
-        };
-        if !path.is_dir() {
-            continue;
-        }
-        let id = path.display().to_string();
-        if rows
-            .iter()
-            .any(|row: &sidebar::SidebarRowView| row.id == id)
-        {
-            continue;
-        }
-        rows.push(places_row(&path, key, sidebar::SidebarGlyph::Folder, false));
-    }
-    let mut v = sidebar::SidebarView {
+/// The startup sidebar: a single Favorites section with the folders the
+/// user pinned in config.toml ([favorites]). There are no fixed Places:
+/// Home, Desktop and the other XDG folders appear only when pinned, and the
+/// Devices section is added later by the volume refresh. The section exists
+/// even when empty so it stays visible as a drop target.
+pub(super) fn favorites_sidebar(favorites: &[PathBuf]) -> sidebar::SidebarView {
+    sidebar::SidebarView {
         width: metrics::SIDEBAR_WIDTH,
-        ..sidebar::SidebarView::default()
-    };
-    if !rows.is_empty() {
-        v.active = rows.first().map(|row| row.id.clone());
-        v.sections.push(sidebar::SidebarSectionView {
-            id: "places".into(),
-            title: t("nav.sidebar.title"),
+        active: favorites.first().map(|path| path.display().to_string()),
+        sections: vec![sidebar::SidebarSectionView {
+            id: "favorites".into(),
+            title: t("nav.sidebar.favorites"),
             collapsed: false,
-            rows,
-        });
-    }
-    v
-}
-
-pub(super) fn places_row(
-    path: &Path,
-    key: &'static str,
-    glyph: sidebar::SidebarGlyph,
-    active: bool,
-) -> sidebar::SidebarRowView {
-    sidebar::SidebarRowView {
-        id: path.display().to_string(),
-        label: t(key),
-        label_key: Some(key),
-        glyph,
-        active,
-        ..sidebar::SidebarRowView::default()
+            rows: super::favorites::favorite_rows(favorites),
+        }],
+        ..sidebar::SidebarView::default()
     }
 }

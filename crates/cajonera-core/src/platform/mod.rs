@@ -75,6 +75,8 @@ fn drive_letter_fallback() -> Vec<Volume> {
             total_bytes: None,
             free_bytes: None,
             removable: false,
+            uuid: None,
+            source: None,
         })
         .collect()
 }

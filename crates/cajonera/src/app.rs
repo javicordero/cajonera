@@ -1,7 +1,7 @@
 //! Rune app hooks: core startup, the Wake adapter and the root view.
 
 use cajonera_core::Wake;
-use rune::{Cx, El, Waker};
+use rune::{Anim, Cx, El, Waker};
 
 use crate::state::{AppState, Startup};
 use crate::views::shell::{self, ShellView};
@@ -38,7 +38,10 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     // The OS appearance is only reachable from the view context at this Rune rev;
     // ThemeMode::System resolves against it in AppState::appearance.
     state.system_dark.set(cx.system_dark());
-    shell::view(state, &state.shell)
+    // Hover enters instantly (Rune's default) and must also leave instantly:
+    // a fading-out element would still be dimming while the pointer already
+    // hovers the next one when moving fast across rows/buttons.
+    shell::view(state, &state.shell).hover_motion_within(Anim::INSTANT, Anim::INSTANT)
 }
 
 #[cfg(test)]
@@ -69,6 +72,129 @@ mod tests {
             for key in ["shell", "tab-strip", "sidebar", "toolbar", "status-bar"] {
                 assert!(rt.find(key).is_some(), "missing {key}");
             }
+        });
+    }
+
+    fn virtual_hover_tree(within: bool) -> El {
+        use rune::{Color, GrowthSpec, ScrollSpec, col, row};
+        let rows = col()
+            .key("rows")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                20,
+                24.0,
+                |_s: &(), i| format!("row{i}").into(),
+                |_s: &(), _i| {
+                    row()
+                        .w_full()
+                        .h(24.0)
+                        .hover_fill(Color::WHITE)
+                        .press_fill(Color::WHITE)
+                },
+            );
+        let mut root = col().key("root").w_full().h_full().child(
+            col()
+                .key("viewport")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(rows),
+        );
+        if within {
+            root = root.hover_motion_within(Anim::INSTANT, Anim::INSTANT);
+        }
+        root
+    }
+
+    fn virtual_hover_within(_s: &(), _cx: &mut Cx<()>) -> El {
+        virtual_hover_tree(true)
+    }
+
+    fn virtual_hover_plain(_s: &(), _cx: &mut Cx<()>) -> El {
+        virtual_hover_tree(false)
+    }
+
+    fn hover_exit_animating(view: fn(&(), &mut Cx<()>) -> El) -> bool {
+        let mut rt = Runtime::new((), view, (400.0, 300.0), Env::new(true, 1.0));
+        let _ = rt.frame(0.0);
+        let _ = rt.frame(1.0 / 60.0);
+        let (x0, y0) = rt.find("row0").expect("row0 mounted");
+        rt.pointer_move(x0, y0);
+        let _ = rt.frame(1.0 / 60.0);
+        let (x1, y1) = rt.find("row1").expect("row1 mounted");
+        rt.pointer_move(x1, y1);
+        rt.frame(1.0 / 120.0)
+    }
+
+    #[test]
+    fn list_row_hover_exit_is_instant_in_the_app_view() {
+        use std::path::PathBuf;
+
+        use cajonera_core::session::Workspace;
+        use cajonera_core::{EntryKind, FileEntry, MetaState, ViewMode};
+
+        on_big_stack(|| {
+            let root = PathBuf::from("/work");
+            let mut workspace = Workspace::new();
+            workspace.open_tab(&root, ViewMode::List);
+            let mut state = AppState {
+                workspace,
+                ..AppState::default()
+            };
+            state.sync_shell();
+            let entries: Vec<FileEntry> = (0..8)
+                .map(|i| FileEntry {
+                    id: i as u32 + 1,
+                    path: root.join(format!("f{i}")),
+                    name: format!("f{i}").into(),
+                    kind: EntryKind::Dir,
+                    hidden: false,
+                    size: None,
+                    modified: None,
+                    mime: None,
+                    icon: String::new(),
+                    meta: MetaState::Pending,
+                })
+                .collect();
+            state
+                .files_pane_mut()
+                .change_directory(root.clone(), entries);
+            let mut rt = Runtime::new(state, view, (1180.0, 760.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            let _ = rt.frame(1.0 / 60.0);
+            let settled = rt.frame(1.0 / 60.0);
+            assert!(
+                !settled,
+                "the mounted shell must be at rest before hovering"
+            );
+            let (x0, y0) = rt.find("/work/f0").expect("list row 0 mounted");
+            rt.pointer_move(x0, y0);
+            let _ = rt.frame(1.0 / 60.0);
+            let (x1, y1) = rt.find("/work/f1").expect("list row 1 mounted");
+            rt.pointer_move(x1, y1);
+            let animating = rt.frame(1.0 / 120.0);
+            assert!(
+                !animating,
+                "moving from list row 0 to row 1 must not start a fade-out"
+            );
+        });
+    }
+
+    #[test]
+    fn virtual_row_hover_exit_is_instant_under_within_context() {
+        on_big_stack(|| {
+            assert!(
+                hover_exit_animating(virtual_hover_plain),
+                "control: without the context the default 0.1 s fade-out keeps animating"
+            );
+            assert!(
+                !hover_exit_animating(virtual_hover_within),
+                "hover_motion_within(INSTANT, INSTANT) must make the virtual-row exit land at once"
+            );
         });
     }
 }

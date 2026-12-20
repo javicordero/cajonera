@@ -57,7 +57,7 @@ pub fn snapshot() -> Vec<Volume> {
                 volumes_from_disks(&disks)
             } else {
                 let records = mountinfo::user_facing_mounts(&mounts);
-                volumes_from_mounts(&records, &disks, label_for)
+                volumes_from_mounts(&records, &disks, label_for, uuid_for)
             }
         }
         #[cfg(not(target_os = "linux"))]
@@ -76,13 +76,15 @@ pub fn snapshot() -> Vec<Volume> {
 /// `/dev/disk/by-label`); returning `None` falls back to the device or mount point
 /// name. Removable is true when sysinfo says so or the mount lives under a media
 /// directory (`/mnt`, `/media`, `/run/media`).
-pub fn volumes_from_mounts<F>(
+pub fn volumes_from_mounts<F, G>(
     mounts: &[&MountRecord],
     disks: &[DiskSpace],
     mut label: F,
+    mut uuid: G,
 ) -> Vec<Volume>
 where
     F: FnMut(&MountRecord) -> Option<String>,
+    G: FnMut(&MountRecord) -> Option<String>,
 {
     mounts
         .iter()
@@ -100,6 +102,11 @@ where
                 total_bytes: disk.map(|disk| disk.total),
                 free_bytes: disk.map(|disk| disk.available),
                 removable,
+                uuid: uuid(record),
+                source: record
+                    .source
+                    .starts_with("/dev/")
+                    .then(|| PathBuf::from(&record.source)),
             }
         })
         .collect()
@@ -118,6 +125,8 @@ pub fn volumes_from_disks(disks: &[DiskSpace]) -> Vec<Volume> {
             total_bytes: Some(disk.total),
             free_bytes: Some(disk.available),
             removable: disk.removable,
+            uuid: None,
+            source: None,
         })
         .collect()
 }
@@ -171,12 +180,23 @@ fn read_mountinfo() -> Vec<MountRecord> {
 
 #[cfg(target_os = "linux")]
 fn label_for(record: &MountRecord) -> Option<String> {
+    disk_link_name(record, "/dev/disk/by-label")
+}
+
+#[cfg(target_os = "linux")]
+fn uuid_for(record: &MountRecord) -> Option<String> {
+    disk_link_name(record, "/dev/disk/by-uuid")
+}
+
+/// The `/dev/disk/by-*` symlink name pointing at `record`'s source device.
+#[cfg(target_os = "linux")]
+fn disk_link_name(record: &MountRecord, dir: &str) -> Option<String> {
     if !record.source.starts_with("/dev/") {
         return None;
     }
     let source = std::fs::canonicalize(&record.source).ok()?;
-    let labels = std::fs::read_dir("/dev/disk/by-label").ok()?;
-    for entry in labels.flatten() {
+    let links = std::fs::read_dir(dir).ok()?;
+    for entry in links.flatten() {
         if std::fs::canonicalize(entry.path()).ok().as_deref() == Some(source.as_path()) {
             return entry.file_name().to_str().map(str::to_owned);
         }
@@ -280,9 +300,12 @@ mod tests {
                 removable: true,
             },
         ];
-        let volumes = volumes_from_mounts(&refs, &disks, |record| {
-            (record.source == "/dev/sdb1").then(|| "KINGSTON".to_owned())
-        });
+        let volumes = volumes_from_mounts(
+            &refs,
+            &disks,
+            |record| (record.source == "/dev/sdb1").then(|| "KINGSTON".to_owned()),
+            |record| (record.source == "/dev/sdb1").then(|| "AB12-CD34".to_owned()),
+        );
 
         assert_eq!(volumes.len(), 3);
         let root = &volumes[0];
@@ -297,6 +320,9 @@ mod tests {
             .find(|v| v.mount_point == Path::new("/run/media/me/USB"))
             .unwrap();
         assert_eq!(usb.label, "KINGSTON");
+        assert_eq!(usb.uuid.as_deref(), Some("AB12-CD34"));
+        assert_eq!(usb.source.as_deref(), Some(Path::new("/dev/sdb1")));
+        assert_eq!(root.uuid, None);
         assert_eq!((usb.total_bytes, usb.free_bytes), (Some(64), Some(32)));
         assert!(usb.removable);
 
@@ -307,6 +333,7 @@ mod tests {
             .unwrap();
         assert_eq!(tmp.total_bytes, None);
         assert!(tmp.removable);
+        assert_eq!(tmp.uuid, None);
         assert_eq!(tmp.fs_type.as_deref(), Some("tmpfs"));
     }
 
@@ -317,7 +344,7 @@ mod tests {
              2 1 0:2 / /mnt/plain rw - tmpfs tmpfs rw\n",
         );
         let refs = mountinfo::user_facing_mounts(&mounts);
-        let volumes = volumes_from_mounts(&refs, &[], |_| None);
+        let volumes = volumes_from_mounts(&refs, &[], |_| None, |_| None);
         assert_eq!(volumes[0].label, "sdc1");
         assert_eq!(volumes[1].label, "plain");
     }

@@ -152,7 +152,9 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .role("toolbar");
 
-    if m.first_pane {
+    let searching = !m.search.query.text.trim().is_empty();
+
+    if m.first_pane && !searching {
         bar = bar.child(
             super::icon_button(
                 appearance,
@@ -164,6 +166,33 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
             )
             .key("toolbar/sidebar"),
         );
+    }
+
+    // Search mode (design B): the breadcrumb and the central navigation
+    // actions give way to a back button that exits search and the expanded
+    // search field (same input element, so text, focus and caret survive).
+    if searching {
+        bar = bar
+            .child(
+                super::icon_button(
+                    appearance,
+                    &icons::ARROW_LEFT,
+                    Some(t("search.clear")),
+                    true,
+                    false,
+                    |s, tx| {
+                        s.clear_search();
+                        tx.focus("toolbar/search", true);
+                    },
+                )
+                .key("toolbar/search/exit"),
+            )
+            .child(search_field(&m.search, true, recursive, appearance));
+        return if m.active {
+            bar
+        } else {
+            bar.opacity(theme::OPACITY_INACTIVE)
+        };
     }
 
     bar = bar
@@ -273,39 +302,62 @@ fn search_field(
     field = if narrow {
         field.grow(1.0).min_w(96.0)
     } else {
-        field.w(320.0)
+        // Preferred 320pt, but yield down to the narrow-field minimum instead
+        // of pushing the view switcher and overflow button past the pane
+        // edge when the inspector narrows the pane.
+        field.w(320.0).min_w(96.0).shrink()
     };
 
     field = field.child(super::glyph(&icons::SEARCH, 12.0, p.text_muted.ink()));
 
-    field = field.child(
-        row()
-            .key("toolbar/search/recursive")
-            .size(18.0, 18.0)
-            .center()
-            .radius(theme::RADIUS_XS)
-            .focusable(true)
-            .role("button")
-            .label(t("search.recursive"))
-            .help(t("search.recursive"))
-            .a11y_selected(recursive)
-            .hover_fill(p.surface_active.ink())
-            .press_fill(p.surface_hover.ink())
-            .focus_ring(2.0, 1.0, p.focus_ring.ink())
-            .on_press(|s: &mut AppState, _: &mut Tx| {
-                s.recursive_search = !s.recursive_search;
+    // Icon-only scope toggle (design section 2.5): the folder glyph carries
+    // the pressed state (accent-muted fill plus accent glyph when on) and its
+    // name shows on hover via the tooltip (help), so the field keeps its
+    // full width for the query at every pane width.
+    let (bg, fg) = if recursive {
+        (p.accent_muted, p.accent)
+    } else {
+        (p.surface_active, p.text_muted)
+    };
+    let mut recursive_toggle = row()
+        .key("toolbar/search/recursive")
+        .size(22.0, 22.0)
+        .center()
+        .radius(theme::RADIUS_PILL)
+        .fill(bg.ink())
+        .focusable(true)
+        .role("button")
+        .label(t("search.recursive"))
+        .help(t("search.recursive"))
+        .a11y_selected(recursive)
+        .hover_fill(p.surface_active.ink())
+        .press_fill(p.surface_hover.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.recursive_search = !s.recursive_search;
+            // Enabling with a query already typed searches recursively at
+            // once instead of leaving the local filter on screen; disabling
+            // cancels the recursive search and returns to that filter.
+            let query = s
+                .shell
+                .active_toolbar()
+                .map(|bar| bar.search.query.text.clone())
+                .unwrap_or_default();
+            if s.recursive_search && !query.trim().is_empty() {
+                s.start_search(query);
+            } else {
                 s.query_changed();
-            })
-            .child(super::glyph(
-                &icons::FOLDER,
-                11.0,
-                if recursive {
-                    p.accent.ink()
-                } else {
-                    p.text_muted.ink()
-                },
-            )),
-    );
+            }
+            // Keep Enter meaning "search": hand focus back to the entry
+            // instead of leaving it on this button, where Enter would
+            // press the toggle again.
+            tx.focus("toolbar/search", true);
+        })
+        .child(super::glyph(&icons::FOLDER, 11.0, fg.ink()));
+    if recursive {
+        recursive_toggle = recursive_toggle.border(1.0, p.accent.ink());
+    }
+    field = field.child(recursive_toggle);
 
     field = field.child(
         rune::text_input(&m.query, TYPE_BODY.rune())
@@ -313,6 +365,10 @@ fn search_field(
             .grow(1.0)
             .min_w(0.0)
             .h(23.0)
+            // Ink, not line box: centred line (18pt) still leaves the
+            // x-height/baseline ~2pt high in the 28pt pill, so drop the
+            // text 2pt inside its unchanged 23pt hit box.
+            .pt(2.0)
             .single_line()
             .placeholder(t("search.placeholder"), p.text_muted.ink())
             .label(t("search.placeholder"))
@@ -531,6 +587,68 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
         m.show_hidden,
         MenuAction::Hidden,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+    use crate::views::shell::{ShellView, view as shell_view};
+    use rune::{Cx, Env, Runtime};
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CARET: RefCell<Option<[f32; 4]>> = const { RefCell::new(None) };
+    }
+
+    fn capturing_view(state: &AppState, cx: &mut Cx<AppState>) -> El {
+        CARET.with_borrow_mut(|c| *c = cx.caret("toolbar/search"));
+        shell_view(state, &state.shell)
+    }
+
+    /// The search text (placeholder/caret line) must sit centred in its
+    /// 28pt pill: caret centre within half a point of the pill centre,
+    /// while the field keeps its 23pt hit box and hit-testing resolves.
+    #[test]
+    #[allow(clippy::field_reassign_with_default)]
+    fn search_text_is_vertically_centred_in_its_pill() {
+        std::thread::Builder::new()
+            .name("search-centre".to_string())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let mut state = AppState::default();
+                state.shell = ShellView::sample();
+                let mut rt =
+                    Runtime::new(state, capturing_view, (1180.0, 760.0), Env::new(true, 1.25));
+                rt.update(|_, tx| {
+                    tx.focus("toolbar/search", true);
+                });
+                let _ = rt.frame(0.0);
+                let _ = rt.frame(1.0 / 60.0);
+                let container = rt
+                    .presented("toolbar/search/container")
+                    .expect("search container")
+                    .0;
+                let field = rt.presented("toolbar/search").expect("search field").0;
+                let caret = CARET.with_borrow(|c| *c).expect("search caret");
+                let caret_centre = caret[1] + caret[3] / 2.0;
+                let pill_centre = container[1] + container[3] / 2.0;
+                assert!(
+                    (field[3] - 23.0).abs() < 0.5,
+                    "search hit box must stay 23pt tall, got {}",
+                    field[3]
+                );
+                assert!(
+                    (caret_centre - pill_centre).abs() <= 0.5,
+                    "caret centre {caret_centre} vs pill centre {pill_centre}"
+                );
+                let off = rt.text_offset_at("toolbar/search", field[0] + 4.0, caret_centre);
+                assert!(off.is_some(), "hit-test inside search field must resolve");
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked");
+    }
 }
 
 #[derive(Clone, Copy)]

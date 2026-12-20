@@ -24,7 +24,7 @@ use cajonera_core::{
     SessionSnapshot, SidebarSnapshot, SortBy, SortSpec, TabId, ThumbKey, ViewMode, WindowGeometry,
 };
 
-use rune::Tx;
+use rune::{Pixels, Tx};
 
 use crate::i18n::{t, t_args};
 use crate::theme::ThemeMode;
@@ -59,6 +59,9 @@ pub struct SearchUi {
     pub id: SearchId,
     pub generation: Generation,
     pub query: String,
+    /// Folder the search was launched from; result parents are shown
+    /// relative to it (design section 2.5).
+    pub root: PathBuf,
     /// Matches received so far, in arrival order, at most [`SEARCH_HIT_LIMIT`].
     pub hits: Vec<cajonera_core::SearchHit>,
     pub done: bool,
@@ -128,6 +131,15 @@ impl ThumbCacheUi {
     }
 }
 
+/// Captured menu anchor for a follow-up submenu: window point + focus trigger.
+type OpenWithAnchor = (Option<(f32, f32)>, Option<String>);
+/// Pending "Open with" load: (path, mime, worker reply of (desktop id, name)).
+type OpenWithJob = (
+    std::path::PathBuf,
+    String,
+    rune::task::Reply<Vec<(String, String)>>,
+);
+
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
 pub struct AppState {
@@ -145,6 +157,25 @@ pub struct AppState {
     pub wake: Option<rune::Waker>,
     pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
     pub preview: crate::preview::Preview,
+    /// Running custom-icon normalization: override key + worker reply (file name).
+    pub icon_job: Option<(String, rune::task::Reply<Result<String, String>>)>,
+    /// Whether the pending Open with submenu sets the default application.
+    pub open_with_set_default: bool,
+    /// Anchor (point + trigger) captured for the pending Open with submenu.
+    pub open_with_anchor: Option<OpenWithAnchor>,
+    /// Running recursive folder-size job: token + worker reply (bytes).
+    pub dir_size_job: Option<(u64, rune::task::Reply<u64>)>,
+    /// Next dir-size job token.
+    pub next_dir_size: u64,
+    /// Running blocking shell job (open-with launch, set default, mount actions).
+    pub blocking_job: Option<(
+        crate::views::shell::BlockingKind,
+        rune::task::Reply<Result<(), String>>,
+    )>,
+    /// Running "Open with" candidate load: (path, mime) + worker reply of (id, name).
+    pub open_with_job: Option<OpenWithJob>,
+    /// Last volume snapshot, kept so device rows can be rebuilt after an icon change.
+    pub volumes: Vec<cajonera_core::Volume>,
     #[cfg(target_os = "linux")]
     pub read_ahead: crate::read_ahead::ReadAhead,
     pub toast_until: Option<std::time::Instant>,
@@ -186,6 +217,8 @@ pub struct AppState {
     pub show_hidden: bool,
     /// Last window visibility reported by Rune.
     pub visible: Option<bool>,
+    /// Window title last sent to the OS window (see [`Self::sync_window_title`]).
+    pub last_window_title: Option<String>,
     /// Debounced, off-thread session writer.
     pub session: Option<SessionSaver>,
     /// The workspace changed since the last snapshot was handed to the saver.
@@ -298,6 +331,28 @@ impl AppState {
     /// The active tab's focused pane.
     pub fn active_pane_id(&self) -> Option<PaneId> {
         self.workspace.active_tab().map(|tab| tab.active_pane)
+    }
+
+    /// Title Rune shows for this window (title bar, Alt-Tab, taskbar): the
+    /// active pane's folder plus the product name. Search mode does not
+    /// change it, and with no folder it stays the plain product name.
+    pub fn window_title(&self) -> String {
+        self.workspace.active_pane().map_or_else(
+            || "Cajonera".to_owned(),
+            |pane| window_title_for_path(&pane.nav.current, self.home.as_deref()),
+        )
+    }
+
+    /// Push [`Self::window_title`] to the window when it changed, so poll
+    /// never rewrites the same title every frame. Returns whether it sent.
+    pub fn sync_window_title(&mut self, tx: &mut Tx) -> bool {
+        let title = self.window_title();
+        if self.last_window_title.as_deref() == Some(title.as_str()) {
+            return false;
+        }
+        tx.set_title(title.clone());
+        self.last_window_title = Some(title);
+        true
     }
 
     /// One pane of any tab.
@@ -719,6 +774,7 @@ impl AppState {
             id,
             generation,
             query: text.clone(),
+            root: root.clone(),
             hits: Vec::new(),
             done: false,
             outcome: None,
@@ -822,6 +878,9 @@ impl AppState {
             return false;
         };
         if hit.kind == cajonera_core::EntryKind::Dir {
+            // Opening a result folder leaves search mode (header and filter)
+            // instead of carrying the query into the new folder.
+            self.clear_search();
             if let Some(pane) = self.active_pane_id() {
                 self.open_path(pane, hit.path, true);
             }
@@ -1249,6 +1308,20 @@ impl AppState {
             };
         }
         self.apply_filter();
+        // With subfolders on, typing relaunches the recursive search
+        // instead of leaving only the current-level filter on screen while
+        // the toggle shows as on. The core search cancels the previous walk
+        // (latest wins), so each keystroke replaces rather than accumulates.
+        if self.recursive_search {
+            let query = self
+                .shell
+                .active_toolbar()
+                .map(|bar| bar.search.query.text.clone())
+                .unwrap_or_default();
+            if !query.trim().is_empty() {
+                self.start_search(query);
+            }
+        }
     }
 
     pub fn clear_search(&mut self) {
@@ -1411,6 +1484,74 @@ impl AppState {
             let home = self.home.clone().unwrap_or_default();
             self.workspace.open_tab(&home, ViewMode::Details);
         }
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+    }
+
+    /// Close every tab except `id` (the kept tab is activated).
+    pub fn close_other_tabs(&mut self, id: &str) {
+        let Ok(number) = id.parse::<u32>() else {
+            return;
+        };
+        let keep = TabId(number);
+        let others: Vec<String> = self
+            .workspace
+            .tabs()
+            .iter()
+            .filter(|tab| tab.id != keep)
+            .map(|tab| tab.id.0.to_string())
+            .collect();
+        for other in others {
+            self.close_tab(other);
+        }
+        self.select_tab(keep.0.to_string());
+    }
+
+    /// Close every tab after `id`.
+    pub fn close_tabs_right(&mut self, id: &str) {
+        let Ok(number) = id.parse::<u32>() else {
+            return;
+        };
+        let Some(index) = self
+            .workspace
+            .tabs()
+            .iter()
+            .position(|tab| tab.id == TabId(number))
+        else {
+            return;
+        };
+        let right: Vec<String> = self
+            .workspace
+            .tabs()
+            .iter()
+            .skip(index + 1)
+            .map(|tab| tab.id.0.to_string())
+            .collect();
+        for tab in right {
+            self.close_tab(tab);
+        }
+    }
+
+    /// Duplicate the tab `id`: same directory and view, opened as a new tab.
+    pub fn duplicate_tab(&mut self, id: &str) {
+        let Ok(number) = id.parse::<u32>() else {
+            return;
+        };
+        let Some(tab) = self
+            .workspace
+            .tabs()
+            .iter()
+            .find(|tab| tab.id == TabId(number))
+        else {
+            return;
+        };
+        let pane_id = tab.active_pane;
+        let Some(pane) = self.pane(pane_id) else {
+            return;
+        };
+        let (path, view) = (pane.nav.current.clone(), pane.view);
+        self.workspace.open_tab(&path, view);
         self.mark_session_dirty();
         self.sync_shell();
         self.activate_visible_panes();
@@ -1617,6 +1758,17 @@ impl FilesHost for AppState {
     fn open_parent(&mut self, _tx: &mut Tx) {
         self.up();
     }
+
+    fn entry_context_menu(&mut self, _path: &Path, point: (f32, f32), tx: &mut Tx) {
+        crate::views::shell::open_context_menu(self, Some(point), tx);
+    }
+
+    /// Freedesktop theme icon for the entry (design §6.2): the metadata
+    /// pass stores the candidate name; the raster comes from the cached
+    /// theme lookup. Unresolved names fall back to the drawn placeholder.
+    fn icon(&self, entry: &FileEntry, size: f32) -> Option<Pixels> {
+        crate::theme_icons::themed_icon(entry, size)
+    }
 }
 // ---- helpers -------------------------------------------------------------------------
 
@@ -1759,6 +1911,22 @@ fn content_state(state: &ListingState, has_rows: bool) -> PaneLoadState {
             }
         }
         ListingState::Failed => PaneLoadState::Failed,
+    }
+}
+
+/// OS window title for a folder: its label plus the product name, so
+/// Alt-Tab and the taskbar name the open folder. Home reuses the sidebar's
+/// home label; the root keeps `/`, as the path bar shows it.
+fn window_title_for_path(path: &Path, home: Option<&Path>) -> String {
+    let label = if home.is_some_and(|home| nav::same_location(path, home)) {
+        t("nav.sidebar.home")
+    } else {
+        session::tab_title_for_path(path)
+    };
+    if label.is_empty() {
+        "Cajonera".to_owned()
+    } else {
+        format!("{label} — Cajonera")
     }
 }
 
@@ -1964,6 +2132,78 @@ mod tests {
     }
 
     #[test]
+    fn window_title_follows_the_active_folder() {
+        crate::i18n::set_language(crate::i18n::Locale::En);
+        let prd = "Cajoner\u{61}";
+        // Nested folder: its basename (the tab label) plus the product name.
+        let (mut state, pane) = state_with_pane(Path::new("/home/user/Documents/docs"));
+        state.home = Some(PathBuf::from("/home/user"));
+        assert_eq!(state.window_title(), format!("docs — {prd}"));
+        // Home itself reuses the sidebar's home label.
+        state.open_path(pane, PathBuf::from("/home/user"), true);
+        assert_eq!(state.window_title(), format!("Home — {prd}"));
+        // The root keeps the path-bar label for /
+        state.open_path(pane, PathBuf::from("/"), true);
+        assert_eq!(state.window_title(), format!("/ — {prd}"));
+        // No folder at all: the plain product name (the AppSpec fallback).
+        assert_eq!(AppState::default().window_title(), prd);
+    }
+
+    #[test]
+    fn window_title_follows_tab_switch_and_split_focus() {
+        let (mut state, _pane) = state_with_pane(Path::new("/work/alpha"));
+        state
+            .workspace
+            .open_tab(Path::new("/work/beta"), ViewMode::Details);
+        assert_eq!(state.window_title(), "beta — Cajoner\u{61}");
+        assert!(state.workspace.activate_tab(0));
+        assert_eq!(state.window_title(), "alpha — Cajoner\u{61}");
+        // Splitting focuses the new pane; moving focus back retitles again.
+        state
+            .workspace
+            .split_active(
+                cajonera_core::SplitAxis::Horizontal,
+                0.5,
+                Path::new("/work/gamma"),
+                ViewMode::Details,
+            )
+            .expect("split");
+        assert_eq!(state.window_title(), "gamma — Cajoner\u{61}");
+        state.workspace.focus_next_pane();
+        assert_eq!(state.window_title(), "alpha — Cajoner\u{61}");
+    }
+
+    #[test]
+    fn window_title_ignores_search_and_syncs_only_on_change() {
+        let (mut state, pane) = state_with_pane(Path::new("/work/alpha"));
+        let mut tx = Tx::default();
+        assert!(state.sync_window_title(&mut tx));
+        assert!(
+            !state.sync_window_title(&mut tx),
+            "an unchanged folder is not resent to the window"
+        );
+        // Search mode is not a folder change: the title stays with the pane.
+        state.search = Some(SearchUi {
+            id: SearchId(1),
+            generation: Generation(1),
+            query: "needle".into(),
+            root: PathBuf::from("/elsewhere"),
+            hits: Vec::new(),
+            done: false,
+            outcome: None,
+        });
+        assert_eq!(state.window_title(), "alpha — Cajoner\u{61}");
+        assert!(!state.sync_window_title(&mut tx));
+        // Navigating the active pane does retitle.
+        state.open_path(pane, PathBuf::from("/work/beta"), true);
+        assert!(state.sync_window_title(&mut tx));
+        assert_eq!(
+            state.last_window_title.as_deref(),
+            Some("beta — Cajoner\u{61}")
+        );
+    }
+
+    #[test]
     fn navigation_keeps_back_and_forward_history() {
         let start = std::env::temp_dir().join("cajonera-nav-start");
         let a = std::env::temp_dir().join("cajonera-nav-a");
@@ -2119,6 +2359,7 @@ mod tests {
             id: SearchId(1),
             generation: Generation(1),
             query: "needle".into(),
+            root: std::env::temp_dir().join("cajonera-search-test"),
             hits: Vec::new(),
             done: false,
             outcome: None,
@@ -2152,6 +2393,7 @@ mod tests {
             id: SearchId(1),
             generation: Generation(1),
             query: "sub".into(),
+            root: dir.clone(),
             hits: vec![cajonera_core::SearchHit {
                 path: sub.clone(),
                 name: "sub".into(),
@@ -2353,5 +2595,44 @@ mod tests {
                 .selection
                 .is_cut(&dir.join("a.txt"))
         );
+    }
+
+    #[test]
+    fn tab_close_others_right_and_duplicate() {
+        let (mut state, _pane) = state_with_pane(Path::new("/tmp/caj-tab-a"));
+        state
+            .workspace
+            .open_tab(Path::new("/tmp/caj-tab-b"), ViewMode::Details);
+        state
+            .workspace
+            .open_tab(Path::new("/tmp/caj-tab-c"), ViewMode::Details);
+        let ids: Vec<String> = state
+            .workspace
+            .tabs()
+            .iter()
+            .map(|tab| tab.id.0.to_string())
+            .collect();
+        assert_eq!(ids.len(), 3);
+
+        state.duplicate_tab(&ids[0]);
+        assert_eq!(state.workspace.tab_count(), 4);
+        assert_eq!(
+            state.workspace.tabs().last().map(|tab| tab.title.as_str()),
+            Some("caj-tab-a")
+        );
+
+        state.close_tabs_right(&ids[0]);
+        assert_eq!(state.workspace.tab_count(), 1);
+        assert_eq!(state.workspace.tabs()[0].id.0.to_string(), ids[0]);
+
+        state
+            .workspace
+            .open_tab(Path::new("/tmp/caj-tab-b"), ViewMode::Details);
+        state
+            .workspace
+            .open_tab(Path::new("/tmp/caj-tab-c"), ViewMode::Details);
+        state.close_other_tabs(&ids[0]);
+        assert_eq!(state.workspace.tab_count(), 1);
+        assert_eq!(state.workspace.tabs()[0].id.0.to_string(), ids[0]);
     }
 }

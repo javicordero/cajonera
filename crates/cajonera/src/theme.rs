@@ -141,24 +141,24 @@ macro_rules! palette {
 palette! {
     bg: "color.bg" = "#141724" / "#FFFDF9",
     surface: "color.surface" = "#1B1F30" / "#F5F2ED",
-    surface_hover: "color.surface.hover" = "#252A40" / "#EDEAF2",
-    surface_active: "color.surface.active" = "#303651" / "#E5E1EE",
-    surface_overlay: "color.surface.overlay" = "#22273B" / "#FFFFFF",
+    surface_hover: "color.surface.hover" = "#2B314C" / "#EDEAF2",
+    surface_active: "color.surface.active" = "#353D5A" / "#E5E1EE",
+    surface_overlay: "color.surface.overlay" = "#2A3049" / "#FFFFFF",
     surface_inset: "color.surface.inset" = "#111420" / "#FCFBF8",
-    border_subtle: "color.border.subtle" = "#282D43" / "#E9E5DF",
-    border: "color.border" = "#373D55" / "#DBD6D0",
-    border_strong: "color.border.strong" = "#505975" / "#BCB6C1",
+    border_subtle: "color.border.subtle" = "#333A56" / "#E9E5DF",
+    border: "color.border" = "#454E6E" / "#DBD6D0",
+    border_strong: "color.border.strong" = "#606B8F" / "#BCB6C1",
     text_primary: "color.text.primary" = "#F0F1FB" / "#272538",
-    text_secondary: "color.text.secondary" = "#B9BDD4" / "#555369",
-    text_muted: "color.text.muted" = "#9CA3C0" / "#686477",
-    text_disabled: "color.text.disabled" = "#696E85" / "#A39EAA",
+    text_secondary: "color.text.secondary" = "#C4C8DF" / "#555369",
+    text_muted: "color.text.muted" = "#AAB0CB" / "#686477",
+    text_disabled: "color.text.disabled" = "#8D93AB" / "#A39EAA",
     text_on_accent: "color.text.on-accent" = "#211740" / "#FFFFFF",
     accent: "color.accent" = "#B9A5FF" / "#5542BA",
     accent_hover: "color.accent.hover" = "#CBB9FF" / "#46339F",
     accent_active: "color.accent.active" = "#A590F2" / "#3C2A8D",
     accent_muted: "color.accent.muted" = "#352D55" / "#E9E4FF",
     selection: "color.selection" = "#38315F" / "#E5DFFF",
-    selection_inactive: "color.selection.inactive" = "#292E43" / "#EBE8E5",
+    selection_inactive: "color.selection.inactive" = "#353A4E" / "#EBE8E5",
     focus_ring: "color.focus-ring" = "#CCB9FF" / "#5E48C8",
     danger: "color.danger" = "#FF878F" / "#B53249",
     danger_muted: "color.danger.muted" = "#482632" / "#FBE3E6",
@@ -172,10 +172,28 @@ palette! {
     scrim: "color.scrim" = "#090B16" / "#242134",
     tooltip_bg: "color.tooltip.bg" = "#363B56" / "#302B46",
     tooltip_text: "color.tooltip.text" = "#F5F4FF" / "#FFFDF9",
-    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF2E" / "#29214733",
-    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF47" / "#29214752",
+    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF66" / "#2921478C",
+    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF80" / "#292147A6",
     skeleton_base: "color.skeleton.base" = "#222739" / "#EBE8E3",
     skeleton_shine: "color.skeleton.shine" = "#30354F" / "#F7F4EF",
+}
+
+impl Palette {
+    /// Scroll bar for a `.scroll(...)` viewport (design §5.11): the certified native
+    /// rune-kit bar over the viewport's end edge — 10pt strip, 6pt thumb inset 2,
+    /// radius 3, drawn minimum length 24, no arrows or track fill \u2014 always visible
+    /// while content overflows instead of fading at rest. Mount it with
+    /// `viewport.scroll_bar_styled(palette.scroll_bar_style())`.
+    pub fn scroll_bar_style(&self) -> rune_kit::ScrollBarStyle {
+        rune_kit::ScrollBarStyle::native(
+            self.scrollbar_thumb.to_rune(),
+            self.scrollbar_thumb_hover.to_rune(),
+        )
+        .inside()
+        .always_visible()
+        .webkit_parts(10.0, 2.0, 2.0)
+        .min_thumb(28.0)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -343,12 +361,12 @@ mod tests {
         assert_eq!(DARK.bg, Color::from_hex("#141724"));
         assert_eq!(DARK.surface, Color::from_hex("#1B1F30"));
         assert_eq!(DARK.accent, Color::from_hex("#B9A5FF"));
-        assert_eq!(DARK.scrollbar_thumb, Color::from_hex("#FFFFFF2E"));
+        assert_eq!(DARK.scrollbar_thumb, Color::from_hex("#FFFFFF66"));
         assert_eq!(LIGHT.bg, Color::from_hex("#FFFDF9"));
         assert_eq!(LIGHT.surface, Color::from_hex("#F5F2ED"));
         assert_eq!(LIGHT.accent, Color::from_hex("#5542BA"));
         assert_eq!(format!("{}", DARK.bg), "#141724");
-        assert_eq!(format!("{}", DARK.scrollbar_thumb), "#FFFFFF2E");
+        assert_eq!(format!("{}", DARK.scrollbar_thumb), "#FFFFFF66");
         assert_eq!(TYPE_BODY.rune().line_px(), TYPE_BODY.line_height);
     }
 
@@ -437,6 +455,141 @@ mod tests {
                 on_selection >= 4.5,
                 "{name}: text.primary on selection is {on_selection:.2}, needs 4.5"
             );
+        }
+    }
+
+    #[test]
+    fn dark_chrome_layers_and_disabled_text_stay_visible() {
+        // Disabled text is WCAG-exempt, but in dark it was the one text tier
+        // below 4.5 on the chrome surface (3.24); keep it legible on the
+        // surfaces disabled controls actually sit on.
+        for (surface, bg) in [("surface", DARK.surface), ("bg", DARK.bg)] {
+            let ratio = DARK.text_disabled.contrast_ratio(bg);
+            assert!(
+                ratio >= 4.5,
+                "dark: text.disabled on {surface} is {ratio:.2}, needs 4.5"
+            );
+        }
+        // Layer steps: hover/active/overlay must stay separable from the
+        // surface they sit on, inactive selection from the content bg, and
+        // the border tiers must define their regions (design §4.1).
+        for (name, a, b, floor) in [
+            (
+                "surface.hover vs surface",
+                DARK.surface_hover,
+                DARK.surface,
+                1.25,
+            ),
+            (
+                "surface.active vs surface.hover",
+                DARK.surface_active,
+                DARK.surface_hover,
+                1.15,
+            ),
+            (
+                "surface.overlay vs surface",
+                DARK.surface_overlay,
+                DARK.surface,
+                1.2,
+            ),
+            (
+                "selection.inactive vs bg",
+                DARK.selection_inactive,
+                DARK.bg,
+                1.5,
+            ),
+            (
+                "border.subtle vs surface",
+                DARK.border_subtle,
+                DARK.surface,
+                1.4,
+            ),
+            ("border vs surface", DARK.border, DARK.surface, 1.9),
+            (
+                "border.strong vs surface",
+                DARK.border_strong,
+                DARK.surface,
+                3.0,
+            ),
+        ] {
+            let ratio = a.contrast_ratio(b);
+            assert!(ratio >= floor, "dark: {name} is {ratio:.2}, needs {floor}");
+        }
+        // Scrollbar thumbs carry alpha: composite over the bg before measuring.
+        fn composite(over: Color, under: Color) -> Color {
+            let a = over.a as f32 / 255.0;
+            let blend = |fg: u8, bg: u8| (fg as f32 * a + bg as f32 * (1.0 - a)).round() as u8;
+            Color {
+                r: blend(over.r, under.r),
+                g: blend(over.g, under.g),
+                b: blend(over.b, under.b),
+                a: 255,
+            }
+        }
+        for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
+            for (token, thumb, floor) in [
+                ("scrollbar.thumb", palette.scrollbar_thumb, 3.0),
+                ("scrollbar.thumb.hover", palette.scrollbar_thumb_hover, 3.4),
+            ] {
+                let ratio = composite(thumb, palette.bg).contrast_ratio(palette.bg);
+                assert!(
+                    ratio >= floor,
+                    "{name}: {token} composited on bg is {ratio:.2}, needs {floor}"
+                );
+            }
+        }
+    }
+
+    fn scroll_bar_viewport(state: &bool, _cx: &mut rune::Cx<bool>) -> rune::El {
+        use rune::{ScrollSpec, col, el};
+        use rune_kit::ScrollBar as _;
+
+        let viewport = col()
+            .key("scroll")
+            .w_full()
+            .h(100.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(col().children((0..40).map(|i| el().key(format!("row{i}")).w(100.0).h(20.0))));
+        let viewport = if *state {
+            viewport.scroll_bar_styled(DARK.scroll_bar_style())
+        } else {
+            viewport
+        };
+        col().size(200.0, 100.0).child(viewport)
+    }
+
+    #[test]
+    fn scroll_bar_thumb_shows_at_rest_only_when_mounted() {
+        use rune::{Env, Runtime, ScrollBars};
+
+        for mounted in [false, true] {
+            let mut rt = Runtime::new(
+                mounted,
+                scroll_bar_viewport,
+                (200.0, 100.0),
+                Env::new(true, 1.0),
+            );
+            // Even with the system pref hiding bars at rest, the mounted bar stays up.
+            rt.set_system_scroll_bars(ScrollBars::WhenScrolling);
+            let _ = rt.frame(0.0);
+            let thumb = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("thumb"));
+            if mounted {
+                let thumb = thumb.expect("mounted scroll bar draws a thumb");
+                assert!(
+                    thumb.opacity > 0.99,
+                    "thumb visible at rest, opacity {}",
+                    thumb.opacity
+                );
+                assert!(thumb.rect[2] >= 4.0, "thumb width {}", thumb.rect[2]);
+                assert!(thumb.rect[3] >= 20.0, "thumb length {}", thumb.rect[3]);
+            } else {
+                assert!(thumb.is_none(), "plain scroll viewport draws no thumb");
+            }
         }
     }
 

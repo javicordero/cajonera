@@ -308,6 +308,32 @@ keep = \"me\"
     }
 
     #[test]
+    fn favorites_survive_a_save_reload_roundtrip() {
+        let (_dir, mut file) = temp_config("");
+        file.config_mut().favorites.paths = vec![
+            std::path::PathBuf::from("/tmp/cajonera-fav-a"),
+            std::path::PathBuf::from("/tmp/cajonera-fav-b"),
+        ];
+        file.save().unwrap();
+
+        let reloaded = ConfigFile::load(file.path());
+        assert_eq!(
+            reloaded.config().favorites.paths(),
+            [
+                std::path::PathBuf::from("/tmp/cajonera-fav-a"),
+                std::path::PathBuf::from("/tmp/cajonera-fav-b"),
+            ]
+        );
+        let saved: Table = fs::read_to_string(file.path()).unwrap().parse().unwrap();
+        assert_eq!(
+            lookup(&saved, &["favorites", "paths"])
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(2)
+        );
+    }
+
+    #[test]
     fn set_then_save_persists_changes() {
         let (_dir, mut file) = temp_config("");
         let mut config = file.config().clone();

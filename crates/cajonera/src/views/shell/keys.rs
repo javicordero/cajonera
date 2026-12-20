@@ -39,7 +39,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
 }
 
 /// Open the context menu at a window point (None anchors it top right).
-pub(super) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx: &mut Tx) {
+pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx: &mut Tx) {
     let menu = context_menu_model(s);
     if let Some(first) = menu.items.iter().find(|item| item.enabled) {
         tx.focus_when_shown(format!("menu/{}", first.key), true);
@@ -69,6 +69,8 @@ pub(super) fn menu_entry(
 }
 
 /// The entries for the active pane's current selection and clipboard.
+/// With no selection this is the background menu (pane actions only);
+/// with a selection it is the element menu (selection actions first).
 pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     let selection = s
         .files_pane()
@@ -79,12 +81,98 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         .map(|files| files.entries().len())
         .unwrap_or(0);
     let clipboard = s.clipboard.len();
+    if selection == 0 {
+        return MenuView {
+            title: None,
+            items: vec![
+                menu_entry(
+                    "paste",
+                    t("ops.paste"),
+                    Some("Ctrl+V"),
+                    true,
+                    false,
+                    false,
+                    MenuCmd::Paste,
+                ),
+                MenuItemView::separator(),
+                menu_entry(
+                    "new-folder",
+                    t("ops.new_folder"),
+                    Some("Ctrl+Shift+N"),
+                    true,
+                    false,
+                    false,
+                    MenuCmd::NewFolder,
+                ),
+                menu_entry(
+                    "new-file",
+                    t("ops.new_file"),
+                    Some("Ctrl+Alt+N"),
+                    true,
+                    false,
+                    false,
+                    MenuCmd::NewFile,
+                ),
+                MenuItemView::separator(),
+                menu_entry(
+                    "terminal",
+                    t("ops.open_terminal"),
+                    Some("F4"),
+                    true,
+                    false,
+                    false,
+                    MenuCmd::OpenTerminal,
+                ),
+                menu_entry(
+                    "refresh",
+                    t("nav.reload"),
+                    Some("F5"),
+                    true,
+                    false,
+                    false,
+                    MenuCmd::Refresh,
+                ),
+                menu_entry(
+                    "hidden",
+                    if s.show_hidden {
+                        t("view.hide_hidden")
+                    } else {
+                        t("view.show_hidden")
+                    },
+                    Some("Ctrl+H"),
+                    true,
+                    s.show_hidden,
+                    false,
+                    MenuCmd::ToggleHidden,
+                ),
+                menu_entry(
+                    "select-all",
+                    t("ops.select_all"),
+                    Some("Ctrl+A"),
+                    entries > 0,
+                    false,
+                    false,
+                    MenuCmd::SelectAll,
+                ),
+            ],
+        };
+    }
     let single = selection == 1;
-    let cursor_dir = cursor_path(s)
-        .and_then(|path| s.entry_kind(&path))
-        .is_some_and(cajonera_core::EntryKind::is_dir);
+    let cursor = cursor_path(s);
+    let cursor_kind = cursor.as_ref().and_then(|path| s.entry_kind(path));
+    let cursor_dir = cursor_kind.is_some_and(cajonera_core::EntryKind::is_dir);
+    let cursor_file = matches!(cursor_kind, Some(cajonera_core::EntryKind::File));
+    let cursor_favorite = cursor
+        .as_ref()
+        .is_some_and(|path| super::favorites::is_favorite(s, path));
+    let cursor_icon_key = cursor
+        .as_ref()
+        .and_then(|path| super::icon_overrides::favorite_icon_key(path));
+    let cursor_has_icon = cursor_icon_key
+        .as_ref()
+        .is_some_and(|key| super::icon_overrides::has_override(s, key));
 
-    let items = vec![
+    let mut items = vec![
         menu_entry(
             "open",
             t("ops.open"),
@@ -103,6 +191,17 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             MenuCmd::OpenTab,
         ),
+        MenuItemView::separator(),
+        menu_entry(
+            "open-with",
+            t("ops.open_with"),
+            None,
+            single && cursor_file,
+            false,
+            false,
+            MenuCmd::OpenWith,
+        ),
+        MenuItemView::separator(),
         menu_entry(
             "copy",
             t("ops.copy"),
@@ -111,24 +210,6 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             false,
             MenuCmd::Copy,
-        ),
-        menu_entry(
-            "duplicate",
-            t("ops.duplicate"),
-            Some("Ctrl+D"),
-            selection > 0,
-            false,
-            false,
-            MenuCmd::Duplicate,
-        ),
-        menu_entry(
-            "copy-path",
-            t("ops.copy_path"),
-            Some("Ctrl+Shift+C"),
-            selection > 0,
-            false,
-            false,
-            MenuCmd::CopyPath,
         ),
         menu_entry(
             "cut",
@@ -143,11 +224,30 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             "paste",
             t("ops.paste"),
             Some("Ctrl+V"),
-            true, // External file offers are resolved asynchronously on paste.
+            true,
             false,
             false,
             MenuCmd::Paste,
         ),
+        menu_entry(
+            "copy-path",
+            t("ops.copy_path"),
+            Some("Ctrl+Shift+C"),
+            selection > 0,
+            false,
+            false,
+            MenuCmd::CopyPath,
+        ),
+        menu_entry(
+            "duplicate",
+            t("ops.duplicate"),
+            Some("Ctrl+D"),
+            selection > 0,
+            false,
+            false,
+            MenuCmd::Duplicate,
+        ),
+        MenuItemView::separator(),
         menu_entry(
             "rename",
             t("ops.rename"),
@@ -175,24 +275,64 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             true,
             MenuCmd::Delete,
         ),
+        MenuItemView::separator(),
         menu_entry(
-            "new-folder",
-            t("ops.new_folder"),
-            Some("Ctrl+Shift+N"),
+            "favorite",
+            if cursor_favorite {
+                t("ops.remove_favorite")
+            } else {
+                t("ops.add_favorite")
+            },
+            None,
+            cursor_dir,
+            cursor_favorite,
+            false,
+            MenuCmd::ToggleFavorite,
+        ),
+    ];
+    if cursor_dir {
+        items.push(menu_entry(
+            "change-icon",
+            t("ops.change_icon"),
+            None,
             true,
             false,
             false,
-            MenuCmd::NewFolder,
-        ),
+            MenuCmd::ChangeIcon,
+        ));
+        if cursor_has_icon {
+            items.push(menu_entry(
+                "reset-icon",
+                t("ops.reset_icon"),
+                None,
+                true,
+                false,
+                false,
+                MenuCmd::ResetIcon,
+            ));
+        }
+    }
+    items.extend([
+        MenuItemView::separator(),
         menu_entry(
-            "new-file",
-            t("ops.new_file"),
-            Some("Ctrl+Alt+N"),
+            "terminal",
+            t("ops.open_terminal"),
+            Some("F4"),
             true,
             false,
             false,
-            MenuCmd::NewFile,
+            MenuCmd::OpenTerminal,
         ),
+        menu_entry(
+            "properties",
+            t("ops.properties"),
+            None,
+            true,
+            false,
+            false,
+            MenuCmd::Properties,
+        ),
+        MenuItemView::separator(),
         menu_entry(
             "select-all",
             t("ops.select_all"),
@@ -225,15 +365,6 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             MenuCmd::ToggleHidden,
         ),
         menu_entry(
-            "terminal",
-            t("ops.open_terminal"),
-            Some("F4"),
-            true,
-            false,
-            false,
-            MenuCmd::OpenTerminal,
-        ),
-        menu_entry(
             "refresh",
             t("nav.reload"),
             Some("F5"),
@@ -251,7 +382,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             MenuCmd::ClearClipboard,
         ),
-    ];
+    ]);
     MenuView { title: None, items }
 }
 
@@ -312,13 +443,44 @@ fn paste_files(s: &mut AppState, tx: &mut Tx) {
 }
 /// Run one menu entry (and the matching keyboard shortcut).
 pub(super) fn run_menu_cmd(s: &mut AppState, cmd: MenuCmd, tx: &mut Tx) {
+    run_menu_cmd_on(s, cmd, None, None, tx);
+}
+
+/// Run one menu entry bound to an explicit target path (a sidebar Favorites
+/// row), or to the file view's cursor entry when the target is `None`.
+pub(super) fn run_menu_cmd_on(
+    s: &mut AppState,
+    cmd: MenuCmd,
+    target: Option<&Path>,
+    arg: Option<&str>,
+    tx: &mut Tx,
+) {
     match cmd {
         MenuCmd::None => {}
         MenuCmd::Open => {
-            if let Some(path) = cursor_path(s) {
+            // Every selected entry opens: the first folder navigates the
+            // active pane, further folders get new tabs, files launch.
+            let paths = match target {
+                Some(path) => vec![path.to_path_buf()],
+                None => {
+                    let selected = s.selection_in_order();
+                    if selected.is_empty() {
+                        cursor_path(s).into_iter().collect()
+                    } else {
+                        selected
+                    }
+                }
+            };
+            let mut navigated = false;
+            for path in paths {
                 if s.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir) {
-                    if let Some(pane) = s.active_pane_id() {
-                        s.open_path(pane, path, true);
+                    if !navigated {
+                        if let Some(pane) = s.active_pane_id() {
+                            s.open_path(pane, path, true);
+                            navigated = true;
+                        }
+                    } else {
+                        open_in_new_tab(s, path);
                     }
                 } else {
                     s.open_external(&path);
@@ -369,12 +531,220 @@ pub(super) fn run_menu_cmd(s: &mut AppState, cmd: MenuCmd, tx: &mut Tx) {
             s.files_pane_mut().files_mut().selection.none();
         }
         MenuCmd::ToggleHidden => s.toggle_show_hidden(),
-        MenuCmd::OpenTerminal => open_terminal(s),
+        MenuCmd::OpenTerminal => {
+            let dir = target.map(Path::to_path_buf).or_else(|| cursor_path(s));
+            open_terminal_at(s, dir.as_deref());
+        }
         MenuCmd::Refresh => s.reload(),
         MenuCmd::ClearClipboard => s.clear_clipboard(),
+        MenuCmd::ToggleFavorite => {
+            if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
+                super::favorites::toggle_favorite(s, &path);
+            }
+        }
+        MenuCmd::OpenTarget => {
+            if let Some(path) = target {
+                s.navigate(path.display().to_string());
+            }
+        }
+        MenuCmd::OpenWith => {
+            if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
+                start_open_with(s, path, false);
+            }
+        }
+        MenuCmd::SetDefaultApp => {
+            if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
+                start_open_with(s, path, true);
+            }
+        }
+        MenuCmd::OpenWithApp | MenuCmd::SetDefaultAndOpen => {
+            if let (Some(path), Some(desktop_id)) = (target, arg) {
+                let set_default = cmd == MenuCmd::SetDefaultAndOpen;
+                launch_with_app(s, path.to_path_buf(), desktop_id.to_owned(), set_default);
+            }
+        }
+        MenuCmd::ChangeIcon => {
+            let owned_path = target.map(Path::to_path_buf).or_else(|| cursor_path(s));
+            let key = arg.map(str::to_owned).or_else(|| {
+                owned_path
+                    .as_deref()
+                    .and_then(super::icon_overrides::favorite_icon_key)
+            });
+            match key {
+                Some(key) => super::icon_overrides::open_change_icon(s, key, tx),
+                None => s.set_status(t("ops.icon_invalid")),
+            }
+        }
+        MenuCmd::ResetIcon => {
+            let owned_path = target.map(Path::to_path_buf).or_else(|| cursor_path(s));
+            let key = arg.map(str::to_owned).or_else(|| {
+                owned_path
+                    .as_deref()
+                    .and_then(super::icon_overrides::favorite_icon_key)
+            });
+            if let Some(key) = key {
+                super::icon_overrides::reset_icon(s, &key);
+            }
+        }
+        MenuCmd::Properties => {
+            let targets = match target {
+                Some(path) => vec![path.to_path_buf()],
+                None => s.selection_in_order(),
+            };
+            super::properties::open_properties(s, targets);
+        }
+        MenuCmd::CopyTargetPath => {
+            if let Some(path) = target {
+                tx.copy(path.display().to_string());
+            }
+        }
+        MenuCmd::OpenTargetInNewTab => {
+            if let Some(path) = target {
+                open_in_new_tab(s, path.to_path_buf());
+            }
+        }
+        MenuCmd::CloseTab => {
+            if let Some(id) = arg {
+                s.close_tab(id.to_owned());
+            }
+        }
+        MenuCmd::CloseOtherTabs => {
+            if let Some(id) = arg {
+                s.close_other_tabs(id);
+            }
+        }
+        MenuCmd::CloseTabsRight => {
+            if let Some(id) = arg {
+                s.close_tabs_right(id);
+            }
+        }
+        MenuCmd::DuplicateTab => {
+            if let Some(id) = arg {
+                s.duplicate_tab(id);
+            }
+        }
+        MenuCmd::MountDevice => {
+            let source = target.and_then(|mount| {
+                s.volumes
+                    .iter()
+                    .find(|volume| volume.mount_point == mount)
+                    .and_then(|volume| volume.source.clone())
+            });
+            match source {
+                Some(source) => super::devices::start_blocking_job(
+                    s,
+                    super::BlockingKind::MountAction,
+                    move || {
+                        cajonera_core::mounts::mount(&source.display().to_string())
+                            .map_err(|error| error.to_string())
+                    },
+                ),
+                None => s.set_status(t("ops.device_unavailable")),
+            }
+        }
+        MenuCmd::UnmountDevice => {
+            if let Some(mount) = target {
+                super::devices::request_unmount(s, mount.to_path_buf());
+            }
+        }
+        MenuCmd::EjectDevice => {
+            if let (Some(mount), Some(source)) = (target, arg) {
+                super::devices::request_eject(s, mount, PathBuf::from(source));
+            }
+        }
     }
 }
 
+/// Load "Open with" candidates on a worker; `set_default` selects the
+/// variant whose choice also records the chosen app as the default.
+fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
+    let mime = mime_of(s, &path);
+    s.open_with_set_default = set_default;
+    s.open_with_anchor = Some((
+        s.shell.overlays.menu_point,
+        s.shell.overlays.menu_trigger.take(),
+    ));
+    let job_mime = mime.clone();
+    match rune::task::spawn_reply("open-with-load", s.wake.clone(), move || {
+        let apps = cajonera_core::desktop::DesktopApps::load();
+        apps.open_with_candidates(&job_mime)
+            .iter()
+            .map(|app| (app.id.clone(), app.name.clone()))
+            .collect::<Vec<_>>()
+    }) {
+        Ok(task) => s.open_with_job = Some((path, mime, task)),
+        Err(error) => {
+            let message = error.to_string();
+            s.push_toast(message);
+        }
+    }
+}
+
+/// MIME essence of `path` from the listing entry when known, else by extension.
+fn mime_of(s: &AppState, path: &Path) -> String {
+    if let Some(files) = s.files_pane()
+        && let Some(entry) = files.entries().iter().find(|entry| entry.path == path)
+        && let Some(mime) = &entry.mime
+    {
+        return mime.mime.clone();
+    }
+    mime_guess::from_path(path)
+        .first()
+        .map(|mime| mime.essence_str().to_owned())
+        .unwrap_or_else(|| "application/octet-stream".to_owned())
+}
+
+/// Open `path` with the application `desktop_id` on a worker, optionally
+/// recording it as the default for its MIME type first (core `mimeapps`).
+fn launch_with_app(s: &mut AppState, path: PathBuf, desktop_id: String, set_default: bool) {
+    let mime = mime_of(s, &path);
+    let config_home = s
+        .paths
+        .as_ref()
+        .and_then(|paths| paths.config_dir().parent().map(Path::to_path_buf));
+    let kind = if set_default {
+        super::BlockingKind::SetDefault
+    } else {
+        super::BlockingKind::OpenWith
+    };
+    super::devices::start_blocking_job(s, kind, move || {
+        let apps = cajonera_core::desktop::DesktopApps::load();
+        let entry = apps
+            .by_id(&desktop_id)
+            .cloned()
+            .ok_or_else(|| format!("{desktop_id}: not found"))?;
+        if set_default && let Some(config_home) = &config_home {
+            cajonera_core::desktop::mimeapps::set_default_application(
+                &mime,
+                entry.desktop_id(),
+                config_home,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        let uri = file_uri(&path);
+        let argv = apps
+            .entry_argv(&entry, &[&uri])
+            .map_err(|error| error.to_string())?;
+        cajonera_core::desktop::launch_entry(&entry, &argv).map_err(|error| error.to_string())?;
+        Ok(())
+    });
+}
+
+/// Absolute `file://` URI with percent-encoding (same rule as core launch).
+fn file_uri(path: &Path) -> String {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = absolute.to_string_lossy();
+    let mut uri = String::from("file://");
+    for byte in text.bytes() {
+        match byte {
+            b'/' | b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                uri.push(byte as char)
+            }
+            other => uri.push_str(&format!("%{other:02X}")),
+        }
+    }
+    uri
+}
 /// Open a folder in a background tab, mirroring AppState::new_tab for a given path.
 pub(super) fn open_in_new_tab(s: &mut AppState, path: PathBuf) {
     let view = s
@@ -473,10 +843,28 @@ pub(super) fn request_delete(s: &mut AppState) {
 /// module (detect + spawn with the directory as cwd). No terminal is faked: when
 /// none is installed the status line says so.
 pub(super) fn open_terminal(s: &mut AppState) {
-    let Some(pane) = s.active_pane_id() else {
-        return;
-    };
-    let Some(dir) = s.pane(pane).map(|pane| pane.nav.current.clone()) else {
+    open_terminal_at(s, None);
+}
+
+/// Open a terminal in `dir` (a folder itself, or a file's parent), falling
+/// back to the active pane's directory when `target` is `None`.
+pub(super) fn open_terminal_at(s: &mut AppState, target: Option<&Path>) {
+    let pane_dir = s
+        .active_pane_id()
+        .and_then(|pane| s.pane(pane))
+        .map(|pane| pane.nav.current.clone());
+    let dir = target
+        .map(|path| {
+            if path.is_dir() {
+                path.to_path_buf()
+            } else {
+                path.parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| path.to_path_buf())
+            }
+        })
+        .or(pane_dir);
+    let Some(dir) = dir else {
         return;
     };
     let configured = s
@@ -663,9 +1051,20 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         Key::Command('f') if mods.cmd && mods.shift => {
-            // Same scope flag the toolbar checkbox shows; the core search always walks.
+            // Same scope flag the toolbar chip shows; the core search always walks.
+            // With a query already typed, search recursively at once (as the
+            // chip does); otherwise the next Enter starts it.
             state.recursive_search = true;
-            state.query_changed();
+            let query = state
+                .shell
+                .active_toolbar()
+                .map(|bar| bar.search.query.text.clone())
+                .unwrap_or_default();
+            if query.trim().is_empty() {
+                state.query_changed();
+            } else {
+                state.start_search(query);
+            }
             tx.focus("toolbar/search", true);
             true
         }

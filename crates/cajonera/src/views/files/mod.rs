@@ -41,7 +41,7 @@ use std::time::SystemTime;
 use cajonera_core::{
     EntryKind, FileEntry, Generation, SortBy, SortSpec, ThumbClass, ThumbKey, ViewMode,
 };
-use rune::{El, Image, KeyEvent, Pixels, SurfaceFit, Tx, el, text};
+use rune::{El, KeyEvent, Pixels, SurfaceFit, Tx, el, text};
 
 use crate::state::ThumbCacheUi;
 use crate::theme::{Appearance, Palette, TYPE_MICRO};
@@ -377,8 +377,16 @@ pub trait FilesHost: 'static {
     fn retry_listing(&mut self, _tx: &mut Tx) {}
     /// Navigate to the failed directory's parent.
     fn open_parent(&mut self, _tx: &mut Tx) {}
-    /// Optional themed icon for an entry.
-    fn icon(&self, _entry: &FileEntry) -> Option<Image> {
+    /// Open the entry context menu after a secondary press on its row (the
+    /// row handler has already fixed the selection). Rune dispatches a
+    /// secondary press to the first ancestor (from the hit node) carrying
+    /// `on_secondary_press`, so the pane-level handler never sees presses
+    /// on rows: the row itself must open the menu. Hosts without a shell
+    /// keep the no-op default.
+    fn entry_context_menu(&mut self, _path: &Path, _point: (f32, f32), _tx: &mut Tx) {}
+    /// Optional themed icon pixels for an entry at `size` (logical px).
+    /// Drawn when the entry has no thumbnail; `None` keeps the placeholder.
+    fn icon(&self, _entry: &FileEntry, _size: f32) -> Option<Pixels> {
         None
     }
     /// Optional decoded thumbnail for an entry (falls back to [`Self::icon`]).
@@ -1151,7 +1159,11 @@ pub fn style_row(mut el: El, p: &Palette, f: RowFlags) -> El {
         el
     } else {
         // Hover/pressed are native per-element states, not a global "hot row" in the model.
+        // The row's own hover motion cuts instantly on leave (the app root's
+        // hover_motion_within does the same for the rest of the chrome): moving
+        // fast across rows must not overlap one row's fade-out with the next.
         el.hover_fill(p.surface_hover.to_rune())
+            .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
             .press_fill(p.surface_active.to_rune())
     }
 }
@@ -1175,10 +1187,8 @@ pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
                 .pixels_fit(&pixels, SurfaceFit::Fit),
         };
     }
-    if let Some(img) = s.icon(entry) {
-        return el()
-            .size(size, size)
-            .pixels_fit(img.pixels(), SurfaceFit::Fit);
+    if let Some(pixels) = s.icon(entry, size) {
+        return el().size(size, size).pixels_fit(&pixels, SurfaceFit::Fit);
     }
     placeholder_icon(entry, size, s.palette())
 }
@@ -1928,6 +1938,31 @@ mod tests {
                     "{mode:?}: 10k rows must not be built to hide them"
                 );
             }
+        });
+    }
+
+    #[test]
+    fn list_row_hover_exit_is_instant_without_app_context() {
+        on_big_stack(|| {
+            let entries: Vec<FileEntry> = (0..8).map(|i| entry(i, &format!("r{i}"))).collect();
+            let mut pane = FilesPane::new(Appearance::Dark);
+            pane.set_mode(ViewMode::List);
+            pane.set_entries(entries.clone());
+            let mut rt = Runtime::new(pane, host_view, (900.0, 600.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            let _ = rt.frame(1.0 / 60.0);
+            assert!(!rt.frame(1.0 / 60.0), "at rest before hovering");
+            let first = entries[0].path.to_string_lossy().into_owned();
+            let second = entries[1].path.to_string_lossy().into_owned();
+            let (x0, y0) = rt.find(&first).expect("first row mounted");
+            rt.pointer_move(x0, y0);
+            let _ = rt.frame(1.0 / 60.0);
+            let (x1, y1) = rt.find(&second).expect("second row mounted");
+            rt.pointer_move(x1, y1);
+            assert!(
+                !rt.frame(1.0 / 120.0),
+                "list row hover must cut instantly on leave, with no fade-out"
+            );
         });
     }
 }

@@ -17,6 +17,7 @@ mod scenes;
 mod startup;
 mod state;
 mod theme;
+mod theme_icons;
 mod views;
 
 fn main() {
@@ -39,14 +40,25 @@ fn main() {
             app::view,
         )
     };
-    let app = rune::App::new(spec).on_frame_presented(|_| {
-        // Windowed runs exit through the platform quit path, so the marks printed
-        // after `run()` never appear there: print them once on the first frame.
-        static PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if !PRINTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            report_launch_marks();
-        }
-    });
+    // Window icon (title bar, taskbar, Alt+Tab): Rune does not load the
+    // executable's icon on its own, so pass the embedded 256px product PNG
+    // before `run` opens any window.
+    if let Err(error) =
+        rune::set_app_icon(include_bytes!("../../../assets/icons/png/cajonera-256.png").as_slice())
+    {
+        eprintln!("cajonera: could not apply the application icon: {error}");
+    }
+    let app = rune::App::new(spec)
+        .on_frame_presented(|_| {
+            // Windowed runs exit through the platform quit path, so the marks printed
+            // after `run()` never appear there: print them once on the first frame.
+            static PRINTED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !PRINTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                report_launch_marks();
+            }
+        })
+        .app_id("cajonera");
     let handle = app.handle();
     // Runs once after the first frame: config, session and the thumbnail pool
     // never gate the window opening.

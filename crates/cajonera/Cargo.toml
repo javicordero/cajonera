@@ -14,7 +14,7 @@ hot = ["rune/hot"]
 
 [dependencies]
 rune-updater = { path = "../../vendor/rune-updater" }
-rune.workspace = true
+rune = { workspace = true, features = ["native-file-dialog"] }
 cajonera-core.workspace = true
 # Containers used by views::files::details (Table + TableState). Same Rune repo and rev.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f", default-features = false }
@@ -48,6 +48,10 @@ open.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 open.workspace = true
+
+[dev-dependencies]
+# Parallel WIP in src/theme_icons.rs tests uses tempdir fixtures.
+tempfile.workspace = true
 
 [lints]
 workspace = true

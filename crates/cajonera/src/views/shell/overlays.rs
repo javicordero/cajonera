@@ -1,6 +1,6 @@
 //! Overlays: task center, search results, menus and dialogs.
 
-use super::keys::{commit_name_dialog, focus_file_view, run_menu_cmd};
+use super::keys::{commit_name_dialog, focus_file_view, run_menu_cmd_on};
 use super::layout::text_button;
 use super::*;
 
@@ -195,10 +195,15 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
         cancel
     };
     let confirm = text_button(dialog.confirm.clone(), appearance, true, |s, tx| {
-        if let Some(dialog) = s.shell.overlays.confirm.take()
-            && dialog.action == ConfirmCmd::DeleteSelection
-        {
-            s.delete_targets(dialog.targets);
+        if let Some(dialog) = s.shell.overlays.confirm.take() {
+            match dialog.action {
+                ConfirmCmd::DeleteSelection => {
+                    s.delete_targets(dialog.targets);
+                }
+                ConfirmCmd::UnmountDevices => super::devices::run_unmounts(s, dialog.targets),
+                ConfirmCmd::EjectDevices => super::devices::run_ejects(s, dialog.targets),
+                ConfirmCmd::None => {}
+            }
         }
         focus_file_view(s, tx);
     })
@@ -453,104 +458,73 @@ pub(super) fn journal_cleanup_overlay(s: &AppState, appearance: theme::Appearanc
 
 /// The recursive search results: a virtualized list under the toolbar, driven by the
 /// AppState search model (hits arrive in batches, so rows are append-only).
-pub(super) fn search_results(s: &AppState, appearance: theme::Appearance) -> El {
+pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let hits = s.search_hits();
     let count = hits.len();
     let query = s.search_query().unwrap_or_default().to_owned();
     let done = s.search_done();
     let outcome = s.search.as_ref().and_then(|search| search.outcome.clone());
+    let root = s
+        .search
+        .as_ref()
+        .map(|search| search.root.clone())
+        .unwrap_or_default();
+    // Design B rows: a hit below the search root shows its parent folder on
+    // a second small line, so the list grows taller rows only then. The
+    // virtual list has one fixed row height, so it is tall for the whole
+    // list when any hit is below the root.
+    let two_line = hits.iter().any(|hit| parent_relative(&root, hit).is_some());
+    let row_height = if two_line { 40.0 } else { 28.0 };
 
-    let mut header = row()
-        .key("search/header")
-        .w_full()
-        .h(36.0)
-        .px(8.0)
-        .gap(6.0)
-        .center_y()
-        .child(super::glyph(&icons::SEARCH, 12.0, p.text_muted.ink()))
-        .child(
-            txt(query.clone(), TYPE_BODY_MEDIUM, p.text_primary.ink())
-                .shrink()
-                .truncate(),
-        );
-    if !done {
-        header = header.child(super::glyph(&icons::RELOAD, 12.0, p.accent.ink()));
-    }
-    header = header.child(el().grow(1.0));
-    header = header.child(txt(
-        if done {
-            i18n::plural("search.results", count as u64)
-        } else {
-            t("search.searching")
-        },
-        TYPE_MICRO,
-        p.text_muted.ink(),
-    ));
-    if !done {
-        header = header.child(
-            row()
-                .key("search/stop")
-                .h(20.0)
-                .px(6.0)
-                .center_y()
-                .radius(theme::RADIUS_XS)
-                .focusable(true)
-                .role("button")
-                .label(t("search.stop"))
-                .hover_fill(p.surface_hover.ink())
-                .press_fill(p.surface_active.ink())
-                .focus_ring(2.0, 1.0, p.focus_ring.ink())
-                .on_press(|s: &mut AppState, _: &mut Tx| {
-                    if let Some(search) = &s.search {
-                        s.send(Command::CancelSearch { id: search.id });
-                    }
-                })
-                .child(txt(t("search.stop"), TYPE_MICRO, p.text_secondary.ink())),
-        );
-    }
-    header = header.child(
-        row()
-            .key("search/close")
-            .size(20.0, 20.0)
-            .center()
-            .radius(theme::RADIUS_XS)
-            .focusable(true)
-            .role("button")
-            .label(t("search.clear"))
-            .hover_fill(p.surface_active.ink())
-            .press_fill(p.surface_hover.ink())
-            .focus_ring(2.0, 1.0, p.focus_ring.ink())
-            .on_press(|s: &mut AppState, tx: &mut Tx| {
-                s.clear_search();
-                tx.focus("toolbar/search", true);
-            })
-            .child(super::glyph(&icons::CLOSE, 10.0, p.text_muted.ink())),
-    );
-
-    let mut panel = col()
+    // Design B: results occupy the pane's main area (layout renders this
+    // body in place of the file view), so there is no floating card, no
+    // duplicated query title and no close button here. While streaming, one
+    // slim status line carries the stop affordance.
+    let mut body = col()
         .key("search/results")
-        .pin(
-            None,
-            Some(metrics::TAB_STRIP + metrics::TOOLBAR + 4.0),
-            Some(8.0),
-            None,
-        )
-        .w(560.0)
-        .max_h(420.0)
-        .padding(4.0)
-        .gap(1.0)
-        .radius(theme::RADIUS_LG)
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .role("region")
-        .label(t("search.open"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
         .focus_return("toolbar/search")
         .on_escape(|s: &mut AppState, tx: &mut Tx| {
             s.clear_search();
             tx.focus("toolbar/search", true);
-        })
-        .child(header);
+        });
+    if !done {
+        body = body.child(
+            row()
+                .key("search/status")
+                .w_full()
+                .h(28.0)
+                .px(8.0)
+                .gap(6.0)
+                .center_y()
+                .child(super::glyph(&icons::RELOAD, 12.0, p.accent.ink()))
+                .child(txt(t("search.searching"), TYPE_MICRO, p.text_muted.ink()))
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .key("search/stop")
+                        .h(20.0)
+                        .px(6.0)
+                        .center_y()
+                        .radius(theme::RADIUS_XS)
+                        .focusable(true)
+                        .role("button")
+                        .label(t("search.stop"))
+                        .hover_fill(p.surface_hover.ink())
+                        .press_fill(p.surface_active.ink())
+                        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                        .on_press(|s: &mut AppState, _: &mut Tx| {
+                            if let Some(search) = &s.search {
+                                s.send(Command::CancelSearch { id: search.id });
+                            }
+                        })
+                        .child(txt(t("search.stop"), TYPE_MICRO, p.text_secondary.ink())),
+                ),
+        );
+    }
 
     if count == 0 {
         let message = if done {
@@ -558,7 +532,7 @@ pub(super) fn search_results(s: &AppState, appearance: theme::Appearance) -> El 
         } else {
             t("search.searching").to_owned()
         };
-        panel = panel.child(
+        body = body.child(
             row()
                 .key("search/empty")
                 .w_full()
@@ -566,16 +540,14 @@ pub(super) fn search_results(s: &AppState, appearance: theme::Appearance) -> El 
                 .child(txt(message, TYPE_BODY, p.text_muted.ink()).wrap()),
         );
     } else {
-        // A pinned panel has no intrinsic height: give the virtual list an explicit
-        // viewport (cheap arithmetic, no per-row work) so its window can mount.
-        let viewport = (count as f32 * 28.0).clamp(56.0, 340.0);
+        let row_root = root.clone();
         let rows = col()
             .key("search/rows")
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
                 count,
-                28.0,
+                row_height,
                 |s: &AppState, i| {
                     s.search_hits()
                         .get(i)
@@ -583,19 +555,17 @@ pub(super) fn search_results(s: &AppState, appearance: theme::Appearance) -> El 
                         .unwrap_or_default()
                 },
                 move |s: &AppState, i| match s.search_hits().get(i) {
-                    Some(hit) => search_hit_row(i, hit, appearance),
-                    None => row().h(28.0),
+                    Some(hit) => search_hit_row(s, i, hit, &row_root, two_line, appearance),
+                    None => row().h(row_height),
                 },
             )
             .virtual_rows_append_only();
-        panel = panel.child(
+        body = body.child(
             col()
                 .key("search/scroll")
                 .w_full()
+                .grow(1.0)
                 .min_h(0.0)
-                // No grow here: the panel is content-sized, so a flex basis of 0
-                // would collapse the viewport the virtual list needs.
-                .h(viewport)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -607,7 +577,7 @@ pub(super) fn search_results(s: &AppState, appearance: theme::Appearance) -> El 
         match outcome {
             cajonera_core::SearchOutcome::Completed { errors, capped } => {
                 if capped {
-                    panel = panel.child(
+                    body = body.child(
                         txt(
                             t_args("search.capped", &[("count", count.to_string())]),
                             TYPE_MICRO,
@@ -618,7 +588,7 @@ pub(super) fn search_results(s: &AppState, appearance: theme::Appearance) -> El 
                     );
                 }
                 if errors > 0 {
-                    panel = panel.child(
+                    body = body.child(
                         txt(t("search.errors"), TYPE_MICRO, p.warning.ink())
                             .px(8.0)
                             .py(4.0),
@@ -626,7 +596,7 @@ pub(super) fn search_results(s: &AppState, appearance: theme::Appearance) -> El 
                 }
             }
             cajonera_core::SearchOutcome::Failed(error) => {
-                panel = panel.child(
+                body = body.child(
                     txt(error.to_string(), TYPE_MICRO, p.danger.ink())
                         .px(8.0)
                         .py(4.0)
@@ -636,32 +606,82 @@ pub(super) fn search_results(s: &AppState, appearance: theme::Appearance) -> El 
             cajonera_core::SearchOutcome::Cancelled => {}
         }
     }
-    panel
+    body
+}
+
+/// Parent folder of a hit relative to the search root (design B second
+/// line). `None` when the hit sits directly in the root; the full parent
+/// path when it cannot be made relative.
+fn parent_relative(root: &std::path::Path, hit: &cajonera_core::SearchHit) -> Option<String> {
+    let parent = hit.path.parent()?;
+    match parent.strip_prefix(root) {
+        Ok(rel) if rel.as_os_str().is_empty() => None,
+        Ok(rel) => Some(rel.display().to_string()),
+        Err(_) => Some(parent.display().to_string()),
+    }
+}
+
+/// A hit seen as a listing entry, so result rows reuse the main view's
+/// themed/thumbnail/placeholder icon logic. The MIME type is guessed from
+/// the path extension, mirroring how core metadata builds it.
+fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
+    let mime_text = match hit.kind {
+        cajonera_core::EntryKind::Dir => Some("inode/directory".to_owned()),
+        cajonera_core::EntryKind::Symlink => Some("inode/symlink".to_owned()),
+        cajonera_core::EntryKind::File => mime_guess::from_path(&hit.path)
+            .first()
+            .map(|found| found.essence_str().to_owned()),
+        cajonera_core::EntryKind::Other => None,
+    };
+    cajonera_core::FileEntry {
+        id: 0,
+        path: hit.path.clone(),
+        name: hit.name.clone(),
+        kind: hit.kind,
+        hidden: hit.name.to_string_lossy().starts_with('.'),
+        size: None,
+        modified: None,
+        mime: mime_text.map(|text| cajonera_core::MimeInfo {
+            mime: text,
+            source: cajonera_core::MimeSource::Extension,
+        }),
+        icon: String::new(),
+        meta: cajonera_core::MetaState::Ready,
+    }
 }
 
 pub(super) fn search_hit_row(
+    s: &AppState,
     index: usize,
     hit: &cajonera_core::SearchHit,
+    root: &std::path::Path,
+    two_line: bool,
     appearance: theme::Appearance,
 ) -> El {
     let p = appearance.palette();
     let name = hit.name.to_string_lossy().into_owned();
-    let parent = hit
-        .path
-        .parent()
-        .map(|path| path.display().to_string())
-        .unwrap_or_default();
-    let dir = hit.kind == cajonera_core::EntryKind::Dir;
-    row()
+    let parent = parent_relative(root, hit);
+    let mut texts = col()
+        .gap(1.0)
+        .child(txt(name.clone(), TYPE_BODY, p.text_primary.ink()).shrink());
+    if let Some(rel) = &parent {
+        texts = texts.child(
+            txt(rel.clone(), TYPE_MICRO, p.text_muted.ink())
+                .key(format!("search/hit/{index}/parent"))
+                .shrink()
+                .truncate(),
+        );
+    }
+    let mut hit_row = row()
         .key(format!("search/hit/{index}"))
-        .h(28.0)
+        .h(if two_line { 40.0 } else { 28.0 })
         .px(8.0)
         .gap(8.0)
         .center_y()
         .radius(theme::RADIUS_SM)
         .focusable(true)
         .role("button")
-        .label(name.clone())
+        .label(name)
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_fill(p.surface_active.ink())
@@ -669,22 +689,22 @@ pub(super) fn search_hit_row(
         .on_press(move |s: &mut AppState, _: &mut Tx| {
             s.open_search_hit(index);
         })
-        .child(super::glyph(
-            if dir { &icons::FOLDER } else { &icons::DETAILS },
-            14.0,
-            if dir {
-                p.accent.ink()
-            } else {
-                p.text_muted.ink()
-            },
-        ))
-        .child(txt(name, TYPE_BODY, p.text_primary.ink()).shrink())
-        .child(el().grow(1.0))
         .child(
-            txt(parent, TYPE_MONO, p.text_muted.ink())
-                .max_w(260.0)
-                .truncate(),
+            files::entry_icon(s, &hit_entry(hit), 20.0)
+                .a11y_hidden()
+                .key(format!("search/hit/{index}/icon")),
         )
+        .child(texts);
+    if parent.is_some() {
+        // Full parent path as the hover tooltip.
+        hit_row = hit_row.help(
+            hit.path
+                .parent()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+        );
+    }
+    hit_row
 }
 
 pub(super) fn context_menu(
@@ -696,7 +716,9 @@ pub(super) fn context_menu(
     let p = appearance.palette();
     let mut m = col()
         .key("overlay/menu")
-        .w(240.0)
+        // Content-sized (at least the classic 240pt): the widest
+        // label+shortcut row decides, so no item clips its shortcut.
+        .min_w(240.0)
         .padding(4.0)
         .gap(1.0)
         .radius(theme::RADIUS_LG)
@@ -710,7 +732,9 @@ pub(super) fn context_menu(
         m = m.focus_return(trigger);
     }
     m = match point {
-        Some((x, y)) => m.absolute(x, y),
+        // Anchored to the 1pt trigger the layout renders at the press
+        // point: Rune flips and shift-clamps it inside the window.
+        Some(_) => m.anchored("menu-anchor", rune::Side::Bottom, rune::Align::Start, 0.0),
         None => m.pin(
             None,
             Some(metrics::TAB_STRIP + metrics::TOOLBAR),
@@ -725,11 +749,24 @@ pub(super) fn context_menu(
                 .py(4.0),
         );
     }
-    m.children(menu.items.iter().map(|item| menu_item(item, appearance)))
+    m.children(
+        menu.items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| menu_item(item, appearance, index)),
+    )
 }
 
-pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance) -> El {
+pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance, index: usize) -> El {
     let p = appearance.palette();
+    if item.separator {
+        return row()
+            .key(format!("menu/separator-{index}"))
+            .h(9.0)
+            .px(8.0)
+            .center_y()
+            .child(super::hairline(p.border_subtle.ink()));
+    }
     let fg = if !item.enabled {
         p.text_disabled
     } else if item.danger {
@@ -753,11 +790,14 @@ pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance) -> E
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press({
             let action = item.action;
+            let target = item.target.clone();
+            let arg = item.arg.clone();
             move |s: &mut AppState, tx: &mut Tx| {
                 // Close first: an action may open a dialog in the same change, and
-                // that dialog (not the menu trigger) keeps focus.
+                // that dialog (not the menu trigger) keeps focus. The anchor is
+                // kept for a follow-up submenu (Open with).
                 s.shell.overlays.menu = None;
-                run_menu_cmd(s, action, tx);
+                run_menu_cmd_on(s, action, target.as_deref(), arg.as_deref(), tx);
             }
         });
     if !item.enabled {
@@ -768,7 +808,12 @@ pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance) -> E
     } else {
         el().size(11.0, 14.0)
     });
-    row = row.child(txt(item.label.clone(), TYPE_BODY, fg.ink()).grow(1.0));
+    row = row.child(
+        txt(item.label.clone(), TYPE_BODY, fg.ink())
+            .grow(1.0)
+            .shrink()
+            .truncate(),
+    );
     if let Some(shortcut) = &item.shortcut {
         row = row.child(mono(shortcut.clone(), TYPE_MICRO, p.text_muted.ink()));
     }

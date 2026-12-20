@@ -4,10 +4,13 @@
 //! describes the file. Partial files work because every section and field defaults.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use super::favorites::Favorites;
+use super::icon_overrides::IconOverrides;
 use super::issue::Issue;
 
 /// Default `appearance.icon_size` (features §10).
@@ -34,6 +37,8 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("search", &["recursive_default"]),
     ("navigation", &["terminal"]),
     ("keymap", &["override"]),
+    ("favorites", &["paths"]),
+    ("icon-overrides", &[]),
 ];
 
 macro_rules! setting_enum {
@@ -214,6 +219,11 @@ pub struct Keymap {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// `[favorites]` pinned sidebar folders (stored in `config.toml`).
+    pub favorites: Favorites,
+    /// `[icon-overrides]` per-target custom sidebar icon file names.
+    #[serde(rename = "icon-overrides")]
+    pub icon_overrides: IconOverrides,
     pub general: General,
     pub appearance: Appearance,
     pub views: Views,
@@ -289,6 +299,12 @@ impl Config {
 
         let keymap = section(document, "keymap", &mut issues);
         config.keymap.overrides = take_keymap(keymap, &mut issues);
+
+        let favorites = section(document, "favorites", &mut issues);
+        config.favorites = take_favorites(favorites, &mut issues);
+
+        let icon_overrides = section(document, "icon-overrides", &mut issues);
+        config.icon_overrides = take_icon_overrides(icon_overrides, &mut issues);
 
         warn_unknown_keys(document, &mut issues);
 
@@ -438,6 +454,67 @@ fn take_icon_size(section: Option<&Table>, issues: &mut Vec<Issue>) -> u16 {
     }
 }
 
+fn take_favorites(section: Option<&Table>, issues: &mut Vec<Issue>) -> Favorites {
+    match section.and_then(|table| table.get("paths")) {
+        None => Favorites::default(),
+        Some(Value::Array(items)) => {
+            let mut paths = Vec::new();
+            let mut dropped = 0u32;
+            for item in items {
+                match item.as_str() {
+                    Some(text) => paths.push(PathBuf::from(text)),
+                    None => dropped += 1,
+                }
+            }
+            let favorites = Favorites::from_paths(paths);
+            if dropped > 0 {
+                issues.push(Issue::warning(
+                    "favorites.paths",
+                    format!("ignoring {dropped} non-string favorite path(s); expected strings"),
+                ));
+            }
+            favorites
+        }
+        Some(other) => {
+            issues.push(Issue::warning(
+                "favorites.paths",
+                format!(
+                    "expected an array of strings, found {}; using none",
+                    describe(other)
+                ),
+            ));
+            Favorites::default()
+        }
+    }
+}
+
+fn take_icon_overrides(section: Option<&Table>, issues: &mut Vec<Issue>) -> IconOverrides {
+    let Some(table) = section else {
+        return IconOverrides::default();
+    };
+    let mut pairs = Vec::new();
+    for (key, value) in table {
+        match value.as_str() {
+            Some(file) => pairs.push((key.clone(), file.to_owned())),
+            None => issues.push(Issue::warning(
+                format!("icon-overrides.{key}"),
+                format!("expected a string file name, found {}", describe(value)),
+            )),
+        }
+    }
+    let overrides = IconOverrides::from_entries(pairs);
+    for (key, value) in table {
+        let Some(file) = value.as_str() else { continue };
+        if !overrides.contains(key) {
+            issues.push(Issue::warning(
+                format!("icon-overrides.{key}"),
+                format!("ignoring `{file}`: not a plain file name"),
+            ));
+        }
+    }
+    overrides
+}
+
 fn take_keymap(section: Option<&Table>, issues: &mut Vec<Issue>) -> BTreeMap<String, String> {
     let Some(value) = section.and_then(|table| table.get("override")) else {
         return BTreeMap::new();
@@ -483,6 +560,9 @@ fn warn_unknown_keys(document: &Table, issues: &mut Vec<Issue>) {
             continue; // already reported as "expected a table"
         };
         for key in table.keys() {
+            if section == "icon-overrides" {
+                continue; // target keys are user data, not schema keys
+            }
             if section == "keymap" && key == "override" {
                 continue; // action names are user data, not schema keys
             }
@@ -613,6 +693,28 @@ mod tests {
     }
 
     #[test]
+    fn favorites_parse_dedup_and_drop_relative_paths() {
+        let (config, issues) =
+            parse("[favorites]\npaths = [\"/tmp/a\", \"/tmp/a\", \"rel\", \"/tmp/b\"]\n");
+        assert_eq!(
+            config.favorites.paths(),
+            [PathBuf::from("/tmp/a"), PathBuf::from("/tmp/b")]
+        );
+        assert!(issues.is_empty());
+    }
+
+    #[test]
+    fn favorites_with_wrong_types_fall_back_to_none() {
+        let (config, issues) = parse("[favorites]\npaths = 3\n");
+        assert!(config.favorites.paths().is_empty());
+        assert_eq!(issues.len(), 1);
+
+        let (config, issues) = parse("[favorites]\npaths = [\"/tmp/a\", 7]\n");
+        assert_eq!(config.favorites.paths(), [PathBuf::from("/tmp/a")]);
+        assert_eq!(issues.len(), 1);
+    }
+
+    #[test]
     fn booleans_with_wrong_type_keep_default() {
         let (config, issues) = parse("[appearance]\nfolders_first = \"yes\"\nshow_hidden = 1\n");
         assert!(config.appearance.folders_first);
@@ -649,5 +751,42 @@ mod tests {
         assert_eq!(config.appearance.icon_size, 256);
         assert_eq!(issues.len(), 1);
         assert!(config.validate().is_empty());
+    }
+
+    #[test]
+    fn icon_overrides_parse_flat_section_and_drop_path_like_values() {
+        let (config, issues) = parse(
+            "[icon-overrides]\n\"path:/tmp/a\" = \"one.png\"\n\"uuid:U1\" = \"two.png\"\n\"bad\" = \"../x.png\"\n",
+        );
+        assert_eq!(config.icon_overrides.len(), 2);
+        assert_eq!(config.icon_overrides.get("path:/tmp/a"), Some("one.png"));
+        assert_eq!(config.icon_overrides.get("uuid:U1"), Some("two.png"));
+        assert_eq!(
+            issues.len(),
+            1,
+            "the path-like value is reported: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn icon_overrides_survive_a_document_round_trip() {
+        let mut config = Config::default();
+        config
+            .icon_overrides
+            .set("mount:/run/media/me/USB", "hash.png");
+        let document = config.to_document().expect("serializes");
+        let section = document
+            .get("icon-overrides")
+            .and_then(|value| value.as_table())
+            .expect("flat section");
+        assert_eq!(
+            section
+                .get("mount:/run/media/me/USB")
+                .and_then(|value| value.as_str()),
+            Some("hash.png")
+        );
+        let (parsed, issues) = Config::from_document(&document);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(parsed.icon_overrides, config.icon_overrides);
     }
 }

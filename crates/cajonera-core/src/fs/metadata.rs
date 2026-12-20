@@ -45,23 +45,25 @@ fn fill_metadata_inner(
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
             let kind = kind_of(metadata.file_type());
+            let mime = extension_mime(path, kind);
             let update = MetaUpdate {
                 id,
                 size: (kind == EntryKind::File).then_some(metadata.len()),
                 modified: metadata.modified().ok(),
-                mime: extension_mime(path, kind),
-                icon: None,
+                icon: icon_name(path, &mime),
+                mime,
                 meta: MetaState::Ready,
             };
             (update, None)
         }
         Err(error) => {
+            let mime = extension_mime(path, kind);
             let update = MetaUpdate {
                 id,
                 size: None,
                 modified: None,
-                mime: extension_mime(path, kind),
-                icon: None,
+                icon: icon_name(path, &mime),
+                mime,
                 meta: MetaState::Failed,
             };
             let error = EntryError {
@@ -99,6 +101,23 @@ pub fn fill_batch(items: &[MetaRef], task: &Task) -> Option<MetaBatch> {
         }
     }
     Some(batch)
+}
+
+/// Theme icon name for an entry, from its MIME and extension (design §6.2).
+/// The name only; rasterizing it against the active theme is the UI's job.
+/// `None` means the caller falls back to its bundled glyphs. There is no
+/// icon theme on non-Unix targets, so the name stays empty there.
+#[cfg(unix)]
+fn icon_name(path: &Path, mime: &Option<MimeInfo>) -> Option<String> {
+    let extension = path.extension().and_then(|e| e.to_str());
+    crate::desktop::icon_name_candidates(mime.as_ref().map(|m| m.mime.as_str()), extension)
+        .into_iter()
+        .next()
+}
+
+#[cfg(not(unix))]
+fn icon_name(_path: &Path, _mime: &Option<MimeInfo>) -> Option<String> {
+    None
 }
 
 /// Extension-only MIME: instant and never reads file contents.
@@ -153,6 +172,33 @@ mod tests {
         assert!(update.modified.is_some());
         assert_eq!(update.meta, MetaState::Ready);
         assert_eq!(update.mime.unwrap().mime, "text/plain");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fill_metadata_assigns_theme_icon_names() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, icon) in [
+            ("notes.txt", Some("text-plain")),
+            ("data.json", Some("application-json")),
+            ("doc.pdf", Some("application-pdf")),
+            ("blob.zzqunknown", None),
+        ] {
+            let file = dir.path().join(name);
+            fs::write(&file, b"x").unwrap();
+            let update = fill_metadata(1, &file, EntryKind::File);
+            assert_eq!(update.icon.as_deref(), icon, "{name}");
+        }
+        // Folders take the theme folder icon (§6.2/§6.3); symlinks keep none,
+        // so the views show the placeholder glyph plus the link badge.
+        let update = fill_metadata(2, dir.path(), EntryKind::Dir);
+        assert_eq!(update.icon.as_deref(), Some("folder"));
+        let target = dir.path().join("target.txt");
+        fs::write(&target, b"x").unwrap();
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let update = fill_metadata(3, &link, EntryKind::File);
+        assert_eq!(update.icon, None);
     }
 
     #[test]

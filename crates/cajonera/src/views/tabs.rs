@@ -4,7 +4,7 @@ use super::{Ink, icons, metrics, txt};
 use crate::i18n::t;
 use crate::state::AppState;
 use crate::theme::{self, TYPE_SMALL_MEDIUM};
-use rune::{El, Tx, row};
+use rune::{El, Tx, el, row};
 
 /// A tab's status mark, drawn in the slot before the close button.
 ///
@@ -94,23 +94,23 @@ impl TabStripView {
 /// The tab strip, 36px tall with a 1px bottom border (design §3.3).
 pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
-    let tabs = row()
-        .key("tabs")
-        .h_full()
-        .gap(2.0)
-        .center_y()
-        .role("tablist")
-        .label(t("app.name"))
-        .children(
-            m.tabs
-                .iter()
-                .enumerate()
-                .map(|(i, tab)| tab_item(tab, i == m.active, m.narrow, appearance)),
-        );
+    let tabs =
+        row()
+            .key("tabs")
+            .h_full()
+            .gap(2.0)
+            .center_y()
+            .role("tablist")
+            .label(t("app.name"))
+            .children(m.tabs.iter().enumerate().map(|(i, tab)| {
+                tab_item(tab, i == m.active, m.narrow, appearance, m.tabs.len(), i)
+            }));
 
+    // The scroller sizes to its tabs (no grow): the new-tab button must
+    // sit right after the last tab, with any free width left after it.
     let scroller = row()
         .key("tab-scroll")
-        .grow(1.0)
+        .shrink()
         .min_w(0.0)
         .h_full()
         .center_y()
@@ -144,9 +144,58 @@ pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .child(scroller)
         .child(plus)
+        .child(el().key("tabs/spacer").grow(1.0).h_full())
 }
 
-fn tab_item(tab: &TabView, active: bool, narrow: bool, appearance: theme::Appearance) -> El {
+/// The tab context menu (close, close others/right, duplicate).
+fn open_tab_menu(
+    s: &mut AppState,
+    id: String,
+    total: usize,
+    index: usize,
+    point: (f32, f32),
+    trigger: String,
+    tx: &mut Tx,
+) {
+    use crate::views::shell::{MenuCmd, MenuItemView, MenuView};
+    let item = |key: &str, cmd: MenuCmd, enabled: bool| MenuItemView {
+        enabled,
+        ..MenuItemView::new(
+            key,
+            t(match key {
+                "close" => "tabs.close",
+                "close-others" => "tabs.close_others",
+                "close-right" => "tabs.close_right",
+                _ => "tabs.duplicate",
+            }),
+        )
+        .action(cmd)
+        .arg(id.clone())
+    };
+    let menu = MenuView {
+        title: None,
+        items: vec![
+            item("close", MenuCmd::CloseTab, total > 1),
+            item("close-others", MenuCmd::CloseOtherTabs, total > 1),
+            item("close-right", MenuCmd::CloseTabsRight, index + 1 < total),
+            MenuItemView::separator(),
+            item("duplicate", MenuCmd::DuplicateTab, true),
+        ],
+    };
+    tx.focus_when_shown("menu/close", true);
+    s.shell.overlays.menu = Some(menu);
+    s.shell.overlays.menu_point = Some(point);
+    s.shell.overlays.menu_trigger = Some(trigger);
+}
+
+fn tab_item(
+    tab: &TabView,
+    active: bool,
+    narrow: bool,
+    appearance: theme::Appearance,
+    total: usize,
+    index: usize,
+) -> El {
     let p = appearance.palette();
     let fg = if active {
         p.text_primary
@@ -182,6 +231,21 @@ fn tab_item(tab: &TabView, active: bool, narrow: bool, appearance: theme::Appear
                 if closable {
                     s.close_tab(id.clone());
                 }
+            }
+        })
+        .on_secondary_press({
+            let id = tab.id.clone();
+            let trigger = format!("tab/{}", tab.id);
+            move |s: &mut AppState, press, tx| {
+                open_tab_menu(
+                    s,
+                    id.clone(),
+                    total,
+                    index,
+                    (press.x, press.y),
+                    trigger.clone(),
+                    tx,
+                );
             }
         })
         .child(super::glyph(
@@ -260,4 +324,93 @@ fn tab_item(tab: &TabView, active: bool, narrow: bool, appearance: theme::Appear
     }
 
     item
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn render(m: TabStripView) -> Runtime<TabStripView> {
+        let mut rt = Runtime::new(
+            m,
+            |m: &TabStripView, _cx| tab_strip(m, crate::theme::Appearance::Dark),
+            (1180.0, 760.0),
+            Env::new(true, 1.0),
+        );
+        let _ = rt.frame(0.0);
+        let _ = rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    fn rect_of(rt: &Runtime<TabStripView>, suffix: &str) -> [f32; 4] {
+        let elements = rt.elements();
+        elements
+            .iter()
+            .find(|e| {
+                e.path.ends_with(suffix)
+                    || e.key
+                        .as_deref()
+                        .is_some_and(|k| k == suffix || k.ends_with(suffix))
+            })
+            .unwrap_or_else(|| {
+                let keys: Vec<&str> = elements.iter().filter_map(|e| e.key.as_deref()).collect();
+                panic!("element {suffix} is mounted; keys: {keys:?}")
+            })
+            .target
+    }
+
+    fn assert_plus_follows_last_tab(m: TabStripView) {
+        let last_id = m.tabs.last().expect("at least one tab").id.clone();
+        let rt = render(m);
+        let tab = rect_of(&rt, &last_id);
+        let plus = rect_of(&rt, "new");
+        let gap = plus[0] - (tab[0] + tab[2]);
+        assert!(
+            (gap - 2.0).abs() <= 1.0,
+            "plus sits {gap}px after the last tab (expected the 2px tab gap)"
+        );
+        assert!(
+            plus[0] + plus[2] < 1180.0 - 100.0,
+            "plus is not pinned to the right edge of the strip"
+        );
+    }
+
+    #[test]
+    fn new_tab_button_follows_the_only_tab() {
+        let mut m = TabStripView::sample();
+        m.tabs.truncate(1);
+        m.active = 0;
+        assert_plus_follows_last_tab(m);
+    }
+
+    #[test]
+    fn new_tab_button_follows_the_last_of_several_tabs() {
+        assert_plus_follows_last_tab(TabStripView::sample());
+    }
+
+    #[test]
+    fn new_tab_button_stays_visible_when_tabs_overflow() {
+        let mut m = TabStripView::sample();
+        let first = m.tabs[0].clone();
+        m.tabs = (0..12)
+            .map(|i| TabView {
+                id: format!("t{i}"),
+                title: format!("tab-{i}"),
+                ..first.clone()
+            })
+            .collect();
+        m.active = 0;
+        let rt = render(m);
+        let scroller = rect_of(&rt, "tab-scroll");
+        let plus = rect_of(&rt, "new");
+        let gap = plus[0] - (scroller[0] + scroller[2]);
+        assert!(
+            (gap - 2.0).abs() <= 1.0,
+            "plus sits {gap}px after the (clipped) scroller edge"
+        );
+        assert!(
+            plus[0] + plus[2] <= 1180.0,
+            "plus stays inside the strip when tabs overflow"
+        );
+    }
 }

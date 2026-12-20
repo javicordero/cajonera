@@ -3,7 +3,7 @@ use crate::{
     i18n::{t, t_args},
     state::AppState,
 };
-use cajonera_core::{EntryKind, FileEntry, Generation};
+use cajonera_core::{EntryKind, FileEntry, Generation, ThumbClass};
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -17,6 +17,10 @@ pub struct Preview {
     target: Option<(Generation, PathBuf)>,
     pending: Option<rune::task::Reply<Content>>,
     result: Option<Content>,
+    /// Panel-sized rendition requested for the inspector image: the inspector
+    /// draws the file-view thumbnail across the panel width, so the rendition
+    /// class comes from the panel width and scale (see poll).
+    image_request: Option<(Generation, PathBuf, ThumbClass)>,
     #[cfg(target_os = "linux")]
     cancel: Option<cajonera_core::CancelToken>,
 }
@@ -71,6 +75,17 @@ impl Preview {
             Some(Err(error)) => t_args("preview.error", &[("error", error.clone())]),
             None => t("common.loading"),
         })
+    }
+
+    /// The panel-sized rendition already requested for the inspector, if any.
+    pub fn image_request(&self) -> Option<(Generation, PathBuf, ThumbClass)> {
+        self.image_request.clone()
+    }
+
+    /// Remembers a panel-sized rendition request so poll does not re-issue it
+    /// every frame while it is pending or already cached.
+    pub fn note_image_request(&mut self, generation: Generation, path: PathBuf, class: ThumbClass) {
+        self.image_request = Some((generation, path, class));
     }
 }
 

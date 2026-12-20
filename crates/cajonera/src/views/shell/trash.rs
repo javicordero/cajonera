@@ -4,6 +4,7 @@ use super::layout::text_button;
 use super::*;
 use cajonera_core::fsops::bin::{self, Item};
 use rune::task::Reply;
+use rune_kit::ScrollBar as _;
 
 #[derive(Default)]
 pub struct Trash {
@@ -199,7 +200,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     })
-                    .child(rows),
+                    .child(rows)
+                    .scroll_bar_styled(p.scroll_bar_style()),
             );
             buttons = buttons.child(
                 text_button(t("trash.empty"), a, false, |s, _| s.trash.confirm = true)

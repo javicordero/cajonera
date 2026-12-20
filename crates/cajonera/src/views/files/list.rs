@@ -2,7 +2,8 @@
 
 use std::borrow::Cow;
 
-use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune::{Align, DragItem, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune_kit::ScrollBar as _;
 
 use super::{
     FilesHost, empty, entry_icon, format_size, name_color, nav_key, page_rows, row_flags,
@@ -120,7 +121,8 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .on_layout(|s: &mut S, r: [f32; 4]| {
                 let _ = s.files_mut().list.update_viewport(r[3]);
             })
-            .child(rows),
+            .child(rows)
+            .scroll_bar_styled(p.scroll_bar_style()),
     )
 }
 
@@ -174,13 +176,23 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     });
     let open_path = entry.path.clone();
     let menu_path = entry.path.clone();
+    let drag_path = entry.path.clone();
+    let drag_is_dir = entry.kind.is_dir();
+    r = r.drag_out(move |_s: &S| {
+        drag_is_dir.then(|| DragItem::new().file(drag_path.clone()).within_app())
+    });
     r.on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
-        .on_secondary_press(move |s: &mut S, _press, _tx| {
-            let (files, entries) = s.split_mut();
-            if entries.iter().any(|e| e.path == menu_path)
-                && !files.selection.is_selected(&menu_path)
-            {
-                files.selection.select_only(&menu_path);
+        .on_secondary_press(move |s: &mut S, press, tx| {
+            let exists = {
+                let (files, entries) = s.split_mut();
+                let exists = entries.iter().any(|e| e.path == menu_path);
+                if exists && !files.selection.is_selected(&menu_path) {
+                    files.selection.select_only(&menu_path);
+                }
+                exists
+            };
+            if exists {
+                s.entry_context_menu(&menu_path, (press.x, press.y), tx);
             }
         })
 }

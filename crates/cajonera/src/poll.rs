@@ -53,6 +53,10 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         changed |= crate::views::shell::trash::poll(state);
     }
     changed |= crate::views::shell::preferences::settle(state);
+    changed |= crate::views::shell::icon_overrides::poll_icon_job(state);
+    changed |= crate::views::shell::properties::poll_dir_size(state);
+    changed |= crate::views::shell::devices::poll_blocking_job(state);
+    changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
     #[cfg(target_os = "linux")]
     crate::read_ahead::poll(state, tx);
@@ -66,6 +70,10 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= request_visible_thumbnails(state, tx);
+    changed |= request_inspector_thumbnail(state, tx);
+    // The window title follows the active pane's folder (Alt-Tab/taskbar);
+    // sync_window_title only calls set_title when the folder actually changed.
+    state.sync_window_title(tx);
     changed
 }
 
@@ -165,7 +173,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     }
     state.workspace = outcome.workspace;
     state.shell.sidebar = places;
-    state.shell.localize_places();
+    state.shell.localize_sidebar();
     state.shell.sidebar.width = outcome.sidebar.width;
     state.shell.sidebar_collapsed = !outcome.sidebar.visible;
     state.shell.sidebar.collapsed = state.shell.sidebar_collapsed;
@@ -642,20 +650,116 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
     true
 }
 
-fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volume]) {
+/// The thumbnail class that covers the inspector panel at scale: the
+/// smallest class whose long edge covers the panel inner width (its clamped
+/// width minus the 12pt padding on both sides), capped at the largest class
+/// by thumb_class itself. None for a non-finite width, where no rendition
+/// can be sized.
+fn inspector_need_class(width: f32, scale: f32) -> Option<cajonera_core::ThumbClass> {
+    if !width.is_finite() {
+        return None;
+    }
+    let inner = width.clamp(
+        crate::views::metrics::INSPECTOR_MIN,
+        crate::views::metrics::INSPECTOR_MAX,
+    ) - 24.0;
+    Some(crate::views::files::thumb_class(inner * scale))
+}
+
+/// Queues a panel-sized thumbnail rendition for the selected image while the
+/// inspector is open.
+///
+/// The file view requests the class covering its icon slot (20pt rows, or the
+/// grid icon), but the inspector draws the same pixels across the panel width
+/// (default 320pt, so about 296pt of image), stretching a 128px icon thumbnail
+/// until it blurs. Requesting the class that covers the panel at the current
+/// scale through the same thumbnail service gives the inspector a sharp
+/// rendition under its own cache key (the class is part of the key), without
+/// changing the visible-row requests or their class. The request tracked in
+/// Preview prevents re-issuing every frame; a rendition that already arrived
+/// (or was evicted, or whose key a class change cleared) is told apart
+/// through the pane pending map and thumbnail cache.
+fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
+    if !state.shell.inspector_open || !tx.window_visible() {
+        return false;
+    }
+    let Some(pane) = state.active_pane_id() else {
+        return false;
+    };
+    let Some(entry) = state.selected_entry() else {
+        return false;
+    };
+    if entry.kind != cajonera_core::EntryKind::File
+        || !entry
+            .mime
+            .as_ref()
+            .is_some_and(|m| m.mime.starts_with("image/"))
+    {
+        return false;
+    }
+    let scale = tx.scale();
+    let Some(need) = inspector_need_class(state.shell.inspector_width, scale) else {
+        return false;
+    };
+    let Some(files) = state.files.get(&pane) else {
+        return false;
+    };
+    if need.long_edge() <= files.files().wanted_thumb_class(scale).long_edge() {
+        return false;
+    }
+    let path = entry.path.clone();
+    if let Some((generation, requested_path, requested_class)) = state.preview.image_request()
+        && requested_path == path
+        && requested_class == need
+        && (files.files().pending_path(generation).is_some()
+            || files.files().thumbnail(entry).is_some())
+    {
+        return false;
+    }
+    let generation = state.generations.next();
+    if let Some(files) = state.files.get_mut(&pane) {
+        files
+            .files_mut()
+            .note_thumb_request(generation, path.clone());
+    }
+    state
+        .preview
+        .note_image_request(generation, path.clone(), need);
+    state.send(Command::ThumbPath {
+        source: path,
+        class: need,
+        generation,
+    });
+    true
+}
+
+pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volume]) {
+    state.volumes = volumes.to_vec();
     let rows: Vec<SidebarRowView> = volumes
         .iter()
-        .map(|volume| SidebarRowView {
-            id: volume.mount_point.display().to_string(),
-            label: if volume.label.trim().is_empty() {
-                volume.mount_point.display().to_string()
-            } else {
-                volume.label.clone()
-            },
-            glyph: SidebarGlyph::Drive,
-            ejectable: volume.removable,
-            detail: volume.free_bytes.map(i18n::size),
-            ..SidebarRowView::default()
+        .map(|volume| {
+            let icon_key = crate::views::shell::icon_overrides::device_icon_key(
+                volume.uuid.as_deref(),
+                &volume.mount_point,
+            );
+            let custom_icon =
+                crate::views::shell::icon_overrides::load_override_pixels(state, &icon_key)
+                    .map(crate::views::sidebar::RowIcon);
+            SidebarRowView {
+                id: volume.mount_point.display().to_string(),
+                label: if volume.label.trim().is_empty() {
+                    volume.mount_point.display().to_string()
+                } else {
+                    volume.label.clone()
+                },
+                glyph: SidebarGlyph::Drive,
+                ejectable: volume.removable,
+                detail: volume.free_bytes.map(i18n::size),
+                custom_icon,
+                icon_key: Some(icon_key),
+                device_source: volume.source.clone(),
+                ..SidebarRowView::default()
+            }
         })
         .collect();
     state
@@ -1246,6 +1350,58 @@ mod tests {
             state.files_pane().unwrap().files().grid.icon_size.px(),
             128.0,
             "icon_size must reach an already mounted view"
+        );
+    }
+
+    #[test]
+    fn inspector_rendition_class_covers_the_panel_at_scale() {
+        use cajonera_core::ThumbClass;
+        // Default panel (320pt): 296pt of image needs the 512 class at 1x and 2x.
+        assert_eq!(inspector_need_class(320.0, 1.0), Some(ThumbClass::Px512));
+        assert_eq!(inspector_need_class(320.0, 2.0), Some(ThumbClass::Px512));
+        // Minimum panel at 1x: 216pt of image fits the 256 class.
+        assert_eq!(inspector_need_class(240.0, 1.0), Some(ThumbClass::Px256));
+        // Maximum panel at 1x is capped by the largest class.
+        assert_eq!(inspector_need_class(520.0, 1.0), Some(ThumbClass::Px512));
+        assert_eq!(inspector_need_class(f32::NAN, 1.0), None);
+    }
+
+    #[test]
+    fn device_rows_carry_uuid_icon_key_and_source() {
+        use std::path::PathBuf as PB;
+        let volume =
+            |mount: &str, uuid: Option<&str>, source: Option<&str>| cajonera_core::Volume {
+                id: mount.to_owned(),
+                label: "USB".to_owned(),
+                mount_point: PB::from(mount),
+                fs_type: Some("vfat".to_owned()),
+                total_bytes: Some(100),
+                free_bytes: Some(40),
+                removable: true,
+                uuid: uuid.map(str::to_owned),
+                source: source.map(PB::from),
+            };
+        let volumes = vec![
+            volume("/run/media/me/USB", Some("AB12-CD34"), Some("/dev/sdb1")),
+            volume("/run/media/me/TMP", None, None),
+        ];
+        let mut state = AppState::default();
+        apply_volumes(&mut state, &volumes);
+        let section = state
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .find(|section| section.id == "devices")
+            .expect("devices section");
+        assert_eq!(section.rows[0].icon_key.as_deref(), Some("uuid:AB12-CD34"));
+        assert_eq!(
+            section.rows[0].device_source.as_deref(),
+            Some(std::path::Path::new("/dev/sdb1"))
+        );
+        assert_eq!(
+            section.rows[1].icon_key.as_deref(),
+            Some("mount:/run/media/me/TMP")
         );
     }
 }

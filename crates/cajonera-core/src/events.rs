@@ -272,6 +272,10 @@ pub struct Volume {
     pub total_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
     pub removable: bool,
+    /// Filesystem UUID when the platform reports one (Linux `/dev/disk/by-uuid`).
+    pub uuid: Option<String>,
+    /// Backing device path (`/dev/...`) when the mount comes from one.
+    pub source: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

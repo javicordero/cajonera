@@ -40,12 +40,14 @@ fn load(
     let mut config = None;
     let mut recovery = None;
     let mut snapshot = None;
+    let mut favorites: Vec<PathBuf> = Vec::new();
     if let Some(paths) = &paths {
         options.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
         let file = ConfigFile::load(paths.config_file());
         notices.extend(file.issues().iter().take(4).map(ToString::to_string));
         mode = restore_mode(file.config());
+        favorites = file.config().favorites.paths().to_vec();
         config = Some(file);
         match Journal::recover(paths.state_dir()) {
             Ok(journal) => recovery = Some(journal),
@@ -65,7 +67,7 @@ fn load(
         None => session::restore_from_toml(None, mode, &home),
     };
     open_requested_folder(&mut outcome.workspace, restored, requested);
-    let places = crate::views::shell::discover_places(&home);
+    let places = crate::views::shell::discover_sidebar(&favorites);
     let core = wake
         .map(|w| CoreHandle::start(options, std::sync::Arc::new(crate::app::RuneWake(w))))
         .transpose()

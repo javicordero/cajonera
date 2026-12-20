@@ -3,9 +3,10 @@
 use super::keys::{activate_pane, dismiss_transients, open_context_menu, shortcut};
 use super::overlays::{
     confirm_overlay, conflict_overlay, context_menu, dialog_overlay, journal_cleanup_overlay,
-    name_dialog_overlay, search_results, task_center, toasts,
+    name_dialog_overlay, search_results_body, task_center, toasts,
 };
 use super::*;
+use rune_kit::ScrollBar as _;
 
 /// The root shell view: tab strip, body and status bar, with every overlay rendered last
 /// (design §2.9 z-order: content, peek, menus, dialogs, toasts).
@@ -73,14 +74,13 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if m.overlays.task_center {
         root = root.child(task_center(s, appearance));
     }
-    // Recursive search results, virtualized and anchored under the toolbar.
-    if s.search.is_some() {
-        root = root.child(search_results(s, appearance));
-    }
     if let Some(pane) = m.panes.iter().find(|pane| pane.toolbar.overflow_open) {
         root = root.child(toolbar::overflow_menu(&pane.toolbar, appearance));
     }
     if let Some(menu) = &m.overlays.menu {
+        if let Some((x, y)) = m.overlays.menu_point {
+            root = root.child(el().key("menu-anchor").absolute(x, y).size(1.0, 1.0));
+        }
         root = root.child(context_menu(
             menu,
             m.overlays.menu_point,
@@ -103,6 +103,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     }
     if let Some(confirm) = &m.overlays.confirm {
         root = root.child(confirm_overlay(confirm, appearance));
+    }
+    if let Some(properties) = &m.overlays.properties {
+        root = root.child(properties::view(properties, appearance));
     }
     // Journal cleanup only exists after the user asked for it; the confirm
     // dialog is the only path that ever deletes anything.
@@ -170,6 +173,9 @@ pub(super) fn pane_view(
 ) -> El {
     let p = appearance.palette();
     let id = pane.id;
+    // Clip the pane content to its own box: a toolbar wider than the pane
+    // (the inspector can shrink it faster than its fixed-width search field)
+    // must never paint over the neighbouring divider or inspector panel.
     let mut view = col()
         .key(format!("pane/{}", pane.id))
         .grow(1.0)
@@ -177,6 +183,7 @@ pub(super) fn pane_view(
         .min_h(0.0)
         .min_w(if narrow { 0.0 } else { 320.0 })
         .fill(p.bg.ink())
+        .clip_soft(0.0)
         // A press anywhere inside switches the keyboard to this pane before the
         // pressed control runs, so toolbar actions always target the pane you used.
         .on_any_press(move |s: &mut AppState, _button, press, _tx| {
@@ -219,7 +226,12 @@ pub(super) fn pane_content(
     // next frame routes keys and actions to it. Only panes without a mounted view
     // fall back to the read-only projection.
     let mounted = s.files.contains_key(&cajonera_core::PaneId(pane.id));
-    let body = if pane.active && s.files_pane().is_some() {
+    // Design B: an active recursive search replaces the file view with its
+    // results at full pane width; the local filter still renders through
+    // the file view below.
+    let body = if pane.active && s.search.is_some() {
+        search_results_body(s, appearance)
+    } else if pane.active && s.files_pane().is_some() {
         files::view(s)
     } else if mounted {
         inactive_files_view(s, pane, appearance, narrow)
@@ -315,7 +327,8 @@ pub(super) fn inactive_files_view(
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(rows),
+                .child(rows)
+                .scroll_bar_styled(appearance.palette().scroll_bar_style()),
         )
 }
 
@@ -380,6 +393,7 @@ pub(super) fn inactive_row(
     let dir = entry.kind.is_dir();
     let press_path = entry.path.clone();
     let open_path = entry.path.clone();
+    let menu_path = entry.path.clone();
 
     let mut line = row()
         .key(format!("pane/{}/files/row/{index}", pane.0))
@@ -411,6 +425,17 @@ pub(super) fn inactive_row(
             } else {
                 s.open_external(&open_path);
             }
+        })
+        .on_secondary_press(move |s: &mut AppState, press, tx| {
+            activate_pane(s, pane.0);
+            if let Some(files) = s.files.get_mut(&pane)
+                && let (state, entries) = files.split_mut()
+                && entries.iter().any(|entry| entry.path == menu_path)
+                && !state.selection.is_selected(&menu_path)
+            {
+                state.selection.select_only(&menu_path);
+            }
+            open_context_menu(s, Some((press.x, press.y)), tx);
         });
     if selected {
         let fill = if focused {
@@ -630,7 +655,8 @@ pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearan
                 .grow(1.0)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
-                }),
+                })
+                .scroll_bar_styled(p.scroll_bar_style()),
         );
     }
     panel.child(
@@ -690,4 +716,59 @@ pub(super) fn inspector_sheet(s: &AppState, m: &ShellView, appearance: theme::Ap
                 .pin(None, Some(0.0), Some(0.0), Some(0.0))
                 .child(inspector(s, m, appearance)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+    use crate::views::shell::ShellView;
+    use rune::{El, Env, Runtime};
+
+    fn test_view(state: &(AppState, ShellView), _cx: &mut rune::Cx<(AppState, ShellView)>) -> El {
+        view(&state.0, &state.1)
+    }
+
+    #[test]
+    fn inspector_opening_keeps_the_toolbar_inside_the_pane() {
+        // A big stack like the shell tests: laying out the full shell can
+        // overflow a default test-thread stack.
+        std::thread::Builder::new()
+            .name("rune-headless".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                // 1000pt window: sidebar and inspector leave the pane about
+                // 432pt wide, narrower than the toolbar fixed-width search
+                // field plus the view switcher and overflow button.
+                let mut rt = Runtime::new(
+                    (AppState::default(), ShellView::sample()),
+                    test_view,
+                    (1000.0, 760.0),
+                    Env::new(true, 1.0),
+                );
+                let _ = rt.frame(0.0);
+                let pane = rt.presented("pane/0").expect("pane").0;
+                let pane_right = pane[0] + pane[2];
+                for key in ["toolbar/views", "toolbar/overflow"] {
+                    let rect = rt.presented(key).expect(key).0;
+                    assert!(
+                        rect[0] + rect[2] <= pane_right + 0.5,
+                        "{key} right edge {} past pane right edge {pane_right}",
+                        rect[0] + rect[2]
+                    );
+                }
+                let search = rt
+                    .presented("toolbar/search/container")
+                    .expect("search field")
+                    .0;
+                assert!(
+                    search[2] < 320.0,
+                    "search field must yield instead of overflowing: {}",
+                    search[2]
+                );
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked");
+    }
 }

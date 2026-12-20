@@ -5,18 +5,24 @@
 //! - [`SessionStore`]: `session.toml` (schema-versioned, atomic, debounced via
 //!   [`DebouncedSave`]); a file that cannot be interpreted is copied to a `.bak`
 //!   sibling before a save replaces it.
+//! - [`Favorites`]: the pinned sidebar folders (`[favorites]`; absolute paths,
+//!   insertion order, deduplicated — see the `favorites` module).
 //! - [`Paths`]: the XDG layout, plus the journal and cache directory helpers.
 //!
 //! Everything is UI-free and injectable: the store APIs take an explicit path, so tests
 //! use tempfile roots and never touch the real home directory.
 
 mod atomic;
+pub mod favorites;
+pub mod icon_overrides;
 mod issue;
 mod schema;
 mod session;
 mod store;
 
 pub use atomic::{PersistError, atomic_write};
+pub use favorites::Favorites;
+pub use icon_overrides::IconOverrides;
 pub use issue::{ErrorReport, Issue, Severity};
 pub use schema::{
     Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, General, ICON_SIZE_MAX, ICON_SIZE_MIN,
@@ -101,6 +107,11 @@ impl Paths {
     /// `$XDG_STATE_HOME/cajonera/session.toml` (features §9; TOML, not JSON)
     pub fn session_file(&self) -> PathBuf {
         self.state_dir.join("session.toml")
+    }
+
+    /// `$XDG_STATE_HOME/cajonera/icons/`: normalized custom sidebar icon PNGs.
+    pub fn icons_dir(&self) -> PathBuf {
+        self.state_dir.join("icons")
     }
 
     /// `$XDG_STATE_HOME/cajonera/journal/`: the directory where `fsops` writes one

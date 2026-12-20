@@ -110,6 +110,53 @@ pub enum MenuCmd {
     Refresh,
     /// Empty the internal clipboard.
     ClearClipboard,
+    /// Pin the target folder to Favorites, or unpin it when already pinned.
+    ToggleFavorite,
+    /// Navigate the active pane to the menu item's target path.
+    OpenTarget,
+    /// Show the "Open with" candidate list for the target file.
+    OpenWith,
+    /// Open the target file with the application named by the item argument.
+    OpenWithApp,
+    /// Show the candidate list for choosing a new default application.
+    SetDefaultApp,
+    /// Set the default application from the item argument, then open with it.
+    SetDefaultAndOpen,
+    /// Choose a custom sidebar icon image for the target.
+    ChangeIcon,
+    /// Remove the custom sidebar icon of the target.
+    ResetIcon,
+    /// Show the full properties of the target (or the selection).
+    Properties,
+    /// Copy the item target path as text.
+    CopyTargetPath,
+    /// Open the item target folder in a new tab.
+    OpenTargetInNewTab,
+    /// Close the tab named by the item argument.
+    CloseTab,
+    /// Close every tab except the one named by the item argument.
+    CloseOtherTabs,
+    /// Close every tab after the one named by the item argument.
+    CloseTabsRight,
+    /// Duplicate the tab named by the item argument.
+    DuplicateTab,
+    /// Mount the device behind the item target.
+    MountDevice,
+    /// Ask to unmount the device mounted at the item target.
+    UnmountDevice,
+    /// Ask to eject the device named by the item argument.
+    EjectDevice,
+}
+
+/// What a running blocking shell job was asked to do (for its completion handling).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockingKind {
+    /// Open a file with a chosen application.
+    OpenWith,
+    /// Record a new default application and open with it.
+    SetDefault,
+    /// A mount action finished: refresh the device list on success.
+    MountAction,
 }
 
 /// One context-menu entry.
@@ -129,6 +176,13 @@ pub struct MenuItemView {
     pub checked: bool,
     /// Action dispatched on press.
     pub action: MenuCmd,
+    /// Path the action applies to (sidebar Favorites entries); None means
+    /// the file view's cursor entry.
+    pub target: Option<PathBuf>,
+    /// Separator row (no label, no action, not focusable).
+    pub separator: bool,
+    /// Free-form argument (desktop id for Open with, tab id for tab menus).
+    pub arg: Option<String>,
 }
 
 impl MenuItemView {
@@ -146,6 +200,27 @@ impl MenuItemView {
     pub fn action(mut self, action: MenuCmd) -> Self {
         self.action = action;
         self
+    }
+
+    /// The same item bound to a path (a sidebar Favorites entry).
+    pub fn target(mut self, target: PathBuf) -> Self {
+        self.target = Some(target);
+        self
+    }
+
+    /// The same item bound to an argument (desktop id, tab id).
+    pub fn arg(mut self, arg: impl Into<String>) -> Self {
+        self.arg = Some(arg.into());
+        self
+    }
+
+    /// A non-interactive separator between menu groups.
+    pub fn separator() -> Self {
+        Self {
+            key: String::new(),
+            separator: true,
+            ..Self::default()
+        }
     }
 }
 
@@ -213,6 +288,10 @@ pub enum ConfirmCmd {
     None,
     /// Permanently delete the active pane's selection.
     DeleteSelection,
+    /// Unmount the device mounted at each target.
+    UnmountDevices,
+    /// Eject the device named by each target's file name.
+    EjectDevices,
 }
 
 /// A modal confirmation with a real consequence behind its primary button.
@@ -227,6 +306,17 @@ pub struct ConfirmDialog {
     /// What the primary button runs.
     pub action: ConfirmCmd,
     pub targets: Vec<PathBuf>,
+}
+
+/// The full properties dialog: label/value rows for one target or a selection.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PropertiesView {
+    /// Dialog title (the target name, or the properties heading).
+    pub title: String,
+    /// Label/value rows in display order (labels already translated).
+    pub rows: Vec<(String, String)>,
+    /// Index of the size row a running recursive-size job will fill, if any.
+    pub size_row: Option<usize>,
 }
 
 /// A toast.
@@ -252,6 +342,8 @@ pub struct OverlayView {
     pub name_dialog: Option<NameDialog>,
     /// Confirmation dialog with a real consequence, if open.
     pub confirm: Option<ConfirmDialog>,
+    /// Full properties dialog, if open.
+    pub properties: Option<PropertiesView>,
     /// Task center sheet, if open.
     pub task_center: bool,
     /// Toasts, oldest first.
@@ -362,18 +454,11 @@ impl ShellView {
         v
     }
 
-    pub fn localize_places(&mut self) {
+    pub fn localize_sidebar(&mut self) {
         for section in &mut self.sidebar.sections {
             match section.id.as_str() {
                 "devices" => section.title = t("nav.sidebar.devices"),
-                "places" => {
-                    section.title = t("nav.sidebar.title");
-                    for row in &mut section.rows {
-                        if let Some(key) = row.label_key {
-                            row.label = t(key);
-                        }
-                    }
-                }
+                "favorites" => section.title = t("nav.sidebar.favorites"),
                 _ => {}
             }
         }
@@ -423,7 +508,7 @@ impl ShellView {
             },
         };
         v.panes = vec![pane];
-        v.sidebar = startup_sidebar(home, None);
+        v.sidebar = path::favorites_sidebar(&[]);
         v
     }
 
@@ -495,24 +580,25 @@ impl ShellView {
 }
 
 /// The user's home directory, from the platform environment variable.
+pub(crate) mod devices;
+pub(crate) mod favorites;
+pub(crate) mod icon_overrides;
 mod keys;
 mod layout;
 mod overlays;
 mod path;
 pub mod preferences;
+pub(crate) mod properties;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod trash;
 
-pub(crate) fn discover_places(home: &Path) -> sidebar::SidebarView {
-    startup_sidebar(
-        Some(home),
-        Some(&cajonera_core::platform::UserDirs::discover()),
-    )
+pub(crate) fn discover_sidebar(favorites: &[PathBuf]) -> sidebar::SidebarView {
+    path::favorites_sidebar(favorites)
 }
 
-use self::path::{folder_label, path_segments, startup_sidebar};
-pub(crate) use keys::focus_file_view;
+use self::path::{folder_label, path_segments};
 pub use keys::{close_breadcrumb_overflow, close_overflow};
+pub(crate) use keys::{focus_file_view, open_context_menu};
 pub use layout::view;
 
 #[cfg(test)]
@@ -962,6 +1048,353 @@ mod tests {
     }
 
     #[test]
+    fn recursive_chip_toggles_both_ways_and_ctrl_shift_f_enables_it() {
+        on_big_stack(|| {
+            let mut rt = app_runtime(ShellView::sample());
+            assert!(
+                rt.find("toolbar/search/recursive").is_some(),
+                "the visible scope chip is mounted in the search field"
+            );
+            rt.update(|_, tx| tx.focus("toolbar/search/recursive", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(rt.state.recursive_search, "first press enables subfolders");
+            assert_eq!(
+                rt.presented_focus_key(),
+                Some("toolbar/search"),
+                "activating the chip hands focus back to the search entry"
+            );
+            rt.update(|_, tx| tx.focus("toolbar/search/recursive", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(!rt.state.recursive_search, "second press disables it again");
+            press(
+                &mut rt,
+                Key::Command('f'),
+                rune::Mods {
+                    cmd: true,
+                    shift: true,
+                    ..rune::Mods::NONE
+                },
+            );
+            assert!(
+                rt.state.recursive_search,
+                "Ctrl+Shift+F enables subfolder search"
+            );
+            assert_eq!(
+                rt.presented_focus_key(),
+                Some("toolbar/search"),
+                "Ctrl+Shift+F focuses the search entry"
+            );
+        });
+    }
+
+    #[test]
+    fn enabling_the_chip_with_a_query_searches_recursively_immediately() {
+        on_big_stack(|| {
+            // A workspace-backed state: start_search needs the active pane root.
+            let mut rt = runtime_with(state_with_files().0);
+            rt.state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
+            let _ = rt.frame(0.0);
+            rt.update(|_, tx| tx.focus("toolbar/search/recursive", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(rt.state.recursive_search, "the chip turns subfolders on");
+            assert!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .is_some_and(|search| search.query == "needle"),
+                "enabling with a typed query starts the recursive search at once"
+            );
+            assert_eq!(
+                rt.presented_focus_key(),
+                Some("toolbar/search"),
+                "activating the chip hands focus back to the search entry"
+            );
+            rt.update(|_, tx| tx.focus("toolbar/search/recursive", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(!rt.state.recursive_search, "the chip turns subfolders off");
+            assert!(
+                rt.state.search.is_none(),
+                "disabling drops the recursive results and returns to local filtering"
+            );
+        });
+    }
+
+    #[test]
+    fn enter_with_the_chip_on_starts_the_recursive_search() {
+        on_big_stack(|| {
+            let mut rt = runtime_with(state_with_files().0);
+            rt.state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
+            rt.state.recursive_search = true;
+            rt.update(|_, tx| tx.focus("toolbar/search", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Enter, rune::Mods::NONE);
+            assert!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .is_some_and(|search| search.query == "needle"),
+                "Enter with the chip on starts the recursive search"
+            );
+        });
+    }
+
+    #[test]
+    fn typing_with_the_toggle_on_relaunches_the_recursive_search() {
+        on_big_stack(|| {
+            let mut rt = runtime_with(state_with_files().0);
+            rt.state.recursive_search = true;
+            rt.update(|_, tx| tx.focus("toolbar/search", true));
+            let _ = rt.frame(0.0);
+            for ch in "needle".chars() {
+                press(&mut rt, Key::Text(ch.to_string()), rune::Mods::NONE);
+            }
+            let first = rt.state.search.as_ref().map(|search| search.id);
+            assert!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .is_some_and(|search| search.query == "needle"),
+                "typing with subfolders on starts the recursive search without Enter"
+            );
+            press(&mut rt, Key::Text("x".to_owned()), rune::Mods::NONE);
+            assert!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .is_some_and(|search| search.query == "needlex")
+                    && rt.state.search.as_ref().map(|search| search.id) != first,
+                "further typing replaces the recursive search instead of accumulating"
+            );
+            rt.update(|_, tx| tx.focus("toolbar/search/recursive", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(
+                !rt.state.recursive_search,
+                "the toggle turns subfolders off"
+            );
+            assert!(
+                rt.state.search.is_none(),
+                "turning it off returns to the current-level filter"
+            );
+        });
+    }
+
+    #[test]
+    fn search_toggle_is_mounted_at_normal_and_narrow_widths() {
+        on_big_stack(|| {
+            // Normal width: the sample mounts the inspector, which narrows
+            // the pane and shrinks the search field.
+            let rt = app_runtime(ShellView::sample());
+            assert!(
+                rt.find("inspector").is_some(),
+                "the sample mounts the inspector beside the pane"
+            );
+            assert!(
+                rt.find("toolbar/search/recursive").is_some(),
+                "the icon-only toggle stays reachable at normal width with the inspector open"
+            );
+            let rt = app_runtime(ShellView::sample_narrow());
+            assert!(
+                rt.find("toolbar/search/recursive").is_some(),
+                "the icon-only toggle stays reachable when narrow"
+            );
+        });
+    }
+
+    #[test]
+    fn search_mode_header_replaces_breadcrumbs_and_exits_via_back_and_clear() {
+        on_big_stack(|| {
+            let mut rt = runtime_with(state_with_files().0);
+            rt.state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
+            let _ = rt.frame(0.0);
+            assert!(
+                rt.find("toolbar/search/exit").is_some(),
+                "search mode mounts the exit back button"
+            );
+            assert!(
+                rt.find("breadcrumbs").is_none(),
+                "the breadcrumb gives way to the search header"
+            );
+            assert!(
+                rt.find("toolbar/search/container").is_some(),
+                "the expanded search field stays mounted"
+            );
+            assert!(
+                rt.find("toolbar/search/recursive").is_some(),
+                "the subfolder toggle stays reachable in search mode"
+            );
+            rt.update(|_, tx| tx.focus("toolbar/search/exit", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(
+                rt.state.shell.panes[0].toolbar.search.query.text.is_empty(),
+                "the back button exits search and clears the query"
+            );
+            assert!(
+                rt.find("breadcrumbs").is_some(),
+                "the normal header is restored after exiting"
+            );
+            drop(rt);
+            let mut rt = runtime_with(state_with_files().0);
+            rt.state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
+            let _ = rt.frame(0.0);
+            assert!(rt.find("toolbar/search/clear").is_some());
+            rt.update(|_, tx| tx.focus("toolbar/search/clear", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(
+                rt.state.shell.panes[0].toolbar.search.query.text.is_empty(),
+                "the clear button exits search mode too"
+            );
+            assert!(rt.find("toolbar/search/exit").is_none());
+            assert!(rt.find("breadcrumbs").is_some());
+        });
+    }
+
+    #[test]
+    fn result_rows_show_parent_below_the_name_only_under_the_root() {
+        on_big_stack(|| {
+            use crate::state::SearchUi;
+            use cajonera_core::{Generation, SearchId};
+            let root = std::env::temp_dir().join("cajonera-shell-tests");
+            let mut state = state_with_files().0;
+            state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
+            state.search = Some(SearchUi {
+                id: SearchId(1),
+                generation: Generation(1),
+                query: "needle".into(),
+                root: root.clone(),
+                hits: vec![
+                    cajonera_core::SearchHit {
+                        path: root.join("docs").join("a.txt"),
+                        name: "a.txt".into(),
+                        kind: cajonera_core::EntryKind::File,
+                        score: 1,
+                    },
+                    cajonera_core::SearchHit {
+                        path: root.join("b.txt"),
+                        name: "b.txt".into(),
+                        kind: cajonera_core::EntryKind::File,
+                        score: 1,
+                    },
+                ],
+                done: true,
+                outcome: None,
+            });
+            let rt = runtime_with(state);
+            assert!(rt.find("search/results").is_some());
+            assert!(
+                rt.find("search/hit/0/parent").is_some(),
+                "a hit below the root shows its parent folder under the name"
+            );
+            assert!(
+                rt.find("search/hit/1/parent").is_none(),
+                "a hit in the root itself has no second line"
+            );
+            assert!(
+                rt.find("search/hit/0/icon").is_some(),
+                "hit rows carry the typed entry icon, not a fixed list glyph"
+            );
+            assert!(rt.find("search/hit/1/icon").is_some());
+            assert!(
+                rt.find("search/header").is_none() && rt.find("search/close").is_none(),
+                "no floating panel header or close button is mounted"
+            );
+        });
+    }
+
+    #[test]
+    fn local_filter_stays_in_the_main_view_without_a_results_area() {
+        on_big_stack(|| {
+            let mut rt = runtime_with(state_with_files().0);
+            rt.update(|_, tx| tx.focus("toolbar/search", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text("a".to_owned()), rune::Mods::NONE);
+            assert!(
+                rt.state.search.is_none(),
+                "local typing starts no recursive search"
+            );
+            assert!(
+                rt.find("search/results").is_none(),
+                "the local filter has no separate results area"
+            );
+            assert!(
+                rt.find("toolbar/search/exit").is_some(),
+                "the search header still applies to local filtering"
+            );
+            assert!(
+                rt.elements().iter().any(|element| element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.contains("a.txt"))),
+                "filtered entries render in the main list"
+            );
+        });
+    }
+
+    #[test]
+    fn opening_a_result_folder_leaves_search_mode() {
+        on_big_stack(|| {
+            use crate::state::SearchUi;
+            use cajonera_core::{Generation, SearchId};
+            let root = std::env::temp_dir().join("cajonera-shell-tests");
+            let mut state = state_with_files().0;
+            state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("docs".to_owned());
+            state.search = Some(SearchUi {
+                id: SearchId(1),
+                generation: Generation(1),
+                query: "docs".into(),
+                root: root.clone(),
+                hits: vec![cajonera_core::SearchHit {
+                    path: root.join("docs"),
+                    name: "docs".into(),
+                    kind: cajonera_core::EntryKind::Dir,
+                    score: 1,
+                }],
+                done: true,
+                outcome: None,
+            });
+            let mut rt = runtime_with(state);
+            assert!(rt.find("toolbar/search/exit").is_some());
+            // Virtual rows key off the hit path, so drive the same state
+            // transition the row press performs.
+            rt.update(|s, _| {
+                s.open_search_hit(0);
+            });
+            let _ = rt.frame(0.0);
+            assert!(
+                rt.state.search.is_none(),
+                "opening the folder ends the search"
+            );
+            assert!(
+                rt.state.shell.panes[0].toolbar.search.query.text.is_empty(),
+                "the query is cleared so the header is not trapped in search mode"
+            );
+            assert!(rt.find("toolbar/search/exit").is_none());
+            assert!(rt.find("breadcrumbs").is_some());
+        });
+    }
+
+    #[test]
+    fn narrow_shell_keeps_the_search_toggle_reachable() {
+        on_big_stack(|| {
+            let rt = app_runtime(ShellView::sample_narrow());
+            assert!(
+                rt.find("toolbar/search/container").is_some(),
+                "the search field mounts in a narrow pane"
+            );
+            assert!(
+                rt.find("toolbar/search/recursive").is_some(),
+                "the icon-only scope toggle stays reachable when narrow"
+            );
+        });
+    }
+
+    #[test]
     fn search_panel_virtualizes_hits_and_escape_restores_focus() {
         use crate::state::SearchUi;
         use cajonera_core::{Generation, SearchId};
@@ -975,6 +1408,7 @@ mod tests {
                 id: SearchId(1),
                 generation: Generation(1),
                 query: "needle".into(),
+                root: PathBuf::from("C:/root"),
                 hits: (0..2000)
                     .map(|i| cajonera_core::SearchHit {
                         path: PathBuf::from(format!("C:/root/dir/file-{i}.txt")),
@@ -1062,7 +1496,7 @@ mod tests {
     #[test]
     fn context_menu_opens_from_the_keyboard_and_escape_closes_it() {
         on_big_stack(|| {
-            let (state, _, _) = state_with_files();
+            let (state, pane, _) = state_with_files();
             let mut rt = runtime_with(state);
             press(
                 &mut rt,
@@ -1077,6 +1511,24 @@ mod tests {
                 "Shift+F10 opens the menu"
             );
             assert!(rt.find("menu/copy").is_some(), "the copy entry is offered");
+            // New-folder lives in the background menu: close, clear the
+            // selection and reopen so that menu is the one built.
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            rt.update(|s, _| {
+                s.files.get_mut(&pane).unwrap().files_mut().selection.none();
+            });
+            press(
+                &mut rt,
+                Key::Function(10),
+                rune::Mods {
+                    shift: true,
+                    ..rune::Mods::NONE
+                },
+            );
+            assert!(
+                rt.find("menu/new-folder").is_some(),
+                "the background menu offers new folder"
+            );
             rt.update(|_, tx| tx.focus("menu/new-folder", true));
             let _ = rt.frame(0.0);
             press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
@@ -1257,43 +1709,289 @@ mod tests {
     }
 
     #[test]
-    fn places_prefer_the_platform_user_dirs() {
-        let root = std::env::temp_dir().join(format!("cajonera-places-{}", std::process::id()));
-        let home = root.join("home");
-        let desktop = root.join("Escritorio");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&desktop).unwrap();
-        let dirs = cajonera_core::platform::UserDirs {
-            home: Some(home.clone()),
-            desktop: Some(desktop.clone()),
-            ..cajonera_core::platform::UserDirs::default()
-        };
+    fn favorites_sidebar_lists_only_the_pinned_folders() {
+        let pinned = [PathBuf::from("/tmp/cajonera-pinned")];
+        let landed = path::favorites_sidebar(&pinned);
+        assert_eq!(landed.sections.len(), 1, "only Favorites at startup");
+        let section = &landed.sections[0];
+        assert_eq!(section.id, "favorites");
+        assert_eq!(section.rows.len(), 1);
+        assert_eq!(section.rows[0].label, "cajonera-pinned");
+        assert_eq!(
+            section.rows[0].tooltip.as_deref(),
+            Some("/tmp/cajonera-pinned")
+        );
+        assert_eq!(landed.active.as_deref(), Some("/tmp/cajonera-pinned"));
 
-        let resolved = path::startup_sidebar(Some(&home), Some(&dirs));
-        let rows = &resolved.sections[0].rows;
-        assert!(
-            rows.iter()
-                .any(|row| row.id == desktop.display().to_string()),
-            "the platform's localized desktop folder is used"
+        let empty = path::favorites_sidebar(&[]);
+        assert_eq!(
+            empty.sections.len(),
+            1,
+            "the section stays as a drop target"
         );
-        assert!(
-            !rows
-                .iter()
-                .any(|row| row.id == home.join("Desktop").display().to_string()),
-            "the English name is not invented when the platform knows better"
-        );
+        assert!(empty.sections[0].rows.is_empty());
+    }
+    fn menu_keys(menu: &MenuView) -> Vec<&str> {
+        menu.items.iter().map(|item| item.key.as_str()).collect()
+    }
 
-        // Without platform dirs (headless scenes), the deterministic home-relative
-        // fallback still only lists folders that exist.
-        let desktop_en = home.join("Desktop");
-        std::fs::create_dir_all(&desktop_en).unwrap();
-        let fallback = path::startup_sidebar(Some(&home), None);
+    fn menu_item<'a>(menu: &'a MenuView, key: &str) -> &'a MenuItemView {
+        menu.items
+            .iter()
+            .find(|item| item.key == key)
+            .unwrap_or_else(|| panic!("menu item {key} present"))
+    }
+
+    /// Runtime with one long danger item open near a corner (1180x760 window).
+    fn runtime_with_open_menu(point: (f32, f32)) -> Runtime<AppState> {
+        let (mut state, pane, root) = state_with_files();
+        let _ = pane;
+        state.shell.overlays.menu = Some(MenuView {
+            title: None,
+            items: vec![MenuItemView {
+                shortcut: Some("Shift+Del".to_owned()),
+                danger: true,
+                ..MenuItemView::new("delete", "Eliminar permanentemente")
+                    .action(MenuCmd::Delete)
+                    .target(root.join("a.txt"))
+            }],
+        });
+        state.shell.overlays.menu_point = Some(point);
+        runtime_with(state)
+    }
+
+    fn menu_rect(rt: &Runtime<AppState>) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.role == "menu")
+            .expect("the context menu is mounted")
+            .target
+    }
+
+    fn text_rect(rt: &Runtime<AppState>, text: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("text {text:?} is mounted"))
+            .target
+    }
+
+    #[test]
+    fn menu_near_the_right_and_bottom_edges_stays_inside_the_window() {
+        let rt = runtime_with_open_menu((1100.0, 740.0));
+        let m = menu_rect(&rt);
+        assert!(m[0] >= 0.0 && m[1] >= 0.0, "menu origin inside: {m:?}");
         assert!(
-            fallback.sections[0]
-                .rows
-                .iter()
-                .any(|row| row.id == desktop_en.display().to_string())
+            m[0] + m[2] <= 1180.0,
+            "menu right edge inside the window: {m:?}"
         );
-        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            m[1] + m[3] <= 760.0,
+            "menu bottom edge inside the window: {m:?}"
+        );
+    }
+
+    #[test]
+    fn menu_width_fits_label_and_shortcut() {
+        let rt = runtime_with_open_menu((100.0, 100.0));
+        let m = menu_rect(&rt);
+        let shortcut = text_rect(&rt, "Shift+Del");
+        assert!(
+            shortcut[0] + shortcut[2] <= m[0] + m[2] - 4.0,
+            "shortcut ends inside the menu: menu={m:?} shortcut={shortcut:?}"
+        );
+        let label = text_rect(&rt, "Eliminar permanentemente");
+        assert!(
+            label[0] + label[2] <= shortcut[0],
+            "label ends before the shortcut starts: label={label:?} shortcut={shortcut:?}"
+        );
+    }
+    #[test]
+    fn background_menu_is_separate_from_the_element_menu() {
+        on_big_stack(|| {
+            let (mut state, pane, _root) = state_with_files();
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .none();
+            let menu = super::keys::context_menu_model(&state);
+            assert_eq!(
+                menu_keys(&menu),
+                [
+                    "paste",
+                    "",
+                    "new-folder",
+                    "new-file",
+                    "",
+                    "terminal",
+                    "refresh",
+                    "hidden",
+                    "select-all"
+                ]
+            );
+            assert!(menu_item(&menu, "paste").enabled);
+            assert!(menu_item(&menu, "select-all").enabled);
+        });
+    }
+
+    #[test]
+    fn element_menu_groups_actions_with_separators() {
+        on_big_stack(|| {
+            let (state, _pane, _root) = state_with_files();
+            let menu = super::keys::context_menu_model(&state);
+            let separators = menu.items.iter().filter(|item| item.separator).count();
+            assert!(separators >= 3, "groups are separated: {}", separators);
+            assert!(
+                menu_item(&menu, "open-with").enabled,
+                "single file offers Open with"
+            );
+            assert!(
+                !menu_item(&menu, "favorite").enabled,
+                "files cannot be favorited"
+            );
+            assert!(menu_item(&menu, "properties").enabled);
+            assert!(
+                !menu_keys(&menu).contains(&"change-icon"),
+                "files get no icon entry"
+            );
+        });
+    }
+
+    /// Secondary-click the element whose key ends with `key` (down+up at its center).
+    fn secondary_click(rt: &mut Runtime<AppState>, key: &str) {
+        // Row keys are "<view>/<absolute path>"; the mounted element key is
+        // the path itself, so match on the stripped remainder too.
+        let _ = rt.frame(1.0 / 60.0);
+        let bare = key.split_once('/').map(|(_, rest)| rest).unwrap_or(key);
+        let found = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(bare) || element.path.ends_with(key));
+        let el = found.unwrap_or_else(|| panic!("element {key} is mounted"));
+        // ElementInfo.target is [x, y, w, h] (same as the drawn rect).
+        let [x0, y0, w, h] = el.target;
+        let (x, y) = (x0 + w / 2.0, y0 + h / 2.0);
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        let _ = rt.frame(1.0 / 60.0);
+        rt.secondary_up(x, y);
+        let _ = rt.frame(1.0 / 60.0);
+        let _ = rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn secondary_click_on_a_list_row_opens_the_menu_and_reselects() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            let (mut state, pane, root) = state_with_files();
+            state.files.get_mut(&pane).unwrap().set_mode(ViewMode::List);
+            let mut rt = runtime_with(state);
+            let row = format!("list/{}", root.join("b.txt").display());
+            secondary_click(&mut rt, &row);
+            assert_eq!(
+                rt.state.selection_in_order(),
+                [root.join("b.txt")],
+                "the clicked row becomes the selection"
+            );
+            let menu = rt
+                .state
+                .shell
+                .overlays
+                .menu
+                .as_ref()
+                .expect("secondary click on a list row opens the menu");
+            assert!(
+                menu_item(menu, "open-with").enabled,
+                "single file offers Open with"
+            );
+            assert!(menu_item(menu, "properties").enabled);
+        });
+    }
+
+    #[test]
+    fn secondary_click_on_a_list_folder_row_offers_favorite_and_icon() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            let (mut state, pane, root) = state_with_files();
+            let mut folder = entry(2, root.join("sub"));
+            folder.kind = cajonera_core::EntryKind::Dir;
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .change_directory(root.clone(), vec![entry(0, root.join("a.txt")), folder]);
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .select_only(&root.join("a.txt"));
+            state.files.get_mut(&pane).unwrap().set_mode(ViewMode::List);
+            let mut rt = runtime_with(state);
+            let row = format!("list/{}", root.join("sub").display());
+            secondary_click(&mut rt, &row);
+            assert_eq!(rt.state.selection_in_order(), [root.join("sub")]);
+            let menu = rt
+                .state
+                .shell
+                .overlays
+                .menu
+                .as_ref()
+                .expect("secondary click on a folder row opens the menu");
+            assert!(
+                menu_item(menu, "favorite").enabled,
+                "folder offers favorites"
+            );
+            assert!(
+                menu_item(menu, "change-icon").enabled,
+                "folder offers Change icon"
+            );
+        });
+    }
+
+    #[test]
+    fn secondary_click_opens_the_menu_in_grid_and_details_too() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for mode in [ViewMode::Grid, ViewMode::Details] {
+                let (mut state, pane, root) = state_with_files();
+                state.files.get_mut(&pane).unwrap().set_mode(mode);
+                let mut rt = runtime_with(state);
+                let prefix = match mode {
+                    ViewMode::Grid => "grid",
+                    _ => "details",
+                };
+                let row = format!("{prefix}/{}", root.join("b.txt").display());
+                secondary_click(&mut rt, &row);
+                assert_eq!(rt.state.selection_in_order(), [root.join("b.txt")]);
+                assert!(
+                    rt.state.shell.overlays.menu.is_some(),
+                    "secondary click opens the menu in {prefix} view"
+                );
+            }
+        });
+    }
+    #[test]
+    fn multi_selection_disables_rename_but_keeps_open_enabled() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .set_paths([root.join("a.txt"), root.join("b.txt")], false);
+            let menu = super::keys::context_menu_model(&state);
+            assert!(menu_item(&menu, "open").enabled);
+            assert!(!menu_item(&menu, "rename").enabled);
+            assert!(!menu_item(&menu, "open-with").enabled);
+            assert!(menu_item(&menu, "copy").enabled);
+            assert!(menu_item(&menu, "trash").enabled);
+        });
     }
 }

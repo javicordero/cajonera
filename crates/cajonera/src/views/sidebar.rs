@@ -1,11 +1,14 @@
-//! The sidebar: collapsible Places, Favorites, Devices and Trash sections of rows with
+//! The sidebar: collapsible Favorites, Devices and Trash sections of rows with
 //! active, disabled and drop-target states, plus the device capacity hint.
+
+use std::path::PathBuf;
 
 use super::{Ink, badge, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_CAPTION, TYPE_MICRO};
 use rune::{El, ScrollSpec, Tx, col, el, row};
+use rune_kit::ScrollBar as _;
 
 /// The leading mark of a sidebar row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -13,8 +16,6 @@ pub enum SidebarGlyph {
     /// A generic folder.
     #[default]
     Folder,
-    /// The user's home.
-    Home,
     /// A mounted device.
     Drive,
     /// The trash.
@@ -26,17 +27,25 @@ impl SidebarGlyph {
     pub const fn icon(self) -> &'static rune::Icon {
         match self {
             Self::Folder => &icons::FOLDER,
-            Self::Home => &icons::HOME,
             Self::Drive => &icons::DRIVE,
             Self::Trash => &icons::TRASH,
         }
     }
 }
 
+/// A decoded custom row icon (raster override winner over the drawn glyph).
+#[derive(Clone)]
+pub struct RowIcon(pub rune::Pixels);
+
+impl std::fmt::Debug for RowIcon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("RowIcon").finish_non_exhaustive()
+    }
+}
+
 /// One row in the sidebar.
 #[derive(Clone, Debug, Default)]
 pub struct SidebarRowView {
-    pub label_key: Option<&'static str>,
     /// Stable id used as the row key.
     pub id: String,
     /// Already-translated label.
@@ -49,12 +58,20 @@ pub struct SidebarRowView {
     pub disabled: bool,
     /// Extra trailing text (a shortcut, a size).
     pub detail: Option<String>,
+    /// Full-path tooltip (Favorites rows).
+    pub tooltip: Option<String>,
     /// Trailing count badge.
     pub badge: Option<u32>,
     /// Highlighted as a drop target (visual only).
     pub drop_target: bool,
     /// Show the eject affordance (removable device).
     pub ejectable: bool,
+    /// Decoded custom icon image, when an override applies to this row.
+    pub custom_icon: Option<RowIcon>,
+    /// Icon override key for this row (device rows: UUID or mount point).
+    pub icon_key: Option<String>,
+    /// Backing device path (device rows), for mount actions.
+    pub device_source: Option<PathBuf>,
 }
 
 /// A collapsible group of rows.
@@ -94,6 +111,8 @@ pub struct SidebarView {
     pub capacity: Option<CapacityHint>,
     /// Items in the trash (badge on the Trash row).
     pub trash_count: u32,
+    /// A file drag hovers the Favorites section (drop-target highlight).
+    pub favorites_drop_hover: bool,
 }
 
 impl SidebarView {
@@ -115,35 +134,12 @@ impl SidebarView {
             glyph,
             ..SidebarRowView::default()
         };
-        let mut home = place("home", t("nav.sidebar.home"), SidebarGlyph::Home);
-        home.active = true;
         let mut trash = place("trash", t("nav.sidebar.trash"), SidebarGlyph::Trash);
         trash.badge = Some(3);
         let mut unmounted = place("device-2", "2 TB HDD".into(), SidebarGlyph::Drive);
         unmounted.disabled = true;
         Self {
             sections: vec![
-                SidebarSectionView {
-                    id: "places".into(),
-                    title: t("nav.sidebar.title"),
-                    collapsed: false,
-                    rows: vec![
-                        home,
-                        place("desktop", t("nav.sidebar.desktop"), SidebarGlyph::Folder),
-                        place(
-                            "documents",
-                            t("nav.sidebar.documents"),
-                            SidebarGlyph::Folder,
-                        ),
-                        place(
-                            "downloads",
-                            t("nav.sidebar.downloads"),
-                            SidebarGlyph::Folder,
-                        ),
-                        place("pictures", t("nav.sidebar.pictures"), SidebarGlyph::Folder),
-                        place("videos", t("nav.sidebar.videos"), SidebarGlyph::Folder),
-                    ],
-                },
                 SidebarSectionView {
                     id: "favorites".into(),
                     title: t("nav.sidebar.favorites"),
@@ -178,12 +174,13 @@ impl SidebarView {
             ],
             width: metrics::SIDEBAR_WIDTH,
             collapsed: false,
-            active: Some("home".into()),
+            active: Some("favorite-proyectos".into()),
             capacity: Some(CapacityHint {
                 free: 128 * 1024 * 1024 * 1024,
                 total: 512 * 1024 * 1024 * 1024,
             }),
             trash_count: 3,
+            favorites_drop_hover: false,
         }
     }
 }
@@ -205,7 +202,7 @@ pub fn sidebar(m: &SidebarView, appearance: theme::Appearance) -> El {
         .fill(p.surface.ink())
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border_subtle.ink())
         .role("navigation")
-        .label(t("nav.sidebar.title"));
+        .label(t("nav.sidebar.label"));
 
     root = root.child(
         col()
@@ -221,8 +218,9 @@ pub fn sidebar(m: &SidebarView, appearance: theme::Appearance) -> El {
                 m.sections
                     .iter()
                     .filter(|s| s.id != "trash")
-                    .map(|s| section(s, m.active.as_deref(), appearance)),
-            ),
+                    .map(|s| section(s, m.active.as_deref(), appearance, m.favorites_drop_hover)),
+            )
+            .scroll_bar_styled(p.scroll_bar_style()),
     );
 
     if let Some(capacity) = &m.capacity {
@@ -238,12 +236,17 @@ pub fn sidebar(m: &SidebarView, appearance: theme::Appearance) -> El {
             badge: (m.trash_count > 0).then_some(m.trash_count),
             ..Default::default()
         };
-        root = root.child(row_view(&trash, false, appearance));
+        root = root.child(row_view(&trash, false, appearance, "trash"));
     }
     root
 }
 
-fn section(s: &SidebarSectionView, current: Option<&str>, appearance: theme::Appearance) -> El {
+fn section(
+    s: &SidebarSectionView,
+    current: Option<&str>,
+    appearance: theme::Appearance,
+    drop_hover: bool,
+) -> El {
     let p = appearance.palette();
     let header = row()
         .key(format!("sidebar/section/{}/header", s.id))
@@ -279,20 +282,59 @@ fn section(s: &SidebarSectionView, current: Option<&str>, appearance: theme::App
         .key(format!("sidebar/section/{}", s.id))
         .w_full()
         .gap(1.0)
+        .radius(theme::RADIUS_MD)
         .child(header);
+    let in_favorites = s.id == "favorites";
+    if in_favorites && drop_hover {
+        group = group.fill(p.accent_muted.ink());
+    }
+    if in_favorites {
+        group = group
+            .accepts_drag(|_: &AppState, paths: &[PathBuf]| paths.iter().any(|path| path.is_dir()))
+            .on_drop_hover(|st: &mut AppState, over: bool, _tx: &mut Tx| {
+                st.shell.sidebar.favorites_drop_hover = over;
+            })
+            .on_drop_files(|st: &mut AppState, files: &[PathBuf], _tx: &mut Tx| {
+                crate::views::shell::favorites::add_folders(st, files);
+            });
+    }
 
     if !s.collapsed {
-        group = group.children(
-            s.rows
-                .iter()
-                .map(|r| row_view(r, current.map_or(r.active, |path| path == r.id), appearance)),
-        );
+        group = group.children(s.rows.iter().map(|r| {
+            row_view(
+                r,
+                current.map_or(r.active, |path| path == r.id),
+                appearance,
+                &s.id,
+            )
+        }));
+        if in_favorites && s.rows.is_empty() {
+            group = group.child(
+                row()
+                    .key("sidebar/favorites-empty")
+                    .h(metrics::SIDEBAR_ROW)
+                    .px(metrics::SIDEBAR_PADDING)
+                    .center_y()
+                    .radius(theme::RADIUS_MD)
+                    .child(txt(
+                        t("nav.sidebar.favorites_empty"),
+                        TYPE_CAPTION,
+                        p.text_muted.ink(),
+                    )),
+            );
+        }
     }
 
     group
 }
 
-fn row_view(r: &SidebarRowView, active: bool, appearance: theme::Appearance) -> El {
+fn row_view(
+    r: &SidebarRowView,
+    active: bool,
+    appearance: theme::Appearance,
+    section_id: &str,
+) -> El {
+    let in_favorites = section_id == "favorites";
     let p = appearance.palette();
     let fg = if r.disabled {
         p.text_disabled
@@ -355,7 +397,15 @@ fn row_view(r: &SidebarRowView, active: bool, appearance: theme::Appearance) -> 
             ..p.surface.ink()
         }
     }));
-    line = line.child(super::glyph(r.glyph.icon(), 16.0, icon_fg.ink()));
+    line = if let Some(RowIcon(pixels)) = &r.custom_icon {
+        line.child(
+            el().size(16.0, 16.0)
+                .radius(3.0)
+                .pixels_fit(pixels, rune::SurfaceFit::Fit),
+        )
+    } else {
+        line.child(super::glyph(r.glyph.icon(), 16.0, icon_fg.ink()))
+    };
     line = line.child(
         txt(r.label.clone(), TYPE_BODY, fg.ink())
             .shrink()
@@ -370,6 +420,8 @@ fn row_view(r: &SidebarRowView, active: bool, appearance: theme::Appearance) -> 
         line = line.child(badge(appearance, n, true));
     }
     if r.ejectable {
+        let eject_mount = PathBuf::from(&r.id);
+        let eject_source = r.device_source.clone();
         line = line.child(
             row()
                 .size(16.0, 16.0)
@@ -379,11 +431,53 @@ fn row_view(r: &SidebarRowView, active: bool, appearance: theme::Appearance) -> 
                 .label(t("nav.device.eject"))
                 .help(t("nav.device.eject"))
                 .hover_fill(p.surface_active.ink())
+                .on_press(move |s: &mut AppState, _: &mut Tx| {
+                    if let Some(source) = &eject_source {
+                        super::shell::devices::request_eject(s, &eject_mount, source.clone());
+                    }
+                })
                 .child(
                     super::glyph(&icons::EJECT, 12.0, p.text_muted.ink())
                         .group_color(p.text_primary.ink()),
                 ),
         );
+    }
+
+    if let Some(tooltip) = &r.tooltip {
+        line = line.help(tooltip.clone());
+    }
+    if in_favorites {
+        let path = PathBuf::from(&r.id);
+        let trigger = format!("sidebar/row/{}", r.id);
+        line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+            crate::views::shell::favorites::open_favorite_menu(
+                s,
+                path.clone(),
+                (press.x, press.y),
+                trigger.clone(),
+                tx,
+            );
+        });
+    } else if section_id == "devices" {
+        let data = crate::views::shell::devices::DeviceMenuData {
+            mount_point: PathBuf::from(&r.id),
+            source: r.device_source.clone(),
+            icon_key: r.icon_key.clone().unwrap_or_else(|| {
+                crate::views::shell::icon_overrides::device_icon_key(None, &PathBuf::from(&r.id))
+            }),
+            removable: r.ejectable,
+            mounted: !r.disabled,
+        };
+        let trigger = format!("sidebar/row/{}", r.id);
+        line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+            crate::views::shell::devices::open_device_menu(
+                s,
+                data.clone(),
+                (press.x, press.y),
+                trigger.clone(),
+                tx,
+            );
+        });
     }
 
     line

@@ -1,7 +1,7 @@
 //! Draft changes stay local until the atomic configuration write succeeds.
 use super::layout::text_button;
 use super::*;
-use cajonera_core::config::{Config, Language, Theme};
+use cajonera_core::config::{Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, Theme};
 
 #[derive(Clone, Debug)]
 pub enum Panel {
@@ -18,6 +18,36 @@ impl Panel {
             Self::Shortcuts => None,
         }
     }
+}
+
+/// Sizes the icon-size option steps through (config range 16..=256).
+/// The value pill cycles these presets; the stepper buttons move one
+/// preset at a time and stop at the ends instead of wrapping.
+const ICON_SIZE_PRESETS: [u16; 9] = [16, 24, 32, 48, 64, 96, 128, 192, 256];
+
+fn icon_size_up(current: u16) -> u16 {
+    ICON_SIZE_PRESETS
+        .iter()
+        .copied()
+        .find(|&v| v > current)
+        .unwrap_or(ICON_SIZE_MAX)
+}
+
+fn icon_size_down(current: u16) -> u16 {
+    ICON_SIZE_PRESETS
+        .iter()
+        .rev()
+        .copied()
+        .find(|&v| v < current)
+        .unwrap_or(ICON_SIZE_MIN)
+}
+
+fn icon_size_cycle(current: u16) -> u16 {
+    ICON_SIZE_PRESETS
+        .iter()
+        .copied()
+        .find(|&v| v > current)
+        .unwrap_or(ICON_SIZE_MIN)
 }
 
 pub fn open(s: &mut AppState, settings: bool) {
@@ -84,7 +114,7 @@ pub fn settle(s: &mut AppState) -> bool {
             for files in s.files.values_mut() {
                 files.set_appearance(appearance);
             }
-            s.shell.localize_places();
+            s.shell.localize_sidebar();
             if hidden != s.show_hidden {
                 s.set_show_hidden(hidden);
             } else {
@@ -209,6 +239,51 @@ pub(super) fn view(panel: &Panel, a: theme::Appearance) -> El {
                     .a11y_selected(selected),
                 );
             }
+            let icon_size = c.appearance.icon_size;
+            let mut decrease = text_button("\u{2212}".to_owned(), a, false, |s, _| {
+                if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
+                    c.appearance.icon_size = icon_size_down(c.appearance.icon_size);
+                }
+            })
+            .key("settings.icon_size.decrease");
+            if icon_size <= ICON_SIZE_MIN {
+                decrease = decrease
+                    .disabled(true)
+                    .focusable(false)
+                    .opacity(theme::OPACITY_MUTED);
+            }
+            let mut increase = text_button("+".to_owned(), a, false, |s, _| {
+                if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
+                    c.appearance.icon_size = icon_size_up(c.appearance.icon_size);
+                }
+            })
+            .key("settings.icon_size.increase");
+            if icon_size >= ICON_SIZE_MAX {
+                increase = increase
+                    .disabled(true)
+                    .focusable(false)
+                    .opacity(theme::OPACITY_MUTED);
+            }
+            let icon_size_row = row()
+                .w_full()
+                .h(34.0)
+                .center_y()
+                .gap(6.0)
+                .child(
+                    txt(t("settings.icon_size"), TYPE_BODY, p.text_primary.ink())
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(decrease)
+                .child(
+                    text_button(format!("{icon_size} px"), a, false, |s, _| {
+                        if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
+                            c.appearance.icon_size = icon_size_cycle(c.appearance.icon_size);
+                        }
+                    })
+                    .key("settings.icon_size"),
+                )
+                .child(increase);
             body = body
                 .child(themes)
                 .child(option(
@@ -221,16 +296,7 @@ pub(super) fn view(panel: &Panel, a: theme::Appearance) -> El {
                         }
                     },
                 ))
-                .child(option(
-                    "settings.icon_size",
-                    format!("{} px", c.appearance.icon_size),
-                    |c| {
-                        c.appearance.icon_size = [24, 32, 48, 64, 96, 128, 192, 256]
-                            .into_iter()
-                            .find(|&v| v > c.appearance.icon_size)
-                            .unwrap_or(16)
-                    },
-                ))
+                .child(icon_size_row)
                 .child(option(
                     "settings.show_hidden",
                     check(c.appearance.show_hidden),
@@ -253,4 +319,43 @@ pub(super) fn view(panel: &Panel, a: theme::Appearance) -> El {
         .center()
         .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG))
         .child(body.child(buttons))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_size_steppers_walk_the_presets() {
+        assert_eq!(icon_size_up(16), 24);
+        assert_eq!(icon_size_up(32), 48);
+        assert_eq!(icon_size_up(128), 192);
+        assert_eq!(icon_size_down(48), 32);
+        assert_eq!(icon_size_down(24), 16);
+    }
+
+    #[test]
+    fn icon_size_steppers_saturate_at_the_config_ends() {
+        assert_eq!(icon_size_up(256), 256);
+        assert_eq!(icon_size_up(999), 256);
+        assert_eq!(icon_size_down(16), 16);
+        assert_eq!(icon_size_down(0), 16);
+    }
+
+    #[test]
+    fn icon_size_steppers_snap_non_preset_values_to_the_nearest_preset() {
+        assert_eq!(icon_size_up(40), 48);
+        assert_eq!(icon_size_down(40), 32);
+        assert_eq!(icon_size_up(20), 24);
+        assert_eq!(icon_size_down(20), 16);
+        assert_eq!(icon_size_up(250), 256);
+        assert_eq!(icon_size_down(250), 192);
+    }
+
+    #[test]
+    fn icon_size_pill_still_cycles_and_wraps_to_the_minimum() {
+        assert_eq!(icon_size_cycle(16), 24);
+        assert_eq!(icon_size_cycle(32), 48);
+        assert_eq!(icon_size_cycle(256), 16);
+    }
 }

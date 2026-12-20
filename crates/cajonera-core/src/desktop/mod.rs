@@ -19,7 +19,10 @@ pub use entries::{AppEntry, DesktopApps, expand_exec, load_entry, try_exec_avail
 #[cfg(unix)]
 pub use freedesktop_desktop_entry::ExecError;
 #[cfg(unix)]
-pub use icons::{clear_icon_cache, resolve_icon};
+pub use icons::{
+    active_icon_theme, clear_icon_cache, icon_name_candidates, icon_theme_from_config_dir,
+    resolve_icon,
+};
 #[cfg(unix)]
 pub use launch::{LaunchError, launch_entry, spawn_detached};
 
