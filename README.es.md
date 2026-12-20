@@ -68,7 +68,7 @@ Dime cómo abrirlo o qué falta.
 
 ## Instalación manual
 
-Requisitos: [rustup](https://rustup.rs/) (el repositorio fija Rust **1.100.1** en `rust-toolchain.toml`), Git para descargar Rune en su revisión fijada y, en Linux, `libxkbcommon`, `wayland` y un controlador Vulkan que funcione. Windows solo es un host de desarrollo por ahora.
+Requisitos: [rustup](https://rustup.rs/) (el repositorio fija Rust **1.100.1** en `rust-toolchain.toml`), Git para descargar Rune en su revisión fijada y, en Linux, `libxkbcommon`, `wayland` y un controlador Vulkan que funcione. La compilación para Windows x64 es experimental y queda pendiente la validación nativa. Con `ffprobe` (FFmpeg) y `pdfinfo` (Poppler) en el PATH, [Propiedades](docs/features.md#416-properties) muestra detalles adicionales de multimedia y PDF.
 
 ```sh
 git clone https://github.com/javicordero/cajonera.git
@@ -125,6 +125,7 @@ Valores por defecto en Linux y Windows (`mod` = `Ctrl`). Solo aparecen los atajo
 | Abrir la terminal aquí | `F4` |
 | Recargar | `F5` o `Ctrl+R` |
 | Vista dividida / orientación | `F3` / `Shift+F3` |
+| Propiedades | `Alt+Enter` |
 | Panel de vista previa | `F11` |
 | Configuración | `Ctrl+,` |
 

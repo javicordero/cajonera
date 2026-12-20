@@ -172,6 +172,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Permanent delete: confirm | `Alt+D` | click | — | fixed | Default focus is Cancel. |
 | Permanent delete: cancel | `Alt+C` / `Esc` | click | — | fixed | |
 | Empty trash: confirm | `Alt+E` | click | — | fixed | Default focus is Cancel. |
+| Properties: move between sections | `↑` / `↓` | sidebar | — | fixed | With focus in the Properties sidebar. |
 | Properties: copy value | `Ctrl+C` | context menu | — | fixed | Copies the selected field text. |
 | Rename: commit | `Enter` | click outside | — | fixed | |
 | Rename: cancel | `Esc` | — | — | fixed | |

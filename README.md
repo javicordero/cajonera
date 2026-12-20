@@ -68,7 +68,7 @@ Tell me how to launch it or what is missing.
 
 ## Manual installation
 
-Requirements: [rustup](https://rustup.rs/) (the repository pins Rust **1.100.1** in `rust-toolchain.toml`), Git to fetch Rune at its pinned revision, and on Linux `libxkbcommon`, `wayland` and a working Vulkan driver. Windows is only a development host for now.
+Requirements: [rustup](https://rustup.rs/) (the repository pins Rust **1.100.1** in `rust-toolchain.toml`), Git to fetch Rune at its pinned revision, and on Linux `libxkbcommon`, `wayland` and a working Vulkan driver. Windows x64 builds are experimental; native validation is pending. Optional `ffprobe` (FFmpeg) and `pdfinfo` (Poppler) on PATH enable additional media and PDF details in [Properties](docs/features.md#416-properties).
 
 ```sh
 git clone https://github.com/javicordero/cajonera.git
@@ -125,6 +125,7 @@ Defaults on Linux and Windows (`mod` = `Ctrl`). Only bindings wired in the app t
 | Open terminal here | `F4` |
 | Reload | `F5` or `Ctrl+R` |
 | Split view / orientation | `F3` / `Shift+F3` |
+| Properties | `Alt+Enter` |
 | Preview panel | `F11` |
 | Settings | `Ctrl+,` |
 

@@ -279,31 +279,21 @@ Layout: nav column 168px, content padding 20px, rows 36px with 12px gaps, labels
 
 ## 2.8 Properties dialog
 
-480px wide, max height 70% of the window, scrollable body.
+A centered modal up to 760 logical pixels wide and 84% of the window height.
+A 180-point sidebar follows Capturador's Settings layout: icon and title,
+contextual sections with a tinted selection, and Copy Path at the bottom.
+Up and Down move between available sections when navigation has focus.
+The right pane keeps the file header, rename action and Close visible while
+the body scrolls. A definite fractional height lets the scroll viewport grow
+even when the content changes asynchronously.
 
-```text
-┌────────────────────────────────────────────────────┐
-│ Properties                                    ✕   │
-├────────────────────────────────────────────────────┤
-│  ┌──────┐   main.rs                                │
-│  │ ICON │   Rust source · 4.2 KiB                  │
-│  └──────┘                                          │
-│ ────────────────────────────────────────────────── │
-│ Location       ~/Documents/proyecto/src            │
-│ Size           4.2 KiB (4,312 bytes)               │
-│ Modified       Today, 10:24                        │
-│ Created        Dec 3, 2026, 18:02                   │
-│ Accessed       Today, 10:24                        │
-│ Permissions    rw-r--r--   Owner: usuario           │
-│ Type           text/x-rust                         │
-│ ────────────────────────────────────────────────── │
-│ [ Copy path ]                         [ Close ]    │
-└────────────────────────────────────────────────────┘
-```
-
-- Metadata rows: 28px, key 12/16 `text.secondary` left (140px), value 12/16 `text.primary` right, mono for path/size/permissions/MIME.
-- Folder size is computed in the background with an inline progress indicator and a "Calculate" affordance if it would be expensive.
-- Permissions are read-only in v1; changing them is P2.
+General groups metadata and dates in separate cards with small uppercase
+headings, 34-point rows, leading icons, thin separators and right-aligned
+values. Permissions uses a matrix of checkboxes on Linux and the read-only
+attribute for Windows files. Show Apply and Reset for pending changes. Details and Integrity load
+on demand. A device has General and Information sections. A multi-selection
+shows totals and read-only permission information. See [the behavior and
+platform limits](features.md#416-properties).
 
 ## 2.9 Z-order and overlays
 
@@ -398,7 +388,7 @@ Grid container padding 12, gap 4, cell padding 5. Grid names use two 12/16 lines
 |---|---|---|
 | Preview panel | 320 wide (240–520) | Header 36, body padding 12, metadata rows 24. |
 | Settings dialog | 720x540 (min 560x400) | Nav 168, content padding 20, footer 56. |
-| Properties dialog | 480 wide, max 70% height | Body padding 20, metadata rows 28. |
+| Properties dialog | 760 wide, max 84% height | Sidebar 180, body padding 20, metadata rows 34. |
 | Confirm dialog | 420 wide | Padding 20, buttons right. |
 | Conflict dialog | 560 wide | Side-by-side file comparison. |
 | Context menu | 240–320 wide | Padding 4, item 28. |
@@ -569,7 +559,7 @@ No display font in v1. The identity comes from layout, color and the icon, not f
 | `type.body.medium` | 13/18 | 500 | Buttons, breadcrumb current, selected labels |
 | `type.body.strong` | 13/18 | 600 | Emphasized values, dialog section titles |
 | `type.heading` | 16/22 | 600 | Dialog titles, empty-state headline |
-| `type.title` | 20/26 | 600 | Settings/Properties titles |
+| `type.title` | 20/26 | 600 | Settings titles |
 | `type.display` | 28/34 | 600 | Reserved: welcome/empty hero |
 | `type.mono` | 12/16 | 400 | Sizes, path field, permissions, dates in tables |
 | `type.mono.small` | 11/14 | 400 | Dense metadata, status details |

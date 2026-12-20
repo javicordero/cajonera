@@ -540,11 +540,11 @@ AppState (workspace, histories, files, search, ops…)           ▼
 
 ### 5.8 Dialogs, menus and preview
 
-- **Context menus:** file menu (open, open with, open in new tab, cut/copy/paste, rename, duplicate, trash, delete, copy path, properties), background menu (new folder/file, paste, refresh, open terminal, sort/view toggles), tab menu (close, close others, duplicate), sidebar menu (open in new tab, add/remove favorite).
+- **Context menus:** file menu (open, open with, open in new tab, cut/copy/paste, rename, duplicate, trash, delete, copy path, properties), background menu (new folder/file, paste, refresh, open terminal, properties, sort/view toggles), tab menu (close, close others, duplicate), sidebar menu (open in new tab, add/remove favorite).
 - **Conflict dialog:** source and destination metadata side by side; actions Replace, Skip, Keep both, Merge (directories only), Apply to all, Cancel. Rename conflicts use Replace / Choose another name / Skip.
 - **Task center:** running/queued operations with progress, cancel, errors and retry.
 - **Permanent delete:** explicit confirmation with item count; trash is the default action.
-- **Properties:** name, path, MIME, size, dates, Unix permissions/owner, symlink target.
+- **Properties:** the shell owns the tab state and worker replies. `cajonera-core::properties` handles disk usage, permission writes, format probes and streaming SHA-256. Closing the modal drops pending replies and requests cancellation of long reads. An in-flight permission write finishes before the panel closes.
 - **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). PDF/video/office previews are out of v1.
 
 ---
@@ -993,7 +993,7 @@ M0 (skeleton) is long done: the app integrates the full pipeline today, so the t
 | M2 Workspace | W2, W11, W14 | Tabs, split panes, history, selection, keymap, views | Done: tabs, split model with two-pane rendering, per-pane history, selection, global keys (the split opens/closes from the overflow menu; F3/Shift+F3 are not bound) |
 | M3 Operations | W3, W13 | Copy/move/trash/delete with conflict, progress, cancel, retry | Core engine done and tested; UI wired for copy, cut, paste, rename, trash, permanent delete and new folder/file (menu + keys), with progress/toasts and a real conflict dialog. Duplicate, undo/redo and Trash restore remain |
 | M4 Live | W4, W5, W6 | Watcher updates, search, thumbnails | Core done (watcher, recursive search, thumbnail service); UI wired: watcher re-lists, search shows a results panel, thumbnails are drawn from a bounded cache |
-| M5 Complete v1 | W7, W8, W9, W12 | Config/session, Linux integration, i18n/theme, dialogs/preview | Partial: config/session, i18n and theme are integrated; Linux integration is written and tested; conflict and rename dialogs are wired; Settings, Trash view, properties dialog and the preview pipeline are pending |
+| M5 Complete v1 | W7, W8, W9, W12 | Config/session, Linux integration, i18n/theme, dialogs/preview | Partial: config/session, i18n and theme are integrated; Linux integration is written and tested; conflict, rename and properties dialogs are wired; Settings, Trash view and the preview pipeline are pending |
 | M6 Validated | W15, W16 | Tests green, benchmarks recorded, docs and packaging done | Partial: tests are green (563 Windows / 598 WSL2, see build.md), benchmarks are recorded in performance.md, and the docs pass is done; the Arch package builds locally (`makepkg --nodeps`, 27.5 MB, never installed) but is not publishable (placeholder source/url, `SKIP` checksum, no LICENSE, unsigned) and there is no release |
 
 ---

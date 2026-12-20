@@ -12,7 +12,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Area (§) | Status | What exists today |
 |---|---|---|
 | Shell, tabs, panes (1.4, 1.5, 8) | **Partial** | Window shell, tab strip (new/close/switch/activate), per-pane toolbar, and rendering/restoring of one or two panes per tab. The split opens and closes from the toolbar overflow menu; F3 toggles the split and Shift+F3 switches orientation. Tab drag reorder and divider keyboard resize are also pending. |
-| Sidebar (1.1) | **Partial** | Favorites (pin/unpin via context menu and drag-drop, persisted in config) and mounted volumes render; clicking navigates. Trash opens a virtualized native list on Windows and Linux. Unmount/eject actions are wired with confirmation through udisks2; a capacity hint shows for the first volume with capacity. Custom per-row sidebar icons (§1.1) apply to the sidebar only in this release. |
+| Sidebar (1.1) | **Partial** | Favorites (pin/unpin via context menu and drag-drop, persisted in config) and mounted volumes render; clicking navigates. Trash opens a virtualized native list on Windows and Linux. Unmount/eject actions are wired with confirmation through udisks2; a capacity hint shows for the first volume with capacity. Folder icons also appear in file views and Properties. |
 | Path bar and breadcrumbs (1.2) | **Partial** | Breadcrumb trail, editable path field, Enter/Escape, and inline validation of the typed path: `PathError` reports a missing path or a non-folder in the field. Tab/Down completion popup is not implemented. |
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
 | Views and sorting (2.1, 2.2) | **Implemented** | Details (rune-kit Table), List and Icons grid, virtualized; header sorting; empty/loading/error states. Icon zoom keys work; column width persistence is pending. |
@@ -75,8 +75,8 @@ Rules that hold everywhere:
 - Device rows show a capacity bar and "X free of Y" tooltip when capacity is known. Hovering a removable device reveals Unmount/Eject buttons. Unmount is refused with a clear message when the device is busy.
 - Unmounted removable devices (udisks2 only) appear dimmed with a Mount action; mounting is done by udisks2 (polkit prompt allowed). Without udisks2, only mounted filesystems are shown.
 - The Favorites section is a drop target: dropping folders from the file view pins them; dropping files pins nothing. (Dropping entries on a device/place to move or copy them there is not wired.)
-- Right-click menus: Favorites rows offer Open, Change/Reset icon, Remove from Favorites and Properties; device rows offer Open, Change/Reset icon, Unmount/Eject (confirmed, udisks2) and Properties of the mounted folder. The eject glyph on a removable row asks for the same confirmation.
-- Custom icons (sidebar only): "Change icon…" opens the native image chooser (portal on Linux); the chosen image is normalized to a PNG of at most 256 px by the thumbnail pipeline on a worker, copied to `<state_dir>/icons/<content-hash>.png`, and mapped in `[icon-overrides]` (§10) — Favorites by normalized absolute folder path, devices by filesystem UUID (mount point when no UUID). Moving or deleting the source image afterwards does not affect the copy; "Reset icon" removes the mapping and deletes the PNG when no other key references it. An invalid image reports an error and leaves the config untouched.
+- Right-click menus: Favorites rows offer Open, Change/Reset icon, Remove from Favorites and Properties; device rows offer Open, Change/Reset icon, Unmount/Eject (confirmed, udisks2) and volume Properties. The eject glyph on a removable row asks for the same confirmation.
+- Custom icons: "Change icon…" opens the native image chooser (portal on Linux); the chosen image is normalized to a PNG of at most 256 px by the thumbnail pipeline on a worker, copied to `<state_dir>/icons/<content-hash>.png`, and mapped in `[icon-overrides]` (§10) — Favorites by normalized absolute folder path, devices by filesystem UUID (mount point when no UUID). Moving or deleting the source image afterwards does not affect the copy; "Reset icon" removes the mapping and deletes the PNG when no other key references it. An invalid image reports an error and leaves the config untouched.
 - Sidebar width is resizable (140–480 px, default 200 px) and the whole sidebar can be hidden (Ctrl+B).
 
 **States:** normal row, hovered, focused, active (current location), dimmed (unmounted device), busy (unmounting).
@@ -503,12 +503,14 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 
 ### 4.16 Properties
 
-- `Alt+Enter` or context menu. Read-only in v1.
-- Single file (implemented modal dialog, read-only): name, type (folder or MIME essence), size, location, modified time and created/accessed times when the OS provides them, Unix permissions as an `rwx` string with owner/group names (ids when unnamed), and symlink target when applicable.
-- Folder: same fields, with total size computed asynchronously on a worker (no progress indicator or Cancel in this release; closing the dialog discards the result).
-- Multi-selection: item count, total size (regular files plus recursive folder sizes), common location or "Multiple locations", no per-item fields.
-- Trash item: original location and deletion date (not shown yet).
-- Escape, the close button or OK closes the dialog.
+- Right-click → Properties or `Alt+Enter`. With no selection the active folder is inspected. A device menu opens the volume snapshot without scanning the drive. Escape, × and Close dismiss the panel. Copy Path copies the original targets, one absolute path per line.
+- **General:** selected item icon, localized type, location, size, size on disk, available timestamps and link target. The pencil opens the existing rename dialog for a selected item. Folders support custom icons. On Linux, Change sets the default application for the file type without opening the file. On Windows the panel reads the per-user association if available and opens Default Apps in Settings.
+- **Folders and selections:** cancellable worker, entry counts, file bytes and on-disk size (`st_blocks` on Linux, `GetCompressedFileSizeW` on Windows). This is a per-entry estimate, not the space recoverable on deletion. Hard links can share storage. Nested links and reparse points are skipped; unreadable entries mark the result as partial. No recursive permission changes.
+- **Permissions:** Linux shows owner, group, the nine mode bits, symbolic and octal values. Apply changes only the inspected entry after checking its identity and original permissions. Windows files have a read-only toggle; Windows ACLs stay in Explorer. Multi-selection shows common permissions when available; links have no permission editor.
+- **Details:** available technical fields, image dimensions and EXIF from the first 4 MiB. Optional `pdfinfo` (Poppler) and `ffprobe` (FFmpeg) on PATH provide PDF and media fields on either OS. Helpers run only on request, with a five-second timeout and 128 KiB output limit. A missing helper leaves basic details available.
+- **Integrity:** SHA-256 for regular files, calculated on request. Progress and cancel, copy digest, and automatic comparison with a pasted 64-digit hexadecimal value. A match only confirms equality with the supplied digest.
+- **Devices:** available capacity, usage bar, mount point, device, filesystem, UUID and read-only state when reported. Volume actions are separate from Properties.
+- Trash-specific original location and deletion date remain outside this dialog.
 
 ### 4.17 Copy paths
 
@@ -749,5 +751,5 @@ Explicitly **not** in v1:
 User-requested follow-ups, outside the normative specification above:
 
 - [ ] Record a comparison video: run the same search (same folder tree and query) in Windows Explorer and in Cajonera, timing each search from start to finished results. Requires a Windows environment for Explorer.
-- [ ] Visually review and polish the properties dialog in a fresh build. Already built — not from scratch: `properties::open_properties` / `properties::view` in `crates/cajonera/src/views/shell/properties.rs` (centered modal, §4.16); check layout and readability and refine as needed.
-- [ ] Make Cajonera run on Windows (future task, beyond the Linux/Plasma v1 target; Windows is currently only a platform frontier in the code, and some features such as freedesktop theme icons are Unix-only today). No scope or date committed yet.
+- [ ] Review the Properties dialog on Plasma. Rune runtime tests cover the context menu, keyboard shortcut, metadata viewport, Copy Path and dismissal at two window sizes.
+- [ ] Validate Cajonera on native Windows. The x64 GNU target cross-compiles; runtime checks of the shell, associations and file attributes remain pending. No scope or date committed yet.
