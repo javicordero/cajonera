@@ -1146,11 +1146,10 @@ impl AppState {
         if sources.is_empty() {
             return;
         }
-        let Some(directory) = self
-            .active_pane_id()
-            .and_then(|pane| self.pane(pane))
-            .map(|pane| pane.nav.current.clone())
-        else {
+        let Some(pane_id) = self.active_pane_id() else {
+            return;
+        };
+        let Some(directory) = self.pane(pane_id).map(|pane| pane.nav.current.clone()) else {
             return;
         };
         let Some(overlay) = self.throw.overlay.clone() else {
@@ -1169,9 +1168,28 @@ impl AppState {
         });
         self.throw.fold = 0.;
         self.throw.pending = Some(crate::throw::PendingThrow { sources, directory });
+        if let Some(files) = self.files.get_mut(&pane_id) {
+            files.clear_omitted();
+        }
         overlay.update(move |game, _| game.begin(appearance, launch));
         overlay.show();
         overlay.request_keys();
+    }
+
+    /// Once the entry has folded into the paper ball, hide the captured sources
+    /// from the file view so the remaining entries close the gap immediately.
+    pub fn collapse_throw_sources(&mut self) {
+        let Some(pending) = &self.throw.pending else {
+            return;
+        };
+        let sources = pending.sources.clone();
+        self.files_pane_mut().set_omitted_paths(&sources);
+    }
+
+    fn restore_throw_sources(&mut self) {
+        if self.active_pane_id().is_some() {
+            self.files_pane_mut().clear_omitted();
+        }
     }
 
     /// Consume the overlay outcome: only a scored throw queues the Trash job.
@@ -1184,11 +1202,13 @@ impl AppState {
             return;
         };
         if outcome != crate::throw::ThrowOutcome::Scored {
+            self.restore_throw_sources();
             return;
         }
-        if let Some(request) = selection_request(OpKind::Trash, pending.sources, pending.directory)
-        {
-            self.run_quiet_op(request);
+        let started = selection_request(OpKind::Trash, pending.sources, pending.directory)
+            .and_then(|request| self.run_quiet_op(request));
+        if started.is_none() {
+            self.restore_throw_sources();
         }
     }
 
@@ -1201,6 +1221,7 @@ impl AppState {
             overlay.release_keys();
         }
         if active {
+            self.restore_throw_sources();
             self.push_toast(t("throw.unavailable"));
         }
     }
@@ -2620,6 +2641,64 @@ mod tests {
         assert_eq!(state.ops.values().next(), Some(&OpKind::Trash));
         assert_eq!(state.visible_tasks(), 0, "throw jobs have no task count");
         assert!(state.quiet_ops.contains(&1));
+    }
+
+    #[test]
+    fn throw_collapse_hides_sources_until_cancelled() {
+        let dir = PathBuf::from("/work/throw-collapse");
+        let (mut state, pane) = state_with_pane(&dir);
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        let c = dir.join("c.txt");
+        let mut files = FilesPane::new(crate::theme::Appearance::Dark);
+        files.change_directory(
+            dir.clone(),
+            vec![
+                file_entry(0, a.clone()),
+                file_entry(1, b.clone()),
+                file_entry(2, c.clone()),
+            ],
+        );
+        files.files_mut().selection.set_paths([b.clone()], false);
+        state.files.insert(pane, files);
+        state.throw.pending = Some(crate::throw::PendingThrow {
+            sources: vec![b.clone()],
+            directory: dir,
+        });
+        state.collapse_throw_sources();
+        let visible: Vec<_> = state
+            .files_pane()
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        assert_eq!(visible, [a.clone(), c.clone()]);
+        assert!(
+            state
+                .files_pane()
+                .unwrap()
+                .files()
+                .selection
+                .is_selected(&b)
+        );
+        state.finish_throw(crate::throw::ThrowOutcome::Cancelled);
+        let visible: Vec<_> = state
+            .files_pane()
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        assert_eq!(visible, [a, b.clone(), c]);
+        assert!(
+            state
+                .files_pane()
+                .unwrap()
+                .files()
+                .selection
+                .is_selected(&b)
+        );
     }
 
     #[test]

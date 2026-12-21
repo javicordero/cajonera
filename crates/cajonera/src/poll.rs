@@ -505,6 +505,22 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 state.dirty_panes.extend(state.visible_panes());
             }
             state.finish_op(outcome.id.0);
+            if quiet && (outcome.status != OpStatus::Completed || !outcome.errors.is_empty()) {
+                if outcome.errors.is_empty() {
+                    for files in state.files.values_mut() {
+                        files.clear_omitted();
+                    }
+                } else {
+                    let failed: Vec<_> = outcome
+                        .errors
+                        .iter()
+                        .map(|error| error.path.clone())
+                        .collect();
+                    for files in state.files.values_mut() {
+                        files.restore_paths(&failed);
+                    }
+                }
+            }
             if !quiet {
                 state.shell.status.operation = None;
                 state.shell.status.tasks = state.visible_tasks();

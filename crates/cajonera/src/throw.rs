@@ -1053,8 +1053,12 @@ fn poll(game: &mut ThrowGame, now: f64, tx: &mut Tx) -> bool {
                     && let Some(app) = &game.app
                 {
                     let fold = smoothstep(0.04, 0.45, game.engine.intro_t / INTRO_DURATION);
+                    let collapsed = game.engine.intro_t >= INTRO_DURATION * 0.45;
                     app.update(move |s, tx| {
                         s.throw.fold = fold;
+                        if collapsed {
+                            s.collapse_throw_sources();
+                        }
                         tx.instant();
                     });
                 }

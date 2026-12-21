@@ -490,6 +490,8 @@ pub struct FilesPane {
     use_listing: bool,
     /// Only materialized when the filter excludes some entries.
     entries: Vec<FileEntry>,
+    /// Paths temporarily folded into a paper ball and hidden from the views.
+    omitted: HashSet<PathBuf>,
     actions: Vec<FilesAction>,
     /// Listing generation the current listing was streamed for.
     stream_generation: Option<Generation>,
@@ -524,6 +526,10 @@ fn matches_filter(entry: &FileEntry, lower: &str) -> bool {
     entry.display_name().to_lowercase().contains(lower)
 }
 
+fn entry_visible(entry: &FileEntry, lower: &str, omitted: &HashSet<PathBuf>) -> bool {
+    !omitted.contains(&entry.path) && matches_filter(entry, lower)
+}
+
 impl FilesPane {
     pub fn summary(&self) -> selection::Summary {
         self.files.selection.summary(self.entries())
@@ -534,6 +540,7 @@ impl FilesPane {
         self.use_listing = true;
         self.listing = Vec::new();
         self.entries = Vec::new();
+        self.omitted.clear();
         self.stream_generation = None;
         self.files.selection.invalidate();
         self.files.thumbs = ThumbCacheUi::default();
@@ -543,8 +550,49 @@ impl FilesPane {
         self.files.thumb_decoded.get_mut().clear();
     }
 
+    /// Hides `paths` from the visible entries until they are restored or vanish.
+    pub fn set_omitted_paths(&mut self, paths: &[PathBuf]) {
+        let next: HashSet<PathBuf> = paths.iter().cloned().collect();
+        self.set_omitted(next);
+    }
+
+    /// Removes paths from the hidden set without touching the rest.
+    pub fn restore_paths(&mut self, paths: &[PathBuf]) {
+        if !paths.iter().any(|path| self.omitted.contains(path)) {
+            return;
+        }
+        for path in paths {
+            self.omitted.remove(path);
+        }
+        self.files.visible_dirty = true;
+        self.refilter();
+    }
+
+    /// Shows every temporarily hidden entry again.
+    pub fn clear_omitted(&mut self) {
+        if !self.omitted.is_empty() {
+            self.set_omitted(HashSet::new());
+        }
+    }
+
+    fn set_omitted(&mut self, next: HashSet<PathBuf>) {
+        if self.omitted == next {
+            return;
+        }
+        self.omitted = next;
+        self.files.visible_dirty = true;
+        self.refilter();
+    }
+
     pub fn finish_stream(&mut self) {
         self.stream_generation = None;
+        let before = self.omitted.len();
+        let listing = &self.listing;
+        self.omitted
+            .retain(|path| listing.iter().any(|entry| entry.path == *path));
+        if self.omitted.len() != before {
+            self.refilter();
+        }
         self.files.selection.retain_entries(&self.listing);
         if !self.use_listing {
             self.files.selection.retain_visible(&self.entries);
@@ -618,6 +666,7 @@ impl FilesPane {
             listing: Vec::new(),
             use_listing: true,
             entries: Vec::new(),
+            omitted: HashSet::new(),
             actions: Vec::new(),
             stream_generation: None,
         }
@@ -638,6 +687,7 @@ impl FilesPane {
         self.files.selection.clear();
         self.filter.clear();
         self.filter_lower.clear();
+        self.omitted.clear();
         self.listing = entries;
         // Thumbnails belong to the directory being left: drop the bytes and the
         // path/key correlations instead of letting a closed scope stay resident.
@@ -705,26 +755,38 @@ impl FilesPane {
         if entries.is_empty() {
             return;
         }
-        if self.use_listing && !self.filter_lower.is_empty() {
-            if let Some(gap) = entries
+        let filtered = !self.filter_lower.is_empty() || !self.omitted.is_empty();
+        if self.use_listing && filtered {
+            let gap = entries
                 .iter()
-                .position(|e| !matches_filter(e, &self.filter_lower))
-            {
-                self.use_listing = false;
-                self.entries.extend_from_slice(&self.listing);
-                self.entries.extend_from_slice(&entries[..gap]);
-                self.entries.extend(
-                    entries[gap + 1..]
+                .position(|e| !entry_visible(e, &self.filter_lower, &self.omitted));
+            if let Some(gap) = gap {
+                let mut visible: Vec<FileEntry> = self
+                    .listing
+                    .iter()
+                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                    .cloned()
+                    .collect();
+                visible.extend(
+                    entries[..gap]
                         .iter()
-                        .filter(|e| matches_filter(e, &self.filter_lower))
+                        .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
                         .cloned(),
                 );
+                visible.extend(
+                    entries[gap + 1..]
+                        .iter()
+                        .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                        .cloned(),
+                );
+                self.use_listing = false;
+                self.entries = visible;
             }
         } else if !self.use_listing {
             self.entries.extend(
                 entries
                     .iter()
-                    .filter(|e| matches_filter(e, &self.filter_lower))
+                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
                     .cloned(),
             );
         }
@@ -770,6 +832,10 @@ impl FilesPane {
         }
         self.filter_lower = lower;
         self.files.visible_dirty = true;
+        if !self.omitted.is_empty() {
+            self.refilter();
+            return;
+        }
         if self.use_listing {
             if !wider {
                 self.refilter();
@@ -955,14 +1021,11 @@ impl FilesPane {
         let filter = &self.filter_lower;
         // A broad first query (e.g. ".jpg") can cover the entire folder.
         // Borrow the listing until the first gap, then copy only matching rows.
-        let gap = if filter.is_empty() {
-            None
-        } else {
-            self.listing[matched..]
-                .iter()
-                .position(|e| !matches_filter(e, filter))
-                .map(|offset| matched + offset)
-        };
+        let omitted = &self.omitted;
+        let gap = self.listing[matched..]
+            .iter()
+            .position(|e| !entry_visible(e, filter, omitted))
+            .map(|offset| matched + offset);
         let Some(gap) = gap else {
             if !self.use_listing {
                 self.files.entries_changed();
@@ -976,7 +1039,7 @@ impl FilesPane {
         visible.extend(
             self.listing[gap + 1..]
                 .iter()
-                .filter(|e| matches_filter(e, filter))
+                .filter(|e| entry_visible(e, filter, &self.omitted))
                 .cloned(),
         );
         if self.use_listing || rows_delta(&self.entries, &visible) == RowsDelta::Rekeyed {
@@ -2019,6 +2082,41 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn omitted_paths_shift_entries_and_restore_cleanly() {
+        let entries: Vec<FileEntry> = (0..3).map(|i| entry(i, &format!("r{i}"))).collect();
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_entries(entries.clone());
+        pane.files_mut()
+            .selection
+            .set_paths([entries[1].path.clone()], false);
+        let before = pane.files().rows_version;
+        pane.set_omitted_paths(&[entries[1].path.clone()]);
+        let visible: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
+        assert_eq!(visible, [entries[0].path.clone(), entries[2].path.clone()]);
+        assert_ne!(pane.files().rows_version, before, "rows rekeyed");
+        assert!(
+            pane.files().selection.is_selected(&entries[1].path),
+            "hidden path stays selected"
+        );
+        pane.clear_omitted();
+        let visible: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
+        assert_eq!(
+            visible,
+            [
+                entries[0].path.clone(),
+                entries[1].path.clone(),
+                entries[2].path.clone()
+            ]
+        );
+        assert!(pane.files().selection.is_selected(&entries[1].path));
+
+        pane.set_omitted_paths(&[entries[0].path.clone(), entries[1].path.clone()]);
+        pane.restore_paths(&[entries[1].path.clone()]);
+        let visible: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
+        assert_eq!(visible, [entries[1].path.clone(), entries[2].path.clone()]);
     }
 
     #[test]
