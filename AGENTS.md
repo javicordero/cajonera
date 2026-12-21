@@ -2,7 +2,7 @@
 
 Conserva el método en `scripts/measure.sh` y `docs/performance.md`. Valida con `scripts/measure.sh --check`. Los datos históricos del equipo Windows no corresponden al Pavilion.
 
-Para las tareas comunes consulta `../mypc/AGENTS.md` · `../mypc/projects/cajonera/`. La compilación debe funcionar sin este repositorio privado.
+Para las tareas comunes consulta `../mypc-engineering/AGENTS.md` · `../mypc-platform/projects/cajonera/`. La compilación debe funcionar sin este repositorio privado.
 
 Reglas de trabajo del repositorio. El producto, la especificación y el estado
 viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
@@ -48,7 +48,7 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
 
 ## Iconos y cabecera del README
 
-- El icono oficial es `../mypc/projects/cajonera/identity/icon.png`.
+- El icono oficial es `../mypc-platform/projects/cajonera/identity/icon.png`.
   El SVG y los PNG de `assets/icons/` son el icono de producto del repo y no
   son ese glifo.
 - Para la cabecera, copia el PNG oficial byte a byte a `docs/assets/`, anota
