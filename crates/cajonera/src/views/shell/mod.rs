@@ -2143,6 +2143,56 @@ mod tests {
     }
 
     #[test]
+    fn throw_uses_the_clicked_icon_in_each_file_view() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for (mode, prefix) in [
+                (ViewMode::Grid, "grid"),
+                (ViewMode::Details, "details"),
+                (ViewMode::List, "list"),
+            ] {
+                let (mut state, pane, root) = state_with_files();
+                state.files.get_mut(&pane).unwrap().set_mode(mode);
+                let mut rt = runtime_with(state);
+                let path = root.join("b.txt");
+                secondary_click(&mut rt, &format!("{prefix}/{}", path.display()));
+                assert_eq!(rt.state.throw.source.as_ref(), Some(&path));
+                let key = files::throw_icon_key(&path);
+                let (x, y) = rt.find(&key).expect("mounted source icon");
+                rt.update(move |_, tx| {
+                    tx.read_layout(key, move |s: &mut AppState, rect, tx| {
+                        let [left, top, w, h] = rect.expect("icon rect");
+                        assert!((x - left - w / 2.).abs() < 1. && (y - top - h / 2.).abs() < 1.);
+                        s.shell.overlays.menu = None;
+                        s.throw.pending = Some(crate::throw::PendingThrow {
+                            sources: vec![path],
+                            directory: root,
+                        });
+                        s.throw.fold = 0.5;
+                        tx.instant();
+                    });
+                });
+                let _ = rt.frame(0.2);
+                assert_eq!(rt.state.throw.fold, 0.5);
+                assert!(rt.find("throw/folds").is_some(), "{prefix}");
+                rt.update(|s, tx| {
+                    s.throw.fold = 0.93;
+                    tx.instant();
+                });
+                let _ = rt.frame(0.25);
+                let (bx, by) = rt.find("throw/ball").expect("ball forms in the row");
+                assert!(
+                    (bx - x).abs() < 1. && (by - y).abs() < 1.,
+                    "{prefix}: ({x},{y}) -> ({bx},{by})"
+                );
+                rt.update(|s, _| s.finish_throw(crate::throw::ThrowOutcome::Cancelled));
+                let _ = rt.frame(0.3);
+                assert!(rt.state.throw.pending.is_none());
+            }
+        });
+    }
+
+    #[test]
     fn secondary_click_opens_the_menu_in_grid_and_details_too() {
         on_big_stack(|| {
             use cajonera_core::ViewMode;

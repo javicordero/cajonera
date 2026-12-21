@@ -23,8 +23,8 @@ use rune::{Align, DragItem, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Kit, PaletteSeed, ScrollBar, SortDir, Table, TableColumn, TableState, TableStyle};
 
 use super::{
-    FilesHost, RowFlags, entry_icon, format_modified, format_size, name_color, nav_key, page_rows,
-    row_flags, style_row, symlink_badge, tr, type_label,
+    FilesHost, RowFlags, format_modified, format_size, listing_icon, name_color, nav_key,
+    page_rows, row_flags, style_row, symlink_badge, tr, type_label,
 };
 use crate::i18n::Locale;
 use crate::theme::{Palette, TYPE_BODY, TYPE_MONO, TYPE_SMALL};
@@ -492,9 +492,10 @@ fn cell_el<S: FilesHost>(
                 .gap(8.0)
                 .center_y()
                 .w_full()
-                .child(entry_icon(s, entry, 20.0).a11y_hidden())
+                .child(listing_icon(s, entry, 20.0).a11y_hidden())
                 .child(
                     text(texts.name.clone())
+                        .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
                         .font(TYPE_BODY.rune())
                         .color(name_color(p, flags))
                         .max_lines(1)

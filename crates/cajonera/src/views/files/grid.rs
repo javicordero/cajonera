@@ -23,7 +23,7 @@ use rune::{
 };
 
 use super::{
-    FilesHost, entry_icon, grid_cols, name_color, nav_key, page_rows, row_flags, style_row,
+    FilesHost, grid_cols, listing_icon, name_color, nav_key, page_rows, row_flags, style_row,
     symlink_badge, tr,
 };
 use crate::i18n::Locale;
@@ -627,9 +627,10 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         .radius(8.0)
         .gap(2.0)
         .items_center()
-        .child(entry_icon(s, entry, icon_size).a11y_hidden())
+        .child(listing_icon(s, entry, icon_size).a11y_hidden())
         .child(
             text(entry.display_name())
+                .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
                 .font(TYPE_SMALL.rune())
                 .color(name_color(p, flags))
                 .align(Align::Center)

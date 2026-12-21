@@ -377,6 +377,10 @@ pub trait FilesHost: 'static {
     fn retry_listing(&mut self, _tx: &mut Tx) {}
     /// Navigate to the failed directory's parent.
     fn open_parent(&mut self, _tx: &mut Tx) {}
+    fn throw_fold(&self, _path: &Path) -> Option<f32> {
+        None
+    }
+
     /// Open the entry context menu after a secondary press on its row (the
     /// row handler has already fixed the selection). Rune dispatches a
     /// secondary press to the first ancestor (from the hit node) carrying
@@ -1184,6 +1188,20 @@ pub fn name_color(p: &Palette, f: RowFlags) -> rune::Color {
     } else {
         p.text_primary.to_rune()
     }
+}
+
+pub(crate) fn throw_icon_key(path: &Path) -> String {
+    format!("throw/source/{}", path.display())
+}
+
+/// Keep the slot in the virtual row while the actual artwork folds in place.
+fn listing_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
+    let art = || entry_icon(s, entry, size);
+    let icon = match s.throw_fold(&entry.path) {
+        Some(progress) => crate::throw::fold_icon(art, size, progress),
+        None => art(),
+    };
+    icon.key(throw_icon_key(&entry.path))
 }
 
 /// Folders keep the same silhouette across views. Files prefer thumbnails and theme icons.

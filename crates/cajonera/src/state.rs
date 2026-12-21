@@ -1105,7 +1105,7 @@ impl AppState {
 
     /// Start the "Throw to Trash" desktop overlay for the active pane's selection.
     /// Nothing is moved until the overlay reports a scored throw.
-    pub fn begin_throw_to_trash(&mut self) {
+    pub fn begin_throw_to_trash(&mut self, press: Option<[f32; 2]>, rect: Option<[f32; 4]>) {
         if self.throw.pending.is_some() {
             return;
         }
@@ -1128,34 +1128,18 @@ impl AppState {
             self.push_toast(t("throw.unavailable"));
             return;
         }
-        let (target, sheet_label) = throw_target_labels(&sources);
-        let (file_icon, target_is_dir) = self.throw_file_preview(&sources);
+        let target = throw_target_label(&sources);
         let appearance = self.appearance();
-        self.throw.pending = Some(crate::throw::PendingThrow { sources, directory });
-        overlay.update(move |game, _| {
-            game.begin(appearance, target, sheet_label, file_icon, target_is_dir)
+        let launch = rect.map(|[x, y, w, h]| crate::throw::Launch {
+            center: [x + w / 2., y + h / 2.],
+            press,
+            size: w.min(h),
         });
+        self.throw.fold = 0.;
+        self.throw.pending = Some(crate::throw::PendingThrow { sources, directory });
+        overlay.update(move |game, _| game.begin(appearance, target, launch));
         overlay.show();
         overlay.request_keys();
-    }
-
-    /// Real file icon/thumbnail and directory flag for the throw intro animation.
-    fn throw_file_preview(&self, sources: &[PathBuf]) -> (Option<rune::Pixels>, bool) {
-        let Some(path) = sources.first() else {
-            return (None, false);
-        };
-        let Some(entry) = self
-            .files_pane()
-            .and_then(|files| files.entries().iter().find(|entry| &entry.path == path))
-        else {
-            return (None, false);
-        };
-        let is_dir = entry.kind.is_dir();
-        let icon = self
-            .thumbnail(entry)
-            .map(|thumbnail| thumbnail.0)
-            .or_else(|| self.icon(entry, 96.0));
-        (icon, is_dir)
     }
 
     /// Consume the overlay outcome: only a scored throw queues the Trash job.
@@ -1862,8 +1846,14 @@ impl FilesHost for AppState {
         self.up();
     }
 
-    fn entry_context_menu(&mut self, _path: &Path, point: (f32, f32), tx: &mut Tx) {
+    fn throw_fold(&self, path: &Path) -> Option<f32> {
+        (self.throw.pending.is_some() && self.throw.source.as_deref() == Some(path))
+            .then_some(self.throw.fold)
+    }
+
+    fn entry_context_menu(&mut self, path: &Path, point: (f32, f32), tx: &mut Tx) {
         crate::views::shell::open_context_menu(self, Some(point), tx);
+        self.throw.source = Some(path.to_owned());
     }
 
     /// Freedesktop theme icon for the entry (design §6.2): the metadata
@@ -1926,21 +1916,16 @@ fn paste_request(clipboard: &ClipboardState, directory: PathBuf) -> Option<FsOpR
     })
 }
 
-fn throw_target_labels(sources: &[PathBuf]) -> (String, String) {
+fn throw_target_label(sources: &[PathBuf]) -> String {
     if let [path] = sources {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| path.display().to_string());
-        let label = t_args("throw.target.name", &[("name", name.clone())]);
-        return (label, name);
+        return t_args("throw.target.name", &[("name", name)]);
     }
-    let count = sources.len();
-    (
-        crate::i18n::plural("throw.target.many", count as u64),
-        format!("×{count}"),
-    )
+    crate::i18n::plural("throw.target.many", sources.len() as u64)
 }
 
 /// An in-place operation (trash, delete) over `sources` inside `directory`.
@@ -2626,7 +2611,7 @@ mod tests {
             .selection
             .set_paths([dir.join("a.txt")], false);
         state.files.insert(pane, files);
-        state.begin_throw_to_trash();
+        state.begin_throw_to_trash(None, None);
         assert!(state.throw.pending.is_none());
         assert!(state.ops.is_empty());
         assert!(!state.toasts.is_empty());

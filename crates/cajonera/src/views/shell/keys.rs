@@ -40,6 +40,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
 
 /// Open the context menu at a window point (None anchors it top right).
 pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx: &mut Tx) {
+    s.throw.source = None;
     let menu = context_menu_model(s);
     if let Some(first) = menu.items.iter().find(|item| item.enabled) {
         tx.focus_when_shown(format!("menu/{}", first.key), true);
@@ -535,7 +536,24 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::Trash => {
             s.trash_selection();
         }
-        MenuCmd::ThrowToTrash => s.begin_throw_to_trash(),
+        MenuCmd::ThrowToTrash => {
+            let press = tx.press_point().map(|p| [p.window_x, p.window_y]);
+            let selection = s.selection_in_order();
+            let source = s
+                .throw
+                .source
+                .take()
+                .filter(|p| selection.contains(p))
+                .or_else(|| cursor_path(s).filter(|p| selection.contains(p)))
+                .or_else(|| selection.first().cloned());
+            if let Some(path) = source {
+                let key = files::throw_icon_key(&path);
+                s.throw.source = Some(path);
+                tx.read_layout(key, move |s: &mut AppState, rect, _| {
+                    s.begin_throw_to_trash(press, rect)
+                });
+            }
+        }
         MenuCmd::Delete => request_delete(s),
         MenuCmd::NewFolder => open_name_dialog(s, NameKind::NewFolder, tx),
         MenuCmd::NewFile => open_name_dialog(s, NameKind::NewFile, tx),

@@ -6,7 +6,7 @@ use rune::{Align, DragItem, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::ScrollBar as _;
 
 use super::{
-    FilesHost, empty, entry_icon, format_size, name_color, nav_key, page_rows, row_flags,
+    FilesHost, empty, format_size, listing_icon, name_color, nav_key, page_rows, row_flags,
     style_row, symlink_badge, tr,
 };
 use crate::theme::{TYPE_BODY, TYPE_MONO};
@@ -143,9 +143,10 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .px(10.0)
         .gap(8.0)
         .center_y()
-        .child(entry_icon(s, entry, 20.0).a11y_hidden())
+        .child(listing_icon(s, entry, 20.0).a11y_hidden())
         .child(
             text(entry.display_name())
+                .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
                 .font(TYPE_BODY.rune())
                 .color(name_color(p, flags))
                 .max_lines(1)
