@@ -521,14 +521,18 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 
 - The file and folder context menu offers **Throw to Trash** alongside **Move to Trash** when the selection is non-empty. The menu item is localized (Spanish: "Eliminar tirando").
 - Choosing it opens a transparent, full-screen, non-activating desktop overlay (Wayland layer-shell on KDE Plasma) instead of a normal application window: the desktop stays visible behind it and no taskbar or Alt+Tab entry appears. The overlay is created with the app and shown only for the attempt.
-- A paper ball starts at the bottom of the screen and a bin sits in the upper half with a small per-attempt horizontal offset. Dragging upward and releasing throws the ball toward the bin; a dotted trajectory preview follows the drag while aiming.
-- The ball scores only if it descends through the bin mouth inside the mouth width. Scoring shows a success message briefly, then hides the overlay and queues the normal **Trash** operation for the selection captured when the menu item was chosen.
-- Missing the bin (too short, too strong/off-screen, wrong aim) or cancelling (`Esc`, right-click, or the visible **Cancel** button) hides the overlay without touching any file. A failed overlay surface reports that the desktop overlay is unavailable and leaves the selection intact.
+- The target document (with the file name, or `×N` for a multi-selection) appears briefly and animates into the crumpled paper ball. The ball rests near the bottom centre; the bin sits on the right side of the screen with its mouth in the upper half.
+- Dragging upward and releasing throws the ball; while aiming, a dotted trajectory preview follows the drag, including predicted bounces.
+- The ball has full 2D projectile physics: gravity, screen-edge bounces, and solid collisions with the bin's rim bars, body walls and bottom. It loses energy and settles where it stops; a throw that settles without scoring increments the miss count, keeps the overlay open, shows a retry hint, and lets the player drag the resting ball to throw it again. The earlier misses do not touch the selection.
+- The ball scores only while descending through the open bin mouth and fitting inside the opening width. Scoring shows a success message briefly, then hides the overlay and queues the normal **Trash** operation for the selection captured when the menu item was chosen.
+- Cancelling (`Esc`, right-click, or the visible **Cancel** button) hides the overlay without touching any file; since misses keep the overlay open, simply stopping after a miss leaves every source untouched too. A failed overlay surface reports that the desktop overlay is unavailable and leaves the selection intact.
 - No shortcut is bound; the feature is mouse/touch driven.
 
 **Acceptance criteria**
 - **Throw to Trash** appears only with a non-empty selection and applies to the right-clicked selection (single item or multi-selection).
-- A scored throw moves exactly the captured selection to the Trash; a missed or cancelled throw leaves every source untouched.
+- The target sheet animates into the ball, and the bin is rendered on the right side of the screen.
+- A scored throw moves exactly the captured selection to the Trash; a missed (settled or never thrown) or cancelled attempt leaves every source untouched.
+- The ball bounces off the screen edges and off the bin rim/body edges, stays where it stops after a miss, and can be thrown again.
 - Cancelling with `Esc`, right-click or **Cancel** always closes the overlay without starting an operation.
 - No normal window is opened; only the transparent full-screen overlay is shown for the attempt.
 
