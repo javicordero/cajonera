@@ -526,15 +526,17 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 - The overlay chrome is minimal: only a circular **X** button centered at the top and a compact hint directly below it reading “Pulsa Esc para salir” (English: “Press Esc to exit”). There is no title card, target label, trajectory text, retry count, score card or other alert.
 - Dragging upward and releasing throws the ball; while aiming, a dotted trajectory preview follows the drag, including predicted bounces.
 - The ball follows a 2D trajectory with gravity, linear air resistance, damped screen-edge bounces, and solid collisions with the bin's rim bars, body walls and bottom. It loses energy and settles where it stops; a throw that settles without scoring keeps the overlay open and lets the player drag the resting ball to throw it again. Earlier misses do not touch the selection.
-- The ball scores only while descending through the open bin mouth and fitting inside the opening width. Scoring holds the playfield briefly, then hides the overlay and queues a **silent Trash** operation for the selection captured when the menu item was chosen: it updates the listing without a status-bar progress entry, tab busy mark, task count, or completion/cancellation toast. Real failures still report an error.
+- The ball enters the bin only while descending through the open mouth and fitting inside the opening width. It then keeps falling inside the bin, drawn behind the wire mesh, until it reaches the bottom. Scoring is final once the ball passes the rim (cancelling can no longer stop it and no further throw is possible). After the ball rests on the bin bottom briefly, the overlay hides and queues a **silent Trash** operation for the selection captured when the menu item was chosen: it updates the listing without a status-bar progress entry, tab busy mark, task count, or completion/cancellation toast. Real failures still report an error.
+- Bundled WAV sound effects accompany the crumple intro, the throw whoosh, bounces on the floor or screen edges, rim and bin-wall contacts, the drop through the bin mouth and the landing on the bin bottom. Bounce volume follows impact speed. Cancelling stops in-progress throw sounds; unavailable audio hardware is ignored and never blocks the overlay.
 - Cancelling (`Esc`, right-click, or the visible **X** button) hides the overlay without touching any file; since misses keep the overlay open, simply stopping after a miss leaves every source untouched too. A failed overlay surface reports that the desktop overlay is unavailable and leaves the selection intact.
 - No shortcut is bound; the feature is mouse/touch driven.
 
 **Acceptance criteria**
 - **Throw to Trash** appears only with a non-empty selection and applies to the right-clicked selection (single item or multi-selection).
 - The clicked entry folds into the ball in place, and the bin is rendered on the right side of the screen.
-- A scored throw moves exactly the captured selection to the Trash; a missed (settled or never thrown) or cancelled attempt leaves every source untouched.
+- A scored throw moves exactly the captured selection to the Trash only after the ball has fallen to the bottom of the bin; a missed (settled or never thrown) or cancelled attempt leaves every source untouched.
 - The ball bounces off the screen edges and off the bin rim/body edges, stays where it stops after a miss, and can be thrown again.
+- Throw and bounce cues are audible when audio output is available, and the quiet Trash operation still completes without an alert when audio output is unavailable.
 - The overlay shows only the playfield plus the centered top **X** button and its Esc hint; no alerts, score messages, retry text or counts are drawn.
 - Cancelling with `Esc`, right-click or the **X** button always closes the overlay without starting an operation.
 - No normal window is opened; only the transparent full-screen overlay is shown for the attempt.
