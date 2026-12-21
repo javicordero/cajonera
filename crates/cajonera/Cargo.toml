@@ -13,6 +13,7 @@ path = "src/main.rs"
 hot = ["rune/hot"]
 
 [dependencies]
+rune-settings = { path = "../../vendor/rune-settings" }
 rune-updater = { path = "../../vendor/rune-updater" }
 rune = { workspace = true, features = ["native-file-dialog"] }
 cajonera-core.workspace = true

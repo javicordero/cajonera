@@ -36,13 +36,13 @@ with its pixel-art icon, number, official name and role. The Cajonera card
 Regenerate from the repository root with Node.js (v26.15.0 used):
 
 ```sh
-node ../mypc/mapa-readme.mjs cajonera docs/assets
+node ../mypc-platform/mapa-readme.mjs cajonera docs/assets
 ```
 
 The script reads `projects/cajonera/identity/palette.md` and the web assets from the
 `my-pc-my-software` repository, and resolves `sharp` (0.35.6) from that
 repository's `node_modules`. Guide revision: `a6eefa5`
-(`git -C ../mypc rev-parse --short HEAD`).
+(`git -C ../mypc-platform rev-parse --short HEAD`).
 
 Both files are 1200 × 1298 px, RGBA. SHA-256:
 

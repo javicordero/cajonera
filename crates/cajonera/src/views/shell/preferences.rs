@@ -1,5 +1,5 @@
 //! Draft changes stay local until the atomic configuration write succeeds.
-use super::layout::text_button;
+
 use super::*;
 use cajonera_core::config::{Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, Theme};
 
@@ -21,8 +21,6 @@ impl Panel {
 }
 
 /// Sizes the icon-size option steps through (config range 16..=256).
-/// The value pill cycles these presets; the stepper buttons move one
-/// preset at a time and stop at the ends instead of wrapping.
 const ICON_SIZE_PRESETS: [u16; 9] = [16, 24, 32, 48, 64, 96, 128, 192, 256];
 
 fn icon_size_up(current: u16) -> u16 {
@@ -39,14 +37,6 @@ fn icon_size_down(current: u16) -> u16 {
         .rev()
         .copied()
         .find(|&v| v < current)
-        .unwrap_or(ICON_SIZE_MIN)
-}
-
-fn icon_size_cycle(current: u16) -> u16 {
-    ICON_SIZE_PRESETS
-        .iter()
-        .copied()
-        .find(|&v| v > current)
         .unwrap_or(ICON_SIZE_MIN)
 }
 
@@ -70,7 +60,7 @@ pub fn open(s: &mut AppState, settings: bool) {
     s.shell.overlays.preferences = Some(panel);
 }
 
-fn save(s: &mut AppState, _: &mut Tx) {
+fn save(s: &mut AppState, tx: &mut Tx) {
     let Some(Panel::Settings(draft)) = &s.shell.overlays.preferences else {
         return;
     };
@@ -86,6 +76,9 @@ fn save(s: &mut AppState, _: &mut Tx) {
     }) {
         Ok(job) => {
             s.saving = Some(job);
+            if s.shell.overlays.window.visible {
+                tx.close_window()
+            }
             s.shell.overlays.preferences = Some(Panel::Saving(theme));
         }
         Err(error) => s.push_toast(error.to_string()),
@@ -126,44 +119,78 @@ pub fn settle(s: &mut AppState) -> bool {
     true
 }
 
-pub(super) fn view(panel: &Panel, a: theme::Appearance) -> El {
-    let p = a.palette();
-    let title = t(if matches!(panel, Panel::Shortcuts) {
-        "app.shortcuts"
-    } else {
-        "app.settings"
-    });
-    let mut body = col()
-        .key("preferences")
-        .w(456.0)
-        .padding(20.0)
-        .gap(10.0)
-        .radius(theme::RADIUS_XL)
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .role("dialog")
-        .label(title.clone())
-        .modal(true, |s: &mut AppState| s.shell.overlays.preferences = None)
-        .child(txt(title, TYPE_HEADING, p.text_primary.ink()));
-    let mut buttons = row().justify_end().gap(8.0);
-    let cancel = matches!(panel, Panel::Settings(_));
-    buttons = buttons.child(
-        text_button(
-            t(if cancel {
-                "common.cancel"
-            } else {
-                "common.close"
-            }),
-            a,
-            false,
-            |s, tx| {
+pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
+    if s.shell.overlays.window.visible {
+        tx.focus_window("settings");
+        return;
+    }
+    open(s, settings);
+    if s.shell.overlays.preferences.is_none() {
+        return;
+    }
+    rune_settings::Window::open(
+        s,
+        tx,
+        &t(if settings {
+            "app.settings"
+        } else {
+            "app.shortcuts"
+        }),
+        |s| &mut s.shell.overlays.window,
+        |s, _| {
+            s.shell.overlays.window = Default::default();
+            if s.saving.is_none() {
                 s.shell.overlays.preferences = None;
-                super::keys::focus_file_view(s, tx);
-            },
-        )
-        .key("preferences/close")
-        .autofocus(),
+            }
+        },
+        |s, _| view(s, s.appearance()),
     );
+}
+
+pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
+    let p = a.palette();
+    let look = rune_settings::Look {
+        family: rune::Family::Sans,
+        background: p.surface.ink(),
+        surface: p.surface_overlay.ink(),
+        text: p.text_primary.ink(),
+        muted: p.text_secondary.ink(),
+        accent: p.accent.ink(),
+        border: p.border.ink(),
+    };
+    let mut form =
+        rune_settings::Form::new(look, s.shell.overlays.window.choice, |s: &mut AppState| {
+            &mut s.shell.overlays.window.choice
+        });
+    let Some(panel) = &s.shell.overlays.preferences else {
+        return el();
+    };
+    let title = t("app.settings");
+    let section = if matches!(panel, Panel::Shortcuts) {
+        t("app.shortcuts")
+    } else {
+        "General".to_string()
+    };
+    let close = |s: &mut AppState, tx: &mut Tx| {
+        s.shell.overlays.preferences = None;
+        if s.shell.overlays.window.visible {
+            tx.close_window()
+        } else {
+            super::keys::focus_file_view(s, tx)
+        }
+    };
+    let mut body = look
+        .group(if matches!(panel, Panel::Settings(_)) {
+            if matches!(i18n::current(), i18n::Locale::Es) {
+                "Aplicación"
+            } else {
+                "Application"
+            }
+        } else {
+            &section
+        })
+        .key("preferences")
+        .py(4.);
     match panel {
         Panel::Shortcuts => {
             for (key, chord) in [
@@ -181,146 +208,159 @@ pub(super) fn view(panel: &Panel, a: theme::Appearance) -> El {
                 ("ops.delete", "Shift+Del"),
                 ("view.show_hidden", "Ctrl+H"),
             ] {
-                body = body.child(
-                    row()
-                        .center_y()
-                        .h(21.0)
-                        .child(txt(t(key), TYPE_BODY, p.text_primary.ink()).grow(1.0))
-                        .child(mono(chord, TYPE_MONO, p.text_secondary.ink())),
-                );
+                body = body.child(rune_settings::shortcut(
+                    txt(t(key), TYPE_BODY, look.text),
+                    mono(chord, TYPE_MONO, look.muted),
+                ));
             }
         }
         Panel::Saving(_) => {
             body = body.child(txt(t("common.loading"), TYPE_BODY, p.text_primary.ink()))
         }
         Panel::Settings(c) => {
-            let option = |key: &'static str, value: String, change: fn(&mut Config)| {
-                row()
-                    .w_full()
-                    .h(34.0)
-                    .center_y()
-                    .gap(6.0)
-                    .child(
-                        txt(t(key), TYPE_BODY, p.text_primary.ink())
-                            .grow(1.0)
-                            .truncate(),
-                    )
-                    .child(
-                        text_button(value, a, false, move |s, _| {
-                            if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
-                                change(c);
+            let modes = [Theme::System, Theme::Dark, Theme::Light];
+            let names = modes.map(|m| t(&format!("settings.theme.{}", m.name())));
+            let title = t("settings.theme");
+            let theme = form.select(
+                "settings.theme",
+                &title,
+                &names.each_ref().map(String::as_str),
+                modes
+                    .iter()
+                    .position(|m| *m == c.appearance.theme)
+                    .unwrap_or(0),
+                move |s, i| {
+                    if let Some(Panel::Settings(d)) = &mut s.shell.overlays.preferences {
+                        d.appearance.theme = modes[i]
+                    }
+                },
+            );
+            body = body.child(look.row(&title, theme));
+            let title = t("settings.language");
+            let language = form.select(
+                "settings.language",
+                &title,
+                &["Español", "English"],
+                usize::from(matches!(c.general.language, Language::En)),
+                |s, i| {
+                    if let Some(Panel::Settings(d)) = &mut s.shell.overlays.preferences {
+                        d.general.language = if i == 0 { Language::Es } else { Language::En }
+                    }
+                },
+            );
+            body = body.child(look.row(&title, language));
+            let option = |key: &'static str, value: bool, change: fn(&mut Config)| {
+                let title = t(key);
+                look.row(
+                    &title,
+                    rune_settings::toggle(&title, value, look)
+                        .key(key)
+                        .on_press(move |s: &mut AppState| {
+                            if let Some(Panel::Settings(d)) = &mut s.shell.overlays.preferences {
+                                change(d)
                             }
-                        })
-                        .key(key),
-                    )
+                        }),
+                )
             };
-            let check = |v: bool| {
-                if v {
-                    "✓".to_owned()
-                } else {
-                    "—".to_owned()
-                }
-            };
-            let mut themes = row()
-                .w_full()
-                .gap(6.0)
-                .center_y()
-                .child(txt(t("settings.theme"), TYPE_BODY, p.text_primary.ink()).grow(1.0));
-            for mode in [Theme::Dark, Theme::Light, Theme::System] {
-                let key = format!("settings.theme.{}", mode.name());
-                let selected = c.appearance.theme == mode;
-                themes = themes.child(
-                    text_button(t(&key), a, selected, move |s, _| {
-                        if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
-                            c.appearance.theme = mode;
-                        }
-                    })
-                    .key(key)
-                    .a11y_selected(selected),
-                );
-            }
             let icon_size = c.appearance.icon_size;
-            let mut decrease = text_button("\u{2212}".to_owned(), a, false, |s, _| {
-                if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
-                    c.appearance.icon_size = icon_size_down(c.appearance.icon_size);
-                }
-            })
-            .key("settings.icon_size.decrease");
+            let mut decrease = look
+                .step("−")
+                .on_press(|s: &mut AppState| {
+                    if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
+                        c.appearance.icon_size = icon_size_down(c.appearance.icon_size);
+                    }
+                })
+                .key("settings.icon_size.decrease");
             if icon_size <= ICON_SIZE_MIN {
                 decrease = decrease
                     .disabled(true)
                     .focusable(false)
                     .opacity(theme::OPACITY_MUTED);
             }
-            let mut increase = text_button("+".to_owned(), a, false, |s, _| {
-                if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
-                    c.appearance.icon_size = icon_size_up(c.appearance.icon_size);
-                }
-            })
-            .key("settings.icon_size.increase");
+            let mut increase = look
+                .step("+")
+                .on_press(|s: &mut AppState| {
+                    if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
+                        c.appearance.icon_size = icon_size_up(c.appearance.icon_size);
+                    }
+                })
+                .key("settings.icon_size.increase");
             if icon_size >= ICON_SIZE_MAX {
                 increase = increase
                     .disabled(true)
                     .focusable(false)
                     .opacity(theme::OPACITY_MUTED);
             }
-            let icon_size_row = row()
-                .w_full()
-                .h(34.0)
-                .center_y()
-                .gap(6.0)
+            let icon_size_row = rune_settings::field()
                 .child(
                     txt(t("settings.icon_size"), TYPE_BODY, p.text_primary.ink())
                         .grow(1.0)
                         .truncate(),
                 )
                 .child(decrease)
-                .child(
-                    text_button(format!("{icon_size} px"), a, false, |s, _| {
-                        if let Some(Panel::Settings(c)) = &mut s.shell.overlays.preferences {
-                            c.appearance.icon_size = icon_size_cycle(c.appearance.icon_size);
-                        }
-                    })
-                    .key("settings.icon_size"),
-                )
+                .child(mono(format!("{icon_size} px"), TYPE_MONO, look.text))
                 .child(increase);
             body = body
-                .child(themes)
-                .child(option(
-                    "settings.language",
-                    t(&format!("settings.language.{}", c.general.language.name())),
-                    |c| {
-                        c.general.language = match c.general.language {
-                            Language::En => Language::Es,
-                            Language::Es => Language::En,
-                        }
-                    },
-                ))
                 .child(icon_size_row)
                 .child(option(
                     "settings.show_hidden",
-                    check(c.appearance.show_hidden),
+                    c.appearance.show_hidden,
                     |c| c.appearance.show_hidden = !c.appearance.show_hidden,
                 ))
                 .child(option(
                     "settings.search_recursive",
-                    check(c.search.recursive_default),
+                    c.search.recursive_default,
                     |c| c.search.recursive_default = !c.search.recursive_default,
                 ));
-            buttons = buttons.child(
-                text_button(t("common.ok"), a, true, save)
-                    .key("preferences/save")
-                    .default_button(),
-            );
         }
     }
-    el().key("overlay/preferences")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG))
-        .child(body.child(buttons))
+    let content = col()
+        .min_h(0.)
+        .grow(1.)
+        .scroll(rune::ScrollSpec::default())
+        .w_full()
+        .gap(14.)
+        .child(body);
+    let es = matches!(i18n::current(), i18n::Locale::Es);
+    let content = if matches!(panel, Panel::Settings(_)) {
+        look.confirm(
+            content,
+            es,
+            "preferences/close",
+            "preferences/save",
+            close,
+            save,
+        )
+    } else {
+        look.frame(
+            content,
+            look.bar("").child(
+                look.button(&t("common.close"), true)
+                    .key("preferences/close")
+                    .on_press(close),
+            ),
+        )
+    };
+    let footer = rune_settings::version(
+        matches!(i18n::current(), i18n::Locale::Es),
+        env!("CARGO_PKG_VERSION"),
+        look.muted,
+    );
+    form.finish(
+        look.single(
+            &title,
+            if matches!(panel, Panel::Shortcuts) {
+                rune_settings::Section::Shortcuts
+            } else {
+                rune_settings::Section::General
+            },
+            &section,
+            footer,
+            content,
+        )
+        .on_escape(close),
+    )
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,12 +390,5 @@ mod tests {
         assert_eq!(icon_size_down(20), 16);
         assert_eq!(icon_size_up(250), 256);
         assert_eq!(icon_size_down(250), 192);
-    }
-
-    #[test]
-    fn icon_size_pill_still_cycles_and_wraps_to_the_minimum() {
-        assert_eq!(icon_size_cycle(16), 24);
-        assert_eq!(icon_size_cycle(32), 48);
-        assert_eq!(icon_size_cycle(256), 16);
     }
 }

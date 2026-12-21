@@ -965,7 +965,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
     let overlays = &state.shell.overlays;
     if overlays.name_dialog.is_some()
         || overlays.properties.is_some()
-        || overlays.preferences.is_some()
+        || (overlays.preferences.is_some() && !overlays.window.visible)
         || overlays.confirm.is_some()
         || overlays.dialog.is_some()
         || overlays.menu.is_some()
@@ -983,11 +983,11 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         Key::Function(1) => {
-            preferences::open(state, false);
+            preferences::launch(state, tx, false);
             true
         }
         Key::Command(',') if mods.cmd => {
-            preferences::open(state, true);
+            preferences::launch(state, tx, true);
             true
         }
         Key::Function(3) => {
@@ -1224,7 +1224,7 @@ pub(super) fn focus_active_tab(state: &AppState, tx: &mut Tx) {
 /// Focus is handed back explicitly for surfaces that are keyed by state rather than
 /// by an element trigger (dialogs, the search panel), so Escape never drops it.
 pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
-    if state.shell.overlays.preferences.take().is_some() {
+    if !state.shell.overlays.window.visible && state.shell.overlays.preferences.take().is_some() {
         return true;
     }
     if state.conflict.is_some() {

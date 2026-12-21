@@ -324,6 +324,7 @@ pub struct ToastView {
 /// Everything that floats above the shell.
 #[derive(Clone, Debug, Default)]
 pub struct OverlayView {
+    pub window: rune_settings::Window,
     pub preferences: Option<preferences::Panel>,
     /// Context menu, if open.
     pub menu: Option<MenuView>,
@@ -757,7 +758,15 @@ mod tests {
             shell,
             ..AppState::default()
         };
-        let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+        let size = (1180., 760.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "Cajonera",
+            size,
+            AppState::default,
+            app_view,
+        ))
+        .init(move || state)
+        .headless_runtime(size, Env::new(true, 1.));
         let _ = rt.frame(0.0);
         rt
     }
@@ -773,18 +782,25 @@ mod tests {
             use theme::{Appearance, ThemeMode};
             let mut rt = app_runtime(ShellView::sample());
             rt.state.theme_mode = ThemeMode::Dark;
-            preferences::open(&mut rt.state, true);
-            let _ = rt.frame(0.0);
-            rt.click("settings.theme.light");
-            let _ = rt.frame(0.0);
-            rt.state.system_dark.set(true);
-            assert_eq!(rt.state.appearance(), Appearance::Light);
-            rt.click("settings.theme.system");
-            let _ = rt.frame(0.0);
-            assert_eq!(rt.state.appearance(), Appearance::Dark);
-            rt.state.system_dark.set(false);
-            assert_eq!(rt.state.appearance(), Appearance::Light);
-            rt.click("preferences/close");
+            rt.update(|s, tx| preferences::launch(s, tx, true));
+            rt.with_window("settings", |rt| {
+                let _ = rt.frame(0.0);
+                rt.click("settings.theme-value");
+                let _ = rt.frame(0.0);
+                rt.click("settings.theme-option-2");
+                let _ = rt.frame(0.0);
+                rt.state.system_dark.set(true);
+                assert_eq!(rt.state.appearance(), Appearance::Light);
+                rt.click("settings.theme-value");
+                let _ = rt.frame(0.0);
+                rt.click("settings.theme-option-0");
+                let _ = rt.frame(0.0);
+                assert_eq!(rt.state.appearance(), Appearance::Dark);
+                rt.state.system_dark.set(false);
+                assert_eq!(rt.state.appearance(), Appearance::Light);
+                rt.click("preferences/close");
+            })
+            .expect("preferences window");
             let _ = rt.frame(0.0);
             assert_eq!(rt.state.appearance(), Appearance::Dark);
             assert!(rt.state.shell.overlays.preferences.is_none());

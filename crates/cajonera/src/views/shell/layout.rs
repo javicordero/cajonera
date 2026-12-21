@@ -92,8 +92,8 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if s.trash.open {
         root = root.child(trash::view(s, appearance));
     }
-    if let Some(panel) = &m.overlays.preferences {
-        root = root.child(preferences::view(panel, appearance));
+    if m.overlays.preferences.is_some() && !m.overlays.window.visible {
+        return preferences::view(s, appearance);
     }
     if let Some(dialog) = &m.overlays.dialog {
         root = root.child(dialog_overlay(dialog, appearance));

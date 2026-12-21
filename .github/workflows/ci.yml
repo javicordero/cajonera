@@ -3,6 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README*.md'
+      - 'AGENTS.md'
+      - 'docs/**/*.md'
   pull_request:
   workflow_dispatch:
 
@@ -10,8 +14,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   linux:
@@ -31,12 +39,18 @@ jobs:
         run: |
           rustup toolchain install
           rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
-      - run: cargo check --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - if: github.event_name == 'push'
+        run: cargo test --locked -p cajonera-core
+      - if: github.event_name != 'push'
+        run: cargo test --locked --workspace
 
   windows:
+    if: github.event_name != 'push'
     name: Windows x64 build and tests
     runs-on: windows-latest
     timeout-minutes: 90
@@ -46,6 +60,9 @@ jobs:
           persist-credentials: false
       - name: Install pinned Rust toolchain
         run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked --workspace
       - run: cargo build --release --locked -p cajonera
       - name: Show dependent DLLs (VC++ redistributable check)
@@ -80,9 +97,11 @@ jobs:
         with:
           name: cajonera-windows-x86_64
           path: dist/
+          retention-days: 1
           if-no-files-found: error
 
   linux-package:
+    if: github.event_name != 'push'
     name: Linux packaging (tarball, .deb and AppImage)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -97,7 +116,10 @@ jobs:
             pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
       - name: Install pinned Rust toolchain
         run: rustup toolchain install
-      - run: cargo test --locked --workspace
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-targets: false
       - run: cargo build --release --locked -p cajonera
       - name: Download AppImage tools
         # Same pinned tools and strip workaround as Capturador's release.
@@ -127,4 +149,5 @@ jobs:
             packaging/linux/out/*.tar.gz
             packaging/linux/out/*.deb
             packaging/linux/out/*.AppImage
+          retention-days: 1
           if-no-files-found: error
