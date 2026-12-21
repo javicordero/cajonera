@@ -636,6 +636,7 @@ name = "cajonera"
 version = "0.1.0"
 dependencies = [
  "cajonera-core",
+ "fastrand",
  "freedesktop-icons",
  "human_bytes",
  "jiff",

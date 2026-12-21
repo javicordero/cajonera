@@ -41,7 +41,7 @@ pub const INTRO_DURATION: f32 = 1.32;
 /// Rotation the ball starts with after the crumple animation.
 const INTRO_BALL_SPIN: f32 = 1.15;
 
-/// Normalised start position of the paper ball (x right, y down).
+/// Reference layout for previews and physics tests.
 pub const BALL_START: [f32; 2] = [0.5, 0.84];
 /// Normalised x of the bin centre: the bin sits on the right side of the screen.
 pub const BIN_X: f32 = 0.78;
@@ -52,9 +52,19 @@ pub const BIN_HALF_W: f32 = 0.058;
 /// Bin body height relative to the outer rim width (matches the basket artwork).
 const BIN_BODY_ASPECT: f32 = 135.0 / 140.0;
 /// Gravity in normalised viewport units per second squared.
-const GRAVITY: f32 = 5.4;
+const GRAVITY: f32 = 2.15;
+/// Linear air drag per second. Gravity and drag give a terminal fall speed.
+const AIR_DRAG: f32 = 0.82;
+const FLIGHT_SPIN: f32 = 0.36;
+
+// Discrete distances and heights let us test every shot with the actual solver.
+const BIN_COLUMNS: [f32; 4] = [0.65, 0.72, 0.79, 0.85];
+const BIN_HEIGHTS: [f32; 4] = [0.32, 0.38, 0.44, 0.50];
+const BALL_HEIGHTS: [f32; 4] = [0.69, 0.75, 0.81, 0.87];
+const DISTANCES: [f32; 4] = [0.25, 0.34, 0.43, 0.52];
+
 /// Swipe distance to launch velocity conversion.
-const SWIPE_GAIN: f32 = 6.5;
+const SWIPE_GAIN: f32 = 5.0;
 /// Minimum upward swipe (normalised height) that actually throws the ball.
 const MIN_UP: f32 = 0.035;
 /// Clamps on drag components so flicks cannot produce unbounded speeds.
@@ -67,10 +77,10 @@ const OPENING_WIDTH_RATIO: f32 = 0.82;
 /// Relative width of the bin body (matches the basket artwork).
 const BODY_WIDTH_RATIO: f32 = 108.0 / 140.0;
 /// Bounciness and friction of the ball against the screen and the bin.
-const WALL_RESTITUTION: f32 = 0.68;
-const FLOOR_RESTITUTION: f32 = 0.55;
-const BIN_RESTITUTION: f32 = 0.46;
-const FLOOR_FRICTION: f32 = 0.84;
+const WALL_RESTITUTION: f32 = 0.45;
+const FLOOR_RESTITUTION: f32 = 0.32;
+const BIN_RESTITUTION: f32 = 0.36;
+const FLOOR_FRICTION: f32 = 0.71;
 const BIN_FRICTION: f32 = 0.86;
 /// Below this speed, while touching a surface, the ball settles.
 const REST_SPEED: f32 = 55.0;
@@ -123,18 +133,23 @@ pub struct BinLayout {
     pub opening_w: f32,
 }
 
-/// Diameter of the paper ball in logical points for a viewport height.
-pub fn ball_diameter(height: f32) -> f32 {
-    (height * BALL_HEIGHT_FRACTION).clamp(34.0, 72.0)
+/// Diameter of the paper ball in logical points with space to clear the rim on narrow screens.
+pub fn ball_diameter(width: f32, height: f32) -> f32 {
+    (height * BALL_HEIGHT_FRACTION)
+        .clamp(34.0, 72.0)
+        .min(width * 0.064)
 }
 
 /// Bin layout for the current viewport.
-pub fn bin_layout(bin_x: f32, width: f32, height: f32) -> BinLayout {
+pub fn bin_layout(bin_x: f32, bin_y: f32, width: f32, height: f32) -> BinLayout {
     let unit = width.min(height * 1.6);
-    let bin_w = BIN_HALF_W * 2.0 * unit;
+    // Keep the opening playable on portrait screens too.
+    let bin_w = (BIN_HALF_W * 2.0 * unit)
+        .max(2.5 * ball_diameter(width, height))
+        .max((width * 0.072).min(height * 0.28));
     BinLayout {
         cx: bin_x * width,
-        mouth_y: BIN_MOUTH_Y * height,
+        mouth_y: bin_y * height,
         bin_w,
         body_w: bin_w * BODY_WIDTH_RATIO,
         body_h: bin_w * BIN_BODY_ASPECT,
@@ -150,6 +165,8 @@ pub struct ThrowEngine {
     pub phase: ThrowPhase,
     /// Normalised x of the bin mouth centre.
     pub bin_x: f32,
+    pub bin_y: f32,
+    start: [f32; 2],
     /// Ball position in normalised viewport coordinates.
     pub ball: [f32; 2],
     /// Ball velocity in normalised viewport coordinates per second.
@@ -182,6 +199,8 @@ impl ThrowEngine {
         Self {
             phase: ThrowPhase::Ready,
             bin_x: bin_x.clamp(0.1, 0.9),
+            bin_y: BIN_MOUTH_Y,
+            start: BALL_START,
             ball: BALL_START,
             velocity: [0.0, 0.0],
             spin: 0.0,
@@ -196,15 +215,34 @@ impl ThrowEngine {
         }
     }
 
+    /// Only a new menu action changes the layout. Excluding the previous
+    /// heights guarantees that neither object can repeat its last position.
+    fn next_layout(&mut self) {
+        let different = |mut heights: [f32; 4], previous: f32| {
+            fastrand::shuffle(&mut heights);
+            if heights[0] == previous {
+                heights[1]
+            } else {
+                heights[0]
+            }
+        };
+        self.bin_x = BIN_COLUMNS[fastrand::usize(..BIN_COLUMNS.len())];
+        self.bin_y = different(BIN_HEIGHTS, self.bin_y);
+        self.start = [
+            self.bin_x - DISTANCES[fastrand::usize(..DISTANCES.len())],
+            different(BALL_HEIGHTS, self.start[1]),
+        ];
+    }
+
     /// Restart the attempt at the intro animation.
     pub fn start_intro(&mut self) {
         self.phase = ThrowPhase::Intro;
-        self.ball = BALL_START;
+        self.ball = self.start;
         self.velocity = [0.0, 0.0];
         self.spin = 0.0;
         self.trail.clear();
         self.drag_start = None;
-        self.drag_end = BALL_START;
+        self.drag_end = self.ball;
         self.flight_time = 0.0;
         self.intro_t = 0.0;
         self.misses = 0;
@@ -246,7 +284,7 @@ impl ThrowEngine {
         if self.phase == ThrowPhase::Aiming {
             self.phase = ThrowPhase::Ready;
             self.drag_start = None;
-            self.drag_end = BALL_START;
+            self.drag_end = self.ball;
         }
     }
 
@@ -269,7 +307,7 @@ impl ThrowEngine {
         }
         let velocity = self.aim_velocity();
         self.drag_start = None;
-        self.drag_end = BALL_START;
+        self.drag_end = self.ball;
         let Some(velocity) = velocity else {
             self.phase = ThrowPhase::Ready;
             return false;
@@ -301,8 +339,8 @@ impl ThrowEngine {
         sim.outcome = None;
         sim.trail.clear();
         let mut points = Vec::new();
-        for _ in 0..34 {
-            sim.step(0.03, viewport);
+        for _ in 0..44 {
+            sim.step(0.04, viewport);
             if sim.phase != ThrowPhase::Flying {
                 if sim.phase == ThrowPhase::Scored {
                     points.push(sim.ball);
@@ -325,12 +363,16 @@ impl ThrowEngine {
         self.flight_time += dt;
         let substeps = (dt * 300.0).ceil().max(1.0) as usize;
         let h = dt / substeps as f32;
-        let radius = ball_diameter(height) * 0.5;
-        let bin = bin_layout(self.bin_x, width, height);
+        let radius = ball_diameter(width, height) * 0.5;
+        let bin = bin_layout(self.bin_x, self.bin_y, width, height);
         let opening_half = bin.opening_w * 0.5;
         let max_score_offset = (opening_half - radius).max(0.0);
         let colliders = bin_colliders(&bin);
-        let gravity = GRAVITY * height;
+        // Exact integration of dv/dt = gravity - drag * v between impacts.
+        // The dotted preview and real frames can use different step lengths.
+        let terminal = GRAVITY * height / AIR_DRAG;
+        let travel = -(-AIR_DRAG * h).exp_m1() / AIR_DRAG;
+        let decay = 1. - AIR_DRAG * travel;
         let left = EDGE_MARGIN + radius;
         let right = width - EDGE_MARGIN - radius;
         let top = EDGE_MARGIN + radius;
@@ -342,9 +384,10 @@ impl ThrowEngine {
 
         for _ in 0..substeps {
             let prev = pos;
-            vel[1] += gravity * h;
-            pos[0] += vel[0] * h;
-            pos[1] += vel[1] * h;
+            pos[0] += vel[0] * travel;
+            pos[1] += terminal * h + (vel[1] - terminal) * travel;
+            vel[0] *= decay;
+            vel[1] = terminal + (vel[1] - terminal) * decay;
 
             // The ball scores only while descending through the open mouth.
             if prev[1] <= bin.mouth_y && pos[1] > bin.mouth_y && vel[1] > 0.0 {
@@ -355,7 +398,7 @@ impl ThrowEngine {
                     self.outcome = Some(ThrowOutcome::Scored);
                     self.ball = [x_at / width, bin.mouth_y / height];
                     self.velocity = [0.0, 0.0];
-                    self.spin = spin + (vel[0] / radius) * h;
+                    self.spin = spin + FLIGHT_SPIN * (vel[0] / radius) * h;
                     self.trail.clear();
                     return;
                 }
@@ -402,7 +445,7 @@ impl ThrowEngine {
                     contacted = true;
                 }
             }
-            spin += (vel[0] / radius) * h;
+            spin += FLIGHT_SPIN * (vel[0] / radius) * h;
 
             if contacted {
                 let speed = (vel[0] * vel[0] + vel[1] * vel[1]).sqrt();
@@ -586,6 +629,7 @@ impl ThrowGame {
     }
 
     pub(crate) fn begin(&mut self, appearance: Appearance, target: String, launch: Option<Launch>) {
+        self.engine.next_layout();
         self.engine.start_intro();
         self.appearance = appearance;
         self.target = target;
@@ -816,7 +860,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         Appearance::Dark => p.text_primary,
         Appearance::Light => p.surface_overlay,
     };
-    let ball_d = ball_diameter(height);
+    let ball_d = ball_diameter(width, height);
 
     let mut root = el()
         .key("throw/root")
@@ -920,7 +964,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         root = root.child(hud(game, width, p));
     }
     if game.engine.phase == ThrowPhase::Scored {
-        root = root.child(result_card(width, height, p));
+        root = root.child(result_card(width, height, game.engine.bin_y, p));
     }
 
     root
@@ -1007,8 +1051,8 @@ fn intro_scene(game: &ThrowGame, width: f32, height: f32, d: f32) -> El {
     let travel = smoothstep(0.46, 1., t);
     let arc = (std::f32::consts::PI * travel).sin();
     let center = [
-        x / width * (1. - travel) + BALL_START[0] * travel,
-        y / height * (1. - travel) + BALL_START[1] * travel
+        x / width * (1. - travel) + game.engine.ball[0] * travel,
+        y / height * (1. - travel) + game.engine.ball[1] * travel
             - arc * (y / height * 0.45).clamp(0., 0.12),
     ];
     let seed = game.launch.map_or(0.4, |l| l.size / d * 0.77);
@@ -1124,10 +1168,10 @@ fn hud(game: &ThrowGame, width: f32, p: &theme::Palette) -> El {
     card
 }
 
-fn result_card(width: f32, height: f32, p: &theme::Palette) -> El {
+fn result_card(width: f32, height: f32, bin_y: f32, p: &theme::Palette) -> El {
     let card_w = 380.0_f32.min((width - 32.0).max(240.0));
     let left = ((width - card_w) / 2.0).max(0.0);
-    let top = (BIN_MOUTH_Y * height - 78.0).max(150.0);
+    let top = (bin_y * height - 78.0).max(150.0);
     row()
         .key("throw/result")
         .pin(Some(left), Some(top), None, None)
@@ -1152,7 +1196,7 @@ fn result_card(width: f32, height: f32, p: &theme::Palette) -> El {
 }
 
 fn bin_view(game: &ThrowGame, width: f32, height: f32) -> El {
-    let layout = bin_layout(game.engine.bin_x, width, height);
+    let layout = bin_layout(game.engine.bin_x, game.engine.bin_y, width, height);
     let scale = layout.bin_w / 140.0;
     let side = 200.0 * scale;
     let left = layout.cx - 100.0 * scale;
@@ -1241,16 +1285,112 @@ mod tests {
     #[test]
     fn bin_sits_on_the_right_side_of_the_viewport() {
         let width = 1200.6567_f32;
-        let layout = bin_layout(BIN_X, width, 800.0);
+        let layout = bin_layout(BIN_X, BIN_MOUTH_Y, width, 800.0);
         assert!(layout.cx > width * 0.7);
         assert!(layout.mouth_y == BIN_MOUTH_Y * 800.0);
         assert!(layout.opening_w < layout.bin_w);
     }
 
     #[test]
+    fn every_layout_has_a_direct_scoring_swipe() {
+        for viewport in [
+            (1200., 800.),
+            (1920., 1080.),
+            (3440., 1440.),
+            (720., 1280.),
+            (800., 600.),
+            (2560., 720.),
+            (1080., 1920.),
+            (1366., 768.),
+        ] {
+            for x in BIN_COLUMNS {
+                for y in BIN_HEIGHTS {
+                    for start_y in BALL_HEIGHTS {
+                        for distance in DISTANCES {
+                            let mut engine = ThrowEngine::with_bin(x);
+                            engine.bin_y = y;
+                            engine.start = [x - distance, start_y];
+                            engine.start_intro();
+                            engine.advance_intro(INTRO_DURATION);
+                            let bin = bin_layout(x, y, viewport.0, viewport.1);
+                            assert!(
+                                bin.cx - bin.bin_w / 2.
+                                    > engine.ball[0] * viewport.0
+                                        + ball_diameter(viewport.0, viewport.1) / 2.
+                            );
+                            assert!(bin.cx + bin.bin_w / 2. < viewport.0);
+                            // Invert the drag equation for a high arc and check the
+                            // actual gesture, rim collisions and scoring at 60 Hz.
+                            let time = 1.12 + (start_y - 0.69) * 0.5 + (y - 0.32) * 1.1;
+                            let travel = (1. - (-AIR_DRAG * time).exp()) / AIR_DRAG;
+                            let terminal = GRAVITY / AIR_DRAG;
+                            let dy =
+                                ((y - start_y - terminal * time) / travel + terminal) / SWIPE_GAIN;
+                            let dx = distance / travel / SWIPE_GAIN;
+                            assert!(dx < MAX_SIDE && -dy < MAX_UP && start_y + dy > 0.);
+                            engine.begin_drag(engine.ball[0], start_y);
+                            engine.update_drag(engine.ball[0] + dx, start_y + dy);
+                            assert!(engine.end_drag());
+                            for _ in 0..95 {
+                                engine.step(1. / 60., viewport);
+                            }
+                            assert_eq!(
+                                engine.outcome,
+                                Some(ThrowOutcome::Scored),
+                                "{viewport:?} {x} {y} {start_y} {distance} {dx} {dy}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn new_round_moves_both_objects_but_a_miss_keeps_the_target() {
+        let mut engine = ThrowEngine::new();
+        for _ in 0..32 {
+            let old = (engine.start, engine.bin_y);
+            engine.next_layout();
+            engine.start_intro();
+            assert_ne!(engine.ball, old.0);
+            assert_ne!(engine.bin_y, old.1);
+            let bin = (engine.bin_x, engine.bin_y);
+            engine.advance_intro(INTRO_DURATION);
+            assert!(swipe(&mut engine, 0., -0.1));
+            assert_eq!(fly_until_settled(&mut engine, VIEWPORT), None);
+            assert_eq!((engine.bin_x, engine.bin_y), bin);
+            assert_eq!(engine.phase, ThrowPhase::Ready);
+        }
+    }
+
+    #[test]
+    fn paper_slows_in_flight_and_the_preview_matches_the_throw() {
+        let mut engine = ThrowEngine::new();
+        engine.begin_drag(0.5, 0.84);
+        engine.update_drag(0.575, 0.413);
+        let path = engine.preview_path(VIEWPORT);
+        assert!(engine.end_drag());
+        let initial = engine.velocity[0];
+        for point in path.iter().take(25) {
+            for _ in 0..4 {
+                engine.step(0.01, VIEWPORT);
+            }
+            assert!((engine.ball[0] - point[0]).abs() < 0.001);
+            assert!((engine.ball[1] - point[1]).abs() < 0.001);
+        }
+        assert_eq!(engine.phase, ThrowPhase::Flying);
+        assert!(engine.velocity[0] > 0. && engine.velocity[0] < initial * 0.5);
+        assert_eq!(
+            fly_until_settled(&mut engine, VIEWPORT),
+            Some(ThrowOutcome::Scored)
+        );
+    }
+
+    #[test]
     fn aimed_throw_scores_in_the_right_side_bin() {
         let mut engine = ThrowEngine::with_bin(BIN_X);
-        assert!(swipe(&mut engine, 0.0569, -0.42));
+        assert!(swipe(&mut engine, 0.075, -0.427));
         assert_eq!(
             fly_until_settled(&mut engine, VIEWPORT),
             Some(ThrowOutcome::Scored)
@@ -1274,7 +1414,7 @@ mod tests {
             "the miss should rest near the bottom: {rest:?}"
         );
 
-        assert!(swipe(&mut engine, 0.0485, -0.48));
+        assert!(swipe(&mut engine, 0.0725, -0.47));
         assert_eq!(engine.phase, ThrowPhase::Flying);
         assert_eq!(
             fly_until_settled(&mut engine, VIEWPORT),
@@ -1289,7 +1429,7 @@ mod tests {
         let mut engine = ThrowEngine::with_bin(BIN_X);
         assert!(swipe(&mut engine, 0.3, -0.42));
         let (width, height) = VIEWPORT;
-        let radius = ball_diameter(height) * 0.5;
+        let radius = ball_diameter(width, height) * 0.5;
         let mut bounced_x = false;
         for _ in 0..50 {
             if engine.phase != ThrowPhase::Flying {
@@ -1317,8 +1457,8 @@ mod tests {
     fn ball_bounces_on_a_bin_rim_edge() {
         let mut engine = ThrowEngine::with_bin(0.5);
         let (width, height) = VIEWPORT;
-        let layout = bin_layout(0.5, width, height);
-        let radius = ball_diameter(height) * 0.5;
+        let layout = bin_layout(0.5, BIN_MOUTH_Y, width, height);
+        let radius = ball_diameter(width, height) * 0.5;
         let rim_left_center =
             ((layout.cx - layout.bin_w * 0.5) + (layout.cx - layout.opening_w * 0.5)) * 0.5;
         let rim_top = layout.mouth_y - layout.rim_h * 0.5;
@@ -1340,8 +1480,8 @@ mod tests {
     fn ball_bounces_on_the_bin_body_wall() {
         let mut engine = ThrowEngine::with_bin(0.5);
         let (width, height) = VIEWPORT;
-        let layout = bin_layout(0.5, width, height);
-        let radius = ball_diameter(height) * 0.5;
+        let layout = bin_layout(0.5, BIN_MOUTH_Y, width, height);
+        let radius = ball_diameter(width, height) * 0.5;
         let body_left = layout.cx - layout.body_w * 0.5;
         engine.phase = ThrowPhase::Flying;
         engine.ball = [
@@ -1469,7 +1609,11 @@ mod tests {
         });
         let _ = rt.frame(1.);
         let (x, y) = rt.find("throw/ball").unwrap();
-        assert!((x - 600.).abs() < 1. && (y - 672.).abs() < 1., "{x} {y}");
+        let [bx, by] = rt.state.engine.ball;
+        assert!(
+            (x - bx * 1200.).abs() < 1. && (y - by * 800.).abs() < 1.,
+            "{x} {y}"
+        );
     }
 
     #[test]
