@@ -1,6 +1,8 @@
 //! Layout: the window tree and every region it composes.
 
-use super::keys::{activate_pane, dismiss_transients, open_context_menu, shortcut};
+use super::keys::{
+    activate_pane, dismiss_transients, mouse_nav, mouse_nav_pane, open_context_menu, shortcut,
+};
 use super::overlays::{
     confirm_overlay, conflict_overlay, context_menu, dialog_overlay, journal_cleanup_overlay,
     name_dialog_overlay, search_results_body, task_center, toasts,
@@ -26,7 +28,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             if !dismiss_transients(s, tx) {
                 tx.blur();
             }
-        });
+        })
+        // Extra mouse buttons 8/9 anywhere outside a pane (sidebar, tab
+        // strip, status bar): navigate the active pane. Inside a pane the
+        // pane's own handler consumes the press first, so nothing doubles.
+        .on_button(|s: &mut AppState, button, _tx| mouse_nav(s, button));
 
     // The tab strip is always visible in v1, even with one tab (design §2.1).
     root = rune_updater::pill!(
@@ -198,7 +204,10 @@ pub(super) fn pane_view(
         .on_secondary_press(move |s: &mut AppState, press, tx| {
             activate_pane(s, id);
             open_context_menu(s, Some((press.x, press.y)), tx);
-        });
+        })
+        // Mouse buttons 8/9 inside this pane: back/forward in this pane's
+        // own history (the press activates the pane first).
+        .on_button(move |s: &mut AppState, button, _tx| mouse_nav_pane(s, id, button));
     view = view.child(toolbar::toolbar(
         &pane.toolbar,
         s.recursive_search,
@@ -765,6 +774,72 @@ mod tests {
                     search[2] < 320.0,
                     "search field must yield instead of overflowing: {}",
                     search[2]
+                );
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked");
+    }
+
+    fn app_view(state: &AppState, _cx: &mut rune::Cx<AppState>) -> El {
+        view(state, &state.shell)
+    }
+
+    #[test]
+    fn mouse_back_and_forward_buttons_navigate_the_pane() {
+        std::thread::Builder::new()
+            .name("rune-headless".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                use rune::PointerButton;
+                let start = std::env::temp_dir().join("cajonera-mouse-nav-start");
+                let a = std::env::temp_dir().join("cajonera-mouse-nav-a");
+                let b = std::env::temp_dir().join("cajonera-mouse-nav-b");
+                let mut workspace = cajonera_core::session::Workspace::new();
+                workspace.open_tab(&start, cajonera_core::ViewMode::Details);
+                let pane = workspace.active_pane().map(|pane| pane.id).unwrap();
+                let mut state = AppState {
+                    workspace,
+                    ..AppState::default()
+                };
+                state.open_path(pane, a.clone(), true);
+                state.open_path(pane, b.clone(), true);
+                let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+                let _ = rt.frame(0.0);
+                let normalize = cajonera_core::nav::normalize_path;
+                assert_eq!(rt.state.pane(pane).unwrap().nav.current, normalize(&b));
+
+                // Back button over the pane navigates its history back.
+                let (x, y) = rt.find(&format!("pane/{}", pane.0)).unwrap();
+                rt.button_down(x, y, PointerButton::Back);
+                rt.button_up(x, y, PointerButton::Back);
+                let _ = rt.frame(0.0);
+                assert_eq!(
+                    rt.state.pane(pane).unwrap().nav.current,
+                    normalize(&a),
+                    "mouse Back over the pane"
+                );
+
+                // Forward button returns to b.
+                rt.button_down(x, y, PointerButton::Forward);
+                rt.button_up(x, y, PointerButton::Forward);
+                let _ = rt.frame(0.0);
+                assert_eq!(
+                    rt.state.pane(pane).unwrap().nav.current,
+                    normalize(&b),
+                    "mouse Forward over the pane"
+                );
+
+                // Outside any pane (tab strip) the buttons still navigate
+                // the active pane.
+                let (tx, ty) = rt.find("tab-strip").unwrap();
+                rt.button_down(tx, ty, PointerButton::Back);
+                rt.button_up(tx, ty, PointerButton::Back);
+                let _ = rt.frame(0.0);
+                assert_eq!(
+                    rt.state.pane(pane).unwrap().nav.current,
+                    normalize(&a),
+                    "mouse Back over the tab strip"
                 );
             })
             .expect("spawn test thread")

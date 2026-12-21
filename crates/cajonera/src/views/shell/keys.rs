@@ -1,6 +1,7 @@
 //! Keys and commands: window shortcuts, field keys and menu dispatch.
 
 use super::*;
+use rune::PointerButton;
 
 /// Root focus key of the active file view, so closing a transient hands focus back
 /// to the listing instead of nowhere.
@@ -953,17 +954,15 @@ pub(super) fn open_terminal_at(s: &mut AppState, target: Option<&Path>) {
     }
 }
 
-/// Window shortcuts handled by the shell key layer.
-///
-/// These are the bindings in docs/shortcuts.md that the chrome can serve today; the
-/// state methods own the behaviour, this only maps keys to them.
-pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+/// Whether a modal or transient owns input, so window-level navigation
+/// (shortcuts and the extra mouse buttons) must stay out of the way.
+fn shortcut_blocked(state: &AppState) -> bool {
     #[cfg(any(windows, target_os = "linux"))]
     if state.trash.open {
-        return false;
+        return true;
     }
     let overlays = &state.shell.overlays;
-    if overlays.name_dialog.is_some()
+    overlays.name_dialog.is_some()
         || overlays.properties.is_some()
         || (overlays.preferences.is_some() && !overlays.window.visible)
         || overlays.confirm.is_some()
@@ -971,7 +970,44 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         || overlays.menu.is_some()
         || state.conflict.is_some()
         || state.journal_cleanup_pending
-    {
+}
+
+/// Extra mouse buttons 8/9 (Back/Forward) pressed anywhere in the window:
+/// Back goes back and Forward goes forward in the active pane, like
+/// Alt+Left / Alt+Right. Returns true when the button was consumed.
+pub(super) fn mouse_nav(state: &mut AppState, button: PointerButton) -> bool {
+    let back = match button {
+        PointerButton::Back => true,
+        PointerButton::Forward => false,
+        _ => return false,
+    };
+    if shortcut_blocked(state) {
+        return false;
+    }
+    if back {
+        state.back();
+    } else {
+        state.forward();
+    }
+    true
+}
+
+/// Mouse Back/Forward pressed inside one pane: the press activates that pane
+/// first (like any other press there), then navigates its own history.
+pub(super) fn mouse_nav_pane(state: &mut AppState, id: u32, button: PointerButton) -> bool {
+    if !matches!(button, PointerButton::Back | PointerButton::Forward) {
+        return false;
+    }
+    activate_pane(state, id);
+    mouse_nav(state, button)
+}
+
+/// Window shortcuts handled by the shell key layer.
+///
+/// These are the bindings in docs/shortcuts.md that the chrome can serve today; the
+/// state methods own the behaviour, this only maps keys to them.
+pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if shortcut_blocked(state) {
         return false;
     }
     let mods = ev.mods;
@@ -1097,6 +1133,16 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         Key::Right if mods.alt => {
+            state.forward();
+            true
+        }
+        // Some mice (and browser keys on keyboards) send Back/Forward as
+        // keys instead of extra mouse buttons, notably under Windows.
+        Key::BrowserBack => {
+            state.back();
+            true
+        }
+        Key::BrowserForward => {
             state.forward();
             true
         }
