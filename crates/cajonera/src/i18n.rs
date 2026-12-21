@@ -187,8 +187,8 @@ mod tests {
         );
         assert_eq!(
             en.len(),
-            396,
-            "the v1 inventory plus throw keys expands to 396 entries"
+            391,
+            "the v1 inventory plus throw keys expands to 391 entries"
         );
 
         for (key, english) in &en {
@@ -216,6 +216,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn throw_action_and_exit_hint_are_localized() {
+        let en = catalog(EN_CATALOG);
+        let es = catalog(ES_CATALOG);
+        assert_eq!(en["ops.throw_to_trash"], "Throw to Trash");
+        assert_eq!(es["ops.throw_to_trash"], "Lanzar a la papelera");
+        assert_eq!(en["throw.title"], "Throw to Trash");
+        assert_eq!(es["throw.title"], "Lanzar a la papelera");
+        assert_eq!(en["throw.exit"], "Exit");
+        assert_eq!(es["throw.exit"], "Salir");
+        assert_eq!(en["throw.exit_hint"], "Press Esc to exit");
+        assert_eq!(es["throw.exit_hint"], "Pulsa Esc para salir");
     }
 
     #[test]

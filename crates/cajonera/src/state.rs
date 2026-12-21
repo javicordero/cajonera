@@ -1128,7 +1128,6 @@ impl AppState {
             self.push_toast(t("throw.unavailable"));
             return;
         }
-        let target = throw_target_label(&sources);
         let appearance = self.appearance();
         let launch = rect.map(|[x, y, w, h]| crate::throw::Launch {
             center: [x + w / 2., y + h / 2.],
@@ -1137,7 +1136,7 @@ impl AppState {
         });
         self.throw.fold = 0.;
         self.throw.pending = Some(crate::throw::PendingThrow { sources, directory });
-        overlay.update(move |game, _| game.begin(appearance, target, launch));
+        overlay.update(move |game, _| game.begin(appearance, launch));
         overlay.show();
         overlay.request_keys();
     }
@@ -1914,18 +1913,6 @@ fn paste_request(clipboard: &ClipboardState, directory: PathBuf) -> Option<FsOpR
         },
         options: Default::default(),
     })
-}
-
-fn throw_target_label(sources: &[PathBuf]) -> String {
-    if let [path] = sources {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| path.display().to_string());
-        return t_args("throw.target.name", &[("name", name)]);
-    }
-    crate::i18n::plural("throw.target.many", sources.len() as u64)
 }
 
 /// An in-place operation (trash, delete) over `sources` inside `directory`.

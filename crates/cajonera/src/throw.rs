@@ -598,7 +598,6 @@ pub(crate) struct Launch {
 pub struct ThrowGame {
     engine: ThrowEngine,
     appearance: Appearance,
-    target: String,
     launch: Option<Launch>,
     origin: Option<[f32; 2]>,
     app: Option<AppHandle<AppState>>,
@@ -615,7 +614,6 @@ impl ThrowGame {
         Self {
             engine: ThrowEngine::new(),
             appearance: Appearance::Dark,
-            target: String::new(),
             launch: None,
             origin: None,
             app: Some(app),
@@ -628,11 +626,10 @@ impl ThrowGame {
         }
     }
 
-    pub(crate) fn begin(&mut self, appearance: Appearance, target: String, launch: Option<Launch>) {
+    pub(crate) fn begin(&mut self, appearance: Appearance, launch: Option<Launch>) {
         self.engine.next_layout();
         self.engine.start_intro();
         self.appearance = appearance;
-        self.target = target;
         self.launch = launch;
         self.origin = None;
         self.clock = None;
@@ -666,7 +663,6 @@ impl ThrowGame {
         Self {
             engine: ThrowEngine::with_bin(bin_x),
             appearance,
-            target: "Objetivo: demo.txt".into(),
             launch: None,
             origin: None,
             app: None,
@@ -960,11 +956,12 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
     }
 
     // Chrome stays above the playfield so a bouncing ball never covers it.
-    if game.engine.phase != ThrowPhase::Intro || game.engine.intro_t > INTRO_DURATION * 0.72 {
-        root = root.child(hud(game, width, p));
-    }
-    if game.engine.phase == ThrowPhase::Scored {
-        root = root.child(result_card(width, height, game.engine.bin_y, p));
+    // Only the exit control and its Esc hint are drawn; all other state is playfield.
+    if matches!(
+        game.engine.phase,
+        ThrowPhase::Intro | ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying
+    ) {
+        root = root.child(exit_controls(width, p));
     }
 
     root
@@ -1067,131 +1064,48 @@ fn intro_scene(game: &ThrowGame, width: f32, height: f32, d: f32) -> El {
     scene
 }
 
-fn hud(game: &ThrowGame, width: f32, p: &theme::Palette) -> El {
-    let card_w = 460.0_f32.min((width - 32.0).max(260.0));
-    let left = ((width - card_w) / 2.0).max(0.0);
-    let show_cancel = matches!(
-        game.engine.phase,
-        ThrowPhase::Intro | ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying
-    );
-    let mut title_row = row()
-        .w_full()
-        .center_y()
-        .gap(8.0)
-        .child(glyph(&icons::TRASH, 16.0, p.accent.ink()))
+fn exit_controls(width: f32, p: &theme::Palette) -> El {
+    let controls_w = 260.0_f32.min((width - 16.0).max(140.0));
+    let left = ((width - controls_w) / 2.0).max(0.0);
+    col()
+        .key("throw/exit-controls")
+        .pin(Some(left), Some(20.0), None, None)
+        .w(controls_w)
+        .items_center()
+        .gap(6.0)
         .child(
-            txt(
-                t("throw.title"),
-                theme::TYPE_BODY_MEDIUM,
-                p.text_primary.ink(),
-            )
-            .key("throw/title")
-            .grow(1.0)
-            .shrink()
-            .truncate(),
-        );
-    if show_cancel {
-        title_row = title_row.child(
             row()
-                .key("throw/cancel")
-                .h(26.0)
-                .px(10.0)
-                .center_y()
-                .radius(theme::RADIUS_SM)
+                .key("throw/exit")
+                .size(34.0, 34.0)
+                .center()
+                .radius(theme::RADIUS_PILL)
                 .focusable(true)
                 .role("button")
-                .label(t("common.cancel"))
-                .fill(p.surface_active.ink())
+                .label(t("throw.exit"))
+                .fill(p.surface_overlay.ink().alpha(0.92))
                 .border(1.0, p.border.ink())
                 .focus_ring(2.0, 1.0, p.focus_ring.ink())
                 .hover_fill(p.surface_hover.ink())
                 .press_fill(p.surface_active.ink())
                 .on_press(|game: &mut ThrowGame, _: &mut Tx| game.cancel())
-                .child(txt(
-                    t("common.cancel"),
-                    theme::TYPE_SMALL_MEDIUM,
-                    p.text_primary.ink(),
-                )),
-        );
-    }
-    let mut card = col()
-        .key("throw/hud")
-        .pin(Some(left), Some(24.0), None, None)
-        .w(card_w)
-        .padding(14.0)
-        .gap(4.0)
-        .radius(theme::RADIUS_LG)
-        .fill(p.surface_overlay.ink().alpha(0.95))
-        .border(1.0, p.border.ink())
-        .child(title_row);
-    if !game.target.is_empty() {
-        card = card.child(
-            txt(
-                game.target.clone(),
-                theme::TYPE_SMALL,
-                p.text_secondary.ink(),
-            )
-            .key("throw/target")
-            .w_full()
-            .truncate(),
-        );
-    }
-    card = card.child(
-        txt(t("throw.hint"), theme::TYPE_SMALL, p.text_muted.ink())
-            .key("throw/hint")
-            .w_full()
-            .wrap(),
-    );
-    if game.engine.phase == ThrowPhase::Ready
-        && game.engine.misses > 0
-        && game.engine.outcome.is_none()
-    {
-        card = card.child(
-            txt(t("throw.retry"), theme::TYPE_SMALL_MEDIUM, p.warning.ink())
-                .key("throw/retry")
-                .w_full()
-                .wrap(),
-        );
-    }
-    if show_cancel {
-        card = card.child(
-            txt(
-                t("throw.cancel_hint"),
-                theme::TYPE_MICRO,
-                p.text_muted.ink(),
-            )
-            .key("throw/cancel-hint")
-            .w_full()
-            .wrap(),
-        );
-    }
-    card
-}
-
-fn result_card(width: f32, height: f32, bin_y: f32, p: &theme::Palette) -> El {
-    let card_w = 380.0_f32.min((width - 32.0).max(240.0));
-    let left = ((width - card_w) / 2.0).max(0.0);
-    let top = (bin_y * height - 78.0).max(150.0);
-    row()
-        .key("throw/result")
-        .pin(Some(left), Some(top), None, None)
-        .w(card_w)
-        .padding(12.0)
-        .center()
-        .gap(8.0)
-        .radius(theme::RADIUS_LG)
-        .fill(p.success_muted.ink().alpha(0.96))
-        .border(1.0, p.success.ink())
-        .child(txt("✓", theme::TYPE_BODY_MEDIUM, p.success.ink()))
+                .child(glyph(&icons::CLOSE, 14.0, p.text_primary.ink())),
+        )
         .child(
-            txt(
-                t("throw.result.scored"),
-                theme::TYPE_BODY_MEDIUM,
-                p.success.ink(),
-            )
-            .grow(1.0)
-            .shrink()
-            .truncate(),
+            row()
+                .h(22.0)
+                .px(9.0)
+                .center()
+                .radius(theme::RADIUS_PILL)
+                .fill(p.surface_overlay.ink().alpha(0.86))
+                .border(1.0, p.border.ink())
+                .child(
+                    txt(
+                        t("throw.exit_hint"),
+                        theme::TYPE_MICRO,
+                        p.text_secondary.ink(),
+                    )
+                    .key("throw/exit-hint"),
+                ),
         )
 }
 
@@ -1556,23 +1470,37 @@ mod tests {
     }
 
     #[test]
-    fn overlay_view_renders_the_stage_hud_bin_and_ball() {
+    fn overlay_chrome_is_only_the_centered_exit_button_and_esc_hint() {
         let game = ThrowGame::preview(Appearance::Dark, BIN_X);
         let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
         let _ = rt.frame(0.0);
         for key in [
             "throw/root",
+            "throw/exit-controls",
+            "throw/exit",
+            "throw/exit-hint",
+            "throw/bin",
+            "throw/ball",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        for key in [
             "throw/hud",
             "throw/title",
             "throw/target",
             "throw/hint",
             "throw/cancel",
             "throw/cancel-hint",
-            "throw/bin",
-            "throw/ball",
+            "throw/retry",
+            "throw/result",
         ] {
-            assert!(rt.find(key).is_some(), "missing {key}");
+            assert!(rt.find(key).is_none(), "unexpected chrome {key}");
         }
+        let (bx, by) = element_center(&rt, "throw/exit");
+        let (hx, hy) = element_center(&rt, "throw/exit-hint");
+        assert!((bx - 600.0).abs() < 1.0, "exit button centered: {bx}");
+        assert!((hx - 600.0).abs() < 1.0, "hint centered: {hx}");
+        assert!(hy > by, "hint sits below the button: {by} -> {hy}");
         let bin = rt.find("throw/bin").expect("bin mounted");
         assert!(bin.0 > 1200.0 * 0.7, "bin is on the right: {bin:?}");
     }
@@ -1582,7 +1510,6 @@ mod tests {
         let mut game = ThrowGame::preview(Appearance::Light, BIN_X);
         game.begin(
             Appearance::Light,
-            String::new(),
             Some(Launch {
                 center: [85., 65.],
                 press: Some([309., 410.]),
@@ -1617,23 +1544,28 @@ mod tests {
     }
 
     #[test]
-    fn retry_hint_appears_after_a_miss_and_disappears_while_aiming() {
+    fn a_miss_keeps_only_the_exit_controls_and_no_retry_alert() {
         let mut game = ThrowGame::preview(Appearance::Dark, BIN_X);
-        game.engine.misses = 1;
+        game.engine.misses = 2;
         let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
         let _ = rt.frame(0.0);
-        assert!(rt.find("throw/retry").is_some());
+        assert!(rt.find("throw/exit").is_some());
+        assert!(rt.find("throw/exit-hint").is_some());
+        assert!(rt.find("throw/retry").is_none());
+        assert!(rt.find("throw/result").is_none());
+        assert!(rt.find("throw/hud").is_none());
         rt.pointer_move(600.0, 640.0);
         rt.pointer_down(600.0, 640.0);
         let _ = rt.frame(0.016);
         rt.pointer_move(640.0, 560.0);
         let _ = rt.frame(0.032);
         assert_eq!(rt.state.engine.phase, ThrowPhase::Aiming);
+        assert!(rt.find("throw/aim-0").is_some());
         assert!(rt.find("throw/retry").is_none());
     }
 
     #[test]
-    fn overlay_view_renders_aim_preview_and_result_card() {
+    fn overlay_view_renders_aim_preview_and_no_result_card_when_scored() {
         let mut game = ThrowGame::preview(Appearance::Light, BIN_X);
         game.engine.begin_drag(0.5, 0.6);
         game.engine.update_drag(0.53, 0.2);
@@ -1648,9 +1580,10 @@ mod tests {
         game.result_age = 0.1;
         let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
         let _ = rt.frame(0.0);
-        assert!(rt.find("throw/result").is_some());
+        assert!(rt.find("throw/result").is_none());
+        assert!(rt.find("throw/hud").is_none());
         assert!(rt.find("throw/ball").is_none());
-        assert!(rt.find("throw/cancel").is_none());
+        assert!(rt.find("throw/exit").is_none());
     }
 
     #[test]
@@ -1676,7 +1609,7 @@ mod tests {
         let game = ThrowGame::preview(Appearance::Dark, BIN_X);
         let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
         let _ = rt.frame(0.0);
-        let (x, y) = element_center(&rt, "throw/cancel");
+        let (x, y) = element_center(&rt, "throw/exit");
         rt.pointer_move(x, y);
         rt.pointer_down(x, y);
         let _ = rt.frame(0.016);
