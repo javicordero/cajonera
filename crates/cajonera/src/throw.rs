@@ -26,11 +26,48 @@ use crate::views::{Ink, glyph, txt};
 thread_local! {
     static BALL: Pixels = artwork(include_bytes!("../../../assets/throw/paper.png"));
     static BIN: Pixels = artwork(include_bytes!("../../../assets/throw/basket.png"));
+    static BIN_PAPERS: [Pixels; BIN_PAPER_COLORS.len()] = decorative_papers();
 }
+
+/// Tints for the crumpled paper balls already lying at the bottom of the bin.
+const BIN_PAPER_COLORS: [[f32; 3]; 5] = [
+    [1.00, 0.53, 0.46], // coral
+    [0.42, 0.90, 0.74], // mint
+    [1.00, 0.80, 0.38], // butter
+    [0.66, 0.56, 1.00], // lavender
+    [0.42, 0.70, 1.00], // sky
+];
 
 fn artwork(bytes: &[u8]) -> Pixels {
     let (w, h, rgba) = rune::image::png_rgba_bytes(bytes).expect("bundled throw artwork");
     Pixels::from_rgba(w, h, rgba)
+}
+
+/// Recolour the paper texture while keeping its creases and highlights.
+fn tinted_paper(width: u32, height: u32, rgba: &[u8], color: [f32; 3]) -> Pixels {
+    let mut tinted = Vec::with_capacity(rgba.len());
+    for pixel in rgba.as_chunks::<4>().0 {
+        let r = f32::from(pixel[0]) / 255.0;
+        let g = f32::from(pixel[1]) / 255.0;
+        let b = f32::from(pixel[2]) / 255.0;
+        let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        let shade = (0.10 + 1.10 * (lum / 0.60).max(0.0).powf(1.15)).clamp(0.0, 1.25);
+        let channel = |c: f32| ((c * shade).clamp(0.0, 1.0) * 255.0).round() as u8;
+        tinted.extend_from_slice(&[
+            channel(color[0]),
+            channel(color[1]),
+            channel(color[2]),
+            pixel[3],
+        ]);
+    }
+    Pixels::from_rgba(width, height, tinted)
+}
+
+fn decorative_papers() -> [Pixels; BIN_PAPER_COLORS.len()] {
+    let (w, h, rgba) =
+        rune::image::png_rgba_bytes(include_bytes!("../../../assets/throw/paper.png"))
+            .expect("bundled throw artwork");
+    std::array::from_fn(|index| tinted_paper(w, h, &rgba, BIN_PAPER_COLORS[index]))
 }
 
 /// How long the ball rests on the bin bottom before the overlay hides and the
@@ -1122,6 +1159,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         root = root.on_pointer_move(locate_source);
     }
     let bin_in_front = game.engine.inside_bin || game.engine.phase == ThrowPhase::Scored;
+    root = root.child(bin_papers_view(game, width, height));
     if !bin_in_front {
         root = root.child(bin_view(game, width, height));
     }
@@ -1368,22 +1406,109 @@ fn exit_controls(width: f32, p: &theme::Palette) -> El {
         )
 }
 
+fn bin_wobble(game: &ThrowGame) -> f32 {
+    if game.engine.phase == ThrowPhase::Scored {
+        (game.result_age * 28.0).sin() * (-game.result_age * 4.5).exp() * 0.14
+    } else {
+        0.0
+    }
+}
+
 fn bin_view(game: &ThrowGame, width: f32, height: f32) -> El {
     let layout = bin_layout(game.engine.bin_x, game.engine.bin_y, width, height);
     let scale = layout.bin_w / 140.0;
     let side = 200.0 * scale;
     let left = layout.cx - 100.0 * scale;
     let top = layout.mouth_y - 30.0 * scale;
-    let wobble = if game.engine.phase == ThrowPhase::Scored {
-        (game.result_age * 28.0).sin() * (-game.result_age * 4.5).exp() * 0.14
-    } else {
-        0.0
-    };
     BIN.with(|img| el().size(side, side).pixels_fit(img, SurfaceFit::Fit))
         .key("throw/bin")
         .pin(Some(left), Some(top), None, None)
-        .rotate(wobble)
+        .rotate(bin_wobble(game))
         .origin(0.5, 0.84)
+}
+
+/// Upper resting point for a circle of radius `radius` on top of two other circles.
+fn rest_on_pair(a: [f32; 3], b: [f32; 3], radius: f32) -> [f32; 2] {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let distance = (dx * dx + dy * dy).sqrt().max(1e-4);
+    let ra = a[2] + radius;
+    let rb = b[2] + radius;
+    let along = (ra * ra - rb * rb + distance * distance) / (2.0 * distance);
+    let height = (ra * ra - along * along).max(0.0).sqrt();
+    let mid_x = a[0] + along * dx / distance;
+    let mid_y = a[1] + along * dy / distance;
+    let first = [
+        mid_x - height * dy / distance,
+        mid_y + height * dx / distance,
+    ];
+    let second = [
+        mid_x + height * dy / distance,
+        mid_y - height * dx / distance,
+    ];
+    if first[1] <= second[1] { first } else { second }
+}
+
+/// Decorative crumpled paper balls already piled at the bottom of the bin:
+/// (tint index, centre x, centre y, diameter, spin).
+fn bin_decor_balls(layout: &BinLayout, ball_d: f32) -> [(usize, f32, f32, f32, f32); 5] {
+    let wall = (layout.body_w * 0.14).clamp(6.0, 16.0);
+    let inner_left = layout.cx - layout.body_w * 0.5 + wall;
+    let inner_w = (layout.body_w - 2.0 * wall).max(1.0);
+    let floor_y = layout.mouth_y + layout.body_h - wall;
+
+    let r_a = ball_d * 0.335;
+    let r_b = ball_d * 0.30;
+    let r_c = ball_d * 0.26;
+    let r_d = ball_d * 0.19;
+    let r_e = ball_d * 0.18;
+
+    let a = [inner_left + inner_w * 0.28, floor_y - r_a, r_a];
+    let b = [inner_left + inner_w * 0.73, floor_y - r_b, r_b];
+    let c = rest_on_pair(a, b, r_c);
+    let d = rest_on_pair(a, [c[0], c[1], r_c], r_d);
+    let e = rest_on_pair(b, [c[0], c[1], r_c], r_e);
+
+    [
+        (0, a[0], a[1], r_a * 2.0, -0.28),
+        (1, b[0], b[1], r_b * 2.0, 0.38),
+        (2, c[0], c[1], r_c * 2.0, -0.10),
+        (3, d[0], d[1], r_d * 2.0, 0.49),
+        (4, e[0], e[1], r_e * 2.0, -0.45),
+    ]
+}
+
+fn bin_papers_view(game: &ThrowGame, width: f32, height: f32) -> El {
+    let layout = bin_layout(game.engine.bin_x, game.engine.bin_y, width, height);
+    let scale = layout.bin_w / 140.0;
+    let side = 200.0 * scale;
+    let left = layout.cx - 100.0 * scale;
+    let top = layout.mouth_y - 30.0 * scale;
+    let mut stack = el()
+        .key("throw/bin-papers")
+        .size(side, side)
+        .pin(Some(left), Some(top), None, None)
+        .rotate(bin_wobble(game))
+        .origin(0.5, 0.84);
+    for (index, (tint, x, y, diameter, spin)) in
+        bin_decor_balls(&layout, ball_diameter(width, height))
+            .into_iter()
+            .enumerate()
+    {
+        let local_left = x - left - diameter * 0.5;
+        let local_top = y - top - diameter * 0.5;
+        let paper = BIN_PAPERS
+            .with(|papers| {
+                el().size(diameter, diameter)
+                    .pixels_fit(&papers[tint], SurfaceFit::Fit)
+            })
+            .key(format!("throw/bin-paper-{index}"))
+            .pin(Some(local_left), Some(local_top), None, None)
+            .rotate(spin)
+            .origin(0.5, 0.5);
+        stack = stack.child(paper);
+    }
+    stack
 }
 
 fn ball_shape(center: [f32; 2], viewport: (f32, f32), ball_d: f32, spin: f32, scale: f32) -> El {
@@ -1964,6 +2089,57 @@ mod tests {
         }
         assert_eq!(engine.phase, ThrowPhase::Ready);
         assert!(bounces >= 1, "the settling miss bounced {bounces} times");
+    }
+
+    #[test]
+    fn bin_starts_with_a_pile_of_colourful_paper_balls() {
+        let game = ThrowGame::preview(Appearance::Dark, BIN_X);
+        let mut rt = Runtime::new(game, view, VIEWPORT, Env::new(true, 1.0));
+        let _ = rt.frame(0.0);
+        let layout = bin_layout(BIN_X, BIN_MOUTH_Y, VIEWPORT.0, VIEWPORT.1);
+        let mut sizes = Vec::new();
+        for index in 0..5 {
+            let key = format!("throw/bin-paper-{index}");
+            let element = rt
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key.as_str()))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            let [_, _, width, _] = element.target;
+            sizes.push(width);
+            let (x, y) = element_center(&rt, &key);
+            assert!(
+                (x - layout.cx).abs() < layout.body_w * 0.5,
+                "{key} inside bin horizontally: {x}"
+            );
+            assert!(
+                y > layout.mouth_y && y < layout.mouth_y + layout.body_h,
+                "{key} inside bin body: {y}"
+            );
+        }
+        sizes.sort_by(f32::total_cmp);
+        for pair in sizes.windows(2) {
+            assert!(pair[1] > pair[0] + 1.0, "varied sizes: {sizes:?}");
+        }
+        for (index, color) in BIN_PAPER_COLORS.iter().enumerate() {
+            for other in BIN_PAPER_COLORS.iter().skip(index + 1) {
+                assert_ne!(color, other);
+            }
+        }
+        let keys: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.key)
+            .collect();
+        let papers = keys
+            .iter()
+            .position(|key| key == "throw/bin-papers")
+            .expect("paper pile mounted");
+        let bin = keys
+            .iter()
+            .position(|key| key == "throw/bin")
+            .expect("bin mounted");
+        assert!(papers < bin, "papers sit behind the mesh: {keys:?}");
     }
 
     #[test]
