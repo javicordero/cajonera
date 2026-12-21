@@ -11,9 +11,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use rune::{
-    AppHandle, Availability, Cx, Drag, El, Key, KeyEvent, OverlayHandle, OverlayInput,
-    OverlayOptions, OverlayPlacement, OverlaySpec, Phase, Pixels, PointerPress, SurfaceFit, Tx,
-    WaylandLayer, col, el, row,
+    AppHandle, AudioClip, AudioClipPlayer, Availability, Cx, Drag, El, Key, KeyEvent,
+    OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, Phase, Pixels,
+    PointerPress, SurfaceFit, Tx, WaylandLayer, col, el, row,
 };
 
 use crate::i18n::t;
@@ -33,9 +33,12 @@ fn artwork(bytes: &[u8]) -> Pixels {
     Pixels::from_rgba(w, h, rgba)
 }
 
-/// How long the scored message stays visible before the overlay hides and the
+/// How long the ball rests on the bin bottom before the overlay hides and the
 /// Trash operation starts.
-pub const SCORE_HOLD: f64 = 0.65;
+pub const SCORE_HOLD: f64 = 0.22;
+
+/// Minimum impact speed (points per second) that plays a bounce sound.
+const BOUNCE_CUE_MIN_SPEED: f32 = 110.0;
 /// How long the target file takes to crumple into the paper ball.
 pub const INTRO_DURATION: f32 = 1.32;
 /// Rotation the ball starts with after the crumple animation.
@@ -114,6 +117,28 @@ pub enum ThrowPhase {
     Done,
 }
 
+/// Sound cue emitted by one physics step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThrowCueKind {
+    /// Floor or screen-edge bounce.
+    Surface,
+    /// Bin rim bar.
+    Rim,
+    /// Bin body wall inside the mesh.
+    BinWall,
+    /// Ball passed down through the open bin mouth.
+    BinEntry,
+    /// Ball reached the bin bottom.
+    BinBottom,
+}
+
+/// One sound cue and its impact speed in points per second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ThrowCue {
+    kind: ThrowCueKind,
+    speed: f32,
+}
+
 /// Geometry of the bin for one viewport, shared by the physics and the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BinLayout {
@@ -185,6 +210,11 @@ pub struct ThrowEngine {
     pub misses: u32,
     /// Set once the attempt is final (only a scored throw finishes an attempt).
     pub outcome: Option<ThrowOutcome>,
+    /// True after the ball passed down through the open bin mouth; it keeps
+    /// falling inside the bin until it touches the bottom.
+    pub inside_bin: bool,
+    /// Bounce and bin cues produced by the most recent physics step.
+    cues: Vec<ThrowCue>,
     rest_time: f32,
 }
 
@@ -211,6 +241,8 @@ impl ThrowEngine {
             intro_t: 0.0,
             misses: 0,
             outcome: None,
+            inside_bin: false,
+            cues: Vec::new(),
             rest_time: 0.0,
         }
     }
@@ -247,6 +279,8 @@ impl ThrowEngine {
         self.intro_t = 0.0;
         self.misses = 0;
         self.outcome = None;
+        self.inside_bin = false;
+        self.cues.clear();
         self.rest_time = 0.0;
     }
 
@@ -337,6 +371,8 @@ impl ThrowEngine {
         sim.flight_time = 0.0;
         sim.rest_time = 0.0;
         sim.outcome = None;
+        sim.inside_bin = false;
+        sim.cues.clear();
         sim.trail.clear();
         let mut points = Vec::new();
         for _ in 0..44 {
@@ -357,6 +393,7 @@ impl ThrowEngine {
         if self.phase != ThrowPhase::Flying || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        self.cues.clear();
         let dt = dt.min(0.05);
         let width = viewport.0.max(1.0);
         let height = viewport.1.max(1.0);
@@ -367,7 +404,6 @@ impl ThrowEngine {
         let bin = bin_layout(self.bin_x, self.bin_y, width, height);
         let opening_half = bin.opening_w * 0.5;
         let max_score_offset = (opening_half - radius).max(0.0);
-        let colliders = bin_colliders(&bin);
         // Exact integration of dv/dt = gravity - drag * v between impacts.
         // The dotted preview and real frames can use different step lengths.
         let terminal = GRAVITY * height / AIR_DRAG;
@@ -389,24 +425,27 @@ impl ThrowEngine {
             vel[0] *= decay;
             vel[1] = terminal + (vel[1] - terminal) * decay;
 
-            // The ball scores only while descending through the open mouth.
-            if prev[1] <= bin.mouth_y && pos[1] > bin.mouth_y && vel[1] > 0.0 {
+            // The ball enters the bin only while descending through the open
+            // mouth. It then keeps falling inside until it touches the bottom.
+            if !self.inside_bin && prev[1] <= bin.mouth_y && pos[1] > bin.mouth_y && vel[1] > 0.0 {
                 let frac = ((bin.mouth_y - prev[1]) / (pos[1] - prev[1])).clamp(0.0, 1.0);
                 let x_at = prev[0] + (pos[0] - prev[0]) * frac;
                 if (x_at - bin.cx).abs() <= max_score_offset {
-                    self.phase = ThrowPhase::Scored;
+                    self.inside_bin = true;
                     self.outcome = Some(ThrowOutcome::Scored);
-                    self.ball = [x_at / width, bin.mouth_y / height];
-                    self.velocity = [0.0, 0.0];
-                    self.spin = spin + FLIGHT_SPIN * (vel[0] / radius) * h;
                     self.trail.clear();
-                    return;
+                    self.cues.push(ThrowCue {
+                        kind: ThrowCueKind::BinEntry,
+                        speed: vel[1],
+                    });
                 }
             }
 
             let mut contacted = false;
-            for rect in colliders {
-                if collide_rect(
+            let mut bottom_hit = false;
+            let mut bottom_speed = 0.0;
+            for (index, rect) in bin_colliders(&bin).into_iter().enumerate() {
+                if let Some(impact) = collide_rect(
                     &mut pos,
                     &mut vel,
                     radius,
@@ -415,34 +454,101 @@ impl ThrowEngine {
                     BIN_FRICTION,
                 ) {
                     contacted = true;
+                    match index {
+                        0 | 1 if impact > BOUNCE_CUE_MIN_SPEED => {
+                            self.cues.push(ThrowCue {
+                                kind: ThrowCueKind::Rim,
+                                speed: impact,
+                            });
+                        }
+                        2 | 3 if impact > BOUNCE_CUE_MIN_SPEED => {
+                            self.cues.push(ThrowCue {
+                                kind: ThrowCueKind::BinWall,
+                                speed: impact,
+                            });
+                        }
+                        4 if self.inside_bin => {
+                            bottom_hit = true;
+                            bottom_speed = impact;
+                        }
+                        4 if impact > BOUNCE_CUE_MIN_SPEED => {
+                            self.cues.push(ThrowCue {
+                                kind: ThrowCueKind::Surface,
+                                speed: impact,
+                            });
+                        }
+                        _ => {}
+                    }
                 }
+            }
+            if bottom_hit {
+                self.cues.push(ThrowCue {
+                    kind: ThrowCueKind::BinBottom,
+                    speed: bottom_speed,
+                });
+                self.phase = ThrowPhase::Scored;
+                self.outcome = Some(ThrowOutcome::Scored);
+                self.ball = [pos[0] / width, pos[1] / height];
+                self.velocity = [0.0, 0.0];
+                self.spin = spin + FLIGHT_SPIN * (vel[0] / radius) * h;
+                self.rest_time = 0.0;
+                self.trail.clear();
+                return;
             }
             if pos[0] < left {
                 pos[0] = left;
                 if vel[0] < 0.0 {
+                    let impact = -vel[0];
                     vel[0] = -vel[0] * WALL_RESTITUTION;
                     contacted = true;
+                    if impact > BOUNCE_CUE_MIN_SPEED {
+                        self.cues.push(ThrowCue {
+                            kind: ThrowCueKind::Surface,
+                            speed: impact,
+                        });
+                    }
                 }
             } else if pos[0] > right {
                 pos[0] = right;
                 if vel[0] > 0.0 {
+                    let impact = vel[0];
                     vel[0] = -vel[0] * WALL_RESTITUTION;
                     contacted = true;
+                    if impact > BOUNCE_CUE_MIN_SPEED {
+                        self.cues.push(ThrowCue {
+                            kind: ThrowCueKind::Surface,
+                            speed: impact,
+                        });
+                    }
                 }
             }
             if pos[1] < top {
                 pos[1] = top;
                 if vel[1] < 0.0 {
+                    let impact = -vel[1];
                     vel[1] = -vel[1] * WALL_RESTITUTION;
                     contacted = true;
+                    if impact > BOUNCE_CUE_MIN_SPEED {
+                        self.cues.push(ThrowCue {
+                            kind: ThrowCueKind::Surface,
+                            speed: impact,
+                        });
+                    }
                 }
             }
             if pos[1] > floor {
                 pos[1] = floor;
                 if vel[1] > 0.0 {
+                    let impact = vel[1];
                     vel[1] = -vel[1] * FLOOR_RESTITUTION;
                     vel[0] *= FLOOR_FRICTION;
                     contacted = true;
+                    if impact > BOUNCE_CUE_MIN_SPEED {
+                        self.cues.push(ThrowCue {
+                            kind: ThrowCueKind::Surface,
+                            speed: impact,
+                        });
+                    }
                 }
             }
             spin += FLIGHT_SPIN * (vel[0] / radius) * h;
@@ -472,16 +578,22 @@ impl ThrowEngine {
         self.ball = [pos[0] / width, pos[1] / height];
         self.velocity = [vel[0] / width, vel[1] / height];
         self.spin = spin;
-        let current = self.ball;
-        let push = self.trail.last().is_none_or(|last| {
-            ((last[0] - current[0]).powi(2) + (last[1] - current[1]).powi(2)).sqrt() > 0.018
-        });
-        if push {
-            if self.trail.len() >= 14 {
-                self.trail.remove(0);
+        if !self.inside_bin {
+            let current = self.ball;
+            let push = self.trail.last().is_none_or(|last| {
+                ((last[0] - current[0]).powi(2) + (last[1] - current[1]).powi(2)).sqrt() > 0.018
+            });
+            if push {
+                if self.trail.len() >= 14 {
+                    self.trail.remove(0);
+                }
+                self.trail.push(current);
             }
-            self.trail.push(current);
         }
+    }
+
+    fn take_cues(&mut self) -> Vec<ThrowCue> {
+        std::mem::take(&mut self.cues)
     }
 }
 
@@ -522,7 +634,7 @@ fn collide_rect(
     rect: [f32; 4],
     restitution: f32,
     friction: f32,
-) -> bool {
+) -> Option<f32> {
     let [rx, ry, rw, rh] = rect;
     let closest_x = pos[0].clamp(rx, rx + rw);
     let closest_y = pos[1].clamp(ry, ry + rh);
@@ -530,7 +642,7 @@ fn collide_rect(
     let dy = pos[1] - closest_y;
     let dist2 = dx * dx + dy * dy;
     if dist2 >= radius * radius {
-        return false;
+        return None;
     }
     let (nx, ny, penetration) = if dist2 > 1e-6 {
         let dist = dist2.sqrt();
@@ -554,7 +666,9 @@ fn collide_rect(
     pos[0] += nx * penetration;
     pos[1] += ny * penetration;
     let vn = vel[0] * nx + vel[1] * ny;
+    let mut impact = 0.0;
     if vn < 0.0 {
+        impact = -vn;
         vel[0] -= (1.0 + restitution) * vn * nx;
         vel[1] -= (1.0 + restitution) * vn * ny;
         let tx = -ny;
@@ -563,7 +677,7 @@ fn collide_rect(
         vel[0] -= vt * tx * (1.0 - friction);
         vel[1] -= vt * ty * (1.0 - friction);
     }
-    true
+    Some(impact)
 }
 
 /// Pending selection snapshot owned by `AppState` while the overlay is open.
@@ -586,6 +700,125 @@ pub struct ThrowUi {
     pub pending: Option<PendingThrow>,
 }
 
+fn load_sound_player(bytes: &[u8]) -> Option<AudioClipPlayer> {
+    let clip = match AudioClip::from_wav_bytes(bytes) {
+        Ok(clip) => clip,
+        Err(error) => {
+            tracing::debug!("throw sound decode failed: {error}");
+            return None;
+        }
+    };
+    match AudioClipPlayer::open(clip) {
+        Ok(player) => Some(player),
+        Err(error) => {
+            tracing::debug!("throw audio unavailable: {error}");
+            None
+        }
+    }
+}
+
+/// One-shot players for the paper throw sound effects.
+struct SfxPlayers {
+    crumple: Option<AudioClipPlayer>,
+    whoosh: Option<AudioClipPlayer>,
+    bounce: Option<AudioClipPlayer>,
+    rim: Option<AudioClipPlayer>,
+    bin_entry: Option<AudioClipPlayer>,
+    bin_bottom: Option<AudioClipPlayer>,
+}
+
+impl SfxPlayers {
+    fn open() -> Self {
+        Self {
+            crumple: load_sound_player(&include_bytes!("../../../assets/throw/crumple.wav")[..]),
+            whoosh: load_sound_player(&include_bytes!("../../../assets/throw/whoosh.wav")[..]),
+            bounce: load_sound_player(&include_bytes!("../../../assets/throw/bounce.wav")[..]),
+            rim: load_sound_player(&include_bytes!("../../../assets/throw/rim.wav")[..]),
+            bin_entry: load_sound_player(
+                &include_bytes!("../../../assets/throw/bin-entry.wav")[..],
+            ),
+            bin_bottom: load_sound_player(
+                &include_bytes!("../../../assets/throw/bin-bottom.wav")[..],
+            ),
+        }
+    }
+
+    fn players(&self) -> [&Option<AudioClipPlayer>; 6] {
+        [
+            &self.crumple,
+            &self.whoosh,
+            &self.bounce,
+            &self.rim,
+            &self.bin_entry,
+            &self.bin_bottom,
+        ]
+    }
+
+    fn stop_all(&self) {
+        for player in self.players().into_iter().flatten() {
+            player.stop();
+        }
+    }
+
+    fn replay(player: &Option<AudioClipPlayer>, volume: f32) {
+        if let Some(player) = player {
+            player.stop();
+            player.set_volume(volume.clamp(0.0, 1.0));
+            player.play();
+        }
+    }
+
+    fn play_cues(&self, cues: Vec<ThrowCue>) {
+        for cue in cues {
+            match cue.kind {
+                ThrowCueKind::Surface => {
+                    Self::replay(&self.bounce, (cue.speed / 900.0).clamp(0.28, 1.0));
+                }
+                ThrowCueKind::Rim => {
+                    Self::replay(&self.rim, (cue.speed / 700.0).clamp(0.55, 1.0));
+                }
+                ThrowCueKind::BinWall => {
+                    Self::replay(&self.rim, (cue.speed / 1100.0).clamp(0.25, 0.62));
+                }
+                ThrowCueKind::BinEntry => Self::replay(&self.bin_entry, 1.0),
+                ThrowCueKind::BinBottom => Self::replay(&self.bin_bottom, 1.0),
+            }
+        }
+    }
+}
+
+/// Lazily opened overlay sound effects; previews and tests keep it absent.
+#[derive(Default)]
+struct ThrowSfx {
+    players: Option<SfxPlayers>,
+}
+
+impl ThrowSfx {
+    fn start_intro(&mut self) {
+        let players = self.players.get_or_insert_with(SfxPlayers::open);
+        players.stop_all();
+        SfxPlayers::replay(&players.crumple, 1.0);
+    }
+
+    fn play_whoosh(&self) {
+        if let Some(players) = &self.players {
+            SfxPlayers::replay(&players.whoosh, 1.0);
+        }
+    }
+
+    fn play_cues(&self, cues: Vec<ThrowCue>) {
+        if let Some(players) = &self.players {
+            players.play_cues(cues);
+        }
+    }
+
+    fn stop_all(&self) {
+        if let Some(players) = &self.players {
+            players.stop_all();
+        }
+    }
+}
+
 /// Icon bounds and menu activation in the same window-local point space.
 #[derive(Clone, Copy)]
 pub(crate) struct Launch {
@@ -606,6 +839,7 @@ pub struct ThrowGame {
     result_age: f32,
     reported: bool,
     last_outcome: Option<ThrowOutcome>,
+    sfx: Option<ThrowSfx>,
     viewport: Cell<(f32, f32)>,
 }
 
@@ -622,6 +856,7 @@ impl ThrowGame {
             result_age: 0.0,
             reported: false,
             last_outcome: None,
+            sfx: Some(ThrowSfx::default()),
             viewport: Cell::new((1200.0, 800.0)),
         }
     }
@@ -637,6 +872,9 @@ impl ThrowGame {
         self.result_age = 0.0;
         self.reported = false;
         self.last_outcome = None;
+        if let Some(sfx) = &mut self.sfx {
+            sfx.start_intro();
+        }
     }
 
     fn report(&mut self, outcome: ThrowOutcome) {
@@ -653,6 +891,9 @@ impl ThrowGame {
     fn cancel(&mut self) {
         if self.engine.outcome.is_some() || self.reported {
             return;
+        }
+        if let Some(sfx) = &self.sfx {
+            sfx.stop_all();
         }
         self.engine.phase = ThrowPhase::Done;
         self.report(ThrowOutcome::Cancelled);
@@ -671,6 +912,7 @@ impl ThrowGame {
             result_age: 0.0,
             reported: false,
             last_outcome: None,
+            sfx: None,
             viewport: Cell::new((1200.0, 800.0)),
         }
     }
@@ -743,6 +985,9 @@ fn on_drag(game: &mut ThrowGame, drag: &mut Drag, tx: &mut Tx) {
             if game.engine.phase == ThrowPhase::Aiming {
                 game.engine.update_drag(x, y);
                 if game.engine.end_drag() {
+                    if let Some(sfx) = &game.sfx {
+                        sfx.play_whoosh();
+                    }
                     game.clock = None;
                     tx.wake_after(Duration::ZERO);
                 }
@@ -795,6 +1040,10 @@ fn poll(game: &mut ThrowGame, now: f64, tx: &mut Tx) -> bool {
             };
             if dt > 0.0 {
                 game.engine.step(dt, viewport);
+                let cues = game.engine.take_cues();
+                if let Some(sfx) = &game.sfx {
+                    sfx.play_cues(cues);
+                }
             }
             tx.instant();
             match game.engine.phase {
@@ -872,7 +1121,10 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
     if game.engine.phase == ThrowPhase::Intro && game.origin.is_none() {
         root = root.on_pointer_move(locate_source);
     }
-    root = root.child(bin_view(game, width, height));
+    let bin_in_front = game.engine.inside_bin || game.engine.phase == ThrowPhase::Scored;
+    if !bin_in_front {
+        root = root.child(bin_view(game, width, height));
+    }
 
     let trail_len = game.engine.trail.len();
     for (index, point) in game.engine.trail.iter().enumerate() {
@@ -944,7 +1196,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         root = root.child(intro_scene(game, width, height, ball_d));
     } else if matches!(
         game.engine.phase,
-        ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying
+        ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying | ThrowPhase::Scored
     ) {
         root = root.child(ball_shape(
             game.engine.ball,
@@ -955,12 +1207,19 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         ));
     }
 
+    // Once the ball passes the rim, the mesh basket is drawn in front of it so
+    // the paper ball visibly falls to the bottom inside the bin.
+    if bin_in_front {
+        root = root.child(bin_view(game, width, height));
+    }
+
     // Chrome stays above the playfield so a bouncing ball never covers it.
     // Only the exit control and its Esc hint are drawn; all other state is playfield.
     if matches!(
         game.engine.phase,
         ThrowPhase::Intro | ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying
-    ) {
+    ) && !game.engine.inside_bin
+    {
         root = root.child(exit_controls(width, p));
     }
 
@@ -1426,7 +1685,7 @@ mod tests {
             0.5,
             1.0,
         );
-        assert!(hit);
+        assert!(hit.is_some());
         assert!(pos[0] <= 14.0 + 1e-4, "pushed out: {}", pos[0]);
         assert!(vel[0] < 0.0, "normal velocity reversed: {}", vel[0]);
     }
@@ -1582,7 +1841,8 @@ mod tests {
         let _ = rt.frame(0.0);
         assert!(rt.find("throw/result").is_none());
         assert!(rt.find("throw/hud").is_none());
-        assert!(rt.find("throw/ball").is_none());
+        assert!(rt.find("throw/ball").is_some());
+        assert!(rt.find("throw/bin").is_some());
         assert!(rt.find("throw/exit").is_none());
     }
 
@@ -1617,5 +1877,109 @@ mod tests {
         let _ = rt.frame(0.032);
         assert_eq!(rt.state.last_outcome, Some(ThrowOutcome::Cancelled));
         assert_eq!(rt.state.engine.phase, ThrowPhase::Done);
+    }
+
+    #[test]
+    fn scored_ball_falls_to_the_bin_bottom_before_finishing() {
+        let (width, height) = VIEWPORT;
+        let mut engine = ThrowEngine::with_bin(BIN_X);
+        engine.bin_y = 0.5;
+        engine.phase = ThrowPhase::Flying;
+        let layout = bin_layout(engine.bin_x, engine.bin_y, width, height);
+        engine.ball = [layout.cx / width, (layout.mouth_y - 2.0) / height];
+        engine.velocity = [0.0, 0.6];
+        let radius = ball_diameter(width, height) * 0.5;
+        let wall = (layout.body_w * 0.14).clamp(6.0, 16.0);
+        let bottom_y = layout.mouth_y + layout.body_h - wall - radius;
+        let mut entered_at = None;
+        let mut scored_at = None;
+        for frame in 0..120 {
+            engine.step(1.0 / 60.0, VIEWPORT);
+            let cues = engine.take_cues();
+            if entered_at.is_none() && cues.iter().any(|cue| cue.kind == ThrowCueKind::BinEntry) {
+                entered_at = Some(frame);
+                assert_eq!(
+                    engine.phase,
+                    ThrowPhase::Flying,
+                    "still falling inside the bin"
+                );
+                assert_eq!(engine.outcome, Some(ThrowOutcome::Scored));
+                assert!(
+                    engine.ball[1] * height > layout.mouth_y
+                        && engine.ball[1] * height < bottom_y - 5.0,
+                    "ball is between the mouth and bottom: {}",
+                    engine.ball[1] * height
+                );
+            }
+            if engine.phase == ThrowPhase::Scored {
+                scored_at = Some(frame);
+                assert_eq!(engine.outcome, Some(ThrowOutcome::Scored));
+                assert!(
+                    cues.iter().any(|cue| cue.kind == ThrowCueKind::BinBottom),
+                    "bottom impact cue"
+                );
+                assert!(
+                    (engine.ball[1] * height - bottom_y).abs() < 1.5,
+                    "ball at bottom: {} vs {bottom_y}",
+                    engine.ball[1] * height
+                );
+                assert_eq!(engine.velocity, [0.0, 0.0]);
+                break;
+            }
+        }
+        let entered_at = entered_at.expect("the ball entered the bin");
+        let scored_at = scored_at.expect("the ball reached the bin bottom");
+        assert!(
+            scored_at > entered_at + 1,
+            "ball falls before finishing ({entered_at} -> {scored_at})"
+        );
+    }
+
+    #[test]
+    fn cancelling_cannot_stop_a_ball_already_inside_the_bin() {
+        let mut game = ThrowGame::preview(Appearance::Dark, BIN_X);
+        game.engine.phase = ThrowPhase::Flying;
+        game.engine.inside_bin = true;
+        game.engine.outcome = Some(ThrowOutcome::Scored);
+        game.cancel();
+        assert_eq!(game.last_outcome, None);
+        assert_eq!(game.engine.phase, ThrowPhase::Flying);
+    }
+
+    #[test]
+    fn missed_throw_emits_surface_bounce_cues() {
+        let mut engine = ThrowEngine::with_bin(BIN_X);
+        assert!(swipe(&mut engine, 0.0, -0.18));
+        let mut bounces = 0;
+        for _ in 0..400 {
+            if engine.phase != ThrowPhase::Flying {
+                break;
+            }
+            engine.step(1.0 / 60.0, VIEWPORT);
+            bounces += engine
+                .take_cues()
+                .iter()
+                .filter(|cue| cue.kind == ThrowCueKind::Surface)
+                .count();
+        }
+        assert_eq!(engine.phase, ThrowPhase::Ready);
+        assert!(bounces >= 1, "the settling miss bounced {bounces} times");
+    }
+
+    #[test]
+    fn bundled_throw_sounds_decode() {
+        for bytes in [
+            &include_bytes!("../../../assets/throw/crumple.wav")[..],
+            &include_bytes!("../../../assets/throw/whoosh.wav")[..],
+            &include_bytes!("../../../assets/throw/bounce.wav")[..],
+            &include_bytes!("../../../assets/throw/rim.wav")[..],
+            &include_bytes!("../../../assets/throw/bin-entry.wav")[..],
+            &include_bytes!("../../../assets/throw/bin-bottom.wav")[..],
+        ] {
+            let clip = AudioClip::from_wav_bytes(bytes).expect("bundled throw sound");
+            assert_eq!(clip.sample_rate(), 48_000);
+            assert_eq!(clip.channels(), 2);
+            assert!(clip.duration().as_millis() >= 150);
+        }
     }
 }
