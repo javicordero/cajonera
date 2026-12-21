@@ -1,12 +1,14 @@
 //! "Throw to Trash": a transparent, full-screen desktop overlay with a paper
 //! throw mini-game. The file operation is queued only when the throw scores;
-//! cancelling or missing leaves the selection untouched.
+//! cancelling leaves the selection untouched, and a miss lets the player pick
+//! the ball up again.
 //!
 //! The overlay is a Wayland layer-shell surface (Rune's `OverlaySpec`), not a
 //! normal application window: it has no decorations, no taskbar entry and
 //! lets the desktop show through everywhere it does not draw.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::cell::Cell;
+use std::time::Duration;
 
 use rune::{
     AppHandle, Availability, Cx, Drag, El, Key, KeyEvent, OverlayHandle, OverlayInput,
@@ -23,14 +25,16 @@ use crate::views::{Ink, glyph, txt};
 /// How long the scored message stays visible before the overlay hides and the
 /// Trash operation starts.
 pub const SCORE_HOLD: f64 = 0.65;
-/// How long the missed message stays visible before the overlay hides.
-pub const MISS_HOLD: f64 = 0.95;
+/// How long the document takes to crumple into the paper ball.
+pub const INTRO_DURATION: f32 = 0.8;
 
 /// Normalised start position of the paper ball (x right, y down).
 pub const BALL_START: [f32; 2] = [0.5, 0.84];
+/// Normalised x of the bin centre: the bin sits on the right side of the screen.
+pub const BIN_X: f32 = 0.78;
 /// Normalised y of the bin mouth.
 pub const BIN_MOUTH_Y: f32 = 0.32;
-/// Half the mouth width, normalised by the viewport width.
+/// Half the outer rim width, normalised by the viewport width.
 pub const BIN_HALF_W: f32 = 0.058;
 /// Bin body height, normalised by the viewport height.
 pub const BIN_BODY_H: f32 = 0.20;
@@ -43,20 +47,29 @@ const MIN_UP: f32 = 0.035;
 /// Clamps on drag components so flicks cannot produce unbounded speeds.
 const MAX_SIDE: f32 = 0.35;
 const MAX_UP: f32 = 0.55;
-/// Ball leaving the top of the screen is a miss (too strong).
-const TOP_LIMIT: f32 = -0.08;
-/// Fraction of the mouth half-width that still counts as a score.
-const SCORE_MARGIN: f32 = 0.92;
-/// Safety timeout for a flight that never lands.
-const MAX_FLIGHT: f32 = 1.8;
+/// Ball size relative to the viewport height, in logical points.
+const BALL_HEIGHT_FRACTION: f32 = 0.065;
+/// Fraction of the rim width that stays open for the ball.
+const OPENING_WIDTH_RATIO: f32 = 0.82;
+/// Relative width of the bin body.
+const BODY_WIDTH_RATIO: f32 = 0.78;
+/// Bounciness and friction of the ball against the screen and the bin.
+const WALL_RESTITUTION: f32 = 0.68;
+const FLOOR_RESTITUTION: f32 = 0.55;
+const BIN_RESTITUTION: f32 = 0.46;
+const FLOOR_FRICTION: f32 = 0.84;
+const BIN_FRICTION: f32 = 0.86;
+/// Below this speed, while touching a surface, the ball settles.
+const REST_SPEED: f32 = 55.0;
+const REST_TIME: f32 = 0.22;
+/// Inset of the playable area from the screen edges, in points.
+const EDGE_MARGIN: f32 = 6.0;
 
 /// What the throw overlay reports back to the file manager.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThrowOutcome {
     /// The ball went into the bin: move the pending selection to the Trash.
     Scored,
-    /// The ball missed: leave the selection untouched.
-    Missed,
     /// The user cancelled with Esc, right-click or the Cancel button.
     Cancelled,
 }
@@ -64,7 +77,9 @@ pub enum ThrowOutcome {
 /// Phase of the mini-game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThrowPhase {
-    /// Waiting for a swipe.
+    /// The document is crumpling into the paper ball.
+    Intro,
+    /// Waiting for a swipe; the ball may be resting wherever it last stopped.
     Ready,
     /// The pointer is down and the trajectory preview is visible.
     Aiming,
@@ -72,10 +87,46 @@ pub enum ThrowPhase {
     Flying,
     /// The ball went into the bin; showing the result before reporting.
     Scored,
-    /// The ball missed; showing the result before reporting.
-    Missed,
     /// The attempt was cancelled or reported; ignores further input.
     Done,
+}
+
+/// Geometry of the bin for one viewport, shared by the physics and the view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BinLayout {
+    /// Horizontal centre in points.
+    pub cx: f32,
+    /// Centre of the rim opening in points.
+    pub mouth_y: f32,
+    /// Outer rim width in points.
+    pub bin_w: f32,
+    /// Body width in points.
+    pub body_w: f32,
+    /// Body height in points.
+    pub body_h: f32,
+    /// Rim thickness in points.
+    pub rim_h: f32,
+    /// Open gap between the two rim bars in points.
+    pub opening_w: f32,
+}
+
+/// Diameter of the paper ball in logical points for a viewport height.
+pub fn ball_diameter(height: f32) -> f32 {
+    (height * BALL_HEIGHT_FRACTION).clamp(34.0, 58.0)
+}
+
+/// Bin layout for the current viewport.
+pub fn bin_layout(bin_x: f32, width: f32, height: f32) -> BinLayout {
+    let bin_w = BIN_HALF_W * 2.0 * width;
+    BinLayout {
+        cx: bin_x * width,
+        mouth_y: BIN_MOUTH_Y * height,
+        bin_w,
+        body_w: bin_w * BODY_WIDTH_RATIO,
+        body_h: (BIN_BODY_H * height).clamp(96.0, 220.0),
+        rim_h: (height * 0.014).clamp(10.0, 18.0),
+        opening_w: bin_w * OPENING_WIDTH_RATIO,
+    }
 }
 
 /// Pure, testable physics and state machine for one throw attempt.
@@ -91,24 +142,28 @@ pub struct ThrowEngine {
     pub velocity: [f32; 2],
     /// Ball rotation in radians.
     pub spin: f32,
-    spin_speed: f32,
     /// Recent flight positions for the faint trail.
     pub trail: Vec<[f32; 2]>,
     drag_start: Option<[f32; 2]>,
     drag_end: [f32; 2],
-    /// Seconds since launch.
+    /// Seconds since the last launch.
     pub flight_time: f32,
-    /// Set once the attempt is final.
+    /// Progress of the document-to-ball animation in seconds.
+    pub intro_t: f32,
+    /// Throws that came to rest without scoring.
+    pub misses: u32,
+    /// Set once the attempt is final (only a scored throw finishes an attempt).
     pub outcome: Option<ThrowOutcome>,
+    rest_time: f32,
 }
 
 impl ThrowEngine {
-    /// Start a new attempt with a deterministic bin offset from `seed`.
-    pub fn new(seed: u64) -> Self {
-        Self::with_bin(bin_x_for_seed(seed))
+    /// Start with the bin on the right side, waiting for the first throw.
+    pub fn new() -> Self {
+        Self::with_bin(BIN_X)
     }
 
-    /// Start a new attempt with an explicit normalised bin centre (tests).
+    /// Start with an explicit normalised bin centre (tests).
     pub fn with_bin(bin_x: f32) -> Self {
         Self {
             phase: ThrowPhase::Ready,
@@ -116,12 +171,41 @@ impl ThrowEngine {
             ball: BALL_START,
             velocity: [0.0, 0.0],
             spin: 0.0,
-            spin_speed: 0.0,
             trail: Vec::new(),
             drag_start: None,
             drag_end: BALL_START,
             flight_time: 0.0,
+            intro_t: 0.0,
+            misses: 0,
             outcome: None,
+            rest_time: 0.0,
+        }
+    }
+
+    /// Restart the attempt at the intro animation.
+    pub fn start_intro(&mut self) {
+        self.phase = ThrowPhase::Intro;
+        self.ball = BALL_START;
+        self.velocity = [0.0, 0.0];
+        self.spin = 0.0;
+        self.trail.clear();
+        self.drag_start = None;
+        self.drag_end = BALL_START;
+        self.flight_time = 0.0;
+        self.intro_t = 0.0;
+        self.misses = 0;
+        self.outcome = None;
+        self.rest_time = 0.0;
+    }
+
+    /// Advance the crumple animation; it ends in `Ready` at the ball start.
+    pub fn advance_intro(&mut self, dt: f32) {
+        if self.phase != ThrowPhase::Intro || !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        self.intro_t = (self.intro_t + dt).min(INTRO_DURATION);
+        if self.intro_t >= INTRO_DURATION {
+            self.phase = ThrowPhase::Ready;
         }
     }
 
@@ -162,7 +246,8 @@ impl ThrowEngine {
         (dy <= -MIN_UP).then_some([dx * SWIPE_GAIN, dy * SWIPE_GAIN])
     }
 
-    /// Launch on release. Returns whether the ball actually started flying.
+    /// Launch on release from the ball's current position. Returns whether the
+    /// ball actually started flying.
     pub fn end_drag(&mut self) -> bool {
         if self.phase != ThrowPhase::Aiming {
             return false;
@@ -175,11 +260,9 @@ impl ThrowEngine {
             return false;
         };
         self.velocity = velocity;
-        self.spin_speed = velocity[0] * 16.0;
-        self.ball = BALL_START;
-        self.spin = 0.0;
-        self.trail.clear();
         self.flight_time = 0.0;
+        self.rest_time = 0.0;
+        self.trail.clear();
         self.outcome = None;
         self.phase = ThrowPhase::Flying;
         true
@@ -190,71 +273,147 @@ impl ThrowEngine {
         (self.phase == ThrowPhase::Aiming).then_some(self.drag_end)
     }
 
-    /// Dotted trajectory preview for the current drag.
-    pub fn preview_path(&self) -> Vec<[f32; 2]> {
+    /// Dotted trajectory preview for the current drag, including bounces.
+    pub fn preview_path(&self, viewport: (f32, f32)) -> Vec<[f32; 2]> {
         let Some(velocity) = self.aim_velocity() else {
             return Vec::new();
         };
-        let mut pos = BALL_START;
-        let mut vel = velocity;
+        let mut sim = self.clone();
+        sim.velocity = velocity;
+        sim.phase = ThrowPhase::Flying;
+        sim.flight_time = 0.0;
+        sim.rest_time = 0.0;
+        sim.outcome = None;
+        sim.trail.clear();
         let mut points = Vec::new();
-        let h = 0.035_f32;
-        for _ in 0..24 {
-            vel[1] += GRAVITY * h;
-            pos[0] += vel[0] * h;
-            pos[1] += vel[1] * h;
-            if pos[1] > 1.06 || pos[1] < TOP_LIMIT - 0.05 || pos[0] < -0.08 || pos[0] > 1.08 {
+        for _ in 0..34 {
+            sim.step(0.03, viewport);
+            if sim.phase != ThrowPhase::Flying {
+                if sim.phase == ThrowPhase::Scored {
+                    points.push(sim.ball);
+                }
                 break;
             }
-            points.push(pos);
+            points.push(sim.ball);
         }
         points
     }
 
-    /// Advance the flight by `dt` seconds.
-    pub fn step(&mut self, dt: f32) {
+    /// Advance the flight by `dt` seconds and resolve all bounces.
+    pub fn step(&mut self, dt: f32, viewport: (f32, f32)) {
         if self.phase != ThrowPhase::Flying || !dt.is_finite() || dt <= 0.0 {
             return;
         }
         let dt = dt.min(0.05);
+        let width = viewport.0.max(1.0);
+        let height = viewport.1.max(1.0);
         self.flight_time += dt;
-        if self.flight_time > MAX_FLIGHT {
-            self.miss();
-            return;
-        }
-        let substeps = (dt * 240.0).ceil().max(1.0) as usize;
+        let substeps = (dt * 300.0).ceil().max(1.0) as usize;
         let h = dt / substeps as f32;
+        let radius = ball_diameter(height) * 0.5;
+        let bin = bin_layout(self.bin_x, width, height);
+        let opening_half = bin.opening_w * 0.5;
+        let max_score_offset = (opening_half - radius).max(0.0);
+        let colliders = bin_colliders(&bin);
+        let gravity = GRAVITY * height;
+        let left = EDGE_MARGIN + radius;
+        let right = width - EDGE_MARGIN - radius;
+        let top = EDGE_MARGIN + radius;
+        let floor = height - EDGE_MARGIN - radius;
+
+        let mut pos = [self.ball[0] * width, self.ball[1] * height];
+        let mut vel = [self.velocity[0] * width, self.velocity[1] * height];
+        let mut spin = self.spin;
+
         for _ in 0..substeps {
-            let prev = self.ball;
-            self.velocity[1] += GRAVITY * h;
-            let next = [
-                self.ball[0] + self.velocity[0] * h,
-                self.ball[1] + self.velocity[1] * h,
-            ];
-            // The ball enters the bin only while descending through its mouth.
-            if prev[1] <= BIN_MOUTH_Y && next[1] > BIN_MOUTH_Y && self.velocity[1] > 0.0 {
-                let frac = ((BIN_MOUTH_Y - prev[1]) / (next[1] - prev[1])).clamp(0.0, 1.0);
-                let x_at = prev[0] + (next[0] - prev[0]) * frac;
-                if (x_at - self.bin_x).abs() <= BIN_HALF_W * SCORE_MARGIN {
-                    self.ball = next;
-                    self.spin += self.spin_speed * h;
+            let prev = pos;
+            vel[1] += gravity * h;
+            pos[0] += vel[0] * h;
+            pos[1] += vel[1] * h;
+
+            // The ball scores only while descending through the open mouth.
+            if prev[1] <= bin.mouth_y && pos[1] > bin.mouth_y && vel[1] > 0.0 {
+                let frac = ((bin.mouth_y - prev[1]) / (pos[1] - prev[1])).clamp(0.0, 1.0);
+                let x_at = prev[0] + (pos[0] - prev[0]) * frac;
+                if (x_at - bin.cx).abs() <= max_score_offset {
                     self.phase = ThrowPhase::Scored;
                     self.outcome = Some(ThrowOutcome::Scored);
+                    self.ball = [x_at / width, bin.mouth_y / height];
+                    self.velocity = [0.0, 0.0];
+                    self.spin = spin + (vel[0] / radius) * h;
                     self.trail.clear();
                     return;
                 }
             }
-            self.ball = next;
-            self.spin += self.spin_speed * h;
-            if self.ball[1] < TOP_LIMIT
-                || self.ball[1] > 1.04
-                || self.ball[0] < -0.06
-                || self.ball[0] > 1.06
-            {
-                self.miss();
-                return;
+
+            let mut contacted = false;
+            for rect in colliders {
+                if collide_rect(
+                    &mut pos,
+                    &mut vel,
+                    radius,
+                    rect,
+                    BIN_RESTITUTION,
+                    BIN_FRICTION,
+                ) {
+                    contacted = true;
+                }
+            }
+            if pos[0] < left {
+                pos[0] = left;
+                if vel[0] < 0.0 {
+                    vel[0] = -vel[0] * WALL_RESTITUTION;
+                    contacted = true;
+                }
+            } else if pos[0] > right {
+                pos[0] = right;
+                if vel[0] > 0.0 {
+                    vel[0] = -vel[0] * WALL_RESTITUTION;
+                    contacted = true;
+                }
+            }
+            if pos[1] < top {
+                pos[1] = top;
+                if vel[1] < 0.0 {
+                    vel[1] = -vel[1] * WALL_RESTITUTION;
+                    contacted = true;
+                }
+            }
+            if pos[1] > floor {
+                pos[1] = floor;
+                if vel[1] > 0.0 {
+                    vel[1] = -vel[1] * FLOOR_RESTITUTION;
+                    vel[0] *= FLOOR_FRICTION;
+                    contacted = true;
+                }
+            }
+            spin += (vel[0] / radius) * h;
+
+            if contacted {
+                let speed = (vel[0] * vel[0] + vel[1] * vel[1]).sqrt();
+                if speed < REST_SPEED {
+                    self.rest_time += h;
+                    if self.rest_time >= REST_TIME {
+                        self.phase = ThrowPhase::Ready;
+                        self.ball = [pos[0] / width, pos[1] / height];
+                        self.velocity = [0.0, 0.0];
+                        self.spin = spin;
+                        self.misses = self.misses.saturating_add(1);
+                        self.rest_time = 0.0;
+                        self.trail.clear();
+                        return;
+                    }
+                } else {
+                    self.rest_time = 0.0;
+                }
+            } else {
+                self.rest_time = 0.0;
             }
         }
+
+        self.ball = [pos[0] / width, pos[1] / height];
+        self.velocity = [vel[0] / width, vel[1] / height];
+        self.spin = spin;
         let current = self.ball;
         let push = self.trail.last().is_none_or(|last| {
             ((last[0] - current[0]).powi(2) + (last[1] - current[1]).powi(2)).sqrt() > 0.018
@@ -266,23 +425,87 @@ impl ThrowEngine {
             self.trail.push(current);
         }
     }
-
-    fn miss(&mut self) {
-        self.phase = ThrowPhase::Missed;
-        self.outcome = Some(ThrowOutcome::Missed);
-    }
 }
 
-/// Deterministic bin centre a little left or right of the middle, so a flat
-/// vertical throw is not a guaranteed score.
-pub fn bin_x_for_seed(seed: u64) -> f32 {
-    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    let frac = (z >> 40) as f32 / 16_777_216.0_f32;
-    let sign = if z & 1 == 0 { -1.0 } else { 1.0 };
-    0.5 + sign * (0.035 + frac * 0.055)
+fn bin_colliders(bin: &BinLayout) -> [[f32; 4]; 5] {
+    let rim_top = bin.mouth_y - bin.rim_h * 0.5;
+    let rim_left = bin.cx - bin.bin_w * 0.5;
+    let rim_right = bin.cx + bin.bin_w * 0.5;
+    let opening_half = bin.opening_w * 0.5;
+    let body_left = bin.cx - bin.body_w * 0.5;
+    let body_right = bin.cx + bin.body_w * 0.5;
+    let body_bottom = bin.mouth_y + bin.body_h;
+    let wall = (bin.body_w * 0.14).clamp(6.0, 16.0);
+    [
+        // Left and right rim bars around the open mouth.
+        [
+            rim_left,
+            rim_top,
+            (bin.cx - opening_half) - rim_left,
+            bin.rim_h,
+        ],
+        [
+            bin.cx + opening_half,
+            rim_top,
+            rim_right - (bin.cx + opening_half),
+            bin.rim_h,
+        ],
+        // Hollow body: left wall, right wall and bottom.
+        [body_left, bin.mouth_y, wall, bin.body_h],
+        [body_right - wall, bin.mouth_y, wall, bin.body_h],
+        [body_left, body_bottom - wall, bin.body_w, wall],
+    ]
+}
+
+fn collide_rect(
+    pos: &mut [f32; 2],
+    vel: &mut [f32; 2],
+    radius: f32,
+    rect: [f32; 4],
+    restitution: f32,
+    friction: f32,
+) -> bool {
+    let [rx, ry, rw, rh] = rect;
+    let closest_x = pos[0].clamp(rx, rx + rw);
+    let closest_y = pos[1].clamp(ry, ry + rh);
+    let dx = pos[0] - closest_x;
+    let dy = pos[1] - closest_y;
+    let dist2 = dx * dx + dy * dy;
+    if dist2 >= radius * radius {
+        return false;
+    }
+    let (nx, ny, penetration) = if dist2 > 1e-6 {
+        let dist = dist2.sqrt();
+        (dx / dist, dy / dist, radius - dist)
+    } else {
+        let left = pos[0] - rx;
+        let right = rx + rw - pos[0];
+        let top = pos[1] - ry;
+        let bottom = ry + rh - pos[1];
+        let min = left.min(right).min(top).min(bottom);
+        if min == left {
+            (-1.0, 0.0, left + radius)
+        } else if min == right {
+            (1.0, 0.0, right + radius)
+        } else if min == top {
+            (0.0, -1.0, top + radius)
+        } else {
+            (0.0, 1.0, bottom + radius)
+        }
+    };
+    pos[0] += nx * penetration;
+    pos[1] += ny * penetration;
+    let vn = vel[0] * nx + vel[1] * ny;
+    if vn < 0.0 {
+        vel[0] -= (1.0 + restitution) * vn * nx;
+        vel[1] -= (1.0 + restitution) * vn * ny;
+        let tx = -ny;
+        let ty = nx;
+        let vt = vel[0] * tx + vel[1] * ty;
+        vel[0] -= vt * tx * (1.0 - friction);
+        vel[1] -= vt * ty * (1.0 - friction);
+    }
+    true
 }
 
 /// Pending selection snapshot owned by `AppState` while the overlay is open.
@@ -308,34 +531,39 @@ pub struct ThrowGame {
     engine: ThrowEngine,
     appearance: Appearance,
     target: String,
+    sheet_label: String,
     app: Option<AppHandle<AppState>>,
-    flight_clock: Option<f64>,
+    clock: Option<f64>,
     result_since: Option<f64>,
     result_age: f32,
     reported: bool,
     last_outcome: Option<ThrowOutcome>,
+    viewport: Cell<(f32, f32)>,
 }
 
 impl ThrowGame {
     fn new(app: AppHandle<AppState>) -> Self {
         Self {
-            engine: ThrowEngine::new(0),
+            engine: ThrowEngine::new(),
             appearance: Appearance::Dark,
             target: String::new(),
+            sheet_label: String::new(),
             app: Some(app),
-            flight_clock: None,
+            clock: None,
             result_since: None,
             result_age: 0.0,
             reported: false,
             last_outcome: None,
+            viewport: Cell::new((1200.0, 800.0)),
         }
     }
 
-    pub(crate) fn begin(&mut self, appearance: Appearance, seed: u64, target: String) {
-        self.engine = ThrowEngine::new(seed);
+    pub(crate) fn begin(&mut self, appearance: Appearance, target: String, sheet_label: String) {
+        self.engine.start_intro();
         self.appearance = appearance;
         self.target = target;
-        self.flight_clock = None;
+        self.sheet_label = sheet_label;
+        self.clock = None;
         self.result_since = None;
         self.result_age = 0.0;
         self.reported = false;
@@ -366,13 +594,15 @@ impl ThrowGame {
         Self {
             engine: ThrowEngine::with_bin(bin_x),
             appearance,
-            target: "demo.txt".into(),
+            target: "Objetivo: demo.txt".into(),
+            sheet_label: "demo.txt".into(),
             app: None,
-            flight_clock: None,
+            clock: None,
             result_since: None,
             result_age: 0.0,
             reported: false,
             last_outcome: None,
+            viewport: Cell::new((1200.0, 800.0)),
         }
     }
 }
@@ -381,16 +611,6 @@ impl ThrowGame {
 pub fn create(app: &mut rune::App<AppState>) -> OverlayHandle<ThrowGame> {
     let state = ThrowGame::new(app.handle());
     app.overlay(overlay_spec(), state)
-}
-
-/// Seed for the bin offset; the overlay is only started by a deliberate user
-/// action, so a wall-clock seed is enough to vary attempts.
-pub fn next_seed() -> u64 {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos() as u64)
-        .unwrap_or(0);
-    nanos ^ 0xA5A5_5A5A_C3C3_3C3C
 }
 
 fn overlay_spec() -> OverlaySpec<ThrowGame> {
@@ -454,7 +674,7 @@ fn on_drag(game: &mut ThrowGame, drag: &mut Drag, tx: &mut Tx) {
             if game.engine.phase == ThrowPhase::Aiming {
                 game.engine.update_drag(x, y);
                 if game.engine.end_drag() {
-                    game.flight_clock = None;
+                    game.clock = None;
                     tx.wake_after(Duration::ZERO);
                 }
             }
@@ -462,27 +682,62 @@ fn on_drag(game: &mut ThrowGame, drag: &mut Drag, tx: &mut Tx) {
     }
 }
 
+fn frame_dt(game: &mut ThrowGame, now: f64) -> f32 {
+    let dt = game
+        .clock
+        .map(|previous| (now - previous).clamp(0.0, 0.05) as f32)
+        .unwrap_or(0.0);
+    game.clock = Some(now);
+    dt
+}
+
 fn poll(game: &mut ThrowGame, now: f64, tx: &mut Tx) -> bool {
     match game.engine.phase {
-        ThrowPhase::Flying => {
-            let dt = game
-                .flight_clock
-                .map(|previous| (now - previous).clamp(0.0, 0.05) as f32)
-                .unwrap_or(0.0);
-            game.flight_clock = Some(now);
+        ThrowPhase::Intro => {
+            let dt = frame_dt(game, now);
             if dt > 0.0 {
-                game.engine.step(dt);
-            }
-            if game.engine.outcome.is_some() {
-                game.result_since = Some(now);
-                game.result_age = 0.0;
-                game.flight_clock = None;
+                game.engine.advance_intro(dt);
             }
             tx.instant();
-            tx.wake_after(Duration::ZERO);
+            if game.engine.phase == ThrowPhase::Intro {
+                tx.wake_after(Duration::ZERO);
+            } else {
+                game.clock = None;
+            }
             true
         }
-        ThrowPhase::Scored | ThrowPhase::Missed => {
+        ThrowPhase::Flying => {
+            let dt = frame_dt(game, now);
+            let viewport = game.viewport.get();
+            let viewport = if viewport.0 > 1.0 && viewport.1 > 1.0 {
+                viewport
+            } else {
+                (1200.0, 800.0)
+            };
+            if dt > 0.0 {
+                game.engine.step(dt, viewport);
+            }
+            tx.instant();
+            match game.engine.phase {
+                ThrowPhase::Flying => {
+                    tx.wake_after(Duration::ZERO);
+                }
+                ThrowPhase::Scored => {
+                    game.result_since = Some(now);
+                    game.result_age = 0.0;
+                    game.clock = None;
+                    tx.wake_after(Duration::ZERO);
+                }
+                ThrowPhase::Ready => {
+                    // The ball settled after a miss; it stays on screen and can be
+                    // thrown again. No frame is needed until the next input.
+                    game.clock = None;
+                }
+                _ => game.clock = None,
+            }
+            true
+        }
+        ThrowPhase::Scored => {
             let Some(since) = game.result_since else {
                 game.result_since = Some(now);
                 game.result_age = 0.0;
@@ -491,15 +746,9 @@ fn poll(game: &mut ThrowGame, now: f64, tx: &mut Tx) -> bool {
                 return true;
             };
             game.result_age = (now - since).max(0.0) as f32;
-            let scored = game.engine.phase == ThrowPhase::Scored;
-            let hold = if scored { SCORE_HOLD } else { MISS_HOLD };
-            if now - since >= hold {
+            if now - since >= SCORE_HOLD {
                 if !game.reported {
-                    game.report(if scored {
-                        ThrowOutcome::Scored
-                    } else {
-                        ThrowOutcome::Missed
-                    });
+                    game.report(ThrowOutcome::Scored);
                 }
                 false
             } else {
@@ -512,16 +761,41 @@ fn poll(game: &mut ThrowGame, now: f64, tx: &mut Tx) -> bool {
     }
 }
 
+fn ease_in_cubic(t: f32) -> f32 {
+    t * t * t
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn ease_out_back(t: f32) -> f32 {
+    let c1 = 1.70158_f32;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
+fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Overlay root view.
 fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
     let p = game.appearance.palette();
     let (width, height) = cx.window_size();
     let width = width.max(1.0);
     let height = height.max(1.0);
+    game.viewport.set((width, height));
     let paper = match game.appearance {
         Appearance::Dark => p.text_primary,
         Appearance::Light => p.surface_overlay,
     };
+    let paper_ink = match game.appearance {
+        Appearance::Dark => p.surface_inset,
+        Appearance::Light => p.text_primary,
+    };
+    let ball_d = ball_diameter(height);
 
     let mut root = el()
         .key("throw/root")
@@ -534,15 +808,8 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         .touch_drags_at_once()
         .on_secondary_press(on_secondary);
 
-    root = root.child(hud(game, width, p));
-
-    if matches!(game.engine.phase, ThrowPhase::Scored | ThrowPhase::Missed) {
-        root = root.child(result_card(game, width, height, p));
-    }
-
     root = root.child(bin_view(game, width, height, p));
 
-    let ball_d = (height * 0.065).clamp(34.0, 58.0);
     let trail_len = game.engine.trail.len();
     for (index, point) in game.engine.trail.iter().enumerate() {
         let frac = (index + 1) as f32 / trail_len.max(1) as f32;
@@ -562,7 +829,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
     }
 
     if game.engine.phase == ThrowPhase::Aiming {
-        let points = game.engine.preview_path();
+        let points = game.engine.preview_path((width, height));
         let count = points.len();
         for (index, point) in points.iter().enumerate() {
             let frac = (index + 1) as f32 / count.max(1) as f32;
@@ -594,14 +861,12 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
     }
 
     if matches!(game.engine.phase, ThrowPhase::Ready | ThrowPhase::Aiming) {
-        let start_x = BALL_START[0] * width;
-        let start_y = BALL_START[1] * height;
         let shadow_w = ball_d * 0.95;
         root = root.child(
             el().key("throw/ball-shadow")
                 .pin(
-                    Some(start_x - shadow_w / 2.0),
-                    Some(start_y + ball_d * 0.42),
+                    Some(game.engine.ball[0] * width - shadow_w / 2.0),
+                    Some(game.engine.ball[1] * height + ball_d * 0.42),
                     None,
                     None,
                 )
@@ -611,23 +876,140 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         );
     }
 
-    if should_draw_ball(game) {
-        let ball = ball_view(game, width, height, ball_d, paper, p);
-        root = root.child(ball);
+    if game.engine.phase == ThrowPhase::Intro {
+        root = root.child(intro_scene(
+            game, width, height, p, paper, paper_ink, ball_d,
+        ));
+    } else if matches!(
+        game.engine.phase,
+        ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying
+    ) {
+        root = root.child(ball_shape(
+            game.engine.ball,
+            (width, height),
+            ball_d,
+            paper,
+            p,
+            game.engine.spin,
+            1.0,
+        ));
+    }
+
+    // Chrome stays above the playfield so a bouncing ball never covers it.
+    root = root.child(hud(game, width, p));
+    if game.engine.phase == ThrowPhase::Scored {
+        root = root.child(result_card(width, height, p));
     }
 
     root
 }
 
-fn should_draw_ball(game: &ThrowGame) -> bool {
-    match game.engine.phase {
-        ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying => true,
-        ThrowPhase::Missed => {
-            let [x, y] = game.engine.ball;
-            (-0.02..=1.02).contains(&x) && (-0.02..=1.02).contains(&y)
+fn intro_scene(
+    game: &ThrowGame,
+    width: f32,
+    height: f32,
+    p: &theme::Palette,
+    paper: theme::Color,
+    paper_ink: theme::Color,
+    ball_d: f32,
+) -> El {
+    let t = (game.engine.intro_t / INTRO_DURATION).clamp(0.0, 1.0);
+    let cx = BALL_START[0] * width;
+    let cy = BALL_START[1] * height;
+    let mut scene = el()
+        .key("throw/intro")
+        .pin(Some(0.0), Some(0.0), None, None)
+        .size(width, height);
+
+    if t < 0.98 {
+        let ease = ease_out_cubic(t);
+        for index in 0..6 {
+            let angle = -2.4 + index as f32 * 0.78;
+            let dist = (26.0 + 96.0 * ease) * if index % 2 == 0 { 1.0 } else { 0.72 };
+            let size = (7.0 + (index % 3) as f32 * 2.0) * (1.0 - t * 0.45);
+            let x = cx + angle.cos() * dist - size / 2.0;
+            let y = cy + angle.sin() * dist - 22.0 * ease - size / 2.0;
+            scene = scene.child(
+                el().key(format!("throw/scrap-{index}"))
+                    .pin(Some(x), Some(y), None, None)
+                    .size(size, size * 0.72)
+                    .radius(2.0)
+                    .rotate(angle + t * 5.0)
+                    .opacity((1.0 - t).clamp(0.0, 1.0) * 0.78)
+                    .fill(paper.ink()),
+            );
         }
-        ThrowPhase::Scored | ThrowPhase::Done => false,
     }
+
+    let sheet_scale = 1.0 - 0.86 * ease_in_cubic(t);
+    let sheet_alpha = 1.0 - smoothstep(0.66, 0.94, t);
+    if sheet_alpha > 0.01 && sheet_scale > 0.02 {
+        let sheet_w = (width * 0.13).min(height * 0.22).clamp(84.0, 168.0);
+        let sheet_h = sheet_w * 1.28;
+        let ink = paper_ink.ink();
+        let sheet = el()
+            .key("throw/sheet")
+            .pin(
+                Some(cx - sheet_w / 2.0),
+                Some(cy - sheet_h / 2.0),
+                None,
+                None,
+            )
+            .size(sheet_w, sheet_h)
+            .radius(theme::RADIUS_LG)
+            .fill(paper.ink())
+            .border(2.0, p.border.ink())
+            .rotate(t * 7.5)
+            .origin(0.5, 0.5)
+            .scale(sheet_scale)
+            .opacity(sheet_alpha)
+            .child(
+                el().pin(Some(sheet_w - 30.0), Some(0.0), None, None)
+                    .size(28.0, 28.0)
+                    .radius(theme::RADIUS_MD)
+                    .fill(p.accent.ink().alpha(0.25)),
+            )
+            .child(
+                el().pin(Some(sheet_w / 2.0 - 15.0), Some(sheet_h * 0.13), None, None)
+                    .size(30.0, 30.0)
+                    .child(glyph(&icons::DOCUMENT, 30.0, ink)),
+            )
+            .child(
+                el().pin(Some(sheet_w * 0.17), Some(sheet_h * 0.47), None, None)
+                    .size(sheet_w * 0.66, 4.0)
+                    .radius(2.0)
+                    .fill(ink.alpha(0.25)),
+            )
+            .child(
+                el().pin(Some(sheet_w * 0.17), Some(sheet_h * 0.55), None, None)
+                    .size(sheet_w * 0.48, 4.0)
+                    .radius(2.0)
+                    .fill(ink.alpha(0.25)),
+            )
+            .child(
+                txt(game.sheet_label.clone(), theme::TYPE_SMALL_MEDIUM, ink)
+                    .key("throw/sheet-name")
+                    .pin(Some(sheet_w * 0.12), Some(sheet_h * 0.68), None, None)
+                    .w(sheet_w * 0.76)
+                    .truncate(),
+            );
+        scene = scene.child(sheet);
+    }
+
+    let ball_t = ((t - 0.48) / 0.52).clamp(0.0, 1.816);
+    if ball_t > 0.0 {
+        let scale = ease_out_back(ball_t);
+        scene = scene.child(ball_shape(
+            BALL_START,
+            (width, height),
+            ball_d,
+            paper,
+            p,
+            t * 4.0,
+            scale,
+        ));
+    }
+    scene
 }
 
 fn hud(game: &ThrowGame, width: f32, p: &theme::Palette) -> El {
@@ -635,7 +1017,7 @@ fn hud(game: &ThrowGame, width: f32, p: &theme::Palette) -> El {
     let left = ((width - card_w) / 2.0).max(0.0);
     let show_cancel = matches!(
         game.engine.phase,
-        ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying
+        ThrowPhase::Intro | ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying
     );
     let mut title_row = row()
         .w_full()
@@ -705,6 +1087,17 @@ fn hud(game: &ThrowGame, width: f32, p: &theme::Palette) -> El {
             .w_full()
             .wrap(),
     );
+    if game.engine.phase == ThrowPhase::Ready
+        && game.engine.misses > 0
+        && game.engine.outcome.is_none()
+    {
+        card = card.child(
+            txt(t("throw.retry"), theme::TYPE_SMALL_MEDIUM, p.warning.ink())
+                .key("throw/retry")
+                .w_full()
+                .wrap(),
+        );
+    }
     if show_cancel {
         card = card.child(
             txt(
@@ -720,18 +1113,7 @@ fn hud(game: &ThrowGame, width: f32, p: &theme::Palette) -> El {
     card
 }
 
-fn result_card(game: &ThrowGame, width: f32, height: f32, p: &theme::Palette) -> El {
-    let scored = game.engine.phase == ThrowPhase::Scored;
-    let (bg, border, fg, message) = if scored {
-        (
-            p.success_muted,
-            p.success,
-            p.success,
-            t("throw.result.scored"),
-        )
-    } else {
-        (p.danger_muted, p.danger, p.danger, t("throw.result.missed"))
-    };
+fn result_card(width: f32, height: f32, p: &theme::Palette) -> El {
     let card_w = 380.0_f32.min((width - 32.0).max(240.0));
     let left = ((width - card_w) / 2.0).max(0.0);
     let top = (BIN_MOUTH_Y * height - 78.0).max(150.0);
@@ -743,46 +1125,47 @@ fn result_card(game: &ThrowGame, width: f32, height: f32, p: &theme::Palette) ->
         .center()
         .gap(8.0)
         .radius(theme::RADIUS_LG)
-        .fill(bg.ink().alpha(0.96))
-        .border(1.0, border.ink())
-        .child(txt(
-            if scored { "✓" } else { "✕" },
-            theme::TYPE_BODY_MEDIUM,
-            fg.ink(),
-        ))
+        .fill(p.success_muted.ink().alpha(0.96))
+        .border(1.0, p.success.ink())
+        .child(txt("✓", theme::TYPE_BODY_MEDIUM, p.success.ink()))
         .child(
-            txt(message, theme::TYPE_BODY_MEDIUM, fg.ink())
-                .grow(1.0)
-                .shrink()
-                .truncate(),
+            txt(
+                t("throw.result.scored"),
+                theme::TYPE_BODY_MEDIUM,
+                p.success.ink(),
+            )
+            .grow(1.0)
+            .shrink()
+            .truncate(),
         )
 }
 
 fn bin_view(game: &ThrowGame, width: f32, height: f32, p: &theme::Palette) -> El {
-    let bin_w = BIN_HALF_W * 2.0 * width;
-    let mouth_y = BIN_MOUTH_Y * height;
-    let body_h = (BIN_BODY_H * height).clamp(96.0, 220.0);
-    let rim_h = (height * 0.014).clamp(10.0, 18.0);
-    let total_w = bin_w * 1.4;
-    let total_h = body_h + rim_h * 2.0 + 14.0;
-    let left = game.engine.bin_x * width - total_w / 2.0;
-    let top = mouth_y - rim_h;
+    let layout = bin_layout(game.engine.bin_x, width, height);
+    let total_w = layout.bin_w * 1.4;
+    let total_h = layout.rim_h * 0.5 + layout.body_h + 12.0;
+    let left = layout.cx - total_w / 2.0;
+    let top = layout.mouth_y - layout.rim_h * 0.5;
     let cx = total_w / 2.0;
     let wobble = if game.engine.phase == ThrowPhase::Scored {
         (game.result_age * 28.0).sin() * (-game.result_age * 4.5).exp() * 0.14
     } else {
         0.0
     };
-    let body_w = bin_w * 0.78;
     let mut body = el()
         .key("throw/bin-body")
-        .pin(Some(cx - body_w / 2.0), Some(rim_h * 0.45), None, None)
-        .size(body_w, body_h)
+        .pin(
+            Some(cx - layout.body_w / 2.0),
+            Some(layout.rim_h * 0.5),
+            None,
+            None,
+        )
+        .size(layout.body_w, layout.body_h)
         .radius(theme::RADIUS_LG)
         .fill(p.accent.ink())
         .border(2.0, p.accent_hover.ink());
     for index in 0..3 {
-        let x = body_w * (0.25 + 0.25 * index as f32);
+        let x = layout.body_w * (0.25 + 0.25 * index as f32);
         body = body.child(
             el().pin(Some(x - 2.0), Some(14.0), None, Some(14.0))
                 .w(4.0)
@@ -790,6 +1173,7 @@ fn bin_view(game: &ThrowGame, width: f32, height: f32, p: &theme::Palette) -> El
                 .fill(p.accent_active.ink().alpha(0.65)),
         );
     }
+    let opening_h = (layout.rim_h * 0.42).max(4.0);
     el().key("throw/bin")
         .pin(Some(left), Some(top), None, None)
         .size(total_w, total_h)
@@ -798,43 +1182,50 @@ fn bin_view(game: &ThrowGame, width: f32, height: f32, p: &theme::Palette) -> El
         .child(
             el().key("throw/bin-shadow")
                 .pin(
-                    Some(cx - bin_w * 0.68),
-                    Some(rim_h + body_h - 2.0),
+                    Some(cx - layout.bin_w * 0.68),
+                    Some(layout.rim_h * 0.5 + layout.body_h - 2.0),
                     None,
                     None,
                 )
-                .size(bin_w * 1.36, 18.0)
+                .size(layout.bin_w * 1.36, 18.0)
                 .radius(9.0)
                 .fill(p.shadow.ink().alpha(0.35)),
         )
         .child(body)
         .child(
             el().key("throw/bin-rim")
-                .pin(Some(cx - bin_w / 2.0), Some(0.0), None, None)
-                .size(bin_w, rim_h)
-                .radius(rim_h / 2.0)
+                .pin(Some(cx - layout.bin_w / 2.0), Some(0.0), None, None)
+                .size(layout.bin_w, layout.rim_h)
+                .radius(layout.rim_h / 2.0)
                 .fill(p.accent_hover.ink())
                 .border(2.0, p.accent_active.ink()),
         )
         .child(
             el().key("throw/bin-opening")
-                .pin(Some(cx - bin_w * 0.36), Some(rim_h * 0.28), None, None)
-                .size(bin_w * 0.72, rim_h * 0.44)
-                .radius(rim_h * 0.22)
+                .pin(
+                    Some(cx - layout.opening_w / 2.0),
+                    Some(layout.rim_h * 0.5 - opening_h / 2.0),
+                    None,
+                    None,
+                )
+                .size(layout.opening_w, opening_h)
+                .radius(opening_h / 2.0)
                 .fill(p.surface_inset.ink().alpha(0.92)),
         )
 }
 
-fn ball_view(
-    game: &ThrowGame,
-    width: f32,
-    height: f32,
+fn ball_shape(
+    center: [f32; 2],
+    viewport: (f32, f32),
     ball_d: f32,
     paper: theme::Color,
     p: &theme::Palette,
+    spin: f32,
+    scale: f32,
 ) -> El {
-    let left = game.engine.ball[0] * width - ball_d / 2.0;
-    let top = game.engine.ball[1] * height - ball_d / 2.0;
+    let (width, height) = viewport;
+    let left = center[0] * width - ball_d / 2.0;
+    let top = center[1] * height - ball_d / 2.0;
     let crease_color = p.shadow.ink().alpha(0.3);
     el().key("throw/ball")
         .pin(Some(left), Some(top), None, None)
@@ -842,8 +1233,9 @@ fn ball_view(
         .radius(ball_d / 2.0)
         .fill(paper.ink())
         .border(2.0, p.border.ink())
-        .rotate(game.engine.spin)
+        .rotate(spin)
         .origin(0.5, 0.5)
+        .scale(scale)
         .child(
             el().pin(Some(ball_d * 0.22), Some(ball_d * 0.3), None, None)
                 .size(ball_d * 0.4, (ball_d * 0.05).max(2.0))
@@ -872,97 +1264,214 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
-    fn fly_until_done(engine: &mut ThrowEngine) -> Option<ThrowOutcome> {
-        for _ in 0..120 {
-            if let Some(outcome) = engine.outcome {
-                return Some(outcome);
+    const VIEWPORT: (f32, f32) = (1200.0, 800.0);
+
+    fn swipe(engine: &mut ThrowEngine, dx: f32, dy: f32) -> bool {
+        engine.begin_drag(0.5, 0.6);
+        engine.update_drag(0.5 + dx, 0.6 + dy);
+        engine.end_drag()
+    }
+
+    fn fly_until_settled(engine: &mut ThrowEngine, viewport: (f32, f32)) -> Option<ThrowOutcome> {
+        for _ in 0..800 {
+            if engine.phase != ThrowPhase::Flying {
+                return engine.outcome;
             }
-            engine.step(0.02);
+            engine.step(293.0 / 1000.0, viewport);
         }
         engine.outcome
     }
 
-    fn swipe(engine: &mut ThrowEngine, start: [f32; 2], end: [f32; 2]) -> bool {
-        engine.begin_drag(start[0], start[1]);
-        engine.update_drag(end[0], end[1]);
-        engine.end_drag()
+    fn element_center(rt: &Runtime<ThrowGame>, key: &str) -> (f32, f32) {
+        let element = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"));
+        let [x, y, w, h] = element.target;
+        (x + w / 2.0, y + h / 2.0)
     }
 
     #[test]
-    fn bin_offset_is_deterministic_and_never_centred() {
-        for seed in 0..500 {
-            let x = bin_x_for_seed(seed);
-            assert_eq!(x, bin_x_for_seed(seed));
-            let offset = (x - 0.5).abs();
-            assert!(
-                (0.034..=0.091).contains(&offset),
-                "offset {offset} for seed {seed}"
-            );
-        }
+    fn intro_plays_before_the_ball_is_ready() {
+        let mut engine = ThrowEngine::new();
+        assert_eq!(engine.phase, ThrowPhase::Ready);
+        engine.start_intro();
+        assert_eq!(engine.phase, ThrowPhase::Intro);
+        engine.advance_intro(0.4);
+        assert_eq!(engine.phase, ThrowPhase::Intro);
+        engine.advance_intro(0.5);
+        assert_eq!(engine.phase, ThrowPhase::Ready);
+        assert_eq!(engine.ball, BALL_START);
+        assert_eq!(engine.misses, 0);
     }
 
     #[test]
-    fn straight_up_swipe_scores_when_the_bin_is_centred() {
-        let mut engine = ThrowEngine::with_bin(0.5);
-        assert!(swipe(&mut engine, [0.5, 0.8], [0.5, 0.38]));
-        assert_eq!(engine.phase, ThrowPhase::Flying);
-        assert_eq!(fly_until_done(&mut engine), Some(ThrowOutcome::Scored));
+    fn aiming_during_intro_is_ignored() {
+        let mut engine = ThrowEngine::new();
+        engine.start_intro();
+        engine.begin_drag(0.5, 0.6);
+        assert_eq!(engine.phase, ThrowPhase::Intro);
+        assert!(engine.aim_velocity().is_none());
+    }
+
+    #[test]
+    fn bin_sits_on_the_right_side_of_the_viewport() {
+        let width = 1200.6567_f32;
+        let layout = bin_layout(BIN_X, width, 800.0);
+        assert!(layout.cx > width * 0.7);
+        assert!(layout.mouth_y == BIN_MOUTH_Y * 800.0);
+        assert!(layout.opening_w < layout.bin_w);
+    }
+
+    #[test]
+    fn aimed_throw_scores_in_the_right_side_bin() {
+        let mut engine = ThrowEngine::with_bin(BIN_X);
+        assert!(swipe(&mut engine, 0.0569, -0.42));
+        assert_eq!(
+            fly_until_settled(&mut engine, VIEWPORT),
+            Some(ThrowOutcome::Scored)
+        );
         assert_eq!(engine.phase, ThrowPhase::Scored);
+        assert_eq!(engine.misses, 0);
     }
 
     #[test]
-    fn weak_throw_falls_short_and_misses() {
-        let mut engine = ThrowEngine::with_bin(0.5);
-        assert!(swipe(&mut engine, [0.5, 0.8], [0.5, 0.6]));
-        assert_eq!(fly_until_done(&mut engine), Some(ThrowOutcome::Missed));
-        assert_eq!(engine.phase, ThrowPhase::Missed);
-    }
-
-    #[test]
-    fn overstrong_throw_exits_the_top_and_misses() {
-        let mut engine = ThrowEngine::with_bin(0.5);
-        assert!(swipe(&mut engine, [0.5, 0.8], [0.5, 0.3]));
-        assert_eq!(fly_until_done(&mut engine), Some(ThrowOutcome::Missed));
-    }
-
-    #[test]
-    fn straight_throw_misses_an_offset_bin_but_sideways_aim_scores() {
-        let mut straight = ThrowEngine::with_bin(0.58);
-        assert!(swipe(&mut straight, [0.5, 0.8], [0.5, 0.38]));
-        assert_eq!(fly_until_done(&mut straight), Some(ThrowOutcome::Missed));
-
-        let mut aimed = ThrowEngine::with_bin(0.58);
-        assert!(swipe(&mut aimed, [0.5, 0.8], [0.515, 0.38]));
-        assert_eq!(fly_until_done(&mut aimed), Some(ThrowOutcome::Scored));
-    }
-
-    #[test]
-    fn downward_or_tiny_drags_do_not_launch() {
-        let mut engine = ThrowEngine::with_bin(0.5);
-        assert!(!swipe(&mut engine, [0.5, 0.8], [0.5, 0.79]));
+    fn weak_throw_settles_on_screen_and_can_be_thrown_again() {
+        let mut engine = ThrowEngine::with_bin(BIN_X);
+        assert!(swipe(&mut engine, 0.0, -0.18));
+        assert_eq!(fly_until_settled(&mut engine, VIEWPORT), None);
         assert_eq!(engine.phase, ThrowPhase::Ready);
-        assert!(!swipe(&mut engine, [0.5, 0.8], [0.5, 0.85]));
-        assert_eq!(engine.phase, ThrowPhase::Ready);
+        assert_eq!(engine.misses, 1);
+        assert_eq!(engine.outcome, None);
+        assert_ne!(engine.ball, BALL_START, "the ball stays where it bounced");
+        let rest = engine.ball;
+        assert!(
+            rest[1] > 0.8,
+            "the miss should rest near the bottom: {rest:?}"
+        );
+
+        assert!(swipe(&mut engine, 0.0485, -0.48));
+        assert_eq!(engine.phase, ThrowPhase::Flying);
+        assert_eq!(
+            fly_until_settled(&mut engine, VIEWPORT),
+            Some(ThrowOutcome::Scored)
+        );
+        assert_eq!(engine.phase, ThrowPhase::Scored);
+        assert_eq!(engine.misses, 1, "the earlier miss is remembered");
+    }
+
+    #[test]
+    fn ball_bounces_off_the_screen_edges() {
+        let mut engine = ThrowEngine::with_bin(BIN_X);
+        assert!(swipe(&mut engine, 0.3, -0.42));
+        let (width, height) = VIEWPORT;
+        let radius = ball_diameter(height) * 0.5;
+        let mut bounced_x = false;
+        for _ in 0..50 {
+            if engine.phase != ThrowPhase::Flying {
+                break;
+            }
+            engine.step(0.01, VIEWPORT);
+            let x = engine.ball[0] * width;
+            let y = engine.ball[1] * height;
+            assert!(
+                (EDGE_MARGIN + radius - 0.5..=width - EDGE_MARGIN - radius + 0.5).contains(&x),
+                "ball left the horizontal screen bounds: {x}"
+            );
+            assert!(
+                (EDGE_MARGIN + radius - 0.5..=height - EDGE_MARGIN - radius + 0.5).contains(&y),
+                "ball left the vertical screen bounds: {y}"
+            );
+            if engine.velocity[0] < -0.01 {
+                bounced_x = true;
+            }
+        }
+        assert!(bounced_x, "the ball should bounce off the right wall");
+    }
+
+    #[test]
+    fn ball_bounces_on_a_bin_rim_edge() {
+        let mut engine = ThrowEngine::with_bin(0.5);
+        let (width, height) = VIEWPORT;
+        let layout = bin_layout(0.5, width, height);
+        let radius = ball_diameter(height) * 0.5;
+        let rim_left_center =
+            ((layout.cx - layout.bin_w * 0.5) + (layout.cx - layout.opening_w * 0.5)) * 0.5;
+        let rim_top = layout.mouth_y - layout.rim_h * 0.5;
+        engine.phase = ThrowPhase::Flying;
+        engine.ball = [rim_left_center / width, (rim_top - radius - 3.0) / height];
+        engine.velocity = [0.0, 0.3];
+        let mut bounced_up = false;
+        for _ in 0..60 {
+            engine.step(0.01, VIEWPORT);
+            if engine.velocity[1] < -0.05 {
+                bounced_up = true;
+                break;
+            }
+        }
+        assert!(bounced_up, "the ball should bounce upward off the rim");
+    }
+
+    #[test]
+    fn ball_bounces_on_the_bin_body_wall() {
+        let mut engine = ThrowEngine::with_bin(0.5);
+        let (width, height) = VIEWPORT;
+        let layout = bin_layout(0.5, width, height);
+        let radius = ball_diameter(height) * 0.5;
+        let body_left = layout.cx - layout.body_w * 0.5;
+        engine.phase = ThrowPhase::Flying;
+        engine.ball = [
+            (body_left - radius - 2.0) / width,
+            (layout.mouth_y + layout.body_h * 0.35) / height,
+        ];
+        engine.velocity = [0.4, 0.0];
+        let mut bounced_back = false;
+        for _ in 0..30 {
+            engine.step(0.01, VIEWPORT);
+            if engine.velocity[0] < -0.01 {
+                bounced_back = true;
+                break;
+            }
+        }
+        assert!(bounced_back, "the ball should bounce off the bin wall");
+    }
+
+    #[test]
+    fn circle_rect_collision_reflects_and_pushes_out() {
+        let mut pos = [15.0, 0.0];
+        let mut vel = [100.0, 0.0];
+        let hit = collide_rect(
+            &mut pos,
+            &mut vel,
+            6.0,
+            [20.0, -50.0, 40.0, 100.0],
+            0.5,
+            1.0,
+        );
+        assert!(hit);
+        assert!(pos[0] <= 14.0 + 1e-4, "pushed out: {}", pos[0]);
+        assert!(vel[0] < 0.0, "normal velocity reversed: {}", vel[0]);
     }
 
     #[test]
     fn aiming_shows_a_preview_and_abort_returns_to_ready() {
-        let mut engine = ThrowEngine::with_bin(0.5);
-        assert!(engine.preview_path().is_empty());
-        engine.begin_drag(0.5, 0.8);
+        let mut engine = ThrowEngine::with_bin(BIN_X);
+        assert!(engine.preview_path(VIEWPORT).is_empty());
+        engine.begin_drag(0.5, 0.6);
         assert_eq!(engine.phase, ThrowPhase::Aiming);
-        engine.update_drag(0.5, 0.38);
+        engine.update_drag(0.53, 0.2);
         assert!(engine.aim_velocity().is_some());
-        assert!(!engine.preview_path().is_empty());
-        assert_eq!(engine.drag_point(), Some([0.5, 0.38]));
+        assert!(!engine.preview_path(VIEWPORT).is_empty());
+        assert_eq!(engine.drag_point(), Some([0.53, 0.2]));
         engine.abort_drag();
         assert_eq!(engine.phase, ThrowPhase::Ready);
-        assert!(engine.preview_path().is_empty());
+        assert!(engine.preview_path(VIEWPORT).is_empty());
     }
 
     #[test]
     fn cancelling_reports_cancelled_once_without_touching_the_engine_outcome() {
-        let mut game = ThrowGame::preview(Appearance::Dark, 0.5);
+        let mut game = ThrowGame::preview(Appearance::Dark, BIN_X);
         game.cancel();
         assert_eq!(game.last_outcome, Some(ThrowOutcome::Cancelled));
         assert_eq!(game.engine.phase, ThrowPhase::Done);
@@ -971,8 +1480,21 @@ mod tests {
     }
 
     #[test]
+    fn escape_key_cancels_the_attempt() {
+        let mut game = ThrowGame::preview(Appearance::Dark, BIN_X);
+        let mut tx = Tx::default();
+        let event = KeyEvent {
+            key: Key::Escape,
+            mods: rune::Mods::NONE,
+        };
+        assert!(on_key(&mut game, &event, &mut tx));
+        assert_eq!(game.last_outcome, Some(ThrowOutcome::Cancelled));
+        assert_eq!(game.engine.phase, ThrowPhase::Done);
+    }
+
+    #[test]
     fn overlay_view_renders_the_stage_hud_bin_and_ball() {
-        let game = ThrowGame::preview(Appearance::Dark, 0.5);
+        let game = ThrowGame::preview(Appearance::Dark, BIN_X);
         let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
         let _ = rt.frame(0.0);
         for key in [
@@ -991,31 +1513,73 @@ mod tests {
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
+        let bin = rt.find("throw/bin").expect("bin mounted");
+        assert!(bin.0 > 1200.0 * 0.7, "bin is on the right: {bin:?}");
     }
 
-    fn element_center(rt: &Runtime<ThrowGame>, key: &str) -> (f32, f32) {
-        let element = rt
-            .elements()
-            .into_iter()
-            .find(|element| element.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("missing {key}"));
-        let [x, y, w, h] = element.target;
-        (x + w / 2.0, y + h / 2.0)
+    #[test]
+    fn intro_view_animates_the_file_sheet_into_the_ball() {
+        let mut game = ThrowGame::preview(Appearance::Light, BIN_X);
+        game.engine.start_intro();
+        game.engine.intro_t = 0.25;
+        let mut rt = Runtime::new(game, view, (2400.0 / 2.0, 450.0), Env::new(false, 1.0));
+        let _ = rt.frame(0.0);
+        // Viewport is 1200x450; the sheet and target name are visible during the intro.
+        assert!(rt.find("throw/sheet").is_some());
+        assert!(rt.find("throw/sheet-name").is_some());
+        assert!(rt.find("throw/intro").is_some());
+    }
+
+    #[test]
+    fn retry_hint_appears_after_a_miss_and_disappears_while_aiming() {
+        let mut game = ThrowGame::preview(Appearance::Dark, BIN_X);
+        game.engine.misses = 1;
+        let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
+        let _ = rt.frame(0.0);
+        assert!(rt.find("throw/retry").is_some());
+        rt.pointer_move(600.0, 640.0);
+        rt.pointer_down(600.0, 640.0);
+        let _ = rt.frame(0.016);
+        rt.pointer_move(640.0, 560.0);
+        let _ = rt.frame(0.032);
+        assert_eq!(rt.state.engine.phase, ThrowPhase::Aiming);
+        assert!(rt.find("throw/retry").is_none());
+    }
+
+    #[test]
+    fn overlay_view_renders_aim_preview_and_result_card() {
+        let mut game = ThrowGame::preview(Appearance::Light, BIN_X);
+        game.engine.begin_drag(0.5, 0.6);
+        game.engine.update_drag(0.53, 0.2);
+        let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
+        let _ = rt.frame(0.0);
+        assert!(rt.find("throw/aim-0").is_some());
+        assert!(rt.find("throw/aim-point").is_some());
+
+        let mut game = ThrowGame::preview(Appearance::Dark, BIN_X);
+        game.engine.phase = ThrowPhase::Scored;
+        game.engine.outcome = Some(ThrowOutcome::Scored);
+        game.result_age = 0.1;
+        let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
+        let _ = rt.frame(0.0);
+        assert!(rt.find("throw/result").is_some());
+        assert!(rt.find("throw/ball").is_none());
+        assert!(rt.find("throw/cancel").is_none());
     }
 
     #[test]
     fn headless_drag_launches_the_ball() {
-        let game = ThrowGame::preview(Appearance::Dark, 0.5);
+        let game = ThrowGame::preview(Appearance::Dark, BIN_X);
         let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
         let _ = rt.frame(0.0);
         rt.pointer_move(600.0, 640.0);
         rt.pointer_down(600.0, 640.0);
         let _ = rt.frame(0.016);
-        rt.pointer_move(600.0, 560.0);
+        rt.pointer_move(640.0, 560.0);
         let _ = rt.frame(0.032);
-        rt.pointer_move(600.0, 304.0);
+        rt.pointer_move(700.0, 304.0);
         let _ = rt.frame(0.048);
-        rt.pointer_up(600.0, 304.0);
+        rt.pointer_up(700.0, 304.0);
         let _ = rt.frame(0.064);
         assert_eq!(rt.state.engine.phase, ThrowPhase::Flying);
         assert!(rt.state.engine.velocity[1] < 0.0);
@@ -1023,7 +1587,7 @@ mod tests {
 
     #[test]
     fn headless_cancel_button_reports_cancelled() {
-        let game = ThrowGame::preview(Appearance::Dark, 0.5);
+        let game = ThrowGame::preview(Appearance::Dark, BIN_X);
         let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
         let _ = rt.frame(0.0);
         let (x, y) = element_center(&rt, "throw/cancel");
@@ -1034,39 +1598,5 @@ mod tests {
         let _ = rt.frame(0.032);
         assert_eq!(rt.state.last_outcome, Some(ThrowOutcome::Cancelled));
         assert_eq!(rt.state.engine.phase, ThrowPhase::Done);
-    }
-
-    #[test]
-    fn escape_key_cancels_the_attempt() {
-        let mut game = ThrowGame::preview(Appearance::Dark, 0.5);
-        let mut tx = Tx::default();
-        let event = KeyEvent {
-            key: Key::Escape,
-            mods: rune::Mods::NONE,
-        };
-        assert!(on_key(&mut game, &event, &mut tx));
-        assert_eq!(game.last_outcome, Some(ThrowOutcome::Cancelled));
-        assert_eq!(game.engine.phase, ThrowPhase::Done);
-    }
-
-    #[test]
-    fn overlay_view_renders_aim_preview_and_result_card() {
-        let mut game = ThrowGame::preview(Appearance::Light, 0.5);
-        game.engine.begin_drag(0.5, 0.8);
-        game.engine.update_drag(0.5, 0.38);
-        let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
-        let _ = rt.frame(0.0);
-        assert!(rt.find("throw/aim-0").is_some());
-        assert!(rt.find("throw/aim-point").is_some());
-
-        let mut game = ThrowGame::preview(Appearance::Dark, 0.5);
-        game.engine.phase = ThrowPhase::Scored;
-        game.engine.outcome = Some(ThrowOutcome::Scored);
-        game.result_age = 0.1;
-        let mut rt = Runtime::new(game, view, (1200.0, 800.0), Env::new(true, 1.0));
-        let _ = rt.frame(0.0);
-        assert!(rt.find("throw/result").is_some());
-        assert!(rt.find("throw/ball").is_none());
-        assert!(rt.find("throw/cancel").is_none());
     }
 }

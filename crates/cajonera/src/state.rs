@@ -1128,11 +1128,10 @@ impl AppState {
             self.push_toast(t("throw.unavailable"));
             return;
         }
-        let target = throw_target_label(&sources);
+        let (target, sheet_label) = throw_target_labels(&sources);
         let appearance = self.appearance();
-        let seed = crate::throw::next_seed();
         self.throw.pending = Some(crate::throw::PendingThrow { sources, directory });
-        overlay.update(move |game, _| game.begin(appearance, seed, target));
+        overlay.update(move |game, _| game.begin(appearance, target, sheet_label));
         overlay.show();
         overlay.request_keys();
     }
@@ -1905,16 +1904,21 @@ fn paste_request(clipboard: &ClipboardState, directory: PathBuf) -> Option<FsOpR
     })
 }
 
-fn throw_target_label(sources: &[PathBuf]) -> String {
+fn throw_target_labels(sources: &[PathBuf]) -> (String, String) {
     if let [path] = sources {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| path.display().to_string());
-        return t_args("throw.target.name", &[("name", name)]);
+        let label = t_args("throw.target.name", &[("name", name.clone())]);
+        return (label, name);
     }
-    crate::i18n::plural("throw.target.many", sources.len() as u64)
+    let count = sources.len();
+    (
+        crate::i18n::plural("throw.target.many", count as u64),
+        format!("×{count}"),
+    )
 }
 
 /// An in-place operation (trash, delete) over `sources` inside `directory`.
@@ -2565,23 +2569,18 @@ mod tests {
         let directory = std::env::temp_dir().join("cajonera-throw-state-test");
         let sources = vec![directory.join("a.txt"), directory.join("b.txt")];
 
-        for outcome in [
-            crate::throw::ThrowOutcome::Cancelled,
-            crate::throw::ThrowOutcome::Missed,
-        ] {
-            let mut state = core_state();
-            state.throw.pending = Some(crate::throw::PendingThrow {
-                sources: sources.clone(),
-                directory: directory.clone(),
-            });
-            state.finish_throw(outcome);
-            assert!(state.throw.pending.is_none());
-            assert!(
-                state.ops.is_empty(),
-                "{outcome:?} must not start an operation"
-            );
-            assert_eq!(state.next_op, 0);
-        }
+        let mut state = core_state();
+        state.throw.pending = Some(crate::throw::PendingThrow {
+            sources: sources.clone(),
+            directory: directory.clone(),
+        });
+        state.finish_throw(crate::throw::ThrowOutcome::Cancelled);
+        assert!(state.throw.pending.is_none());
+        assert!(
+            state.ops.is_empty(),
+            "cancelling must not start an operation"
+        );
+        assert_eq!(state.next_op, 0);
 
         let mut state = core_state();
         state.throw.pending = Some(crate::throw::PendingThrow {

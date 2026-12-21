@@ -393,6 +393,6 @@
   "throw.target.many.one": "{{count}} item selected",
   "throw.target.many.other": "{{count}} items selected",
   "throw.result.scored": "Nice shot! Sending to Trash…",
-  "throw.result.missed": "Missed! Nothing was moved",
+  "throw.retry": "Missed! Drag to throw again",
   "throw.unavailable": "The desktop throw overlay is not available"
 }

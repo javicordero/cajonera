@@ -393,6 +393,6 @@
   "throw.target.many.one": "{{count}} elemento seleccionado",
   "throw.target.many.other": "{{count}} elementos seleccionados",
   "throw.result.scored": "¡Encestado! Enviando a la papelera…",
-  "throw.result.missed": "¡Fallaste! No se movió nada",
+  "throw.retry": "¡Fallaste! Arrastra para volver a lanzar",
   "throw.unavailable": "La superposición de lanzamiento no está disponible en el escritorio"
 }
