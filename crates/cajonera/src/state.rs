@@ -243,6 +243,9 @@ pub struct AppState {
     pub clipboard_revision: u64,
     /// Running operations by id, with the kind that labels progress.
     pub ops: HashMap<u64, OpKind>,
+    /// Throw-to-Trash operations that stay out of the status bar, task count,
+    /// tab busy mark and completion toast; their errors still surface.
+    pub quiet_ops: HashSet<u64>,
     /// Next operation id. Seeded from the journal recovery so ids never repeat
     /// across launches (each id names one journal file).
     pub next_op: u64,
@@ -956,12 +959,25 @@ impl AppState {
         }
     }
 
-    /// Run one filesystem operation in the core.
+    /// Run one filesystem operation in the core with its normal progress and
+    /// completion feedback.
     pub fn run_op(&mut self, request: FsOpRequest) -> Option<u64> {
+        self.run_op_inner(request, false)
+    }
+
+    /// Run a throw-to-trash operation without status bar progress, task count,
+    /// tab busy mark or completion/cancellation toast.
+    pub fn run_quiet_op(&mut self, request: FsOpRequest) -> Option<u64> {
+        self.run_op_inner(request, true)
+    }
+
+    fn run_op_inner(&mut self, request: FsOpRequest, quiet: bool) -> Option<u64> {
         let id = self.next_op.max(1);
         self.next_op = id.saturating_add(1);
         self.ops.insert(id, request.kind);
-        if let Some(tab) = self.workspace.active_tab().map(|tab| tab.id) {
+        if quiet {
+            self.quiet_ops.insert(id);
+        } else if let Some(tab) = self.workspace.active_tab().map(|tab| tab.id) {
             self.op_tabs.insert(id, tab);
             self.refresh_tab_status();
         }
@@ -981,8 +997,11 @@ impl AppState {
         }) {
             // The core is gone (shutdown or a failed start): do not leave the
             // operation looking alive forever.
-            self.push_toast(t("ops.error.unknown"));
+            if !quiet {
+                self.push_toast(t("ops.error.unknown"));
+            }
             self.ops.remove(&id);
+            self.quiet_ops.remove(&id);
             self.op_tabs.remove(&id);
             self.op_roots.remove(&id);
             self.refresh_tab_status();
@@ -994,8 +1013,22 @@ impl AppState {
     /// Forget one finished operation and refresh the tab busy marks.
     pub fn finish_op(&mut self, id: u64) {
         self.ops.remove(&id);
+        self.quiet_ops.remove(&id);
         self.op_tabs.remove(&id);
         self.refresh_tab_status();
+    }
+
+    /// Whether an operation is a silent throw-to-trash operation.
+    pub fn is_quiet_op(&self, id: u64) -> bool {
+        self.quiet_ops.contains(&id)
+    }
+
+    /// Running operations that should be represented in the task count.
+    pub fn visible_tasks(&self) -> u32 {
+        self.ops
+            .keys()
+            .filter(|id| !self.quiet_ops.contains(id))
+            .count() as u32
     }
 
     /// Selected paths of the active pane, in listing order.
@@ -1155,7 +1188,7 @@ impl AppState {
         }
         if let Some(request) = selection_request(OpKind::Trash, pending.sources, pending.directory)
         {
-            self.run_op(request);
+            self.run_quiet_op(request);
         }
     }
 
@@ -2585,6 +2618,8 @@ mod tests {
         assert!(state.throw.pending.is_none());
         assert_eq!(state.ops.len(), 1);
         assert_eq!(state.ops.values().next(), Some(&OpKind::Trash));
+        assert_eq!(state.visible_tasks(), 0, "throw jobs have no task count");
+        assert!(state.quiet_ops.contains(&1));
     }
 
     #[test]

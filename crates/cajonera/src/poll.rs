@@ -457,16 +457,18 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 }
                 _ => None,
             };
-            state.shell.status.operation = Some(OpProgressView {
-                id: progress.id.0,
-                operation: label,
-                done: progress.files_done,
-                total: progress.files_total,
-                percent,
-                current: Some(progress.current.display().to_string()),
-                cancellable: true,
-            });
-            state.shell.status.tasks = state.ops.len() as u32;
+            if !state.is_quiet_op(progress.id.0) {
+                state.shell.status.operation = Some(OpProgressView {
+                    id: progress.id.0,
+                    operation: label,
+                    done: progress.files_done,
+                    total: progress.files_total,
+                    percent,
+                    current: Some(progress.current.display().to_string()),
+                    cancellable: true,
+                });
+                state.shell.status.tasks = state.visible_tasks();
+            }
             true
         }
         UiEvent::OpConflict(conflict) => {
@@ -481,6 +483,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             true
         }
         UiEvent::OpFinished(outcome) => {
+            let quiet = state.is_quiet_op(outcome.id.0);
             if state.op_roots.remove(&outcome.id.0).is_some() {
                 state.send(Command::UnregisterOpRoots { id: outcome.id });
             }
@@ -502,8 +505,10 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 state.dirty_panes.extend(state.visible_panes());
             }
             state.finish_op(outcome.id.0);
-            state.shell.status.operation = None;
-            state.shell.status.tasks = state.ops.len() as u32;
+            if !quiet {
+                state.shell.status.operation = None;
+                state.shell.status.tasks = state.visible_tasks();
+            }
             let message = match outcome.status {
                 OpStatus::Completed => i18n::t_args(
                     "ops.progress.done",
@@ -531,7 +536,13 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     )
                 }
             };
-            state.push_toast(message);
+            // Throw-to-trash is intentionally silent on success or cancellation;
+            // only real errors/partial failures still surface.
+            let silent =
+                quiet && !matches!(outcome.status, OpStatus::Failed) && outcome.errors.is_empty();
+            if !silent {
+                state.push_toast(message);
+            }
             true
         }
         UiEvent::ThumbReady {
@@ -1200,6 +1211,62 @@ mod tests {
             source: cajonera_core::MimeSource::Extension,
         });
         entry
+    }
+
+    #[test]
+    fn throw_operation_progress_and_completion_stay_out_of_the_ui() {
+        use cajonera_core::{OpId, OpOutcome, OpPhase, OpProgress, OpStatus};
+        let mut state = state_with_pane();
+        let id = 41u64;
+        state.ops.insert(id, cajonera_core::OpKind::Trash);
+        state.quiet_ops.insert(id);
+
+        let progress = |done| {
+            UiEvent::OpProgress(OpProgress {
+                id: OpId(id),
+                phase: OpPhase::Running,
+                files_done: done,
+                files_total: Some(1),
+                bytes_done: 0,
+                bytes_total: None,
+                current: PathBuf::from("a.txt"),
+                errors: 0,
+            })
+        };
+        apply_event(&mut state, progress(0));
+        assert!(state.shell.status.operation.is_none());
+        assert_eq!(state.shell.status.tasks, 0);
+
+        let finished = |status, done, errors| {
+            UiEvent::OpFinished(OpOutcome {
+                id: OpId(id),
+                status,
+                files_done: done,
+                bytes_done: 0,
+                errors,
+                elapsed: std::time::Duration::from_millis(1),
+            })
+        };
+        apply_event(&mut state, finished(OpStatus::Completed, 1, Vec::new()));
+        assert!(state.toasts.is_empty(), "toasts: {:?}", state.toasts);
+        assert!(state.shell.overlays.toasts.is_empty());
+        assert!(state.ops.is_empty());
+        assert!(state.quiet_ops.is_empty());
+
+        // Normal operations retain their usual completion toast.
+        state.ops.insert(42, cajonera_core::OpKind::Trash);
+        apply_event(
+            &mut state,
+            UiEvent::OpFinished(OpOutcome {
+                id: OpId(42),
+                status: OpStatus::Completed,
+                files_done: 1,
+                bytes_done: 0,
+                errors: Vec::new(),
+                elapsed: std::time::Duration::from_millis(1),
+            }),
+        );
+        assert!(!state.toasts.is_empty());
     }
 
     #[test]
