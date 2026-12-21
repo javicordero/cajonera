@@ -519,22 +519,24 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 
 ### 4.18 Throw to Trash (desktop overlay)
 
-- The file and folder context menu offers **Throw to Trash** alongside **Move to Trash** when the selection is non-empty. The menu item is localized (Spanish: "Eliminar tirando").
+- The file and folder context menu offers **Throw to Trash** alongside **Move to Trash** when the selection is non-empty. The menu item is localized (Spanish: "Lanzar a la papelera").
 - Choosing it opens a transparent, full-screen, non-activating desktop overlay (Wayland layer-shell on KDE Plasma) instead of a normal application window: the desktop stays visible behind it and no taskbar or Alt+Tab entry appears. The overlay is created with the app and shown only for the attempt.
 - In Details, List and Grid, the clicked entry folds in its own slot using the same thumbnail, theme icon, custom folder art or fallback glyph. The name fades out. A paper ball forms there and travels to a launch position in the lower part of the screen. The wire-mesh basket sits on the right. Each new round varies both positions, with four basket columns, four rim heights, four horizontal separations and four launch heights. Neither object repeats its previous starting height. A miss keeps the same basket for the retry. Cancellation restores the entry. For multiple selections the clicked entry represents the group.
 - The layer uses the difference between the menu activation point and the first overlay pointer event to translate window coordinates to desktop points. Motion during mapping can shift the handoff. Without a pointer pair (e.g. keyboard activation) it uses window-local coordinates; if the icon is offscreen it falls back to the screen centre.
+- The overlay chrome is minimal: only a circular **X** button centered at the top and a compact hint directly below it reading “Pulsa Esc para salir” (English: “Press Esc to exit”). There is no title card, target label, trajectory text, retry count, score card or other alert.
 - Dragging upward and releasing throws the ball; while aiming, a dotted trajectory preview follows the drag, including predicted bounces.
-- The ball follows a 2D trajectory with gravity, linear air resistance, damped screen-edge bounces, and solid collisions with the bin's rim bars, body walls and bottom. It loses energy and settles where it stops; a throw that settles without scoring increments the miss count, keeps the overlay open, shows a retry hint, and lets the player drag the resting ball to throw it again. The earlier misses do not touch the selection.
-- The ball scores only while descending through the open bin mouth and fitting inside the opening width. Scoring shows a success message briefly, then hides the overlay and queues the normal **Trash** operation for the selection captured when the menu item was chosen.
-- Cancelling (`Esc`, right-click, or the visible **Cancel** button) hides the overlay without touching any file; since misses keep the overlay open, simply stopping after a miss leaves every source untouched too. A failed overlay surface reports that the desktop overlay is unavailable and leaves the selection intact.
+- The ball follows a 2D trajectory with gravity, linear air resistance, damped screen-edge bounces, and solid collisions with the bin's rim bars, body walls and bottom. It loses energy and settles where it stops; a throw that settles without scoring keeps the overlay open and lets the player drag the resting ball to throw it again. Earlier misses do not touch the selection.
+- The ball scores only while descending through the open bin mouth and fitting inside the opening width. Scoring holds the playfield briefly, then hides the overlay and queues the normal **Trash** operation for the selection captured when the menu item was chosen.
+- Cancelling (`Esc`, right-click, or the visible **X** button) hides the overlay without touching any file; since misses keep the overlay open, simply stopping after a miss leaves every source untouched too. A failed overlay surface reports that the desktop overlay is unavailable and leaves the selection intact.
 - No shortcut is bound; the feature is mouse/touch driven.
 
 **Acceptance criteria**
 - **Throw to Trash** appears only with a non-empty selection and applies to the right-clicked selection (single item or multi-selection).
-- The target sheet animates into the ball, and the bin is rendered on the right side of the screen.
+- The clicked entry folds into the ball in place, and the bin is rendered on the right side of the screen.
 - A scored throw moves exactly the captured selection to the Trash; a missed (settled or never thrown) or cancelled attempt leaves every source untouched.
 - The ball bounces off the screen edges and off the bin rim/body edges, stays where it stops after a miss, and can be thrown again.
-- Cancelling with `Esc`, right-click or **Cancel** always closes the overlay without starting an operation.
+- The overlay shows only the playfield plus the centered top **X** button and its Esc hint; no alerts, score messages, retry text or counts are drawn.
+- Cancelling with `Esc`, right-click or the **X** button always closes the overlay without starting an operation.
 - No normal window is opened; only the transparent full-screen overlay is shown for the attempt.
 
 ---
