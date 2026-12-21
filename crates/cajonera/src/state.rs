@@ -1129,11 +1129,33 @@ impl AppState {
             return;
         }
         let (target, sheet_label) = throw_target_labels(&sources);
+        let (file_icon, target_is_dir) = self.throw_file_preview(&sources);
         let appearance = self.appearance();
         self.throw.pending = Some(crate::throw::PendingThrow { sources, directory });
-        overlay.update(move |game, _| game.begin(appearance, target, sheet_label));
+        overlay.update(move |game, _| {
+            game.begin(appearance, target, sheet_label, file_icon, target_is_dir)
+        });
         overlay.show();
         overlay.request_keys();
+    }
+
+    /// Real file icon/thumbnail and directory flag for the throw intro animation.
+    fn throw_file_preview(&self, sources: &[PathBuf]) -> (Option<rune::Pixels>, bool) {
+        let Some(path) = sources.first() else {
+            return (None, false);
+        };
+        let Some(entry) = self
+            .files_pane()
+            .and_then(|files| files.entries().iter().find(|entry| &entry.path == path))
+        else {
+            return (None, false);
+        };
+        let is_dir = entry.kind.is_dir();
+        let icon = self
+            .thumbnail(entry)
+            .map(|thumbnail| thumbnail.0)
+            .or_else(|| self.icon(entry, 96.0));
+        (icon, is_dir)
     }
 
     /// Consume the overlay outcome: only a scored throw queues the Trash job.

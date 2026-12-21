@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use rune::{
     AppHandle, Availability, Cx, Drag, El, Key, KeyEvent, OverlayHandle, OverlayInput,
-    OverlayOptions, OverlayPlacement, OverlaySpec, Phase, PointerPress, Tx, WaylandLayer, col, el,
-    row,
+    OverlayOptions, OverlayPlacement, OverlaySpec, Phase, Pixels, PointerPress, SurfaceFit, Tx,
+    WaylandLayer, col, el, row,
 };
 
 use crate::i18n::t;
@@ -22,11 +22,27 @@ use crate::theme::{self, Appearance};
 use crate::views::icons;
 use crate::views::{Ink, glyph, txt};
 
+/// Realistic crumpled paper ball illustration used for the throw game.
+static CRUMPLED_BALL: rune::Icon = rune::Icon {
+    name: "cajonera-crumpled-ball",
+    view: 120.0,
+    body: r##"<defs><radialGradient id="ballShade" cx="33%" cy="27%" r="80%"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.46"/><stop offset="0.46" stop-color="#FFFFFF" stop-opacity="0.05"/><stop offset="0.78" stop-color="#4A3B2A" stop-opacity="0.12"/><stop offset="1" stop-color="#2B2117" stop-opacity="0.42"/></radialGradient></defs><polygon points="63.4,3.5 78.2,12.8 91.7,17.6 101.3,30.2 109.8,41.4 113.1,57.9 109.1,72.4 101.9,92.4 92.3,104.7 76.5,107.6 57.9,114.1 42.1,111.3 26.4,100.4 16.4,89.3 7.9,76.4 9.4,61.3 7.6,43.2 17.4,28.2 30.7,17.9 41.6,11.1" fill="#847054"/><g stroke="#6D5A43" stroke-opacity="0.34" stroke-width="0.42" stroke-linejoin="round"><polygon points="62.3,40.8 63.7,4.8 77.4,13.4" fill="#FCF7EE"/><polygon points="62.4,42.0 77.5,14.6 68.0,44.8" fill="#E2D9CA"/><polygon points="68.8,44.1 78.3,13.9 90.6,18.2" fill="#FCF6ED"/><polygon points="69.5,44.6 91.3,18.7 100.1,30.3" fill="#E2D8CA"/><polygon points="69.0,45.6 99.7,31.3 76.9,51.1" fill="#CFC5B5"/><polygon points="78.0,50.9 100.8,31.2 108.6,41.4" fill="#E9E2D6"/><polygon points="78.4,51.7 108.9,42.2 112.0,57.3" fill="#CABFAE"/><polygon points="77.6,52.5 111.3,58.0 84.1,67.5" fill="#D3C9B8"/><polygon points="85.0,68.1 112.2,58.6 108.4,71.9" fill="#C4B8A7"/><polygon points="84.7,69.0 108.1,72.8 101.6,91.1" fill="#CCBFAC"/><polygon points="83.7,69.1 100.5,91.2 73.4,75.4" fill="#BDB09D"/><polygon points="74.2,77.0 100.3,92.2 91.9,103.0" fill="#9C8B74"/><polygon points="73.2,77.6 90.9,103.6 77.0,106.2" fill="#A3937D"/><polygon points="72.1,76.1 76.0,105.9 62.0,79.3" fill="#C4B8A3"/><polygon points="61.6,80.4 75.6,107.0 58.5,112.9" fill="#CFC3B0"/><polygon points="60.6,80.5 57.5,113.0 43.1,110.5" fill="#BFB2A0"/><polygon points="60.3,79.5 42.7,109.4 46.1,77.3" fill="#D1C7B7"/><polygon points="45.2,77.9 41.7,110.0 27.4,100.0" fill="#C7BAA6"/><polygon points="44.4,77.3 26.7,99.4 17.5,89.3" fill="#E5DDD0"/><polygon points="45.0,76.4 18.0,88.3 44.2,67.2" fill="#F3EADE"/><polygon points="43.1,67.2 16.9,88.3 9.2,76.4" fill="#F7F0E3"/><polygon points="42.9,66.4 9.0,75.6 10.4,61.9" fill="#FCF7EE"/><polygon points="43.8,65.6 11.2,61.2 37.8,51.5" fill="#E3DBCE"/><polygon points="36.7,50.8 10.2,60.5 8.5,43.9" fill="#FCF7EE"/><polygon points="36.9,49.9 8.8,43.0 17.7,29.3" fill="#FAF3E9"/><polygon points="38.2,49.9 19.0,29.3 49.8,44.2" fill="#F7F0E4"/><polygon points="49.5,43.3 18.7,28.4 30.9,19.0" fill="#FCF7EE"/><polygon points="50.2,42.8 31.6,18.5 41.6,12.2" fill="#FAF4E9"/><polygon points="51.1,43.5 42.5,12.9 60.9,41.9" fill="#F0E9DE"/><polygon points="61.2,40.7 42.8,11.8 62.7,4.8" fill="#FCF7EE"/><polygon points="60.5,61.5 61.9,43.4 67.4,46.2" fill="#F0E9DE"/><polygon points="60.9,61.7 67.9,46.5 75.7,52.0" fill="#D7CEBF"/><polygon points="61.4,62.4 76.1,52.6 82.6,67.6" fill="#C9BEAD"/><polygon points="61.3,63.0 82.5,68.3 72.2,74.5" fill="#E2DACD"/><polygon points="60.6,63.3 71.6,74.8 61.5,78.1" fill="#BEB19E"/><polygon points="59.9,63.4 60.8,78.1 46.7,75.9" fill="#D2C8B9"/><polygon points="59.4,63.0 46.2,75.6 45.4,66.4" fill="#DDD2C2"/><polygon points="59.2,62.3 45.2,65.7 39.2,51.5" fill="#E5DBCD"/><polygon points="59.4,61.7 39.4,50.9 51.0,45.2" fill="#FCF7EE"/><polygon points="60.1,61.4 51.6,45.0 61.4,43.4" fill="#F9F4EA"/></g><path d="M62.3 40.8 Q70.2 26.8 77.4 13.4 M68.0 44.8 Q65.3 44.9 62.4 42.0 M69.5 44.6 Q81.7 30.8 91.3 18.7 M76.9 51.1 Q72.2 48.1 69.0 45.6 M100.8 31.2 Q90.6 41.6 78.0 50.9 M84.1 67.5 Q81.8 58.8 77.6 52.5 M101.6 91.1 Q92.3 80.3 84.7 69.0 M77.0 106.2 Q74.1 91.7 73.2 77.6 M62.0 79.3 Q67.1 77.1 72.1 76.1 M42.7 109.4 Q43.8 94.6 46.1 77.3 M17.5 89.3 Q30.6 84.5 44.4 77.3 M43.1 67.2 Q30.9 76.6 16.9 88.3 M9.0 75.6 Q25.3 70.6 42.9 66.4 M37.8 51.5 Q24.8 55.9 11.2 61.2 M49.5 43.3 Q40.5 31.4 30.9 19.0 M60.9 41.9 Q56.1 43.8 51.1 43.5 M67.4 46.2 Q63.6 55.3 60.5 61.5 M67.9 46.5 Q65.2 54.2 60.9 61.7 M76.1 52.6 Q79.3 59.1 82.6 67.6 M59.9 63.4 Q61.3 69.8 60.8 78.1 M39.2 51.5 Q49.0 56.5 59.2 62.3 M60.1 61.4 Q56.0 52.1 51.6 45.0" fill="none" stroke="#66523D" stroke-opacity="0.36" stroke-width="0.72" stroke-linecap="round"/><polygon points="63.4,3.5 78.2,12.8 91.7,17.6 101.3,30.2 109.8,41.4 113.1,57.9 109.1,72.4 101.9,92.4 92.3,104.7 76.5,107.6 57.9,114.1 42.1,111.3 26.4,100.4 16.4,89.3 7.9,76.4 9.4,61.3 7.6,43.2 17.4,28.2 30.7,17.9 41.6,11.1" fill="url(#ballShade)"/><polygon points="63.4,3.5 78.2,12.8 91.7,17.6 101.3,30.2 109.8,41.4 113.1,57.9 109.1,72.4 101.9,92.4 92.3,104.7 76.5,107.6 57.9,114.1 42.1,111.3 26.4,100.4 16.4,89.3 7.9,76.4 9.4,61.3 7.6,43.2 17.4,28.2 30.7,17.9 41.6,11.1" fill="none" stroke="#6E5A42" stroke-opacity="0.58" stroke-width="1.25" stroke-linejoin="round"/><path d="M21 44 C27 27 43 16 61 14 C43 19 31 30 26 47 Z" fill="#FFFFFF" fill-opacity="0.42"/><path d="M84 104 C95 100 103 92 108 82 C104 95 95 103 85 107 Z" fill="#3B2E20" fill-opacity="0.22"/>"##,
+};
+
+/// Realistic wire mesh trash bin illustration used for the throw game.
+static MESH_BIN: rune::Icon = rune::Icon {
+    name: "cajonera-mesh-bin",
+    view: 200.0,
+    body: r##"<defs><linearGradient id="binBody" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#111317" stop-opacity="0.72"/><stop offset="0.24" stop-color="#333842" stop-opacity="0.38"/><stop offset="0.55" stop-color="#1A1D22" stop-opacity="0.46"/><stop offset="0.82" stop-color="#3A404A" stop-opacity="0.34"/><stop offset="1" stop-color="#0E1014" stop-opacity="0.74"/></linearGradient><linearGradient id="binRim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7C8490"/><stop offset="0.28" stop-color="#2B2F36"/><stop offset="0.68" stop-color="#14161A"/><stop offset="1" stop-color="#4F5661"/></linearGradient><radialGradient id="binShadow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000000" stop-opacity="0.45"/><stop offset="0.62" stop-color="#000000" stop-opacity="0.22"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></radialGradient><clipPath id="binClip"><path d="M30 30 L46 165 A54 10 0 0 0 154 165 L170 30 Z"/></clipPath></defs><ellipse cx="100" cy="181" rx="72" ry="12" fill="url(#binShadow)"/><path d="M30 30 L46 165 A54 10 0 0 0 154 165 L170 30 Z" fill="url(#binBody)"/><g clip-path="url(#binClip)"><path d="M194.5 10.0 L200.0 15.5 M189.0 10.0 L200.0 21.0 M183.5 10.0 L200.0 26.5 M178.0 10.0 L200.0 32.0 M172.5 10.0 L200.0 37.5 M167.0 10.0 L200.0 43.0 M161.5 10.0 L200.0 48.5 M156.0 10.0 L200.0 54.0 M150.5 10.0 L200.0 59.5 M145.0 10.0 L200.0 65.0 M139.5 10.0 L200.0 70.5 M134.0 10.0 L200.0 76.0 M128.5 10.0 L200.0 81.5 M123.0 10.0 L200.0 87.0 M117.5 10.0 L200.0 92.5 M112.0 10.0 L200.0 98.0 M106.5 10.0 L200.0 103.5 M101.0 10.0 L200.0 109.0 M95.5 10.0 L200.0 114.5 M90.0 10.0 L200.0 120.0 M84.5 10.0 L200.0 125.5 M79.0 10.0 L200.0 131.0 M73.5 10.0 L200.0 136.5 M68.0 10.0 L200.0 142.0 M62.5 10.0 L200.0 147.5 M57.0 10.0 L200.0 153.0 M51.5 10.0 L200.0 158.5 M46.0 10.0 L200.0 164.0 M40.5 10.0 L200.0 169.5 M35.0 10.0 L200.0 175.0 M29.5 10.0 L200.0 180.5 M24.0 10.0 L199.0 185.0 M18.5 10.0 L193.5 185.0 M13.0 10.0 L188.0 185.0 M7.5 10.0 L182.5 185.0 M2.0 10.0 L177.0 185.0 M0.0 13.5 L171.5 185.0 M0.0 13.5 L3.5 10.0 M0.0 19.0 L166.0 185.0 M0.0 19.0 L9.0 10.0 M0.0 24.5 L160.5 185.0 M0.0 24.5 L14.5 10.0 M0.0 30.0 L155.0 185.0 M0.0 30.0 L20.0 10.0 M0.0 35.5 L149.5 185.0 M0.0 35.5 L25.5 10.0 M0.0 41.0 L144.0 185.0 M0.0 41.0 L31.0 10.0 M0.0 46.5 L138.5 185.0 M0.0 46.5 L36.5 10.0 M0.0 52.0 L133.0 185.0 M0.0 52.0 L42.0 10.0 M0.0 57.5 L127.5 185.0 M0.0 57.5 L47.5 10.0 M0.0 63.0 L122.0 185.0 M0.0 63.0 L53.0 10.0 M0.0 68.5 L116.5 185.0 M0.0 68.5 L58.5 10.0 M0.0 74.0 L111.0 185.0 M0.0 74.0 L64.0 10.0 M0.0 79.5 L105.5 185.0 M0.0 79.5 L69.5 10.0 M0.0 85.0 L100.0 185.0 M0.0 85.0 L75.0 10.0 M0.0 90.5 L94.5 185.0 M0.0 90.5 L80.5 10.0 M0.0 96.0 L89.0 185.0 M0.0 96.0 L86.0 10.0 M0.0 101.5 L83.5 185.0 M0.0 101.5 L91.5 10.0 M0.0 107.0 L78.0 185.0 M0.0 107.0 L97.0 10.0 M0.0 112.5 L72.5 185.0 M0.0 112.5 L102.5 10.0 M0.0 118.0 L67.0 185.0 M0.0 118.0 L108.0 10.0 M0.0 123.5 L61.5 185.0 M0.0 123.5 L113.5 10.0 M0.0 129.0 L56.0 185.0 M0.0 129.0 L119.0 10.0 M0.0 134.5 L50.5 185.0 M0.0 134.5 L124.5 10.0 M0.0 140.0 L45.0 185.0 M0.0 140.0 L130.0 10.0 M0.0 145.5 L39.5 185.0 M0.0 145.5 L135.5 10.0 M0.0 151.0 L34.0 185.0 M0.0 151.0 L141.0 10.0 M0.0 156.5 L28.5 185.0 M0.0 156.5 L146.5 10.0 M0.0 162.0 L23.0 185.0 M0.0 162.0 L152.0 10.0 M0.0 167.5 L17.5 185.0 M0.0 167.5 L157.5 10.0 M0.0 173.0 L12.0 185.0 M0.0 173.0 L163.0 10.0 M0.0 178.5 L6.5 185.0 M0.0 178.5 L168.5 10.0 M0.0 184.0 L1.0 185.0 M0.0 184.0 L174.0 10.0 M4.5 185.0 L179.5 10.0 M10.0 185.0 L185.0 10.0" fill="none" stroke="#0C0E11" stroke-opacity="0.88" stroke-width="1.15"/><path d="M194.5 10.0 L200.0 15.5 M189.0 10.0 L200.0 21.0 M183.5 10.0 L200.0 26.5 M178.0 10.0 L200.0 32.0 M172.5 10.0 L200.0 37.5 M167.0 10.0 L200.0 43.0 M161.5 10.0 L200.0 48.5 M156.0 10.0 L200.0 54.0 M150.5 10.0 L200.0 59.5 M145.0 10.0 L200.0 65.0 M139.5 10.0 L200.0 70.5 M134.0 10.0 L200.0 76.0 M128.5 10.0 L200.0 81.5 M123.0 10.0 L200.0 87.0 M117.5 10.0 L200.0 92.5 M112.0 10.0 L200.0 98.0 M106.5 10.0 L200.0 103.5 M101.0 10.0 L200.0 109.0 M95.5 10.0 L200.0 114.5 M90.0 10.0 L200.0 120.0 M84.5 10.0 L200.0 125.5 M79.0 10.0 L200.0 131.0 M73.5 10.0 L200.0 136.5 M68.0 10.0 L200.0 142.0 M62.5 10.0 L200.0 147.5 M57.0 10.0 L200.0 153.0 M51.5 10.0 L200.0 158.5 M46.0 10.0 L200.0 164.0 M40.5 10.0 L200.0 169.5 M35.0 10.0 L200.0 175.0 M29.5 10.0 L200.0 180.5 M24.0 10.0 L199.0 185.0 M18.5 10.0 L193.5 185.0 M13.0 10.0 L188.0 185.0 M7.5 10.0 L182.5 185.0 M2.0 10.0 L177.0 185.0 M0.0 13.5 L171.5 185.0 M0.0 13.5 L3.5 10.0 M0.0 19.0 L166.0 185.0 M0.0 19.0 L9.0 10.0 M0.0 24.5 L160.5 185.0 M0.0 24.5 L14.5 10.0 M0.0 30.0 L155.0 185.0 M0.0 30.0 L20.0 10.0 M0.0 35.5 L149.5 185.0 M0.0 35.5 L25.5 10.0 M0.0 41.0 L144.0 185.0 M0.0 41.0 L31.0 10.0 M0.0 46.5 L138.5 185.0 M0.0 46.5 L36.5 10.0 M0.0 52.0 L133.0 185.0 M0.0 52.0 L42.0 10.0 M0.0 57.5 L127.5 185.0 M0.0 57.5 L47.5 10.0 M0.0 63.0 L122.0 185.0 M0.0 63.0 L53.0 10.0 M0.0 68.5 L116.5 185.0 M0.0 68.5 L58.5 10.0 M0.0 74.0 L111.0 185.0 M0.0 74.0 L64.0 10.0 M0.0 79.5 L105.5 185.0 M0.0 79.5 L69.5 10.0 M0.0 85.0 L100.0 185.0 M0.0 85.0 L75.0 10.0 M0.0 90.5 L94.5 185.0 M0.0 90.5 L80.5 10.0 M0.0 96.0 L89.0 185.0 M0.0 96.0 L86.0 10.0 M0.0 101.5 L83.5 185.0 M0.0 101.5 L91.5 10.0 M0.0 107.0 L78.0 185.0 M0.0 107.0 L97.0 10.0 M0.0 112.5 L72.5 185.0 M0.0 112.5 L102.5 10.0 M0.0 118.0 L67.0 185.0 M0.0 118.0 L108.0 10.0 M0.0 123.5 L61.5 185.0 M0.0 123.5 L113.5 10.0 M0.0 129.0 L56.0 185.0 M0.0 129.0 L119.0 10.0 M0.0 134.5 L50.5 185.0 M0.0 134.5 L124.5 10.0 M0.0 140.0 L45.0 185.0 M0.0 140.0 L130.0 10.0 M0.0 145.5 L39.5 185.0 M0.0 145.5 L135.5 10.0 M0.0 151.0 L34.0 185.0 M0.0 151.0 L141.0 10.0 M0.0 156.5 L28.5 185.0 M0.0 156.5 L146.5 10.0 M0.0 162.0 L23.0 185.0 M0.0 162.0 L152.0 10.0 M0.0 167.5 L17.5 185.0 M0.0 167.5 L157.5 10.0 M0.0 173.0 L12.0 185.0 M0.0 173.0 L163.0 10.0 M0.0 178.5 L6.5 185.0 M0.0 178.5 L168.5 10.0 M0.0 184.0 L1.0 185.0 M0.0 184.0 L174.0 10.0 M4.5 185.0 L179.5 10.0 M10.0 185.0 L185.0 10.0" fill="none" stroke="#AEB6C3" stroke-opacity="0.22" stroke-width="0.42" transform="translate(0.8 0.8)"/><ellipse cx="100" cy="166" rx="54" ry="11" fill="#0B0C0F" fill-opacity="0.78"/><path d="M47 32 L58 164 L68 166 L57 32 Z" fill="#FFFFFF" fill-opacity="0.10"/><path d="M142 32 L131 164 L121 166 L132 32 Z" fill="#FFFFFF" fill-opacity="0.06"/></g><ellipse cx="100" cy="30" rx="65" ry="8" fill="#0E1013" fill-opacity="0.94"/><ellipse cx="100" cy="31" rx="58" ry="5.5" fill="#07080A" fill-opacity="0.92"/><ellipse cx="100" cy="30" rx="68" ry="8.8" fill="none" stroke="url(#binRim)" stroke-width="5.6"/><path d="M35 27 C44 21 66 18 92 18 C116 18 137 20 154 25" fill="none" stroke="#C7CED8" stroke-opacity="0.55" stroke-width="1.15" stroke-linecap="round"/><path d="M39 34 C52 39 74 41 100 41 C126 41 148 38 161 33" fill="none" stroke="#050608" stroke-opacity="0.62" stroke-width="1.25" stroke-linecap="round"/><path d="M46 165 A54 10 0 0 0 154 165" fill="none" stroke="url(#binRim)" stroke-width="4.6"/><path d="M47 170 A54 10 0 0 0 153 170" fill="none" stroke="#07080A" stroke-opacity="0.65" stroke-width="1.2" stroke-linecap="round"/>"##,
+};
+
 /// How long the scored message stays visible before the overlay hides and the
 /// Trash operation starts.
 pub const SCORE_HOLD: f64 = 0.65;
-/// How long the document takes to crumple into the paper ball.
-pub const INTRO_DURATION: f32 = 0.8;
+/// How long the target file takes to crumple into the paper ball.
+pub const INTRO_DURATION: f32 = 0.95;
+/// Rotation the ball starts with after the crumple animation.
+const INTRO_BALL_SPIN: f32 = 4.2;
 
 /// Normalised start position of the paper ball (x right, y down).
 pub const BALL_START: [f32; 2] = [0.5, 0.84];
@@ -36,8 +52,8 @@ pub const BIN_X: f32 = 0.78;
 pub const BIN_MOUTH_Y: f32 = 0.32;
 /// Half the outer rim width, normalised by the viewport width.
 pub const BIN_HALF_W: f32 = 0.058;
-/// Bin body height, normalised by the viewport height.
-pub const BIN_BODY_H: f32 = 0.20;
+/// Bin body height relative to the outer rim width (matches the SVG mesh bin).
+const BIN_BODY_ASPECT: f32 = 135.0 / 140.0;
 /// Gravity in normalised viewport units per second squared.
 const GRAVITY: f32 = 5.4;
 /// Swipe distance to launch velocity conversion.
@@ -48,11 +64,11 @@ const MIN_UP: f32 = 0.035;
 const MAX_SIDE: f32 = 0.35;
 const MAX_UP: f32 = 0.55;
 /// Ball size relative to the viewport height, in logical points.
-const BALL_HEIGHT_FRACTION: f32 = 0.065;
+const BALL_HEIGHT_FRACTION: f32 = 0.075;
 /// Fraction of the rim width that stays open for the ball.
 const OPENING_WIDTH_RATIO: f32 = 0.82;
-/// Relative width of the bin body.
-const BODY_WIDTH_RATIO: f32 = 0.78;
+/// Relative width of the bin body (matches the SVG mesh bin).
+const BODY_WIDTH_RATIO: f32 = 108.0 / 140.0;
 /// Bounciness and friction of the ball against the screen and the bin.
 const WALL_RESTITUTION: f32 = 0.68;
 const FLOOR_RESTITUTION: f32 = 0.55;
@@ -117,14 +133,15 @@ pub fn ball_diameter(height: f32) -> f32 {
 
 /// Bin layout for the current viewport.
 pub fn bin_layout(bin_x: f32, width: f32, height: f32) -> BinLayout {
-    let bin_w = BIN_HALF_W * 2.0 * width;
+    let unit = width.min(height * 1.6);
+    let bin_w = BIN_HALF_W * 2.0 * unit;
     BinLayout {
         cx: bin_x * width,
         mouth_y: BIN_MOUTH_Y * height,
         bin_w,
         body_w: bin_w * BODY_WIDTH_RATIO,
-        body_h: (BIN_BODY_H * height).clamp(96.0, 220.0),
-        rim_h: (height * 0.014).clamp(10.0, 18.0),
+        body_h: bin_w * BIN_BODY_ASPECT,
+        rim_h: (bin_w * 0.14).clamp(10.0, 24.0),
         opening_w: bin_w * OPENING_WIDTH_RATIO,
     }
 }
@@ -206,6 +223,7 @@ impl ThrowEngine {
         self.intro_t = (self.intro_t + dt).min(INTRO_DURATION);
         if self.intro_t >= INTRO_DURATION {
             self.phase = ThrowPhase::Ready;
+            self.spin = INTRO_BALL_SPIN;
         }
     }
 
@@ -532,6 +550,8 @@ pub struct ThrowGame {
     appearance: Appearance,
     target: String,
     sheet_label: String,
+    file_icon: Option<Pixels>,
+    target_is_dir: bool,
     app: Option<AppHandle<AppState>>,
     clock: Option<f64>,
     result_since: Option<f64>,
@@ -548,6 +568,8 @@ impl ThrowGame {
             appearance: Appearance::Dark,
             target: String::new(),
             sheet_label: String::new(),
+            file_icon: None,
+            target_is_dir: false,
             app: Some(app),
             clock: None,
             result_since: None,
@@ -558,11 +580,20 @@ impl ThrowGame {
         }
     }
 
-    pub(crate) fn begin(&mut self, appearance: Appearance, target: String, sheet_label: String) {
+    pub(crate) fn begin(
+        &mut self,
+        appearance: Appearance,
+        target: String,
+        sheet_label: String,
+        file_icon: Option<Pixels>,
+        target_is_dir: bool,
+    ) {
         self.engine.start_intro();
         self.appearance = appearance;
         self.target = target;
         self.sheet_label = sheet_label;
+        self.file_icon = file_icon;
+        self.target_is_dir = target_is_dir;
         self.clock = None;
         self.result_since = None;
         self.result_age = 0.0;
@@ -596,6 +627,8 @@ impl ThrowGame {
             appearance,
             target: "Objetivo: demo.txt".into(),
             sheet_label: "demo.txt".into(),
+            file_icon: None,
+            target_is_dir: false,
             app: None,
             clock: None,
             result_since: None,
@@ -607,7 +640,7 @@ impl ThrowGame {
     }
 }
 
-/// Create the overlay before `App::run` and return its handle.
+/// Create the overlay before App::run and return its handle.
 pub fn create(app: &mut rune::App<AppState>) -> OverlayHandle<ThrowGame> {
     let state = ThrowGame::new(app.handle());
     app.overlay(overlay_spec(), state)
@@ -808,7 +841,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         .touch_drags_at_once()
         .on_secondary_press(on_secondary);
 
-    root = root.child(bin_view(game, width, height, p));
+    root = root.child(bin_view(game, width, height));
 
     let trail_len = game.engine.trail.len();
     for (index, point) in game.engine.trail.iter().enumerate() {
@@ -866,7 +899,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
             el().key("throw/ball-shadow")
                 .pin(
                     Some(game.engine.ball[0] * width - shadow_w / 2.0),
-                    Some(game.engine.ball[1] * height + ball_d * 0.42),
+                    Some(game.engine.ball[1] * height + ball_d * 0.38),
                     None,
                     None,
                 )
@@ -888,8 +921,6 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
             game.engine.ball,
             (width, height),
             ball_d,
-            paper,
-            p,
             game.engine.spin,
             1.0,
         ));
@@ -921,91 +952,116 @@ fn intro_scene(
         .pin(Some(0.0), Some(0.0), None, None)
         .size(width, height);
 
-    if t < 0.98 {
-        let ease = ease_out_cubic(t);
-        for index in 0..6 {
-            let angle = -2.4 + index as f32 * 0.78;
-            let dist = (26.0 + 96.0 * ease) * if index % 2 == 0 { 1.0 } else { 0.72 };
-            let size = (7.0 + (index % 3) as f32 * 2.0) * (1.0 - t * 0.45);
+    let burst = ((t - 0.28) / 0.55).clamp(0.0, 1.0);
+    if burst > 0.0 && burst < 1.0 {
+        let ease = ease_out_cubic(burst);
+        for index in 0..7 {
+            let angle = -2.6 + index as f32 * 0.78;
+            let dist = (24.0 + 92.0 * ease) * if index % 2 == 0 { 1.0 } else { 0.7 };
+            let size = (6.0 + (index % 3) as f32 * 2.2) * (1.0 - burst * 0.4);
             let x = cx + angle.cos() * dist - size / 2.0;
-            let y = cy + angle.sin() * dist - 22.0 * ease - size / 2.0;
+            let y = cy + angle.sin() * dist - 24.0 * ease - size / 2.0;
             scene = scene.child(
                 el().key(format!("throw/scrap-{index}"))
                     .pin(Some(x), Some(y), None, None)
                     .size(size, size * 0.72)
-                    .radius(2.0)
-                    .rotate(angle + t * 5.0)
-                    .opacity((1.0 - t).clamp(0.0, 1.0) * 0.78)
-                    .fill(paper.ink()),
+                    .radius(1.6)
+                    .rotate(angle + burst * 5.5)
+                    .opacity((1.0 - burst).clamp(0.0, 1.0) * 0.85)
+                    .fill(if index % 3 == 0 {
+                        paper.ink()
+                    } else {
+                        paper_ink.ink().alpha(0.75)
+                    }),
             );
         }
     }
 
-    let sheet_scale = 1.0 - 0.86 * ease_in_cubic(t);
-    let sheet_alpha = 1.0 - smoothstep(0.66, 0.94, t);
-    if sheet_alpha > 0.01 && sheet_scale > 0.02 {
-        let sheet_w = (width * 0.13).min(height * 0.22).clamp(84.0, 168.0);
-        let sheet_h = sheet_w * 1.28;
-        let ink = paper_ink.ink();
-        let sheet = el()
+    let appear = ease_out_cubic((t / 0.18).min(1.0));
+    let crush = ease_in_cubic(((t - 0.18) / 0.58).clamp(0.0, 1.0));
+    let squash = (t * 38.0).sin() * crush * (1.0 - crush);
+    let file_scale_x = (0.78 + 0.22 * appear) * (1.0 - 0.88 * crush) * (1.0 + 0.18 * squash);
+    let file_scale_y = (0.78 + 0.22 * appear) * (1.0 - 0.88 * crush) * (1.0 - 0.12 * squash);
+    let file_alpha = if t > 0.76 {
+        (1.0 - smoothstep(0.76, 0.92, t)).clamp(0.0, 1.0)
+    } else {
+        appear
+    };
+    if file_alpha > 0.01 && file_scale_x > 0.02 {
+        let icon_size = (height * 0.15).clamp(80.0, 140.0);
+        let total_w = (icon_size + 52.0).max(200.0);
+        let total_h = icon_size + 8.0 + 28.0;
+        let left = cx - total_w / 2.0;
+        let top = cy - icon_size / 2.0;
+        let origin_y = (icon_size / 2.0) / total_h;
+        let art = if let Some(pixels) = &game.file_icon {
+            el().size(icon_size, icon_size)
+                .radius(theme::RADIUS_MD)
+                .pixels_fit(pixels, SurfaceFit::Fit)
+        } else if game.target_is_dir {
+            el().size(icon_size, icon_size).center().child(glyph(
+                &icons::FOLDER_SOLID,
+                icon_size,
+                p.accent.ink(),
+            ))
+        } else {
+            el().size(icon_size, icon_size)
+                .center()
+                .radius(theme::RADIUS_LG)
+                .fill(paper.ink())
+                .border(2.0, p.border.ink())
+                .child(glyph(&icons::DOCUMENT, icon_size * 0.62, paper_ink.ink()))
+        };
+        let rotation = crush * std::f32::consts::TAU * 1.55 + squash * 0.25;
+        let card = el()
             .key("throw/sheet")
-            .pin(
-                Some(cx - sheet_w / 2.0),
-                Some(cy - sheet_h / 2.0),
-                None,
-                None,
-            )
-            .size(sheet_w, sheet_h)
-            .radius(theme::RADIUS_LG)
-            .fill(paper.ink())
-            .border(2.0, p.border.ink())
-            .rotate(t * 7.5)
-            .origin(0.5, 0.5)
-            .scale(sheet_scale)
-            .opacity(sheet_alpha)
+            .pin(Some(left), Some(top), None, None)
+            .size(total_w, total_h)
+            .rotate(rotation)
+            .origin(0.5, origin_y)
+            .scale_xy(file_scale_x, file_scale_y)
+            .opacity(file_alpha)
             .child(
-                el().pin(Some(sheet_w - 30.0), Some(0.0), None, None)
-                    .size(28.0, 28.0)
-                    .radius(theme::RADIUS_MD)
-                    .fill(p.accent.ink().alpha(0.25)),
+                el().key("throw/file-art")
+                    .pin(Some((total_w - icon_size) / 2.0), Some(0.0), None, None)
+                    .size(icon_size, icon_size)
+                    .center()
+                    .child(art),
             )
             .child(
-                el().pin(Some(sheet_w / 2.0 - 15.0), Some(sheet_h * 0.13), None, None)
-                    .size(30.0, 30.0)
-                    .child(glyph(&icons::DOCUMENT, 30.0, ink)),
-            )
-            .child(
-                el().pin(Some(sheet_w * 0.17), Some(sheet_h * 0.47), None, None)
-                    .size(sheet_w * 0.66, 4.0)
-                    .radius(2.0)
-                    .fill(ink.alpha(0.25)),
-            )
-            .child(
-                el().pin(Some(sheet_w * 0.17), Some(sheet_h * 0.55), None, None)
-                    .size(sheet_w * 0.48, 4.0)
-                    .radius(2.0)
-                    .fill(ink.alpha(0.25)),
-            )
-            .child(
-                txt(game.sheet_label.clone(), theme::TYPE_SMALL_MEDIUM, ink)
-                    .key("throw/sheet-name")
-                    .pin(Some(sheet_w * 0.12), Some(sheet_h * 0.68), None, None)
-                    .w(sheet_w * 0.76)
-                    .truncate(),
+                row()
+                    .key("throw/file-name-pill")
+                    .pin(Some(0.0), Some(icon_size + 8.0), None, None)
+                    .w(total_w)
+                    .h(28.0)
+                    .center()
+                    .px(10.0)
+                    .radius(theme::RADIUS_PILL)
+                    .fill(p.surface_overlay.ink().alpha(0.94))
+                    .border(1.0, p.border.ink())
+                    .child(
+                        txt(
+                            game.sheet_label.clone(),
+                            theme::TYPE_SMALL_MEDIUM,
+                            p.text_primary.ink(),
+                        )
+                        .key("throw/sheet-name")
+                        .grow(1.0)
+                        .shrink()
+                        .truncate(),
+                    ),
             );
-        scene = scene.child(sheet);
+        scene = scene.child(card);
     }
 
-    let ball_t = ((t - 0.48) / 0.52).clamp(0.0, 1.816);
-    if ball_t > 0.0 {
+    if t > 0.42 {
+        let ball_t = ((t - 0.42) / 0.58).clamp(0.0, 1.0);
         let scale = ease_out_back(ball_t);
         scene = scene.child(ball_shape(
             BALL_START,
             (width, height),
             ball_d,
-            paper,
-            p,
-            t * 4.0,
+            t * INTRO_BALL_SPIN,
             scale,
         ));
     }
@@ -1140,123 +1196,34 @@ fn result_card(width: f32, height: f32, p: &theme::Palette) -> El {
         )
 }
 
-fn bin_view(game: &ThrowGame, width: f32, height: f32, p: &theme::Palette) -> El {
+fn bin_view(game: &ThrowGame, width: f32, height: f32) -> El {
     let layout = bin_layout(game.engine.bin_x, width, height);
-    let total_w = layout.bin_w * 1.4;
-    let total_h = layout.rim_h * 0.5 + layout.body_h + 12.0;
-    let left = layout.cx - total_w / 2.0;
-    let top = layout.mouth_y - layout.rim_h * 0.5;
-    let cx = total_w / 2.0;
+    let scale = layout.bin_w / 140.0;
+    let side = 200.0 * scale;
+    let left = layout.cx - 100.0 * scale;
+    let top = layout.mouth_y - 30.0 * scale;
     let wobble = if game.engine.phase == ThrowPhase::Scored {
         (game.result_age * 28.0).sin() * (-game.result_age * 4.5).exp() * 0.14
     } else {
         0.0
     };
-    let mut body = el()
-        .key("throw/bin-body")
-        .pin(
-            Some(cx - layout.body_w / 2.0),
-            Some(layout.rim_h * 0.5),
-            None,
-            None,
-        )
-        .size(layout.body_w, layout.body_h)
-        .radius(theme::RADIUS_LG)
-        .fill(p.accent.ink())
-        .border(2.0, p.accent_hover.ink());
-    for index in 0..3 {
-        let x = layout.body_w * (0.25 + 0.25 * index as f32);
-        body = body.child(
-            el().pin(Some(x - 2.0), Some(14.0), None, Some(14.0))
-                .w(4.0)
-                .radius(2.0)
-                .fill(p.accent_active.ink().alpha(0.65)),
-        );
-    }
-    let opening_h = (layout.rim_h * 0.42).max(4.0);
-    el().key("throw/bin")
+    rune::icon(&MESH_BIN, side)
+        .key("throw/bin")
         .pin(Some(left), Some(top), None, None)
-        .size(total_w, total_h)
         .rotate(wobble)
-        .origin(0.5, 0.9)
-        .child(
-            el().key("throw/bin-shadow")
-                .pin(
-                    Some(cx - layout.bin_w * 0.68),
-                    Some(layout.rim_h * 0.5 + layout.body_h - 2.0),
-                    None,
-                    None,
-                )
-                .size(layout.bin_w * 1.36, 18.0)
-                .radius(9.0)
-                .fill(p.shadow.ink().alpha(0.35)),
-        )
-        .child(body)
-        .child(
-            el().key("throw/bin-rim")
-                .pin(Some(cx - layout.bin_w / 2.0), Some(0.0), None, None)
-                .size(layout.bin_w, layout.rim_h)
-                .radius(layout.rim_h / 2.0)
-                .fill(p.accent_hover.ink())
-                .border(2.0, p.accent_active.ink()),
-        )
-        .child(
-            el().key("throw/bin-opening")
-                .pin(
-                    Some(cx - layout.opening_w / 2.0),
-                    Some(layout.rim_h * 0.5 - opening_h / 2.0),
-                    None,
-                    None,
-                )
-                .size(layout.opening_w, opening_h)
-                .radius(opening_h / 2.0)
-                .fill(p.surface_inset.ink().alpha(0.92)),
-        )
+        .origin(0.5, 0.84)
 }
 
-fn ball_shape(
-    center: [f32; 2],
-    viewport: (f32, f32),
-    ball_d: f32,
-    paper: theme::Color,
-    p: &theme::Palette,
-    spin: f32,
-    scale: f32,
-) -> El {
+fn ball_shape(center: [f32; 2], viewport: (f32, f32), ball_d: f32, spin: f32, scale: f32) -> El {
     let (width, height) = viewport;
     let left = center[0] * width - ball_d / 2.0;
     let top = center[1] * height - ball_d / 2.0;
-    let crease_color = p.shadow.ink().alpha(0.3);
-    el().key("throw/ball")
+    rune::icon(&CRUMPLED_BALL, ball_d)
+        .key("throw/ball")
         .pin(Some(left), Some(top), None, None)
-        .size(ball_d, ball_d)
-        .radius(ball_d / 2.0)
-        .fill(paper.ink())
-        .border(2.0, p.border.ink())
         .rotate(spin)
         .origin(0.5, 0.5)
         .scale(scale)
-        .child(
-            el().pin(Some(ball_d * 0.22), Some(ball_d * 0.3), None, None)
-                .size(ball_d * 0.4, (ball_d * 0.05).max(2.0))
-                .radius(2.0)
-                .rotate(-0.55)
-                .fill(crease_color),
-        )
-        .child(
-            el().pin(Some(ball_d * 0.42), Some(ball_d * 0.52), None, None)
-                .size(ball_d * 0.36, (ball_d * 0.05).max(2.0))
-                .radius(2.0)
-                .rotate(0.72)
-                .fill(crease_color),
-        )
-        .child(
-            el().pin(Some(ball_d * 0.54), Some(ball_d * 0.22), None, None)
-                .size(ball_d * 0.26, (ball_d * 0.05).max(2.0))
-                .radius(2.0)
-                .rotate(1.1)
-                .fill(crease_color),
-        )
 }
 
 #[cfg(test)]
@@ -1300,8 +1267,9 @@ mod tests {
         assert_eq!(engine.phase, ThrowPhase::Intro);
         engine.advance_intro(0.4);
         assert_eq!(engine.phase, ThrowPhase::Intro);
-        engine.advance_intro(0.5);
+        engine.advance_intro(0.6);
         assert_eq!(engine.phase, ThrowPhase::Ready);
+        assert_eq!(engine.spin, INTRO_BALL_SPIN);
         assert_eq!(engine.ball, BALL_START);
         assert_eq!(engine.misses, 0);
     }
@@ -1506,9 +1474,6 @@ mod tests {
             "throw/cancel",
             "throw/cancel-hint",
             "throw/bin",
-            "throw/bin-body",
-            "throw/bin-rim",
-            "throw/bin-opening",
             "throw/ball",
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
