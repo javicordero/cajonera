@@ -76,6 +76,7 @@ ROOT=$STAGE/$NAME
 install -Dm755 "$BINARY" "$ROOT/$APP_NAME"
 install_metadata "$ROOT"
 install_docs "$ROOT"
+install -Dm644 "$REPO_ROOT/LICENSE" "$ROOT/LICENSE"
 
 cat > "$ROOT/install.sh" <<'INSTALL'
 #!/usr/bin/env bash
@@ -184,7 +185,7 @@ chmod 755 "$ROOT/install.sh"
     printf 'media and PDF details in the Properties panel.\n'
     printf '\n'
     printf 'Source: %s\n' "$(project_url)"
-    printf 'License: yet to be decided upstream (no LICENSE file is shipped).\n'
+    printf 'License: MIT (see the LICENSE file at the archive root).\n'
 } > "$ROOT/README.txt"
 
 ARCHIVE=$OUTPUT_DIR/$NAME.tar.gz

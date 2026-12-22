@@ -20,14 +20,12 @@
 # committed Cargo.lock; drop it if the lockfile is not shipped.
 
 pkgname=cajonera
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="A fast, lightweight and modern native file manager built with Rust and Rune"
 arch=('x86_64')
-url="https://example.invalid/cajonera" # TODO: set the real upstream URL
-# TODO: the project license is undecided. Do not replace 'custom' with MIT/GPL
-# until the author decides; then update this line and install the LICENSE file.
-license=('custom')
+url="https://github.com/javicordero/cajonera"
+license=('MIT')
 depends=('libxkbcommon' 'wayland')
 makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz")

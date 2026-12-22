@@ -166,6 +166,7 @@ install_docs() {
     docdir="$root/usr/share/doc/$APP_NAME"
     install -d "$docdir"
     install -Dm644 "$REPO_ROOT/README.md" "$docdir/README.md"
+    install -Dm644 "$REPO_ROOT/LICENSE" "$docdir/LICENSE"
     url=$(project_url)
     {
         printf 'Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n'
@@ -173,11 +174,14 @@ install_docs() {
         if [ -n "$url" ]; then printf 'Source: %s\n' "$url"; fi
         printf 'Files: *\n'
         printf 'Copyright: 2026 Javier Cordero\n'
-        printf 'License: custom\n'
-        printf ' The Cajonera license has not been decided yet and no LICENSE file\n'
-        printf ' is shipped with this package, so this package grants no permission\n'
-        printf ' to copy, modify or redistribute. See the upstream repository for\n'
-        printf ' the current licensing status.\n'
+        printf 'License: MIT\n'
+        printf ' Permission is hereby granted, free of charge, to any person\n'
+        printf ' obtaining a copy of this software and associated documentation\n'
+        printf ' files, to deal in the Software without restriction, including\n'
+        printf ' without limitation the rights to use, copy, modify, merge,\n'
+        printf ' publish, distribute, sublicense, and/or sell copies of the\n'
+        printf ' Software, subject to the conditions in the upstream LICENSE\n'
+        printf ' file.\n'
         printf ' .\n'
         printf ' Third-party components keep their own licenses; the upstream\n'
         printf ' documentation lists the Rust libraries and references used.\n'
