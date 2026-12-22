@@ -187,8 +187,8 @@ mod tests {
         );
         assert_eq!(
             en.len(),
-            391,
-            "the v1 inventory plus throw keys expands to 391 entries"
+            396,
+            "the catalogs include throw and folder size keys"
         );
 
         for (key, english) in &en {

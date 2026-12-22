@@ -103,11 +103,8 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .virtual_rows_version(version)
             .virtual_rows_append_only();
     }
-    rows = rows.on_visible_rows(|s: &mut S, range| {
-        s.files_mut().set_visible(range);
-        // Bookkeeping only: the view does not read the range, so no extra run.
-        false
-    });
+    rows = rows
+        .on_visible_rows(|s: &mut S, range| s.files_mut().set_visible(range) && s.track_sizes());
 
     root.child(
         col()
@@ -132,7 +129,6 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     };
     let p = s.palette();
     let flags = row_flags(s.files(), entry, s.view_focused());
-    let size = format_size(entry.size);
 
     let mut r = row()
         .key(format!("list/{}", entry.path.display()))
@@ -157,7 +153,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         r = r.child(symlink_badge(p).a11y_hidden());
     }
     r = r.child(
-        text(size)
+        super::size_cell(s, entry, || text(format_size(entry.size)))
             .font(mono_style())
             .color(p.text_muted.to_rune())
             .align(Align::End)

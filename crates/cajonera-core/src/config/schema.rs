@@ -28,7 +28,13 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("general", &["language", "session_restore"]),
     (
         "appearance",
-        &["theme", "icon_size", "show_hidden", "folders_first"],
+        &[
+            "theme",
+            "icon_size",
+            "show_hidden",
+            "folders_first",
+            "folder_sizes",
+        ],
     ),
     (
         "views",
@@ -146,6 +152,10 @@ pub struct General {
     pub session_restore: SessionRestore,
 }
 
+setting_enum! {
+    FolderSizes { Off => "off", Manual => "manual", Smart => "smart" } default Manual
+}
+
 /// `[appearance]`
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -153,6 +163,7 @@ pub struct Appearance {
     pub theme: Theme,
     pub icon_size: u16,
     pub show_hidden: bool,
+    pub folder_sizes: FolderSizes,
     pub folders_first: bool,
 }
 
@@ -162,6 +173,7 @@ impl Default for Appearance {
             theme: Theme::default(),
             icon_size: DEFAULT_ICON_SIZE,
             show_hidden: false,
+            folder_sizes: FolderSizes::default(),
             folders_first: true,
         }
     }
@@ -256,6 +268,12 @@ impl Config {
         config.appearance.theme =
             take_setting(appearance, "theme", "appearance.theme", &mut issues);
         config.appearance.icon_size = take_icon_size(appearance, &mut issues);
+        config.appearance.folder_sizes = take_setting(
+            appearance,
+            "folder_sizes",
+            "appearance.folder_sizes",
+            &mut issues,
+        );
         config.appearance.show_hidden = take_bool(
             appearance,
             "show_hidden",
@@ -584,6 +602,18 @@ mod tests {
     fn parse(source: &str) -> (Config, Vec<Issue>) {
         let document: Table = source.parse().expect("test TOML must be valid");
         Config::from_document(&document)
+    }
+
+    #[test]
+    fn folder_size_modes_roundtrip() {
+        assert_eq!(parse("").0.appearance.folder_sizes, FolderSizes::Manual);
+        for mode in FolderSizes::ALL {
+            let (config, issues) =
+                parse(&format!("[appearance]\nfolder_sizes = '{}'", mode.name()));
+            assert!(issues.is_empty());
+            assert_eq!(config.appearance.folder_sizes, *mode);
+            assert_eq!(parse(&toml::to_string(&config).unwrap()).0, config);
+        }
     }
 
     #[test]

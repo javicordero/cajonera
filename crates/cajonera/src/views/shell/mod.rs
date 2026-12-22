@@ -785,15 +785,15 @@ mod tests {
             rt.update(|s, tx| preferences::launch(s, tx, true));
             rt.with_window("settings", |rt| {
                 let _ = rt.frame(0.0);
-                rt.click("settings.theme-value");
+                rt.click("settings-theme-value");
                 let _ = rt.frame(0.0);
-                rt.click("settings.theme-option-2");
+                rt.click("settings-theme-option-2");
                 let _ = rt.frame(0.0);
                 rt.state.system_dark.set(true);
                 assert_eq!(rt.state.appearance(), Appearance::Light);
-                rt.click("settings.theme-value");
+                rt.click("settings-theme-value");
                 let _ = rt.frame(0.0);
-                rt.click("settings.theme-option-0");
+                rt.click("settings-theme-option-0");
                 let _ = rt.frame(0.0);
                 assert_eq!(rt.state.appearance(), Appearance::Dark);
                 rt.state.system_dark.set(false);

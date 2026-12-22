@@ -583,7 +583,7 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
         ))
         .child(item(
             "settings",
-            &icons::TASK,
+            &rune_settings::GEAR,
             t("app.settings"),
             false,
             MenuAction::Settings,

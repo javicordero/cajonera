@@ -119,6 +119,30 @@ pub fn settle(s: &mut AppState) -> bool {
     true
 }
 
+fn pick_language(s: &mut AppState, es: bool) {
+    if let Some(Panel::Settings(d)) = &mut s.shell.overlays.preferences {
+        d.general.language = if es { Language::Es } else { Language::En };
+    }
+}
+
+fn pick_theme(s: &mut AppState, dark: Option<bool>) {
+    if let Some(Panel::Settings(d)) = &mut s.shell.overlays.preferences {
+        d.appearance.theme = match dark {
+            None => Theme::System,
+            Some(true) => Theme::Dark,
+            Some(false) => Theme::Light,
+        };
+    }
+}
+
+fn dark_of(theme: Theme) -> Option<bool> {
+    match theme {
+        Theme::System => None,
+        Theme::Dark => Some(true),
+        Theme::Light => Some(false),
+    }
+}
+
 pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
     if s.shell.overlays.window.visible {
         tx.focus_window("settings");
@@ -179,18 +203,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             super::keys::focus_file_view(s, tx)
         }
     };
-    let mut body = look
-        .group(if matches!(panel, Panel::Settings(_)) {
-            if matches!(i18n::current(), i18n::Locale::Es) {
-                "Aplicación"
-            } else {
-                "Application"
-            }
-        } else {
-            &section
-        })
-        .key("preferences")
-        .py(4.);
+    let mut body = look.group(&section).key("preferences").py(4.);
     match panel {
         Panel::Shortcuts => {
             for (key, chord) in [
@@ -218,37 +231,20 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             body = body.child(txt(t("common.loading"), TYPE_BODY, p.text_primary.ink()))
         }
         Panel::Settings(c) => {
-            let modes = [Theme::System, Theme::Dark, Theme::Light];
-            let names = modes.map(|m| t(&format!("settings.theme.{}", m.name())));
-            let title = t("settings.theme");
-            let theme = form.select(
-                "settings.theme",
+            let es = matches!(c.general.language, Language::Es);
+            body = form.application(es, dark_of(c.appearance.theme), pick_language, pick_theme);
+            let title = t("settings.folder_sizes");
+            let sizes = form.select(
+                "settings-folder-sizes",
                 &title,
-                &names.each_ref().map(String::as_str),
-                modes
-                    .iter()
-                    .position(|m| *m == c.appearance.theme)
-                    .unwrap_or(0),
-                move |s, i| {
-                    if let Some(Panel::Settings(d)) = &mut s.shell.overlays.preferences {
-                        d.appearance.theme = modes[i]
-                    }
-                },
-            );
-            body = body.child(look.row(&title, theme));
-            let title = t("settings.language");
-            let language = form.select(
-                "settings.language",
-                &title,
-                &["Español", "English"],
-                usize::from(matches!(c.general.language, Language::En)),
+                &[&t("sizes.off"), &t("sizes.manual"), &t("sizes.smart")],
+                c.appearance.folder_sizes as usize,
                 |s, i| {
                     if let Some(Panel::Settings(d)) = &mut s.shell.overlays.preferences {
-                        d.general.language = if i == 0 { Language::Es } else { Language::En }
+                        d.appearance.folder_sizes = cajonera_core::config::FolderSizes::ALL[i];
                     }
                 },
             );
-            body = body.child(look.row(&title, language));
             let option = |key: &'static str, value: bool, change: fn(&mut Config)| {
                 let title = t(key);
                 look.row(
@@ -301,12 +297,17 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 .child(mono(format!("{icon_size} px"), TYPE_MONO, look.text))
                 .child(increase);
             body = body
+                .child(rune_settings::divider(look.border))
                 .child(icon_size_row)
+                .child(rune_settings::divider(look.border))
+                .child(look.row(&title, sizes))
+                .child(rune_settings::divider(look.border))
                 .child(option(
                     "settings.show_hidden",
                     c.appearance.show_hidden,
                     |c| c.appearance.show_hidden = !c.appearance.show_hidden,
                 ))
+                .child(rune_settings::divider(look.border))
                 .child(option(
                     "settings.search_recursive",
                     c.search.recursive_default,

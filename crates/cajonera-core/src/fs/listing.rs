@@ -89,6 +89,7 @@ pub fn stream_directory(
     let mut next_id: EntryId = 0;
     let mut batch: Vec<FileEntry> = Vec::with_capacity(entry_batch);
     let mut stopped = false;
+    let mut filtered = false;
 
     for item in read_dir {
         if !task.is_current() {
@@ -111,6 +112,7 @@ pub fn stream_directory(
         let name = dir_entry.file_name();
         let hidden = is_hidden_name(&name);
         if hidden && !options.show_hidden {
+            filtered = true;
             continue;
         }
 
@@ -185,6 +187,8 @@ pub fn stream_directory(
         flush_metadata(&mut meta_refs, meta_batch, task, sink, &mut outcome);
     }
 
+    outcome.stats.complete_bytes =
+        !filtered && options.fill_metadata && !outcome.cancelled && outcome.errors.is_empty();
     Ok(outcome)
 }
 
@@ -294,6 +298,7 @@ mod tests {
         fs::write(dir.path().join("visible.txt"), b"x").unwrap();
 
         let (outcome, events) = collect(dir.path(), &ListingOptions::default());
+        assert!(!outcome.stats.complete_bytes);
         assert_eq!(outcome.stats.entries, 1);
         assert_eq!(entry_names(&events), vec![OsString::from("visible.txt")]);
 
@@ -303,6 +308,7 @@ mod tests {
         };
         let (outcome, events) = collect(dir.path(), &options);
         assert_eq!(outcome.stats.entries, 2);
+        assert!(outcome.stats.complete_bytes);
         let mut hidden_flags: Vec<(String, bool)> = Vec::new();
         for event in &events {
             if let ListingEvent::Entries(batch) = event {

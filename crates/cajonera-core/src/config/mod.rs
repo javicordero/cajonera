@@ -25,9 +25,9 @@ pub use favorites::Favorites;
 pub use icon_overrides::IconOverrides;
 pub use issue::{ErrorReport, Issue, Severity};
 pub use schema::{
-    Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, General, ICON_SIZE_MAX, ICON_SIZE_MIN,
-    Keymap, Language, Navigation, Search, SessionRestore, SortDirection, SortKey, TERMINAL_AUTO,
-    Theme, Views,
+    Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, FolderSizes, General, ICON_SIZE_MAX,
+    ICON_SIZE_MIN, Keymap, Language, Navigation, Search, SessionRestore, SortDirection, SortKey,
+    TERMINAL_AUTO, Theme, Views,
 };
 pub use session::{DebouncedSave, SESSION_DEBOUNCE, SessionLoad, SessionNotice, SessionStore};
 pub use store::ConfigFile;

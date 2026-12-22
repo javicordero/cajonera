@@ -197,7 +197,16 @@ Each pane shows one of:
 **Acceptance criteria**
 - `file2.txt` sorts before `file10.txt`.
 - Toggling direction reverses the order within groups and keeps folders first.
-- Clicking the Size header sorts by size; folders have no size, so they keep name order within their group.
+- Clicking the Size header sorts files by size. Folder totals are display-only, so folders retain name order and rows stay put as results arrive.
+
+**Folder sizes in Details and List**
+
+- In the active folder view, click the size dash to total a directory. The default On demand mode performs no recursive work until requested. Off disables the action.
+- Smart waits for 400 ms of stable visible rows in a completed listing. A first pass shares 4,096 traversal steps or 25 ms among the visible folders. Two further passes can run after another 800 ms and 2 s of rest, with limits of 16,384 steps / 100 ms and 65,536 steps / 200 ms. Each pass stops at the first limit reached between operations. A single filesystem call may take longer. Scrolling restarts the delay. A manual click bypasses the time budget.
+- Folders take turns of up to 128 steps or 2 ms while siblings are waiting. Later passes can run two scans concurrently on a recognized NVMe device. On Linux, Smart skips recursive work while a battery is discharging at 20% or less. Manual requests remain available.
+- Automatic scans are limited to recognized local filesystems. On Linux these are ext4, XFS, Btrfs and F2FS mounted at `/` or `/home`. Other locations fall back to manual calculation.
+- Totals sum logical file lengths, including hidden files. Links and junctions are skipped. A dash means unknown or unavailable, `…` means pending and `≥` marks an incomplete sum (budget, unreadable subtree, nested Linux mount or depth limit of 64). Clicking a partial value requests a full traversal and can resume a retained traversal.
+- Results are snapshots. Refresh with F5 after deep changes outside the watched directory. Once the three passes finish, no recurring scans run while idle.
 
 ### 2.3 Hidden files
 
@@ -657,6 +666,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `appearance.theme` | `dark` \| `light` \| `system` | `dark` | Color scheme. |
 | `appearance.icon_size` | integer 16–256 | 48 | Icons view size. |
 | `appearance.show_hidden` | bool | false | Default hidden-file visibility. |
+| `appearance.folder_sizes` | `off` \| `manual` \| `smart` | `manual` | Folder size calculation in Details and List. |
 | `appearance.folders_first` | bool | true | Group folders before files. |
 | `views.default_mode` | `details` \| `list` \| `icons` | `details` | View for new panes. |
 | `views.default_sort` | `name` \| `size` \| `type` \| `modified` | `name` | Sort key for new panes. |

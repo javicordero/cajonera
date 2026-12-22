@@ -358,6 +358,13 @@ pub trait FilesHost: 'static {
     fn files_mut(&mut self) -> &mut FilesState;
     /// The current entries, in display order.
     fn entries(&self) -> &[FileEntry];
+    fn folder_size(&self, _path: &Path) -> Option<String> {
+        None
+    }
+    fn request_size(&mut self, _path: PathBuf) {}
+    fn track_sizes(&self) -> bool {
+        false
+    }
     /// Active incremental filter, when one narrows the listing (the empty state
     /// then says "no results" instead of "folder is empty").
     fn filter_query(&self) -> Option<&str> {
@@ -939,7 +946,6 @@ impl FilesPane {
     }
 
     /// The full listing in display order (before filtering).
-    #[cfg(test)]
     pub fn source_entries(&self) -> &[FileEntry] {
         &self.listing
     }
@@ -1344,6 +1350,24 @@ pub fn format_size(size: Option<u64>) -> String {
         Some(bytes) => crate::i18n::size(bytes),
         None => "–".to_owned(),
     }
+}
+
+fn size_cell<S: FilesHost>(s: &S, entry: &FileEntry, fallback: impl FnOnce() -> El) -> El {
+    if entry.kind.is_dir()
+        && let Some(label) = s.folder_size(&entry.path)
+    {
+        let path = entry.path.clone();
+        let help = crate::i18n::t("sizes.calculate");
+        return text(label)
+            .key(format!("folder-size/{}", entry.id))
+            .min_w(48.)
+            .role("button")
+            .label(help.clone())
+            .help(help)
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |s: &mut S| s.request_size(path.clone()));
+    }
+    fallback()
 }
 
 /// Local date/time: "Today 10:24", "Yesterday 09:12", else "2026-12-09 18:02".
@@ -2057,6 +2081,51 @@ mod tests {
 
             let pane = FilesPane::new(Appearance::Dark);
             assert!(frame(pane).find("files/empty").is_some());
+        });
+    }
+
+    #[test]
+    fn folder_size_click_is_lazy_in_both_views() {
+        on_big_stack(|| {
+            use crate::state::AppState;
+            for mode in [ViewMode::Details, ViewMode::List] {
+                let mut state = AppState::default();
+                state.workspace.open_tab(PathBuf::from("/tmp"), mode);
+                state.workspace.active_pane_mut().unwrap().dir.state =
+                    cajonera_core::ListingState::Complete;
+                state.files_pane_mut().set_mode(mode);
+                let root = tempfile::tempdir().unwrap();
+                std::fs::write(root.path().join("file"), b"abcd").unwrap();
+                let mut dir = entry(0, "folder");
+                dir.path = root.path().to_owned();
+                dir.kind = EntryKind::Dir;
+                dir.size = None;
+                state.files_pane_mut().set_entries(vec![dir.clone()]);
+                let mut rt = rune::Runtime::new(
+                    state,
+                    |s, _| view(s),
+                    (1024., 640.),
+                    rune::Env::new(true, 1.),
+                );
+                let _ = rt.frame(0.);
+                rt.update(|s, tx| {
+                    crate::folder_sizes::poll(s, tx);
+                });
+                assert!(!rt.state.folder_sizes.started());
+                assert!(rt.find("folder-size/0").is_some());
+                rt.click("folder-size/0");
+                assert_eq!(rt.state.folder_size(&dir.path).as_deref(), Some("…"));
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while rt.state.folder_size(&dir.path).as_deref() == Some("…") {
+                    assert!(std::time::Instant::now() < deadline);
+                    rt.update(|s, tx| {
+                        crate::folder_sizes::poll(s, tx);
+                    });
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                assert_eq!(rt.state.folder_size(&dir.path), Some(crate::i18n::size(4)));
+                assert_eq!(rt.state.entries()[0].size, None);
+            }
         });
     }
 

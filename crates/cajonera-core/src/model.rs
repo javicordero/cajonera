@@ -112,6 +112,8 @@ impl Default for SortSpec {
 /// Statistics for this directory level only; never a recursive walk.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DirStats {
+    /// All direct entries, including hidden ones, had readable metadata.
+    pub complete_bytes: bool,
     pub entries: u64,
     pub files: u64,
     pub dirs: u64,

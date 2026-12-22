@@ -145,6 +145,7 @@ type OpenWithJob = (
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
 pub struct AppState {
+    pub folder_sizes: crate::folder_sizes::Sizes,
     #[cfg(any(windows, target_os = "linux"))]
     pub trash: crate::views::shell::trash::Trash,
     /// "Throw to Trash" desktop overlay handle and pending selection.
@@ -983,6 +984,17 @@ impl AppState {
         }
         // Suppress the watcher events this operation causes: its progress events
         // already tell the UI what changed. Registered before the op starts.
+        if matches!(
+            request.kind,
+            OpKind::Move | OpKind::Rename | OpKind::RestoreTrash
+        ) {
+            for source in request.sources.iter().take(65) {
+                self.folder_sizes.changed(source);
+            }
+            if request.sources.len() > 65 {
+                self.folder_sizes.invalidate();
+            }
+        }
         let roots = op_roots(&request);
         if !roots.is_empty() {
             self.op_roots.insert(id, roots.clone());
@@ -1526,6 +1538,7 @@ impl AppState {
             Some(state) => state.nav.current.clone(),
             None => return,
         };
+        self.folder_sizes.changed(&path);
         self.start_listing(pane, path);
     }
 
@@ -1836,6 +1849,21 @@ impl AppState {
 }
 
 impl FilesHost for AppState {
+    fn folder_size(&self, path: &Path) -> Option<String> {
+        (crate::folder_sizes::mode(self) != cajonera_core::config::FolderSizes::Off
+            && self.search.is_none())
+        .then(|| self.folder_sizes.label(path))
+    }
+
+    fn request_size(&mut self, path: PathBuf) {
+        self.folder_sizes.request(path);
+    }
+
+    fn track_sizes(&self) -> bool {
+        crate::folder_sizes::mode(self) == cajonera_core::config::FolderSizes::Smart
+            || self.folder_sizes.started()
+    }
+
     fn files(&self) -> &FilesState {
         self.files_pane()
             .map(FilesPane::files)

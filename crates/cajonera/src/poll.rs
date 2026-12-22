@@ -73,6 +73,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    changed |= crate::folder_sizes::poll(state, tx);
     changed |= request_visible_thumbnails(state, tx);
     changed |= request_inspector_thumbnail(state, tx);
     // The window title follows the active pane's folder (Alt-Tab/taskbar);
@@ -395,6 +396,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             if let Some(files) = state.files.get_mut(&pane) {
                 files.finish_stream();
             }
+            crate::folder_sizes::remember(state, pane, stats);
             state.refresh_pane_content(pane);
             // The display order is authoritative: read_dir order is not sorted.
             let sort = state
@@ -429,7 +431,18 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             state.push_toast(error.to_string());
             true
         }
-        UiEvent::DirChanged { pane, .. } => {
+        UiEvent::DirChanged { pane, path, event } => {
+            use cajonera_core::FsEvent;
+            match event {
+                FsEvent::Created(p) | FsEvent::Modified(p) | FsEvent::Removed(p) => {
+                    state.folder_sizes.changed(&p)
+                }
+                FsEvent::Renamed { from, to } => {
+                    state.folder_sizes.changed(&from);
+                    state.folder_sizes.changed(&to);
+                }
+                FsEvent::Rescan | FsEvent::Overflow => state.folder_sizes.changed(&path),
+            }
             // Coalesced: settle() sends one re-listing per pane after the drain.
             if state.pane_generations.contains_key(&pane) {
                 state.dirty_panes.insert(pane);
@@ -483,6 +496,13 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             true
         }
         UiEvent::OpFinished(outcome) => {
+            if let Some(roots) = state.op_roots.get(&outcome.id.0) {
+                for root in roots {
+                    state.folder_sizes.changed(root);
+                }
+            } else {
+                state.folder_sizes.invalidate();
+            }
             let quiet = state.is_quiet_op(outcome.id.0);
             if state.op_roots.remove(&outcome.id.0).is_some() {
                 state.send(Command::UnregisterOpRoots { id: outcome.id });
@@ -597,6 +617,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             true
         }
         UiEvent::VolumesChanged(volumes) => {
+            state.folder_sizes.invalidate();
             apply_volumes(state, &volumes);
             true
         }

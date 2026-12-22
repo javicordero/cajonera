@@ -564,12 +564,17 @@ Listing pool        rayon, 2–4 threads     read_dir, stat, metadata fill, sort
 Ops worker          1 std thread           one filesystem operation at a time
 Search controller   1 std thread per run   recursive walk + matching (latest query only)
 Thumbnail host      decode pool 1–3 thr    lazy start; decode/resize/cache; results as UiEvents
+Folder sizes        1 lazy thread/window   one extra scoped thread for later NVMe passes
 Watcher service     notify + debouncer     one service for the visible panes' paths
 Volumes             short-lived thread    one per RefreshVolumes (blocking mount snapshot)
 udisks2 listener    dedicated zbus thread (Linux) hotplug signals; mount/unmount/eject calls
 ```
 
 Thread counts derive from `std::thread::available_parallelism()` with caps (`core::Config`). These are design parameters, not measured performance claims.
+
+Folder size requests and replies use two single-slot channels. The UI submits at most one batch, cancels stale work when the active viewport changes, and prioritizes a manual request. File operations suspend scheduling. The worker keeps a 16 MiB estimated LRU of complete subtree totals for up to 60 seconds. Navigation can reuse the cache. Only complete listings with no hidden entries omitted and no errors can contribute their direct byte counts. For non-leaf folders, at most 512 entries and 64 child directories are inspected, and every child total must be cached. A parent inherits the earliest expiry. Up to 16 listing summaries wait for a worker request.
+
+Fine-grained changes invalidate affected subtrees and their ancestors. F5, operation roots and rescan events invalidate the corresponding directory scope. Volume changes and excessive queued changes clear the cache. Each scan worker can retain up to 64 open directory frames for resumption. Cursors are dropped on navigation or timeout. Already displayed values remain snapshots until a viewport change or refresh. No cache files or recursive watches are created.
 
 ### 6.2 Channels and backpressure
 

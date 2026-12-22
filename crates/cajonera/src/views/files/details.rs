@@ -392,11 +392,8 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .virtual_rows_version(version)
             .virtual_rows_append_only();
     }
-    rows = rows.on_visible_rows(|s: &mut S, range| {
-        s.files_mut().set_visible(range);
-        // Bookkeeping only: the view does not read the range, so no extra run.
-        false
-    });
+    rows = rows
+        .on_visible_rows(|s: &mut S, range| s.files_mut().set_visible(range) && s.track_sizes());
 
     root.child(header).child(
         col()
@@ -507,7 +504,7 @@ fn cell_el<S: FilesHost>(
             }
             name
         }
-        "size" => text(texts.size.clone())
+        "size" => super::size_cell(s, entry, || text(texts.size.clone()))
             .font(mono_style())
             .color(p.text_secondary.to_rune())
             .align(Align::End)

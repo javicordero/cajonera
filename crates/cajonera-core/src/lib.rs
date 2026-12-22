@@ -13,6 +13,7 @@ pub mod config;
 pub mod core;
 pub mod desktop;
 pub mod events;
+pub mod folder_sizes;
 pub mod fs;
 pub mod fsops;
 pub mod ids;
