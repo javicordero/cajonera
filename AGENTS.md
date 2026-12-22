@@ -79,9 +79,10 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
 
 ## Pendientes conocidos
 
-- Licencia sin decidir: no hay `LICENSE`; el PKGBUILD usa
-  `license=('custom')`.
-- Empaquetado sin publicar: `url="https://example.invalid/cajonera"`,
-  `sha256sums=('SKIP')` y ninguna release.
+- Licencia MIT desde 0.2.0 (`LICENSE` en la raíz; el PKGBUILD usa
+  `license=('MIT')`).
+- Empaquetado Arch local sin publicar (`sha256sums=('SKIP')`); las releases
+  de GitHub (0.1.0, 0.2.0) se publican con el workflow o a mano cuando
+  Actions está bloqueado por facturación.
 - La integración real en Plasma/Wayland (iconos, portal, udisks2, terminal)
   sigue sin verificar en el equipo objetivo.

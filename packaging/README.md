@@ -1,10 +1,10 @@
 # Packaging
 
-Packaging for Cajonera v0.1.0 on Linux and Windows x64, following the common
-desktop pattern used by Capturador, Marco and Cacharrito. The project is still
-unreleased (v1 in development), so these commands build local artifacts and the
-release workflow is prepared for a future tag; nothing is published yet. The
-product target remains Arch Linux + KDE Plasma + Wayland.
+Packaging for Cajonera on Linux and Windows x64, following the common
+desktop pattern used by Capturador, Marco and Cacharrito. Releases are
+published from tags matching the workspace version (0.2.0 is current; v1 is
+still in development). The product target remains Arch Linux + KDE Plasma +
+Wayland.
 
 ## Artifacts
 
