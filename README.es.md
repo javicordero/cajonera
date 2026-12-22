@@ -141,7 +141,7 @@ En Windows reinicia al detectar cambios; en Linux puede parchear en caliente si 
 
 - **Pestañas y dos paneles.** Pestañas, historial por panel y vista dividida (`F3`) con orientación intercambiable (`Shift+F3`).
 - **Las carpetas grandes no se atascan.** El listado llega en streaming, los metadatos se completan en una segunda pasada y las vistas de detalles, lista e iconos están virtualizadas.
-- **Mueve archivos sin perderlos.** Copiar, mover, renombrar, duplicar, enviar a la Papelera y borrar definitivamente, con diálogo de conflictos, progreso, cancelación y diario de operaciones.
+- **Mueve archivos sin perderlos.** Copiar, mover, renombrar, duplicar, enviar a la Papelera y borrar definitivamente, con diálogo de conflictos, progreso, cancelación y diario de operaciones. Arrastra un archivo sobre una carpeta y mantenlo ahí: las subcarpetas se despliegan en cascada para soltar varios niveles dentro en un solo arrastre.
 - **Vacía la Papelera a propósito.** Consulta la Papelera del sistema, restaura elementos y solo la vacía tras confirmar.
 - **Busca sin índice.** Filtra la carpeta actual mientras escribes o busca en subcarpetas a demanda, con resultados en streaming y un botón de parada.
 - **Se adapta a tu escritorio.** Tema Oscuro, Claro o Sistema, inglés y español, e integración con Linux para tipos MIME, volúmenes montados y la terminal.

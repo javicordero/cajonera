@@ -1115,9 +1115,9 @@ Type-ahead: typing letters selects the next entry starting with the prefix (1 s 
 ## 7.5 Drag and drop
 
 - **Start:** press a selected row and move 4px. The drag preview appears after the threshold.
-- **Modifiers:** Ctrl = copy, Shift = move; without a modifier, move on the same filesystem and copy across filesystems (shown in the drop chip). Alt = link (P2).
+- **Modifiers:** Ctrl/Cmd = copy; otherwise move (the core copy-verifies-removes across filesystems). Shift has no effect on internal drops yet. Alt = link (P2).
 - **Targets:** folder rows/cells, breadcrumb segments, sidebar places/devices, tabs, the other split pane, Trash, and the OS (drag-out).
-- **Hover:** target highlight per 5.1; hovering a tab for 600ms activates it; hovering a breadcrumb segment for 600ms navigates into it (cancel on leave). Spring-loaded folder expansion is P2 (features §4.7).
+- **Hover:** target highlight per 5.1; hovering a tab for 600ms activates it; hovering a breadcrumb segment for 600ms navigates into it (cancel on leave). Holding a folder row for ~450ms opens an anchored cascade panel of its contents (spring-loaded expansion, features §4.7); hovering a subfolder cascades further, up to 8 levels.
 - **Auto-scroll:** within 24px of the top/bottom edge, speed ramps from 4 to 16px per frame.
 - **Drop:** the operation is queued in the task center; the source selection stays until the operation commits.
 - **Inbound OS drop:** files dropped anywhere in the window go to the current folder; dropped on a folder row they go into that folder.
@@ -1406,7 +1406,7 @@ Known implementation risks (from research): the icon grid is app-assembled, not 
 
 **In v1:** List / Details / Icons views with configurable icon size; tabs; split view (side-by-side default, stacked allowed); sidebar with places, bookmarks, devices, trash; breadcrumbs + editable path; on-demand search (this folder, optionally subfolders); context menus; preview/info panel; status bar + task center + toasts; trash; settings; properties; English and Spanish; dark and light themes.
 
-**Out of v1 (P1/P2):** Miller columns, gallery view, archive browsing, tags, command palette, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), spring-loaded folders, global search index, theme following the KDE accent, tray icon, background daemon, multi-window.
+**Out of v1 (P1/P2):** Miller columns, gallery view, archive browsing, tags, command palette, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, multi-window.
 
 **Open decisions to validate with prototypes:**
 1. Preview panel on by default for the first run, or off? (Current spec: off, remembered.)

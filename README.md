@@ -141,7 +141,8 @@ On Windows this is watch-and-restart; on Linux it can hot patch when Dioxus CLI 
 
 - **Tabs and two panes.** Tabs, per-pane history and a split view (`F3`) with a switchable orientation (`Shift+F3`).
 - **Large folders stay responsive.** Directory listings stream in, metadata fills a second pass and the Details, List and Icons views are virtualized.
-- **Move files without losing them.** Copy, move, rename, duplicate, trash and permanent delete, with a conflict dialog, progress, cancellation and an operation journal.
+- **Move files without losing them.** Copy, move, rename, duplicate, trash and permanent delete, with a conflict dialog, progress, cancellation and an operation journal. Drag a file over a folder and hold: nested folders cascade open so you can drop several levels deep in one drag.
+
 - **Empty the Trash on purpose.** Browse the system Trash, restore items and empty it only after confirmation.
 - **Search without an index.** Filter the current folder as you type, or search subfolders on demand with streaming results and a Stop button.
 - **Fits your desktop.** Dark, Light or System theme, English and Spanish, plus Linux integration for MIME types, mounted volumes and the terminal.
