@@ -501,6 +501,73 @@ mod tests {
     }
 
     #[test]
+    fn smart_poll_calculates_visible_folders() {
+        use cajonera_core::config::ConfigFile;
+        use cajonera_core::session::Workspace;
+        use cajonera_core::{EntryKind, FileEntry, ListingState, MetaState, ViewMode};
+
+        // Smart only scans folders on local filesystems; a $TMPDIR on tmpfs
+        // would be skipped by design, so prefer a home-based temp dir.
+        let root = match std::env::home_dir() {
+            Some(home) => tempfile::tempdir_in(home).unwrap(),
+            None => tempfile::tempdir().unwrap(),
+        };
+        let sub = root.path().join("child");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("file"), b"abcd").unwrap();
+        let cfg_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            cfg_dir.path().join("config.toml"),
+            "[appearance]\nfolder_sizes = \"smart\"\n",
+        )
+        .unwrap();
+
+        let mut workspace = Workspace::new();
+        workspace.open_tab(root.path(), ViewMode::Details);
+        let pane = workspace.active_pane().unwrap().id;
+        let mut state = crate::state::AppState {
+            workspace,
+            config: Some(ConfigFile::load(cfg_dir.path().join("config.toml"))),
+            ..crate::state::AppState::default()
+        };
+        state.sync_shell();
+        if let Some(p) = state.pane_mut(pane) {
+            p.dir.state = ListingState::Complete;
+        }
+        let mut files = crate::views::files::FilesPane::new(crate::theme::Appearance::Dark);
+        files.change_directory(
+            root.path().to_path_buf(),
+            vec![FileEntry {
+                id: 0,
+                path: sub.clone(),
+                name: "child".into(),
+                kind: EntryKind::Dir,
+                hidden: false,
+                size: None,
+                modified: None,
+                mime: None,
+                icon: String::new(),
+                meta: MetaState::Ready,
+            }],
+        );
+        files.files_mut().set_visible(0..1);
+        state.files.insert(pane, files);
+
+        let mut tx = rune::Tx::default();
+        let mut label = String::new();
+        for _ in 0..300 {
+            let _ = poll(&mut state, &mut tx);
+            label = state.folder_sizes.label(&sub);
+            if label != "–" && label != "…" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(mode(&state), FolderSizes::Smart);
+        assert_eq!(label, "4 B", "smart poll must calculate the visible folder");
+    }
+
+    #[test]
     fn cancelled_batch_cannot_update_a_new_viewport() {
         let (send, _requests) = mpsc::sync_channel(1);
         let (results, receive) = mpsc::sync_channel(1);
