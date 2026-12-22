@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::ScrollBar as _;
 
 use super::{
@@ -131,14 +131,13 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     let p = s.palette();
     let flags = row_flags(s.files(), entry, s.view_focused());
 
-    // The folder name carries the cascade anchor (see Details): the panel
-    // opens to the right of the name column and flips left near the edge.
+    // The folder name carries the cascade anchor (see Details): natural
+    // width, with a flexible spacer keeping the size cell at the row end.
     let mut label = text(entry.display_name())
         .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
         .font(TYPE_BODY.rune())
         .color(name_color(p, flags))
         .max_lines(1)
-        .grow(1.0)
         .shrink();
     if entry.kind.is_dir() {
         let anchor_key = super::entry_anchor_key(cajonera_core::ViewMode::List, &entry.path);
@@ -159,7 +158,8 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .gap(8.0)
         .center_y()
         .child(listing_icon(s, entry, 20.0).a11y_hidden())
-        .child(label);
+        .child(label)
+        .child(el().grow(1.0));
     if flags.symlink {
         r = r.child(symlink_badge(p).a11y_hidden());
     }

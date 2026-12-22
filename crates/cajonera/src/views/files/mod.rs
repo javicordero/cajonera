@@ -1201,10 +1201,10 @@ pub fn view<S: FilesHost>(s: &S) -> El {
 
 /// Anchor key a cascade panel uses for a folder row in the main file view.
 ///
-/// Details/List anchor to the folder name text (keyed on the label element,
-/// rect reported via `on_layout`), so the panel opens right of the name
-/// column. Grid anchors to the whole tile rect (also via `on_layout`): the
-/// tile's own key is remapped by the virtual grid and would not resolve.
+/// Details/List anchor to the folder name text at natural width (keyed on
+/// the label element, rect reported via `on_layout`), so the panel opens
+/// just right of the folder name. Grid anchors to the whole tile rect (also
+/// via `on_layout`): the tile's own key is remapped by the virtual grid.
 pub(crate) fn entry_anchor_key(mode: ViewMode, path: &Path) -> String {
     match mode {
         ViewMode::Details => format!("details/anchor/{}", path.display()),

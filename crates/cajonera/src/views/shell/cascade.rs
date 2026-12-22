@@ -24,9 +24,10 @@ const PANEL_GAP: f32 = 4.0;
 
 /// Absolute window positions for the whole cascade, or `None` per level when
 /// the first anchor's rect is not known yet (the view falls back to
-/// `anchored_fit` then). The chain keeps the first panel's direction; when
-/// the far edge would leave the window, the whole chain shifts back instead
-/// of folding a panel over its parent.
+/// `anchored_fit` then). The chain keeps the first panel's direction and
+/// every panel stays where it first opened — opening a deeper level never
+/// moves the ones already up. A level whose slot would leave the window
+/// also falls back to `anchored_fit` (which flips just that panel).
 fn chain_positions(s: &AppState) -> Vec<Option<(f32, f32)>> {
     let levels = &s.drag.levels;
     let Some(first) = levels.first() else {
@@ -37,26 +38,12 @@ fn chain_positions(s: &AppState) -> Vec<Option<(f32, f32)>> {
     };
     let dir: f32 = if first.left { -1.0 } else { 1.0 };
     let step = files_drag::PANEL_WIDTH + PANEL_GAP;
-    let mut x0 = if first.left {
+    let x0 = if first.left {
         rect[0] - FIRST_GAP - files_drag::PANEL_WIDTH
     } else {
         rect[0] + rect[2] + FIRST_GAP
     };
     let w = s.drag.window_w;
-    if w > 0.0 && levels.len() > 1 {
-        let last_x = x0 + dir * (levels.len() - 1) as f32 * step;
-        if dir > 0.0 {
-            let overflow = last_x + files_drag::PANEL_WIDTH - (w - 8.0);
-            if overflow > 0.0 {
-                x0 -= overflow;
-            }
-        } else {
-            let overflow = 8.0 - last_x;
-            if overflow > 0.0 {
-                x0 += overflow;
-            }
-        }
-    }
     let mut positions = Vec::with_capacity(levels.len());
     let mut y = rect[1];
     for (index, level) in levels.iter().enumerate() {
@@ -66,7 +53,11 @@ fn chain_positions(s: &AppState) -> Vec<Option<(f32, f32)>> {
                     idx as f32 * (files_drag::ROW_H + files_drag::ROW_GAP)
                 });
         }
-        positions.push(Some((x0 + dir * index as f32 * step, y)));
+        let x = x0 + dir * index as f32 * step;
+        let fits = w <= 0.0
+            || (dir > 0.0 && x + files_drag::PANEL_WIDTH <= w - 8.0)
+            || (dir < 0.0 && x >= 8.0);
+        positions.push(if fits { Some((x, y)) } else { None });
     }
     positions
 }

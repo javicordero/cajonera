@@ -19,7 +19,7 @@ use std::time::SystemTime;
 
 use cajonera_core::{EntryKind, FileEntry, SortBy};
 use jiff::civil::Date;
-use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, PaletteSeed, ScrollBar, SortDir, Table, TableColumn, TableState, TableStyle};
 
 use super::{
@@ -492,15 +492,14 @@ fn cell_el<S: FilesHost>(
 ) -> El {
     let content = match column {
         "name" => {
-            // The folder name carries the cascade anchor: the panel opens to
-            // the right of the name column (flipping left near the window
-            // edge) instead of covering the name from the icon.
+            // The folder name carries the cascade anchor at its natural
+            // width: the panel opens just right of the folder name (never
+            // covering it); a flexible spacer absorbs the rest of the cell.
             let mut label = text(texts.name.clone())
                 .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
                 .font(TYPE_BODY.rune())
                 .color(name_color(p, flags))
                 .max_lines(1)
-                .grow(1.0)
                 .shrink();
             if entry.kind.is_dir() {
                 let anchor_key =
@@ -517,7 +516,8 @@ fn cell_el<S: FilesHost>(
                 .center_y()
                 .w_full()
                 .child(listing_icon(s, entry, 20.0).a11y_hidden())
-                .child(label);
+                .child(label)
+                .child(el().grow(1.0));
             if flags.symlink {
                 name = name.child(symlink_badge(p).a11y_hidden());
             }
