@@ -53,13 +53,13 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
             },
         )
         .anchored_fit(cascade.anchor.clone(), Side::Right, Align::Start, 4.0)
-        // Exit fade for input-caused removals (drop, hover-away). The entrance
-        // is interpolated below from `born`: panels are born in poll commits,
-        // where Rune lands new elements instantly regardless of transitions.
-        .transition(Transition::opacity())
+        // Entrance: emerge from the anchor row while fading in; exit: quick
+        // fade. Panels are born in poll commits, so `files_drag::poll` marks
+        // those commits animated (`tx.animated()`) for the tracks to play.
+        .transition(Transition::offset(-14.0, 0.0).combined(Transition::opacity()))
         .transition_motion(
-            Curve::tween(0.18, Easing::EASE_OUT),
-            Curve::tween(0.12, Easing::EASE_IN),
+            Curve::tween(0.28, Easing::EASE_OUT),
+            Curve::tween(0.14, Easing::EASE_IN),
         )
         .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
             files_drag::accepts_payload(payload, &accept_dir)
@@ -84,16 +84,6 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
                 files_drag::drop_on_target(s, drag, &drop_dir, mods.ctrl || mods.cmd);
             },
         );
-
-    // Entrance: fade in while sliding out of the anchor row (ease-out cubic).
-    // Once settled no transform/opacity is applied, so hit-testing and the
-    // exit transition see the panel at rest.
-    let progress =
-        (cascade.born.elapsed().as_secs_f32() / files_drag::ENTER.as_secs_f32()).min(1.0);
-    if progress < 1.0 {
-        let eased = 1.0 - (1.0 - progress).powi(3);
-        panel = panel.opacity(eased).offset(-8.0 * (1.0 - eased), 0.0);
-    }
 
     let name = cascade
         .dir
@@ -151,8 +141,8 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
             body = body.child(message_row(t("view.empty"), TYPE_SMALL, p.text_muted.ink()));
         }
         CascadeEntries::Ready(entries) => {
-            for entry in entries {
-                body = body.child(entry_row(s, level, entry, appearance));
+            for (index, entry) in entries.iter().enumerate() {
+                body = body.child(entry_row(s, level, index, entry, appearance));
             }
         }
     }
@@ -171,7 +161,13 @@ fn message_row(message: String, style: theme::TypeToken, color: rune::Color) -> 
         .child(txt(message, style, color).grow(1.0).shrink().truncate())
 }
 
-fn entry_row(s: &AppState, level: usize, entry: &FileEntry, appearance: theme::Appearance) -> El {
+fn entry_row(
+    s: &AppState,
+    level: usize,
+    index: usize,
+    entry: &FileEntry,
+    appearance: theme::Appearance,
+) -> El {
     let p = appearance.palette();
     let is_dir = entry.kind.is_dir();
     let row_key = format!("cascade/{level}/row/{}", entry.path.display());
@@ -185,7 +181,15 @@ fn entry_row(s: &AppState, level: usize, entry: &FileEntry, appearance: theme::A
         .gap(8.0)
         .center_y()
         .radius(theme::RADIUS_SM)
-        .hover_fill(p.surface_hover.ink());
+        .hover_fill(p.surface_hover.ink())
+        // Rows land with the worker reply: rise and fade in with a small
+        // stagger so the listing settles instead of popping whole.
+        .transition(Transition::offset(0.0, 6.0).combined(Transition::opacity()))
+        .transition_motion(
+            Curve::tween(0.22, Easing::EASE_OUT),
+            Curve::tween(0.10, Easing::EASE_IN),
+        )
+        .enter_delay((index.min(8) as f32) * 0.02);
     if hovered {
         item = item.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
