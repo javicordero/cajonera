@@ -115,9 +115,15 @@ fn panel(
         // Entrance: emerge from the anchor row while fading in; exit: quick
         // fade. Panels are born in poll commits, so `files_drag::poll` marks
         // those commits animated (`tx.animated()`) for the tracks to play.
+        // The slide never exceeds the gap before the panel, so a panel can
+        // never cover its folder's name (or the previous panel) mid-entrance.
         .transition(
-            Transition::offset(if cascade.left { 14.0 } else { -14.0 }, 0.0)
-                .combined(Transition::opacity()),
+            Transition::offset(
+                (if cascade.left { 1.0 } else { -1.0 })
+                    * if level == 0 { FIRST_GAP } else { PANEL_GAP },
+                0.0,
+            )
+            .combined(Transition::opacity()),
         )
         .transition_motion(
             Curve::tween(0.28, Easing::EASE_OUT),
