@@ -615,6 +615,15 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     let p = s.palette();
     let flags = row_flags(s.files(), entry, s.view_focused());
     let icon_size = s.files().grid.icon_size.px();
+    // Folders carry the cascade anchor on their icon (an inner element whose
+    // key survives the virtual grid, unlike the tile's remapped row key).
+    let mut icon = listing_icon(s, entry, icon_size).a11y_hidden();
+    if entry.kind.is_dir() {
+        icon = icon.key(super::entry_anchor_key(
+            cajonera_core::ViewMode::Grid,
+            &entry.path,
+        ));
+    }
     let mut tile = col()
         .key(format!("grid/{}", entry.path.display()))
         .role("option")
@@ -625,7 +634,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         .radius(8.0)
         .gap(2.0)
         .items_center()
-        .child(listing_icon(s, entry, icon_size).a11y_hidden())
+        .child(icon)
         .child(
             text(entry.display_name())
                 .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())

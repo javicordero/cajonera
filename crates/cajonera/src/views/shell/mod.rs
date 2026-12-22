@@ -2507,6 +2507,70 @@ mod tests {
     }
 
     #[test]
+    fn dragging_in_icons_view_cascades_and_drops_into_the_last_listing() {
+        on_big_stack(|| {
+            let tree = TempTree::new("icons-cascade-drop");
+            let root = tree.path();
+            let clients = root.join("Clients");
+            let year = clients.join("2025");
+            let invoices = year.join("Invoices");
+            std::fs::create_dir_all(&invoices).unwrap();
+            std::fs::write(invoices.join("a.txt"), b"a").unwrap();
+            let source = root.join("Invoice December.pdf");
+            std::fs::write(&source, b"invoice").unwrap();
+
+            let mut state = drag_state(
+                root,
+                vec![dir_entry(0, clients.clone()), entry(1, source.clone())],
+            );
+            let pane = state.active_pane_id().expect("active pane");
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .set_mode(cajonera_core::ViewMode::Grid);
+            let mut rt = runtime_with(state);
+            start_drag_from(&mut rt, &format!("grid/{}", source.display()));
+
+            hover_row(&mut rt, &format!("grid/{}", clients.display()));
+            assert_eq!(rt.state.drag.target.as_deref(), Some(clients.as_path()));
+            {
+                let pending = rt.state.drag.pending.as_ref().expect("pending spring");
+                assert_eq!(pending.dir, clients);
+                assert_eq!(pending.level, 0);
+            }
+            open_pending_spring(&mut rt);
+            wait_cascade_ready(&mut rt, 0);
+            assert!(rt.find("cascade/0/panel").is_some());
+
+            hover_row(&mut rt, &format!("cascade/0/row/{}", year.display()));
+            open_pending_spring(&mut rt);
+            wait_cascade_ready(&mut rt, 1);
+            assert!(rt.find("cascade/1/panel").is_some());
+
+            // Settle entrances, then release over the Invoices listing: the
+            // drop must land inside Invoices, guided by its open listing.
+            for _ in 0..25 {
+                let _ = rt.frame(0.016);
+            }
+            let (x, y) = element_center(&rt, "cascade/1/body").expect("invoices listing");
+            rt.pointer_move(x, y);
+            let _ = rt.frame(0.016);
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert!(!rt.is_app_dragging());
+            assert!(!rt.state.drag.is_active());
+            let destination = invoices.join("Invoice December.pdf");
+            wait_for(
+                "the icons-view drop lands in Invoices",
+                Duration::from_secs(10),
+                || destination.is_file() && !source.exists(),
+            );
+            assert_eq!(std::fs::read(&destination).unwrap(), b"invoice");
+        });
+    }
+
+    #[test]
     fn dropping_into_a_folder_of_only_folders_uses_its_panel_listing() {
         on_big_stack(|| {
             // `2025` holds no files, only the `Invoices` folder. Dropping on

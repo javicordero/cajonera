@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::ScrollBar as _;
 
 use super::{
@@ -130,6 +130,21 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     let p = s.palette();
     let flags = row_flags(s.files(), entry, s.view_focused());
 
+    // The folder name carries the cascade anchor (see Details): the panel
+    // opens to the right of the name and flips left near the window edge.
+    // A flexible spacer after the label keeps the size cell at the row end.
+    let mut label = text(entry.display_name())
+        .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
+        .font(TYPE_BODY.rune())
+        .color(name_color(p, flags))
+        .max_lines(1)
+        .shrink();
+    if entry.kind.is_dir() {
+        label = label.key(super::entry_anchor_key(
+            cajonera_core::ViewMode::List,
+            &entry.path,
+        ));
+    }
     let mut r = row()
         .key(format!("list/{}", entry.path.display()))
         .role("option")
@@ -139,22 +154,9 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .px(10.0)
         .gap(8.0)
         .center_y()
-        .child(super::with_anchor_key(
-            listing_icon(s, entry, 20.0).a11y_hidden(),
-            entry
-                .kind
-                .is_dir()
-                .then(|| super::entry_anchor_key(cajonera_core::ViewMode::List, &entry.path)),
-        ))
-        .child(
-            text(entry.display_name())
-                .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
-                .font(TYPE_BODY.rune())
-                .color(name_color(p, flags))
-                .max_lines(1)
-                .grow(1.0)
-                .shrink(),
-        );
+        .child(listing_icon(s, entry, 20.0).a11y_hidden())
+        .child(label)
+        .child(el().grow(1.0));
     if flags.symlink {
         r = r.child(symlink_badge(p).a11y_hidden());
     }

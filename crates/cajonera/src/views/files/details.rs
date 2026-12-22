@@ -19,7 +19,7 @@ use std::time::SystemTime;
 
 use cajonera_core::{EntryKind, FileEntry, SortBy};
 use jiff::civil::Date;
-use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, PaletteSeed, ScrollBar, SortDir, Table, TableColumn, TableState, TableStyle};
 
 use super::{
@@ -491,25 +491,30 @@ fn cell_el<S: FilesHost>(
 ) -> El {
     let content = match column {
         "name" => {
+            // The folder name carries the cascade anchor: the panel opens to
+            // the right of the name (flipping left near the window edge)
+            // instead of covering it from the icon. The label keeps its
+            // natural width (a flexible spacer absorbs the rest of the cell,
+            // so the layout is unchanged) and the anchor ends at the text.
+            let mut label = text(texts.name.clone())
+                .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
+                .font(TYPE_BODY.rune())
+                .color(name_color(p, flags))
+                .max_lines(1)
+                .shrink();
+            if entry.kind.is_dir() {
+                label = label.key(super::entry_anchor_key(
+                    cajonera_core::ViewMode::Details,
+                    &entry.path,
+                ));
+            }
             let mut name = row()
                 .gap(8.0)
                 .center_y()
                 .w_full()
-                .child(super::with_anchor_key(
-                    listing_icon(s, entry, 20.0).a11y_hidden(),
-                    entry.kind.is_dir().then(|| {
-                        super::entry_anchor_key(cajonera_core::ViewMode::Details, &entry.path)
-                    }),
-                ))
-                .child(
-                    text(texts.name.clone())
-                        .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
-                        .font(TYPE_BODY.rune())
-                        .color(name_color(p, flags))
-                        .max_lines(1)
-                        .grow(1.0)
-                        .shrink(),
-                );
+                .child(listing_icon(s, entry, 20.0).a11y_hidden())
+                .child(label)
+                .child(el().grow(1.0));
             if flags.symlink {
                 name = name.child(symlink_badge(p).a11y_hidden());
             }

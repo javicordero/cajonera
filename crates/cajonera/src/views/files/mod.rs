@@ -1189,33 +1189,18 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     root
 }
 
-/// Row key of an entry in the main file view for the current view mode.
-pub(crate) fn main_row_key(mode: ViewMode, path: &Path) -> String {
-    match mode {
-        ViewMode::Details => format!("details/{}", path.display()),
-        ViewMode::List => format!("list/{}", path.display()),
-        ViewMode::Grid => format!("grid/{}", path.display()),
-    }
-}
-
 /// Anchor key a cascade panel uses for a folder row in the main file view.
 ///
-/// Details anchors to the right edge of the name column and List to the leading icon,
-/// so the panel opens beside the folder rather than flipping left of a full-width row.
-/// Grid anchors to the whole tile, which is already a compact box.
+/// Details/List anchor to the folder name text (keyed on the label element), so
+/// the panel opens to the right of the name — `anchored_fit` flips it to the
+/// left when the window edge leaves no room. Grid anchors to an inner tile
+/// element: the tile's own key is remapped by the virtual grid and would not
+/// resolve as an anchor.
 pub(crate) fn entry_anchor_key(mode: ViewMode, path: &Path) -> String {
     match mode {
         ViewMode::Details => format!("details/anchor/{}", path.display()),
         ViewMode::List => format!("list/anchor/{}", path.display()),
-        ViewMode::Grid => main_row_key(ViewMode::Grid, path),
-    }
-}
-
-/// Wraps a child in a shrink-to-fit keyed row when `key` is present.
-pub(crate) fn with_anchor_key(el: El, key: Option<String>) -> El {
-    match key {
-        Some(key) => rune::row().key(key).gap(0.0).child(el),
-        None => el,
+        ViewMode::Grid => format!("grid/anchor/{}", path.display()),
     }
 }
 
