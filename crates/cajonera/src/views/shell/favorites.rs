@@ -16,6 +16,21 @@ use crate::i18n::t;
 use crate::state::AppState;
 use crate::views::sidebar::{self, SidebarGlyph};
 
+/// Payload for reordering an existing pinned folder in the sidebar.
+#[derive(Clone, Debug)]
+pub(crate) struct FavoriteDrag(pub PathBuf);
+
+/// Persist the pinned folders shown in the insertion preview.
+pub(crate) fn persist_preview(s: &mut AppState) {
+    let Some(order) = s.shell.sidebar.favorites_order_preview.take() else {
+        return;
+    };
+    let favorites = Favorites::from_paths(order.into_iter().map(PathBuf::from));
+    if favorites.paths != favorite_paths(s) {
+        persist(s, favorites);
+    }
+}
+
 /// The pinned folders, in insertion order (empty without a loaded config).
 pub(crate) fn favorite_paths(s: &AppState) -> Vec<PathBuf> {
     s.config

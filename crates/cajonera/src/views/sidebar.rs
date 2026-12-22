@@ -113,6 +113,8 @@ pub struct SidebarView {
     pub trash_count: u32,
     /// A file drag hovers the Favorites section (drop-target highlight).
     pub favorites_drop_hover: bool,
+    /// Temporary order shown while one favorite is dragged over another.
+    pub favorites_order_preview: Option<Vec<String>>,
 }
 
 impl SidebarView {
@@ -181,6 +183,7 @@ impl SidebarView {
             }),
             trash_count: 3,
             favorites_drop_hover: false,
+            favorites_order_preview: None,
         }
     }
 }
@@ -298,17 +301,108 @@ fn section(
     }
     if in_favorites {
         group = group
+            // External OS drops (from another app) and in-app payload drags
+            // (a folder row dragged within Cajonera) both pin folders here;
+            // Rune routes them through separate handler sets.
             .accepts_drag(|_: &AppState, paths: &[PathBuf]| paths.iter().any(|path| path.is_dir()))
             .on_drop_hover(|st: &mut AppState, over: bool, _tx: &mut Tx| {
                 st.shell.sidebar.favorites_drop_hover = over;
             })
             .on_drop_files(|st: &mut AppState, files: &[PathBuf], _tx: &mut Tx| {
                 crate::views::shell::favorites::add_folders(st, files);
-            });
+            })
+            .accepts_payload(|_: &AppState, payload: &rune::DragPayload| {
+                payload
+                    .downcast_ref::<crate::views::shell::favorites::FavoriteDrag>()
+                    .is_some()
+                    || payload
+                        .downcast_ref::<crate::files_drag::FileDrag>()
+                        .is_some_and(|d| d.sources.iter().any(|p| p.is_dir()))
+            })
+            .on_payload_hover(
+                |st: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                    if hover.left() {
+                        st.shell.sidebar.favorites_order_preview = None;
+                        st.shell.sidebar.favorites_drop_hover = false;
+                        tx.animated();
+                        return;
+                    }
+                    let paths: Vec<PathBuf> = if let Some(drag) =
+                        hover.downcast_ref::<crate::views::shell::favorites::FavoriteDrag>()
+                    {
+                        vec![drag.0.clone()]
+                    } else if let Some(drag) = hover.downcast_ref::<crate::files_drag::FileDrag>() {
+                        drag.sources
+                            .iter()
+                            .filter(|p| p.is_dir())
+                            .cloned()
+                            .collect()
+                    } else {
+                        return;
+                    };
+                    let Some(point) = hover.point() else { return };
+                    let mut favorites = crate::views::shell::favorites::favorites_of(st);
+                    for path in &paths {
+                        favorites.add(path);
+                    }
+                    let mut moving = Vec::new();
+                    for path in paths {
+                        if let Some(index) = favorites.paths.iter().position(|p| p == &path) {
+                            moving.push(favorites.paths.remove(index));
+                        }
+                    }
+                    if moving.is_empty() {
+                        return;
+                    }
+                    let slot = (((point.y - metrics::SECTION_HEADER - 1.0)
+                        / (metrics::SIDEBAR_ROW + 1.0))
+                        .floor() as isize)
+                        .max(0) as usize;
+                    let index = slot.min(favorites.paths.len());
+                    favorites.paths.splice(index..index, moving);
+                    let order: Vec<String> = favorites
+                        .paths
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect();
+                    if st.shell.sidebar.favorites_order_preview.as_ref() != Some(&order) {
+                        st.shell.sidebar.favorites_order_preview = Some(order);
+                        tx.animated();
+                    }
+                },
+            )
+            .on_payload_drop(
+                |st: &mut AppState, _: &rune::DragPayload, _: rune::PointerEvent, tx: &mut Tx| {
+                    crate::views::shell::favorites::persist_preview(st);
+                    st.shell.sidebar.favorites_drop_hover = false;
+                    tx.animated();
+                },
+            );
     }
 
     if !sec.collapsed {
-        group = group.children(sec.rows.iter().map(|r| {
+        let rows = if in_favorites {
+            if let Some(order) = &s.shell.sidebar.favorites_order_preview {
+                order
+                    .iter()
+                    .map(|id| {
+                        sec.rows
+                            .iter()
+                            .find(|r| &r.id == id)
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                crate::views::shell::favorites::favorite_rows(&[PathBuf::from(id)])
+                                    .remove(0)
+                            })
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                sec.rows.clone()
+            }
+        } else {
+            sec.rows.clone()
+        };
+        group = group.children(rows.iter().map(|r| {
             row_view(
                 s,
                 r,
@@ -465,39 +559,64 @@ fn row_view(
         line = line.help(tooltip.clone());
     }
     if in_favorites {
+        // Rows glide into their new slots on the same reflow spring the
+        // cascade listing uses when its insertion gap pushes entries down:
+        // a spring retargets smoothly while the preview keeps changing,
+        // where a short tween restarts and feels abrupt.
+        line = line
+            .animate_layout()
+            .frame_motion(rune::tok::motion::REFLOW);
         let path = PathBuf::from(&r.id);
-        if !disabled {
-            let accept_path = path.clone();
-            let hover_path = path.clone();
-            let drop_path = path.clone();
-            line = line
-                .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
-                    crate::files_drag::accepts_payload(payload, &accept_path)
-                })
-                .on_payload_hover(
-                    move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
-                        crate::files_drag::hover(s, &hover_path, "", None, false, hover.over(), tx);
-                    },
-                )
-                .on_payload_drop(
-                    move |s: &mut AppState,
-                          payload: &rune::DragPayload,
-                          _: rune::PointerEvent,
-                          tx: &mut Tx| {
-                        let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>()
-                        else {
-                            return;
-                        };
+        let drag_path = path.clone();
+        line = line
+            .on_drag_payload(move |_s: &AppState| {
+                Some(rune::DragPayload::new(
+                    crate::views::shell::favorites::FavoriteDrag(drag_path.clone()),
+                ))
+            })
+            .drag_preview({
+                let label = r.label.clone();
+                move |_s: &AppState| {
+                    row()
+                        .px(10.0)
+                        .py(5.0)
+                        .radius(theme::RADIUS_MD)
+                        .fill(p.surface_active.ink())
+                        .child(txt(label.clone(), TYPE_BODY, p.text_primary.ink()))
+                }
+            })
+            .accepts_payload({
+                let target = path.clone();
+                move |_: &AppState, payload: &rune::DragPayload| {
+                    !disabled
+                        && payload
+                            .downcast_ref::<crate::files_drag::FileDrag>()
+                            .is_some_and(|d| !d.sources.iter().any(|p| p.is_dir()))
+                        && crate::files_drag::accepts_payload(payload, &target)
+                }
+            })
+            .on_payload_hover({
+                let target = path.clone();
+                move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                    crate::files_drag::hover(s, &target, "", None, false, hover.over(), tx);
+                }
+            })
+            .on_payload_drop({
+                let target = path.clone();
+                move |s: &mut AppState,
+                      payload: &rune::DragPayload,
+                      _: rune::PointerEvent,
+                      tx: &mut Tx| {
+                    if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
                         let mods = tx.mods();
-                        crate::files_drag::drop_on_target(
-                            s,
-                            drag,
-                            &drop_path,
-                            mods.ctrl || mods.cmd,
-                        );
-                    },
-                );
-        }
+                        crate::files_drag::drop_on_target(s, drag, &target, mods.ctrl || mods.cmd);
+                    }
+                }
+            })
+            .on_payload_drag_end(|s: &mut AppState, _outcome, tx: &mut Tx| {
+                s.shell.sidebar.favorites_order_preview = None;
+                tx.animated();
+            });
         let trigger = format!("sidebar/row/{}", r.id);
         line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
             crate::views::shell::favorites::open_favorite_menu(
