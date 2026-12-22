@@ -2507,6 +2507,77 @@ mod tests {
     }
 
     #[test]
+    fn dropping_into_a_folder_of_only_folders_uses_its_panel_listing() {
+        on_big_stack(|| {
+            // `2025` holds no files, only the `Invoices` folder. Dropping on
+            // the panel background below that sole row must land the file in
+            // `2025` itself, with the insertion gap after the folder row.
+            let tree = TempTree::new("folders-only-drop");
+            let root = tree.path();
+            let clients = root.join("Clients");
+            let year = clients.join("2025");
+            let invoices = year.join("Invoices");
+            std::fs::create_dir_all(&invoices).unwrap();
+            let source = root.join("Invoice December.pdf");
+            std::fs::write(&source, b"invoice").unwrap();
+
+            let state = drag_state(
+                root,
+                vec![dir_entry(0, clients.clone()), entry(1, source.clone())],
+            );
+            let mut rt = runtime_with(state);
+            start_drag_from(&mut rt, &format!("details/{}", source.display()));
+
+            hover_row(&mut rt, &format!("details/{}", clients.display()));
+            open_pending_spring(&mut rt);
+            wait_cascade_ready(&mut rt, 0);
+
+            hover_row(&mut rt, &format!("cascade/0/row/{}", year.display()));
+            open_pending_spring(&mut rt);
+            wait_cascade_ready(&mut rt, 1);
+            assert!(rt.find("cascade/1/panel").is_some());
+            // Let the panel's entrance settle: hit-testing follows the
+            // presented (still travelling) rect while it enters.
+            for _ in 0..25 {
+                let _ = rt.frame(0.016);
+            }
+
+            // Just below the sole Invoices row: panel background, not the row.
+            let row_key = format!("cascade/1/row/{}", invoices.display());
+            let (ax, ay) = element_center(&rt, &row_key).expect("sole folder row");
+            let (x, y) = (ax, ay + crate::files_drag::ROW_H * 0.5 + 1.0);
+            rt.pointer_move(x, y);
+            let _ = rt.frame(0.016);
+            assert_eq!(
+                rt.state
+                    .drag
+                    .insert
+                    .as_ref()
+                    .map(|insert| (insert.level, insert.index)),
+                Some((1, 1)),
+                "the gap sits after the only folder row"
+            );
+            assert!(rt.find("cascade/1/insert").is_some());
+            assert_eq!(
+                rt.state.drag.target.as_deref(),
+                Some(year.as_path()),
+                "the folders-only panel itself is the drop target"
+            );
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert!(!rt.is_app_dragging());
+            assert!(!rt.state.drag.is_active());
+            let destination = year.join("Invoice December.pdf");
+            wait_for(
+                "the move lands in the intermediate folder",
+                Duration::from_secs(10),
+                || destination.is_file() && !source.exists(),
+            );
+            assert_eq!(std::fs::read(&destination).unwrap(), b"invoice");
+        });
+    }
+
+    #[test]
     fn dragging_a_file_onto_a_favorite_moves_it_into_that_folder() {
         on_big_stack(|| {
             let tree = TempTree::new("favorite-drop");
