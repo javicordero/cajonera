@@ -2366,6 +2366,17 @@ mod tests {
         }
     }
 
+    fn assert_first_panel_clear(rt: &Runtime<AppState>) {
+        let anchor = &rt.state.drag.levels[0].anchor;
+        let [x, _, width, _] = rt.state.drag.anchor_rects[anchor];
+        let panel = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("cascade/0/panel"))
+            .expect("mounted first panel");
+        assert!((panel.target[0] - x - width - 8.0).abs() <= 1.0);
+    }
+
     /// Center of the mounted element for `key`. Rows inside virtual lists and anchored
     /// panels can carry the bare path or a scoped key path, so scan mounted elements first.
     fn element_center(rt: &Runtime<AppState>, key: &str) -> Option<(f32, f32)> {
@@ -2429,6 +2440,7 @@ mod tests {
             }
             open_pending_spring(&mut rt);
             wait_cascade_ready(&mut rt, 0);
+            assert_first_panel_clear(&rt);
             assert!(
                 rt.find("cascade/0/panel").is_some(),
                 "the first panel renders anchored to the folder row"
@@ -2436,7 +2448,7 @@ mod tests {
             let anchor_key = format!("details/anchor/{}", clients.display());
             assert!(
                 rt.find(&anchor_key).is_some(),
-                "the panel anchor is mounted on the folder icon"
+                "the panel anchor is mounted on the folder name"
             );
 
             // Hover 2025 inside the first panel: arms a level-1 spring.
@@ -2541,6 +2553,7 @@ mod tests {
             }
             open_pending_spring(&mut rt);
             wait_cascade_ready(&mut rt, 0);
+            assert_first_panel_clear(&rt);
             assert!(rt.find("cascade/0/panel").is_some());
 
             hover_row(&mut rt, &format!("cascade/0/row/{}", year.display()));

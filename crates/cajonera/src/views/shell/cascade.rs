@@ -45,7 +45,10 @@ fn chain_positions(s: &AppState) -> Vec<Option<(f32, f32)>> {
     };
     let w = s.drag.window_w;
     let mut positions = Vec::with_capacity(levels.len());
-    let mut y = rect[1];
+    // Center the first entry on a text anchor so the panel clears the
+    // next filename. Tall grid tiles keep their top alignment.
+    let row_center = files_drag::BODY_TOP + files_drag::ROW_H * 0.5;
+    let mut y = (rect[1] + (rect[3] * 0.5 - row_center).min(0.0)).max(0.0);
     for (index, level) in levels.iter().enumerate() {
         if index > 0 {
             y += files_drag::BODY_TOP
@@ -112,22 +115,12 @@ fn panel(
                 p.border.ink()
             },
         )
-        // Entrance: emerge from the anchor row while fading in; exit: quick
-        // fade. Panels are born in poll commits, so `files_drag::poll` marks
-        // those commits animated (`tx.animated()`) for the tracks to play.
-        // The slide never exceeds the gap before the panel, so a panel can
-        // never cover its folder's name (or the previous panel) mid-entrance.
-        .transition(
-            Transition::offset(
-                (if cascade.left { 1.0 } else { -1.0 })
-                    * if level == 0 { FIRST_GAP } else { PANEL_GAP },
-                0.0,
-            )
-            .combined(Transition::opacity()),
-        )
+        // Keep the full clearance even when anchored_fit flips the panel.
+        // Fade the surface in place while the listing settles inside it.
+        .transition(Transition::opacity())
         .transition_motion(
-            Curve::tween(0.28, Easing::EASE_OUT),
-            Curve::tween(0.14, Easing::EASE_IN),
+            Curve::tween(0.18, Easing::EASE_OUT),
+            Curve::tween(0.12, Easing::EASE_IN),
         )
         .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
             files_drag::accepts_payload(payload, &accept_dir)
@@ -298,12 +291,12 @@ fn entry_row(
         .hover_fill(p.surface_hover.ink())
         // Rows land with the worker reply: rise and fade in with a small
         // stagger so the listing settles instead of popping whole.
-        .transition(Transition::offset(0.0, 6.0).combined(Transition::opacity()))
+        .transition(Transition::offset(0.0, 3.0).combined(Transition::opacity()))
         .transition_motion(
-            Curve::tween(0.22, Easing::EASE_OUT),
+            Curve::tween(0.16, Easing::EASE_OUT),
             Curve::tween(0.10, Easing::EASE_IN),
         )
-        .enter_delay((index.min(8) as f32) * 0.02);
+        .enter_delay((index.min(6) as f32) * 0.008);
     if hovered {
         item = item.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
