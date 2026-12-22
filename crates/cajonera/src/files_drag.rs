@@ -136,8 +136,9 @@ impl DragCascade {
     }
 }
 
-/// Panel-local Y where the listing rows start (padding + header + gap).
-pub const BODY_TOP: f32 = 34.0;
+/// Panel-local Y where the listing rows start (top padding; panels have no
+/// header row, the listing is the whole panel).
+pub const BODY_TOP: f32 = 4.0;
 /// Cascade listing row height.
 pub const ROW_H: f32 = 26.0;
 /// Vertical gap between listing rows.

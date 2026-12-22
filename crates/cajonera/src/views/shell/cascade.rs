@@ -14,7 +14,7 @@ use super::{Ink, glyph, icons, txt};
 use crate::files_drag::{self, CascadeEntries, CascadeLevel, FileDrag};
 use crate::i18n::t;
 use crate::state::AppState;
-use crate::theme::{self, TYPE_MICRO, TYPE_SMALL, TYPE_SMALL_MEDIUM};
+use crate::theme::{self, TYPE_MICRO, TYPE_SMALL};
 use crate::views::files::format_modified;
 
 /// Every open cascade panel, outermost first, for mounting at the shell root.
@@ -96,28 +96,8 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
             },
         );
 
-    let name = cascade
-        .dir
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| cascade.dir.display().to_string());
-    panel = panel.child(
-        row()
-            .key(format!("cascade/{level}/header"))
-            .w_full()
-            .h(28.0)
-            .px(8.0)
-            .gap(8.0)
-            .center_y()
-            .child(glyph(&icons::FOLDER_SOLID, 15.0, p.accent.ink()))
-            .child(
-                txt(name, TYPE_SMALL_MEDIUM, p.text_primary.ink())
-                    .grow(1.0)
-                    .shrink()
-                    .truncate(),
-            ),
-    );
-
+    // No header: like the reference video, the panel is just the listing —
+    // the folder it belongs to is the row it hangs from.
     // The listing reads as the target (accent fill while this panel's directory
     // is the drop target). Releasing anywhere in it — including over a file row,
     // which carries no handler of its own — bubbles to the panel's handler and
@@ -127,7 +107,7 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
         .key(format!("cascade/{level}/body"))
         .w_full()
         .min_h(0.0)
-        .max_h(files_drag::PANEL_HEIGHT - 40.0)
+        .max_h(files_drag::PANEL_HEIGHT - 8.0)
         .gap(1.0)
         .radius(theme::RADIUS_SM)
         .scroll(ScrollSpec {
