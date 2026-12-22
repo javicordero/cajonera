@@ -36,19 +36,36 @@ fn chain_positions(s: &AppState) -> Vec<Option<(f32, f32)>> {
     let Some(rect) = s.drag.anchor_rects.get(&first.anchor).copied() else {
         return vec![None; levels.len()];
     };
-    let dir: f32 = if first.left { -1.0 } else { 1.0 };
+    // In Details/List the first panel drops below the folder row (like a
+    // menu) and the chain continues rightward from there; in Icons it opens
+    // beside the tile, in the direction the first panel chose.
+    let down_first =
+        first.anchor.starts_with("details/anchor/") || first.anchor.starts_with("list/anchor/");
+    let dir: f32 = if down_first || !first.left { 1.0 } else { -1.0 };
     let step = files_drag::PANEL_WIDTH + PANEL_GAP;
-    let x0 = if first.left {
+    let w = s.drag.window_w;
+    let x0 = if down_first {
+        let max_x = if w > 0.0 {
+            (w - 8.0 - files_drag::PANEL_WIDTH).max(8.0)
+        } else {
+            rect[0]
+        };
+        rect[0].min(max_x)
+    } else if first.left {
         rect[0] - FIRST_GAP - files_drag::PANEL_WIDTH
     } else {
         rect[0] + rect[2] + FIRST_GAP
     };
-    let w = s.drag.window_w;
     let mut positions = Vec::with_capacity(levels.len());
     // Center the first entry on a text anchor so the panel clears the
-    // next filename. Tall grid tiles keep their top alignment.
+    // next filename. Tall grid tiles keep their top alignment. A downward
+    // first panel instead starts just below the anchor row.
     let row_center = files_drag::BODY_TOP + files_drag::ROW_H * 0.5;
-    let mut y = (rect[1] + (rect[3] * 0.5 - row_center).min(0.0)).max(0.0);
+    let mut y = if down_first {
+        rect[1] + rect[3] + FIRST_GAP
+    } else {
+        (rect[1] + (rect[3] * 0.5 - row_center).min(0.0)).max(0.0)
+    };
     for (index, level) in levels.iter().enumerate() {
         if index > 0 {
             y += files_drag::BODY_TOP
@@ -160,11 +177,16 @@ fn panel(
     // Placement: absolute chain position when known; the anchored fallback
     // (which flips per panel when its side has no room) only covers the
     // frames before the first anchor rect has been laid out.
+    let down_first = level == 0
+        && (cascade.anchor.starts_with("details/anchor/")
+            || cascade.anchor.starts_with("list/anchor/"));
     panel = match position {
         Some((x, y)) => panel.absolute(x, y),
         None => panel.anchored_fit(
             cascade.anchor.clone(),
-            if cascade.left {
+            if down_first {
+                Side::Bottom
+            } else if cascade.left {
                 Side::Left
             } else {
                 Side::Right

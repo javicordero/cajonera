@@ -2368,13 +2368,19 @@ mod tests {
 
     fn assert_first_panel_clear(rt: &Runtime<AppState>) {
         let anchor = &rt.state.drag.levels[0].anchor;
-        let [x, _, width, _] = rt.state.drag.anchor_rects[anchor];
+        let [x, y, width, height] = rt.state.drag.anchor_rects[anchor];
         let panel = rt
             .elements()
             .into_iter()
             .find(|el| el.key.as_deref() == Some("cascade/0/panel"))
             .expect("mounted first panel");
-        assert!((panel.target[0] - x - width - 8.0).abs() <= 1.0);
+        if anchor.starts_with("details/anchor/") || anchor.starts_with("list/anchor/") {
+            // Downward first panel: aligned with the name, below its row.
+            assert!((panel.target[0] - x).abs() <= 1.0);
+            assert!((panel.target[1] - y - height - 8.0).abs() <= 1.0);
+        } else {
+            assert!((panel.target[0] - x - width - 8.0).abs() <= 1.0);
+        }
     }
 
     /// Center of the mounted element for `key`. Rows inside virtual lists and anchored

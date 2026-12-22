@@ -453,15 +453,24 @@ fn open_level(state: &mut AppState, pending: PendingSpring, tx: &mut Tx) -> bool
     } else {
         None
     };
-    let left = inherited.unwrap_or_else(|| {
-        let anchor_center = state
-            .drag
-            .anchor_rects
-            .get(&pending.anchor)
-            .map(|rect| rect[0] + rect[2] * 0.5)
-            .unwrap_or(0.0);
-        opens_left(anchor_center, state.drag.window_w)
-    });
+    // Details/List first panels drop below the row; their nested panels
+    // continue rightward, so the stored direction is never left for them.
+    let down_first = pending.level == 0
+        && (pending.anchor.starts_with("details/anchor/")
+            || pending.anchor.starts_with("list/anchor/"));
+    let left = if down_first {
+        false
+    } else {
+        inherited.unwrap_or_else(|| {
+            let anchor_center = state
+                .drag
+                .anchor_rects
+                .get(&pending.anchor)
+                .map(|rect| rect[0] + rect[2] * 0.5)
+                .unwrap_or(0.0);
+            opens_left(anchor_center, state.drag.window_w)
+        })
+    };
     // Row index inside the parent panel (for absolute Y placement). The
     // anchor key is `cascade/{parent}/row/{path}` for nested rows.
     let anchor_index = if pending.level > 0 {
