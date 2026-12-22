@@ -111,15 +111,15 @@ pub struct InsertPreview {
     pub label: String,
 }
 
-/// Anchor fraction past which a cascade opens left instead of right.
-pub const LEFT_FRACTION: f32 = 0.70;
+/// Anchor-center fraction past which a cascade opens left instead of right.
+pub const LEFT_FRACTION: f32 = 0.75;
 
-/// Whether a cascade whose first anchor ends at window-relative `anchor_right`
-/// opens to the left: the first panel decides by screen fraction (right by
-/// default, left once the anchor's right edge sits in the right 30 %);
-/// nested panels keep that direction.
-pub fn opens_left(anchor_right: f32, window_w: f32) -> bool {
-    window_w > 0.0 && anchor_right > LEFT_FRACTION * window_w
+/// Whether a cascade whose first anchor is centered at window-relative
+/// `anchor_center` opens to the left: the first panel decides by screen
+/// fraction (right across the first three quarters of the window, left only
+/// from the right quarter on); nested panels keep that direction.
+pub fn opens_left(anchor_center: f32, window_w: f32) -> bool {
+    window_w > 0.0 && anchor_center > LEFT_FRACTION * window_w
 }
 
 /// Drag-and-drop UI state (active cascade, pending spring, hovered drop target).
@@ -454,13 +454,13 @@ fn open_level(state: &mut AppState, pending: PendingSpring, tx: &mut Tx) -> bool
         None
     };
     let left = inherited.unwrap_or_else(|| {
-        let anchor_right = state
+        let anchor_center = state
             .drag
             .anchor_rects
             .get(&pending.anchor)
-            .map(|rect| rect[0] + rect[2])
+            .map(|rect| rect[0] + rect[2] * 0.5)
             .unwrap_or(0.0);
-        opens_left(anchor_right, state.drag.window_w)
+        opens_left(anchor_center, state.drag.window_w)
     });
     // Row index inside the parent panel (for absolute Y placement). The
     // anchor key is `cascade/{parent}/row/{path}` for nested rows.
@@ -589,10 +589,11 @@ mod tests {
     }
 
     #[test]
-    fn first_panel_opens_left_only_past_seventy_percent() {
+    fn first_panel_opens_left_only_past_seventyfive_percent() {
         assert!(!opens_left(0.0, 1180.0));
-        assert!(!opens_left(0.69 * 1180.0, 1180.0));
-        assert!(opens_left(0.71 * 1180.0, 1180.0));
+        assert!(!opens_left(0.5 * 1180.0, 1180.0), "the middle opens right");
+        assert!(!opens_left(0.74 * 1180.0, 1180.0));
+        assert!(opens_left(0.76 * 1180.0, 1180.0));
         assert!(opens_left(1179.0, 1180.0));
         assert!(!opens_left(500.0, 0.0), "unknown width keeps the default");
     }

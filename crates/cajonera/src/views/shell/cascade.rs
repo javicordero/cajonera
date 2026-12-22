@@ -17,9 +17,10 @@ use crate::state::AppState;
 use crate::theme::{self, TYPE_MICRO, TYPE_SMALL};
 use crate::views::files::format_modified;
 
-/// Points of air between a panel and whatever it hangs from (its anchor row,
-/// the previous panel): panels must clear the folder they opened from.
-const PANEL_GAP: f32 = 16.0;
+/// Air between the anchor folder and the first panel.
+const FIRST_GAP: f32 = 8.0;
+/// Air between consecutive cascade panels: they sit practically together.
+const PANEL_GAP: f32 = 4.0;
 
 /// Absolute window positions for the whole cascade, or `None` per level when
 /// the first anchor's rect is not known yet (the view falls back to
@@ -37,9 +38,9 @@ fn chain_positions(s: &AppState) -> Vec<Option<(f32, f32)>> {
     let dir: f32 = if first.left { -1.0 } else { 1.0 };
     let step = files_drag::PANEL_WIDTH + PANEL_GAP;
     let mut x0 = if first.left {
-        rect[0] - PANEL_GAP - files_drag::PANEL_WIDTH
+        rect[0] - FIRST_GAP - files_drag::PANEL_WIDTH
     } else {
-        rect[0] + rect[2] + PANEL_GAP
+        rect[0] + rect[2] + FIRST_GAP
     };
     let w = s.drag.window_w;
     if w > 0.0 && levels.len() > 1 {
@@ -179,7 +180,7 @@ fn panel(
                 Side::Right
             },
             Align::Start,
-            PANEL_GAP,
+            if level == 0 { FIRST_GAP } else { PANEL_GAP },
         ),
     };
 
