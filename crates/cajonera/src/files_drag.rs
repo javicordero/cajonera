@@ -92,6 +92,19 @@ pub struct PendingSpring {
     pub deadline: Instant,
 }
 
+/// Insertion preview inside a cascade panel's listing: the dragged items would
+/// land at `index`, so that many rows sit above the gap and the rest below it.
+/// The panel grows by one row and the entries under the gap shift down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InsertPreview {
+    /// Cascade level whose listing shows the gap.
+    pub level: usize,
+    /// Entry index the gap sits before (`len` = after the last entry).
+    pub index: usize,
+    /// Dragged items label shown inside the gap.
+    pub label: String,
+}
+
 /// Drag-and-drop UI state (active cascade, pending spring, hovered drop target).
 #[derive(Default)]
 pub struct DragCascade {
@@ -101,12 +114,17 @@ pub struct DragCascade {
     pub levels: Vec<CascadeLevel>,
     /// Current drop target (folder row, panel directory or sidebar favorite).
     pub target: Option<PathBuf>,
+    /// Insertion gap shown in a cascade listing while the drag hovers it.
+    pub insert: Option<InsertPreview>,
 }
 
 impl DragCascade {
     /// Whether any drag UI state is live.
     pub fn is_active(&self) -> bool {
-        self.pending.is_some() || !self.levels.is_empty() || self.target.is_some()
+        self.pending.is_some()
+            || !self.levels.is_empty()
+            || self.target.is_some()
+            || self.insert.is_some()
     }
 
     /// Drops every panel, timer and hover highlight.
@@ -114,7 +132,29 @@ impl DragCascade {
         self.pending = None;
         self.levels.clear();
         self.target = None;
+        self.insert = None;
     }
+}
+
+/// Panel-local Y where the listing rows start (padding + header + gap).
+pub const BODY_TOP: f32 = 34.0;
+/// Cascade listing row height.
+pub const ROW_H: f32 = 26.0;
+/// Vertical gap between listing rows.
+pub const ROW_GAP: f32 = 1.0;
+
+/// Insertion index for a pointer at panel-local `y` over a listing of `len`
+/// entries, given the currently shown gap `current` (its row occupies a slot,
+/// shifting the entries below it down by one row).
+pub fn insert_index(y: f32, len: usize, current: Option<usize>) -> usize {
+    let slot = ROW_H + ROW_GAP;
+    let display = current.map_or(len, |_| len + 1);
+    let boundary = (((y - BODY_TOP) / slot).round() as i32).clamp(0, display as i32) as usize;
+    match current {
+        Some(gap) if boundary > gap => boundary - 1,
+        _ => boundary,
+    }
+    .min(len)
 }
 
 /// Whether dropping `sources` into `target` is meaningful.
@@ -170,10 +210,31 @@ pub fn hover(
             state.drag.target = None;
             sync_hover(state);
         }
+        // Leaving a panel (or a folder row inside it) hides its insertion gap.
+        if parent_level.is_some_and(|level| {
+            state
+                .drag
+                .insert
+                .as_ref()
+                .is_some_and(|insert| insert.level == level)
+        }) {
+            state.drag.insert = None;
+        }
         return;
     }
 
     if spring {
+        // Targeting a folder row replaces the parent listing's insertion gap:
+        // the child panel that opens carries its own listing.
+        if parent_level.is_some_and(|parent| {
+            state
+                .drag
+                .insert
+                .as_ref()
+                .is_some_and(|insert| insert.level == parent)
+        }) {
+            state.drag.insert = None;
+        }
         let level = parent_level.map_or(0, |parent| parent + 1);
         if level >= MAX_DEPTH {
             state.drag.pending = None;
@@ -222,6 +283,38 @@ pub fn hover(
         state.drag.target = Some(target.to_path_buf());
         sync_hover(state);
     }
+}
+
+/// Updates the insertion gap of panel `level` from a panel-local pointer Y.
+/// Only a ready listing shows a gap; anything else (loading, error, empty)
+/// clears it. `label` is the dragged items' preview text.
+pub fn hover_insert(state: &mut AppState, level: usize, y: f32, label: &str) {
+    let len = match state.drag.levels.get(level).map(|c| &c.entries) {
+        Some(CascadeEntries::Ready(entries)) if !entries.is_empty() => entries.len(),
+        _ => {
+            if state
+                .drag
+                .insert
+                .as_ref()
+                .is_some_and(|insert| insert.level == level)
+            {
+                state.drag.insert = None;
+            }
+            return;
+        }
+    };
+    let current = state
+        .drag
+        .insert
+        .as_ref()
+        .filter(|insert| insert.level == level)
+        .map(|insert| insert.index);
+    let index = insert_index(y, len, current);
+    state.drag.insert = Some(InsertPreview {
+        level,
+        index,
+        label: label.to_owned(),
+    });
 }
 
 /// Applies a drop on `target`. Defaults to moving; Ctrl copies.
@@ -432,6 +525,26 @@ mod tests {
                 PathBuf::from("/tmp/other/folder/inside.txt")
             ]
         ));
+    }
+
+    #[test]
+    fn insert_index_tracks_the_pointer_and_the_open_gap() {
+        // Two rows, no gap yet: the nearest row boundary wins.
+        assert_eq!(insert_index(BODY_TOP - 5.0, 2, None), 0);
+        assert_eq!(insert_index(BODY_TOP + 13.0, 2, None), 0);
+        assert_eq!(insert_index(BODY_TOP + 14.0, 2, None), 1);
+        assert_eq!(insert_index(BODY_TOP + 40.0, 2, None), 1);
+        assert_eq!(insert_index(BODY_TOP + 41.0, 2, None), 2);
+        assert_eq!(insert_index(10_000.0, 2, None), 2);
+        // Gap open at 1: the second entry sits one slot lower, and pointing
+        // at its top still means "insert before it" instead of after it.
+        let slot = ROW_H + ROW_GAP;
+        assert_eq!(insert_index(BODY_TOP + slot, 2, Some(1)), 1);
+        assert_eq!(insert_index(BODY_TOP + 2.0 * slot, 2, Some(1)), 1);
+        assert_eq!(insert_index(BODY_TOP + 2.0 * slot + 14.0, 2, Some(1)), 2);
+        assert_eq!(insert_index(BODY_TOP, 2, Some(1)), 0);
+        // Empty listing: only the end position exists.
+        assert_eq!(insert_index(BODY_TOP + 100.0, 0, None), 0);
     }
 
     #[test]

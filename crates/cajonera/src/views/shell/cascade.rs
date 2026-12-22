@@ -74,6 +74,17 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
                 hover.over(),
                 tx,
             );
+            // Track where in this listing the drop would land, so the gap can
+            // push the rows below it down while the drag hovers here.
+            if hover.over()
+                && let Some(point) = hover.point()
+            {
+                let label = hover
+                    .downcast_ref::<FileDrag>()
+                    .map(|drag| drag.label())
+                    .unwrap_or_default();
+                files_drag::hover_insert(s, level, point.y, &label);
+            }
         })
         .on_payload_drop(
             move |s: &mut AppState, payload: &rune::DragPayload, _: PointerEvent, tx: &mut Tx| {
@@ -141,14 +152,52 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
             body = body.child(message_row(t("view.empty"), TYPE_SMALL, p.text_muted.ink()));
         }
         CascadeEntries::Ready(entries) => {
+            let insert = s
+                .drag
+                .insert
+                .as_ref()
+                .filter(|insert| insert.level == level);
             for (index, entry) in entries.iter().enumerate() {
+                if insert.is_some_and(|insert| insert.index == index) {
+                    body = body.child(insert_row(level, insert.unwrap(), appearance));
+                }
                 body = body.child(entry_row(s, level, index, entry, appearance));
+            }
+            if insert.is_some_and(|insert| insert.index == entries.len()) {
+                body = body.child(insert_row(level, insert.unwrap(), appearance));
             }
         }
     }
 
     panel = panel.child(body);
     panel
+}
+
+/// The insertion gap: a row-sized slot showing what would land here. Entries
+/// below it shift down and the panel grows by one row while it is shown.
+fn insert_row(
+    level: usize,
+    insert: &crate::files_drag::InsertPreview,
+    appearance: theme::Appearance,
+) -> El {
+    let p = appearance.palette();
+    row()
+        .key(format!("cascade/{level}/insert"))
+        .w_full()
+        .h(files_drag::ROW_H)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .fill(p.accent_muted.ink())
+        .border(1.0, p.accent.ink())
+        .child(glyph(&icons::DOCUMENT, 14.0, p.accent.ink()))
+        .child(
+            txt(insert.label.clone(), TYPE_SMALL, p.text_primary.ink())
+                .grow(1.0)
+                .shrink()
+                .truncate(),
+        )
 }
 
 fn message_row(message: String, style: theme::TypeToken, color: rune::Color) -> El {

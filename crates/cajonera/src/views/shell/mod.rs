@@ -2405,6 +2405,8 @@ mod tests {
             let year = clients.join("2025");
             let invoices = year.join("Invoices");
             std::fs::create_dir_all(&invoices).unwrap();
+            std::fs::write(invoices.join("a.txt"), b"a").unwrap();
+            std::fs::write(invoices.join("b.txt"), b"b").unwrap();
             let source = root.join("Invoice December.pdf");
             std::fs::write(&source, b"invoice").unwrap();
 
@@ -2466,9 +2468,27 @@ mod tests {
                 "opening the third panel marks Invoices as the target"
             );
 
-            // Release over the last panel's listing itself: dropping into the
-            // open Invoices listing moves the file into that directory.
-            let (x, y) = element_center(&rt, "cascade/2/body").expect("listing stays mounted");
+            // Hover between the two files already in Invoices: an insertion
+            // gap opens there (pushing the second file down) and releasing
+            // over the listing moves the dragged file into that directory.
+            let a_key = format!("cascade/2/row/{}", invoices.join("a.txt").display());
+            let (ax, ay) = element_center(&rt, &a_key).expect("first listing row");
+            rt.pointer_move(ax, ay + crate::files_drag::ROW_H * 0.5 + 1.0);
+            let _ = rt.frame(0.016);
+            assert_eq!(
+                rt.state
+                    .drag
+                    .insert
+                    .as_ref()
+                    .map(|insert| (insert.level, insert.index)),
+                Some((2, 1)),
+                "the gap sits between the two existing files"
+            );
+            assert!(
+                rt.find("cascade/2/insert").is_some(),
+                "the insertion gap row is mounted in the listing"
+            );
+            let (x, y) = (ax, ay + crate::files_drag::ROW_H * 0.5 + 1.0);
             rt.pointer_up(x, y);
             let _ = rt.frame(0.016);
             assert!(!rt.is_app_dragging());
