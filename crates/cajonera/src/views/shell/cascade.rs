@@ -1,11 +1,14 @@
 //! Spring-loaded folder cascade panels drawn above the shell while a file drag is active.
 //!
 //! Each panel is anchored to the row that opened it (a main file-view row or a row of the
-//! previous panel). Its background and its folder rows are in-app payload drop targets; the
-//! actual state transitions live in [`crate::files_drag`].
+//! previous panel). The panel (and therefore its whole listing) and its folder rows are
+//! in-app payload drop targets; the actual state transitions live in [`crate::files_drag`].
 
 use cajonera_core::FileEntry;
-use rune::{Align, El, PayloadHover, PointerEvent, ScrollSpec, Side, Tx, col, row};
+use rune::{
+    Align, Curve, Easing, El, PayloadHover, PointerEvent, ScrollSpec, Side, Transition, Tx, col,
+    row,
+};
 
 use super::{Ink, glyph, icons, txt};
 use crate::files_drag::{self, CascadeEntries, CascadeLevel, FileDrag};
@@ -50,6 +53,14 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
             },
         )
         .anchored_fit(cascade.anchor.clone(), Side::Right, Align::Start, 4.0)
+        // Exit fade for input-caused removals (drop, hover-away). The entrance
+        // is interpolated below from `born`: panels are born in poll commits,
+        // where Rune lands new elements instantly regardless of transitions.
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.18, Easing::EASE_OUT),
+            Curve::tween(0.12, Easing::EASE_IN),
+        )
         .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
             files_drag::accepts_payload(payload, &accept_dir)
         })
@@ -74,6 +85,16 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
             },
         );
 
+    // Entrance: fade in while sliding out of the anchor row (ease-out cubic).
+    // Once settled no transform/opacity is applied, so hit-testing and the
+    // exit transition see the panel at rest.
+    let progress =
+        (cascade.born.elapsed().as_secs_f32() / files_drag::ENTER.as_secs_f32()).min(1.0);
+    if progress < 1.0 {
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        panel = panel.opacity(eased).offset(-8.0 * (1.0 - eased), 0.0);
+    }
+
     let name = cascade
         .dir
         .file_name()
@@ -96,15 +117,24 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
             ),
     );
 
+    // The listing reads as the target (accent fill while this panel's directory
+    // is the drop target). Releasing anywhere in it — including over a file row,
+    // which carries no handler of its own — bubbles to the panel's handler and
+    // drops into this directory. (Payload handlers on the scroll body itself
+    // break drop delivery in Rune, so the panel stays the accepting element.)
     let mut body = col()
         .key(format!("cascade/{level}/body"))
         .w_full()
         .min_h(0.0)
         .max_h(files_drag::PANEL_HEIGHT - 40.0)
         .gap(1.0)
+        .radius(theme::RADIUS_SM)
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
+    if is_target {
+        body = body.fill(p.accent_muted.ink());
+    }
 
     match &cascade.entries {
         CascadeEntries::Loading => {

@@ -21,6 +21,8 @@ use crate::views::files::FilesHost;
 
 /// Time the pointer must stay on a folder row before its cascade panel opens.
 pub const SPRING_DELAY: Duration = Duration::from_millis(450);
+/// Panel entrance animation length (fade + slide from the anchor row).
+pub const ENTER: Duration = Duration::from_millis(180);
 /// Maximum number of nested cascade panels.
 pub const MAX_DEPTH: usize = 8;
 /// Panel width in logical points.
@@ -76,6 +78,8 @@ pub struct CascadeLevel {
     pub entries: CascadeEntries,
     /// Worker reply while the directory is being listed.
     pub job: Option<rune::task::Reply<Result<Vec<FileEntry>, String>>>,
+    /// When the panel opened; drives its entrance animation in the view.
+    pub born: Instant,
 }
 
 /// A folder hover waiting for the spring deadline.
@@ -269,6 +273,11 @@ pub fn end_drag(state: &mut AppState) {
 }
 
 /// Advances spring timers and drains cascade listing replies. Called from `poll`.
+///
+/// Panels and listings are born in these poll commits, which no input caused:
+/// Rune mounts them instantly there despite any entrance transition, and
+/// `tx.animated()` disturbs payload-drop delivery mid-drag, so the entrance
+/// is interpolated manually in the view from each level's `born` instant.
 pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     let mut changed = false;
 
@@ -307,6 +316,18 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    // Entrance animations are interpolated in the view from `born`; keep
+    // frames coming (and report the change) until every panel has settled.
+    if state
+        .drag
+        .levels
+        .iter()
+        .any(|level| level.born.elapsed() < ENTER)
+    {
+        tx.wake_after(Duration::from_millis(16));
+        changed = true;
+    }
+
     changed
 }
 
@@ -331,6 +352,7 @@ fn open_level(state: &mut AppState, pending: PendingSpring, tx: &mut Tx) -> bool
         key,
         entries,
         job,
+        born: Instant::now(),
     });
     state.drag.target = Some(dir);
     sync_hover(state);

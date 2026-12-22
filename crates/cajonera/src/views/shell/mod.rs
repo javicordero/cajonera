@@ -2466,8 +2466,9 @@ mod tests {
                 "opening the third panel marks Invoices as the target"
             );
 
-            // Release over the Invoices row: the nested drop moves the file there.
-            let (x, y) = element_center(&rt, &invoices_key).expect("row stays mounted");
+            // Release over the last panel's listing itself: dropping into the
+            // open Invoices listing moves the file into that directory.
+            let (x, y) = element_center(&rt, "cascade/2/body").expect("listing stays mounted");
             rt.pointer_up(x, y);
             let _ = rt.frame(0.016);
             assert!(!rt.is_app_dragging());
