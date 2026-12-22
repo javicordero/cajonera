@@ -1877,6 +1877,10 @@ impl FilesHost for AppState {
         crate::files_drag::end_drag(self);
     }
 
+    fn note_cascade_anchor(&mut self, key: &str, rect: [f32; 4]) {
+        self.drag.anchor_rects.insert(key.to_owned(), rect);
+    }
+
     fn folder_size(&self, path: &Path) -> Option<String> {
         (crate::folder_sizes::mode(self) != cajonera_core::config::FolderSizes::Off
             && self.search.is_none())

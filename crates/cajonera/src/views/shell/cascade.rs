@@ -17,6 +17,9 @@ use crate::state::AppState;
 use crate::theme::{self, TYPE_MICRO, TYPE_SMALL};
 use crate::views::files::format_modified;
 
+/// Points between an anchor row and the panel it opens.
+const PANEL_GAP: f32 = 12.0;
+
 /// Every open cascade panel, outermost first, for mounting at the shell root.
 pub(super) fn panels(s: &AppState, appearance: theme::Appearance) -> Vec<El> {
     s.drag
@@ -52,11 +55,27 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
                 p.border.ink()
             },
         )
-        .anchored_fit(cascade.anchor.clone(), Side::Right, Align::Start, 4.0)
+        // The whole cascade keeps the first panel's direction (chosen by
+        // screen fraction in `files_drag`); `anchored_fit` only flips a panel
+        // when its side has no room left. The gap keeps panels from sitting
+        // on top of the row that opened them.
+        .anchored_fit(
+            cascade.anchor.clone(),
+            if cascade.left {
+                Side::Left
+            } else {
+                Side::Right
+            },
+            Align::Start,
+            PANEL_GAP,
+        )
         // Entrance: emerge from the anchor row while fading in; exit: quick
         // fade. Panels are born in poll commits, so `files_drag::poll` marks
         // those commits animated (`tx.animated()`) for the tracks to play.
-        .transition(Transition::offset(-14.0, 0.0).combined(Transition::opacity()))
+        .transition(
+            Transition::offset(if cascade.left { 14.0 } else { -14.0 }, 0.0)
+                .combined(Transition::opacity()),
+        )
         .transition_motion(
             Curve::tween(0.28, Easing::EASE_OUT),
             Curve::tween(0.14, Easing::EASE_IN),

@@ -77,6 +77,9 @@ pub struct CascadeLevel {
     pub entries: CascadeEntries,
     /// Worker reply while the directory is being listed.
     pub job: Option<rune::task::Reply<Result<Vec<FileEntry>, String>>>,
+    /// Opens to the left of its anchor instead of the right. Decided by the
+    /// first panel (screen fraction) and inherited by every nested panel.
+    pub left: bool,
 }
 
 /// A folder hover waiting for the spring deadline.
@@ -105,6 +108,16 @@ pub struct InsertPreview {
     pub label: String,
 }
 
+/// Anchor fraction past which a cascade opens left instead of right.
+pub const LEFT_FRACTION: f32 = 0.70;
+
+/// Whether a cascade anchored at window-relative `anchor_x` opens to the
+/// left: the first panel decides by screen fraction (right by default, left
+/// once the anchor sits in the right 30 %); nested panels keep that direction.
+pub fn opens_left(anchor_x: f32, window_w: f32) -> bool {
+    window_w > 0.0 && anchor_x > LEFT_FRACTION * window_w
+}
+
 /// Drag-and-drop UI state (active cascade, pending spring, hovered drop target).
 #[derive(Default)]
 pub struct DragCascade {
@@ -116,6 +129,10 @@ pub struct DragCascade {
     pub target: Option<PathBuf>,
     /// Insertion gap shown in a cascade listing while the drag hovers it.
     pub insert: Option<InsertPreview>,
+    /// Latest window width in points (kept across drags).
+    pub window_w: f32,
+    /// Latest laid-out rects of folder anchor elements, by anchor key.
+    pub anchor_rects: std::collections::HashMap<String, [f32; 4]>,
 }
 
 impl DragCascade {
@@ -133,6 +150,7 @@ impl DragCascade {
         self.levels.clear();
         self.target = None;
         self.insert = None;
+        self.anchor_rects.clear();
     }
 }
 
@@ -419,6 +437,27 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
 /// Opens a cascade panel for `pending`, replacing anything at or below its level.
 fn open_level(state: &mut AppState, pending: PendingSpring, tx: &mut Tx) -> bool {
     let _ = tx;
+    // Direction: the first panel picks by where its anchor sits on screen;
+    // nested panels inherit it, so a cascade never folds back on itself
+    // unless `anchored_fit` finds no room on the chosen side at all.
+    let inherited = if pending.level > 0 {
+        state
+            .drag
+            .levels
+            .get(pending.level - 1)
+            .map(|parent| parent.left)
+    } else {
+        None
+    };
+    let left = inherited.unwrap_or_else(|| {
+        let anchor_x = state
+            .drag
+            .anchor_rects
+            .get(&pending.anchor)
+            .map(|rect| rect[0])
+            .unwrap_or(0.0);
+        opens_left(anchor_x, state.drag.window_w)
+    });
     state.drag.levels.truncate(pending.level);
     let show_hidden = state.show_hidden;
     let dir = pending.dir.clone();
@@ -437,6 +476,7 @@ fn open_level(state: &mut AppState, pending: PendingSpring, tx: &mut Tx) -> bool
         key,
         entries,
         job,
+        left,
     });
     state.drag.target = Some(dir);
     sync_hover(state);
@@ -526,6 +566,15 @@ mod tests {
                 PathBuf::from("/tmp/other/folder/inside.txt")
             ]
         ));
+    }
+
+    #[test]
+    fn first_panel_opens_left_only_past_seventy_percent() {
+        assert!(!opens_left(0.0, 1180.0));
+        assert!(!opens_left(0.69 * 1180.0, 1180.0));
+        assert!(opens_left(0.71 * 1180.0, 1180.0));
+        assert!(opens_left(1179.0, 1180.0));
+        assert!(!opens_left(500.0, 0.0), "unknown width keeps the default");
     }
 
     #[test]

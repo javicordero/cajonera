@@ -32,7 +32,12 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         // Extra mouse buttons 8/9 anywhere outside a pane (sidebar, tab
         // strip, status bar): navigate the active pane. Inside a pane the
         // pane's own handler consumes the press first, so nothing doubles.
-        .on_button(|s: &mut AppState, button, _tx| mouse_nav(s, button));
+        .on_button(|s: &mut AppState, button, _tx| mouse_nav(s, button))
+        // Remember the window width: the first cascade panel picks its
+        // opening side from where its anchor sits within it.
+        .on_layout(|s: &mut AppState, r: [f32; 4]| {
+            s.drag.window_w = r[2];
+        });
 
     // The tab strip is always visible in v1, even with one tab (design §2.1).
     root = rune_updater::pill!(

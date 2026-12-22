@@ -503,10 +503,14 @@ fn cell_el<S: FilesHost>(
                 .max_lines(1)
                 .shrink();
             if entry.kind.is_dir() {
-                label = label.key(super::entry_anchor_key(
-                    cajonera_core::ViewMode::Details,
-                    &entry.path,
-                ));
+                let anchor_key =
+                    super::entry_anchor_key(cajonera_core::ViewMode::Details, &entry.path);
+                let layout_key = anchor_key.clone();
+                label = label
+                    .key(anchor_key)
+                    .on_layout(move |s: &mut S, r: [f32; 4]| {
+                        s.note_cascade_anchor(&layout_key, r);
+                    });
             }
             let mut name = row()
                 .gap(8.0)

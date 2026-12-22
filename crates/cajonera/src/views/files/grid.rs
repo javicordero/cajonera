@@ -619,10 +619,13 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     // key survives the virtual grid, unlike the tile's remapped row key).
     let mut icon = listing_icon(s, entry, icon_size).a11y_hidden();
     if entry.kind.is_dir() {
-        icon = icon.key(super::entry_anchor_key(
-            cajonera_core::ViewMode::Grid,
-            &entry.path,
-        ));
+        let anchor_key = super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path);
+        let layout_key = anchor_key.clone();
+        icon = icon
+            .key(anchor_key)
+            .on_layout(move |s: &mut S, r: [f32; 4]| {
+                s.note_cascade_anchor(&layout_key, r);
+            });
     }
     let mut tile = col()
         .key(format!("grid/{}", entry.path.display()))

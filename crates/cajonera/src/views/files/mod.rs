@@ -462,6 +462,11 @@ pub trait FilesHost: 'static {
 
     /// The active payload drag finished (dropped, cancelled, escaped or handed off).
     fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {}
+
+    /// A folder row's cascade anchor element laid out at `rect` (window
+    /// points). The host remembers it so the first cascade panel can decide
+    /// whether to open right or left of the screen fraction it sits in.
+    fn note_cascade_anchor(&mut self, _key: &str, _rect: [f32; 4]) {}
 }
 
 /// One action a file view asked the host to perform.
