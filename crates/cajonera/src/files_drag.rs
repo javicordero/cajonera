@@ -80,6 +80,9 @@ pub struct CascadeLevel {
     /// Opens to the left of its anchor instead of the right. Decided by the
     /// first panel (screen fraction) and inherited by every nested panel.
     pub left: bool,
+    /// Index of the parent-panel row this panel hangs from (drives its Y when
+    /// the chain is placed absolutely); `None` for the first panel.
+    pub anchor_index: Option<usize>,
 }
 
 /// A folder hover waiting for the spring deadline.
@@ -111,11 +114,12 @@ pub struct InsertPreview {
 /// Anchor fraction past which a cascade opens left instead of right.
 pub const LEFT_FRACTION: f32 = 0.70;
 
-/// Whether a cascade anchored at window-relative `anchor_x` opens to the
-/// left: the first panel decides by screen fraction (right by default, left
-/// once the anchor sits in the right 30 %); nested panels keep that direction.
-pub fn opens_left(anchor_x: f32, window_w: f32) -> bool {
-    window_w > 0.0 && anchor_x > LEFT_FRACTION * window_w
+/// Whether a cascade whose first anchor ends at window-relative `anchor_right`
+/// opens to the left: the first panel decides by screen fraction (right by
+/// default, left once the anchor's right edge sits in the right 30 %);
+/// nested panels keep that direction.
+pub fn opens_left(anchor_right: f32, window_w: f32) -> bool {
+    window_w > 0.0 && anchor_right > LEFT_FRACTION * window_w
 }
 
 /// Drag-and-drop UI state (active cascade, pending spring, hovered drop target).
@@ -450,14 +454,29 @@ fn open_level(state: &mut AppState, pending: PendingSpring, tx: &mut Tx) -> bool
         None
     };
     let left = inherited.unwrap_or_else(|| {
-        let anchor_x = state
+        let anchor_right = state
             .drag
             .anchor_rects
             .get(&pending.anchor)
-            .map(|rect| rect[0])
+            .map(|rect| rect[0] + rect[2])
             .unwrap_or(0.0);
-        opens_left(anchor_x, state.drag.window_w)
+        opens_left(anchor_right, state.drag.window_w)
     });
+    // Row index inside the parent panel (for absolute Y placement). The
+    // anchor key is `cascade/{parent}/row/{path}` for nested rows.
+    let anchor_index = if pending.level > 0 {
+        let prefix = format!("cascade/{}/row/", pending.level - 1);
+        let path = pending.anchor.strip_prefix(&prefix).map(Path::new);
+        let parent = state.drag.levels.get(pending.level - 1);
+        match (path, parent.map(|p| &p.entries)) {
+            (Some(path), Some(CascadeEntries::Ready(entries))) => {
+                entries.iter().position(|entry| entry.path == path)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
     state.drag.levels.truncate(pending.level);
     let show_hidden = state.show_hidden;
     let dir = pending.dir.clone();
@@ -477,6 +496,7 @@ fn open_level(state: &mut AppState, pending: PendingSpring, tx: &mut Tx) -> bool
         entries,
         job,
         left,
+        anchor_index,
     });
     state.drag.target = Some(dir);
     sync_hover(state);

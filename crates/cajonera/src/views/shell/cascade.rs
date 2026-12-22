@@ -17,20 +17,85 @@ use crate::state::AppState;
 use crate::theme::{self, TYPE_MICRO, TYPE_SMALL};
 use crate::views::files::format_modified;
 
-/// Points between an anchor row and the panel it opens.
-const PANEL_GAP: f32 = 12.0;
+/// Points of air between a panel and whatever it hangs from (its anchor row,
+/// the previous panel): panels must clear the folder they opened from.
+const PANEL_GAP: f32 = 16.0;
+
+/// Absolute window positions for the whole cascade, or `None` per level when
+/// the first anchor's rect is not known yet (the view falls back to
+/// `anchored_fit` then). The chain keeps the first panel's direction; when
+/// the far edge would leave the window, the whole chain shifts back instead
+/// of folding a panel over its parent.
+fn chain_positions(s: &AppState) -> Vec<Option<(f32, f32)>> {
+    let levels = &s.drag.levels;
+    let Some(first) = levels.first() else {
+        return Vec::new();
+    };
+    let Some(rect) = s.drag.anchor_rects.get(&first.anchor).copied() else {
+        return vec![None; levels.len()];
+    };
+    let dir: f32 = if first.left { -1.0 } else { 1.0 };
+    let step = files_drag::PANEL_WIDTH + PANEL_GAP;
+    let mut x0 = if first.left {
+        rect[0] - PANEL_GAP - files_drag::PANEL_WIDTH
+    } else {
+        rect[0] + rect[2] + PANEL_GAP
+    };
+    let w = s.drag.window_w;
+    if w > 0.0 && levels.len() > 1 {
+        let last_x = x0 + dir * (levels.len() - 1) as f32 * step;
+        if dir > 0.0 {
+            let overflow = last_x + files_drag::PANEL_WIDTH - (w - 8.0);
+            if overflow > 0.0 {
+                x0 -= overflow;
+            }
+        } else {
+            let overflow = 8.0 - last_x;
+            if overflow > 0.0 {
+                x0 += overflow;
+            }
+        }
+    }
+    let mut positions = Vec::with_capacity(levels.len());
+    let mut y = rect[1];
+    for (index, level) in levels.iter().enumerate() {
+        if index > 0 {
+            y += files_drag::BODY_TOP
+                + level.anchor_index.map_or(0.0, |idx| {
+                    idx as f32 * (files_drag::ROW_H + files_drag::ROW_GAP)
+                });
+        }
+        positions.push(Some((x0 + dir * index as f32 * step, y)));
+    }
+    positions
+}
 
 /// Every open cascade panel, outermost first, for mounting at the shell root.
 pub(super) fn panels(s: &AppState, appearance: theme::Appearance) -> Vec<El> {
+    let positions = chain_positions(s);
     s.drag
         .levels
         .iter()
         .enumerate()
-        .map(|(level, cascade)| panel(s, level, cascade, appearance))
+        .map(|(level, cascade)| {
+            panel(
+                s,
+                level,
+                cascade,
+                positions.get(level).copied().flatten(),
+                appearance,
+            )
+        })
         .collect()
 }
 
-fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::Appearance) -> El {
+fn panel(
+    s: &AppState,
+    level: usize,
+    cascade: &CascadeLevel,
+    position: Option<(f32, f32)>,
+    appearance: theme::Appearance,
+) -> El {
     let p = appearance.palette();
     let is_target = s.drag.target.as_deref() == Some(cascade.dir.as_path());
 
@@ -54,20 +119,6 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
             } else {
                 p.border.ink()
             },
-        )
-        // The whole cascade keeps the first panel's direction (chosen by
-        // screen fraction in `files_drag`); `anchored_fit` only flips a panel
-        // when its side has no room left. The gap keeps panels from sitting
-        // on top of the row that opened them.
-        .anchored_fit(
-            cascade.anchor.clone(),
-            if cascade.left {
-                Side::Left
-            } else {
-                Side::Right
-            },
-            Align::Start,
-            PANEL_GAP,
         )
         // Entrance: emerge from the anchor row while fading in; exit: quick
         // fade. Panels are born in poll commits, so `files_drag::poll` marks
@@ -114,6 +165,23 @@ fn panel(s: &AppState, level: usize, cascade: &CascadeLevel, appearance: theme::
                 files_drag::drop_on_target(s, drag, &drop_dir, mods.ctrl || mods.cmd);
             },
         );
+
+    // Placement: absolute chain position when known; the anchored fallback
+    // (which flips per panel when its side has no room) only covers the
+    // frames before the first anchor rect has been laid out.
+    panel = match position {
+        Some((x, y)) => panel.absolute(x, y),
+        None => panel.anchored_fit(
+            cascade.anchor.clone(),
+            if cascade.left {
+                Side::Left
+            } else {
+                Side::Right
+            },
+            Align::Start,
+            PANEL_GAP,
+        ),
+    };
 
     // No header: like the reference video, the panel is just the listing —
     // the folder it belongs to is the row it hangs from.

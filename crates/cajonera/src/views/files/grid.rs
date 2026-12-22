@@ -616,18 +616,10 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     let p = s.palette();
     let flags = row_flags(s.files(), entry, s.view_focused());
     let icon_size = s.files().grid.icon_size.px();
-    // Folders carry the cascade anchor on their icon (an inner element whose
-    // key survives the virtual grid, unlike the tile's remapped row key).
-    let mut icon = listing_icon(s, entry, icon_size).a11y_hidden();
-    if entry.kind.is_dir() {
-        let anchor_key = super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path);
-        let layout_key = anchor_key.clone();
-        icon = icon
-            .key(anchor_key)
-            .on_layout(move |s: &mut S, r: [f32; 4]| {
-                s.note_cascade_anchor(&layout_key, r);
-            });
-    }
+    // Folders report their whole tile rect as the cascade anchor (the panel
+    // opens beside the tile, never over it); on_layout survives the virtual
+    // grid's key remapping, unlike anchored_fit key lookup.
+    let icon = listing_icon(s, entry, icon_size).a11y_hidden();
     let mut tile = col()
         .key(format!("grid/{}", entry.path.display()))
         .role("option")
@@ -682,6 +674,12 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
                 s.entry_context_menu(&menu_path, (press.x, press.y), tx);
             }
         });
+    if is_dir {
+        let layout_key = super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path);
+        tile = tile.on_layout(move |s: &mut S, r: [f32; 4]| {
+            s.note_cascade_anchor(&layout_key, r);
+        });
+    }
     tile = super::attach_drag_source::<S>(tile, &row_path);
     if is_dir {
         tile = super::attach_folder_drop::<S>(
