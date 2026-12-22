@@ -344,6 +344,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         .column_count(columns.len())
         .multiselectable(true)
         .on_layout(move |s: &mut S, r: [f32; 4]| {
+            s.note_cascade_viewport(r);
             let header_h = s.files().density.header();
             let viewport = (r[3] - header_h).max(0.0);
             let _ = s.files_mut().details.update_layout(r[2], viewport);

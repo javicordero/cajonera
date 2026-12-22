@@ -467,6 +467,11 @@ pub trait FilesHost: 'static {
     /// points). The host remembers it so the first cascade panel can decide
     /// whether to open right or left of the screen fraction it sits in.
     fn note_cascade_anchor(&mut self, _key: &str, _rect: [f32; 4]) {}
+
+    /// The file view's viewport laid out at `rect` (window points). The host
+    /// derives the window width from it (plus inspector when open) for the
+    /// cascade's first-panel side decision.
+    fn note_cascade_viewport(&mut self, _rect: [f32; 4]) {}
 }
 
 /// One action a file view asked the host to perform.

@@ -1881,6 +1881,16 @@ impl FilesHost for AppState {
         self.drag.anchor_rects.insert(key.to_owned(), rect);
     }
 
+    fn note_cascade_viewport(&mut self, rect: [f32; 4]) {
+        // Viewport right edge in window points, plus the inspector (and its
+        // divider) when one is docked past the panes.
+        let mut width = rect[0] + rect[2];
+        if self.shell.inspector_open && !self.shell.narrow {
+            width += 8.0 + self.shell.inspector_width;
+        }
+        self.drag.window_w = width;
+    }
+
     fn folder_size(&self, path: &Path) -> Option<String> {
         (crate::folder_sizes::mode(self) != cajonera_core::config::FolderSizes::Off
             && self.search.is_none())

@@ -116,6 +116,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 stick_bottom: false,
             })
             .on_layout(|s: &mut S, r: [f32; 4]| {
+                s.note_cascade_viewport(r);
                 let _ = s.files_mut().list.update_viewport(r[3]);
             })
             .child(rows)

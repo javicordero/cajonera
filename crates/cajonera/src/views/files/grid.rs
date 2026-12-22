@@ -598,6 +598,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 stick_bottom: false,
             })
             .on_layout(|s: &mut S, r: [f32; 4]| {
+                s.note_cascade_viewport(r);
                 let grid = &mut s.files_mut().grid;
                 if grid.viewport != (r[2], r[3]) {
                     grid.viewport = (r[2], r[3]);
