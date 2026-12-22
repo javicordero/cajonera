@@ -168,16 +168,18 @@ pub const ROW_GAP: f32 = 1.0;
 
 /// Insertion index for a pointer at panel-local `y` over a listing of `len`
 /// entries, given the currently shown gap `current` (its row occupies a slot,
-/// shifting the entries below it down by one row).
-pub fn insert_index(y: f32, len: usize, current: Option<usize>) -> usize {
+/// shifting the entries below it down by one row) and a minimum index the
+/// caller allows (the first file position, so folder rows never shift).
+pub fn insert_index(y: f32, len: usize, current: Option<usize>, min_index: usize) -> usize {
     let slot = ROW_H + ROW_GAP;
     let display = current.map_or(len, |_| len + 1);
     let boundary = (((y - BODY_TOP) / slot).round() as i32).clamp(0, display as i32) as usize;
-    match current {
+    let index = match current {
         Some(gap) if boundary > gap => boundary - 1,
         _ => boundary,
     }
-    .min(len)
+    .min(len);
+    index.max(min_index.min(len))
 }
 
 /// Whether dropping `sources` into `target` is meaningful.
@@ -312,8 +314,11 @@ pub fn hover(
 /// Only a ready listing shows a gap; anything else (loading, error, empty)
 /// clears it. `label` is the dragged items' preview text.
 pub fn hover_insert(state: &mut AppState, level: usize, y: f32, label: &str) {
-    let len = match state.drag.levels.get(level).map(|c| &c.entries) {
-        Some(CascadeEntries::Ready(entries)) if !entries.is_empty() => entries.len(),
+    let (len, first_file) = match state.drag.levels.get(level).map(|c| &c.entries) {
+        Some(CascadeEntries::Ready(entries)) if !entries.is_empty() => (
+            entries.len(),
+            entries.iter().filter(|entry| entry.kind.is_dir()).count(),
+        ),
         _ => {
             if state
                 .drag
@@ -332,7 +337,11 @@ pub fn hover_insert(state: &mut AppState, level: usize, y: f32, label: &str) {
         .as_ref()
         .filter(|insert| insert.level == level)
         .map(|insert| insert.index);
-    let index = insert_index(y, len, current);
+    // Like the reference video: folders never move. The gap can only open
+    // at or after the first file, so folder rows stay put and only files
+    // below the gap shift down. A folders-only listing therefore only
+    // ever offers the very bottom position.
+    let index = insert_index(y, len, current, first_file);
     state.drag.insert = Some(InsertPreview {
         level,
         index,
@@ -610,21 +619,29 @@ mod tests {
     #[test]
     fn insert_index_tracks_the_pointer_and_the_open_gap() {
         // Two rows, no gap yet: the nearest row boundary wins.
-        assert_eq!(insert_index(BODY_TOP - 5.0, 2, None), 0);
-        assert_eq!(insert_index(BODY_TOP + 13.0, 2, None), 0);
-        assert_eq!(insert_index(BODY_TOP + 14.0, 2, None), 1);
-        assert_eq!(insert_index(BODY_TOP + 40.0, 2, None), 1);
-        assert_eq!(insert_index(BODY_TOP + 41.0, 2, None), 2);
-        assert_eq!(insert_index(10_000.0, 2, None), 2);
+        assert_eq!(insert_index(BODY_TOP - 5.0, 2, None, 0), 0);
+        assert_eq!(insert_index(BODY_TOP + 13.0, 2, None, 0), 0);
+        assert_eq!(insert_index(BODY_TOP + 14.0, 2, None, 0), 1);
+        assert_eq!(insert_index(BODY_TOP + 40.0, 2, None, 0), 1);
+        assert_eq!(insert_index(BODY_TOP + 41.0, 2, None, 0), 2);
+        assert_eq!(insert_index(10_000.0, 2, None, 0), 2);
         // Gap open at 1: the second entry sits one slot lower, and pointing
         // at its top still means "insert before it" instead of after it.
         let slot = ROW_H + ROW_GAP;
-        assert_eq!(insert_index(BODY_TOP + slot, 2, Some(1)), 1);
-        assert_eq!(insert_index(BODY_TOP + 2.0 * slot, 2, Some(1)), 1);
-        assert_eq!(insert_index(BODY_TOP + 2.0 * slot + 14.0, 2, Some(1)), 2);
-        assert_eq!(insert_index(BODY_TOP, 2, Some(1)), 0);
+        assert_eq!(insert_index(BODY_TOP + slot, 2, Some(1), 0), 1);
+        assert_eq!(insert_index(BODY_TOP + 2.0 * slot, 2, Some(1), 0), 1);
+        assert_eq!(insert_index(BODY_TOP + 2.0 * slot + 14.0, 2, Some(1), 0), 2);
+        assert_eq!(insert_index(BODY_TOP, 2, Some(1), 0), 0);
         // Empty listing: only the end position exists.
-        assert_eq!(insert_index(BODY_TOP + 100.0, 0, None), 0);
+        assert_eq!(insert_index(BODY_TOP + 100.0, 0, None, 0), 0);
+        // A minimum at the first file (folders first) never opens the gap
+        // among the folders, however the pointer enters the listing.
+        assert_eq!(insert_index(BODY_TOP - 5.0, 2, None, 1), 1);
+        assert_eq!(insert_index(BODY_TOP, 2, Some(1), 1), 1);
+        assert_eq!(insert_index(BODY_TOP + 100.0, 1, None, 1), 1);
+        assert_eq!(insert_index(BODY_TOP - 5.0, 4, None, 2), 2);
+        assert_eq!(insert_index(BODY_TOP + slot, 4, None, 2), 2);
+        assert_eq!(insert_index(BODY_TOP + 2.0 * slot + 14.0, 4, None, 2), 3);
     }
 
     #[test]
