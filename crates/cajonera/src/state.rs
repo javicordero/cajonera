@@ -162,6 +162,8 @@ pub struct AppState {
     pub wake: Option<rune::Waker>,
     pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
     pub preview: crate::preview::Preview,
+    /// In-app file drag payload and spring-loaded folder cascade.
+    pub drag: crate::files_drag::DragCascade,
     /// Custom folder icons decoded off the UI thread.
     pub folder_icons: crate::views::shell::icon_overrides::FolderIcons,
     pub folder_icon_job:
@@ -1849,6 +1851,32 @@ impl AppState {
 }
 
 impl FilesHost for AppState {
+    fn drag_hover_target(
+        &mut self,
+        target: &Path,
+        anchor: &str,
+        parent_level: Option<usize>,
+        spring: bool,
+        over: bool,
+        tx: &mut Tx,
+    ) {
+        crate::files_drag::hover(self, target, anchor, parent_level, spring, over, tx);
+    }
+
+    fn drag_drop_target(
+        &mut self,
+        payload: &crate::files_drag::FileDrag,
+        target: &Path,
+        copy: bool,
+        _tx: &mut Tx,
+    ) {
+        crate::files_drag::drop_on_target(self, payload, target, copy);
+    }
+
+    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {
+        crate::files_drag::end_drag(self);
+    }
+
     fn folder_size(&self, path: &Path) -> Option<String> {
         (crate::folder_sizes::mode(self) != cajonera_core::config::FolderSizes::Off
             && self.search.is_none())

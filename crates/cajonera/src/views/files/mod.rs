@@ -44,7 +44,7 @@ use cajonera_core::{
 use rune::{El, KeyEvent, Pixels, SurfaceFit, Tx, el, text};
 
 use crate::state::ThumbCacheUi;
-use crate::theme::{Appearance, Palette, TYPE_MICRO};
+use crate::theme::{Appearance, Palette, TYPE_MICRO, TYPE_SMALL_MEDIUM};
 
 /// Row rhythm for the three views (design §3.6).
 ///
@@ -411,6 +411,57 @@ pub trait FilesHost: 'static {
     fn accessible_name(&self) -> Option<String> {
         None
     }
+
+    /// In-app drag payload for a row: the whole selection when the row is selected,
+    /// otherwise just that row.
+    fn file_drag_payload(&self, path: &Path) -> Option<crate::files_drag::FileDrag> {
+        let files = self.files();
+        let entries = self.entries();
+        if !entries.iter().any(|entry| entry.path == path) {
+            return None;
+        }
+        let sources = if files.selection.is_selected(path) {
+            files.selection.selected_in_order(entries)
+        } else {
+            vec![path.to_path_buf()]
+        };
+        (!sources.is_empty()).then(|| crate::files_drag::FileDrag {
+            sources,
+            lead: path.to_path_buf(),
+        })
+    }
+
+    /// A payload drag hovered a target. `parent_level` is `None` outside the cascade;
+    /// `spring` distinguishes folder rows (which open a child panel) from backgrounds.
+    fn drag_hover_target(
+        &mut self,
+        target: &Path,
+        _anchor: &str,
+        _parent_level: Option<usize>,
+        _spring: bool,
+        over: bool,
+        _tx: &mut Tx,
+    ) {
+        let hovered = &mut self.files_mut().drag.hovered;
+        if over {
+            *hovered = Some(target.to_path_buf());
+        } else if hovered.as_deref() == Some(target) {
+            *hovered = None;
+        }
+    }
+
+    /// A payload was dropped on `target`.
+    fn drag_drop_target(
+        &mut self,
+        _payload: &crate::files_drag::FileDrag,
+        _target: &Path,
+        _copy: bool,
+        _tx: &mut Tx,
+    ) {
+    }
+
+    /// The active payload drag finished (dropped, cancelled, escaped or handed off).
+    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {}
 }
 
 /// One action a file view asked the host to perform.
@@ -1136,6 +1187,108 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         root = root.label(name);
     }
     root
+}
+
+/// Row key of an entry in the main file view for the current view mode.
+pub(crate) fn main_row_key(mode: ViewMode, path: &Path) -> String {
+    match mode {
+        ViewMode::Details => format!("details/{}", path.display()),
+        ViewMode::List => format!("list/{}", path.display()),
+        ViewMode::Grid => format!("grid/{}", path.display()),
+    }
+}
+
+/// Anchor key a cascade panel uses for a folder row in the main file view.
+///
+/// Details anchors to the right edge of the name column and List to the leading icon,
+/// so the panel opens beside the folder rather than flipping left of a full-width row.
+/// Grid anchors to the whole tile, which is already a compact box.
+pub(crate) fn entry_anchor_key(mode: ViewMode, path: &Path) -> String {
+    match mode {
+        ViewMode::Details => format!("details/anchor/{}", path.display()),
+        ViewMode::List => format!("list/anchor/{}", path.display()),
+        ViewMode::Grid => main_row_key(ViewMode::Grid, path),
+    }
+}
+
+/// Wraps a child in a shrink-to-fit keyed row when `key` is present.
+pub(crate) fn with_anchor_key(el: El, key: Option<String>) -> El {
+    match key {
+        Some(key) => rune::row().key(key).gap(0.0).child(el),
+        None => el,
+    }
+}
+
+/// Attaches the in-app drag payload, preview pill, drag-end hook and OS drag-out to a row.
+pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
+    let payload_path = path.to_path_buf();
+    let preview_path = path.to_path_buf();
+    let out_path = path.to_path_buf();
+    el.on_drag_payload(move |s: &S| {
+        s.file_drag_payload(&payload_path)
+            .map(rune::DragPayload::new)
+    })
+    .drag_preview(move |s: &S| drag_preview_pill(s, &preview_path))
+    .on_payload_drag_end(|s: &mut S, outcome, tx| s.drag_session_ended(outcome, tx))
+    .drag_out(move |s: &S| {
+        let drag = s.file_drag_payload(&out_path)?;
+        let mut item = rune::DragItem::new();
+        for source in drag.sources {
+            item = item.file(source);
+        }
+        Some(item.within_app())
+    })
+}
+
+fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
+    let p = s.palette();
+    let label = s
+        .file_drag_payload(path)
+        .map(|drag| drag.label())
+        .unwrap_or_else(|| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+    rune::row()
+        .px(12.0)
+        .py(6.0)
+        .radius(999.0)
+        .fill(p.accent.to_rune())
+        .child(
+            text(label)
+                .font(TYPE_SMALL_MEDIUM.rune())
+                .color(p.text_on_accent.to_rune())
+                .max_lines(1),
+        )
+}
+
+/// Makes a folder row a payload drop target: hovering it starts the spring timer
+/// and dropping moves or copies the dragged sources into it.
+pub(crate) fn attach_folder_drop<S: FilesHost>(
+    el: El,
+    path: &Path,
+    anchor: String,
+    parent_level: Option<usize>,
+) -> El {
+    let accept_target = path.to_path_buf();
+    let hover_target = path.to_path_buf();
+    let drop_target = path.to_path_buf();
+    el.accepts_payload(move |_s: &S, payload: &rune::DragPayload| {
+        crate::files_drag::accepts_payload(payload, &accept_target)
+    })
+    .on_payload_hover(move |s: &mut S, hover: &rune::PayloadHover, tx: &mut Tx| {
+        s.drag_hover_target(&hover_target, &anchor, parent_level, true, hover.over(), tx);
+    })
+    .on_payload_drop(
+        move |s: &mut S, payload: &rune::DragPayload, _point: rune::PointerEvent, tx: &mut Tx| {
+            let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() else {
+                return;
+            };
+            let mods = tx.mods();
+            s.drag_drop_target(drag, &drop_target, mods.ctrl || mods.cmd, tx);
+        },
+    )
 }
 
 /// Runs one key event through the shared navigation model and reveals the cursor.

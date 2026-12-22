@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod files_drag;
 mod folder_sizes;
 mod i18n;
 mod poll;

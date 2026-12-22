@@ -133,6 +133,8 @@
   "dialog.properties.title": "Propiedades",
   "dialog.properties.type": "Tipo",
   "dialog.rename.title": "Cambiar nombre",
+  "drag.items.one": "{{count}} elemento",
+  "drag.items.other": "{{count}} elementos",
   "integration.default_fm_done": "Cajonera es ahora el gestor de archivos predeterminado.",
   "integration.default_fm_failed": "No se pudo establecer el gestor de archivos predeterminado: {{error}}",
   "integration.open_with.none": "No se encontraron aplicaciones para este tipo de archivo",

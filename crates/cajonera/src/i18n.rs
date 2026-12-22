@@ -187,8 +187,8 @@ mod tests {
         );
         assert_eq!(
             en.len(),
-            396,
-            "the catalogs include throw and folder size keys"
+            398,
+            "the catalogs include throw, folder size and drag count keys"
         );
 
         for (key, english) in &en {

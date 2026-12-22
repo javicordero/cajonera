@@ -576,6 +576,7 @@ impl ShellView {
 }
 
 /// The user's home directory, from the platform environment variable.
+pub(crate) mod cascade;
 pub(crate) mod devices;
 pub(crate) mod favorites;
 pub(crate) mod icon_overrides;
@@ -601,6 +602,7 @@ pub use layout::view;
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+    use std::time::Duration;
 
     fn on_big_stack(f: impl FnOnce() + Send + 'static) {
         // Windows debug builds overflow the 1 MiB main-thread stack during headless layout.
@@ -2248,6 +2250,275 @@ mod tests {
             assert!(menu_item(&menu, "copy").enabled);
             assert!(menu_item(&menu, "trash").enabled);
             assert!(menu_item(&menu, "throw-trash").enabled);
+        });
+    }
+
+    // ---- in-app drag, spring-loaded cascade and favorite drops -----------------
+
+    struct TestWake;
+
+    impl cajonera_core::Wake for TestWake {
+        fn wake(&self) {}
+    }
+
+    /// Self-cleaning temp directory for the drag tests.
+    struct TempTree(PathBuf);
+
+    impl TempTree {
+        fn new(tag: &str) -> Self {
+            static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "cajonera-{tag}-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("temp root");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempTree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn dir_entry(id: u32, path: PathBuf) -> cajonera_core::FileEntry {
+        cajonera_core::FileEntry {
+            kind: cajonera_core::EntryKind::Dir,
+            size: None,
+            ..entry(id, path)
+        }
+    }
+
+    fn drag_state(root: &Path, entries: Vec<cajonera_core::FileEntry>) -> AppState {
+        use cajonera_core::ViewMode;
+        use cajonera_core::session::Workspace;
+        let mut workspace = Workspace::new();
+        workspace.open_tab(root, ViewMode::Details);
+        let pane = workspace.active_pane().expect("a pane").id;
+        let mut state = AppState {
+            workspace,
+            core: Some(
+                cajonera_core::CoreHandle::start(
+                    cajonera_core::Config::default(),
+                    std::sync::Arc::new(TestWake),
+                )
+                .expect("core starts"),
+            ),
+            ..AppState::default()
+        };
+        state.sync_shell();
+        let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+        files.change_directory(root.to_path_buf(), entries);
+        state.files.insert(pane, files);
+        if let Some(pane_state) = state.pane_mut(pane) {
+            pane_state.dir.state = cajonera_core::ListingState::Complete;
+        }
+        state.refresh_pane_content(pane);
+        state
+    }
+
+    fn wait_for(label: &str, timeout: Duration, mut done: impl FnMut() -> bool) {
+        let until = std::time::Instant::now() + timeout;
+        while !done() {
+            assert!(std::time::Instant::now() < until, "timed out: {label}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Advances a pending spring deadline and opens its panel.
+    fn open_pending_spring(rt: &mut Runtime<AppState>) {
+        rt.update(|s, tx| {
+            if let Some(pending) = s.drag.pending.as_mut() {
+                pending.deadline = std::time::Instant::now() - Duration::from_millis(1);
+            }
+            crate::files_drag::poll(s, tx);
+        });
+        let _ = rt.frame(0.016);
+    }
+
+    /// Polls cascade worker replies until `level` has its listing, giving the UI a frame.
+    fn wait_cascade_ready(rt: &mut Runtime<AppState>, level: usize) {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            rt.update(|s, tx| {
+                crate::files_drag::poll(s, tx);
+            });
+            let _ = rt.frame(0.016);
+            let ready = matches!(
+                rt.state.drag.levels.get(level).map(|c| &c.entries),
+                Some(crate::files_drag::CascadeEntries::Ready(_))
+            );
+            if ready {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "cascade level {level} never finished listing"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Center of the mounted element for `key`. Rows inside virtual lists and anchored
+    /// panels can carry the bare path or a scoped key path, so scan mounted elements first.
+    fn element_center(rt: &Runtime<AppState>, key: &str) -> Option<(f32, f32)> {
+        let bare = key.split_once('/').map(|(_, rest)| rest).unwrap_or(key);
+        if let Some(el) = rt.elements().into_iter().find(|el| {
+            el.key.as_deref() == Some(key)
+                || el.key.as_deref() == Some(bare)
+                || el.path.ends_with(key)
+        }) {
+            let [x, y, w, h] = el.target;
+            return Some((x + w * 0.5, y + h * 0.5));
+        }
+        rt.find(key)
+    }
+
+    fn hover_row(rt: &mut Runtime<AppState>, key: &str) -> (f32, f32) {
+        let (x, y) = element_center(rt, key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_move(x, y);
+        let _ = rt.frame(0.016);
+        (x, y)
+    }
+
+    fn start_drag_from(rt: &mut Runtime<AppState>, key: &str) {
+        let (x, y) = element_center(rt, key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 30.0, y);
+        let _ = rt.frame(0.016);
+        assert!(rt.is_app_dragging(), "drag starts after the threshold");
+    }
+
+    #[test]
+    fn dragging_a_file_through_three_spring_loaded_folders_moves_it_there() {
+        on_big_stack(|| {
+            let tree = TempTree::new("cascade-drop");
+            let root = tree.path();
+            let clients = root.join("Clients");
+            let year = clients.join("2025");
+            let invoices = year.join("Invoices");
+            std::fs::create_dir_all(&invoices).unwrap();
+            let source = root.join("Invoice December.pdf");
+            std::fs::write(&source, b"invoice").unwrap();
+
+            let state = drag_state(
+                root,
+                vec![dir_entry(0, clients.clone()), entry(1, source.clone())],
+            );
+            let mut rt = runtime_with(state);
+            let source_key = format!("details/{}", source.display());
+            start_drag_from(&mut rt, &source_key);
+
+            // Hover Clients: the row is the target and arms a level-0 spring.
+            let clients_key = format!("details/{}", clients.display());
+            hover_row(&mut rt, &clients_key);
+            assert_eq!(rt.state.drag.target.as_deref(), Some(clients.as_path()));
+            {
+                let pending = rt.state.drag.pending.as_ref().expect("pending spring");
+                assert_eq!(pending.dir, clients);
+                assert_eq!(pending.level, 0);
+            }
+            open_pending_spring(&mut rt);
+            wait_cascade_ready(&mut rt, 0);
+            assert!(
+                rt.find("cascade/0/panel").is_some(),
+                "the first panel renders anchored to the folder row"
+            );
+            let anchor_key = format!("details/anchor/{}", clients.display());
+            assert!(
+                rt.find(&anchor_key).is_some(),
+                "the panel anchor is mounted on the folder icon"
+            );
+
+            // Hover 2025 inside the first panel: arms a level-1 spring.
+            let year_key = format!("cascade/0/row/{}", year.display());
+            hover_row(&mut rt, &year_key);
+            {
+                let pending = rt.state.drag.pending.as_ref().expect("pending spring");
+                assert_eq!(pending.dir, year);
+                assert_eq!(pending.level, 1);
+            }
+            open_pending_spring(&mut rt);
+            wait_cascade_ready(&mut rt, 1);
+            assert!(rt.find("cascade/1/panel").is_some());
+
+            // Hover Invoices inside the second panel: arms a level-2 spring.
+            let invoices_key = format!("cascade/1/row/{}", invoices.display());
+            hover_row(&mut rt, &invoices_key);
+            {
+                let pending = rt.state.drag.pending.as_ref().expect("pending spring");
+                assert_eq!(pending.dir, invoices);
+                assert_eq!(pending.level, 2);
+            }
+            open_pending_spring(&mut rt);
+            wait_cascade_ready(&mut rt, 2);
+            assert!(rt.find("cascade/2/panel").is_some());
+            assert_eq!(
+                rt.state.drag.target.as_deref(),
+                Some(invoices.as_path()),
+                "opening the third panel marks Invoices as the target"
+            );
+
+            // Release over the Invoices row: the nested drop moves the file there.
+            let (x, y) = element_center(&rt, &invoices_key).expect("row stays mounted");
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert!(!rt.is_app_dragging());
+            assert!(
+                !rt.state.drag.is_active(),
+                "drop ends the drag and clears every cascade panel"
+            );
+            let destination = invoices.join("Invoice December.pdf");
+            wait_for(
+                "the move lands in the nested folder",
+                Duration::from_secs(10),
+                || destination.is_file() && !source.exists(),
+            );
+            assert_eq!(std::fs::read(&destination).unwrap(), b"invoice");
+        });
+    }
+
+    #[test]
+    fn dragging_a_file_onto_a_favorite_moves_it_into_that_folder() {
+        on_big_stack(|| {
+            let tree = TempTree::new("favorite-drop");
+            let root = tree.path();
+            let favorite = root.join("Pinned");
+            std::fs::create_dir_all(&favorite).unwrap();
+            let source = root.join("a.txt");
+            std::fs::write(&source, b"hello").unwrap();
+
+            let mut state = drag_state(root, vec![entry(0, source.clone())]);
+            state.shell.sidebar = discover_sidebar(std::slice::from_ref(&favorite));
+            let mut rt = runtime_with(state);
+            let source_key = format!("details/{}", source.display());
+            start_drag_from(&mut rt, &source_key);
+
+            let favorite_key = format!("sidebar/row/{}", favorite.display());
+            let (x, y) = hover_row(&mut rt, &favorite_key);
+            assert_eq!(rt.state.drag.target.as_deref(), Some(favorite.as_path()));
+            assert!(
+                rt.state.drag.pending.is_none(),
+                "favorites accept the drop without a cascade spring"
+            );
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert!(!rt.is_app_dragging());
+            assert!(!rt.state.drag.is_active());
+            let destination = favorite.join("a.txt");
+            wait_for(
+                "the drop moves into the favorite",
+                Duration::from_secs(10),
+                || destination.is_file() && !source.exists(),
+            );
+            assert_eq!(std::fs::read(&destination).unwrap(), b"hello");
         });
     }
 }

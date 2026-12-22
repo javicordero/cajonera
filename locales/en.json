@@ -133,6 +133,8 @@
   "dialog.properties.title": "Properties",
   "dialog.properties.type": "Type",
   "dialog.rename.title": "Rename",
+  "drag.items.one": "{{count}} item",
+  "drag.items.other": "{{count}} items",
   "integration.default_fm_done": "Cajonera is now the default file manager.",
   "integration.default_fm_failed": "Could not set the default file manager: {{error}}",
   "integration.open_with.none": "No applications found for this file type",

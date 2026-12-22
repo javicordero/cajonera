@@ -18,9 +18,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use cajonera_core::FileEntry;
-use rune::{
-    Align, DragItem, El, GridSection, GridSectionItem, Phase, ScrollSpec, Tx, col, row, text,
-};
+use rune::{Align, El, GridSection, GridSectionItem, Phase, ScrollSpec, Tx, col, row, text};
 
 use super::{
     FilesHost, grid_cols, listing_icon, name_color, nav_key, page_rows, row_flags, style_row,
@@ -647,32 +645,40 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     let press_path = entry.path.clone();
     let open_path = entry.path.clone();
     let menu_path = entry.path.clone();
-    tile.on_press(move |s: &mut S, tx: &mut Tx| {
-        let mods = tx.mods();
-        let (files, entries) = s.split_mut();
-        if entries.iter().any(|e| e.path == press_path) {
-            files.selection.click(&press_path, mods, entries);
-        }
-    })
-    .on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
-    .on_secondary_press(move |s: &mut S, press, tx| {
-        let exists = {
+    let row_path = entry.path.clone();
+    let is_dir = entry.kind.is_dir();
+    tile = tile
+        .on_press(move |s: &mut S, tx: &mut Tx| {
+            let mods = tx.mods();
             let (files, entries) = s.split_mut();
-            let exists = entries.iter().any(|e| e.path == menu_path);
-            if exists && !files.selection.is_selected(&menu_path) {
-                files.selection.select_only(&menu_path);
+            if entries.iter().any(|e| e.path == press_path) {
+                files.selection.click(&press_path, mods, entries);
             }
-            exists
-        };
-        if exists {
-            s.entry_context_menu(&menu_path, (press.x, press.y), tx);
-        }
-    })
-    .drag_out({
-        let drag_path = entry.path.clone();
-        let drag_is_dir = entry.kind.is_dir();
-        move |_s: &S| drag_is_dir.then(|| DragItem::new().file(drag_path.clone()).within_app())
-    })
+        })
+        .on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
+        .on_secondary_press(move |s: &mut S, press, tx| {
+            let exists = {
+                let (files, entries) = s.split_mut();
+                let exists = entries.iter().any(|e| e.path == menu_path);
+                if exists && !files.selection.is_selected(&menu_path) {
+                    files.selection.select_only(&menu_path);
+                }
+                exists
+            };
+            if exists {
+                s.entry_context_menu(&menu_path, (press.x, press.y), tx);
+            }
+        });
+    tile = super::attach_drag_source::<S>(tile, &row_path);
+    if is_dir {
+        tile = super::attach_folder_drop::<S>(
+            tile,
+            &entry.path,
+            super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path),
+            None,
+        );
+    }
+    tile
 }
 
 #[cfg(test)]

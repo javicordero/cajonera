@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use rune::{Align, DragItem, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
+use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, row, text};
 use rune_kit::ScrollBar as _;
 
 use super::{
@@ -139,7 +139,13 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .px(10.0)
         .gap(8.0)
         .center_y()
-        .child(listing_icon(s, entry, 20.0).a11y_hidden())
+        .child(super::with_anchor_key(
+            listing_icon(s, entry, 20.0).a11y_hidden(),
+            entry
+                .kind
+                .is_dir()
+                .then(|| super::entry_anchor_key(cajonera_core::ViewMode::List, &entry.path)),
+        ))
         .child(
             text(entry.display_name())
                 .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
@@ -173,11 +179,17 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     });
     let open_path = entry.path.clone();
     let menu_path = entry.path.clone();
-    let drag_path = entry.path.clone();
-    let drag_is_dir = entry.kind.is_dir();
-    r = r.drag_out(move |_s: &S| {
-        drag_is_dir.then(|| DragItem::new().file(drag_path.clone()).within_app())
-    });
+    let row_path = entry.path.clone();
+    let is_dir = entry.kind.is_dir();
+    r = super::attach_drag_source::<S>(r, &row_path);
+    if is_dir {
+        r = super::attach_folder_drop::<S>(
+            r,
+            &entry.path,
+            super::entry_anchor_key(cajonera_core::ViewMode::List, &entry.path),
+            None,
+        );
+    }
     r.on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
         .on_secondary_press(move |s: &mut S, press, tx| {
             let exists = {

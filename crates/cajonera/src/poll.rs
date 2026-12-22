@@ -62,6 +62,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::devices::poll_blocking_job(state);
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
+    changed |= crate::files_drag::poll(state, tx);
     #[cfg(target_os = "linux")]
     crate::read_ahead::poll(state, tx);
     if let Some(deadline) = state.toast_until {

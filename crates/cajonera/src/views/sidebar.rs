@@ -186,7 +186,7 @@ impl SidebarView {
 }
 
 /// The sidebar column (design §3.2). Hidden when collapsed; the shell decides.
-pub fn sidebar(m: &SidebarView, appearance: theme::Appearance) -> El {
+pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> El {
     if m.collapsed {
         return el().w(0.0);
     }
@@ -214,12 +214,15 @@ pub fn sidebar(m: &SidebarView, appearance: theme::Appearance) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .children(
-                m.sections
-                    .iter()
-                    .filter(|s| s.id != "trash")
-                    .map(|s| section(s, m.active.as_deref(), appearance, m.favorites_drop_hover)),
-            )
+            .children(m.sections.iter().filter(|s| s.id != "trash").map(|sec| {
+                section(
+                    s,
+                    sec,
+                    m.active.as_deref(),
+                    appearance,
+                    m.favorites_drop_hover,
+                )
+            }))
             .scroll_bar_styled(p.scroll_bar_style()),
     );
 
@@ -236,20 +239,21 @@ pub fn sidebar(m: &SidebarView, appearance: theme::Appearance) -> El {
             badge: (m.trash_count > 0).then_some(m.trash_count),
             ..Default::default()
         };
-        root = root.child(row_view(&trash, false, appearance, "trash"));
+        root = root.child(row_view(s, &trash, false, appearance, "trash"));
     }
     root
 }
 
 fn section(
-    s: &SidebarSectionView,
+    s: &AppState,
+    sec: &SidebarSectionView,
     current: Option<&str>,
     appearance: theme::Appearance,
     drop_hover: bool,
 ) -> El {
     let p = appearance.palette();
     let header = row()
-        .key(format!("sidebar/section/{}/header", s.id))
+        .key(format!("sidebar/section/{}/header", sec.id))
         .h(metrics::SECTION_HEADER)
         .px(metrics::SIDEBAR_PADDING)
         .gap(4.0)
@@ -257,19 +261,23 @@ fn section(
         .radius(theme::RADIUS_SM)
         .focusable(true)
         .role("button")
-        .label(s.title.clone())
+        .label(sec.title.clone())
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press({
-            let id = s.id.clone();
+            let id = sec.id.clone();
             move |st: &mut AppState, _: &mut Tx| st.toggle_section(&id)
         })
-        .child(txt(s.title.to_uppercase(), TYPE_MICRO, p.text_muted.ink()))
+        .child(txt(
+            sec.title.to_uppercase(),
+            TYPE_MICRO,
+            p.text_muted.ink(),
+        ))
         .child(el().grow(1.0))
         .child(super::glyph(
-            if s.collapsed {
+            if sec.collapsed {
                 &icons::CHEVRON_RIGHT
             } else {
                 &icons::CHEVRON_DOWN
@@ -279,12 +287,12 @@ fn section(
         ));
 
     let mut group = col()
-        .key(format!("sidebar/section/{}", s.id))
+        .key(format!("sidebar/section/{}", sec.id))
         .w_full()
         .gap(1.0)
         .radius(theme::RADIUS_MD)
         .child(header);
-    let in_favorites = s.id == "favorites";
+    let in_favorites = sec.id == "favorites";
     if in_favorites && drop_hover {
         group = group.fill(p.accent_muted.ink());
     }
@@ -299,16 +307,17 @@ fn section(
             });
     }
 
-    if !s.collapsed {
-        group = group.children(s.rows.iter().map(|r| {
+    if !sec.collapsed {
+        group = group.children(sec.rows.iter().map(|r| {
             row_view(
+                s,
                 r,
                 current.map_or(r.active, |path| path == r.id),
                 appearance,
-                &s.id,
+                &sec.id,
             )
         }));
-        if in_favorites && s.rows.is_empty() {
+        if in_favorites && sec.rows.is_empty() {
             group = group.child(
                 row()
                     .key("sidebar/favorites-empty")
@@ -329,12 +338,19 @@ fn section(
 }
 
 fn row_view(
+    s: &AppState,
     r: &SidebarRowView,
     active: bool,
     appearance: theme::Appearance,
     section_id: &str,
 ) -> El {
     let in_favorites = section_id == "favorites";
+    let favorite_path = in_favorites.then(|| PathBuf::from(&r.id));
+    let favorite_drop = in_favorites
+        && !r.disabled
+        && favorite_path
+            .as_deref()
+            .is_some_and(|path| s.drag.target.as_deref() == Some(path));
     let p = appearance.palette();
     let fg = if r.disabled {
         p.text_disabled
@@ -385,7 +401,7 @@ fn row_view(
     if active {
         line = line.fill(p.selection.ink());
     }
-    if r.drop_target {
+    if r.drop_target || favorite_drop {
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
 
@@ -450,6 +466,38 @@ fn row_view(
     }
     if in_favorites {
         let path = PathBuf::from(&r.id);
+        if !disabled {
+            let accept_path = path.clone();
+            let hover_path = path.clone();
+            let drop_path = path.clone();
+            line = line
+                .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
+                    crate::files_drag::accepts_payload(payload, &accept_path)
+                })
+                .on_payload_hover(
+                    move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                        crate::files_drag::hover(s, &hover_path, "", None, false, hover.over(), tx);
+                    },
+                )
+                .on_payload_drop(
+                    move |s: &mut AppState,
+                          payload: &rune::DragPayload,
+                          _: rune::PointerEvent,
+                          tx: &mut Tx| {
+                        let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>()
+                        else {
+                            return;
+                        };
+                        let mods = tx.mods();
+                        crate::files_drag::drop_on_target(
+                            s,
+                            drag,
+                            &drop_path,
+                            mods.ctrl || mods.cmd,
+                        );
+                    },
+                );
+        }
         let trigger = format!("sidebar/row/{}", r.id);
         line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
             crate::views::shell::favorites::open_favorite_menu(

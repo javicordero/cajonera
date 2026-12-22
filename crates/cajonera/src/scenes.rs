@@ -11,6 +11,9 @@
 //! - `large`       10.000 synthetic entries (virtualized views);
 //! - `error`       one pane whose listing failed;
 //! - `files-light` the `files` scene in the light theme.
+//! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
+//!   root) with a live core, so a scripted headless drag can spring-load the
+//!   cascade panels and drop the file three levels deep.
 
 use std::path::{Path, PathBuf};
 
@@ -33,6 +36,7 @@ pub const ALL: &[Scene] = &[
     ("error", error),
     ("files-light", files_light),
     ("preferences", preferences),
+    ("drag-cascade", drag_cascade),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -221,6 +225,41 @@ fn preferences(state: &mut AppState) {
 
 fn files_light(state: &mut AppState) {
     files_with(state, Appearance::Light);
+}
+
+/// The tree from the reference video: `Clients/2025/Invoices` on disk (so the
+/// cascade panels list real folders) plus `Invoice December.pdf` at the root.
+/// A live core runs the drop's move; unlike the other scenes this one touches
+/// only its own temp fixture.
+fn drag_cascade(state: &mut AppState) {
+    struct NoopWake;
+    impl cajonera_core::Wake for NoopWake {
+        fn wake(&self) {}
+    }
+
+    let root = fixture("drag-cascade");
+    let invoices = root.join("Clients").join("2025").join("Invoices");
+    let _ = std::fs::create_dir_all(&invoices);
+    let _ = std::fs::write(invoices.join("Invoice November.pdf"), b"november");
+    let _ = std::fs::write(invoices.join("Invoice October.pdf"), b"october");
+    let source = root.join("Invoice December.pdf");
+    let _ = std::fs::write(&source, b"december");
+
+    reset(state, &root, Appearance::Dark);
+    mount(
+        state,
+        vec![
+            entry(0, root.join("Clients"), EntryKind::Dir, None),
+            entry(1, source, EntryKind::File, Some(8)),
+        ],
+        ListingState::Complete,
+        None,
+    );
+    state.core = cajonera_core::CoreHandle::start(
+        cajonera_core::Config::default(),
+        std::sync::Arc::new(NoopWake),
+    )
+    .ok();
 }
 
 #[cfg(test)]

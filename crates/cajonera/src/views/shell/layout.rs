@@ -51,7 +51,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
 
     let mut body = row().key("shell/body").w_full().grow(1.0).min_h(0.0);
     if !m.sidebar_collapsed && !m.narrow {
-        body = body.child(sidebar::sidebar(&m.sidebar, appearance));
+        body = body.child(sidebar::sidebar(s, &m.sidebar, appearance));
         body = body.child(split_divider(appearance, "sidebar"));
     }
     body = body.child(main_area(s, m, appearance));
@@ -72,7 +72,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
 
     // Overlays, bottom to top.
     if m.narrow && m.sidebar_collapsed && m.sidebar_peek {
-        root = root.child(sidebar_peek(m, appearance));
+        root = root.child(sidebar_peek(s, m, appearance));
     }
     if m.narrow && m.inspector_open {
         root = root.child(inspector_sheet(s, m, appearance));
@@ -93,6 +93,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             m.overlays.menu_trigger.as_deref(),
             appearance,
         ));
+    }
+    // Spring-loaded folder cascade panels sit above content but below menus, trash,
+    // dialogs and toasts.
+    for cascade_panel in cascade::panels(s, appearance) {
+        root = root.child(cascade_panel);
     }
     #[cfg(any(windows, target_os = "linux"))]
     if s.trash.open {
@@ -688,7 +693,7 @@ pub(super) fn meta_row(label: String, value: String, appearance: theme::Appearan
         .child(mono(value, TYPE_MONO, p.text_primary.ink()).truncate())
 }
 
-pub(super) fn sidebar_peek(m: &ShellView, appearance: theme::Appearance) -> El {
+pub(super) fn sidebar_peek(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let mut sb = m.sidebar.clone();
     sb.width = metrics::SIDEBAR_PEEK;
@@ -706,7 +711,7 @@ pub(super) fn sidebar_peek(m: &ShellView, appearance: theme::Appearance) -> El {
             row()
                 .key("sidebar-peek/panel")
                 .pin(Some(0.0), Some(0.0), None, Some(0.0))
-                .child(sidebar::sidebar(&sb, appearance)),
+                .child(sidebar::sidebar(s, &sb, appearance)),
         )
 }
 
