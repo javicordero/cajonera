@@ -431,6 +431,16 @@ pub trait FilesHost: 'static {
         })
     }
 
+    /// Opacity of the floating drag pill. Hosts with smooth drag state fade
+    /// it out over a drop target so it never covers the folder name.
+    fn drag_preview_opacity(&self) -> f32 {
+        if self.files().drag.hovered.is_some() {
+            0.0
+        } else {
+            1.0
+        }
+    }
+
     /// A payload drag hovered a target. `parent_level` is `None` outside the cascade;
     /// `spring` distinguishes folder rows (which open a child panel) from backgrounds.
     fn drag_hover_target(
@@ -1235,6 +1245,10 @@ pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
 }
 
 fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
+    let opacity = s.drag_preview_opacity();
+    if opacity <= 0.01 {
+        return el().size(0.0, 0.0);
+    }
     let p = s.palette();
     let label = s
         .file_drag_payload(path)
@@ -1248,6 +1262,7 @@ fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
         .px(12.0)
         .py(6.0)
         .radius(999.0)
+        .opacity(opacity)
         .fill(p.accent.to_rune())
         .child(
             text(label)

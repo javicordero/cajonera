@@ -1851,6 +1851,12 @@ impl AppState {
 }
 
 impl FilesHost for AppState {
+    fn drag_preview_opacity(&self) -> f32 {
+        // Smoothstep the linear fade progress stepped in files_drag::poll.
+        let fade = self.drag.fade.clamp(0.0, 1.0);
+        1.0 - fade * fade * (3.0 - 2.0 * fade)
+    }
+
     fn drag_hover_target(
         &mut self,
         target: &Path,
