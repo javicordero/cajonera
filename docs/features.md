@@ -391,7 +391,7 @@ One status bar per window, always reflecting the active pane:
 
 **Spring-loaded folder expansion (implemented, inspired by [@iamdavidoti](https://x.com/iamdavidoti/status/2132438490533233081)):**
 
-Holding the pointer over a folder row for ~450 ms opens an anchored panel listing that folder (folders first, listed off the UI thread); hovering a subfolder inside a panel cascades another panel from that row, up to 8 levels. Dropping on a folder row, on a panel background or on a sidebar favorite moves (or copies with `Ctrl`/`Cmd`) the dragged items into that directory in the same continuous drag, without navigating folder by folder. Dropping a folder into itself or a descendant, or into its current parent, is refused with a message and no job is created.
+Holding the pointer over a folder row for ~450 ms opens an anchored panel listing that folder (folders first, listed off the UI thread); hovering a subfolder inside a panel cascades another panel from that row, up to 8 levels. Dropping on a folder row, anywhere in a cascade panel's listing (the open folder itself), or on a sidebar favorite moves (or copies with `Ctrl`/`Cmd`) the dragged items into that directory in the same continuous drag, without navigating folder by folder. Panels fade and slide in from their anchor row over ~180 ms. Dropping a folder into itself or a descendant, or into its current parent, is refused with a message and no job is created.
 
 ### 4.8 Trash (operation)
 
