@@ -133,9 +133,6 @@ pub struct DragCascade {
     pub target: Option<PathBuf>,
     /// Insertion gap shown in a cascade listing while the drag hovers it.
     pub insert: Option<InsertPreview>,
-    /// Drag pill fade: 0 fully visible, 1 faded out over a drop target.
-    pub fade: f32,
-    fade_tick: Option<f64>,
     /// Latest window width in points (kept across drags).
     pub window_w: f32,
     /// Latest laid-out rects of folder anchor elements, by anchor key.
@@ -143,29 +140,9 @@ pub struct DragCascade {
 }
 
 impl DragCascade {
-    // Rune rebuilds a custom drag preview on commits, outside the normal
-    // element animation tree, so the pill fade is stepped here from the
-    // frame clock and only while it is actually changing.
-    fn advance_fade(&mut self, now: f64) -> bool {
-        let goal = if self.target.is_some() { 1.0 } else { 0.0 };
-        if self.fade == goal {
-            self.fade_tick = None;
-            return false;
-        }
-        let dt = now - self.fade_tick.replace(now).unwrap_or(now);
-        let step = (dt.max(0.0) / 0.18) as f32;
-        self.fade += (goal - self.fade).clamp(-step, step);
-        if self.fade == goal {
-            self.fade_tick = None;
-        }
-        true
-    }
-
     /// Whether any drag UI state is live.
     pub fn is_active(&self) -> bool {
-        self.fade_tick.is_some()
-            || self.fade > 0.0
-            || self.pending.is_some()
+        self.pending.is_some()
             || !self.levels.is_empty()
             || self.target.is_some()
             || self.insert.is_some()
@@ -178,8 +155,6 @@ impl DragCascade {
         self.target = None;
         self.insert = None;
         self.anchor_rects.clear();
-        self.fade = 0.0;
-        self.fade_tick = None;
     }
 }
 
@@ -428,13 +403,6 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    if state.drag.advance_fade(tx.t()) {
-        changed = true;
-        if state.drag.fade_tick.is_some() {
-            tx.wake_after(Duration::ZERO);
-        }
-    }
-
     if let Some(pending) = &state.drag.pending {
         let now = Instant::now();
         if now >= pending.deadline {
@@ -628,23 +596,6 @@ mod tests {
         assert!(opens_left(0.76 * 1180.0, 1180.0));
         assert!(opens_left(1179.0, 1180.0));
         assert!(!opens_left(500.0, 0.0), "unknown width keeps the default");
-    }
-
-    #[test]
-    fn pill_fade_reverses_from_current_opacity_and_stops_at_rest() {
-        let mut drag = DragCascade {
-            target: Some("Clients".into()),
-            ..Default::default()
-        };
-        assert!(drag.advance_fade(0.0));
-        drag.advance_fade(0.09);
-        assert_eq!(drag.fade, 0.5);
-        drag.target = None;
-        drag.advance_fade(0.135);
-        assert_eq!(drag.fade, 0.25);
-        drag.advance_fade(0.18);
-        assert!(!drag.advance_fade(0.27));
-        assert!(!drag.is_active());
     }
 
     #[test]
