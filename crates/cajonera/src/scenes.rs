@@ -53,6 +53,8 @@ pub const ALL: &[Scene] = &[
     ("custom-sidebar", custom_sidebar),
     ("custom-sidebar-dialog", custom_sidebar_dialog),
     ("custom-sidebar-dialog-light", custom_sidebar_dialog_light),
+    ("folder-highlights", folder_highlights),
+    ("folder-highlights-light", folder_highlights_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -582,6 +584,135 @@ fn custom_sidebar_dialog(state: &mut AppState) {
 
 fn custom_sidebar_dialog_light(state: &mut AppState) {
     custom_sidebar_with(state, Appearance::Light, true);
+}
+
+fn folder_highlights(state: &mut AppState) {
+    folder_highlights_with(state, Appearance::Dark);
+}
+
+fn folder_highlights_light(state: &mut AppState) {
+    folder_highlights_with(state, Appearance::Light);
+}
+
+/// Deterministic Icons-view showcase of Folder Hover Highlights (Phase 1) and
+/// the open-flap drop target (Phase 2) using procedural landscape thumbnails.
+fn folder_highlights_with(state: &mut AppState, appearance: Appearance) {
+    use crate::folder_highlights::{HighlightKey, HoverTarget};
+    use crate::views::files::FilesHost;
+
+    let root = fixture("folder-highlights");
+    let photos = root.join("Photos");
+    let design = root.join("Design");
+    let archive = root.join("Archive");
+    let notes_dir = root.join("Notes");
+    let entries = vec![
+        entry(0, photos.clone(), EntryKind::Dir, None),
+        entry(1, design, EntryKind::Dir, None),
+        entry(2, archive.clone(), EntryKind::Dir, None),
+        entry(3, notes_dir, EntryKind::Dir, None),
+        entry(4, root.join("sunset.png"), EntryKind::File, Some(204_800)),
+        entry(5, root.join("sketch.webp"), EntryKind::File, Some(81_920)),
+        entry(6, root.join("notes.txt"), EntryKind::File, Some(1_024)),
+        entry(7, root.join("backup.zip"), EntryKind::File, Some(524_288)),
+    ];
+
+    reset(state, &root, appearance);
+    if let Some(pane) = state.workspace.active_pane().map(|p| p.id)
+        && let Some(pane_state) = state.pane_mut(pane)
+    {
+        pane_state.view = ViewMode::Grid;
+    }
+    mount(state, entries, ListingState::Complete, None);
+    state.set_icon_size(96);
+
+    if let Some(pane) = state.active_pane_id() {
+        let key = HighlightKey {
+            dir: photos.clone(),
+            mtime: None,
+            show_hidden: state.show_hidden,
+        };
+        state.folder_highlights.insert_scene_pixels(
+            pane,
+            key.clone(),
+            vec![
+                (photos.join("01-sunset.png"), scene_photo_pixels(0)),
+                (photos.join("02-ocean.png"), scene_photo_pixels(1)),
+                (photos.join("03-forest.png"), scene_photo_pixels(2)),
+            ],
+        );
+        state
+            .folder_highlights
+            .open_for_scene(HoverTarget { pane, key });
+        // Show Phase 2 open-flap drop target on `Archive` simultaneously.
+        if let Some(files) = state.files.get_mut(&pane) {
+            files.files_mut().drag.hovered = Some(archive);
+        }
+    }
+}
+
+/// Procedural 96x72 landscape thumbnails so scene snapshots never depend on external files.
+fn scene_photo_pixels(variant: u8) -> rune::Pixels {
+    let (w, h) = (96u32, 72u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let fy = y as f32 / (h - 1) as f32;
+        for x in 0..w {
+            let fx = x as f32 / (w - 1) as f32;
+            let (r, g, b) = match variant {
+                // Warm sunset over purple mountains.
+                0 => {
+                    let ridge = 0.56 + 0.14 * (fx * 6.0).sin() + 0.06 * (fx * 13.0).cos();
+                    let dx = fx - 0.68;
+                    let dy = (fy - 0.34) * 0.75;
+                    if fy > ridge {
+                        (44.0 + 18.0 * fy, 28.0 + 16.0 * fy, 68.0 + 25.0 * fy)
+                    } else if dx * dx + dy * dy < 0.018 {
+                        (255.0, 232.0, 150.0)
+                    } else {
+                        (
+                            245.0 - 55.0 * fy,
+                            120.0 + 70.0 * (1.0 - fy),
+                            110.0 + 80.0 * fy,
+                        )
+                    }
+                }
+                // Bright coastal ocean & sky.
+                1 => {
+                    let horizon = 0.52;
+                    if fy < horizon {
+                        (90.0 + 110.0 * fy, 175.0 + 55.0 * fy, 245.0)
+                    } else {
+                        let wave = ((fx * 18.0 + fy * 10.0).sin() * 0.5 + 0.5) * 24.0;
+                        (
+                            22.0 + wave,
+                            115.0 + 55.0 * (1.0 - fy) + wave,
+                            185.0 + 40.0 * (1.0 - fy),
+                        )
+                    }
+                }
+                // Emerald alpine hills & golden sky.
+                _ => {
+                    let hill = 0.48 + 0.12 * (fx * 5.0 + 1.2).cos();
+                    if fy < hill {
+                        (185.0 + 50.0 * fy, 220.0 + 20.0 * fy, 235.0 - 20.0 * fy)
+                    } else {
+                        (
+                            38.0 + 35.0 * (1.0 - fx),
+                            138.0 - 42.0 * (fy - hill),
+                            96.0 - 20.0 * (fy - hill),
+                        )
+                    }
+                }
+            };
+            rgba.extend_from_slice(&[
+                r.clamp(0.0, 255.0) as u8,
+                g.clamp(0.0, 255.0) as u8,
+                b.clamp(0.0, 255.0) as u8,
+                255,
+            ]);
+        }
+    }
+    rune::Pixels::from_rgba(w, h, rgba)
 }
 
 /// The tree from the reference video: `Clients/2025/Invoices` on disk (so the

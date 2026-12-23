@@ -303,6 +303,7 @@ type OpenWithJob = (
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
 pub struct AppState {
+    pub folder_highlights: crate::folder_highlights::FolderHighlights,
     pub folder_sizes: crate::folder_sizes::Sizes,
     #[cfg(any(windows, target_os = "linux"))]
     pub trash: crate::views::shell::trash::Trash,
@@ -629,9 +630,12 @@ impl AppState {
         }
         files.begin_stream(generation);
         files.set_listing(ListingUi::Loading);
-        if switched && let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
-            // The filter belonged to the previous directory.
-            view.toolbar.search = SearchField::default();
+        if switched {
+            self.folder_highlights.clear_hover();
+            if let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
+                // The filter belonged to the previous directory.
+                view.toolbar.search = SearchField::default();
+            }
         }
 
         if let Some(state) = self.pane_mut(pane) {
@@ -709,6 +713,7 @@ impl AppState {
             if let Some(files) = self.files.get_mut(&pane) {
                 files.suspend();
             }
+            self.folder_highlights.invalidate_pane(pane);
         }
         for pane in visible {
             if self.pane_generations.contains_key(&pane) {
@@ -1820,6 +1825,7 @@ impl AppState {
             None => return,
         };
         self.folder_sizes.changed(&path);
+        self.folder_highlights.invalidate_pane(pane);
         self.start_listing(pane, path);
     }
 
@@ -2185,8 +2191,13 @@ impl FilesHost for AppState {
         crate::files_drag::drop_on_target(self, payload, target, copy);
     }
 
-    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {
+    fn drag_session_started(&mut self, payload: &crate::files_drag::FileDrag, tx: &mut Tx) {
+        crate::files_drag::start_drag(self, payload, tx);
+    }
+
+    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, tx: &mut Tx) {
         crate::files_drag::end_drag(self);
+        tx.animated();
     }
 
     fn note_cascade_anchor(&mut self, key: &str, rect: [f32; 4]) {
@@ -2230,6 +2241,12 @@ impl FilesHost for AppState {
 
     fn entries(&self) -> &[FileEntry] {
         self.files_pane().map(FilesPane::entries).unwrap_or(&[])
+    }
+
+    fn source_entries(&self) -> &[FileEntry] {
+        self.files_pane()
+            .map(FilesPane::source_entries)
+            .unwrap_or(&[])
     }
 
     fn filter_query(&self) -> Option<&str> {
@@ -2297,6 +2314,23 @@ impl FilesHost for AppState {
     fn entry_context_menu(&mut self, path: &Path, point: (f32, f32), tx: &mut Tx) {
         crate::views::shell::open_context_menu(self, Some(point), tx);
         self.throw.source = Some(path.to_owned());
+    }
+
+    fn folder_hover_changed(&mut self, path: &Path, inside: bool, tx: &mut Tx) {
+        crate::folder_highlights::on_tile_hover(self, path, inside, tx);
+    }
+
+    fn folder_hover_open(&self, path: &Path) -> bool {
+        self.active_pane_id()
+            .is_some_and(|pane| self.folder_highlights.is_open(pane, path))
+    }
+
+    fn folder_highlight_pixels(&self, entry: &FileEntry) -> Vec<Pixels> {
+        let Some(pane) = self.active_pane_id() else {
+            return Vec::new();
+        };
+        self.folder_highlights
+            .pixels_for(pane, &entry.path, entry.modified, self.show_hidden)
     }
 
     /// Freedesktop theme icon for the entry (design §6.2): the metadata

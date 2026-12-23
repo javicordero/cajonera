@@ -1,10 +1,12 @@
 //! List view: one virtualized column of icon + name + right-aligned size rows.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 
-use rune::{Align, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, El, GrowthSpec, Phase, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::ScrollBar as _;
 
+use super::grid::{Marquee, row_marquee_hits};
 use super::{
     FilesHost, empty, format_size, listing_icon, name_color, nav_key, page_rows, row_flags,
     style_row, symlink_badge, tr,
@@ -16,6 +18,8 @@ use crate::theme::{TYPE_BODY, TYPE_MONO};
 pub struct ListState {
     /// Height of the scrolling viewport, for PageUp/PageDown.
     pub viewport_h: f32,
+    /// Rubber-band multi-selection state.
+    pub marquee: Marquee,
 }
 
 impl ListState {
@@ -106,6 +110,59 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     rows = rows
         .on_visible_rows(|s: &mut S, range| s.files_mut().set_visible(range) && s.track_sizes());
 
+    let mut content = col()
+        .key("files/list/content")
+        .w_full()
+        .min_h(s.files().list.viewport_h.max(0.0))
+        .frame_motion(rune::Anim::INSTANT)
+        .on_drag(move |s: &mut S, d, _tx| match d.phase {
+            Phase::Down => {
+                let mods = d.press_mods();
+                s.files_mut()
+                    .list
+                    .marquee
+                    .begin(d.start_x, d.start_y, mods.ctrl || mods.cmd);
+            }
+            Phase::Move => {
+                if s.files().list.marquee.is_active() {
+                    s.files_mut().list.marquee.update(d.x, d.y);
+                    if let Some(rect) = s.files().list.marquee.rect() {
+                        let additive = s.files().list.marquee.is_additive();
+                        let hits = row_marquee_hits(rect, row_h, s.entries().len());
+                        let paths: Vec<PathBuf> = hits
+                            .iter()
+                            .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                            .collect();
+                        s.files_mut().selection.set_paths(paths, additive);
+                    }
+                }
+            }
+            Phase::Up => {
+                let additive = s.files().list.marquee.is_additive();
+                if let Some(rect) = s.files_mut().list.marquee.finish() {
+                    let hits = row_marquee_hits(rect, row_h, s.entries().len());
+                    let paths: Vec<PathBuf> = hits
+                        .iter()
+                        .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                        .collect();
+                    s.files_mut().selection.set_paths(paths, additive);
+                }
+            }
+        })
+        .child(rows);
+    if let Some(rect) = s.files().list.marquee.rect() {
+        content = content.child(
+            el().key("files/list/marquee")
+                .pin(Some(rect.x), Some(rect.y), None, None)
+                .size(rect.w.max(1.0), rect.h.max(1.0))
+                .radius(2.0)
+                .fill(p.accent.to_rune().alpha(0.16))
+                .border(1.0, p.accent.to_rune())
+                .paint_order(10)
+                .a11y_hidden(),
+        );
+    }
+
     root.child(
         col()
             .key("files/list/viewport")
@@ -119,7 +176,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 s.note_cascade_viewport(r);
                 let _ = s.files_mut().list.update_viewport(r[3]);
             })
-            .child(rows)
+            .child(content)
             .scroll_bar_styled(p.scroll_bar_style()),
     )
 }

@@ -14,20 +14,39 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cajonera_core::FileEntry;
-use rune::{Align, El, GridSection, GridSectionItem, Phase, ScrollSpec, Tx, col, row, text};
+use rune::{
+    Align, El, GridSection, GridSectionItem, Phase, Pixels, ScrollSpec, Spring, SurfaceFit, Tx,
+    col, el, row, text,
+};
 
 use super::kind::{self, FileKind};
 use super::{
     FilesHost, grid_cols, listing_icon, name_color, nav_key, page_rows, row_flags, style_row,
-    symlink_badge, tr,
+    symlink_badge, throw_icon_key, tr,
 };
 use crate::i18n::Locale;
-use crate::theme::{RADIUS_PILL, RADIUS_SM, TYPE_MICRO, TYPE_SMALL, TYPE_SMALL_MEDIUM};
+use crate::theme::{Palette, RADIUS_PILL, RADIUS_SM, TYPE_MICRO, TYPE_SMALL, TYPE_SMALL_MEDIUM};
 use rune_kit::ScrollBar as _;
+
+/// Spring curve for the folder front-flap tilt and preview-card fan-out (~320 ms).
+const FOLDER_SPRING: Spring = Spring::new(0.32, 0.22);
+/// Smooth, critically damped spring for grid reflow and tile enter/exit during drag (~380 ms).
+const REFLOW_SPRING: Spring = Spring::smooth(0.38, 0.0);
+
+/// Visual state of a layered folder icon in Icons view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FolderFlapState {
+    /// Resting closed folder.
+    Closed,
+    /// Hovered past dwell (`IconSize >= 64`): open flap + fanned highlight cards.
+    HoverHighlights,
+    /// Active drag hovering this folder: open flap without preview cards.
+    DropTarget,
+}
 
 /// Icon size in logical points, clamped to the 48-128 range the icon grid supports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -279,6 +298,22 @@ pub fn tile_at(
         top += height;
     }
     None
+}
+
+/// Every row index in a vertical list (`0..count`, each `row_h` tall) whose vertical span
+/// overlaps `rect`. Shared by List and Details marquee drag selection.
+pub(crate) fn row_marquee_hits(rect: MarqueeRect, row_h: f32, count: usize) -> Vec<usize> {
+    if count == 0 || !row_h.is_finite() || row_h <= 0.0 {
+        return Vec::new();
+    }
+    let top = rect.y.max(0.0);
+    let bottom = (rect.y + rect.h).max(0.0);
+    if bottom <= top {
+        return Vec::new();
+    }
+    let first = ((top / row_h).floor() as usize).min(count);
+    let last = ((bottom / row_h).ceil() as usize).min(count);
+    (first..last).collect()
 }
 
 /// Every tile index a rubber band overlaps, walking sections and their headers.
@@ -720,41 +755,70 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         // Bookkeeping only: the view does not read the range, so no extra run.
         false
     });
-    let grid = grid.on_drag(move |s: &mut S, d, _tx| {
-        let groups = Rc::clone(&groups_drag);
-        match d.phase {
-            Phase::Down => {
-                let cols = grid_cols(d.w, cell);
-                let hit = tile_at(d.start_x, d.start_y, cols, (cell, cell), &groups);
-                let mods = d.press_mods();
-                let marquee = &mut s.files_mut().grid.marquee;
-                if hit.is_some() {
-                    marquee.cancel();
-                } else {
-                    marquee.begin(d.start_x, d.start_y, mods.ctrl || mods.cmd);
-                }
-            }
-            Phase::Move => {
-                let active = s.files().grid.marquee.is_active();
-                if active {
-                    s.files_mut().grid.marquee.update(d.x, d.y);
-                }
-            }
-            Phase::Up => {
-                let additive = s.files().grid.marquee.is_additive();
-                let rect = s.files_mut().grid.marquee.finish();
-                if let Some(rect) = rect {
+
+    let mut content = col()
+        .key("files/grid/content")
+        .w_full()
+        .min_h(s.files().grid.viewport.1.max(0.0))
+        .frame_motion(rune::Anim::INSTANT)
+        .on_drag(move |s: &mut S, d, _tx| {
+            let groups = Rc::clone(&groups_drag);
+            match d.phase {
+                Phase::Down => {
                     let cols = grid_cols(d.w, cell);
-                    let hits = marquee_hits(rect, cols, (cell, cell), &groups);
-                    let paths: Vec<PathBuf> = hits
-                        .iter()
-                        .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
-                        .collect();
-                    s.files_mut().selection.set_paths(paths, additive);
+                    let hit = tile_at(d.start_x, d.start_y, cols, (cell, cell), &groups);
+                    let mods = d.press_mods();
+                    let marquee = &mut s.files_mut().grid.marquee;
+                    if hit.is_some() {
+                        marquee.cancel();
+                    } else {
+                        marquee.begin(d.start_x, d.start_y, mods.ctrl || mods.cmd);
+                    }
+                }
+                Phase::Move => {
+                    let active = s.files().grid.marquee.is_active();
+                    if active {
+                        s.files_mut().grid.marquee.update(d.x, d.y);
+                        if let Some(rect) = s.files().grid.marquee.rect() {
+                            let additive = s.files().grid.marquee.is_additive();
+                            let cols = grid_cols(d.w, cell);
+                            let hits = marquee_hits(rect, cols, (cell, cell), &groups);
+                            let paths: Vec<PathBuf> = hits
+                                .iter()
+                                .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                                .collect();
+                            s.files_mut().selection.set_paths(paths, additive);
+                        }
+                    }
+                }
+                Phase::Up => {
+                    let additive = s.files().grid.marquee.is_additive();
+                    let rect = s.files_mut().grid.marquee.finish();
+                    if let Some(rect) = rect {
+                        let cols = grid_cols(d.w, cell);
+                        let hits = marquee_hits(rect, cols, (cell, cell), &groups);
+                        let paths: Vec<PathBuf> = hits
+                            .iter()
+                            .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                            .collect();
+                        s.files_mut().selection.set_paths(paths, additive);
+                    }
                 }
             }
-        }
-    });
+        })
+        .child(grid);
+    if let Some(rect) = s.files().grid.marquee.rect() {
+        content = content.child(
+            el().key("files/grid/marquee")
+                .pin(Some(rect.x), Some(rect.y), None, None)
+                .size(rect.w.max(1.0), rect.h.max(1.0))
+                .radius(2.0)
+                .fill(p.accent.to_rune().alpha(0.16))
+                .border(1.0, p.accent.to_rune())
+                .paint_order(10)
+                .a11y_hidden(),
+        );
+    }
 
     root.child(
         col()
@@ -772,7 +836,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                     grid.viewport = (r[2], r[3]);
                 }
             })
-            .child(grid)
+            .child(content)
             .scroll_bar_styled(p.scroll_bar_style()),
     )
 }
@@ -1121,10 +1185,36 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     let p = s.palette();
     let flags = row_flags(s.files(), entry, s.view_focused());
     let icon_size = s.files().grid.icon_size.px();
+    let is_dir = entry.kind.is_dir();
+    let is_dragging_source = s.files().drag.dragging.contains(&entry.path);
+    let has_custom_folder_icon = is_dir && s.icon(entry, icon_size).is_some();
     // Folders report their whole tile rect as the cascade anchor (the panel
     // opens beside the tile, never over it); on_layout survives the virtual
     // grid's key remapping, unlike anchored_fit key lookup.
-    let icon = listing_icon(s, entry, icon_size).a11y_hidden();
+    let icon = if is_dir && !has_custom_folder_icon {
+        let flap_state = if flags.drag_over {
+            FolderFlapState::DropTarget
+        } else if icon_size >= crate::folder_highlights::MIN_ICON_SIZE
+            && s.folder_hover_open(&entry.path)
+        {
+            FolderFlapState::HoverHighlights
+        } else {
+            FolderFlapState::Closed
+        };
+        let highlights = if icon_size >= crate::folder_highlights::MIN_ICON_SIZE {
+            s.folder_highlight_pixels(entry)
+        } else {
+            Vec::new()
+        };
+        let art = || layered_folder_icon(p, icon_size, &entry.path, flap_state, &highlights);
+        let layered = match s.throw_fold(&entry.path) {
+            Some(progress) => crate::throw::fold_icon(art, icon_size, progress),
+            None => art(),
+        };
+        layered.key(throw_icon_key(&entry.path)).a11y_hidden()
+    } else {
+        listing_icon(s, entry, icon_size).a11y_hidden()
+    };
     let mut tile = col()
         .key(format!("grid/{}", entry.path.display()))
         .role("option")
@@ -1148,15 +1238,30 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     if flags.symlink {
         tile = tile.child(symlink_badge(p).a11y_hidden());
     }
-    tile = style_row(tile, p, flags);
-    if !flags.selected && !flags.drag_over {
-        tile = tile.press_fill(p.surface_active.to_rune());
+    if is_dragging_source {
+        // Lifted into the consolidated drag stack: leave an empty slot in the grid
+        // while dragging and spring smoothly back if the drag is cancelled.
+        tile = tile
+            .opacity(0.0)
+            .scale(0.62)
+            .scale_motion(FOLDER_SPRING)
+            .motion(FOLDER_SPRING);
+    } else {
+        tile = style_row(tile, p, flags);
+        if !flags.selected && !flags.drag_over {
+            tile = tile.press_fill(p.surface_active.to_rune());
+        }
+        tile = tile
+            .scale(1.0)
+            .scale_motion(REFLOW_SPRING)
+            .frame_motion(REFLOW_SPRING)
+            .transition(rune::Transition::scale(0.84).combined(rune::Transition::opacity()))
+            .transition_motion(REFLOW_SPRING, REFLOW_SPRING);
     }
     let press_path = entry.path.clone();
     let open_path = entry.path.clone();
     let menu_path = entry.path.clone();
     let row_path = entry.path.clone();
-    let is_dir = entry.kind.is_dir();
     tile = tile
         .on_press(move |s: &mut S, tx: &mut Tx| {
             let mods = tx.mods();
@@ -1184,6 +1289,17 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         tile = tile.on_layout(move |s: &mut S, r: [f32; 4]| {
             s.note_cascade_anchor(&layout_key, r);
         });
+        if !has_custom_folder_icon && icon_size >= crate::folder_highlights::MIN_ICON_SIZE {
+            let hover_path = entry.path.clone();
+            tile = tile
+                .hover_delays(
+                    crate::folder_highlights::HOVER_DWELL,
+                    std::time::Duration::ZERO,
+                )
+                .on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| {
+                    s.folder_hover_changed(&hover_path, inside, tx);
+                });
+        }
     }
     tile = super::attach_drag_source::<S>(tile, &row_path);
     if is_dir {
@@ -1195,6 +1311,139 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         );
     }
     tile
+}
+
+/// Fan-out pose `(dx, dy, angle_deg, scale, paint_order)` for card `index` out of `count` (1..=3).
+fn highlight_card_pose(index: usize, count: usize, size: f32) -> (f32, f32, f32, f32, i16) {
+    match (count, index) {
+        (3, 0) => (-size * 0.23, -size * 0.20, -10.0, 1.0, 2),
+        (3, 1) => (0.0, -size * 0.28, 0.0, 1.06, 3),
+        (3, 2) => (size * 0.23, -size * 0.19, 10.0, 1.0, 2),
+        (2, 0) => (-size * 0.15, -size * 0.22, -7.0, 1.0, 2),
+        (2, 1) => (size * 0.15, -size * 0.25, 7.0, 1.04, 3),
+        _ => (0.0, -size * 0.24, 0.0, 1.05, 3),
+    }
+}
+
+/// Layered folder icon with back plate, inner pocket, 0–3 framed highlight cards,
+/// and a front flap that tilts open on hover or drag-over with a ~320 ms spring.
+fn layered_folder_icon(
+    p: &Palette,
+    size: f32,
+    path: &Path,
+    flap_state: FolderFlapState,
+    highlights: &[Pixels],
+) -> El {
+    let open = flap_state != FolderFlapState::Closed;
+    let show_cards = flap_state == FolderFlapState::HoverHighlights && !highlights.is_empty();
+    let path_tag = path.display();
+
+    // Layer 1: back plate with tab.
+    let back = el()
+        .key(format!("folder-back/{path_tag}"))
+        .pin(Some(0.0), Some(0.0), None, None)
+        .size(size, size)
+        .paint_order(0)
+        .child(crate::views::glyph(
+            &crate::views::icons::FOLDER_BACK,
+            size,
+            p.accent_active.to_rune(),
+        ));
+
+    // Layer 2: inner paper liner (rises gently when open with no image cards).
+    let liner_dy = if open && !show_cards {
+        -size * 0.07
+    } else {
+        0.0
+    };
+    let liner = el()
+        .key(format!("folder-liner/{path_tag}"))
+        .pin(Some(size * 0.13), Some(size * 0.29), None, None)
+        .size(size * 0.74, size * 0.40)
+        .radius((size * 0.05).max(2.0))
+        .fill(p.tooltip_text.to_rune())
+        .border(0.75, p.border_subtle.to_rune())
+        .offset(0.0, liner_dy)
+        .offset_motion(FOLDER_SPRING)
+        .paint_order(1);
+
+    let mut folder = el().size(size, size).child(back).child(liner);
+
+    // Layer 3: 0–3 framed preview cards inside the pocket.
+    // Mounted whenever cached highlights exist so pointer exit springs them smoothly back in.
+    let card_count = highlights.len().min(3);
+    if card_count > 0 {
+        let card_w = (size * 0.48).round();
+        let card_h = (size * 0.42).round();
+        let base_x = (size - card_w) * 0.5;
+        let base_y = size * 0.28;
+        let card_radius = (size * 0.07).clamp(3.0, 6.0);
+        let img_radius = (card_radius - 1.0).max(2.0);
+
+        for (idx, pixels) in highlights.iter().take(card_count).enumerate() {
+            let (fan_x, fan_y, fan_deg, fan_scale, z) = highlight_card_pose(idx, card_count, size);
+            let (dx, dy, angle, scale, opacity) = if show_cards {
+                (fan_x, fan_y, fan_deg.to_radians(), fan_scale, 1.0)
+            } else {
+                (0.0, size * 0.06, 0.0, 0.68, 0.0)
+            };
+            let card = el()
+                .key(format!("folder-card/{path_tag}/{idx}"))
+                .pin(Some(base_x), Some(base_y), None, None)
+                .size(card_w, card_h)
+                .padding(1.5)
+                .radius(card_radius)
+                .fill(p.tooltip_text.to_rune())
+                .border(1.0, p.tooltip_text.to_rune().alpha(0.9))
+                .shadow(2.0, 6.0, p.shadow.to_rune().alpha(0.32))
+                .offset(dx, dy)
+                .offset_motion(FOLDER_SPRING)
+                .rotate(angle)
+                .rotate_motion(FOLDER_SPRING)
+                .scale(scale)
+                .scale_motion(FOLDER_SPRING)
+                .opacity(opacity)
+                .motion(FOLDER_SPRING)
+                .paint_order(z)
+                .child(
+                    el().w_full()
+                        .h_full()
+                        .radius(img_radius)
+                        .pixels_fit(pixels, SurfaceFit::Fill),
+                );
+            folder = folder.child(card);
+        }
+    }
+
+    // Layer 4: front flap tilting forward about its bottom edge when open.
+    let flap_color = if flap_state == FolderFlapState::DropTarget {
+        p.accent_hover.to_rune()
+    } else {
+        p.accent.to_rune()
+    };
+    let (flap_tilt, flap_dy) = if open {
+        (-0.44_f32, size * 0.04)
+    } else {
+        (0.0_f32, 0.0)
+    };
+    let front = el()
+        .key(format!("folder-front/{path_tag}"))
+        .pin(Some(0.0), Some(0.0), None, None)
+        .size(size, size)
+        .origin(0.5, 0.90)
+        .perspective(size * 3.0)
+        .rotate_x(flap_tilt)
+        .rotate_x_motion(FOLDER_SPRING)
+        .offset(0.0, flap_dy)
+        .offset_motion(FOLDER_SPRING)
+        .paint_order(4)
+        .child(crate::views::glyph(
+            &crate::views::icons::FOLDER_FRONT,
+            size,
+            flap_color,
+        ));
+
+    folder.child(front)
 }
 
 #[cfg(test)]
@@ -1568,5 +1817,164 @@ mod tests {
         assert!(!grid.group_by_kind);
         assert_eq!(grid.active_kind(), None);
         assert!(!grid.is_grouped_overview());
+    }
+
+    #[test]
+    fn highlight_card_poses_fan_out_symmetrically_with_center_highest() {
+        let (lx, ly, ldeg, _, lz) = highlight_card_pose(0, 3, 64.0);
+        let (cx, cy, cdeg, cscale, cz) = highlight_card_pose(1, 3, 64.0);
+        let (rx, ry, rdeg, _, rz) = highlight_card_pose(2, 3, 64.0);
+        assert!(lx < 0.0 && rx > 0.0 && (lx + rx).abs() < 1e-4);
+        assert_eq!(cx, 0.0);
+        assert!(cy < ly && cy < ry, "center card must rise highest");
+        assert!(cz > lz && cz > rz, "center card must be frontmost");
+        assert_eq!((ldeg, cdeg, rdeg), (-10.0, 0.0, 10.0));
+        assert!(cscale > 1.0);
+
+        let (lx2, _, ldeg2, _, _) = highlight_card_pose(0, 2, 64.0);
+        let (rx2, _, rdeg2, _, _) = highlight_card_pose(1, 2, 64.0);
+        assert!(lx2 < 0.0 && rx2 > 0.0);
+        assert_eq!(ldeg2, -rdeg2);
+
+        let (cx1, cy1, cdeg1, _, _) = highlight_card_pose(0, 1, 64.0);
+        assert_eq!((cx1, cdeg1), (0.0, 0.0));
+        assert!(cy1 < 0.0);
+    }
+
+    #[test]
+    fn layered_folder_highlights_and_drop_target_mount_cleanly() {
+        use crate::folder_highlights::{HighlightKey, HoverTarget};
+        use crate::state::AppState;
+        use cajonera_core::ViewMode;
+        use cajonera_core::session::Workspace;
+        use rune::{Cx, Env, Runtime};
+
+        fn app_grid_view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+            view(s)
+        }
+
+        fn sample_pixels() -> Pixels {
+            let (w, h, rgba) =
+                rune::image::png_rgba_bytes(crate::views::files::TEST_PNG_1X1).unwrap();
+            Pixels::from_rgba(w, h, rgba)
+        }
+
+        std::thread::Builder::new()
+            .name("grid-highlights-test".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let root = PathBuf::from("/work");
+                let photos = root.join("Photos");
+                let custom = root.join("Custom");
+                let mut workspace = Workspace::new();
+                workspace.open_tab(&root, ViewMode::Grid);
+                let mut state = AppState {
+                    workspace,
+                    ..AppState::default()
+                };
+                let pane_id = state.active_pane_id().unwrap();
+                let entries = vec![
+                    FileEntry {
+                        id: 1,
+                        path: photos.clone(),
+                        name: "Photos".into(),
+                        kind: EntryKind::Dir,
+                        hidden: false,
+                        size: None,
+                        modified: None,
+                        mime: None,
+                        icon: String::new(),
+                        meta: MetaState::Ready,
+                    },
+                    FileEntry {
+                        id: 2,
+                        path: custom.clone(),
+                        name: "Custom".into(),
+                        kind: EntryKind::Dir,
+                        hidden: false,
+                        size: None,
+                        modified: None,
+                        mime: None,
+                        icon: String::new(),
+                        meta: MetaState::Ready,
+                    },
+                ];
+                state.folder_icons.insert(custom.clone(), sample_pixels());
+                state
+                    .files_pane_mut()
+                    .change_directory(root.clone(), entries);
+                state.files_pane_mut().set_mode(ViewMode::Grid);
+                state.set_icon_size(64);
+
+                let key = HighlightKey {
+                    dir: photos.clone(),
+                    mtime: None,
+                    show_hidden: false,
+                };
+                state.folder_highlights.insert_scene_pixels(
+                    pane_id,
+                    key.clone(),
+                    vec![
+                        (photos.join("1.png"), sample_pixels()),
+                        (photos.join("2.png"), sample_pixels()),
+                        (photos.join("3.png"), sample_pixels()),
+                    ],
+                );
+                state
+                    .folder_highlights
+                    .open_for_scene(HoverTarget { pane: pane_id, key });
+
+                let mut rt =
+                    Runtime::new(state, app_grid_view, (800.0, 500.0), Env::new(true, 1.0));
+                let _ = rt.frame(0.0);
+
+                // Layered folder mounts back, liner, front, and 3 highlight cards for Photos.
+                assert!(
+                    rt.find(&format!("folder-back/{}", photos.display()))
+                        .is_some()
+                );
+                assert!(
+                    rt.find(&format!("folder-front/{}", photos.display()))
+                        .is_some()
+                );
+                for idx in 0..3 {
+                    assert!(
+                        rt.find(&format!("folder-card/{}/{idx}", photos.display()))
+                            .is_some(),
+                        "highlight card {idx} should mount at IconSize 64"
+                    );
+                }
+                // Custom folder icon override stays clean without layered folder chrome.
+                assert!(
+                    rt.find(&format!("folder-back/{}", custom.display()))
+                        .is_none()
+                );
+
+                // Clicking a layered folder tile selects it cleanly.
+                let tile_key = photos.display().to_string();
+                assert!(rt.find(&tile_key).is_some(), "Photos tile mounted");
+                rt.click(&tile_key);
+                let _ = rt.frame(1.0 / 60.0);
+                assert!(
+                    rt.state.files().selection.is_selected(&photos),
+                    "clicking a layered folder tile must select it"
+                );
+
+                // 48 px (the default IconSize) also shows highlight cards.
+                let mut state_48 = rt.state;
+                state_48.set_icon_size(48);
+                let mut rt_48 =
+                    Runtime::new(state_48, app_grid_view, (800.0, 500.0), Env::new(true, 1.0));
+                let _ = rt_48.frame(0.0);
+                assert!(
+                    rt_48
+                        .find(&format!("folder-card/{}/0", photos.display()))
+                        .is_some(),
+                    "highlight cards must also mount at 48 px"
+                );
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked");
     }
 }

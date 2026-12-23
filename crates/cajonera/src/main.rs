@@ -7,6 +7,7 @@
 
 mod app;
 mod files_drag;
+mod folder_highlights;
 mod folder_sizes;
 mod i18n;
 mod poll;

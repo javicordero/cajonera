@@ -223,6 +223,26 @@ pub mod icons {
         <use xlink:href="#front" fill="url(#face)"/>
         <rect x="6" y="8.1" width="4" height=".85" rx=".425" fill="#211740" fill-opacity=".52"/>"##
     );
+    // Back plate + tab layer for the interactive open-flap folder icon in Icons view.
+    icon!(
+        FOLDER_BACK,
+        "cajonera-folder-back",
+        r#"<path fill="currentColor" d="M.8 3.6Q.8 2 2.4 2h3q.7 0 1.2.5l.8.8q.4.4 1 .4h4.4q1.6 0 1.6 1.6v8q0 1.7-1.7 1.7H2.5q-1.7 0-1.7-1.7Z"/>"#
+    );
+    // Front flap + handle layer for the interactive open-flap folder icon in Icons view.
+    icon!(
+        FOLDER_FRONT,
+        "cajonera-folder-front",
+        r##"<defs>
+          <linearGradient id="face" x2="0" y2="1">
+            <stop stop-color="#fff" stop-opacity=".24"/>
+            <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <g fill="currentColor"><path id="front" d="M.65 7.6q0-1.3 1.3-1.3h5.3q.6 0 1-.4l.5-.5q.4-.4 1-.4h4.3q1.3 0 1.3 1.3v6q0 1.7-1.7 1.7H2.35q-1.7 0-1.7-1.7Z"/></g>
+        <use xlink:href="#front" fill="url(#face)"/>
+        <rect x="6" y="8.1" width="4" height=".85" rx=".425" fill="#211740" fill-opacity=".52"/>"##
+    );
     icon!(
         DRIVE,
         "drive",

@@ -46,7 +46,7 @@ use cajonera_core::{
 use rune::{El, KeyEvent, Pixels, SurfaceFit, Tx, el, text};
 
 use crate::state::ThumbCacheUi;
-use crate::theme::{Appearance, Palette, TYPE_MICRO, TYPE_SMALL_MEDIUM};
+use crate::theme::{Appearance, Palette, TYPE_MICRO};
 
 /// Row rhythm for the three views (design §3.6).
 ///
@@ -115,6 +115,8 @@ pub enum ListingUi {
 pub struct DragState {
     /// Folder under the pointer, if any.
     pub hovered: Option<PathBuf>,
+    /// Source paths currently lifted into an active in-app drag.
+    pub dragging: HashSet<PathBuf>,
 }
 
 /// Everything the three views add to one pane's UI state.
@@ -413,6 +415,10 @@ pub trait FilesHost: 'static {
     fn files_mut(&mut self) -> &mut FilesState;
     /// The current entries, in display order.
     fn entries(&self) -> &[FileEntry];
+    /// Full listing before temporary omissions (e.g. items lifted into an active drag).
+    fn source_entries(&self) -> &[FileEntry] {
+        self.entries()
+    }
     fn folder_size(&self, _path: &Path) -> Option<String> {
         None
     }
@@ -459,6 +465,16 @@ pub trait FilesHost: 'static {
     fn icon(&self, _entry: &FileEntry, _size: f32) -> Option<Pixels> {
         None
     }
+    /// Pointer entered or left a folder tile in Icons view.
+    fn folder_hover_changed(&mut self, _path: &Path, _inside: bool, _tx: &mut Tx) {}
+    /// Whether a folder tile in Icons view is in its open hover-highlight state.
+    fn folder_hover_open(&self, _path: &Path) -> bool {
+        false
+    }
+    /// Cached decoded highlight thumbnails (up to 3) for a folder in Icons view.
+    fn folder_highlight_pixels(&self, _entry: &FileEntry) -> Vec<Pixels> {
+        Vec::new()
+    }
     /// Optional decoded thumbnail for an entry (falls back to [`Self::icon`]).
     ///
     /// Resolved from the mounted file state, so a host that only delegates
@@ -475,7 +491,7 @@ pub trait FilesHost: 'static {
     /// otherwise just that row.
     fn file_drag_payload(&self, path: &Path) -> Option<crate::files_drag::FileDrag> {
         let files = self.files();
-        let entries = self.entries();
+        let entries = self.source_entries();
         if !entries.iter().any(|entry| entry.path == path) {
             return None;
         }
@@ -519,8 +535,15 @@ pub trait FilesHost: 'static {
     ) {
     }
 
+    /// An in-app payload drag started from a row.
+    fn drag_session_started(&mut self, payload: &crate::files_drag::FileDrag, _tx: &mut Tx) {
+        self.files_mut().drag.dragging = payload.sources.iter().cloned().collect();
+    }
+
     /// The active payload drag finished (dropped, cancelled, escaped or handed off).
-    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {}
+    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {
+        self.files_mut().drag.dragging.clear();
+    }
 
     /// A folder row's cascade anchor element laid out at `rect` (window
     /// points). The host remembers it so the first cascade panel can decide
@@ -1326,6 +1349,10 @@ impl FilesHost for FilesPane {
         }
     }
 
+    fn source_entries(&self) -> &[FileEntry] {
+        &self.listing
+    }
+
     fn filter_query(&self) -> Option<&str> {
         (!self.filter.is_empty()).then_some(self.filter.as_str())
     }
@@ -1422,6 +1449,11 @@ pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
             .map(rune::DragPayload::new)
     })
     .drag_preview(move |s: &S| drag_preview_pill(s, &preview_path))
+    .on_payload_drag_start(|s: &mut S, payload, tx| {
+        if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
+            s.drag_session_started(drag, tx);
+        }
+    })
     .on_payload_drag_end(|s: &mut S, outcome, tx| s.drag_session_ended(outcome, tx))
     .drag_out(move |s: &S| {
         let drag = s.file_drag_payload(&out_path)?;
@@ -1434,26 +1466,105 @@ pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
 }
 
 fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
-    let p = s.palette();
-    let label = s
+    let drag = s
         .file_drag_payload(path)
-        .map(|drag| drag.label())
-        .unwrap_or_else(|| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default()
+        .unwrap_or_else(|| crate::files_drag::FileDrag {
+            sources: vec![path.to_path_buf()],
+            lead: path.to_path_buf(),
         });
-    rune::row()
-        .px(12.0)
-        .py(6.0)
-        .radius(999.0)
-        .fill(p.accent.to_rune())
-        .child(
-            text(label)
-                .font(TYPE_SMALL_MEDIUM.rune())
-                .color(p.text_on_accent.to_rune())
-                .max_lines(1),
-        )
+    stacked_drag_preview(s, &drag)
+}
+
+/// Framed card preview for 1 item, or a compact fanned stack with a circular count
+/// badge (`N`) for multi-item drags.
+fn stacked_drag_preview<S: FilesHost>(s: &S, drag: &crate::files_drag::FileDrag) -> El {
+    let p = s.palette();
+    let count = drag.sources.len().max(1);
+    let entries = s.source_entries();
+
+    // Pick up to 3 entries for the visible card / fanned stack, keeping the lead item frontmost.
+    let mut stack_entries: Vec<&FileEntry> = Vec::with_capacity(3);
+    if let Some(lead) = entries.iter().find(|e| e.path == drag.lead) {
+        stack_entries.push(lead);
+    }
+    for source in &drag.sources {
+        if stack_entries.len() >= 3 {
+            break;
+        }
+        if stack_entries.iter().any(|e| e.path == *source) {
+            continue;
+        }
+        if let Some(entry) = entries.iter().find(|e| e.path == *source) {
+            stack_entries.push(entry);
+        }
+    }
+
+    let card_count = if count == 1 {
+        1
+    } else {
+        stack_entries.len().clamp(2, 3)
+    };
+    let mut container = el().key("drag-preview/stack").size(66.0, 60.0);
+
+    // Paint back-to-front: index 0 is the frontmost (lead) card.
+    for layer in (0..card_count).rev() {
+        let (dx, dy, deg, z) = match (card_count, layer) {
+            (3, 2) => (-5.0, 2.0, -9.0_f32, 0i16),
+            (3, 1) => (5.0, 1.0, 7.0_f32, 1i16),
+            (2, 1) => (5.0, 1.0, 7.0_f32, 1i16),
+            _ => (0.0, 0.0, 0.0_f32, 2i16),
+        };
+        let content = match stack_entries.get(layer) {
+            Some(entry) => {
+                if let Some(Thumbnail(pixels)) = s.thumbnail(entry) {
+                    el().size(36.0, 36.0)
+                        .radius(crate::theme::RADIUS_XS)
+                        .pixels_fit(&pixels, SurfaceFit::Fill)
+                } else {
+                    entry_icon(s, entry, 28.0)
+                }
+            }
+            None => super::glyph(&super::icons::DOCUMENT, 24.0, p.text_secondary.to_rune()),
+        };
+        let card = el()
+            .key(format!("drag-preview/card/{layer}"))
+            .pin(Some(8.0), Some(10.0), None, None)
+            .size(44.0, 44.0)
+            .center()
+            .radius(crate::theme::RADIUS_MD)
+            .fill(p.surface_overlay.to_rune())
+            .border(1.0, p.border.to_rune())
+            .shadow(2.0, 8.0, p.shadow.to_rune().alpha(0.30))
+            .offset(dx, dy)
+            .rotate(deg.to_radians())
+            .paint_order(z)
+            .child(content);
+        container = container.child(card);
+    }
+
+    if count > 1 {
+        let badge = rune::row()
+            .key("drag-preview/badge")
+            .pin(None, Some(2.0), Some(2.0), None)
+            .min_w(22.0)
+            .h(22.0)
+            .px(5.0)
+            .center()
+            .radius(crate::theme::RADIUS_PILL)
+            .fill(p.accent.to_rune())
+            .border(1.5, p.surface_overlay.to_rune())
+            .shadow(1.0, 4.0, p.shadow.to_rune().alpha(0.35))
+            .paint_order(4)
+            .child(
+                text(count.to_string())
+                    .font(TYPE_MICRO.rune())
+                    .color(p.text_on_accent.to_rune())
+                    .max_lines(1),
+            );
+        container = container.child(badge);
+    }
+
+    container
 }
 
 /// Makes a folder row a payload drop target: hovering it starts the spring timer
@@ -2676,5 +2787,61 @@ mod tests {
         assert_eq!(pane.active_kind(), Some(FileKind::Images));
         let names: Vec<_> = pane.entries().iter().map(|e| e.display_name()).collect();
         assert_eq!(names, ["c.webp"]);
+    }
+
+    #[test]
+    fn drag_preview_renders_pill_for_one_and_fanned_stack_for_many() {
+        on_big_stack(|| {
+            fn preview_view(
+                state: &(FilesPane, PathBuf),
+                _cx: &mut rune::Cx<(FilesPane, PathBuf)>,
+            ) -> El {
+                drag_preview_pill(&state.0, &state.1)
+            }
+
+            let entries: Vec<FileEntry> =
+                (0..4).map(|i| entry(i, &format!("item{i}.txt"))).collect();
+            let lead = entries[0].path.clone();
+
+            // Single item -> single framed card without count badge.
+            let mut single = FilesPane::new(Appearance::Dark);
+            single.set_entries(entries.clone());
+            let mut rt = Runtime::new(
+                (single, lead.clone()),
+                preview_view,
+                (300.0, 200.0),
+                Env::new(true, 1.0),
+            );
+            let _ = rt.frame(0.0);
+            assert!(rt.find("drag-preview/stack").is_some());
+            assert!(rt.find("drag-preview/card/0").is_some());
+            assert!(rt.find("drag-preview/card/1").is_none());
+            assert!(rt.find("drag-preview/badge").is_none());
+
+            // Multi-item selection (even while omitted during active drag) -> fanned stack + count badge.
+            let mut multi = FilesPane::new(Appearance::Light);
+            multi.set_entries(entries.clone());
+            let all_paths: Vec<PathBuf> = entries.iter().map(|e| e.path.clone()).collect();
+            multi
+                .files_mut()
+                .selection
+                .set_paths(all_paths.clone(), false);
+            multi.set_omitted_paths(&all_paths);
+            let mut rt = Runtime::new(
+                (multi, lead),
+                preview_view,
+                (300.0, 200.0),
+                Env::new(true, 1.0),
+            );
+            let _ = rt.frame(0.0);
+            assert!(rt.find("drag-preview/stack").is_some());
+            assert!(rt.find("drag-preview/badge").is_some());
+            for layer in 0..3 {
+                assert!(
+                    rt.find(&format!("drag-preview/card/{layer}")).is_some(),
+                    "stack card {layer} should mount"
+                );
+            }
+        });
     }
 }

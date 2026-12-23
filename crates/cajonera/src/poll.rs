@@ -65,6 +65,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
     changed |= crate::files_drag::poll(state, tx);
+    changed |= crate::folder_highlights::poll(state, tx);
     #[cfg(target_os = "linux")]
     crate::read_ahead::poll(state, tx);
     if let Some(deadline) = state.toast_until {
@@ -447,13 +448,19 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             use cajonera_core::FsEvent;
             match event {
                 FsEvent::Created(p) | FsEvent::Modified(p) | FsEvent::Removed(p) => {
-                    state.folder_sizes.changed(&p)
+                    state.folder_sizes.changed(&p);
+                    state.folder_highlights.invalidate_path(pane, &p);
                 }
                 FsEvent::Renamed { from, to } => {
                     state.folder_sizes.changed(&from);
                     state.folder_sizes.changed(&to);
+                    state.folder_highlights.invalidate_path(pane, &from);
+                    state.folder_highlights.invalidate_path(pane, &to);
                 }
-                FsEvent::Rescan | FsEvent::Overflow => state.folder_sizes.changed(&path),
+                FsEvent::Rescan | FsEvent::Overflow => {
+                    state.folder_sizes.changed(&path);
+                    state.folder_highlights.invalidate_pane(pane);
+                }
             }
             // Coalesced: settle() sends one re-listing per pane after the drain.
             if state.pane_generations.contains_key(&pane) {
@@ -539,7 +546,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 state.dirty_panes.extend(state.visible_panes());
             }
             state.finish_op(outcome.id.0);
-            if quiet && (outcome.status != OpStatus::Completed || !outcome.errors.is_empty()) {
+            if outcome.status != OpStatus::Completed || !outcome.errors.is_empty() {
                 if outcome.errors.is_empty() {
                     for files in state.files.values_mut() {
                         files.clear_omitted();
@@ -613,7 +620,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                         .accept_thumb(generation, &path, key, width, height, rgba);
                 }
             }
-            false
+            state
+                .folder_highlights
+                .accept_thumb(generation, width, height, rgba)
         }
         UiEvent::SearchBatch {
             id,
