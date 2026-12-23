@@ -57,7 +57,7 @@ pub enum RestoreIssue {
         original: PathBuf,
         replacement: PathBuf,
     },
-    /// A hand-edited snapshot had more panes than v1 allows; only the focused one survived.
+    /// A hand-edited snapshot had more panes than allowed; only the focused one survived.
     PaneLimit {
         tab: usize,
         found: usize,
@@ -407,8 +407,8 @@ fn restore_tab(
     let active_index = tab.active_pane.min(leaves.len() - 1);
     let active_pane = leaves[active_index];
     if leaves.len() > MAX_PANES_PER_TAB {
-        // v1 allows at most two panes per tab: a hand-edited snapshot is collapsed to the
-        // focused pane instead of producing a layout the workspace cannot operate on.
+        // A hand-edited snapshot with more than MAX_PANES_PER_TAB panes is collapsed to
+        // the focused pane instead of producing a layout the workspace cannot operate on.
         let focused = find_pane(&root, active_pane)?.clone();
         root = PaneNode::Leaf(Box::new(focused));
         report.push(RestoreIssue::PaneLimit {
@@ -879,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_split_with_more_than_two_panes_is_collapsed() {
+    fn nested_split_with_more_than_four_panes_is_collapsed() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
         let nested = SessionSnapshot {
@@ -891,15 +891,25 @@ mod tests {
                 root: PaneSnapshot::Split {
                     axis: SplitAxis::Horizontal,
                     ratio: 0.4,
-                    first: Box::new(leaf(home)),
+                    first: Box::new(PaneSnapshot::Split {
+                        axis: SplitAxis::Vertical,
+                        ratio: 0.5,
+                        first: Box::new(leaf(home)),
+                        second: Box::new(leaf(home)),
+                    }),
                     second: Box::new(PaneSnapshot::Split {
                         axis: SplitAxis::Vertical,
                         ratio: 0.3,
                         first: Box::new(leaf(home)),
-                        second: Box::new(leaf(home)),
+                        second: Box::new(PaneSnapshot::Split {
+                            axis: SplitAxis::Horizontal,
+                            ratio: 0.5,
+                            first: Box::new(leaf(home)),
+                            second: Box::new(leaf(home)),
+                        }),
                     }),
                 },
-                active_pane: 2,
+                active_pane: 4,
             }],
             active_tab: 0,
         };
@@ -912,7 +922,7 @@ mod tests {
             outcome
                 .report
                 .iter()
-                .any(|issue| matches!(issue, RestoreIssue::PaneLimit { tab: 0, found: 3 }))
+                .any(|issue| matches!(issue, RestoreIssue::PaneLimit { tab: 0, found: 5 }))
         );
     }
 
@@ -1054,5 +1064,91 @@ mod tests {
                 PaneNode::Split { .. } => None,
             }
         }
+    }
+
+    #[test]
+    fn snapshot_roundtrip_preserves_three_and_four_pane_trees() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_path_buf();
+        let d1 = home.join("d1");
+        let d2 = home.join("d2");
+        let d3 = home.join("d3");
+        let d4 = home.join("d4");
+        for d in [&d1, &d2, &d3, &d4] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+
+        let mut workspace = Workspace::new();
+        // Tab 0: 3-pane preset with active pane 2.
+        workspace.open_tab(&d1, ViewMode::Details);
+        assert!(workspace.apply_preset_active(
+            crate::session::LayoutPreset::ThreePanes,
+            &home,
+            ViewMode::Details
+        ));
+        workspace.focus_pane_index(1);
+        workspace.navigate_active_pane(&d2, crate::ids::Generation(1));
+        workspace.focus_pane_index(2);
+        workspace.navigate_active_pane(&d3, crate::ids::Generation(2));
+        workspace.active_pane_mut().unwrap().view = ViewMode::List;
+
+        // Tab 1: 4-pane QuadGrid with active pane 3.
+        workspace.open_tab(&d1, ViewMode::Details);
+        assert!(workspace.apply_preset_active(
+            crate::session::LayoutPreset::QuadGrid,
+            &home,
+            ViewMode::Details
+        ));
+        workspace.focus_pane_index(1);
+        workspace.navigate_active_pane(&d2, crate::ids::Generation(3));
+        workspace.focus_pane_index(2);
+        workspace.navigate_active_pane(&d3, crate::ids::Generation(4));
+        workspace.focus_pane_index(3);
+        workspace.navigate_active_pane(&d4, crate::ids::Generation(5));
+        workspace.active_pane_mut().unwrap().view = ViewMode::Grid;
+
+        let snapshot = crate::session::snapshot::snapshot_from_workspace(
+            &workspace,
+            WindowGeometry::default(),
+            SidebarSnapshot::default(),
+        );
+        let toml = snapshot_to_toml(&snapshot).unwrap();
+        let outcome = restore_from_toml(Some(&toml), SessionRestoreMode::Last, &home);
+
+        assert!(outcome.report.is_empty(), "report: {:?}", outcome.report);
+        assert_eq!(outcome.workspace.tab_count(), 2);
+
+        let tab0 = &outcome.workspace.tabs()[0];
+        let leaves0 = pane_leaves(&tab0.root);
+        assert_eq!(leaves0.len(), 3);
+        assert_eq!(
+            crate::session::LayoutPreset::detect(&tab0.root),
+            Some(crate::session::LayoutPreset::ThreePanes)
+        );
+        assert_eq!(tab0.active_pane, leaves0[2]);
+        assert_eq!(find_pane(&tab0.root, leaves0[0]).unwrap().nav.current, d1);
+        assert_eq!(find_pane(&tab0.root, leaves0[1]).unwrap().nav.current, d2);
+        assert_eq!(find_pane(&tab0.root, leaves0[2]).unwrap().nav.current, d3);
+        assert_eq!(
+            find_pane(&tab0.root, leaves0[2]).unwrap().view,
+            ViewMode::List
+        );
+
+        let tab1 = &outcome.workspace.tabs()[1];
+        let leaves1 = pane_leaves(&tab1.root);
+        assert_eq!(leaves1.len(), 4);
+        assert_eq!(
+            crate::session::LayoutPreset::detect(&tab1.root),
+            Some(crate::session::LayoutPreset::QuadGrid)
+        );
+        assert_eq!(tab1.active_pane, leaves1[3]);
+        assert_eq!(find_pane(&tab1.root, leaves1[0]).unwrap().nav.current, d1);
+        assert_eq!(find_pane(&tab1.root, leaves1[1]).unwrap().nav.current, d2);
+        assert_eq!(find_pane(&tab1.root, leaves1[2]).unwrap().nav.current, d3);
+        assert_eq!(find_pane(&tab1.root, leaves1[3]).unwrap().nav.current, d4);
+        assert_eq!(
+            find_pane(&tab1.root, leaves1[3]).unwrap().view,
+            ViewMode::Grid
+        );
     }
 }

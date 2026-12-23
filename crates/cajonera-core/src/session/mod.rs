@@ -22,6 +22,6 @@ pub use store::{
     FileSessionStore, SessionError, SessionStore, snapshot_from_toml, snapshot_to_toml,
 };
 pub use workspace::{
-    DEFAULT_SPLIT_RATIO, MAX_PANES_PER_TAB, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, Workspace,
-    WorkspaceError, clamp_ratio, pane_count, pane_leaves, tab_title_for_path,
+    DEFAULT_SPLIT_RATIO, LayoutPreset, MAX_PANES_PER_TAB, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+    Workspace, WorkspaceError, clamp_ratio, pane_count, pane_leaves, tab_title_for_path,
 };

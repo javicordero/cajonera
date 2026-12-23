@@ -656,52 +656,53 @@ fn apply_listing_batch(
     true
 }
 
-/// Queues thumbnails for the visible entries of the active file view.
+/// Queues thumbnails for the visible entries of every visible pane.
 ///
-/// Only the active pane mounts the interactive file view, so only it needs
-/// images. Each request gets its own generation, remembered in the pane: the
-/// core derives the thumbnail key from metadata on its worker and echoes the
-/// generation back, which is what maps a ready thumbnail to its entry without a
-/// UI-thread stat. Requests are bounded per scan and deduplicated by path.
+/// Each request gets its own generation, remembered in the pane: the core derives
+/// the thumbnail key from metadata on its worker and echoes the generation back,
+/// which is what maps a ready thumbnail to its entry without a UI-thread stat.
+/// Requests are bounded per scan and deduplicated by path.
 fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
-    let Some(pane) = state.active_pane_id() else {
-        return false;
-    };
     if !tx.window_visible() {
         return false;
     }
     let scale = tx.scale();
-    let due = match state.files.get_mut(&pane) {
-        Some(files) => files.files_mut().thumb_scan_due(scale),
-        None => return false,
-    };
-    if !due {
-        return false;
-    }
-    let (class, wanted) = match state.files.get_mut(&pane) {
-        Some(files) => (
-            files.files().wanted_thumb_class(scale),
-            files.plan_thumb_requests(crate::views::files::THUMB_REQUEST_LIMIT),
-        ),
-        None => return false,
-    };
-    if wanted.is_empty() {
-        return false;
-    }
-    for source in wanted {
-        let generation = state.generations.next();
-        if let Some(files) = state.files.get_mut(&pane) {
-            files
-                .files_mut()
-                .note_thumb_request(generation, source.clone());
+    let panes = state.visible_panes();
+    let mut queued = false;
+    for pane in panes {
+        let due = match state.files.get_mut(&pane) {
+            Some(files) => files.files_mut().thumb_scan_due(scale),
+            None => continue,
+        };
+        if !due {
+            continue;
         }
-        state.send(Command::ThumbPath {
-            source,
-            class,
-            generation,
-        });
+        let (class, wanted) = match state.files.get_mut(&pane) {
+            Some(files) => (
+                files.files().wanted_thumb_class(scale),
+                files.plan_thumb_requests(crate::views::files::THUMB_REQUEST_LIMIT),
+            ),
+            None => continue,
+        };
+        if wanted.is_empty() {
+            continue;
+        }
+        for source in wanted {
+            let generation = state.generations.next();
+            if let Some(files) = state.files.get_mut(&pane) {
+                files
+                    .files_mut()
+                    .note_thumb_request(generation, source.clone());
+            }
+            state.send(Command::ThumbPath {
+                source,
+                class,
+                generation,
+            });
+            queued = true;
+        }
     }
-    true
+    queued
 }
 
 /// The thumbnail class that covers the inspector panel at scale: the

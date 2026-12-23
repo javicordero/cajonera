@@ -209,6 +209,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             for (key, chord) in [
                 ("app.settings", "Ctrl+,"),
                 ("panes.split", "F3"),
+                ("panes.focus_pane", "Alt+1..4"),
                 ("preview.title", "F11"),
                 ("nav.reload", "F5"),
                 ("ops.open_terminal", "F4"),

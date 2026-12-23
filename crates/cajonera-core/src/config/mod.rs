@@ -16,6 +16,7 @@ mod atomic;
 pub mod favorites;
 pub mod icon_overrides;
 mod issue;
+pub mod layouts;
 mod schema;
 mod session;
 mod store;
@@ -24,6 +25,7 @@ pub use atomic::{PersistError, atomic_write};
 pub use favorites::Favorites;
 pub use icon_overrides::IconOverrides;
 pub use issue::{ErrorReport, Issue, Severity};
+pub use layouts::{SavedLayout, SavedLayoutNode};
 pub use schema::{
     Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, FolderSizes, General, ICON_SIZE_MAX,
     ICON_SIZE_MIN, Keymap, Language, Navigation, Search, SessionRestore, SortDirection, SortKey,

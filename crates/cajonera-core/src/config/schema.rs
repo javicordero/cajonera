@@ -12,6 +12,7 @@ use toml::{Table, Value};
 use super::favorites::Favorites;
 use super::icon_overrides::IconOverrides;
 use super::issue::Issue;
+use super::layouts::SavedLayout;
 
 /// Default `appearance.icon_size` (features §10).
 pub const DEFAULT_ICON_SIZE: u16 = 48;
@@ -45,6 +46,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("keymap", &["override"]),
     ("favorites", &["paths"]),
     ("icon-overrides", &[]),
+    ("layouts", &[]),
 ];
 
 macro_rules! setting_enum {
@@ -236,6 +238,8 @@ pub struct Config {
     /// `[icon-overrides]` per-target custom sidebar icon file names.
     #[serde(rename = "icon-overrides")]
     pub icon_overrides: IconOverrides,
+    /// `[[layouts]]` named multi-pane layouts.
+    pub layouts: Vec<SavedLayout>,
     pub general: General,
     pub appearance: Appearance,
     pub views: Views,
@@ -323,6 +327,8 @@ impl Config {
 
         let icon_overrides = section(document, "icon-overrides", &mut issues);
         config.icon_overrides = take_icon_overrides(icon_overrides, &mut issues);
+
+        config.layouts = take_layouts(document, &mut issues);
 
         warn_unknown_keys(document, &mut issues);
 
@@ -557,6 +563,49 @@ fn take_keymap(section: Option<&Table>, issues: &mut Vec<Issue>) -> BTreeMap<Str
         }
     }
     overrides
+}
+
+fn take_layouts(document: &Table, issues: &mut Vec<Issue>) -> Vec<SavedLayout> {
+    let Some(value) = document.get("layouts") else {
+        return Vec::new();
+    };
+    let Some(items) = value.as_array() else {
+        issues.push(Issue::warning(
+            "layouts",
+            format!(
+                "expected an array of tables, found {}; using none",
+                describe(value)
+            ),
+        ));
+        return Vec::new();
+    };
+    let mut layouts = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        match item.clone().try_into::<SavedLayout>() {
+            Ok(layout) => {
+                let name = layout.name.trim().to_owned();
+                if name.is_empty() {
+                    issues.push(Issue::warning(
+                        format!("layouts[{index}].name"),
+                        "ignoring saved layout with empty name",
+                    ));
+                    continue;
+                }
+                match layout.root.sanitized() {
+                    Some(root) => layouts.push(SavedLayout { name, root }),
+                    None => issues.push(Issue::warning(
+                        format!("layouts[{index}].root"),
+                        "ignoring saved layout exceeding pane or nesting limits",
+                    )),
+                }
+            }
+            Err(error) => issues.push(Issue::warning(
+                format!("layouts[{index}]"),
+                format!("ignoring invalid saved layout: {error}"),
+            )),
+        }
+    }
+    layouts
 }
 
 /// Report keys outside the features §10 schema. They stay in the document (the save
@@ -828,5 +877,92 @@ mod tests {
         let (parsed, issues) = Config::from_document(&document);
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(parsed.icon_overrides, config.icon_overrides);
+    }
+
+    #[test]
+    fn saved_layouts_roundtrip_through_toml() {
+        use crate::config::SavedLayoutNode;
+        use crate::model::SplitAxis;
+
+        let mut config = Config::default();
+        config.layouts.push(SavedLayout {
+            name: "Dev 3-pane".to_owned(),
+            root: SavedLayoutNode::Split {
+                axis: SplitAxis::Horizontal,
+                ratio: 0.45,
+                first: Box::new(SavedLayoutNode::Leaf {
+                    path: PathBuf::from("/tmp/src"),
+                }),
+                second: Box::new(SavedLayoutNode::Split {
+                    axis: SplitAxis::Vertical,
+                    ratio: 0.6,
+                    first: Box::new(SavedLayoutNode::Leaf {
+                        path: PathBuf::from("/tmp/tests"),
+                    }),
+                    second: Box::new(SavedLayoutNode::Leaf {
+                        path: PathBuf::from("/tmp/docs"),
+                    }),
+                }),
+            },
+        });
+        config.layouts.push(SavedLayout {
+            name: "Quad".to_owned(),
+            root: SavedLayoutNode::Split {
+                axis: SplitAxis::Vertical,
+                ratio: 0.5,
+                first: Box::new(SavedLayoutNode::Split {
+                    axis: SplitAxis::Horizontal,
+                    ratio: 0.5,
+                    first: Box::new(SavedLayoutNode::Leaf {
+                        path: PathBuf::from("/tmp/a"),
+                    }),
+                    second: Box::new(SavedLayoutNode::Leaf {
+                        path: PathBuf::from("/tmp/b"),
+                    }),
+                }),
+                second: Box::new(SavedLayoutNode::Split {
+                    axis: SplitAxis::Horizontal,
+                    ratio: 0.5,
+                    first: Box::new(SavedLayoutNode::Leaf {
+                        path: PathBuf::from("/tmp/c"),
+                    }),
+                    second: Box::new(SavedLayoutNode::Leaf {
+                        path: PathBuf::from("/tmp/d"),
+                    }),
+                }),
+            },
+        });
+
+        let document = config.to_document().expect("serializes");
+        let text = toml::to_string_pretty(&document).expect("toml");
+        let (parsed, issues) = parse(&text);
+        assert!(issues.is_empty(), "issues: {issues:?}");
+        assert_eq!(parsed.layouts, config.layouts);
+    }
+
+    #[test]
+    fn invalid_saved_layouts_warn_and_are_skipped() {
+        let (config, issues) = parse("layouts = 42\n");
+        assert!(config.layouts.is_empty());
+        assert_eq!(issues.len(), 1);
+
+        let (config, issues) = parse(
+            r#"
+[[layouts]]
+name = "   "
+[layouts.root]
+type = "leaf"
+path = "/tmp"
+
+[[layouts]]
+name = "Valid"
+[layouts.root]
+type = "leaf"
+path = "/tmp/ok"
+"#,
+        );
+        assert_eq!(config.layouts.len(), 1);
+        assert_eq!(config.layouts[0].name, "Valid");
+        assert_eq!(issues.len(), 1);
     }
 }

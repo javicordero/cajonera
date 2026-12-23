@@ -83,6 +83,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if let Some(pane) = m.panes.iter().find(|pane| pane.toolbar.overflow_open) {
         root = root.child(toolbar::overflow_menu(&pane.toolbar, appearance));
     }
+    if m.overlays.layouts_open {
+        root = root.child(toolbar::layouts_popover(s, appearance));
+    }
     if let Some(menu) = &m.overlays.menu {
         if let Some((x, y)) = m.overlays.menu_point {
             root = root.child(el().key("menu-anchor").absolute(x, y).size(1.0, 1.0));
@@ -135,26 +138,17 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
 
 pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
-    if m.panes.len() >= 2 {
-        let stacked = matches!(
-            s.workspace.active_tab().map(|t| &t.root),
-            Some(cajonera_core::PaneNode::Split {
-                axis: cajonera_core::SplitAxis::Vertical,
-                ..
-            })
-        );
-        let mut panes = (if stacked { col() } else { row() })
-            .key("panes")
-            .w_full()
-            .h_full()
-            .min_h(0.0);
+    if let Some(tab) = s.workspace.active_tab()
+        && pane_tree_matches(&tab.root, &m.panes)
+    {
+        main = main.child(render_pane_node(
+            s, &tab.root, &m.panes, appearance, m.narrow, "root",
+        ));
+    } else if m.panes.len() >= 2 {
+        let mut panes = row().key("panes").w_full().h_full().min_h(0.0);
         for (i, pane) in m.panes.iter().enumerate() {
             if i > 0 {
-                panes = panes.child(if stacked {
-                    hairline(appearance.palette().border_subtle.ink())
-                } else {
-                    split_divider(appearance, "panes")
-                });
+                panes = panes.child(split_divider(appearance, "panes"));
             }
             panes = panes.child(pane_view(s, pane, appearance, m.narrow));
         }
@@ -165,7 +159,106 @@ pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearan
     main
 }
 
+fn pane_tree_matches(node: &cajonera_core::PaneNode, panes: &[PaneView]) -> bool {
+    let leaves = cajonera_core::session::pane_leaves(node);
+    leaves.len() == panes.len()
+        && leaves
+            .iter()
+            .all(|id| panes.iter().any(|pane| pane.id == id.0))
+}
+
+fn render_pane_node(
+    s: &AppState,
+    node: &cajonera_core::PaneNode,
+    panes: &[PaneView],
+    appearance: theme::Appearance,
+    narrow: bool,
+    path: &str,
+) -> El {
+    match node {
+        cajonera_core::PaneNode::Leaf(pane) => match panes.iter().find(|p| p.id == pane.id.0) {
+            Some(pv) => pane_view(s, pv, appearance, narrow),
+            None => el().grow(1.0),
+        },
+        cajonera_core::PaneNode::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } => {
+            let ratio = cajonera_core::session::clamp_ratio(*ratio);
+            let first_path = format!("{path}/0");
+            let second_path = format!("{path}/1");
+            let first_el = render_pane_node(s, first, panes, appearance, narrow, &first_path);
+            let second_el = render_pane_node(s, second, panes, appearance, narrow, &second_path);
+            let divider_id = if path == "root" {
+                "panes".to_owned()
+            } else {
+                format!("panes-{path}")
+            };
+            match axis {
+                cajonera_core::SplitAxis::Horizontal => row()
+                    .key(format!("split/{path}"))
+                    .grow(1.0)
+                    .w_full()
+                    .h_full()
+                    .min_w(0.0)
+                    .min_h(0.0)
+                    .child(
+                        col()
+                            .key(format!("slot/{path}/0"))
+                            .grow(ratio)
+                            .h_full()
+                            .min_w(0.0)
+                            .min_h(0.0)
+                            .child(first_el),
+                    )
+                    .child(split_divider_owned(appearance, divider_id))
+                    .child(
+                        col()
+                            .key(format!("slot/{path}/1"))
+                            .grow(1.0 - ratio)
+                            .h_full()
+                            .min_w(0.0)
+                            .min_h(0.0)
+                            .child(second_el),
+                    ),
+                cajonera_core::SplitAxis::Vertical => col()
+                    .key(format!("split/{path}"))
+                    .grow(1.0)
+                    .w_full()
+                    .h_full()
+                    .min_w(0.0)
+                    .min_h(0.0)
+                    .child(
+                        col()
+                            .key(format!("slot/{path}/0"))
+                            .grow(ratio)
+                            .w_full()
+                            .min_w(0.0)
+                            .min_h(0.0)
+                            .child(first_el),
+                    )
+                    .child(split_divider_horizontal(appearance, divider_id))
+                    .child(
+                        col()
+                            .key(format!("slot/{path}/1"))
+                            .grow(1.0 - ratio)
+                            .w_full()
+                            .min_w(0.0)
+                            .min_h(0.0)
+                            .child(second_el),
+                    ),
+            }
+        }
+    }
+}
+
 pub(super) fn split_divider(appearance: theme::Appearance, id: &'static str) -> El {
+    split_divider_owned(appearance, id.to_owned())
+}
+
+fn split_divider_owned(appearance: theme::Appearance, id: String) -> El {
     let p = appearance.palette();
     row()
         .key(format!("divider/{id}"))
@@ -173,7 +266,22 @@ pub(super) fn split_divider(appearance: theme::Appearance, id: &'static str) -> 
         .h_full()
         .justify_center()
         .hover_fill(p.accent_muted.ink())
+        .animate_layout()
+        .frame_motion(rune::tok::motion::REFLOW)
         .child(el().w(1.0).h_full().fill(p.border_subtle.ink()))
+}
+
+fn split_divider_horizontal(appearance: theme::Appearance, id: String) -> El {
+    let p = appearance.palette();
+    col()
+        .key(format!("divider/{id}"))
+        .w_full()
+        .h(metrics::DIVIDER_HIT)
+        .justify_center()
+        .hover_fill(p.accent_muted.ink())
+        .animate_layout()
+        .frame_motion(rune::tok::motion::REFLOW)
+        .child(el().w_full().h(1.0).fill(p.border_subtle.ink()))
 }
 
 pub(super) fn pane_view(
@@ -187,20 +295,58 @@ pub(super) fn pane_view(
     // Clip the pane content to its own box: a toolbar wider than the pane
     // (the inspector can shrink it faster than its fixed-width search field)
     // must never paint over the neighbouring divider or inspector panel.
+    let is_swap_target = s.drag_pane_hover == Some(cajonera_core::PaneId(id));
     let mut view = col()
         .key(format!("pane/{}", pane.id))
         .grow(1.0)
         .h_full()
-        .min_h(0.0)
-        .min_w(if narrow { 0.0 } else { 320.0 })
+        .min_h(if narrow { 0.0 } else { metrics::PANE_MIN })
+        .min_w(if narrow { 0.0 } else { metrics::PANE_MIN })
         .fill(p.bg.ink())
         .clip_soft(0.0)
+        .animate_layout()
+        .frame_motion(rune::tok::motion::REFLOW)
+        .transition(rune::Transition::opacity())
+        .transition_motion(
+            rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
+            rune::Curve::tween(0.10, rune::Easing::EASE_IN),
+        )
+        .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
+            payload
+                .downcast_ref::<toolbar::PaneDrag>()
+                .is_some_and(|drag| drag.0 != id)
+        })
+        .on_payload_hover(
+            move |s: &mut AppState, hover: &rune::PayloadHover, _tx: &mut Tx| {
+                let target = cajonera_core::PaneId(id);
+                if hover.over() {
+                    s.drag_pane_hover = Some(target);
+                } else if s.drag_pane_hover == Some(target) {
+                    s.drag_pane_hover = None;
+                }
+            },
+        )
+        .on_payload_drop(
+            move |s: &mut AppState,
+                  payload: &rune::DragPayload,
+                  _: rune::PointerEvent,
+                  tx: &mut Tx| {
+                s.drag_pane_hover = None;
+                if let Some(drag) = payload.downcast_ref::<toolbar::PaneDrag>() {
+                    tx.animated();
+                    s.swap_panes(cajonera_core::PaneId(drag.0), cajonera_core::PaneId(id));
+                }
+            },
+        )
         // A press anywhere inside switches the keyboard to this pane before the
         // pressed control runs, so toolbar actions always target the pane you used.
-        .on_any_press(move |s: &mut AppState, _button, press, _tx| {
+        .on_any_press(move |s: &mut AppState, _button, press, tx| {
             let inside =
                 press.x >= 0.0 && press.y >= 0.0 && press.x <= press.w && press.y <= press.h;
             if inside {
+                if s.active_pane_id() != Some(cajonera_core::PaneId(id)) {
+                    tx.animated();
+                }
                 activate_pane(s, id);
             }
         })
@@ -213,6 +359,9 @@ pub(super) fn pane_view(
         // Mouse buttons 8/9 inside this pane: back/forward in this pane's
         // own history (the press activates the pane first).
         .on_button(move |s: &mut AppState, button, _tx| mouse_nav_pane(s, id, button));
+    if is_swap_target {
+        view = view.border(2.0, p.accent.ink());
+    }
     view = view.child(toolbar::toolbar(
         &pane.toolbar,
         s.recursive_search,
@@ -257,13 +406,47 @@ pub(super) fn pane_content(
             PaneLoadState::Ready => empty_state(appearance),
         }
     };
-    col()
+    let inactive_drop_dir = if !pane.active {
+        s.pane(cajonera_core::PaneId(pane.id))
+            .map(|p| p.nav.current.clone())
+    } else {
+        None
+    };
+    let mut content = col()
         .key(format!("pane/{}/content", pane.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .fill(p.bg.ink())
-        .child(body)
+        .child(body);
+    if let Some(dir) = inactive_drop_dir {
+        let accept_dir = dir.clone();
+        let hover_dir = dir.clone();
+        let drop_dir = dir;
+        let anchor = format!("pane/{}/content", pane.id);
+        content = content
+            .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
+                crate::files_drag::accepts_payload(payload, &accept_dir)
+            })
+            .on_payload_hover(
+                move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                    crate::files_drag::hover(s, &hover_dir, &anchor, None, false, hover.over(), tx);
+                },
+            )
+            .on_payload_drop(
+                move |s: &mut AppState,
+                      payload: &rune::DragPayload,
+                      _: rune::PointerEvent,
+                      tx: &mut Tx| {
+                    let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() else {
+                        return;
+                    };
+                    let mods = tx.mods();
+                    crate::files_drag::drop_on_target(s, drag, &drop_dir, mods.ctrl || mods.cmd);
+                },
+            );
+    }
+    content
 }
 
 /// Read-only virtualized projection of another split pane's mounted \`FilesPane\`.
@@ -301,8 +484,18 @@ pub(super) fn inactive_files_view(
     }
 
     let count = files.entries().len();
-    let row_h = 28.0;
     let version = files.files().rows_version.unwrap_or(0);
+    match files.mode() {
+        cajonera_core::ViewMode::Grid => {
+            return inactive_grid_view(files, pane.id, appearance);
+        }
+        cajonera_core::ViewMode::List => {
+            return inactive_list_view(pane.id, count, version, appearance);
+        }
+        cajonera_core::ViewMode::Details => {}
+    }
+
+    let row_h = 28.0;
     let mut rows = col()
         .key(format!("pane/{}/files/rows", pane.id))
         .w_full()
@@ -317,7 +510,7 @@ pub(super) fn inactive_files_view(
                     .map(|entry| entry.path.to_string_lossy())
                     .unwrap_or_default()
             },
-            move |s: &AppState, i| inactive_row(s, id, i, appearance, narrow),
+            move |s: &AppState, i| inactive_row(s, id, i, appearance, narrow, true),
         )
         // rows_version bumps exactly when the keys rekey, so the append-only
         // promise holds while the listing streams in.
@@ -343,6 +536,292 @@ pub(super) fn inactive_files_view(
                 })
                 .child(rows)
                 .scroll_bar_styled(appearance.palette().scroll_bar_style()),
+        )
+}
+
+fn inactive_list_view(
+    pane_id: u32,
+    count: usize,
+    version: u64,
+    appearance: theme::Appearance,
+) -> El {
+    let id = cajonera_core::PaneId(pane_id);
+    let row_h = 26.0;
+    let mut rows = col()
+        .key(format!("pane/{pane_id}/files/list/rows"))
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            count,
+            row_h,
+            move |s: &AppState, i| {
+                s.files
+                    .get(&id)
+                    .and_then(|files| files.entries().get(i))
+                    .map(|entry| entry.path.to_string_lossy())
+                    .unwrap_or_default()
+            },
+            move |s: &AppState, i| inactive_row(s, id, i, appearance, true, false),
+        )
+        .virtual_rows_version(version)
+        .virtual_rows_append_only();
+    rows = rows.virtual_overscan(1.0, 0.5);
+
+    col()
+        .key(format!("pane/{pane_id}/files/list"))
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(
+            col()
+                .key(format!("pane/{pane_id}/files/list/viewport"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(rows)
+                .scroll_bar_styled(appearance.palette().scroll_bar_style()),
+        )
+}
+
+fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme::Appearance) -> El {
+    use std::rc::Rc;
+    let id = cajonera_core::PaneId(pane_id);
+    let icon_size = files.files().grid.icon_size;
+    let cell = icon_size.cell();
+    let icon_px = icon_size.px();
+    let label_w = icon_size.label_width();
+    let p = appearance.palette();
+
+    let data = files.files().grid.section_data(
+        files.entries(),
+        files.files().rows_version,
+        crate::i18n::current(),
+    );
+    let sections: Vec<rune::GridSection> = data
+        .groups
+        .iter()
+        .map(|g| {
+            rune::GridSection::new(g.count)
+                .header_height(files::grid::SECTION_HEADER_H)
+                .sticky()
+        })
+        .collect();
+    let offsets_key = Rc::clone(&data.offsets);
+    let offsets_build = Rc::clone(&data.offsets);
+    let labels_build = Rc::clone(&data.labels);
+
+    let mut grid = col()
+        .key(format!("pane/{pane_id}/files/grid/rows"))
+        .w_full()
+        .gap(4.0)
+        .virtual_grid_sections(
+            sections,
+            (cell, cell),
+            move |s: &AppState, item| match item {
+                rune::GridSectionItem::Header(section) => format!("p{pane_id}-h{section}").into(),
+                rune::GridSectionItem::Tile { section, index } => {
+                    let i = offsets_key.get(section).copied().unwrap_or(0) + index;
+                    s.files
+                        .get(&id)
+                        .and_then(|files| files.entries().get(i))
+                        .map(|entry| format!("p{pane_id}:{}", entry.path.to_string_lossy()).into())
+                        .unwrap_or_default()
+                }
+            },
+            move |s: &AppState, item| match item {
+                rune::GridSectionItem::Header(section) => {
+                    let label = labels_build.get(section).cloned().unwrap_or_default();
+                    row()
+                        .key(format!("pane/{pane_id}/grid-header/{section}"))
+                        .w_full()
+                        .h(files::grid::SECTION_HEADER_H)
+                        .px(12.0)
+                        .center_y()
+                        .a11y_hidden()
+                        .child(txt(label, TYPE_SMALL_MEDIUM, p.text_muted.ink()))
+                }
+                rune::GridSectionItem::Tile { section, index } => {
+                    let i = offsets_build.get(section).copied().unwrap_or(0) + index;
+                    inactive_grid_tile(s, id, i, cell, icon_px, label_w, appearance)
+                }
+            },
+        );
+    if let Some(version) = files.files().rows_version {
+        grid = grid
+            .virtual_rows_version(version)
+            .virtual_rows_append_only();
+    }
+
+    col()
+        .key(format!("pane/{pane_id}/files/grid"))
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(
+            col()
+                .key(format!("pane/{pane_id}/files/grid/viewport"))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(grid)
+                .scroll_bar_styled(appearance.palette().scroll_bar_style()),
+        )
+}
+
+fn inactive_entry_icon(
+    s: &AppState,
+    files: &files::FilesPane,
+    entry: &cajonera_core::FileEntry,
+    size: f32,
+) -> El {
+    if entry.kind.is_dir() {
+        return files::entry_icon(s, entry, size);
+    }
+    if let Some(files::Thumbnail(pixels)) = files.thumbnail(entry) {
+        return el()
+            .size(size, size)
+            .radius(3.0)
+            .clip_soft(3.0)
+            .pixels_fit(&pixels, rune::SurfaceFit::Fit);
+    }
+    files::entry_icon(files, entry, size)
+}
+
+fn inactive_grid_tile(
+    s: &AppState,
+    pane: cajonera_core::PaneId,
+    index: usize,
+    cell: f32,
+    icon_px: f32,
+    label_w: f32,
+    appearance: theme::Appearance,
+) -> El {
+    let p = appearance.palette();
+    let Some(files) = s.files.get(&pane) else {
+        return el().size(cell, cell);
+    };
+    let Some(entry) = files.entries().get(index) else {
+        return el().size(cell, cell);
+    };
+    let selection = &files.files().selection;
+    let selected = selection.is_selected(&entry.path);
+    let focused = selection.cursor() == Some(entry.path.as_path());
+    let cut = selection.is_cut(&entry.path);
+    let name = entry.display_name().into_owned();
+    let press_path = entry.path.clone();
+    let open_path = entry.path.clone();
+    let menu_path = entry.path.clone();
+
+    let mut tile = col()
+        .key(format!("pane/{}/files/grid/tile/{index}", pane.0))
+        .size(cell, cell)
+        .padding(5.0)
+        .gap(2.0)
+        .items_center()
+        .radius(8.0)
+        .focusable(true)
+        .role("button")
+        .label(name.clone())
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            activate_pane(s, pane.0);
+            if let Some(files) = s.files.get_mut(&pane) {
+                let mods = tx.mods();
+                let (state, entries) = files.split_mut();
+                if entries.iter().any(|entry| entry.path == press_path) {
+                    state.selection.click(&press_path, mods, entries);
+                }
+            }
+        })
+        .on_double_press(move |s: &mut AppState, _: &mut Tx| {
+            activate_pane(s, pane.0);
+            if s.entry_kind(&open_path) == Some(cajonera_core::EntryKind::Dir) {
+                s.open_path(pane, open_path.clone(), true);
+            } else {
+                s.open_external(&open_path);
+            }
+        })
+        .on_secondary_press(move |s: &mut AppState, press, tx| {
+            activate_pane(s, pane.0);
+            if let Some(files) = s.files.get_mut(&pane)
+                && let (state, entries) = files.split_mut()
+                && entries.iter().any(|entry| entry.path == menu_path)
+                && !state.selection.is_selected(&menu_path)
+            {
+                state.selection.select_only(&menu_path);
+            }
+            open_context_menu(s, Some((press.x, press.y)), tx);
+        });
+    let is_drop_target =
+        entry.kind.is_dir() && s.drag.target.as_deref() == Some(entry.path.as_path());
+    if selected {
+        let fill = if focused {
+            p.selection
+        } else {
+            p.selection_inactive
+        };
+        tile = tile.fill(fill.ink());
+    }
+    if is_drop_target {
+        tile = tile.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
+    }
+    if entry.kind.is_dir() {
+        let accept_dir = entry.path.clone();
+        let hover_dir = entry.path.clone();
+        let drop_dir = entry.path.clone();
+        let anchor_key = format!("grid/anchor/{}", entry.path.display());
+        let layout_anchor = anchor_key.clone();
+        tile = tile
+            .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
+                s.drag.anchor_rects.insert(layout_anchor.clone(), rect);
+            })
+            .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
+                crate::files_drag::accepts_payload(payload, &accept_dir)
+            })
+            .on_payload_hover(
+                move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                    crate::files_drag::hover(
+                        s,
+                        &hover_dir,
+                        &anchor_key,
+                        None,
+                        true,
+                        hover.over(),
+                        tx,
+                    );
+                },
+            )
+            .on_payload_drop(
+                move |s: &mut AppState,
+                      payload: &rune::DragPayload,
+                      _: rune::PointerEvent,
+                      tx: &mut Tx| {
+                    let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() else {
+                        return;
+                    };
+                    let mods = tx.mods();
+                    crate::files_drag::drop_on_target(s, drag, &drop_dir, mods.ctrl || mods.cmd);
+                },
+            );
+    }
+    if cut {
+        tile = tile.opacity(theme::OPACITY_MUTED);
+    }
+    tile.child(inactive_entry_icon(s, files, entry, icon_px).a11y_hidden())
+        .child(
+            txt(name, TYPE_SMALL, p.text_primary.ink())
+                .w(label_w)
+                .align(rune::Align::Center)
+                .max_lines(2),
         )
 }
 
@@ -386,13 +865,15 @@ pub(super) fn inactive_row(
     index: usize,
     appearance: theme::Appearance,
     narrow: bool,
+    details: bool,
 ) -> El {
     let p = appearance.palette();
+    let row_h = if details { 28.0 } else { 26.0 };
     let Some(files) = s.files.get(&pane) else {
-        return row().h(28.0);
+        return row().h(row_h);
     };
     let Some(entry) = files.entries().get(index) else {
-        return row().h(28.0);
+        return row().h(row_h);
     };
     let selection = &files.files().selection;
     let selected = selection.is_selected(&entry.path);
@@ -404,14 +885,13 @@ pub(super) fn inactive_row(
         .modified
         .map(|m| files::format_modified(Some(m)))
         .unwrap_or_default();
-    let dir = entry.kind.is_dir();
     let press_path = entry.path.clone();
     let open_path = entry.path.clone();
     let menu_path = entry.path.clone();
 
     let mut line = row()
         .key(format!("pane/{}/files/row/{index}", pane.0))
-        .h(28.0)
+        .h(row_h)
         .px(10.0)
         .gap(8.0)
         .center_y()
@@ -451,6 +931,8 @@ pub(super) fn inactive_row(
             }
             open_context_menu(s, Some((press.x, press.y)), tx);
         });
+    let is_drop_target =
+        entry.kind.is_dir() && s.drag.target.as_deref() == Some(entry.path.as_path());
     if selected {
         let fill = if focused {
             p.selection
@@ -459,36 +941,72 @@ pub(super) fn inactive_row(
         };
         line = line.fill(fill.ink());
     }
+    if is_drop_target {
+        line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
+    }
+    if entry.kind.is_dir() {
+        let accept_dir = entry.path.clone();
+        let hover_dir = entry.path.clone();
+        let drop_dir = entry.path.clone();
+        let anchor_key = format!("details/anchor/{}", entry.path.display());
+        let layout_anchor = anchor_key.clone();
+        line = line
+            .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
+                s.drag.anchor_rects.insert(layout_anchor.clone(), rect);
+            })
+            .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
+                crate::files_drag::accepts_payload(payload, &accept_dir)
+            })
+            .on_payload_hover(
+                move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                    crate::files_drag::hover(
+                        s,
+                        &hover_dir,
+                        &anchor_key,
+                        None,
+                        true,
+                        hover.over(),
+                        tx,
+                    );
+                },
+            )
+            .on_payload_drop(
+                move |s: &mut AppState,
+                      payload: &rune::DragPayload,
+                      _: rune::PointerEvent,
+                      tx: &mut Tx| {
+                    let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() else {
+                        return;
+                    };
+                    let mods = tx.mods();
+                    crate::files_drag::drop_on_target(s, drag, &drop_dir, mods.ctrl || mods.cmd);
+                },
+            );
+    }
     if cut {
         line = line.opacity(theme::OPACITY_MUTED);
     }
-    line =
-        line.child(super::glyph(
-            if dir { &icons::FOLDER } else { &icons::DETAILS },
-            16.0,
-            if dir {
-                p.accent.ink()
-            } else {
-                p.text_muted.ink()
-            },
-        ))
+    line = line
+        .child(inactive_entry_icon(s, files, entry, 16.0).a11y_hidden())
         .child(
             txt(name, TYPE_BODY, p.text_primary.ink())
                 .grow(1.0)
                 .shrink()
                 .truncate(),
-        )
-        .child(row().w(96.0).justify_end().child(mono(
+        );
+    if details {
+        line = line.child(row().w(96.0).justify_end().child(mono(
             size,
             TYPE_MONO,
             p.text_muted.ink(),
         )));
-    if !narrow {
-        line = line.child(
-            row()
-                .w(160.0)
-                .child(mono(modified, TYPE_MONO, p.text_muted.ink()).truncate()),
-        );
+        if !narrow {
+            line = line.child(
+                row()
+                    .w(160.0)
+                    .child(mono(modified, TYPE_MONO, p.text_muted.ink()).truncate()),
+            );
+        }
     }
     line
 }

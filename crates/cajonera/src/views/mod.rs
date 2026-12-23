@@ -69,6 +69,8 @@ pub mod metrics {
     pub const TOOLBAR_GAP: f32 = 4.0;
     /// Gap between toolbar clusters.
     pub const CLUSTER_GAP: f32 = 8.0;
+    /// Minimum width and height of a split pane.
+    pub const PANE_MIN: f32 = 240.0;
 }
 
 /// Converts a design-token colour into the colour type Rune paints with.
@@ -324,5 +326,35 @@ pub mod icons {
         EMPTY,
         "empty-folder",
         r#"<path d="M2 4.3c0-.7.6-1.3 1.3-1.3H6l1.5 2h5.2c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H3.3c-.7 0-1.3-.6-1.3-1.3V4.3Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-dasharray="2 1.6"/>"#
+    );
+    icon!(
+        LAYOUT_SINGLE,
+        "layout-single",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+    );
+    icon!(
+        LAYOUT_DUAL_V,
+        "layout-dual-vertical",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M8 2.5v11" stroke="currentColor" stroke-width="1.1"/>"#
+    );
+    icon!(
+        LAYOUT_DUAL_H,
+        "layout-dual-horizontal",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M2 8h12" stroke="currentColor" stroke-width="1.1"/>"#
+    );
+    icon!(
+        LAYOUT_THREE,
+        "layout-three",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M8 2.5v11M8 8h6" stroke="currentColor" stroke-width="1.1"/>"#
+    );
+    icon!(
+        LAYOUT_QUAD,
+        "layout-quad",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M8 2.5v11M2 8h12" stroke="currentColor" stroke-width="1.1"/>"#
+    );
+    icon!(
+        GRIP,
+        "grip",
+        r#"<circle cx="6" cy="4.5" r="1" fill="currentColor"/><circle cx="10" cy="4.5" r="1" fill="currentColor"/><circle cx="6" cy="8" r="1" fill="currentColor"/><circle cx="10" cy="8" r="1" fill="currentColor"/><circle cx="6" cy="11.5" r="1" fill="currentColor"/><circle cx="10" cy="11.5" r="1" fill="currentColor"/>"#
     );
 }

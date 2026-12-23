@@ -968,6 +968,7 @@ fn shortcut_blocked(state: &AppState) -> bool {
         || overlays.confirm.is_some()
         || overlays.dialog.is_some()
         || overlays.menu.is_some()
+        || overlays.layouts_open
         || state.conflict.is_some()
         || state.journal_cleanup_pending
 }
@@ -1027,6 +1028,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         Key::Function(3) => {
+            tx.animated();
             if mods.shift {
                 if state.workspace.toggle_orientation_active().is_some() {
                     state.mark_session_dirty();
@@ -1118,6 +1120,27 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         Key::Tab if mods.cmd => {
             cycle_tab(state, !mods.shift);
             focus_active_tab(state, tx);
+            true
+        }
+        Key::Command(c @ '1'..='4') if mods.alt && !mods.cmd && !mods.ctrl && !mods.shift => {
+            if state.focus_pane_index(*c as usize - '1' as usize) {
+                tx.animated();
+                focus_file_view(state, tx);
+            }
+            true
+        }
+        Key::Text(text)
+            if mods.alt
+                && !mods.cmd
+                && !mods.ctrl
+                && !mods.shift
+                && matches!(text.as_str(), "1" | "2" | "3" | "4") =>
+        {
+            let index = text.as_bytes()[0] as usize - b'1' as usize;
+            if state.focus_pane_index(index) {
+                tx.animated();
+                focus_file_view(state, tx);
+            }
             true
         }
         Key::Command(c @ '1'..='8') if mods.cmd => {
@@ -1296,6 +1319,12 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.shell.overlays.task_center {
         state.shell.overlays.task_center = false;
         tx.focus_when_shown("status/tasks", true);
+        return true;
+    }
+    if state.shell.overlays.layouts_open {
+        tx.animated();
+        state.shell.overlays.layouts_open = false;
+        tx.focus_when_shown("toolbar/layouts", true);
         return true;
     }
     if state.shell.overlays.menu.is_some() {

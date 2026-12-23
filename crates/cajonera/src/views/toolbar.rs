@@ -8,6 +8,11 @@ use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_MICRO};
 use rune::{El, Tx, el, row};
 
+/// Drag payload for swapping two split panes by dragging one pane's toolbar
+/// onto another pane.
+#[derive(Clone, Debug)]
+pub(crate) struct PaneDrag(pub u32);
+
 /// The file view modes, in the order the segmented switcher shows them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewMode {
@@ -76,6 +81,8 @@ pub struct SearchField {
 /// One pane's toolbar state.
 #[derive(Clone, Debug, Default)]
 pub struct ToolbarView {
+    /// Owning pane id (used to disambiguate keys across split panes).
+    pub pane_id: u32,
     /// Whether this is the first pane (it owns the sidebar toggle).
     pub first_pane: bool,
     /// Whether this pane owns the keyboard.
@@ -100,8 +107,10 @@ pub struct ToolbarView {
     pub overflow_open: bool,
     /// Split view can be offered (main area wide enough).
     pub show_split: bool,
-    /// The active tab currently shows two panes.
+    /// The active tab currently shows two or more panes.
     pub split_active: bool,
+    /// Multi-pane layouts popover is open.
+    pub layouts_open: bool,
     /// Whether hidden files are visible (global setting).
     pub show_hidden: bool,
 }
@@ -111,6 +120,7 @@ impl ToolbarView {
     #[cfg(test)]
     pub fn sample() -> Self {
         Self {
+            pane_id: 0,
             first_pane: true,
             active: true,
             sidebar_collapsed: false,
@@ -124,6 +134,7 @@ impl ToolbarView {
             overflow_open: false,
             show_split: true,
             split_active: false,
+            layouts_open: false,
             show_hidden: false,
         }
     }
@@ -141,8 +152,13 @@ impl ToolbarView {
 /// One pane's toolbar, 44px tall (design §3.3).
 pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
+    let bar_key = if m.active {
+        "toolbar".to_owned()
+    } else {
+        format!("pane/{}/toolbar", m.pane_id)
+    };
     let mut bar = row()
-        .key("toolbar")
+        .key(bar_key)
         .w_full()
         .h(metrics::TOOLBAR)
         .px(8.0)
@@ -157,6 +173,43 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
         .fill(p.surface.ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .role("toolbar");
+
+    if m.split_active {
+        let drag_id = m.pane_id;
+        let drag_label = m
+            .path
+            .segments
+            .last()
+            .map(|seg| seg.label.clone())
+            .unwrap_or_else(|| t("layouts.title"));
+        bar = bar.child(
+            row()
+                .key(format!("pane/{}/drag", m.pane_id))
+                .size(20.0, metrics::TOOLBAR_BUTTON)
+                .center()
+                .radius(theme::RADIUS_SM)
+                .hover_fill(p.surface_hover.ink())
+                .press_fill(p.surface_active.ink())
+                .help(t("layouts.drag_swap"))
+                .label(t("layouts.drag_swap"))
+                .on_drag_payload(move |_s: &AppState| {
+                    Some(rune::DragPayload::new(PaneDrag(drag_id)))
+                })
+                .drag_preview(move |_s: &AppState| {
+                    row()
+                        .px(10.0)
+                        .py(6.0)
+                        .gap(6.0)
+                        .center_y()
+                        .radius(theme::RADIUS_MD)
+                        .fill(p.surface_overlay.ink())
+                        .border(1.0, p.accent.ink())
+                        .child(super::glyph(&icons::LAYOUT_DUAL_V, 14.0, p.accent.ink()))
+                        .child(txt(drag_label.clone(), TYPE_BODY, p.text_primary.ink()))
+                })
+                .child(super::glyph(&icons::GRIP, 14.0, p.text_muted.ink())),
+        );
+    }
 
     let searching = !m.search.query.text.trim().is_empty();
 
@@ -273,6 +326,38 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
         bar = bar.child(view_switcher(m, appearance));
     }
 
+    let layouts_key = if !m.split_active {
+        "toolbar/layouts".to_owned()
+    } else {
+        format!("pane/{}/toolbar/layouts", m.pane_id)
+    };
+    let overflow_key = if !m.split_active {
+        "toolbar/overflow".to_owned()
+    } else {
+        format!("pane/{}/toolbar/overflow", m.pane_id)
+    };
+
+    if m.show_split && !m.narrow {
+        bar = bar.child(
+            super::icon_button(
+                appearance,
+                &icons::LAYOUT_DUAL_V,
+                Some(t("layouts.title")),
+                true,
+                m.split_active || m.layouts_open,
+                |s, tx| {
+                    close_overflow(s);
+                    s.shell.overlays.layouts_open = !s.shell.overlays.layouts_open;
+                    tx.animated();
+                    if s.shell.overlays.layouts_open {
+                        tx.focus_when_shown("layouts/split-right", true);
+                    }
+                },
+            )
+            .key(layouts_key),
+        );
+    }
+
     bar = bar.child(
         super::icon_button(
             appearance,
@@ -291,7 +376,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
                 }
             },
         )
-        .key("toolbar/overflow"),
+        .key(overflow_key),
     );
 
     if m.active {
@@ -321,10 +406,9 @@ fn search_field(
     field = if narrow {
         field.grow(1.0).min_w(96.0)
     } else {
-        // Preferred 320pt, but yield down to the narrow-field minimum instead
-        // of pushing the view switcher and overflow button past the pane
-        // edge when the inspector narrows the pane.
-        field.w(320.0).min_w(96.0).shrink()
+        // Preferred 320pt, but yield down when the inspector narrows the pane
+        // so the view switcher, layouts button and overflow button stay inside.
+        field.w(320.0).min_w(72.0).shrink()
     };
 
     field = field.child(super::glyph(&icons::SEARCH, 12.0, p.text_muted.ink()));
@@ -514,7 +598,15 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             .on_press(move |s: &mut AppState, tx: &mut Tx| {
                 match action {
                     MenuAction::View(mode) => s.set_view_mode(mode),
-                    MenuAction::Split => s.toggle_split(),
+                    MenuAction::Split => {
+                        tx.animated();
+                        s.toggle_split();
+                    }
+                    MenuAction::Layouts => {
+                        tx.animated();
+                        s.shell.overlays.layouts_open = true;
+                        tx.focus_when_shown("layouts/preset/single", true);
+                    }
                     // The authoritative path: flips the global flag, re-lists every
                     // visible pane and reprojects the shell (toolbar checkbox included).
                     MenuAction::Hidden => s.toggle_show_hidden(),
@@ -529,6 +621,12 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             .child(txt(label, TYPE_BODY, p.text_primary.ink()).truncate())
     };
 
+    let overflow_anchor = if !m.split_active {
+        "toolbar/overflow".to_owned()
+    } else {
+        format!("pane/{}/toolbar/overflow", m.pane_id)
+    };
+
     let mut menu = rune::col()
         .key("overflow-menu")
         .w(220.0)
@@ -540,14 +638,9 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
         .role("menu")
         .label(t("view.mode.menu"))
         // Closing hands focus back to the overflow button that opened it.
-        .focus_return("toolbar/overflow")
-        .on_escape(|s: &mut AppState, _| close_overflow(s))
-        .pin(
-            None,
-            Some(metrics::TAB_STRIP + metrics::TOOLBAR),
-            Some(8.0),
-            None,
-        );
+        .focus_return(overflow_anchor.clone())
+        .modal(true, |s: &mut AppState| close_overflow(s))
+        .anchored(overflow_anchor, rune::Side::Bottom, rune::Align::End, 4.0);
 
     for mode in ViewMode::ALL {
         menu = menu.child(item(
@@ -565,13 +658,21 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
         } else {
             t("panes.split")
         };
-        menu = menu.child(item(
-            "split",
-            &icons::GRID,
-            label,
-            m.split_active,
-            MenuAction::Split,
-        ));
+        menu = menu
+            .child(item(
+                "split",
+                &icons::LAYOUT_DUAL_V,
+                label,
+                m.split_active,
+                MenuAction::Split,
+            ))
+            .child(item(
+                "layouts",
+                &icons::LAYOUT_QUAD,
+                t("layouts.title"),
+                m.layouts_open,
+                MenuAction::Layouts,
+            ));
     }
     menu = menu
         .child(item(
@@ -607,6 +708,383 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
         m.show_hidden,
         MenuAction::Hidden,
     ))
+}
+
+fn preset_meta(
+    preset: cajonera_core::session::LayoutPreset,
+) -> (&'static str, &'static rune::Icon, &'static str) {
+    use cajonera_core::session::LayoutPreset;
+    match preset {
+        LayoutPreset::Single => ("single", &icons::LAYOUT_SINGLE, "layouts.preset.single"),
+        LayoutPreset::DualVertical => (
+            "dual-vertical",
+            &icons::LAYOUT_DUAL_V,
+            "layouts.preset.dual_vertical",
+        ),
+        LayoutPreset::DualHorizontal => (
+            "dual-horizontal",
+            &icons::LAYOUT_DUAL_H,
+            "layouts.preset.dual_horizontal",
+        ),
+        LayoutPreset::ThreePanes => ("three-panes", &icons::LAYOUT_THREE, "layouts.preset.three"),
+        LayoutPreset::QuadGrid => ("quad-grid", &icons::LAYOUT_QUAD, "layouts.preset.quad"),
+    }
+}
+
+/// The Layouts popover: per-pane split actions (right / down / close),
+/// one-click presets (1–4 panes), and saved layouts persisted in `config.toml`.
+pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
+    use cajonera_core::SplitAxis;
+    use cajonera_core::session::{LayoutPreset, MAX_PANES_PER_TAB};
+    let p = appearance.palette();
+    let pane_count = s.visible_panes().len();
+    let can_split = pane_count < MAX_PANES_PER_TAB;
+    let active_preset = s
+        .workspace
+        .active_tab()
+        .and_then(|tab| LayoutPreset::detect(&tab.root));
+    let saved = s.saved_layouts();
+    let active_pane_id = s.shell.active_pane().map(|pane| pane.id).unwrap_or(0);
+    let anchor = if s.shell.narrow {
+        if pane_count < 2 {
+            "toolbar/overflow".to_owned()
+        } else {
+            format!("pane/{active_pane_id}/toolbar/overflow")
+        }
+    } else if pane_count < 2 {
+        "toolbar/layouts".to_owned()
+    } else {
+        format!("pane/{active_pane_id}/toolbar/layouts")
+    };
+
+    let mut panel = rune::col()
+        .key("layouts-popover")
+        .w(284.0)
+        .padding(8.0)
+        .gap(6.0)
+        .radius(theme::RADIUS_LG)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .role("dialog")
+        .label(t("layouts.title"))
+        .focus_return(anchor.clone())
+        .transition(rune::Transition::offset(0.0, -6.0).combined(rune::Transition::opacity()))
+        .transition_motion(
+            rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
+            rune::Curve::tween(0.12, rune::Easing::EASE_IN),
+        )
+        .modal(true, |s: &mut AppState| {
+            s.shell.overlays.layouts_open = false;
+        })
+        .anchored(anchor, rune::Side::Bottom, rune::Align::End, 4.0);
+
+    // Per-pane split actions (Cacharrito-style: split any pane right or down, or close it).
+    let action_row = |key: &'static str,
+                      icon: &'static rune::Icon,
+                      label: String,
+                      enabled: bool,
+                      on_press: fn(&mut AppState, &mut Tx)| {
+        let fg = if enabled {
+            p.text_primary
+        } else {
+            p.text_disabled
+        };
+        let icon_fg = if enabled {
+            p.text_secondary
+        } else {
+            p.text_disabled
+        };
+        let mut r = row()
+            .key(key)
+            .w_full()
+            .h(metrics::SIDEBAR_ROW)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(theme::RADIUS_SM)
+            .focusable(enabled)
+            .role("menuitem")
+            .label(label.clone())
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .child(super::glyph(icon, 14.0, icon_fg.ink()))
+            .child(txt(label, TYPE_BODY, fg.ink()).truncate());
+        if !enabled {
+            r = r.disabled(true);
+        }
+        r.on_press(on_press)
+    };
+
+    panel = panel.child(
+        txt(t("layouts.split_section"), TYPE_MICRO, p.text_muted.ink())
+            .px(6.0)
+            .py(2.0),
+    );
+    let mut split_col = rune::col()
+        .gap(1.0)
+        .w_full()
+        .child(action_row(
+            "layouts/split-right",
+            &icons::LAYOUT_DUAL_V,
+            t("layouts.split_right"),
+            can_split,
+            |s, tx| {
+                tx.animated();
+                s.split_pane(SplitAxis::Horizontal);
+                s.shell.overlays.layouts_open = false;
+            },
+        ))
+        .child(action_row(
+            "layouts/split-down",
+            &icons::LAYOUT_DUAL_H,
+            t("layouts.split_down"),
+            can_split,
+            |s, tx| {
+                tx.animated();
+                s.split_pane(SplitAxis::Vertical);
+                s.shell.overlays.layouts_open = false;
+            },
+        ));
+    if pane_count >= 2 {
+        split_col = split_col.child(action_row(
+            "layouts/close-pane",
+            &icons::CLOSE,
+            t("layouts.close_pane"),
+            true,
+            |s, tx| {
+                tx.animated();
+                s.close_active_pane();
+                s.shell.overlays.layouts_open = false;
+            },
+        ));
+    }
+    panel = panel
+        .child(split_col)
+        .child(super::hairline(p.border_subtle.ink()));
+
+    panel = panel.child(
+        txt(t("layouts.presets"), TYPE_MICRO, p.text_muted.ink())
+            .px(6.0)
+            .py(2.0),
+    );
+
+    let mut presets_col = rune::col().gap(1.0).w_full();
+    for preset in [
+        LayoutPreset::Single,
+        LayoutPreset::DualVertical,
+        LayoutPreset::ThreePanes,
+        LayoutPreset::QuadGrid,
+    ] {
+        let (key_slug, icon, label_key) = preset_meta(preset);
+        let selected = active_preset == Some(preset);
+        let label = t(label_key);
+        let check = if selected {
+            txt("✓", TYPE_MICRO, p.accent.ink())
+        } else {
+            el().size(11.0, 14.0)
+        };
+        let mut item = row()
+            .key(format!("layouts/preset/{key_slug}"))
+            .w_full()
+            .h(metrics::SIDEBAR_ROW)
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(theme::RADIUS_SM)
+            .focusable(true)
+            .role("menuitem")
+            .label(label.clone())
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                tx.animated();
+                s.apply_layout_preset(preset);
+                s.shell.overlays.layouts_open = false;
+            })
+            .child(check)
+            .child(super::glyph(
+                icon,
+                14.0,
+                if selected {
+                    p.accent.ink()
+                } else {
+                    p.text_secondary.ink()
+                },
+            ))
+            .child(txt(label, TYPE_BODY, p.text_primary.ink()).truncate());
+        if selected {
+            item = item.fill(p.selection.ink());
+        }
+        presets_col = presets_col.child(item);
+    }
+    panel = panel
+        .child(presets_col)
+        .child(super::hairline(p.border_subtle.ink()));
+
+    panel = panel.child(
+        txt(t("layouts.saved_title"), TYPE_MICRO, p.text_muted.ink())
+            .px(6.0)
+            .py(2.0),
+    );
+
+    let save_row = row()
+        .key("layouts/save-row")
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(
+            rune::text_input(&s.shell.overlays.layouts_name, TYPE_BODY.rune())
+                .key("layouts/save-input")
+                .grow(1.0)
+                .min_w(0.0)
+                .h(28.0)
+                .px(8.0)
+                .pt(2.0)
+                .single_line()
+                .radius(theme::RADIUS_SM)
+                .fill(p.surface_inset.ink())
+                .border(1.0, p.border.ink())
+                .color(p.text_primary.ink())
+                .placeholder(t("layouts.name_placeholder"), p.text_muted.ink())
+                .label(t("layouts.name_placeholder"))
+                .focus_ring(1.0, 1.0, p.focus_ring.ink())
+                .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.layouts_name))
+                .on_submit(|s: &mut AppState, tx| {
+                    tx.animated();
+                    let name = s.shell.overlays.layouts_name.text.clone();
+                    s.save_current_layout(&name);
+                }),
+        )
+        .child(
+            row()
+                .key("layouts/save-btn")
+                .h(28.0)
+                .px(10.0)
+                .center_y()
+                .radius(theme::RADIUS_SM)
+                .fill(p.accent.ink())
+                .hover_fill(p.accent_hover.ink())
+                .press_fill(p.accent_active.ink())
+                .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                .focusable(true)
+                .role("button")
+                .label(t("layouts.save"))
+                .on_press(|s: &mut AppState, tx: &mut Tx| {
+                    tx.animated();
+                    let name = s.shell.overlays.layouts_name.text.clone();
+                    s.save_current_layout(&name);
+                })
+                .child(txt(
+                    t("layouts.save"),
+                    theme::TYPE_SMALL_MEDIUM,
+                    p.text_on_accent.ink(),
+                )),
+        );
+    panel = panel.child(save_row);
+
+    if saved.is_empty() {
+        panel = panel.child(
+            txt(t("layouts.empty"), theme::TYPE_SMALL, p.text_muted.ink())
+                .px(6.0)
+                .py(4.0),
+        );
+    } else {
+        let mut list = rune::col().key("layouts/saved-list").w_full().gap(2.0);
+        for (idx, layout) in saved.iter().enumerate() {
+            let panes = layout.root.pane_count() as u32;
+            let name = layout.name.clone();
+            let row_el = row()
+                .key(format!("layouts/saved-row/{idx}"))
+                .w_full()
+                .h(metrics::SIDEBAR_ROW)
+                .gap(4.0)
+                .center_y()
+                .animate_layout()
+                .frame_motion(rune::tok::motion::REFLOW)
+                .transition(rune::Transition::opacity())
+                .transition_motion(
+                    rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
+                    rune::Curve::tween(0.12, rune::Easing::EASE_IN),
+                )
+                .child(
+                    row()
+                        .key(format!("layouts/saved/{idx}"))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .px(8.0)
+                        .gap(6.0)
+                        .center_y()
+                        .radius(theme::RADIUS_SM)
+                        .focusable(true)
+                        .role("menuitem")
+                        .label(name.clone())
+                        .hover_fill(p.surface_hover.ink())
+                        .press_fill(p.surface_active.ink())
+                        .focus_fill(p.surface_active.ink())
+                        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            tx.animated();
+                            s.apply_saved_layout(idx, false);
+                            s.shell.overlays.layouts_open = false;
+                        })
+                        .child(
+                            txt(name, TYPE_BODY, p.text_primary.ink())
+                                .grow(1.0)
+                                .shrink()
+                                .truncate(),
+                        )
+                        .child(super::badge(appearance, panes, false)),
+                )
+                .child(
+                    row()
+                        .key(format!("layouts/saved/{idx}/new-tab"))
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(theme::RADIUS_SM)
+                        .focusable(true)
+                        .role("button")
+                        .label(t("layouts.open_new_tab"))
+                        .help(t("layouts.open_new_tab"))
+                        .hover_fill(p.surface_hover.ink())
+                        .press_fill(p.surface_active.ink())
+                        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            tx.animated();
+                            s.apply_saved_layout(idx, true);
+                            s.shell.overlays.layouts_open = false;
+                        })
+                        .child(super::glyph(&icons::PLUS, 12.0, p.text_secondary.ink())),
+                )
+                .child(
+                    row()
+                        .key(format!("layouts/saved/{idx}/delete"))
+                        .size(24.0, 24.0)
+                        .center()
+                        .radius(theme::RADIUS_SM)
+                        .focusable(true)
+                        .role("button")
+                        .label(t("layouts.delete"))
+                        .help(t("layouts.delete"))
+                        .hover_fill(p.surface_hover.ink())
+                        .press_fill(p.surface_active.ink())
+                        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            tx.animated();
+                            s.delete_saved_layout(idx);
+                        })
+                        .child(super::glyph(&icons::CLOSE, 12.0, p.text_muted.ink())),
+                );
+            list = list.child(row_el);
+        }
+        panel = panel.child(list);
+    }
+
+    panel
 }
 
 #[cfg(test)]
@@ -675,6 +1153,7 @@ mod tests {
 enum MenuAction {
     View(ViewMode),
     Split,
+    Layouts,
     Preview,
     Settings,
     Shortcuts,

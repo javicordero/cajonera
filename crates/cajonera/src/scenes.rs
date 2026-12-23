@@ -37,6 +37,9 @@ pub const ALL: &[Scene] = &[
     ("files-light", files_light),
     ("preferences", preferences),
     ("drag-cascade", drag_cascade),
+    ("multipane-quad", multipane_quad),
+    ("multipane-popover", multipane_popover),
+    ("multipane-light", multipane_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -225,6 +228,151 @@ fn preferences(state: &mut AppState) {
 
 fn files_light(state: &mut AppState) {
     files_with(state, Appearance::Light);
+}
+
+fn multipane_setup(
+    state: &mut AppState,
+    appearance: Appearance,
+    preset: cajonera_core::session::LayoutPreset,
+    popover_open: bool,
+) {
+    use cajonera_core::SplitAxis;
+    use cajonera_core::config::{ConfigFile, SavedLayout, SavedLayoutNode};
+
+    let root = fixture("multipane");
+    let folders = [
+        (
+            "src",
+            &[("main.rs", 2400u64), ("app.rs", 4120), ("state.rs", 9800)][..],
+        ),
+        (
+            "docs",
+            &[
+                ("architecture.md", 6200),
+                ("design.md", 5400),
+                ("shortcuts.md", 1900),
+            ][..],
+        ),
+        ("assets", &[("icon.png", 18432), ("logo.svg", 3100)][..]),
+        (
+            "releases",
+            &[("cajonera-0.2.0.tar.gz", 8_420_000), ("SHA256SUMS", 256)][..],
+        ),
+    ];
+    let mut dirs = Vec::new();
+    for (name, items) in folders {
+        let dir = root.join(name);
+        let _ = std::fs::create_dir_all(&dir);
+        let mut entries = Vec::new();
+        for (i, (file, size)) in items.iter().enumerate() {
+            let p = dir.join(file);
+            let _ = std::fs::write(&p, b"sample");
+            entries.push(entry(i as u32, p, EntryKind::File, Some(*size)));
+        }
+        dirs.push((dir, entries));
+    }
+
+    reset(state, &dirs[0].0, appearance);
+    state.home = Some(root.clone());
+    let mut cfg = ConfigFile::from_source(root.join("config.toml"), "");
+    cfg.config_mut().layouts = vec![
+        SavedLayout {
+            name: "Dev Workspace".into(),
+            root: SavedLayoutNode::Split {
+                axis: SplitAxis::Horizontal,
+                ratio: 0.5,
+                first: Box::new(SavedLayoutNode::Leaf {
+                    path: dirs[0].0.clone(),
+                }),
+                second: Box::new(SavedLayoutNode::Split {
+                    axis: SplitAxis::Vertical,
+                    ratio: 0.5,
+                    first: Box::new(SavedLayoutNode::Leaf {
+                        path: dirs[1].0.clone(),
+                    }),
+                    second: Box::new(SavedLayoutNode::Leaf {
+                        path: dirs[2].0.clone(),
+                    }),
+                }),
+            },
+        },
+        SavedLayout {
+            name: "Release Grid".into(),
+            root: SavedLayoutNode::Split {
+                axis: SplitAxis::Vertical,
+                ratio: 0.5,
+                first: Box::new(SavedLayoutNode::Split {
+                    axis: SplitAxis::Horizontal,
+                    ratio: 0.5,
+                    first: Box::new(SavedLayoutNode::Leaf {
+                        path: dirs[0].0.clone(),
+                    }),
+                    second: Box::new(SavedLayoutNode::Leaf {
+                        path: dirs[1].0.clone(),
+                    }),
+                }),
+                second: Box::new(SavedLayoutNode::Split {
+                    axis: SplitAxis::Horizontal,
+                    ratio: 0.5,
+                    first: Box::new(SavedLayoutNode::Leaf {
+                        path: dirs[2].0.clone(),
+                    }),
+                    second: Box::new(SavedLayoutNode::Leaf {
+                        path: dirs[3].0.clone(),
+                    }),
+                }),
+            },
+        },
+    ];
+    state.config = Some(cfg);
+    state
+        .workspace
+        .apply_preset_active(preset, &root, ViewMode::Details);
+
+    let leaves = state.visible_panes();
+    for (idx, pane_id) in leaves.iter().enumerate() {
+        let (ref dir, ref entries) = dirs[idx % dirs.len()];
+        if let Some(pane) = state.pane_mut(*pane_id) {
+            pane.nav.current = dir.clone();
+            pane.dir.path = dir.clone();
+            pane.dir.state = ListingState::Complete;
+        }
+        let mut files = FilesPane::new(appearance);
+        files.change_directory(dir.clone(), entries.clone());
+        files.set_focused(idx == 0);
+        state.files.insert(*pane_id, files);
+        state.refresh_pane_content(*pane_id);
+    }
+    state.workspace.focus_pane_index(0);
+    state.shell.overlays.layouts_open = popover_open;
+    state.sync_shell();
+}
+
+fn multipane_quad(state: &mut AppState) {
+    multipane_setup(
+        state,
+        Appearance::Dark,
+        cajonera_core::session::LayoutPreset::QuadGrid,
+        false,
+    );
+}
+
+fn multipane_popover(state: &mut AppState) {
+    multipane_setup(
+        state,
+        Appearance::Dark,
+        cajonera_core::session::LayoutPreset::ThreePanes,
+        true,
+    );
+}
+
+fn multipane_light(state: &mut AppState) {
+    multipane_setup(
+        state,
+        Appearance::Light,
+        cajonera_core::session::LayoutPreset::ThreePanes,
+        true,
+    );
 }
 
 /// The tree from the reference video: `Clients/2025/Invoices` on disk (so the

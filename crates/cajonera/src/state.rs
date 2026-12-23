@@ -164,6 +164,8 @@ pub struct AppState {
     pub preview: crate::preview::Preview,
     /// In-app file drag payload and spring-loaded folder cascade.
     pub drag: crate::files_drag::DragCascade,
+    /// Target pane currently hovered while dragging another pane to swap.
+    pub drag_pane_hover: Option<PaneId>,
     /// Custom folder icons decoded off the UI thread.
     pub folder_icons: crate::views::shell::icon_overrides::FolderIcons,
     pub folder_icon_job:
@@ -673,6 +675,7 @@ impl AppState {
             id: pane.id.0,
             active,
             toolbar: ToolbarView {
+                pane_id: pane.id.0,
                 first_pane: index == 0,
                 active,
                 sidebar_collapsed: self.shell.sidebar.collapsed,
@@ -694,6 +697,7 @@ impl AppState {
                 // split command is offered whenever the window is not narrow.
                 show_split: !self.shell.narrow,
                 split_active: self.visible_panes().len() >= 2,
+                layouts_open: self.shell.overlays.layouts_open,
                 show_hidden: self.show_hidden,
             },
             content: PaneContent {
@@ -1562,6 +1566,25 @@ impl AppState {
         self.activate_visible_panes();
     }
 
+    /// Stop watching and discard UI state for any pane in `before` that is no longer
+    /// part of the active tab.
+    fn cleanup_removed_panes(&mut self, before: Vec<PaneId>) {
+        let after = self.visible_panes();
+        for pane in before {
+            if after.contains(&pane) {
+                continue;
+            }
+            self.send(Command::WatchDir {
+                pane,
+                path: PathBuf::new(),
+            });
+            self.histories.remove(&pane);
+            self.pane_generations.remove(&pane);
+            self.dirty_panes.remove(&pane);
+            self.files.remove(&pane);
+        }
+    }
+
     /// Split the active pane in two, or close the split. Keeps per-pane state in
     /// step with the workspace so the closed pane stops watching and listing.
     pub fn toggle_split(&mut self) {
@@ -1575,23 +1598,200 @@ impl AppState {
                 self.workspace
                     .split_active(cajonera_core::SplitAxis::Horizontal, 0.5, path, view);
         }
-        let after = self.visible_panes();
-        for pane in before {
-            if after.contains(&pane) {
-                continue;
-            }
-            self.send(Command::WatchDir {
-                pane,
-                path: PathBuf::new(),
-            });
-            self.histories.remove(&pane);
-            self.pane_generations.remove(&pane);
+        self.cleanup_removed_panes(before);
+        self.activate_visible_panes();
+        self.sync_shell();
+        self.mark_session_dirty();
+    }
 
-            self.files.remove(&pane);
+    /// Split the active pane along `axis` (Horizontal = right, Vertical = down), up to
+    /// [`cajonera_core::session::MAX_PANES_PER_TAB`] panes per tab.
+    pub fn split_pane(&mut self, axis: cajonera_core::SplitAxis) -> bool {
+        let Some(pane) = self.workspace.active_pane() else {
+            return false;
+        };
+        let path = pane.nav.current.clone();
+        let view = pane.view;
+        if self.workspace.split_active(axis, 0.5, path, view).is_err() {
+            return false;
         }
         self.activate_visible_panes();
         self.sync_shell();
         self.mark_session_dirty();
+        true
+    }
+
+    /// Close the active pane, promoting its sibling in the split tree.
+    pub fn close_active_pane(&mut self) -> bool {
+        let before = self.visible_panes();
+        if self.workspace.close_active_pane().is_none() {
+            return false;
+        }
+        self.cleanup_removed_panes(before);
+        self.activate_visible_panes();
+        self.sync_shell();
+        self.mark_session_dirty();
+        true
+    }
+
+    /// Swap two panes' positions in the active tab's split tree.
+    pub fn swap_panes(&mut self, a: PaneId, b: PaneId) -> bool {
+        if !self.workspace.swap_panes(a, b) {
+            return false;
+        }
+        for (id, files) in &mut self.files {
+            files.set_focused(*id == a);
+        }
+        self.sync_shell();
+        self.mark_session_dirty();
+        true
+    }
+
+    /// Apply one of the built-in multi-pane presets to the active tab, preserving
+    /// active pane state when shrinking.
+    pub fn apply_layout_preset(&mut self, preset: cajonera_core::session::LayoutPreset) {
+        let before = self.visible_panes();
+        let fallback_path = self.home.clone().unwrap_or_default();
+        let fallback_view = self
+            .workspace
+            .active_pane()
+            .map(|pane| pane.view)
+            .unwrap_or(ViewMode::Details);
+        if !self
+            .workspace
+            .apply_preset_active(preset, &fallback_path, fallback_view)
+        {
+            return;
+        }
+        self.cleanup_removed_panes(before);
+        self.activate_visible_panes();
+        self.sync_shell();
+        self.mark_session_dirty();
+    }
+
+    /// Focus the `index`-th pane (0-based, depth-first visual order) in the active tab.
+    pub fn focus_pane_index(&mut self, index: usize) -> bool {
+        let Some(pane) = self.workspace.focus_pane_index(index) else {
+            return false;
+        };
+        self.cancel_results();
+        for (id, files) in &mut self.files {
+            files.set_focused(*id == pane);
+        }
+        self.mark_session_dirty();
+        self.sync_shell();
+        true
+    }
+
+    /// Named layouts saved in `config.toml`.
+    pub fn saved_layouts(&self) -> Vec<cajonera_core::config::SavedLayout> {
+        self.config
+            .as_ref()
+            .map_or_else(Vec::new, |file| file.config().layouts.clone())
+    }
+
+    /// Save the active tab's split tree, ratios and folder paths under `name`.
+    pub fn save_current_layout(&mut self, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let Some(tab) = self.workspace.active_tab() else {
+            return false;
+        };
+        let Some(layout) = cajonera_core::config::SavedLayout::from_pane_node(trimmed, &tab.root)
+        else {
+            return false;
+        };
+        let Some(file) = self.config.as_mut() else {
+            self.push_toast(t("settings.unavailable"));
+            return false;
+        };
+        let previous = file.config().layouts.clone();
+        let layouts = &mut file.config_mut().layouts;
+        if let Some(existing) = layouts
+            .iter_mut()
+            .find(|item| item.name.eq_ignore_ascii_case(&layout.name))
+        {
+            *existing = layout.clone();
+        } else {
+            layouts.push(layout.clone());
+        }
+        match file.save() {
+            Ok(()) => {
+                self.shell.overlays.layouts_name = rune::TextEdit::default();
+                self.push_toast(t_args("layouts.saved", &[("name", layout.name)]));
+                true
+            }
+            Err(error) => {
+                file.config_mut().layouts = previous;
+                let message = error.to_string();
+                self.push_toast(message);
+                false
+            }
+        }
+    }
+
+    /// Delete a saved layout by index and persist `config.toml`.
+    pub fn delete_saved_layout(&mut self, index: usize) -> bool {
+        let Some(file) = self.config.as_mut() else {
+            self.push_toast(t("settings.unavailable"));
+            return false;
+        };
+        if index >= file.config().layouts.len() {
+            return false;
+        }
+        let previous = file.config().layouts.clone();
+        file.config_mut().layouts.remove(index);
+        match file.save() {
+            Ok(()) => true,
+            Err(error) => {
+                file.config_mut().layouts = previous;
+                let message = error.to_string();
+                self.push_toast(message);
+                false
+            }
+        }
+    }
+
+    /// Open a saved layout in either the current tab or a new tab.
+    pub fn apply_saved_layout(&mut self, index: usize, new_tab: bool) -> bool {
+        let Some(layout) = self
+            .config
+            .as_ref()
+            .and_then(|file| file.config().layouts.get(index))
+            .cloned()
+        else {
+            return false;
+        };
+        let fallback_dir = self.home.clone().unwrap_or_default();
+        let view = self
+            .workspace
+            .active_pane()
+            .map(|pane| pane.view)
+            .unwrap_or(ViewMode::Details);
+        if new_tab {
+            if self
+                .workspace
+                .open_saved_layout_tab(&layout.root, &fallback_dir, view)
+                .is_none()
+            {
+                return false;
+            }
+        } else {
+            let before = self.visible_panes();
+            if !self
+                .workspace
+                .apply_saved_layout_active(&layout.root, &fallback_dir, view)
+            {
+                return false;
+            }
+            self.cleanup_removed_panes(before);
+        }
+        self.activate_visible_panes();
+        self.sync_shell();
+        self.mark_session_dirty();
+        true
     }
 
     pub fn select_tab(&mut self, id: String) {
@@ -1832,8 +2032,15 @@ impl AppState {
     }
 
     pub fn toggle_overflow(&mut self) {
-        if let Some(view) = self.shell.panes.iter_mut().find(|view| view.active) {
-            view.toolbar.overflow_open = !view.toolbar.overflow_open;
+        self.shell.overlays.layouts_open = false;
+        let currently_open = self
+            .shell
+            .panes
+            .iter()
+            .find(|view| view.active)
+            .is_some_and(|view| view.toolbar.overflow_open);
+        for view in &mut self.shell.panes {
+            view.toolbar.overflow_open = view.active && !currently_open;
         }
     }
 

@@ -342,6 +342,10 @@ pub struct OverlayView {
     pub properties: Option<PropertiesView>,
     /// Task center sheet, if open.
     pub task_center: bool,
+    /// Multi-pane layouts popover, if open.
+    pub layouts_open: bool,
+    /// Name input inside the layouts popover for saving the current tab's layout.
+    pub layouts_name: rune::TextEdit,
     /// Toasts, oldest first.
     pub toasts: Vec<ToastView>,
 }
@@ -2694,6 +2698,243 @@ mod tests {
                 || destination.is_file() && !source.exists(),
             );
             assert_eq!(std::fs::read(&destination).unwrap(), b"hello");
+        });
+    }
+
+    #[test]
+    fn multipane_presets_alt_shortcuts_and_saved_layouts_popover() {
+        on_big_stack(|| {
+            let tree = TempTree::new("multipane-ui");
+            let root = tree.path().to_path_buf();
+            let mut state = AppState {
+                home: Some(root.clone()),
+                config: Some(cajonera_core::config::ConfigFile::load(
+                    root.join("config.toml"),
+                )),
+                ..AppState::default()
+            };
+            state
+                .workspace
+                .open_tab(&root, cajonera_core::ViewMode::Details);
+            state.sync_shell();
+
+            let mut rt = Runtime::new(state, app_view, (1280.0, 800.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+
+            // Open the Layouts popover via toolbar button and pick Quad grid (4 panes).
+            rt.click("toolbar/layouts");
+            let _ = rt.frame(0.0);
+            assert!(rt.find("layouts-popover").is_some(), "layouts popover open");
+            rt.click("layouts/preset/quad-grid");
+            let _ = rt.frame(0.0);
+            assert!(
+                rt.find("layouts-popover").is_none(),
+                "popover closes after preset"
+            );
+            assert_eq!(rt.state.visible_panes().len(), 4);
+            for id in rt.state.visible_panes() {
+                assert!(
+                    rt.find(&format!("pane/{}", id.0)).is_some(),
+                    "pane {}",
+                    id.0
+                );
+            }
+
+            // Alt+1..4 focuses panes 1..4 in depth-first visual order.
+            let leaves = rt.state.visible_panes();
+            for (idx, digit) in ['1', '2', '3', '4'].into_iter().enumerate() {
+                press(&mut rt, Key::Command(digit), rune::Mods::ALT);
+                assert_eq!(rt.state.active_pane_id(), Some(leaves[idx]));
+            }
+
+            // Light theme renders all 4 panes and the Layouts popover cleanly.
+            rt.state.theme_mode = theme::ThemeMode::Light;
+            let active_id = rt.state.active_pane_id().unwrap().0;
+            rt.click(&format!("pane/{active_id}/toolbar/layouts"));
+            let _ = rt.frame(0.0);
+            assert!(rt.find("layouts-popover").is_some());
+
+            // Save the 4-pane layout, switch to single pane, then restore from saved layout.
+            rt.update(|s, _| {
+                assert!(s.save_current_layout("Quad Work"));
+            });
+            let _ = rt.frame(0.0);
+            assert!(rt.find("layouts/saved/0").is_some());
+
+            rt.click("layouts/preset/single");
+            let _ = rt.frame(0.0);
+            assert_eq!(rt.state.visible_panes().len(), 1);
+
+            rt.click("toolbar/layouts");
+            let _ = rt.frame(0.0);
+            rt.click("layouts/saved/0/new-tab");
+            let _ = rt.frame(0.0);
+            assert_eq!(rt.state.workspace.tab_count(), 2);
+            assert_eq!(rt.state.visible_panes().len(), 4);
+        });
+    }
+
+    #[test]
+    fn split_overflow_menu_stays_anchored_and_drag_handle_swaps_panes() {
+        on_big_stack(|| {
+            let tree = TempTree::new("split-overflow-swap");
+            let root = tree.path().to_path_buf();
+            let mut state = AppState {
+                home: Some(root.clone()),
+                ..AppState::default()
+            };
+            state
+                .workspace
+                .open_tab(&root, cajonera_core::ViewMode::Details);
+            state.workspace.apply_preset_active(
+                cajonera_core::session::LayoutPreset::DualVertical,
+                &root,
+                cajonera_core::ViewMode::Details,
+            );
+            state.workspace.focus_pane_index(0);
+            state.sync_shell();
+
+            let mut rt = Runtime::new(state, app_view, (1280.0, 800.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            let leaves = rt.state.visible_panes();
+            assert_eq!(leaves.len(), 2);
+            let (p1, p2) = (leaves[0], leaves[1]);
+
+            let tabs_before = rt.presented("tab-strip").expect("tab-strip").0;
+            let p1_before = rt.presented(&format!("pane/{}", p1.0)).expect("p1").0;
+            let p2_before = rt.presented(&format!("pane/{}", p2.0)).expect("p2").0;
+            let btn_key = format!("pane/{}/toolbar/overflow", p1.0);
+            let btn_rect = rt.presented(&btn_key).expect("overflow btn").0;
+
+            // Clicking `⋯` on the left pane must NOT shift tabs or panes, and must anchor
+            // under the left pane's button (not the right edge of the window).
+            rt.click(&btn_key);
+            let _ = rt.frame(0.0);
+            let _ = rt.frame(0.2);
+
+            let tabs_after = rt.presented("tab-strip").expect("tab-strip after").0;
+            let p1_after = rt.presented(&format!("pane/{}", p1.0)).expect("p1 after").0;
+            let p2_after = rt.presented(&format!("pane/{}", p2.0)).expect("p2 after").0;
+            let menu_rect = rt.presented("overflow-menu").expect("overflow menu").0;
+
+            assert_eq!(tabs_before, tabs_after, "tab-strip must not move");
+            assert_eq!(p1_before, p1_after, "left pane must not move");
+            assert_eq!(p2_before, p2_after, "right pane must not move");
+            assert!(
+                menu_rect[0] + menu_rect[2] <= btn_rect[0] + btn_rect[2] + 8.0,
+                "overflow menu ({menu_rect:?}) must anchor under left pane button ({btn_rect:?})"
+            );
+
+            // Close overflow menu via Escape, then drag pane 1's grip handle onto pane 2.
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            let _ = rt.frame(0.2);
+            assert!(rt.find("overflow-menu").is_none());
+
+            let grip_key = format!("pane/{}/drag", p1.0);
+            let (gx, gy) = element_center(&rt, &grip_key).expect("pane 1 grip");
+            let (tx, ty) = element_center(&rt, &format!("pane/{}", p2.0)).expect("pane 2");
+            rt.pointer_down(gx, gy);
+            let _ = rt.frame(0.016);
+            rt.pointer_move(gx + 16.0, gy);
+            let _ = rt.frame(0.016);
+            rt.pointer_move(tx, ty);
+            let _ = rt.frame(0.016);
+            rt.pointer_up(tx, ty);
+            let _ = rt.frame(0.016);
+
+            assert_eq!(
+                rt.state.visible_panes(),
+                vec![p2, p1],
+                "dragging pane 1 grip onto pane 2 must swap them"
+            );
+        });
+    }
+
+    #[test]
+    fn inactive_grid_pane_stays_grid_when_other_pane_is_list() {
+        on_big_stack(|| {
+            let tree = TempTree::new("inactive-grid-vs-list");
+            let root = tree.path().to_path_buf();
+            let dir1 = root.join("left");
+            let dir2 = root.join("right");
+            std::fs::create_dir_all(&dir1).unwrap();
+            std::fs::create_dir_all(&dir2).unwrap();
+            let mut entries1 = Vec::new();
+            let mut entries2 = Vec::new();
+            for i in 0..6u32 {
+                let p1 = dir1.join(format!("doc_{i}.txt"));
+                let p2 = dir2.join(format!("img_{i}.png"));
+                std::fs::write(&p1, b"txt").unwrap();
+                std::fs::write(&p2, b"png").unwrap();
+                entries1.push(entry(i, p1));
+                entries2.push(entry(i, p2));
+            }
+            let mut state = AppState {
+                home: Some(root.clone()),
+                ..AppState::default()
+            };
+            state
+                .workspace
+                .open_tab(&dir1, cajonera_core::ViewMode::List);
+            state.workspace.apply_preset_active(
+                cajonera_core::session::LayoutPreset::DualVertical,
+                &dir1,
+                cajonera_core::ViewMode::List,
+            );
+            let leaves = state.visible_panes();
+            let (p1, p2) = (leaves[0], leaves[1]);
+            for (pane, dir, entries, mode) in [
+                (p1, &dir1, &entries1, cajonera_core::ViewMode::List),
+                (p2, &dir2, &entries2, cajonera_core::ViewMode::Grid),
+            ] {
+                let mut f = files::FilesPane::new(theme::Appearance::Dark);
+                f.change_directory(dir.clone(), entries.clone());
+                f.set_mode(mode);
+                state.files.insert(pane, f);
+                if let Some(ps) = state.pane_mut(pane) {
+                    ps.nav.current = dir.clone();
+                    ps.view = mode;
+                }
+            }
+            state.workspace.focus_pane_index(1);
+            state.sync_shell();
+
+            let mut rt = Runtime::new(state, app_view, (1280.0, 800.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            let _ = rt.frame(0.016);
+            // Right pane (p2) starts active in Grid mode.
+            assert_eq!(rt.state.active_pane_id(), Some(p2));
+            assert!(rt.find("files/grid").is_some());
+
+            // Now click on the left pane (p1) to activate it.
+            let (lx, ly) = element_center(&rt, &format!("pane/{}", p1.0)).expect("left pane");
+            rt.pointer_down(lx, ly);
+            rt.pointer_up(lx, ly);
+            let _ = rt.frame(0.032);
+            let _ = rt.frame(0.048);
+
+            assert_eq!(rt.state.active_pane_id(), Some(p1));
+            assert_eq!(
+                rt.state.files.get(&p2).unwrap().mode(),
+                cajonera_core::ViewMode::Grid,
+                "p2 mode must stay Grid"
+            );
+            assert!(
+                rt.find(&format!("pane/{}/files/grid", p2.0)).is_some(),
+                "inactive right pane must render as grid"
+            );
+            let k0 = format!("p{}:{}", p2.0, entries2[0].path.to_string_lossy());
+            let k1 = format!("p{}:{}", p2.0, entries2[1].path.to_string_lossy());
+            let t0 = rt.presented(&k0).expect("tile 0").0;
+            let t1 = rt.presented(&k1).expect("tile 1").0;
+            assert!(
+                t1[0] > t0[0],
+                "grid tiles must be laid out side-by-side: t0={t0:?}, t1={t1:?}"
+            );
+            assert!(
+                (t1[1] - t0[1]).abs() < 1.0,
+                "first two grid tiles must share the same row: t0={t0:?}, t1={t1:?}"
+            );
         });
     }
 }

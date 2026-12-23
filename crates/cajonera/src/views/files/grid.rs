@@ -331,10 +331,10 @@ pub fn marquee_hits(
 
 /// Grouping, offsets and labels for the current listing, shared between renders.
 #[derive(Clone, Debug)]
-struct SectionData {
-    groups: Rc<Vec<GridGroup>>,
-    offsets: Rc<Vec<usize>>,
-    labels: Rc<Vec<String>>,
+pub(crate) struct SectionData {
+    pub(crate) groups: Rc<Vec<GridGroup>>,
+    pub(crate) offsets: Rc<Vec<usize>>,
+    pub(crate) labels: Rc<Vec<String>>,
 }
 
 /// The cached [`SectionData`] plus the listing identity it was built from.
@@ -403,7 +403,7 @@ impl GridState {
     ///
     /// Without a version the grouping is rebuilt every call: a stale cache would be
     /// worse than the scan.
-    fn section_data(
+    pub(crate) fn section_data(
         &self,
         entries: &[FileEntry],
         version: Option<u64>,
