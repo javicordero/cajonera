@@ -503,6 +503,10 @@ impl AppState {
                 .get_mut(&pane)
                 .and_then(|history| history.navigate(&path, false));
             if moved.is_none() {
+                if self.files.get_mut(&pane).is_some_and(FilesPane::exit_kind) {
+                    self.sync_shell();
+                    return;
+                }
                 // Same location: refresh without touching the history stacks.
                 self.start_listing(pane, path);
                 return;
@@ -669,6 +673,21 @@ impl AppState {
             .files
             .get(&pane.id)
             .is_some_and(|files| !files.entries().is_empty());
+        let group_by_kind = self
+            .files
+            .get(&pane.id)
+            .is_some_and(FilesPane::group_by_kind);
+        let virtual_kind = self
+            .files
+            .get(&pane.id)
+            .and_then(FilesPane::active_kind)
+            .map(crate::views::files::FileKind::label);
+        let mut crumb_segments = segments(&pane.nav.current, self.home.as_deref());
+        if virtual_kind.is_some()
+            && let Some(last) = crumb_segments.last_mut()
+        {
+            last.current = false;
+        }
         PaneView {
             id: pane.id.0,
             active,
@@ -676,18 +695,20 @@ impl AppState {
                 first_pane: index == 0,
                 active,
                 sidebar_collapsed: self.shell.sidebar.collapsed,
-                back: history.is_some_and(History::can_back),
+                back: virtual_kind.is_some() || history.is_some_and(History::can_back),
                 forward: history.is_some_and(History::can_forward),
-                up: pane.nav.current.parent().is_some(),
+                up: virtual_kind.is_some() || pane.nav.current.parent().is_some(),
                 path: BreadcrumbsView {
-                    segments: segments(&pane.nav.current, self.home.as_deref()),
+                    segments: crumb_segments,
                     overflow_open: crumb_overflow,
                     editing,
+                    virtual_kind,
                     active_pane: active,
                     ..BreadcrumbsView::default()
                 },
                 search,
                 view: toolbar_view(pane.view),
+                group_by_kind,
                 narrow: self.shell.narrow,
                 overflow_open,
                 // The layout renders every visible pane side by side, so the
@@ -1493,6 +1514,9 @@ impl AppState {
     }
 
     pub fn back(&mut self) {
+        if self.exit_kind() {
+            return;
+        }
         let Some(pane) = self.active_pane_id() else {
             return;
         };
@@ -1515,6 +1539,9 @@ impl AppState {
     }
 
     pub fn up(&mut self) {
+        if self.exit_kind() {
+            return;
+        }
         let Some(pane) = self.active_pane_id() else {
             return;
         };
@@ -1731,6 +1758,39 @@ impl AppState {
         self.sync_shell();
     }
 
+    pub fn toggle_group_by_kind(&mut self) {
+        let Some(pane_id) = self.active_pane_id() else {
+            return;
+        };
+        let files = self.mount_files_pane(pane_id);
+        files.toggle_group_by_kind();
+        self.sync_shell();
+    }
+
+    pub fn enter_kind(&mut self, kind: crate::views::files::FileKind) {
+        let Some(pane_id) = self.active_pane_id() else {
+            return;
+        };
+        if let Some(files) = self.files.get_mut(&pane_id) {
+            files.enter_kind(kind);
+        }
+        self.sync_shell();
+    }
+
+    pub fn exit_kind(&mut self) -> bool {
+        let Some(pane_id) = self.active_pane_id() else {
+            return false;
+        };
+        let exited = self
+            .files
+            .get_mut(&pane_id)
+            .is_some_and(FilesPane::exit_kind);
+        if exited {
+            self.sync_shell();
+        }
+        exited
+    }
+
     pub fn toggle_path_edit(&mut self) {
         let index = self.shell.panes.iter().position(|view| view.active).or(
             if self.shell.panes.is_empty() {
@@ -1943,6 +2003,14 @@ impl FilesHost for AppState {
         } else {
             self.open_external(path);
         }
+    }
+
+    fn enter_kind(&mut self, kind: crate::views::files::FileKind, _tx: &mut Tx) {
+        self.enter_kind(kind);
+    }
+
+    fn exit_kind(&mut self, _tx: &mut Tx) {
+        self.exit_kind();
     }
 
     fn split_mut(&mut self) -> (&mut FilesState, &[FileEntry]) {

@@ -67,6 +67,8 @@ pub struct BreadcrumbsView {
     pub overflow_open: bool,
     /// The editable field, when editing.
     pub editing: Option<PathEdit>,
+    /// Active virtual category label when drilled into a kind in Icons view.
+    pub virtual_kind: Option<String>,
     /// Whether this pane owns the keyboard.
     pub active_pane: bool,
 }
@@ -117,6 +119,7 @@ impl BreadcrumbsView {
             max_visible: 3,
             overflow_open: false,
             editing: None,
+            virtual_kind: None,
             active_pane: true,
         }
     }
@@ -170,6 +173,12 @@ pub fn breadcrumbs(m: &BreadcrumbsView, appearance: theme::Appearance) -> El {
         trail = trail.child(segment(s, i + 1, m.active_pane, appearance));
     }
 
+    if let Some(kind_label) = &m.virtual_kind {
+        trail = trail
+            .child(chevron(p.text_muted.ink()))
+            .child(virtual_kind_segment(kind_label, m.active_pane, appearance));
+    }
+
     row()
         .key("breadcrumbs-row")
         .grow(1.0)
@@ -193,6 +202,26 @@ pub fn breadcrumbs(m: &BreadcrumbsView, appearance: theme::Appearance) -> El {
 
 fn chevron(color: rune::Color) -> El {
     super::glyph(&icons::CHEVRON_RIGHT, 10.0, color)
+}
+
+fn virtual_kind_segment(label: &str, active_pane: bool, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let mut seg = row()
+        .key("crumb/virtual-kind")
+        .h(metrics::SEGMENT)
+        .px(6.0)
+        .gap(4.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .fill(p.accent_muted.ink())
+        .role("text")
+        .label(label.to_owned())
+        .child(super::glyph(&icons::GROUP_BY_KIND, 12.0, p.accent.ink()))
+        .child(txt(label.to_owned(), TYPE_BODY_MEDIUM, p.text_primary.ink()).truncate());
+    if active_pane {
+        seg = seg.border_sides([0.0, 0.0, 2.0, 0.0], p.accent.ink());
+    }
+    seg
 }
 
 fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appearance) -> El {

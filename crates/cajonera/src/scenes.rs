@@ -37,6 +37,9 @@ pub const ALL: &[Scene] = &[
     ("files-light", files_light),
     ("preferences", preferences),
     ("drag-cascade", drag_cascade),
+    ("kind-grouped", kind_grouped),
+    ("kind-drill", kind_drill),
+    ("kind-grouped-light", kind_grouped_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -225,6 +228,73 @@ fn preferences(state: &mut AppState) {
 
 fn files_light(state: &mut AppState) {
     files_with(state, Appearance::Light);
+}
+
+fn kind_grouped(state: &mut AppState) {
+    kind_scene(state, Appearance::Dark, None);
+}
+
+fn kind_drill(state: &mut AppState) {
+    kind_scene(
+        state,
+        Appearance::Dark,
+        Some(crate::views::files::FileKind::Images),
+    );
+}
+
+fn kind_grouped_light(state: &mut AppState) {
+    kind_scene(state, Appearance::Light, None);
+}
+
+fn kind_scene(
+    state: &mut AppState,
+    appearance: Appearance,
+    drill: Option<crate::views::files::FileKind>,
+) {
+    let root = fixture("kind-grouped");
+    let mut entries = Vec::new();
+    let mut id = 0u32;
+
+    for folder in ["Projects", "Downloads", "Wallpapers"] {
+        let p = root.join(folder);
+        let _ = std::fs::create_dir_all(&p);
+        entries.push(entry(id, p, EntryKind::Dir, None));
+        id += 1;
+    }
+
+    for (name, size) in [
+        ("sunset.png", 4200u64),
+        ("portrait.jpg", 3100),
+        ("diagram.svg", 1400),
+        ("banner.webp", 2800),
+        ("demo.mp4", 9800),
+        ("clip.webm", 6400),
+        ("track.flac", 5200),
+        ("podcast.mp3", 4100),
+        ("voice.opus", 1900),
+        ("report.pdf", 3500),
+        ("notes.md", 800),
+        ("budget.xlsx", 2200),
+        ("backup.tar.gz", 7600),
+        ("release.zip", 5100),
+        ("main.rs", 1600),
+        ("app.tsx", 1200),
+        ("Cargo.toml", 600),
+        ("firmware.bin", 8192),
+    ] {
+        let p = root.join(name);
+        let _ = std::fs::write(&p, b"fixture");
+        entries.push(entry(id, p, EntryKind::File, Some(size)));
+        id += 1;
+    }
+
+    reset(state, &root, appearance);
+    mount(state, entries, ListingState::Complete, None);
+    state.set_view_mode(crate::views::toolbar::ViewMode::Icons);
+    state.toggle_group_by_kind();
+    if let Some(kind) = drill {
+        state.enter_kind(kind);
+    }
 }
 
 /// The tree from the reference video: `Clients/2025/Invoices` on disk (so the

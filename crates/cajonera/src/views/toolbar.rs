@@ -94,6 +94,8 @@ pub struct ToolbarView {
     pub search: SearchField,
     /// Active file view mode.
     pub view: ViewMode,
+    /// View-only grouping by file kind in Icons view.
+    pub group_by_kind: bool,
     /// Narrow window: the view switcher folds into the overflow menu.
     pub narrow: bool,
     /// Overflow menu open.
@@ -120,6 +122,7 @@ impl ToolbarView {
             path: breadcrumbs::BreadcrumbsView::sample(),
             search: SearchField::default(),
             view: ViewMode::Details,
+            group_by_kind: false,
             narrow: false,
             overflow_open: false,
             show_split: true,
@@ -271,6 +274,19 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
 
     if !m.narrow && !m.split_active {
         bar = bar.child(view_switcher(m, appearance));
+        if m.view == ViewMode::Icons {
+            bar = bar.child(
+                super::icon_button(
+                    appearance,
+                    &icons::GROUP_BY_KIND,
+                    Some(t("view.group_by_kind")),
+                    true,
+                    m.group_by_kind,
+                    |s, _| s.toggle_group_by_kind(),
+                )
+                .key("toolbar/group-by-kind"),
+            );
+        }
     }
 
     bar = bar.child(
@@ -514,6 +530,7 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             .on_press(move |s: &mut AppState, tx: &mut Tx| {
                 match action {
                     MenuAction::View(mode) => s.set_view_mode(mode),
+                    MenuAction::GroupByKind => s.toggle_group_by_kind(),
                     MenuAction::Split => s.toggle_split(),
                     // The authoritative path: flips the global flag, re-lists every
                     // visible pane and reprojects the shell (toolbar checkbox included).
@@ -556,6 +573,15 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             t(mode.label_key()),
             m.view == mode,
             MenuAction::View(mode),
+        ));
+    }
+    if m.view == ViewMode::Icons {
+        menu = menu.child(item(
+            "group-by-kind",
+            &icons::GROUP_BY_KIND,
+            t("view.group_by_kind"),
+            m.group_by_kind,
+            MenuAction::GroupByKind,
         ));
     }
     menu = menu.child(super::hairline(p.border_subtle.ink()));
@@ -674,6 +700,7 @@ mod tests {
 #[derive(Clone, Copy)]
 enum MenuAction {
     View(ViewMode),
+    GroupByKind,
     Split,
     Preview,
     Settings,

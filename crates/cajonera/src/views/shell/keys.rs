@@ -1331,6 +1331,10 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
         tx.focus("toolbar/search", true);
         return true;
     }
+    if state.exit_kind() {
+        focus_file_view(state, tx);
+        return true;
+    }
     false
 }
 

@@ -24,11 +24,13 @@
 pub mod details;
 pub mod empty;
 pub mod grid;
+pub mod kind;
 pub mod list;
 pub mod selection;
 
 pub use details::DetailsState;
 pub use grid::GridState;
+pub use kind::FileKind;
 pub use list::ListState;
 pub use selection::{NavOutcome, SelectionModel};
 
@@ -384,6 +386,10 @@ pub trait FilesHost: 'static {
     fn retry_listing(&mut self, _tx: &mut Tx) {}
     /// Navigate to the failed directory's parent.
     fn open_parent(&mut self, _tx: &mut Tx) {}
+    /// Drill into a virtual file-kind category in Icons view.
+    fn enter_kind(&mut self, _kind: FileKind, _tx: &mut Tx) {}
+    /// Return from a drilled-in virtual file-kind category to the grouped overview.
+    fn exit_kind(&mut self, _tx: &mut Tx) {}
     fn throw_fold(&self, _path: &Path) -> Option<f32> {
         None
     }
@@ -594,8 +600,21 @@ fn matches_filter(entry: &FileEntry, lower: &str) -> bool {
     entry.display_name().to_lowercase().contains(lower)
 }
 
-fn entry_visible(entry: &FileEntry, lower: &str, omitted: &HashSet<PathBuf>) -> bool {
-    !omitted.contains(&entry.path) && matches_filter(entry, lower)
+fn entry_visible(
+    entry: &FileEntry,
+    lower: &str,
+    omitted: &HashSet<PathBuf>,
+    active_kind: Option<FileKind>,
+) -> bool {
+    if omitted.contains(&entry.path) {
+        return false;
+    }
+    if let Some(kind) = active_kind
+        && (entry.kind.is_dir() || kind::classify_entry(entry) != kind)
+    {
+        return false;
+    }
+    matches_filter(entry, lower)
 }
 
 impl FilesPane {
@@ -671,10 +690,16 @@ impl FilesPane {
     pub fn update_metadata(&mut self, updates: Vec<cajonera_core::MetaUpdate>) {
         self.files.selection.invalidate();
         self.files.visible_dirty = true;
+        let mut mime_changed = false;
         for update in updates {
             if let Some(entry) = self.listing.get_mut(update.id as usize)
                 && entry.id == update.id
             {
+                if entry.mime.as_ref().map(|m| m.mime.as_str())
+                    != update.mime.as_ref().map(|m| m.mime.as_str())
+                {
+                    mime_changed = true;
+                }
                 entry.size = update.size;
                 entry.modified = update.modified;
                 entry.mime = update.mime;
@@ -687,6 +712,12 @@ impl FilesPane {
                 {
                     self.entries[i].clone_from(entry);
                 }
+            }
+        }
+        if mime_changed && self.files.mode == ViewMode::Grid && self.files.grid.group_by_kind {
+            self.files.entries_changed();
+            if self.active_kind().is_some() {
+                self.refilter();
             }
         }
     }
@@ -753,6 +784,7 @@ impl FilesPane {
         self.files.entries_changed();
         self.location = Some(path.into());
         self.files.selection.clear();
+        self.files.grid.exit_kind();
         self.filter.clear();
         self.filter_lower.clear();
         self.omitted.clear();
@@ -823,28 +855,34 @@ impl FilesPane {
         if entries.is_empty() {
             return;
         }
-        let filtered = !self.filter_lower.is_empty() || !self.omitted.is_empty();
+        let active_kind = self.active_kind();
+        let filtered =
+            !self.filter_lower.is_empty() || !self.omitted.is_empty() || active_kind.is_some();
         if self.use_listing && filtered {
             let gap = entries
                 .iter()
-                .position(|e| !entry_visible(e, &self.filter_lower, &self.omitted));
+                .position(|e| !entry_visible(e, &self.filter_lower, &self.omitted, active_kind));
             if let Some(gap) = gap {
                 let mut visible: Vec<FileEntry> = self
                     .listing
                     .iter()
-                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted, active_kind))
                     .cloned()
                     .collect();
                 visible.extend(
                     entries[..gap]
                         .iter()
-                        .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                        .filter(|e| {
+                            entry_visible(e, &self.filter_lower, &self.omitted, active_kind)
+                        })
                         .cloned(),
                 );
                 visible.extend(
                     entries[gap + 1..]
                         .iter()
-                        .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                        .filter(|e| {
+                            entry_visible(e, &self.filter_lower, &self.omitted, active_kind)
+                        })
                         .cloned(),
                 );
                 self.use_listing = false;
@@ -854,7 +892,7 @@ impl FilesPane {
             self.entries.extend(
                 entries
                     .iter()
-                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted, active_kind))
                     .cloned(),
             );
         }
@@ -900,7 +938,7 @@ impl FilesPane {
         }
         self.filter_lower = lower;
         self.files.visible_dirty = true;
-        if !self.omitted.is_empty() {
+        if !self.omitted.is_empty() || self.active_kind().is_some() {
             self.refilter();
             return;
         }
@@ -973,8 +1011,68 @@ impl FilesPane {
     }
 
     /// Switches Details / List / Grid; the shared selection is untouched.
+    ///
+    /// Leaving Grid mode exits any virtual kind drill-in so Details/List show
+    /// the full directory while preserving the pane's `group_by_kind` toggle.
     pub fn set_mode(&mut self, mode: ViewMode) {
         self.files.set_mode(mode);
+        if mode != ViewMode::Grid && self.files.grid.exit_kind() {
+            self.files.entries_changed();
+            self.files.visible_dirty = true;
+            self.refilter();
+        }
+    }
+
+    /// Whether Icons view groups loose files into virtual category folders.
+    pub fn group_by_kind(&self) -> bool {
+        self.files.grid.group_by_kind
+    }
+
+    /// The drilled-in virtual category, if Icons view is currently showing one.
+    pub fn active_kind(&self) -> Option<FileKind> {
+        (self.files.mode == ViewMode::Grid)
+            .then(|| self.files.grid.active_kind())
+            .flatten()
+    }
+
+    /// Enables or disables "Group by Kind" for this pane's Icons view.
+    pub fn set_group_by_kind(&mut self, enabled: bool) {
+        if self.files.grid.set_group_by_kind(enabled) {
+            self.files.entries_changed();
+            self.files.visible_dirty = true;
+            self.refilter();
+        }
+    }
+
+    /// Toggles "Group by Kind" for this pane's Icons view.
+    pub fn toggle_group_by_kind(&mut self) {
+        self.set_group_by_kind(!self.files.grid.group_by_kind);
+    }
+
+    /// Drills into a virtual file-kind category in Icons view.
+    pub fn enter_kind(&mut self, kind: FileKind) {
+        if self.files.mode != ViewMode::Grid || !self.files.grid.group_by_kind {
+            return;
+        }
+        if self.files.grid.enter_kind(kind) {
+            self.files.selection.clear();
+            self.files.entries_changed();
+            self.files.visible_dirty = true;
+            self.refilter();
+        }
+    }
+
+    /// Returns from a drilled-in virtual category to the grouped overview.
+    pub fn exit_kind(&mut self) -> bool {
+        if self.files.grid.exit_kind() {
+            self.files.selection.clear();
+            self.files.entries_changed();
+            self.files.visible_dirty = true;
+            self.refilter();
+            true
+        } else {
+            false
+        }
     }
 
     /// Light or dark palette.
@@ -1086,12 +1184,13 @@ impl FilesPane {
 
     fn refilter_after_prefix(&mut self, matched: usize) {
         let filter = &self.filter_lower;
+        let active_kind = self.active_kind();
         // A broad first query (e.g. ".jpg") can cover the entire folder.
         // Borrow the listing until the first gap, then copy only matching rows.
         let omitted = &self.omitted;
         let gap = self.listing[matched..]
             .iter()
-            .position(|e| !entry_visible(e, filter, omitted))
+            .position(|e| !entry_visible(e, filter, omitted, active_kind))
             .map(|offset| matched + offset);
         let Some(gap) = gap else {
             if !self.use_listing {
@@ -1106,7 +1205,7 @@ impl FilesPane {
         visible.extend(
             self.listing[gap + 1..]
                 .iter()
-                .filter(|e| entry_visible(e, filter, &self.omitted))
+                .filter(|e| entry_visible(e, filter, &self.omitted, active_kind))
                 .cloned(),
         );
         if self.use_listing || rows_delta(&self.entries, &visible) == RowsDelta::Rekeyed {
@@ -1172,6 +1271,14 @@ impl FilesHost for FilesPane {
 
     fn open_parent(&mut self, _tx: &mut Tx) {
         self.actions.push(FilesAction::OpenParent);
+    }
+
+    fn enter_kind(&mut self, kind: FileKind, _tx: &mut Tx) {
+        self.enter_kind(kind);
+    }
+
+    fn exit_kind(&mut self, _tx: &mut Tx) {
+        self.exit_kind();
     }
 
     fn thumbnail(&self, entry: &FileEntry) -> Option<Thumbnail> {
@@ -2358,5 +2465,127 @@ mod tests {
                 "list row hover must cut instantly on leave, with no fade-out"
             );
         });
+    }
+
+    fn typed_entry(id: u32, name: &str, kind: EntryKind, mime: Option<&str>) -> FileEntry {
+        FileEntry {
+            id,
+            path: PathBuf::from(format!("/dir/{name}")),
+            name: name.into(),
+            kind,
+            hidden: false,
+            size: Some(256),
+            modified: None,
+            mime: mime.map(|m| cajonera_core::MimeInfo {
+                mime: m.to_owned(),
+                source: cajonera_core::MimeSource::Extension,
+            }),
+            icon: String::new(),
+            meta: cajonera_core::MetaState::Ready,
+        }
+    }
+
+    #[test]
+    fn files_pane_virtual_kind_drill_in_and_exit_transitions() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Grid);
+        let listing = vec![
+            typed_entry(0, "sub", EntryKind::Dir, None),
+            typed_entry(1, "a.png", EntryKind::File, Some("image/png")),
+            typed_entry(2, "notes.pdf", EntryKind::File, Some("application/pdf")),
+            typed_entry(3, "b.jpg", EntryKind::File, Some("image/jpeg")),
+        ];
+        pane.change_directory("/dir", listing);
+
+        assert!(!pane.group_by_kind());
+        assert_eq!(pane.active_kind(), None);
+        assert_eq!(pane.entries().len(), 4);
+
+        // Enable grouping: full listing remains available for overview bucketing.
+        pane.set_group_by_kind(true);
+        assert!(pane.group_by_kind());
+        assert_eq!(pane.active_kind(), None);
+        assert_eq!(pane.entries().len(), 4);
+
+        // Drill into Images: only image files on their real paths are exposed.
+        pane.enter_kind(FileKind::Images);
+        assert_eq!(pane.active_kind(), Some(FileKind::Images));
+        let paths: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
+        assert_eq!(
+            paths,
+            [PathBuf::from("/dir/a.png"), PathBuf::from("/dir/b.jpg")]
+        );
+
+        // Selection operates on real underlying paths inside the virtual slice.
+        pane.files_mut()
+            .selection
+            .select_only(Path::new("/dir/a.png"));
+        assert!(pane.files().selection.is_selected(Path::new("/dir/a.png")));
+
+        // Exit returns to the grouped overview with all entries visible again.
+        assert!(pane.exit_kind());
+        assert!(pane.group_by_kind());
+        assert_eq!(pane.active_kind(), None);
+        assert_eq!(pane.entries().len(), 4);
+
+        // Switching away from Grid clears active_kind but keeps group_by_kind persisted.
+        pane.enter_kind(FileKind::Documents);
+        assert_eq!(pane.entries().len(), 1);
+        pane.set_mode(ViewMode::Details);
+        assert_eq!(pane.active_kind(), None);
+        assert!(pane.group_by_kind());
+        assert_eq!(pane.entries().len(), 4);
+
+        // Changing directory clears active_kind while keeping group_by_kind enabled.
+        pane.set_mode(ViewMode::Grid);
+        pane.enter_kind(FileKind::Images);
+        assert_eq!(pane.active_kind(), Some(FileKind::Images));
+        pane.change_directory("/other", Vec::new());
+        assert_eq!(pane.active_kind(), None);
+        assert!(pane.group_by_kind());
+    }
+
+    #[test]
+    fn files_pane_virtual_kind_survives_watcher_stream_and_metadata_updates() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Grid);
+        pane.set_group_by_kind(true);
+        pane.change_directory(
+            "/dir",
+            vec![
+                typed_entry(0, "a.png", EntryKind::File, Some("image/png")),
+                typed_entry(1, "mystery", EntryKind::File, None),
+            ],
+        );
+        pane.enter_kind(FileKind::Images);
+        assert_eq!(pane.entries().len(), 1);
+
+        // Metadata batch reveals that `mystery` is actually a PNG (magic sniff):
+        // it enters the active Images slice automatically.
+        pane.update_metadata(vec![cajonera_core::MetaUpdate {
+            id: 1,
+            size: Some(512),
+            modified: None,
+            mime: Some(cajonera_core::MimeInfo {
+                mime: "image/png".to_owned(),
+                source: cajonera_core::MimeSource::Magic,
+            }),
+            icon: None,
+            meta: cajonera_core::MetaState::Ready,
+        }]);
+        let names: Vec<_> = pane.entries().iter().map(|e| e.display_name()).collect();
+        assert_eq!(names, ["a.png", "mystery"]);
+
+        // Simulated DirChanged re-list stream preserves the active kind filter.
+        pane.begin_stream(Generation(2));
+        pane.append_entries(vec![
+            typed_entry(0, "sub", EntryKind::Dir, None),
+            typed_entry(1, "c.webp", EntryKind::File, Some("image/webp")),
+            typed_entry(2, "notes.txt", EntryKind::File, Some("text/plain")),
+        ]);
+        pane.finish_stream();
+        assert_eq!(pane.active_kind(), Some(FileKind::Images));
+        let names: Vec<_> = pane.entries().iter().map(|e| e.display_name()).collect();
+        assert_eq!(names, ["c.webp"]);
     }
 }
