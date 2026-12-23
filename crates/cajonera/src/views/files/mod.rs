@@ -248,6 +248,34 @@ impl FilesState {
         self.take_visible_dirty()
     }
 
+    /// Marks `paths` that are neither cached nor already in flight as requested,
+    /// returning up to `limit` paths to fetch from the core thumbnail worker.
+    pub fn plan_thumb_paths<'a>(
+        &mut self,
+        paths: impl IntoIterator<Item = &'a Path>,
+        limit: usize,
+    ) -> Vec<PathBuf> {
+        let mut wanted = Vec::new();
+        for path in paths {
+            let cached = self
+                .thumb_keys
+                .get(path)
+                .is_some_and(|key| self.thumbs.get(*key).is_some());
+            if cached || self.thumb_requested.contains(path) {
+                continue;
+            }
+            wanted.push(path.to_path_buf());
+            if wanted.len() >= limit {
+                break;
+            }
+        }
+        if self.thumb_requested.len() > 4096 {
+            self.thumb_requested.clear();
+        }
+        self.thumb_requested.extend(wanted.iter().cloned());
+        wanted
+    }
+
     /// Remembers which entry a request generation belongs to.
     pub fn note_thumb_request(&mut self, generation: Generation, path: PathBuf) {
         if self.thumb_pending.len() >= THUMB_PENDING_CAP {

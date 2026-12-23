@@ -16,6 +16,7 @@ mod preview_worker;
 #[cfg(target_os = "linux")]
 mod read_ahead;
 mod scenes;
+mod search_results;
 mod startup;
 mod state;
 mod theme;

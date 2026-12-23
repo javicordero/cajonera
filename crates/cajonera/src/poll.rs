@@ -75,7 +75,11 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= crate::folder_sizes::poll(state, tx);
-    changed |= request_visible_thumbnails(state, tx);
+    if state.search.is_some() {
+        changed |= request_visible_search_thumbnails(state, tx);
+    } else {
+        changed |= request_visible_thumbnails(state, tx);
+    }
     changed |= request_inspector_thumbnail(state, tx);
     // The window title follows the active pane's folder (Alt-Tab/taskbar);
     // sync_window_title only calls set_title when the folder actually changed.
@@ -704,6 +708,69 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
     true
 }
 
+/// Queues thumbnails for visible image hits in the categorized search results list.
+///
+/// Reuses the active pane's thumbnail cache and pending-generation routing so
+/// `UiEvent::ThumbReady` automatically delivers decoded previews to `search_hit_row`.
+fn request_visible_search_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
+    let Some(pane) = state.active_pane_id() else {
+        return false;
+    };
+    if !tx.window_visible() {
+        return false;
+    }
+    let Some(search) = state.search.as_mut() else {
+        return false;
+    };
+    if !search.take_visible_dirty() {
+        return false;
+    }
+    let len = search.rows.len();
+    let range = search.visible_rows.start.min(len)..search.visible_rows.end.min(len);
+    if range.is_empty() {
+        return false;
+    }
+    let slot = if search.has_nested_hits { 28.0 } else { 22.0 };
+    let class = crate::views::files::thumb_class(slot * tx.scale());
+    let image_paths: Vec<std::path::PathBuf> = search.rows[range]
+        .iter()
+        .filter_map(|row| match *row {
+            crate::search_results::SearchRow::Hit {
+                hit_index,
+                category: crate::search_results::SearchCategory::Images,
+            } => search.hits.get(hit_index).map(|hit| hit.path.clone()),
+            _ => None,
+        })
+        .collect();
+    if image_paths.is_empty() {
+        return false;
+    }
+    let wanted = match state.files.get_mut(&pane) {
+        Some(files) => files.files_mut().plan_thumb_paths(
+            image_paths.iter().map(std::path::PathBuf::as_path),
+            crate::views::files::THUMB_REQUEST_LIMIT,
+        ),
+        None => return false,
+    };
+    if wanted.is_empty() {
+        return false;
+    }
+    for source in wanted {
+        let generation = state.generations.next();
+        if let Some(files) = state.files.get_mut(&pane) {
+            files
+                .files_mut()
+                .note_thumb_request(generation, source.clone());
+        }
+        state.send(Command::ThumbPath {
+            source,
+            class,
+            generation,
+        });
+    }
+    true
+}
+
 /// The thumbnail class that covers the inspector panel at scale: the
 /// smallest class whose long edge covers the panel inner width (its clamped
 /// width minus the 12pt padding on both sides), capped at the largest class
@@ -1305,6 +1372,88 @@ mod tests {
             }),
         );
         assert!(!state.toasts.is_empty());
+    }
+
+    #[test]
+    fn visible_search_image_thumbnails_are_requested_and_routed_back() {
+        use crate::state::SearchUi;
+        use crate::views::files::TEST_PNG_1X1;
+        use cajonera_core::{EntryKind, SearchHit, SearchId};
+        use std::path::PathBuf;
+
+        let mut state = state_with_pane();
+        let _ = state.files_pane_mut();
+        let root = PathBuf::from("/tmp/root");
+        let img = root.join("sub/photo.png");
+        let doc = root.join("sub/notes.pdf");
+        let mut search = SearchUi::with_hits(
+            SearchId(1),
+            Generation(1),
+            "sub".into(),
+            root,
+            vec![
+                SearchHit {
+                    path: img.clone(),
+                    name: "photo.png".into(),
+                    kind: EntryKind::File,
+                    score: 10,
+                },
+                SearchHit {
+                    path: doc,
+                    name: "notes.pdf".into(),
+                    kind: EntryKind::File,
+                    score: 10,
+                },
+            ],
+            true,
+        );
+        search.set_visible_rows(0..search.rows.len());
+        state.search = Some(search);
+
+        let mut tx = Tx::default();
+        assert!(request_visible_search_thumbnails(&mut state, &mut tx));
+        let generations = state.files_pane().unwrap().files().pending_generations();
+        assert_eq!(
+            generations.len(),
+            1,
+            "only visible image hits request thumbnails"
+        );
+        assert!(
+            !request_visible_search_thumbnails(&mut state, &mut tx),
+            "a second poll without scroll/batch changes requests nothing"
+        );
+
+        let generation = generations[0];
+        apply_event(
+            &mut state,
+            UiEvent::ThumbReady {
+                generation,
+                key: cajonera_core::ThumbKey(generation.0),
+                bytes: TEST_PNG_1X1.to_vec(),
+                size: 1,
+            },
+        );
+        let entry = cajonera_core::FileEntry {
+            id: 0,
+            path: img,
+            name: "photo.png".into(),
+            kind: EntryKind::File,
+            hidden: false,
+            size: None,
+            modified: None,
+            mime: None,
+            icon: String::new(),
+            meta: cajonera_core::MetaState::Ready,
+        };
+        assert!(
+            state
+                .files_pane()
+                .unwrap()
+                .files()
+                .thumbnail(&entry)
+                .is_some(),
+            "decoded thumbnail is ready for search_hit_row"
+        );
     }
 
     #[test]

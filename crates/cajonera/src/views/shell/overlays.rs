@@ -3,6 +3,8 @@
 use super::keys::{commit_name_dialog, focus_file_view, run_menu_cmd_on};
 use super::layout::text_button;
 use super::*;
+use crate::search_results::{SearchCategory, SearchKeyOutcome, SearchRow, handle_search_key};
+use rune_kit::ScrollBar as _;
 
 /// The task center: a small sheet listing the operation in progress, what is queued
 /// and the operations a previous run left in the journal.
@@ -456,12 +458,78 @@ pub(super) fn journal_cleanup_overlay(s: &AppState, appearance: theme::Appearanc
 
 // ---- search results ------------------------------------------------------------------
 
-/// The recursive search results: a virtualized list under the toolbar, driven by the
-/// AppState search model (hits arrive in batches, so rows are append-only).
+/// Icon representing one search result category in its section header.
+const fn category_icon(category: SearchCategory) -> &'static rune::Icon {
+    match category {
+        SearchCategory::Folders => &icons::FOLDER,
+        SearchCategory::Images => &icons::PHOTO,
+        SearchCategory::Documents => &icons::DOCUMENT,
+        SearchCategory::Videos => &icons::PHOTO,
+        SearchCategory::Audio => &icons::DETAILS,
+        SearchCategory::Archives => &icons::ARCHIVE,
+        SearchCategory::Other => &icons::DETAILS,
+    }
+}
+
+/// Handle keyboard navigation inside the categorized search results list,
+/// seamlessly skipping over category section headers.
+pub(super) fn search_results_key(
+    s: &mut AppState,
+    ev: &KeyEvent,
+    row_height: f32,
+    tx: &mut Tx,
+) -> bool {
+    let outcome = {
+        let Some(search) = &s.search else {
+            return false;
+        };
+        let page = if search.viewport_h > 0.0 {
+            files::page_rows(search.viewport_h, row_height)
+        } else {
+            8
+        };
+        handle_search_key(&search.rows, search.cursor_row(), ev, page)
+    };
+    match outcome {
+        SearchKeyOutcome::Ignored => false,
+        SearchKeyOutcome::Moved(row) => {
+            if let Some(key) = s
+                .search
+                .as_mut()
+                .and_then(|search| search.set_cursor_row(row))
+            {
+                tx.scroll_into_view_in("search/rows", key);
+            }
+            true
+        }
+        SearchKeyOutcome::Open(hit_index) => {
+            s.open_search_hit(hit_index);
+            true
+        }
+        SearchKeyOutcome::OpenNewTab(hit_index) => {
+            s.open_search_hit_in_new_tab(hit_index);
+            true
+        }
+        SearchKeyOutcome::RevealParent(hit_index) => {
+            s.reveal_search_hit(hit_index);
+            true
+        }
+        SearchKeyOutcome::Cancel => {
+            s.clear_search();
+            tx.focus("toolbar/search", true);
+            true
+        }
+    }
+}
+
+/// The recursive search results: a categorized virtualized list under the toolbar,
+/// driven by the AppState search model.
 pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let hits = s.search_hits();
     let count = hits.len();
+    let rows_len = s.search_rows().len();
+    let rows_version = s.search.as_ref().map_or(0, |search| search.rows_version);
     let query = s.search_query().unwrap_or_default().to_owned();
     let done = s.search_done();
     let outcome = s.search.as_ref().and_then(|search| search.outcome.clone());
@@ -470,6 +538,10 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
         .as_ref()
         .map(|search| search.root.clone())
         .unwrap_or_default();
+    let active_hit_index = s.search.as_ref().and_then(|search| {
+        let row = search.cursor_row()?;
+        search.rows.get(row)?.hit_index()
+    });
     // Design B rows: a hit below the search root shows its parent folder on
     // a second small line, so the list grows taller rows only then. The
     // virtual list has one fixed row height, so it is tall for the whole
@@ -489,11 +561,20 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .focusable(true)
+        .role("listbox")
+        .label(t("search.open"))
         .focus_return("toolbar/search")
+        .on_key(move |s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+            search_results_key(s, ev, row_height, tx)
+        })
         .on_escape(|s: &mut AppState, tx: &mut Tx| {
             s.clear_search();
             tx.focus("toolbar/search", true);
         });
+    if let Some(hit_index) = active_hit_index {
+        body = body.active_descendant(format!("search/hit/{hit_index}"));
+    }
     if !done {
         body = body.child(
             row()
@@ -529,7 +610,7 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
         );
     }
 
-    if count == 0 {
+    if count == 0 || rows_len == 0 {
         let message = if done {
             t_args("search.no_results", &[("query", query)])
         } else {
@@ -549,20 +630,49 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
-                count,
+                rows_len,
                 row_height,
-                |s: &AppState, i| {
-                    s.search_hits()
-                        .get(i)
+                |s: &AppState, i| match s.search_rows().get(i).copied() {
+                    Some(SearchRow::Header { category, .. }) => {
+                        std::borrow::Cow::Borrowed(category.header_key())
+                    }
+                    Some(SearchRow::Hit { hit_index, .. }) => s
+                        .search_hits()
+                        .get(hit_index)
                         .map(|hit| hit.path.to_string_lossy())
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    None => std::borrow::Cow::Borrowed(""),
                 },
-                move |s: &AppState, i| match s.search_hits().get(i) {
-                    Some(hit) => search_hit_row(s, i, hit, &row_root, two_line, appearance),
+                move |s: &AppState, i| match s.search_rows().get(i).copied() {
+                    Some(SearchRow::Header { category, count }) => {
+                        search_category_header_row(category, count, row_height, appearance)
+                    }
+                    Some(SearchRow::Hit {
+                        hit_index,
+                        category,
+                    }) => match s.search_hits().get(hit_index) {
+                        Some(hit) => {
+                            let selected = s
+                                .search
+                                .as_ref()
+                                .and_then(|search| search.cursor_path.as_deref())
+                                == Some(hit.path.as_path());
+                            search_hit_row(
+                                s, hit_index, hit, category, &row_root, two_line, selected,
+                                appearance,
+                            )
+                        }
+                        None => row().h(row_height),
+                    },
                     None => row().h(row_height),
                 },
             )
-            .virtual_rows_append_only();
+            .virtual_rows_version(rows_version)
+            .on_visible_rows(|s: &mut AppState, range| {
+                s.search
+                    .as_mut()
+                    .is_some_and(|search| search.set_visible_rows(range))
+            });
         body = body.child(
             col()
                 .key("search/scroll")
@@ -572,7 +682,13 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(rows),
+                .on_layout(|s: &mut AppState, rect: [f32; 4]| {
+                    if let Some(search) = &mut s.search {
+                        search.update_viewport(rect[3]);
+                    }
+                })
+                .child(rows)
+                .scroll_bar_styled(p.scroll_bar_style()),
         );
     }
 
@@ -610,6 +726,39 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
         }
     }
     body
+}
+
+/// Non-interactive category section header row with localized label and hit count.
+fn search_category_header_row(
+    category: SearchCategory,
+    count: usize,
+    row_height: f32,
+    appearance: theme::Appearance,
+) -> El {
+    let p = appearance.palette();
+    let label = t(category.label_key());
+    let icon_color = if category == SearchCategory::Folders {
+        p.accent.ink()
+    } else {
+        p.text_muted.ink()
+    };
+    row()
+        .key(category.header_key())
+        .w_full()
+        .h(row_height)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .fill(p.surface.ink())
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
+        .role("heading")
+        .label(label.clone())
+        .child(super::glyph(category_icon(category), 12.0, icon_color).a11y_hidden())
+        .child(txt(label, TYPE_SMALL_MEDIUM, p.text_secondary.ink()).truncate())
+        .child(
+            super::badge(appearance, count as u32, false)
+                .key(format!("{}/count", category.header_key())),
+        )
 }
 
 /// Parent folder of a hit relative to the search root (design B second
@@ -653,12 +802,15 @@ fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn search_hit_row(
     s: &AppState,
     index: usize,
     hit: &cajonera_core::SearchHit,
+    category: SearchCategory,
     root: &std::path::Path,
     two_line: bool,
+    selected: bool,
     appearance: theme::Appearance,
 ) -> El {
     let p = appearance.palette();
@@ -675,6 +827,13 @@ pub(super) fn search_hit_row(
                 .truncate(),
         );
     }
+    let slot_size = if two_line { 28.0 } else { 22.0 };
+    let icon_size = if category == SearchCategory::Images {
+        slot_size
+    } else {
+        20.0
+    };
+    let path = hit.path.clone();
     let mut hit_row = row()
         .key(format!("search/hit/{index}"))
         .h(if two_line { 40.0 } else { 28.0 })
@@ -682,22 +841,39 @@ pub(super) fn search_hit_row(
         .gap(8.0)
         .center_y()
         .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .role("button")
+        .role("option")
+        .a11y_selected(selected)
         .label(name)
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(move |s: &mut AppState, _: &mut Tx| {
-            s.open_search_hit(index);
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            if let Some(search) = &mut s.search {
+                search.cursor_path = Some(path.clone());
+            }
+            let mods = tx.mods();
+            if mods.ctrl || mods.cmd {
+                s.open_search_hit_in_new_tab(index);
+            } else if mods.shift {
+                s.reveal_search_hit(index);
+            } else {
+                s.open_search_hit(index);
+            }
         })
         .child(
-            files::entry_icon(s, &hit_entry(hit), 20.0)
-                .a11y_hidden()
-                .key(format!("search/hit/{index}/icon")),
+            row().size(slot_size, slot_size).center().child(
+                files::entry_icon(s, &hit_entry(hit), icon_size)
+                    .a11y_hidden()
+                    .key(format!("search/hit/{index}/icon")),
+            ),
         )
         .child(texts);
+    if selected {
+        hit_row = hit_row
+            .fill(p.selection.ink())
+            .outline(1.0, -1.0, p.focus_ring.ink());
+    } else {
+        hit_row = hit_row
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink());
+    }
     if parent.is_some() {
         // Full parent path as the hover tooltip.
         hit_row = hit_row.help(

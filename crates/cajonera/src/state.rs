@@ -52,8 +52,9 @@ pub const SEARCH_HIT_LIMIT: usize = 2000;
 
 /// One running search as the UI sees it.
 ///
-/// Views read it through [`AppState::search_hits`] (bounded by [`SEARCH_HIT_LIMIT`])
-/// and open one result with [`AppState::open_search_hit`].
+/// Views read categorized rows through [`AppState::search_rows`] and hits through
+/// [`AppState::search_hits`] (bounded by [`SEARCH_HIT_LIMIT`]), and open one
+/// result with [`AppState::open_search_hit`].
 #[derive(Clone, Debug)]
 pub struct SearchUi {
     pub id: SearchId,
@@ -64,10 +65,113 @@ pub struct SearchUi {
     pub root: PathBuf,
     /// Matches received so far, in arrival order, at most [`SEARCH_HIT_LIMIT`].
     pub hits: Vec<cajonera_core::SearchHit>,
+    /// Categorized virtual list rows (section headers interleaved with ranked hits).
+    pub rows: Vec<crate::search_results::SearchRow>,
+    /// Monotonic version bumped whenever `rows` is rebuilt so virtual lists rekey.
+    pub rows_version: u64,
+    /// Path-keyed keyboard cursor in the search results list (always a hit, never a header).
+    pub cursor_path: Option<PathBuf>,
+    /// Viewport height of the search results scroll container, for PageUp/PageDown.
+    pub viewport_h: f32,
+    /// Visible row range reported by `virtual_rows`, for thumbnail planning.
+    pub visible_rows: std::ops::Range<usize>,
+    /// Whether visible image hits need a thumbnail scan on the next poll.
+    pub visible_dirty: bool,
     /// Once a nested hit arrives, the virtual list needs two-line rows.
     pub has_nested_hits: bool,
     pub done: bool,
     pub outcome: Option<SearchOutcome>,
+}
+
+impl SearchUi {
+    /// Start an empty search state for one recursive query.
+    pub fn new(id: SearchId, generation: Generation, query: String, root: PathBuf) -> Self {
+        Self {
+            id,
+            generation,
+            query,
+            root,
+            hits: Vec::new(),
+            rows: Vec::new(),
+            rows_version: 0,
+            cursor_path: None,
+            viewport_h: 0.0,
+            visible_rows: 0..0,
+            visible_dirty: true,
+            has_nested_hits: false,
+            done: false,
+            outcome: None,
+        }
+    }
+
+    /// Construct a search state with pre-populated hits and categorized rows (for tests).
+    #[cfg(test)]
+    pub fn with_hits(
+        id: SearchId,
+        generation: Generation,
+        query: String,
+        root: PathBuf,
+        hits: Vec<cajonera_core::SearchHit>,
+        done: bool,
+    ) -> Self {
+        let has_nested_hits = hits
+            .iter()
+            .any(|hit| hit.path.parent().is_some_and(|parent| parent != root));
+        let mut ui = Self::new(id, generation, query, root);
+        ui.hits = hits;
+        ui.has_nested_hits = has_nested_hits;
+        ui.done = done;
+        ui.rebuild_rows(|_| None);
+        ui
+    }
+
+    /// Rebuild categorized rows from `self.hits`, preserving per-category score ranking.
+    pub fn rebuild_rows<'a>(
+        &'a mut self,
+        mime_for: impl Fn(&'a cajonera_core::SearchHit) -> Option<&'a str>,
+    ) {
+        self.rows = crate::search_results::build_categorized_rows(&self.hits, mime_for);
+        self.rows_version = self.rows_version.wrapping_add(1);
+        self.visible_dirty = true;
+    }
+
+    /// Record the visible row range reported by `virtual_rows`; returns whether it changed.
+    pub fn set_visible_rows(&mut self, range: std::ops::Range<usize>) -> bool {
+        let range = range.start.min(range.end)..range.end;
+        if self.visible_rows == range {
+            return false;
+        }
+        self.visible_rows = range;
+        self.visible_dirty = true;
+        true
+    }
+
+    /// Take the pending thumbnail-scan flag for visible search hits.
+    pub fn take_visible_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.visible_dirty)
+    }
+
+    /// Visual row index of the current keyboard cursor, if any.
+    pub fn cursor_row(&self) -> Option<usize> {
+        let path = self.cursor_path.as_deref()?;
+        crate::search_results::row_index_for_path(&self.rows, &self.hits, path)
+    }
+
+    /// Move the keyboard cursor to visual `row` (must be a selectable `Hit` row)
+    /// and return its virtual-row key for scrolling into view.
+    pub fn set_cursor_row(&mut self, row: usize) -> Option<String> {
+        let hit_index = self.rows.get(row)?.hit_index()?;
+        let hit = self.hits.get(hit_index)?;
+        self.cursor_path = Some(hit.path.clone());
+        Some(hit.path.to_string_lossy().into_owned())
+    }
+
+    /// Record the scroll viewport height for PageUp/PageDown stepping.
+    pub fn update_viewport(&mut self, height: f32) {
+        if height.is_finite() && height > 0.0 && (height - self.viewport_h).abs() > 0.5 {
+            self.viewport_h = height;
+        }
+    }
 }
 
 /// One conflict the running operation is waiting on.
@@ -805,19 +909,10 @@ impl AppState {
         self.next_search = self.next_search.saturating_add(1);
         let id = SearchId(self.next_search);
         let generation = self.generations.next();
-        self.search = Some(SearchUi {
-            id,
-            generation,
-            query: text.clone(),
-            root: root.clone(),
-            has_nested_hits: false,
-            hits: Vec::new(),
-            done: false,
-            outcome: None,
-        });
+        self.search = Some(SearchUi::new(id, generation, text.clone(), root.clone()));
         if let Some(view) = self.shell.active_pane_mut() {
             view.toolbar.search.state = SearchState::Searching;
-            if view.toolbar.search.query.text != text {
+            if view.toolbar.search.query.text.trim() != text {
                 view.toolbar.search.query = rune::TextEdit::new(text.clone());
             }
         }
@@ -834,13 +929,15 @@ impl AppState {
         });
     }
 
-    /// Append one search batch, bounded.
+    /// Append one search batch, bounded, and rebuild categorized rows.
     pub fn push_search_hits(
         &mut self,
         id: SearchId,
         generation: Generation,
         hits: Vec<cajonera_core::SearchHit>,
     ) {
+        let active_pane = self.active_pane_id();
+        let files = active_pane.and_then(|pane| self.files.get(&pane));
         let Some(search) = &mut self.search else {
             return;
         };
@@ -857,6 +954,15 @@ impl AppState {
                 hit.path
                     .parent()
                     .is_some_and(|parent| parent != search.root)
+            });
+        }
+        if search.hits.len() != start {
+            search.rebuild_rows(|hit| {
+                files
+                    .filter(|f| f.location() == hit.path.parent())
+                    .and_then(|f| f.entries().iter().find(|e| e.path == hit.path))
+                    .and_then(|e| e.mime.as_ref())
+                    .map(|m| m.mime.as_str())
             });
         }
         self.shell.status.search_results = Some(search.hits.len() as u64);
@@ -900,6 +1006,14 @@ impl AppState {
             .unwrap_or(&[])
     }
 
+    /// Categorized rows (section headers + ranked hits) for the active search.
+    pub fn search_rows(&self) -> &[crate::search_results::SearchRow] {
+        self.search
+            .as_ref()
+            .map(|search| search.rows.as_slice())
+            .unwrap_or(&[])
+    }
+
     /// Query of the running (or last) search.
     pub fn search_query(&self) -> Option<&str> {
         self.search.as_ref().map(|search| search.query.as_str())
@@ -930,6 +1044,75 @@ impl AppState {
             }
         } else {
             self.open_external(&hit.path);
+        }
+        true
+    }
+
+    /// Navigate the active pane to the hit's parent folder (or the folder itself
+    /// for directories) and select the hit. Returns whether the index existed.
+    pub fn reveal_search_hit(&mut self, index: usize) -> bool {
+        let Some(hit) = self
+            .search
+            .as_ref()
+            .and_then(|search| search.hits.get(index))
+            .cloned()
+        else {
+            return false;
+        };
+        let target_dir = if hit.kind == cajonera_core::EntryKind::Dir {
+            hit.path.clone()
+        } else {
+            hit.path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| hit.path.clone())
+        };
+        self.clear_search();
+        if let Some(pane) = self.active_pane_id() {
+            self.open_path(pane, target_dir, true);
+            if hit.kind != cajonera_core::EntryKind::Dir
+                && let Some(files) = self.files.get_mut(&pane)
+            {
+                files.files_mut().selection.select_only(&hit.path);
+            }
+        }
+        true
+    }
+
+    /// Open one search result in a new tab: folders open directly, files open
+    /// their parent folder and select the file. Returns whether the index existed.
+    pub fn open_search_hit_in_new_tab(&mut self, index: usize) -> bool {
+        let Some(hit) = self
+            .search
+            .as_ref()
+            .and_then(|search| search.hits.get(index))
+            .cloned()
+        else {
+            return false;
+        };
+        let target_dir = if hit.kind == cajonera_core::EntryKind::Dir {
+            hit.path.clone()
+        } else {
+            hit.path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| hit.path.clone())
+        };
+        self.clear_search();
+        let view = self
+            .active_pane_id()
+            .and_then(|pane| self.pane(pane))
+            .map(|pane| pane.view)
+            .unwrap_or_default();
+        self.workspace.open_tab(&target_dir, view);
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+        if hit.kind != cajonera_core::EntryKind::Dir
+            && let Some(pane) = self.active_pane_id()
+            && let Some(files) = self.files.get_mut(&pane)
+        {
+            files.files_mut().selection.select_only(&hit.path);
         }
         true
     }
@@ -2476,16 +2659,12 @@ mod tests {
             "an unchanged folder is not resent to the window"
         );
         // Search mode is not a folder change: the title stays with the pane.
-        state.search = Some(SearchUi {
-            id: SearchId(1),
-            generation: Generation(1),
-            query: "needle".into(),
-            root: PathBuf::from("/elsewhere"),
-            has_nested_hits: false,
-            hits: Vec::new(),
-            done: false,
-            outcome: None,
-        });
+        state.search = Some(SearchUi::new(
+            SearchId(1),
+            Generation(1),
+            "needle".into(),
+            PathBuf::from("/elsewhere"),
+        ));
         assert_eq!(state.window_title(), "alpha — Cajoner\u{61}");
         assert!(!state.sync_window_title(&mut tx));
         // Navigating the active pane does retitle.
@@ -2649,16 +2828,12 @@ mod tests {
     #[test]
     fn search_hits_are_bounded_and_exposed_to_views() {
         let (mut state, _) = state_with_pane(&std::env::temp_dir().join("cajonera-search-test"));
-        state.search = Some(SearchUi {
-            id: SearchId(1),
-            generation: Generation(1),
-            query: "needle".into(),
-            root: std::env::temp_dir().join("cajonera-search-test"),
-            has_nested_hits: false,
-            hits: Vec::new(),
-            done: false,
-            outcome: None,
-        });
+        state.search = Some(SearchUi::new(
+            SearchId(1),
+            Generation(1),
+            "needle".into(),
+            std::env::temp_dir().join("cajonera-search-test"),
+        ));
         let hits: Vec<cajonera_core::SearchHit> = (0..(SEARCH_HIT_LIMIT + 10))
             .map(|index| cajonera_core::SearchHit {
                 path: PathBuf::from(format!("hit-{index}")),
@@ -2684,21 +2859,19 @@ mod tests {
         let dir = std::env::temp_dir().join("cajonera-hit-test");
         let (mut state, pane) = state_with_pane(&dir);
         let sub = dir.join("sub");
-        state.search = Some(SearchUi {
-            id: SearchId(1),
-            generation: Generation(1),
-            query: "sub".into(),
-            root: dir.clone(),
-            has_nested_hits: false,
-            hits: vec![cajonera_core::SearchHit {
+        state.search = Some(SearchUi::with_hits(
+            SearchId(1),
+            Generation(1),
+            "sub".into(),
+            dir.clone(),
+            vec![cajonera_core::SearchHit {
                 path: sub.clone(),
                 name: "sub".into(),
                 kind: cajonera_core::EntryKind::Dir,
                 score: 1,
             }],
-            done: true,
-            outcome: None,
-        });
+            true,
+        ));
 
         assert!(state.open_search_hit(0));
 

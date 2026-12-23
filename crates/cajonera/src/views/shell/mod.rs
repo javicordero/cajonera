@@ -1193,6 +1193,16 @@ mod tests {
                 rt.state.search.is_none(),
                 "turning it off returns to the current-level filter"
             );
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert_eq!(
+                rt.state.shell.panes[0].toolbar.search.query.text, "needlex ",
+                "trailing spaces typed while composing a multi-word query must not be stripped"
+            );
+            press(&mut rt, Key::Text("two".into()), rune::Mods::NONE);
+            assert_eq!(
+                rt.state.shell.panes[0].toolbar.search.query.text, "needlex two",
+                "multi-word recursive search queries keep spaces intact"
+            );
         });
     }
 
@@ -1276,13 +1286,12 @@ mod tests {
             let root = std::env::temp_dir().join("cajonera-shell-tests");
             let mut state = state_with_files().0;
             state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
-            state.search = Some(SearchUi {
-                id: SearchId(1),
-                generation: Generation(1),
-                query: "needle".into(),
-                root: root.clone(),
-                has_nested_hits: true,
-                hits: vec![
+            state.search = Some(SearchUi::with_hits(
+                SearchId(1),
+                Generation(1),
+                "needle".into(),
+                root.clone(),
+                vec![
                     cajonera_core::SearchHit {
                         path: root.join("docs").join("a.txt"),
                         name: "a.txt".into(),
@@ -1296,9 +1305,8 @@ mod tests {
                         score: 1,
                     },
                 ],
-                done: true,
-                outcome: None,
-            });
+                true,
+            ));
             let rt = runtime_with(state);
             assert!(rt.find("search/results").is_some());
             assert!(
@@ -1358,21 +1366,19 @@ mod tests {
             let root = std::env::temp_dir().join("cajonera-shell-tests");
             let mut state = state_with_files().0;
             state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("docs".to_owned());
-            state.search = Some(SearchUi {
-                id: SearchId(1),
-                generation: Generation(1),
-                query: "docs".into(),
-                root: root.clone(),
-                has_nested_hits: false,
-                hits: vec![cajonera_core::SearchHit {
+            state.search = Some(SearchUi::with_hits(
+                SearchId(1),
+                Generation(1),
+                "docs".into(),
+                root.clone(),
+                vec![cajonera_core::SearchHit {
                     path: root.join("docs"),
                     name: "docs".into(),
                     kind: cajonera_core::EntryKind::Dir,
                     score: 1,
                 }],
-                done: true,
-                outcome: None,
-            });
+                true,
+            ));
             let mut rt = runtime_with(state);
             assert!(rt.find("toolbar/search/exit").is_some());
             // Virtual rows key off the hit path, so drive the same state
@@ -1419,13 +1425,12 @@ mod tests {
                 shell: ShellView::sample(),
                 ..AppState::default()
             };
-            state.search = Some(SearchUi {
-                id: SearchId(1),
-                generation: Generation(1),
-                query: "needle".into(),
-                root: PathBuf::from("C:/root"),
-                has_nested_hits: true,
-                hits: (0..2000)
+            state.search = Some(SearchUi::with_hits(
+                SearchId(1),
+                Generation(1),
+                "needle".into(),
+                PathBuf::from("C:/root"),
+                (0..2000)
                     .map(|i| cajonera_core::SearchHit {
                         path: PathBuf::from(format!("C:/root/dir/file-{i}.txt")),
                         name: format!("file-{i}.txt").into(),
@@ -1433,9 +1438,8 @@ mod tests {
                         score: i as u32,
                     })
                     .collect(),
-                done: false,
-                outcome: None,
-            });
+                false,
+            ));
             let mut rt = runtime_with(state);
             assert!(
                 rt.find("search/results").is_some(),
@@ -1466,6 +1470,122 @@ mod tests {
                 rt.presented_focus_key(),
                 Some("toolbar/search"),
                 "focus returns to the search field"
+            );
+        });
+    }
+
+    #[test]
+    fn categorized_search_renders_headers_and_keyboard_skips_them() {
+        use crate::state::SearchUi;
+        use cajonera_core::{EntryKind, Generation, SearchHit, SearchId};
+
+        on_big_stack(|| {
+            let root = std::env::temp_dir().join("cajonera-categorized-search");
+            let mut state = state_with_files().0;
+            state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("item".to_owned());
+            let folder_path = root.join("item-folder");
+            let img_path = root.join("item.png");
+            let doc_path = root.join("sub").join("item.pdf");
+            state.search = Some(SearchUi::with_hits(
+                SearchId(1),
+                Generation(1),
+                "item".into(),
+                root.clone(),
+                vec![
+                    SearchHit {
+                        path: doc_path.clone(),
+                        name: "item.pdf".into(),
+                        kind: EntryKind::File,
+                        score: 30,
+                    },
+                    SearchHit {
+                        path: img_path.clone(),
+                        name: "item.png".into(),
+                        kind: EntryKind::File,
+                        score: 40,
+                    },
+                    SearchHit {
+                        path: folder_path.clone(),
+                        name: "item-folder".into(),
+                        kind: EntryKind::Dir,
+                        score: 20,
+                    },
+                ],
+                true,
+            ));
+
+            let mut rt = runtime_with(state);
+            // Category headers and per-category count badges are mounted in Dark theme.
+            for header_key in [
+                "search/category/folders",
+                "search/category/folders/count",
+                "search/category/images",
+                "search/category/images/count",
+                "search/category/documents",
+                "search/category/documents/count",
+            ] {
+                assert!(rt.find(header_key).is_some(), "missing {header_key}");
+            }
+            // Light theme renders the same headers without issues.
+            rt.state.theme_mode = theme::ThemeMode::Light;
+            let _ = rt.frame(0.0);
+            assert!(rt.find("search/category/folders").is_some());
+
+            // Pressing Down from the search field hands focus to search/results
+            // and selects the first hit (skipping the Folders header at row 0).
+            rt.update(|_, tx| tx.focus("toolbar/search", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Down, rune::Mods::NONE);
+            assert_eq!(rt.presented_focus_key(), Some("search/results"));
+            assert_eq!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.cursor_path.as_deref()),
+                Some(folder_path.as_path()),
+                "first Down lands on Folders hit, skipping header"
+            );
+
+            // Next Down skips the Images header and lands on item.png.
+            press(&mut rt, Key::Down, rune::Mods::NONE);
+            assert_eq!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.cursor_path.as_deref()),
+                Some(img_path.as_path()),
+                "second Down skips Images header"
+            );
+
+            // End jumps straight to the last hit (item.pdf); Home returns to item-folder.
+            press(&mut rt, Key::End, rune::Mods::NONE);
+            assert_eq!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.cursor_path.as_deref()),
+                Some(doc_path.as_path())
+            );
+            press(&mut rt, Key::Home, rune::Mods::NONE);
+            assert_eq!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.cursor_path.as_deref()),
+                Some(folder_path.as_path())
+            );
+
+            // Ctrl+Enter opens the selected folder hit in a new tab.
+            let tabs_before = rt.state.workspace.tab_count();
+            press(&mut rt, Key::Enter, rune::Mods::CTRL);
+            assert_eq!(
+                rt.state.workspace.tab_count(),
+                tabs_before + 1,
+                "Ctrl+Enter opens the hit in a new tab"
+            );
+            assert!(
+                rt.state.search.is_none(),
+                "opening in a new tab exits search mode"
             );
         });
     }

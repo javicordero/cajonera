@@ -22,7 +22,7 @@ use cajonera_core::{EntryKind, FileEntry, FsError, ListingState, MetaState, View
 
 use crate::state::{AppState, Startup};
 use crate::theme::{Appearance, ThemeMode};
-use crate::views::files::FilesPane;
+use crate::views::files::{FilesHost, FilesPane};
 use crate::views::shell::ShellView;
 
 /// A named scene: the CLI name and the function that builds its state.
@@ -35,6 +35,8 @@ pub const ALL: &[Scene] = &[
     ("large", large),
     ("error", error),
     ("files-light", files_light),
+    ("search-categorized", search_categorized),
+    ("search-categorized-light", search_categorized_light),
     ("preferences", preferences),
     ("drag-cascade", drag_cascade),
     ("kind-grouped", kind_grouped),
@@ -295,6 +297,93 @@ fn kind_scene(
     if let Some(kind) = drill {
         state.enter_kind(kind);
     }
+}
+
+fn search_categorized(state: &mut AppState) {
+    search_categorized_with(state, Appearance::Dark);
+}
+
+fn search_categorized_light(state: &mut AppState) {
+    search_categorized_with(state, Appearance::Light);
+}
+
+fn search_categorized_with(state: &mut AppState, appearance: Appearance) {
+    use crate::state::SearchUi;
+    use cajonera_core::{Generation, SearchHit, SearchId, SearchOutcome};
+
+    files_with(state, appearance);
+    let root = state
+        .workspace
+        .active_pane()
+        .map(|pane| pane.nav.current.clone())
+        .unwrap_or_else(|| fixture("files"));
+    state.recursive_search = true;
+    if let Some(bar) = state.shell.active_toolbar_mut() {
+        bar.search.query = rune::TextEdit::new("project".to_owned());
+    }
+
+    let make_hit = |rel: &str, kind: EntryKind, score: u32| {
+        let path = root.join(rel);
+        let name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        SearchHit {
+            path,
+            name,
+            kind,
+            score,
+        }
+    };
+
+    let hits = vec![
+        make_hit("project-alpha", EntryKind::Dir, 95),
+        make_hit("Clients/project-assets", EntryKind::Dir, 80),
+        make_hit("Media/project-hero.png", EntryKind::File, 92),
+        make_hit("Media/project-mockup.webp", EntryKind::File, 84),
+        make_hit("Docs/project-plan.pdf", EntryKind::File, 90),
+        make_hit("Docs/project-notes.md", EntryKind::File, 85),
+        make_hit("project-spec.docx", EntryKind::File, 78),
+        make_hit("Exports/project-demo.mp4", EntryKind::File, 88),
+        make_hit("Audio/project-theme.flac", EntryKind::File, 76),
+        make_hit("Backups/project-2026.tar.zst", EntryKind::File, 82),
+        make_hit("Build/project.bin", EntryKind::File, 60),
+    ];
+
+    let mut search = SearchUi::new(SearchId(1), Generation(1), "project".into(), root.clone());
+    search.has_nested_hits = true;
+    search.hits = hits;
+    search.rebuild_rows(|_| None);
+    // Highlight the first Image hit so the keyboard cursor state is visible.
+    let hero_path = root.join("Media/project-hero.png");
+    let mockup_path = root.join("Media/project-mockup.webp");
+    search.cursor_path = Some(hero_path.clone());
+    search.done = true;
+    search.outcome = Some(SearchOutcome::Completed {
+        errors: 0,
+        capped: false,
+    });
+    // Seed decoded thumbnails for the image hits so headless snapshots show real previews.
+    if let Some(pane) = state.active_pane_id()
+        && let Some(files) = state.files.get_mut(&pane)
+    {
+        let thumb_bytes = include_bytes!("../../../assets/icons/png/cajonera-64.png");
+        for (i, path) in [hero_path, mockup_path].into_iter().enumerate() {
+            let generation = Generation(900 + i as u64);
+            files
+                .files_mut()
+                .note_thumb_request(generation, path.clone());
+            files.files_mut().accept_thumb(
+                generation,
+                &path,
+                cajonera_core::ThumbKey(900 + i as u64),
+                thumb_bytes.to_vec(),
+                64,
+            );
+        }
+    }
+    state.shell.status.search_results = Some(search.hits.len() as u64);
+    state.search = Some(search);
 }
 
 /// The tree from the reference video: `Clients/2025/Invoices` on disk (so the
