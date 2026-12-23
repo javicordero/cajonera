@@ -49,8 +49,11 @@ fn load(
         notices.extend(file.issues().iter().take(4).map(ToString::to_string));
         mode = restore_mode(file.config());
         config = Some(file);
-        bookmarks =
-            cajonera_core::bookmarks::BookmarkStore::new(paths.bookmarks_file()).load_or_default();
+        bookmarks = if paths.bookmarks_file().exists() {
+            cajonera_core::bookmarks::BookmarkStore::new(paths.bookmarks_file()).load_or_default()
+        } else {
+            cajonera_core::bookmarks::BookmarkLibrary::starter()
+        };
         match Journal::recover(paths.state_dir()) {
             Ok(journal) => recovery = Some(journal),
             Err(error) => notices.push(format!("Could not read the operation journal: {error}")),

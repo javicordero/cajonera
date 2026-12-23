@@ -181,6 +181,19 @@ fn normalize_note(note: Option<String>) -> Option<String> {
 impl BookmarkLibrary {
     pub const SCHEMA: u32 = 1;
 
+    /// Default library for first-time users when no `bookmarks.json` exists yet.
+    pub fn starter() -> Self {
+        let mut lib = Self::default();
+        let _ = lib.add_bookmark(BookmarkDraft {
+            url: "https://github.com/javicordero".into(),
+            title: "javicordero · GitHub".into(),
+            collection: DEFAULT_COLLECTION.into(),
+            note: Some("My PC My Software repositories".into()),
+            tags: vec!["github".into(), "rust".into()],
+        });
+        lib
+    }
+
     /// Ensure collections list is deduplicated and includes every collection
     /// referenced by existing items.
     pub fn normalize(&mut self) {
@@ -572,5 +585,13 @@ mod tests {
         assert_eq!(lib.filter(None, "gpu").len(), 1);
         assert_eq!(lib.filter(None, "archlinux").len(), 1);
         assert_eq!(lib.filter(Some("Linux"), "rune").len(), 0);
+    }
+
+    #[test]
+    fn starter_library_includes_default_github_bookmark() {
+        let lib = BookmarkLibrary::starter();
+        assert_eq!(lib.total_count(), 1);
+        assert_eq!(lib.items[0].url, "https://github.com/javicordero");
+        assert_eq!(lib.items[0].domain(), "github.com");
     }
 }

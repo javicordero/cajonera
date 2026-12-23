@@ -191,6 +191,10 @@ fn files_with(state: &mut AppState, appearance: Appearance) {
 
     reset(state, &root, appearance);
     mount(state, entries, ListingState::Complete, None);
+    crate::views::shell::bookmarks::install(
+        state,
+        cajonera_core::bookmarks::BookmarkLibrary::starter(),
+    );
 }
 
 fn large(state: &mut AppState) {
