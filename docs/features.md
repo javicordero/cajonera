@@ -788,3 +788,11 @@ User-requested follow-ups, outside the normative specification above:
 - [ ] Record a comparison video: run the same search (same folder tree and query) in Windows Explorer and in Cajonera, timing each search from start to finished results. Requires a Windows environment for Explorer.
 - [ ] Review the Properties dialog on Plasma. Rune runtime tests cover the context menu, keyboard shortcut, metadata viewport, Copy Path and dismissal at two window sizes.
 - [ ] Validate Cajonera on native Windows. The x64 GNU target cross-compiles; runtime checks of the shell, associations and file attributes remain pending. No scope or date committed yet.
+
+---
+
+## Parked branches
+
+Prototypes implemented and kept on local branches/worktrees for possible future reuse, not merged into `main`:
+
+- **`feat/workspaces`** (virtual project collections): reference-only named collections (`[[workspaces]]` in `config.toml`) grouping arbitrary folders and files from any local path or mounted drive, with a sidebar section, context-menu/drag-and-drop pinning, unified pane view with off-thread metadata probing, missing-target handling, Dark/Light theme support, EN/ES localization, and headless `workspaces` / `workspaces-light` scenes. Discarded for now; worktree preserved locally.
