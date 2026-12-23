@@ -507,10 +507,25 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
         UiEvent::OpConflict(conflict) => {
             // The operation is blocked until the dialog answers: never resolve
             // silently here. One operation runs at a time, so one slot is enough.
+            let source_kind = conflict.metadata.source_kind;
+            let destination_kind = conflict.metadata.destination_kind;
+            let multiple_in_progress = state
+                .shell
+                .status
+                .operation
+                .as_ref()
+                .and_then(|op| op.total)
+                .is_some_and(|total| total > 1);
+            let multiple = state.op_multi.contains(&conflict.id.0)
+                || (!source_kind.is_some_and(cajonera_core::EntryKind::is_dir)
+                    && multiple_in_progress);
             state.conflict = Some(crate::state::ConflictUi {
                 id: conflict.id,
                 source: conflict.source,
                 destination: conflict.destination,
+                source_kind,
+                destination_kind,
+                multiple,
             });
             state.conflict_apply_to_all = false;
             true

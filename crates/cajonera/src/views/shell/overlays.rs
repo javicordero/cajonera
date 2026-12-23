@@ -1075,16 +1075,21 @@ pub(super) fn context_menu(
     menu: &MenuView,
     point: Option<(f32, f32)>,
     trigger: Option<&str>,
+    window_height: f32,
     appearance: theme::Appearance,
 ) -> El {
     let p = appearance.palette();
+    let max_h = if window_height > 0.0 {
+        (window_height - 24.0).max(200.0)
+    } else {
+        520.0
+    };
     let mut m = col()
         .key("overlay/menu")
         // Content-sized (at least the classic 240pt): the widest
         // label+shortcut row decides, so no item clips its shortcut.
         .min_w(240.0)
         .padding(4.0)
-        .gap(1.0)
         .radius(theme::RADIUS_LG)
         .fill(p.surface_overlay.ink())
         .border(1.0, p.border.ink())
@@ -1113,12 +1118,23 @@ pub(super) fn context_menu(
                 .py(4.0),
         );
     }
-    m.children(
-        menu.items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| menu_item(item, appearance, index)),
-    )
+    // Keep the scroll area strictly inside the opaque menu surface so the
+    // scrollbar wrapper never makes the outer popup background transparent.
+    let items = col()
+        .key("overlay/menu/items")
+        .gap(1.0)
+        .max_h(max_h)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .children(
+            menu.items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| menu_item(item, appearance, index)),
+        )
+        .scroll_bar_styled(p.scroll_bar_style());
+    m.child(items)
 }
 
 pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance, index: usize) -> El {
@@ -1279,61 +1295,149 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
         "conflict.destination",
         &[("path", conflict.destination.display().to_string())],
     );
-    let button = |key: &'static str, label: String, decision: ConflictDecision, primary: bool| {
-        text_button(
-            label,
-            appearance,
-            primary,
-            move |s: &mut AppState, _: &mut Tx| {
-                s.resolve_conflict(decision);
-            },
+    let can_merge = matches!(
+        (conflict.source_kind, conflict.destination_kind),
+        (
+            Some(cajonera_core::EntryKind::Dir),
+            Some(cajonera_core::EntryKind::Dir)
         )
-        .key(format!("conflict/{key}"))
+    );
+    let can_replace = match (conflict.source_kind, conflict.destination_kind) {
+        (Some(src), Some(dst)) => src.is_dir() == dst.is_dir(),
+        _ => true,
     };
 
-    let mut first = row().justify_end().gap(8.0);
-    first = first
-        .child(button(
+    let secondary = |key: &'static str, label: String, desc: String, decision: ConflictDecision| {
+        row()
+            .key(format!("conflict/{key}"))
+            .h(30.0)
+            .px(12.0)
+            .center_y()
+            .radius(theme::RADIUS_MD)
+            .fill(p.surface.ink())
+            .border(1.0, p.border_subtle.ink())
+            .focusable(true)
+            .role("button")
+            .label(label.clone())
+            .help(desc)
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(move |s: &mut AppState, _: &mut Tx| {
+                s.resolve_conflict(decision);
+            })
+            .child(txt(label, TYPE_SMALL_MEDIUM, p.text_primary.ink()))
+    };
+
+    let mut choices = row()
+        .key("conflict/options")
+        .w_full()
+        .gap(8.0)
+        .child(secondary(
             "skip",
             t("common.skip"),
+            t("conflict.skip_desc"),
             ConflictDecision::Skip,
-            false,
         ))
-        .child(button(
+        .child(secondary(
             "rename",
             t("ops.rename"),
+            t("conflict.rename_desc"),
             ConflictDecision::Rename,
-            false,
         ))
-        .child(button(
+        .child(secondary(
             "keep-both",
             t("common.keep_both"),
+            t("conflict.keep_both_desc"),
             ConflictDecision::KeepBoth,
-            false,
         ));
-    let mut second = row().justify_end().gap(8.0);
-    second = second
-        .child(button(
-            "cancel",
-            t("common.cancel"),
-            ConflictDecision::Cancel,
-            false,
-        ))
-        .child(button(
+    if can_merge {
+        choices = choices.child(secondary(
             "merge",
             t("common.merge"),
+            t("conflict.merge_desc"),
             ConflictDecision::Merge,
-            false,
-        ))
-        .child(
-            button(
-                "replace",
+        ));
+    }
+
+    let cancel = row()
+        .key("conflict/cancel")
+        .h(30.0)
+        .px(12.0)
+        .center_y()
+        .radius(theme::RADIUS_MD)
+        .focusable(true)
+        .role("button")
+        .label(t("common.cancel"))
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .on_press(|s: &mut AppState, _: &mut Tx| {
+            s.resolve_conflict(ConflictDecision::Cancel);
+        })
+        .child(txt(
+            t("common.cancel"),
+            TYPE_BODY_MEDIUM,
+            p.text_secondary.ink(),
+        ));
+
+    let replace = can_replace.then(|| {
+        row()
+            .key("conflict/replace")
+            .h(30.0)
+            .px(14.0)
+            .center_y()
+            .radius(theme::RADIUS_MD)
+            .fill(p.accent.ink())
+            .focusable(true)
+            .role("button")
+            .label(t("common.replace"))
+            .help(t("conflict.replace_desc"))
+            .hover_fill(p.accent_hover.ink())
+            .press_fill(p.accent_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .default_button()
+            .on_press(|s: &mut AppState, _: &mut Tx| {
+                s.resolve_conflict(ConflictDecision::Overwrite);
+            })
+            .child(txt(
                 t("common.replace"),
-                ConflictDecision::Overwrite,
-                true,
-            )
-            .default_button(),
+                TYPE_BODY_MEDIUM,
+                p.text_on_accent.ink(),
+            ))
+    });
+
+    let paths_card = col()
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(4.0)
+        .radius(theme::RADIUS_MD)
+        .fill(p.surface.ink())
+        .border(1.0, p.border_subtle.ink())
+        .child(
+            txt(source, TYPE_MONO, p.text_muted.ink())
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            txt(destination, TYPE_MONO, p.text_muted.ink())
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
         );
+
+    let mut footer = row().w_full().center_y().gap(8.0);
+    if conflict.multiple {
+        footer = footer.child(apply_all_toggle(s, appearance).grow(1.0));
+    } else {
+        footer = footer.child(el().grow(1.0));
+    }
+    footer = footer.child(cancel);
+    if let Some(replace) = replace {
+        footer = footer.child(replace);
+    }
 
     el().key("overlay/conflict")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -1346,9 +1450,9 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
         .child(
             col()
                 .key("conflict-dialog")
-                .w(480.0)
+                .w(520.0)
                 .padding(20.0)
-                .gap(10.0)
+                .gap(14.0)
                 .radius(theme::RADIUS_XL)
                 .fill(p.surface_overlay.ink())
                 .border(1.0, p.border.ink())
@@ -1357,17 +1461,34 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
                 .modal(true, |s: &mut AppState| s.cancel_conflict())
                 .child(
                     row()
-                        .gap(8.0)
+                        .w_full()
+                        .gap(10.0)
                         .center_y()
-                        .child(super::glyph(&icons::WARNING, 16.0, p.warning.ink()))
-                        .child(txt(title, TYPE_HEADING, p.text_primary.ink())),
+                        .child(
+                            row()
+                                .size(28.0, 28.0)
+                                .center()
+                                .radius(theme::RADIUS_MD)
+                                .fill(p.warning.ink().alpha(0.14))
+                                .child(super::glyph(&icons::WARNING, 15.0, p.warning.ink())),
+                        )
+                        .child(
+                            txt(title, TYPE_HEADING, p.text_primary.ink())
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .wrap(),
+                        ),
                 )
-                .child(txt(message, TYPE_BODY, p.text_secondary.ink()).wrap())
-                .child(txt(source, TYPE_MONO, p.text_muted.ink()).truncate())
-                .child(txt(destination, TYPE_MONO, p.text_muted.ink()).truncate())
-                .child(apply_all_toggle(s, appearance))
-                .child(first)
-                .child(second),
+                .child(
+                    txt(message, TYPE_BODY, p.text_secondary.ink())
+                        .w_full()
+                        .min_w(0.0)
+                        .wrap(),
+                )
+                .child(paths_card)
+                .child(choices)
+                .child(hairline(p.border_subtle.ink()))
+                .child(footer),
         )
 }
 
@@ -1422,16 +1543,23 @@ pub(super) fn toasts(list: &[ToastView], appearance: theme::Appearance) -> El {
     col()
         .key("overlay/toasts")
         .pin(None, None, Some(16.0), Some(16.0))
+        .w(360.0)
         .gap(8.0)
         .children(list.iter().take(3).map(|toast| {
-            row()
-                .w(320.0)
-                .padding(16.0)
+            col()
+                .w_full()
+                .padding(14.0)
                 .radius(theme::RADIUS_LG)
                 .fill(p.surface_overlay.ink())
                 .border(1.0, p.border.ink())
+                .clip_soft(0.0)
                 .role("status")
                 .label(toast.message.clone())
-                .child(txt(toast.message.clone(), TYPE_BODY, p.text_primary.ink()).wrap())
+                .child(
+                    txt(toast.message.clone(), TYPE_BODY, p.text_primary.ink())
+                        .w_full()
+                        .min_w(0.0)
+                        .wrap(),
+                )
         }))
 }

@@ -91,6 +91,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             menu,
             m.overlays.menu_point,
             m.overlays.menu_trigger.as_deref(),
+            s.window_height.get(),
             appearance,
         ));
     }

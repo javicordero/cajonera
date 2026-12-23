@@ -38,6 +38,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     // The OS appearance is only reachable from the view context at this Rune rev;
     // ThemeMode::System resolves against it in AppState::appearance.
     state.system_dark.set(cx.system_dark());
+    state.window_height.set(cx.window_size().1);
     // Hover enters instantly (Rune's default) and must also leave instantly:
     // a fading-out element would still be dimming while the pointer already
     // hovers the next one when moving fast across rows/buttons.
