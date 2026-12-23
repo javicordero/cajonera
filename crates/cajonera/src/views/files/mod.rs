@@ -649,6 +649,8 @@ pub struct FilesPane {
 
 /// Thumbnail requests one scan may queue (covers a full 1080p/1440p icon grid).
 pub const THUMB_REQUEST_LIMIT: usize = 128;
+/// Entries assumed visible while a pane's viewport has not been measured yet.
+const UNMEASURED_THUMB_WINDOW: usize = 48;
 /// Pending request correlations kept before the oldest are dropped.
 const THUMB_PENDING_CAP: usize = 512;
 
@@ -1191,6 +1193,21 @@ impl FilesPane {
     fn visible_entries(&self) -> Range<usize> {
         let len = self.entries().len();
         let range = if self.files.visible.is_empty() {
+            // A freshly mounted pane (new split, re-listed folder) has not been
+            // measured yet, and a re-list resets the reported window to empty
+            // without the view reporting it again. A 1x1 page would request only
+            // the first thumbnail, so assume a generous window until a real
+            // measurement arrives (the plan is bounded by THUMB_REQUEST_LIMIT).
+            let measured = match self.files.mode {
+                ViewMode::Grid => {
+                    self.files.grid.viewport.0 > 0.0 && self.files.grid.viewport.1 > 0.0
+                }
+                ViewMode::Details => self.files.details.viewport_h > 0.0,
+                ViewMode::List => self.files.list.viewport_h > 0.0,
+            };
+            if !measured {
+                return 0..UNMEASURED_THUMB_WINDOW.min(len);
+            }
             let page = match self.files.mode {
                 ViewMode::Grid => {
                     let grid = &self.files.grid;
@@ -2362,6 +2379,22 @@ mod tests {
         assert_eq!(wanted.len(), 2);
         assert_eq!(wanted[0], PathBuf::from("/tmp/f40.png"));
         assert_eq!(wanted[1], PathBuf::from("/tmp/f41.png"));
+    }
+
+    #[test]
+    fn unmeasured_grid_pane_requests_every_image_up_to_the_window() {
+        // A pane mounted by a layout switch has no measured viewport and its
+        // reported window was reset by the re-list: it must still ask for all of
+        // its first screenful, not just the first tile.
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Grid);
+        let entries: Vec<FileEntry> = (0..4)
+            .map(|i| image_entry(i, &format!("f{i}.png")))
+            .collect();
+        pane.set_entries(entries);
+        assert!(pane.files().visible.is_empty());
+        assert!(pane.files_mut().thumb_scan_due(1.0));
+        assert_eq!(pane.plan_thumb_requests(THUMB_REQUEST_LIMIT).len(), 4);
     }
 
     #[test]
