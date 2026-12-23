@@ -577,6 +577,7 @@ impl ShellView {
 
 /// The user's home directory, from the platform environment variable.
 pub(crate) mod cascade;
+pub mod clean;
 pub(crate) mod devices;
 pub(crate) mod favorites;
 pub(crate) mod icon_overrides;

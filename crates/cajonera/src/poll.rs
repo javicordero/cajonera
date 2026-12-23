@@ -52,6 +52,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     {
         changed |= crate::views::shell::trash::poll(state);
     }
+    changed |= crate::views::shell::clean::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::views::shell::icon_overrides::poll_icon_job(state);
     changed |= crate::views::shell::icon_overrides::poll_folder_icons(state);
@@ -455,6 +456,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             false
         }
         UiEvent::OpProgress(progress) => {
+            crate::views::shell::clean::on_op_progress(state, &progress);
             // Refresh the watcher suppression window: a long operation must keep
             // its own events out of the listing queue.
             if let Some(roots) = state.op_roots.get(&progress.id.0).cloned() {
@@ -501,6 +503,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             true
         }
         UiEvent::OpFinished(outcome) => {
+            crate::views::shell::clean::on_op_finished(state, &outcome);
             if let Some(roots) = state.op_roots.get(&outcome.id.0) {
                 for root in roots {
                     state.folder_sizes.changed(root);
@@ -621,6 +624,31 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             state.finish_search(id, generation, outcome);
             true
         }
+        UiEvent::CleanScanProgress {
+            id,
+            generation,
+            progress,
+        } => crate::views::shell::clean::on_progress(state, id, generation, progress),
+        UiEvent::CleanScanItem {
+            id,
+            generation,
+            item,
+        } => crate::views::shell::clean::on_item(state, id, generation, item),
+        UiEvent::CleanScanDone {
+            id,
+            generation,
+            outcome,
+        } => crate::views::shell::clean::on_done(state, id, generation, outcome),
+        UiEvent::HeavyScanItem {
+            id,
+            generation,
+            item,
+        } => crate::views::shell::clean::on_heavy_item(state, id, generation, item),
+        UiEvent::HeavyScanDone {
+            id,
+            generation,
+            outcome,
+        } => crate::views::shell::clean::on_heavy_done(state, id, generation, outcome),
         UiEvent::VolumesChanged(volumes) => {
             state.folder_sizes.invalidate();
             apply_volumes(state, &volumes);

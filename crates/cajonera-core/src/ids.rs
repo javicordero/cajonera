@@ -31,6 +31,9 @@ pub struct OpId(pub u64);
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct SearchId(pub u64);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct CleanScanId(pub u64);
+
 /// Cooperative cancellation flag checked between files, entries and copy chunks.
 #[derive(Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);

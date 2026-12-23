@@ -252,6 +252,8 @@ pub struct AppState {
     pub folder_sizes: crate::folder_sizes::Sizes,
     #[cfg(any(windows, target_os = "linux"))]
     pub trash: crate::views::shell::trash::Trash,
+    /// Free Up Space (Smart Clean) panel state.
+    pub clean: crate::views::shell::clean::CleanUi,
     /// "Throw to Trash" desktop overlay handle and pending selection.
     pub throw: crate::throw::ThrowUi,
     pub path_check: Option<

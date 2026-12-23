@@ -103,6 +103,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if s.trash.open {
         root = root.child(trash::view(s, appearance));
     }
+    if s.clean.open {
+        root = root.child(clean::view(s, appearance));
+    }
     if m.overlays.preferences.is_some() && !m.overlays.window.visible {
         return preferences::view(s, appearance);
     }
@@ -562,6 +565,7 @@ pub(super) fn text_button(
         .radius(theme::RADIUS_SM)
         .focusable(true)
         .role("button")
+        .cursor(rune::Cursor::Pointer)
         .label(label.clone())
         .fill(bg.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())

@@ -125,6 +125,9 @@ pub(crate) fn icon_button(
         .press_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .child(glyph(g, 16.0, fg.ink()));
+    if enabled {
+        button = button.cursor(rune::Cursor::Pointer);
+    }
     if toggled {
         button = button.fill(p.selection.ink());
     }
@@ -229,6 +232,11 @@ pub mod icons {
         TRASH,
         "trash",
         r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.2 4.5l.6 8.3c0 .4.4.7.8.7h4.8c.4 0 .8-.3.8-.7l.6-8.3M6.5 7v4M9.5 7v4" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/>"#
+    );
+    icon!(
+        CLEAN,
+        "clean",
+        r#"<path d="M13 2.5L8.5 7M6.8 5.8l3.4 3.4M6.8 5.8L2.6 10.5l2.9 2.9 4.7-4.2M4.3 12.1l2-2" stroke="currentColor" stroke-width="1.15" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         CHEVRON_RIGHT,

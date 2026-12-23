@@ -42,6 +42,10 @@ pub const ALL: &[Scene] = &[
     ("kind-grouped", kind_grouped),
     ("kind-drill", kind_drill),
     ("kind-grouped-light", kind_grouped_light),
+    ("clean", clean),
+    ("clean-light", clean_light),
+    ("clean-confirm", clean_confirm),
+    ("clean-heavy", clean_heavy),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -384,6 +388,117 @@ fn search_categorized_with(state: &mut AppState, appearance: Appearance) {
     }
     state.shell.status.search_results = Some(search.hits.len() as u64);
     state.search = Some(search);
+}
+
+fn clean_with(state: &mut AppState, appearance: Appearance, confirm: bool) {
+    use cajonera_core::clean::{CleanCategory, CleanItem, CleanPolicy, CleanTargetKind};
+
+    files_with(state, appearance);
+    state.clean.open = true;
+    state.clean.scanning = false;
+    state.clean.items = vec![
+        CleanItem {
+            id: "cargo-registry-cache".into(),
+            category: CleanCategory::DeveloperCaches,
+            kind: CleanTargetKind::CargoRegistryCache,
+            path: PathBuf::from("/home/demo/.cargo/registry/cache"),
+            bytes: 612 * 1024 * 1024,
+            item_count: 1_284,
+            policy: CleanPolicy::MoveToTrash,
+            partial: false,
+        },
+        CleanItem {
+            id: "firefox-cache".into(),
+            category: CleanCategory::AppCaches,
+            kind: CleanTargetKind::FirefoxCache,
+            path: PathBuf::from("/home/demo/.cache/mozilla/firefox"),
+            bytes: 284 * 1024 * 1024,
+            item_count: 3_410,
+            policy: CleanPolicy::MoveToTrash,
+            partial: false,
+        },
+        CleanItem {
+            id: "cajonera-thumbnails".into(),
+            category: CleanCategory::Thumbnails,
+            kind: CleanTargetKind::CajoneraThumbnails,
+            path: PathBuf::from("/home/demo/.cache/cajonera/thumbnails"),
+            bytes: 96 * 1024 * 1024,
+            item_count: 642,
+            policy: CleanPolicy::MoveToTrash,
+            partial: false,
+        },
+        CleanItem {
+            id: "trash".into(),
+            category: CleanCategory::Trash,
+            kind: CleanTargetKind::Trash,
+            path: PathBuf::from("/home/demo/.local/share/Trash/files"),
+            bytes: 418 * 1024 * 1024,
+            item_count: 19,
+            policy: CleanPolicy::EmptyTrash,
+            partial: false,
+        },
+    ];
+    state.clean.selected.clear();
+    state.clean.selected.insert("cargo-registry-cache".into());
+    state.clean.selected.insert("firefox-cache".into());
+    state.clean.selected.insert("cajonera-thumbnails".into());
+    if confirm {
+        state.clean.selected.insert("trash".into());
+        state.clean.confirm_open = true;
+    }
+}
+
+fn clean(state: &mut AppState) {
+    clean_with(state, Appearance::Dark, false);
+}
+
+fn clean_light(state: &mut AppState) {
+    clean_with(state, Appearance::Light, false);
+}
+
+fn clean_confirm(state: &mut AppState) {
+    clean_with(state, Appearance::Dark, true);
+}
+
+fn clean_heavy(state: &mut AppState) {
+    use crate::views::shell::clean::CleanTab;
+    use cajonera_core::clean::{HeavyItem, HeavyItemKind};
+
+    files_with(state, Appearance::Dark);
+    state.clean.open = true;
+    state.clean.tab = CleanTab::Heavy;
+    state.clean.heavy_scanned = true;
+    state.clean.heavy_scanning = false;
+    state.clean.heavy_items = vec![
+        HeavyItem {
+            id: "heavy:rust-target".into(),
+            kind: HeavyItemKind::RustTarget,
+            name: "old-engine/target".into(),
+            path: PathBuf::from("/home/demo/Projects/old-engine/target"),
+            bytes: 4_850_000_000,
+            item_count: 6_412,
+            age_days: 74,
+        },
+        HeavyItem {
+            id: "heavy:iso".into(),
+            kind: HeavyItemKind::LargeDownload,
+            name: "archlinux-2026.10.01-x86_64.iso".into(),
+            path: PathBuf::from("/home/demo/Downloads/archlinux-2026.10.01-x86_64.iso"),
+            bytes: 1_240_000_000,
+            item_count: 1,
+            age_days: 52,
+        },
+        HeavyItem {
+            id: "heavy:node-modules".into(),
+            kind: HeavyItemKind::NodeModules,
+            name: "landing-v1/node_modules".into(),
+            path: PathBuf::from("/home/demo/Projects/landing-v1/node_modules"),
+            bytes: 685_000_000,
+            item_count: 18_920,
+            age_days: 41,
+        },
+    ];
+    state.clean.heavy_selected.clear();
 }
 
 /// The tree from the reference video: `Clients/2025/Invoices` on disk (so the

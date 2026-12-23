@@ -18,6 +18,8 @@ pub enum SidebarGlyph {
     Folder,
     /// A mounted device.
     Drive,
+    /// Free Up Space (Smart Clean).
+    Clean,
     /// The trash.
     Trash,
 }
@@ -28,6 +30,7 @@ impl SidebarGlyph {
         match self {
             Self::Folder => &icons::FOLDER,
             Self::Drive => &icons::DRIVE,
+            Self::Clean => &icons::CLEAN,
             Self::Trash => &icons::TRASH,
         }
     }
@@ -231,6 +234,17 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
 
     if let Some(capacity) = &m.capacity {
         root = root.child(capacity_hint(capacity, appearance));
+    }
+
+    {
+        let clean = SidebarRowView {
+            id: "clean".into(),
+            label: t("nav.sidebar.clean"),
+            glyph: SidebarGlyph::Clean,
+            active: s.clean.open,
+            ..Default::default()
+        };
+        root = root.child(row_view(s, &clean, s.clean.open, appearance, "tools"));
     }
 
     #[cfg(any(windows, target_os = "linux"))]
@@ -458,6 +472,7 @@ fn row_view(
     } else {
         p.text_secondary
     };
+    let is_clean = r.glyph == SidebarGlyph::Clean;
     #[cfg(any(windows, target_os = "linux"))]
     let trash = r.glyph == SidebarGlyph::Trash;
     let disabled = r.disabled;
@@ -478,7 +493,16 @@ fn row_view(
         .press_fill(p.surface_active.ink())
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .cursor(if disabled {
+            rune::Cursor::Default
+        } else {
+            rune::Cursor::Pointer
+        })
         .on_press(move |s: &mut AppState, _: &mut Tx| {
+            if is_clean {
+                super::shell::clean::open(s);
+                return;
+            }
             #[cfg(any(windows, target_os = "linux"))]
             if trash {
                 super::shell::trash::open(s);

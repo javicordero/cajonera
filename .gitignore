@@ -37,3 +37,6 @@ Desktop.ini
 # Release packaging output
 packaging/out/
 packaging/linux/out/
+
+# Local demo / social videos (never committed)
+videos/
