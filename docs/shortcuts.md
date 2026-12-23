@@ -14,7 +14,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 **Implemented**
 
-- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview.
+- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
@@ -140,6 +140,9 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Toggle orientation | `Shift+F3` | view menu | `Ctrl+W s` | v1 | Horizontal ↔ vertical. |
 | Focus first pane | `Alt+1` | click | `Ctrl+W h` | v1 | |
 | Focus second pane | `Alt+2` | click | `Ctrl+W l` | v1 | |
+| Split right / down | `Alt+Shift+Right` / `Alt+Shift+Down` | Layouts popover | — | v1 | Up to four panes. |
+| Close pane | `Alt+Shift+W` | Layouts popover | — | v1 | |
+| Layout presets | `Alt+Shift+U` / `V` / `H` / `T` / `C` | Layouts popover | — | v1 | Single, dual vertical, dual horizontal, three panes, quad. |
 | Resize divider | `←/→` (or `↑/↓`) when divider focused | drag | `Ctrl+W =` | fixed | F6 reaches the divider; arrows resize, double-click resets 50/50. |
 
 ## 6. Search bar and results
