@@ -139,6 +139,8 @@ pub struct DragCascade {
     pub window_w: f32,
     /// Latest laid-out rects of folder anchor elements, by anchor key.
     pub anchor_rects: std::collections::HashMap<String, [f32; 4]>,
+    /// The last poll found no app drag behind this state.
+    orphaned: bool,
 }
 
 impl DragCascade {
@@ -159,6 +161,7 @@ impl DragCascade {
         self.dragging.clear();
         self.insert = None;
         self.anchor_rects.clear();
+        self.orphaned = false;
     }
 }
 
@@ -455,12 +458,21 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
 
     // A drag can end without a source callback (window focus loss, external
     // handoff edge cases): never leave panels floating outside a drag session.
+    // On release Rune can poll before it delivers the drop, so the panels must
+    // outlive that first poll or the pane underneath receives the files.
     if state.drag.is_active() && tx.active_app_drag().is_none() {
-        restore_dragged_paths(state);
-        state.drag.clear();
-        sync_hover(state);
-        animated = true;
-        changed = true;
+        if state.drag.orphaned {
+            restore_dragged_paths(state);
+            state.drag.clear();
+            sync_hover(state);
+            animated = true;
+            changed = true;
+        } else {
+            state.drag.orphaned = true;
+            tx.wake_after(Duration::from_millis(50));
+        }
+    } else {
+        state.drag.orphaned = false;
     }
 
     if let Some(pending) = &state.drag.pending {
