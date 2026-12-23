@@ -377,12 +377,11 @@ fn search_categorized_with(state: &mut AppState, appearance: Appearance) {
             files
                 .files_mut()
                 .note_thumb_request(generation, path.clone());
-            files.files_mut().accept_thumb(
+            files.files_mut().accept_thumb_png(
                 generation,
                 &path,
                 cajonera_core::ThumbKey(900 + i as u64),
-                thumb_bytes.to_vec(),
-                64,
+                thumb_bytes,
             );
         }
     }

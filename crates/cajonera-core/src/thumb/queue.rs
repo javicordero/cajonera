@@ -194,12 +194,15 @@ impl ThumbQueue {
 
     /// Blocks until a non-stale request is available. Returns \`None\` once the queue is
     /// closed and drained.
+    ///
+    /// Visible requests are popped LIFO so the most recently scrolled-into-view tiles
+    /// decode ahead of rows the user already scrolled past.
     pub fn pop(&self) -> Option<ThumbRequest> {
         let mut state = self.state.lock();
         loop {
             if let Some(request) = state
                 .visible
-                .pop_front()
+                .pop_back()
                 .or_else(|| state.background.pop_front())
             {
                 state.queued.remove(&request.key);
@@ -323,6 +326,17 @@ mod tests {
             ThumbClass::Px128,
             Generation(generation),
         )
+    }
+
+    #[test]
+    fn visible_requests_prioritize_most_recent_scroll_window() {
+        let queue = ThumbQueue::new(8);
+        assert_eq!(queue.push(request(1, 1)), PushOutcome::Queued);
+        assert_eq!(queue.push(request(2, 2)), PushOutcome::Queued);
+        assert_eq!(queue.push(request(3, 3)), PushOutcome::Queued);
+        assert_eq!(queue.pop().unwrap().key, ThumbKey(3));
+        assert_eq!(queue.pop().unwrap().key, ThumbKey(2));
+        assert_eq!(queue.pop().unwrap().key, ThumbKey(1));
     }
 
     #[test]

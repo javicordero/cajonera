@@ -163,6 +163,7 @@ pub fn thumbnail(
         .ok_or_else(|| ThumbError::Decode("invalid thumbnail response".into()))?;
     Ok(RenderedThumb {
         bytes,
+        rgba: Vec::new(),
         width,
         height,
     })

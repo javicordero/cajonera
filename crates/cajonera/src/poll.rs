@@ -76,12 +76,14 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= crate::folder_sizes::poll(state, tx);
+    // Queuing background thumbnail commands does not alter rendered UI state;
+    // avoid forcing an extra layout+paint frame until `ThumbReady` actually arrives.
     if state.search.is_some() {
-        changed |= request_visible_search_thumbnails(state, tx);
+        let _ = request_visible_search_thumbnails(state, tx);
     } else {
-        changed |= request_visible_thumbnails(state, tx);
+        let _ = request_visible_thumbnails(state, tx);
     }
-    changed |= request_inspector_thumbnail(state, tx);
+    let _ = request_inspector_thumbnail(state, tx);
     // The window title follows the active pane's folder (Alt-Tab/taskbar);
     // sync_window_title only calls set_title when the folder actually changed.
     state.sync_window_title(tx);
@@ -592,8 +594,10 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
         UiEvent::ThumbReady {
             generation,
             key,
-            bytes,
-            size,
+            width,
+            height,
+            rgba,
+            ..
         } => {
             // The result carries the request generation, not the path: route it
             // back to the entry that asked for it (a path may be pending in more
@@ -602,7 +606,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 if let Some(path) = files.files().pending_path(generation) {
                     return files
                         .files_mut()
-                        .accept_thumb(generation, &path, key, bytes, size);
+                        .accept_thumb(generation, &path, key, width, height, rgba);
                 }
             }
             false
@@ -710,13 +714,19 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
     if !due {
         return false;
     }
-    let (class, wanted) = match state.files.get_mut(&pane) {
-        Some(files) => (
-            files.files().wanted_thumb_class(scale),
-            files.plan_thumb_requests(crate::views::files::THUMB_REQUEST_LIMIT),
-        ),
+    let (class, wanted, cancel_stale) = match state.files.get_mut(&pane) {
+        Some(files) => {
+            let class = files.files().wanted_thumb_class(scale);
+            let wanted = files.plan_thumb_requests(crate::views::files::THUMB_REQUEST_LIMIT);
+            let cancel_stale = files.files_mut().take_thumb_cancel_needed();
+            (class, wanted, cancel_stale)
+        }
         None => return false,
     };
+    if cancel_stale {
+        let floor = state.generations.next();
+        state.send(Command::CancelThumbsBefore { generation: floor });
+    }
     if wanted.is_empty() {
         return false;
     }
@@ -1405,7 +1415,6 @@ mod tests {
     #[test]
     fn visible_search_image_thumbnails_are_requested_and_routed_back() {
         use crate::state::SearchUi;
-        use crate::views::files::TEST_PNG_1X1;
         use cajonera_core::{EntryKind, SearchHit, SearchId};
         use std::path::PathBuf;
 
@@ -1457,7 +1466,9 @@ mod tests {
             UiEvent::ThumbReady {
                 generation,
                 key: cajonera_core::ThumbKey(generation.0),
-                bytes: TEST_PNG_1X1.to_vec(),
+                width: 1,
+                height: 1,
+                rgba: vec![0, 0, 0, 0],
                 size: 1,
             },
         );
@@ -1486,8 +1497,6 @@ mod tests {
 
     #[test]
     fn visible_thumbnails_are_requested_once_and_routed_back() {
-        use crate::views::files::TEST_PNG_1X1;
-
         let mut state = state_with_pane();
         {
             let files = state.files_pane_mut();
@@ -1517,7 +1526,9 @@ mod tests {
                 UiEvent::ThumbReady {
                     generation,
                     key: cajonera_core::ThumbKey(generation.0),
-                    bytes: TEST_PNG_1X1.to_vec(),
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0, 0, 0, 0],
                     size: 1,
                 },
             );

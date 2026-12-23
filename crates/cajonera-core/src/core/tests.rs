@@ -554,11 +554,18 @@ fn thumbnails_are_produced_on_demand() {
         matches!(event, UiEvent::ThumbReady { .. })
     });
     let ready = events.iter().find_map(|event| match event {
-        UiEvent::ThumbReady { bytes, size, .. } => Some((bytes.len(), *size)),
+        UiEvent::ThumbReady {
+            width,
+            height,
+            rgba,
+            size,
+            ..
+        } => Some((*width, *height, rgba.len(), *size)),
         _ => None,
     });
-    let (len, _size) = ready.expect("ThumbReady");
-    assert!(len > 0);
+    let (width, height, len, _size) = ready.expect("ThumbReady");
+    assert!(width > 0 && height > 0);
+    assert_eq!(len, width as usize * height as usize * 4);
 }
 
 #[test]

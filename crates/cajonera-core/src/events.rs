@@ -385,6 +385,11 @@ pub enum Command {
         class: ThumbClass,
         generation: Generation,
     },
+    /// Cancel every queued thumbnail request older than `generation` (scroll jump,
+    /// directory change or icon-size change).
+    CancelThumbsBefore {
+        generation: Generation,
+    },
     RefreshVolumes,
     /// The window became visible or hidden; the watcher pauses its polling fallback
     /// while hidden and revalidates with one rescan when shown again.
@@ -437,7 +442,9 @@ pub enum UiEvent {
     ThumbReady {
         generation: Generation,
         key: ThumbKey,
-        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
         size: u32,
     },
     SearchBatch {

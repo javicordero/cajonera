@@ -28,6 +28,7 @@ enum ThumbIntake {
         class: ThumbClass,
         generation: Generation,
     },
+    CancelBefore(Generation),
 }
 
 /// Front-end of the thumbnail subsystem. Dropping it stops the host thread and the
@@ -39,7 +40,7 @@ pub(crate) struct ThumbHost {
 
 impl ThumbHost {
     pub(crate) fn start(config: &Config, shared: Arc<Shared>) -> Result<Self, CoreError> {
-        let (intake, requests) = bounded(64);
+        let (intake, requests) = bounded(256);
         let cache_root = config.thumb_cache.clone();
         let service_config = ThumbServiceConfig {
             workers: config.thumbnail_threads,
@@ -85,6 +86,13 @@ impl ThumbHost {
         }
     }
 
+    /// Cancel every queued thumbnail request older than `generation`.
+    pub(crate) fn cancel_before(&self, generation: Generation) {
+        if let Some(intake) = &self.intake {
+            let _ = intake.try_send(ThumbIntake::CancelBefore(generation));
+        }
+    }
+
     pub(crate) fn shutdown(&mut self) {
         self.intake.take();
         if let Some(thread) = self.thread.take() {
@@ -111,9 +119,10 @@ fn thumb_host(
         return;
     };
 
-    let (results_tx, results_rx) = bounded(64);
+    let (results_tx, results_rx) = bounded(128);
     let mut results_sender = Some(results_tx);
     let mut service: Option<ThumbService> = None;
+    let mut cancel_before: Option<Generation> = None;
     let mut intake_open = true;
     let mut results_open = true;
 
@@ -133,12 +142,34 @@ fn thumb_host(
         };
         match incoming {
             Incoming::Intake(Some(request)) => {
+                if let ThumbIntake::CancelBefore(generation) = request {
+                    cancel_before =
+                        Some(cancel_before.map_or(generation, |current| current.max(generation)));
+                    if let Some(service) = &service {
+                        service.cancel_before(generation);
+                    }
+                    continue;
+                }
+                let req_generation = match &request {
+                    ThumbIntake::Key { generation, .. } | ThumbIntake::Path { generation, .. } => {
+                        *generation
+                    }
+                    ThumbIntake::CancelBefore(_) => unreachable!(),
+                };
+                if cancel_before.is_some_and(|floor| req_generation < floor) {
+                    continue;
+                }
                 if service.is_none() {
                     let Some(results) = results_sender.take() else {
                         continue;
                     };
                     match ThumbService::start(&cache_root, config.clone(), results) {
-                        Ok(started) => service = Some(started),
+                        Ok(started) => {
+                            if let Some(floor) = cancel_before {
+                                started.cancel_before(floor);
+                            }
+                            service = Some(started);
+                        }
                         Err(error) => {
                             tracing::warn!(%error, "thumbnail workers unavailable");
                             for _ in intake {}
@@ -171,6 +202,7 @@ fn thumb_host(
                             service.request(ThumbRequest::visible(key, source, class, generation));
                         }
                     }
+                    ThumbIntake::CancelBefore(_) => unreachable!(),
                 }
             }
             Incoming::Intake(None) => {
@@ -192,11 +224,20 @@ fn thumb_host(
 }
 
 fn forward_thumb(shared: &Shared, result: ThumbResult) {
-    if let ThumbOutcome::Ready { bytes, size } = result.outcome {
+    if let ThumbOutcome::Ready {
+        width,
+        height,
+        rgba,
+        size,
+        ..
+    } = result.outcome
+    {
         shared.try_send(UiEvent::ThumbReady {
             generation: result.generation,
             key: result.key,
-            bytes,
+            width,
+            height,
+            rgba,
             size,
         });
     }

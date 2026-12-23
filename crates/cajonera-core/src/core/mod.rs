@@ -76,7 +76,11 @@ impl Default for Config {
             command_queue: 256,
             event_queue: 2048,
             listing_threads: parallelism.saturating_sub(1).clamp(2, 4),
-            thumbnail_threads: parallelism.clamp(1, 2),
+            thumbnail_threads: if parallelism <= 2 {
+                parallelism.max(1)
+            } else {
+                (parallelism / 2).clamp(2, crate::thumb::MAX_WORKERS)
+            },
             thumbnail_renderer: crate::thumb::render_thumbnail,
             thumb_cache: None,
             state_dir: None,
@@ -352,6 +356,7 @@ impl Dispatcher {
                 class,
                 generation,
             } => self.thumb.request_path(source, class, generation),
+            Command::CancelThumbsBefore { generation } => self.thumb.cancel_before(generation),
             Command::RefreshVolumes => self.refresh_volumes(),
             Command::SetVisible { visible } => {
                 self.visible = visible;
