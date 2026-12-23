@@ -50,3 +50,10 @@ Both files are 1200 × 1298 px, RGBA. SHA-256:
   `7a6e773b580b2b3edd3f54ee6f94c2992a151e3af8eaa20d7036d1fef8cd1535`
 - `desktop-es.png` (138199 bytes):
   `78041ae990f286f4f21beed8a4a8dfb51f5ae1cba5a2b1cacda03af317874f49`
+
+## `features/`
+
+Animations for the "Highlights" section of both READMEs, all with demo data.
+`highlights`, `cascade`, `sidebar`, `space` and `throw` are cropped from the
+project's demo videos; `panes` chains headless snapshots of the five layout
+presets.

@@ -9,6 +9,20 @@ Scope: a reproducible baseline, not a target-machine validation.
 > validate the target. They exist to catch regressions and to show where time
 > goes before the target machine can be measured.
 
+## 0.3.0 check (2026-12-24)
+
+Same Windows development machine, release build with `rune/tooling`, real
+window on a demo scene, 6 launches per scene, idle sampled over 15 s after the
+sixth launch. Not the target machine.
+
+| scene | first frame p50 (range) | RSS idle | private | CPU idle |
+|---|---|---|---|---|
+| `files` | 235 ms (226-290) | 115.5 MiB | 105.1 MiB | 0.10% |
+| `large` (10k entries) | 228 ms (221-246) | 121.2 MiB | 109.4 MiB | 0.10% |
+
+The first frame is much slower than the 32-42 ms of the 2026-12-11 baseline
+below and exceeds its 100 ms budget. The cause has not been investigated.
+
 ## What was measured
 
 | Question | Measurement | Unit |

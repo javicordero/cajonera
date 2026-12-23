@@ -2,7 +2,7 @@
 
 Packaging for Cajonera on Linux and Windows x64, following the common
 desktop pattern used by Capturador, Marco and Cacharrito. Releases are
-published from tags matching the workspace version (0.2.0 is current; v1 is
+published from tags matching the workspace version (0.3.0 is current; v1 is
 still in development). The product target remains Arch Linux + KDE Plasma +
 Wayland.
 
@@ -69,8 +69,8 @@ platforms on stable tags and publishes them together with
 packages plus the Windows installer on pushes to `main`, pull requests and
 manual dispatches.
 
-The repository is currently private; the workflow only sets the updater feed
-URL when the repository is public, so credentials never ship in a binary.
+The workflow only sets the updater feed
+URL when the repository is public, as it is now, so credentials never ship in a binary.
 Managed installs recognized by the updater are `~/.local/bin/cajonera` on
 Linux and `%LOCALAPPDATA%\Programs\cajonera` on Windows. System `.deb`
 packages and the AppImage stay outside the built-in updater.
