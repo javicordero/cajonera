@@ -112,8 +112,6 @@ pub enum MenuCmd {
     Refresh,
     /// Empty the internal clipboard.
     ClearClipboard,
-    /// Pin the target folder to Favorites, or unpin it when already pinned.
-    ToggleFavorite,
     /// Open the dialog to create a new custom sidebar section.
     NewSidebarSection,
     /// Open the dialog to rename the custom sidebar section named by `arg`.
@@ -286,13 +284,15 @@ pub enum NameKind {
     RenameSidebarSection(String),
 }
 
-/// The single-field dialog behind Rename and New Folder/File.
+/// The dialog behind Rename, New Folder/File, and custom sidebar section creation/editing.
 #[derive(Clone, Debug, Default)]
 pub struct NameDialog {
     /// Commit target.
     pub kind: NameKind,
     /// Text being typed.
     pub text: rune::TextEdit,
+    /// Optional built-in icon id (used by custom sidebar sections).
+    pub icon: Option<String>,
 }
 
 impl NameDialog {
@@ -303,7 +303,7 @@ impl NameDialog {
             NameKind::NewFile => t("ops.new_file"),
             NameKind::Rename(_) => t("dialog.rename.title"),
             NameKind::NewSidebarSection => t("sidebar.new_section"),
-            NameKind::RenameSidebarSection(_) => t("sidebar.rename_section"),
+            NameKind::RenameSidebarSection(_) => t("sidebar.edit_section"),
         }
     }
 }
@@ -482,7 +482,6 @@ impl ShellView {
         for section in &mut self.sidebar.sections {
             match section.id.as_str() {
                 "devices" => section.title = t("nav.sidebar.devices"),
-                "favorites" => section.title = t("nav.sidebar.favorites"),
                 "bookmarks" => {
                     section.title = t("nav.sidebar.bookmarks");
                     if let Some(first) =
@@ -540,7 +539,7 @@ impl ShellView {
             },
         };
         v.panes = vec![pane];
-        v.sidebar = path::favorites_sidebar(&[]);
+        v.sidebar = path::default_sidebar();
         v
     }
 
@@ -616,7 +615,6 @@ pub(crate) mod bookmarks;
 pub(crate) mod cascade;
 pub mod clean;
 pub(crate) mod devices;
-pub(crate) mod favorites;
 pub(crate) mod icon_overrides;
 mod keys;
 mod layout;
@@ -628,8 +626,8 @@ pub(crate) mod sidebar_sections;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod trash;
 
-pub(crate) fn discover_sidebar(favorites: &[PathBuf]) -> sidebar::SidebarView {
-    path::favorites_sidebar(favorites)
+pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
+    path::default_sidebar()
 }
 
 use self::path::{folder_label, path_segments};
@@ -1884,27 +1882,13 @@ mod tests {
     }
 
     #[test]
-    fn favorites_sidebar_lists_only_the_pinned_folders() {
-        let pinned = [PathBuf::from("/tmp/cajonera-pinned")];
-        let landed = path::favorites_sidebar(&pinned);
-        assert_eq!(landed.sections.len(), 1, "only Favorites at startup");
-        let section = &landed.sections[0];
-        assert_eq!(section.id, "favorites");
-        assert_eq!(section.rows.len(), 1);
-        assert_eq!(section.rows[0].label, "cajonera-pinned");
-        assert_eq!(
-            section.rows[0].tooltip.as_deref(),
-            Some("/tmp/cajonera-pinned")
-        );
-        assert_eq!(landed.active.as_deref(), Some("/tmp/cajonera-pinned"));
-
-        let empty = path::favorites_sidebar(&[]);
-        assert_eq!(
-            empty.sections.len(),
-            1,
-            "the section stays as a drop target"
-        );
-        assert!(empty.sections[0].rows.is_empty());
+    fn default_sidebar_starts_with_favorites_star_section() {
+        let empty = path::default_sidebar();
+        assert_eq!(empty.sections.len(), 1, "only default Favorites at startup");
+        let section = &empty.sections[0];
+        assert_eq!(section.id, "custom:favorites");
+        assert_eq!(section.icon.as_deref(), Some("star"));
+        assert!(section.rows.is_empty());
     }
     fn menu_keys(menu: &MenuView) -> Vec<&str> {
         menu.items.iter().map(|item| item.key.as_str()).collect()
@@ -2026,8 +2010,10 @@ mod tests {
                 "single file offers Open with"
             );
             assert!(
-                !menu_item(&menu, "favorite").enabled,
-                "files cannot be favorited"
+                !menu_keys(&menu)
+                    .iter()
+                    .any(|k| k.starts_with("section-toggle-")),
+                "files cannot be pinned to sidebar sections"
             );
             assert!(menu_item(&menu, "properties").enabled);
             assert!(
@@ -2296,6 +2282,13 @@ mod tests {
                 .files_mut()
                 .selection
                 .select_only(&root.join("a.txt"));
+            let mut state = state;
+            let cfg_dir = root.join(".cfg");
+            std::fs::create_dir_all(&cfg_dir).unwrap();
+            state.config = Some(cajonera_core::config::ConfigFile::load(
+                cfg_dir.join("config.toml"),
+            ));
+            sidebar_sections::ensure_defaults_and_rebuild(&mut state);
             state.files.get_mut(&pane).unwrap().set_mode(ViewMode::List);
             let mut rt = runtime_with(state);
             let row = format!("list/{}", root.join("sub").display());
@@ -2309,8 +2302,9 @@ mod tests {
                 .as_ref()
                 .expect("secondary click on a folder row opens the menu");
             assert!(
-                menu_item(menu, "favorite").enabled,
-                "folder offers favorites"
+                menu_keys(menu).iter().any(|k| k.contains("favorites")),
+                "folder offers default Favorites section: {:?}",
+                menu_keys(menu)
             );
             assert!(
                 menu_item(menu, "change-icon").enabled,
@@ -2830,12 +2824,14 @@ mod tests {
             std::fs::write(&source, b"hello").unwrap();
 
             let mut state = drag_state(root, vec![entry(0, source.clone())]);
-            state.shell.sidebar = discover_sidebar(std::slice::from_ref(&favorite));
+            state.shell.sidebar = discover_sidebar();
+            state.shell.sidebar.sections[0].rows =
+                sidebar_sections::folder_rows(std::slice::from_ref(&favorite));
             let mut rt = runtime_with(state);
             let source_key = format!("details/{}", source.display());
             start_drag_from(&mut rt, &source_key);
 
-            let favorite_key = format!("sidebar/row/{}", favorite.display());
+            let favorite_key = format!("sidebar/row/custom:favorites/{}", favorite.display());
             let (x, y) = hover_row(&mut rt, &favorite_key);
             assert_eq!(rt.state.drag.target.as_deref(), Some(favorite.as_path()));
             assert!(

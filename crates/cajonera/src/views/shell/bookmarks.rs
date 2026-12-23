@@ -155,13 +155,14 @@ pub fn rebuild_section(s: &mut AppState) {
     } else {
         let insert_at = sections
             .iter()
-            .position(|sec| sec.id == "favorites")
-            .map_or(0, |idx| idx + 1);
+            .position(|sec| sec.id == "devices")
+            .unwrap_or(sections.len());
         sections.insert(
             insert_at,
             SidebarSectionView {
                 id: SECTION_ID.into(),
                 title: t("nav.sidebar.bookmarks"),
+                icon: None,
                 collapsed: false,
                 rows,
             },

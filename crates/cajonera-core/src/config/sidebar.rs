@@ -14,8 +14,12 @@ use serde::{Deserialize, Serialize};
 use super::favorites::{normalize_absolute, same_path};
 
 /// Prefix added to custom section ids inside the sidebar view model so they
-/// can never collide with built-in ids (`"favorites"`, `"devices"`, `"trash"`).
+/// can never collide with built-in ids (`"devices"`, `"trash"`).
 pub const CUSTOM_SECTION_PREFIX: &str = "custom:";
+
+/// Default section id seeded for Favorites on first launch. It behaves like
+/// every other section: movable, editable (name & icon), collapsible, and deletable.
+pub const FAVORITES_SECTION_ID: &str = "favorites";
 
 /// One user-defined collapsible folder section in the sidebar.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,10 +29,20 @@ pub struct SidebarSectionConfig {
     pub id: String,
     /// User-visible section title.
     pub name: String,
+    /// Optional built-in icon identifier displayed in the section header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Whether the section's rows are collapsed.
     pub collapsed: bool,
     /// Absolute folder paths in display order; duplicates are not stored.
     pub paths: Vec<PathBuf>,
+}
+
+/// Normalize an optional icon identifier: trim whitespace and drop empty values.
+pub fn normalize_icon_id(icon: Option<&str>) -> Option<String> {
+    icon.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 impl SidebarSectionConfig {
@@ -91,11 +105,37 @@ impl SidebarSectionConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SidebarConfig {
-    /// Custom sections displayed between Favorites and Devices.
+    /// Whether the default Favorites section has already been seeded once.
+    /// Once `true`, deleting Favorites keeps it deleted across restarts.
+    pub initialized: bool,
+    /// Custom sections displayed above Devices (Favorites lives here too).
     pub sections: Vec<SidebarSectionConfig>,
 }
 
 impl SidebarConfig {
+    /// Seed the default Favorites section (with the `star` icon) on first launch.
+    /// Returns `true` when the config changed and should be saved.
+    pub fn ensure_default_sections(&mut self, favorites_name: &str) -> bool {
+        if self.initialized {
+            return false;
+        }
+        self.initialized = true;
+        if !self.sections.iter().any(|s| s.id == FAVORITES_SECTION_ID) {
+            let name = favorites_name.trim();
+            let name = if name.is_empty() { "Favorites" } else { name };
+            self.sections.insert(
+                0,
+                SidebarSectionConfig {
+                    id: FAVORITES_SECTION_ID.to_owned(),
+                    name: name.to_owned(),
+                    icon: Some("star".to_owned()),
+                    collapsed: false,
+                    paths: Vec::new(),
+                },
+            );
+        }
+        true
+    }
     /// Sanitize loaded sections: drop entries with empty names, ensure unique
     /// non-empty ids, and normalize/deduplicate paths in each section.
     pub fn from_sections(raw: impl IntoIterator<Item = SidebarSectionConfig>) -> Self {
@@ -115,6 +155,7 @@ impl SidebarConfig {
             used.insert(id.clone());
             section.id = id;
             section.name = name;
+            section.icon = normalize_icon_id(section.icon.as_deref());
             section.paths = SidebarSectionConfig::normalize_paths(section.paths);
             config.sections.push(section);
         }
@@ -139,6 +180,12 @@ impl SidebarConfig {
     /// Create a new empty section at the end and return its id.
     /// Returns `None` when `name` is empty after trimming.
     pub fn add_section(&mut self, name: &str) -> Option<String> {
+        self.add_section_with_icon(name, None)
+    }
+
+    /// Create a new empty section with an optional icon identifier and return its id.
+    /// Returns `None` when `name` is empty after trimming.
+    pub fn add_section_with_icon(&mut self, name: &str, icon: Option<&str>) -> Option<String> {
         let name = name.trim();
         if name.is_empty() {
             return None;
@@ -148,6 +195,7 @@ impl SidebarConfig {
         self.sections.push(SidebarSectionConfig {
             id: id.clone(),
             name: name.to_owned(),
+            icon: normalize_icon_id(icon),
             collapsed: false,
             paths: Vec::new(),
         });
@@ -167,6 +215,37 @@ impl SidebarConfig {
             return false;
         }
         section.name = name.to_owned();
+        true
+    }
+
+    /// Update the name and optional icon of section `id`; returns whether anything changed.
+    pub fn update_section(&mut self, id: &str, name: &str, icon: Option<&str>) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let icon = normalize_icon_id(icon);
+        let Some(section) = self.section_mut(id) else {
+            return false;
+        };
+        if section.name == name && section.icon == icon {
+            return false;
+        }
+        section.name = name.to_owned();
+        section.icon = icon;
+        true
+    }
+
+    /// Update only the optional icon of section `id`; returns whether it changed.
+    pub fn set_icon(&mut self, id: &str, icon: Option<&str>) -> bool {
+        let icon = normalize_icon_id(icon);
+        let Some(section) = self.section_mut(id) else {
+            return false;
+        };
+        if section.icon == icon {
+            return false;
+        }
+        section.icon = icon;
         true
     }
 
@@ -335,28 +414,51 @@ mod tests {
             SidebarSectionConfig {
                 id: "dup".into(),
                 name: "First".into(),
+                icon: Some("  star  ".into()),
                 collapsed: false,
                 paths: vec![a.clone(), PathBuf::from("rel"), a.clone()],
             },
             SidebarSectionConfig {
                 id: "x".into(),
                 name: "   ".into(),
+                icon: None,
                 collapsed: false,
                 paths: vec![],
             },
             SidebarSectionConfig {
                 id: "dup".into(),
                 name: "Second".into(),
+                icon: Some("   ".into()),
                 collapsed: true,
                 paths: vec![b.clone()],
             },
         ]);
         assert_eq!(cfg.sections().len(), 2);
         assert_eq!(cfg.sections()[0].id, "dup");
+        assert_eq!(cfg.sections()[0].icon.as_deref(), Some("star"));
         assert_eq!(cfg.sections()[0].paths, [normalize_absolute(&a).unwrap()]);
         assert_eq!(cfg.sections()[1].id, "s1");
         assert_eq!(cfg.sections()[1].name, "Second");
+        assert_eq!(cfg.sections()[1].icon, None);
         assert!(cfg.sections()[1].collapsed);
         assert_eq!(cfg.sections()[1].paths, [normalize_absolute(&b).unwrap()]);
+    }
+
+    #[test]
+    fn default_favorites_is_seeded_once_and_can_be_deleted() {
+        let mut cfg = SidebarConfig::default();
+        assert!(!cfg.initialized);
+        assert!(cfg.ensure_default_sections("Favoritos"));
+        assert!(cfg.initialized);
+        assert_eq!(cfg.sections().len(), 1);
+        let fav = &cfg.sections()[0];
+        assert_eq!(fav.id, FAVORITES_SECTION_ID);
+        assert_eq!(fav.name, "Favoritos");
+        assert_eq!(fav.icon.as_deref(), Some("star"));
+
+        assert!(!cfg.ensure_default_sections("Favoritos"));
+        assert!(cfg.remove_section(FAVORITES_SECTION_ID));
+        assert!(!cfg.ensure_default_sections("Favoritos"));
+        assert!(cfg.sections().is_empty());
     }
 }

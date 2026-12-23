@@ -128,34 +128,208 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
 }
 // ---- operations, dialogs and the context menu ---------------------------------------
 
+fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
+    let p = appearance.palette();
+    rune_settings::Look {
+        family: rune::Family::Sans,
+        background: p.surface.ink(),
+        surface: p.surface_overlay.ink(),
+        text: p.text_primary.ink(),
+        muted: p.text_secondary.ink(),
+        accent: p.accent.ink(),
+        border: p.border.ink(),
+    }
+}
+
+fn section_icon_tile(
+    look: rune_settings::Look,
+    key: String,
+    label: String,
+    icon_ref: &'static rune::Icon,
+    selected: bool,
+    target_icon: Option<&'static str>,
+) -> El {
+    let fg = if selected { look.accent } else { look.muted };
+    let bg = if selected {
+        look.accent.alpha(0.16)
+    } else {
+        look.background
+    };
+    let border_color = if selected {
+        look.accent
+    } else {
+        look.border.alpha(0.7)
+    };
+    let border_width = if selected { 1.5 } else { 1.0 };
+    row()
+        .key(key)
+        .grow(1.0)
+        .h(36.0)
+        .center()
+        .radius(6.0)
+        .fill(bg)
+        .border(border_width, border_color)
+        .hover_fill(if selected {
+            look.accent.alpha(0.20)
+        } else {
+            look.text.alpha(0.06)
+        })
+        .press_fill(look.accent.alpha(0.22))
+        .focusable(true)
+        .role("radio")
+        .label(label.clone())
+        .help(label)
+        .a11y_selected(selected)
+        .focus_ring(1.5, 1.0, look.accent)
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
+                dialog.icon = target_icon.map(str::to_owned);
+            }
+            tx.focus("name-dialog/field", false);
+        })
+        .child(super::glyph(icon_ref, 16.0, fg))
+}
+
+fn section_icon_picker(look: rune_settings::Look, selected: Option<&str>) -> El {
+    let selected_label = selected
+        .and_then(|id| {
+            super::sidebar_sections::SECTION_ICONS
+                .iter()
+                .find(|entry| entry.id == id)
+        })
+        .map(|entry| t(entry.label_key))
+        .unwrap_or_else(|| t("sidebar.icon_none"));
+
+    let mut tiles: Vec<El> = Vec::with_capacity(super::sidebar_sections::SECTION_ICONS.len() + 1);
+    tiles.push(section_icon_tile(
+        look,
+        "name-dialog/icon/none".into(),
+        t("sidebar.icon_none"),
+        &icons::BAN,
+        selected.is_none(),
+        None,
+    ));
+    for entry in super::sidebar_sections::SECTION_ICONS {
+        tiles.push(section_icon_tile(
+            look,
+            format!("name-dialog/icon/{}", entry.id),
+            t(entry.label_key),
+            entry.icon,
+            selected == Some(entry.id),
+            Some(entry.id),
+        ));
+    }
+
+    let mut grid = col().w_full().px(12.0).py(10.0).gap(6.0);
+    for chunk in tiles.chunks(6) {
+        let mut line = row().w_full().gap(6.0);
+        for tile in chunk.iter().cloned() {
+            line = line.child(tile);
+        }
+        grid = grid.child(line);
+    }
+
+    rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0)
+        .key("name-dialog/icon-picker")
+        .child(
+            row()
+                .w_full()
+                .px(14.0)
+                .py(7.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    rune::text(t("sidebar.icon"))
+                        .font(rune_settings::CAPTION.family(look.family))
+                        .color(look.muted)
+                        .grow(1.0),
+                )
+                .child(
+                    rune::text(selected_label)
+                        .font(rune_settings::LABEL.family(look.family))
+                        .color(look.text),
+                ),
+        )
+        .child(rune_settings::divider(look.border.alpha(0.6)))
+        .child(grid)
+}
+
 pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
+    let look = settings_look(appearance);
     let title = dialog.title();
-    let field = rune::text_input(&dialog.text, TYPE_BODY.rune())
+    let is_section = matches!(
+        dialog.kind,
+        NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_)
+    );
+    let selected_icon = dialog.icon.as_deref();
+
+    let mut input = rune::text_input(&dialog.text, rune_settings::BODY.family(look.family))
         .key("name-dialog/field")
         .single_line()
-        .h(32.0)
-        .w_full()
-        .px(8.0)
-        .radius(theme::RADIUS_SM)
-        .fill(p.surface_inset.ink())
-        .color(p.text_primary.ink())
-        .border(1.0, p.border.ink())
+        .grow(1.0)
+        .min_w(0.0)
+        .h(23.0)
+        // Verified by headless caret measurement: centres glyph & caret in the 34pt box.
+        .pt(3.5)
+        .color(look.text)
         .autofocus()
         .label(title.clone())
-        .focus_ring(2.0, 0.0, p.focus_ring.ink())
+        .focus_ring(1.0, 1.0, look.accent)
         .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.name_dialog.as_mut()?.text))
         .on_submit(commit_name_dialog);
-    let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
-        s.shell.overlays.name_dialog = None;
-        focus_file_view(s, tx);
-    })
-    .key("name-dialog/cancel");
-    let ok = text_button(t("common.ok"), appearance, true, |s, tx| {
-        commit_name_dialog(s, tx)
-    })
-    .key("name-dialog/ok")
-    .default_button();
+    if is_section {
+        input = input.placeholder(t("sidebar.section_name_placeholder"), look.muted);
+    }
+
+    let mut input_box = row()
+        .key("name-dialog/field/container")
+        .w_full()
+        .h(34.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(look.background)
+        .border(1.0, look.border);
+    if is_section && let Some(icon_ref) = super::sidebar_sections::resolve_icon(selected_icon) {
+        input_box = input_box.child(super::glyph(icon_ref, 14.0, look.accent));
+    }
+    let input_box = input_box.child(input);
+
+    let cancel = rune_settings::press(
+        look.button(&t("common.cancel"), false)
+            .key("name-dialog/cancel"),
+        |s: &mut AppState, tx: &mut Tx| {
+            s.shell.overlays.name_dialog = None;
+            focus_file_view(s, tx);
+        },
+    );
+    let ok = rune_settings::press(
+        look.button(&t("common.ok"), true)
+            .key("name-dialog/ok")
+            .default_button(),
+        |s: &mut AppState, tx: &mut Tx| commit_name_dialog(s, tx),
+    );
+
+    let mut body = col().w_full().gap(12.0);
+    if is_section {
+        let name_group =
+            rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0)
+                .child(rune_settings::header(
+                    &t("sidebar.section_name"),
+                    look.muted,
+                    look.family,
+                ))
+                .child(rune_settings::divider(look.border.alpha(0.6)))
+                .child(col().w_full().px(12.0).py(10.0).child(input_box));
+        body = body
+            .child(name_group)
+            .child(section_icon_picker(look, selected_icon));
+    } else {
+        body = body.child(input_box);
+    }
 
     el().key("overlay/name")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -166,20 +340,23 @@ pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appear
                 .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG)),
         )
         .child(
-            col()
+            rune_settings::card(look.surface, look.border, 1.0)
                 .key("name-dialog")
                 .w(420.0)
                 .padding(20.0)
-                .gap(12.0)
-                .radius(theme::RADIUS_XL)
-                .fill(p.surface_overlay.ink())
-                .border(1.0, p.border.ink())
+                .gap(14.0)
+                .shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.32))
                 .role("dialog")
                 .label(title.clone())
                 .modal(true, |s: &mut AppState| s.shell.overlays.name_dialog = None)
-                .child(txt(title, TYPE_HEADING, p.text_primary.ink()))
-                .child(field)
-                .child(row().justify_end().gap(8.0).child(cancel).child(ok)),
+                .child(
+                    rune::text(title)
+                        .font(rune_settings::TITLE.family(look.family))
+                        .color(look.text),
+                )
+                .child(body)
+                .child(rune_settings::divider(look.border))
+                .child(look.bar("").child(cancel).child(ok)),
         )
 }
 

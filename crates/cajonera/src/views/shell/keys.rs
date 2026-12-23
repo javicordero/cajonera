@@ -178,9 +178,6 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     let cursor_kind = cursor.as_ref().and_then(|path| s.entry_kind(path));
     let cursor_dir = cursor_kind.is_some_and(cajonera_core::EntryKind::is_dir);
     let cursor_file = matches!(cursor_kind, Some(cajonera_core::EntryKind::File));
-    let cursor_favorite = cursor
-        .as_ref()
-        .is_some_and(|path| super::favorites::is_favorite(s, path));
     let cursor_icon_key = cursor
         .as_ref()
         .and_then(|path| super::icon_overrides::favorite_icon_key(path));
@@ -301,19 +298,6 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             MenuCmd::Delete,
         ),
         MenuItemView::separator(),
-        menu_entry(
-            "favorite",
-            if cursor_favorite {
-                t("ops.remove_favorite")
-            } else {
-                t("ops.add_favorite")
-            },
-            None,
-            cursor_dir,
-            cursor_favorite,
-            false,
-            MenuCmd::ToggleFavorite,
-        ),
     ];
     if cursor_dir {
         if let Some(cursor_path) = cursor.as_deref() {
@@ -597,11 +581,6 @@ pub(super) fn run_menu_cmd_on(
         }
         MenuCmd::Refresh => s.reload(),
         MenuCmd::ClearClipboard => s.clear_clipboard(),
-        MenuCmd::ToggleFavorite => {
-            if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
-                super::favorites::toggle_favorite(s, &path);
-            }
-        }
         MenuCmd::NewSidebarSection => {
             super::sidebar_sections::open_new_section_dialog(s, tx);
         }
@@ -920,6 +899,7 @@ pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mu
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::Rename(path),
         text: edit,
+        icon: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -928,6 +908,7 @@ pub(super) fn open_name_dialog(s: &mut AppState, kind: NameKind, tx: &mut Tx) {
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind,
         text: rune::TextEdit::default(),
+        icon: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -947,10 +928,10 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         }
         match dialog.kind {
             NameKind::NewSidebarSection => {
-                super::sidebar_sections::create_section(s, &name);
+                super::sidebar_sections::create_section_with_icon(s, &name, dialog.icon.as_deref());
             }
             NameKind::RenameSidebarSection(id) => {
-                super::sidebar_sections::rename_section(s, &id, &name);
+                super::sidebar_sections::update_section(s, &id, &name, dialog.icon.as_deref());
             }
             _ => unreachable!(),
         }

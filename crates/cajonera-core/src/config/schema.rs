@@ -45,7 +45,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("navigation", &["terminal"]),
     ("keymap", &["override"]),
     ("favorites", &["paths"]),
-    ("sidebar", &["sections"]),
+    ("sidebar", &["initialized", "sections"]),
     ("icon-overrides", &[]),
 ];
 
@@ -514,8 +514,12 @@ fn take_favorites(section: Option<&Table>, issues: &mut Vec<Issue>) -> Favorites
 }
 
 fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConfig {
+    let initialized = take_bool(section, "initialized", "sidebar.initialized", false, issues);
     let Some(value) = section.and_then(|table| table.get("sections")) else {
-        return SidebarConfig::default();
+        return SidebarConfig {
+            initialized,
+            sections: Vec::new(),
+        };
     };
     let Some(items) = value.as_array() else {
         issues.push(Issue::warning(
@@ -525,7 +529,10 @@ fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConf
                 describe(value)
             ),
         ));
-        return SidebarConfig::default();
+        return SidebarConfig {
+            initialized,
+            sections: Vec::new(),
+        };
     };
     let mut raw = Vec::new();
     for (index, item) in items.iter().enumerate() {
@@ -548,6 +555,7 @@ fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConf
             ));
             continue;
         }
+        let icon = take_string(Some(table), "icon", &format!("{path_prefix}.icon"), issues);
         let collapsed = take_bool(
             Some(table),
             "collapsed",
@@ -588,11 +596,14 @@ fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConf
         raw.push(SidebarSectionConfig {
             id,
             name,
+            icon,
             collapsed,
             paths,
         });
     }
-    SidebarConfig::from_sections(raw)
+    let mut cfg = SidebarConfig::from_sections(raw);
+    cfg.initialized = initialized;
+    cfg
 }
 
 fn take_icon_overrides(section: Option<&Table>, issues: &mut Vec<Issue>) -> IconOverrides {
@@ -924,12 +935,14 @@ mod tests {
         let root = if cfg!(windows) { "C:/tmp" } else { "/tmp" };
         let work = format!("{root}/work");
         let (config, issues) = parse(&format!(
-            "[[sidebar.sections]]\nid = \"s1\"\nname = \"Work\"\ncollapsed = true\npaths = [\"{work}\", \"rel\"]\n\n[[sidebar.sections]]\nname = \"  \"\npaths = []\n"
+            "[sidebar]\ninitialized = true\n\n[[sidebar.sections]]\nid = \"s1\"\nname = \"Work\"\nicon = \"briefcase\"\ncollapsed = true\npaths = [\"{work}\", \"rel\"]\n\n[[sidebar.sections]]\nname = \"  \"\npaths = []\n"
         ));
+        assert!(config.sidebar.initialized);
         assert_eq!(config.sidebar.sections().len(), 1);
         let section = &config.sidebar.sections()[0];
         assert_eq!(section.id, "s1");
         assert_eq!(section.name, "Work");
+        assert_eq!(section.icon.as_deref(), Some("briefcase"));
         assert!(section.collapsed);
         assert_eq!(section.paths, [normalized_path(&work)]);
         assert_eq!(issues.len(), 1, "empty name warns: {issues:?}");

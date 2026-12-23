@@ -358,4 +358,74 @@ pub mod icons {
         "edit",
         r#"<path d="M10.8 2.6l2.6 2.6-7.6 7.6-3.1.5.5-3.1 7.6-7.6Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
     );
+    icon!(
+        STAR,
+        "star",
+        r#"<path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.3l-3.6 1.9.7-4-2.9-2.8 4-.6Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        HEART,
+        "heart",
+        r#"<path d="M8 13.2S2.5 9.8 2.5 5.9A3 3 0 0 1 8 4.2a3 3 0 0 1 5.5 1.7c0 3.9-5.5 7.3-5.5 7.3Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        BRIEFCASE,
+        "briefcase",
+        r#"<rect x="2" y="5" width="12" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M5.5 5V3.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V5M2 8.5h12" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+    );
+    icon!(
+        CODE,
+        "code",
+        r#"<path d="M5.5 4.8L2.2 8l3.3 3.2M10.5 4.8L13.8 8l-3.3 3.2M9 3.5L7 12.5" stroke="currentColor" stroke-width="1.15" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        VIDEO,
+        "video",
+        r#"<rect x="2" y="4" width="8.5" height="8" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M10.5 6.5l3.5-2v7l-3.5-2Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        MUSIC,
+        "music",
+        r#"<path d="M6.5 11.5V4l7-1.5v7.5" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4.8" cy="11.5" r="1.7" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="11.8" cy="10" r="1.7" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+    );
+    icon!(
+        DOWNLOAD,
+        "download",
+        r#"<path d="M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M3 13h10" stroke="currentColor" stroke-width="1.15" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        CLOUD,
+        "cloud",
+        r#"<path d="M4.5 12h7.3a2.7 2.7 0 0 0 .4-5.4A3.8 3.8 0 0 0 5 5.4a2.8 2.8 0 0 0-.5 6.6Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        TAG,
+        "tag",
+        r#"<path d="M2.5 8V3a.5.5 0 0 1 .5-.5h5l5.5 5.5a1 1 0 0 1 0 1.4l-4.1 4.1a1 1 0 0 1-1.4 0Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/><circle cx="5.5" cy="5.5" r=".9" fill="currentColor"/>"#
+    );
+    icon!(
+        LAYERS,
+        "layers",
+        r#"<path d="M8 2.5l5.5 3L8 8.5l-5.5-3ZM2.5 8.5L8 11.5l5.5-3M2.5 11.2L8 14.2l5.5-3" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        WRENCH,
+        "wrench",
+        r#"<path d="M10.4 2.7a3.2 3.2 0 0 0-3.7 4.2L3 10.6a1.4 1.4 0 0 0 2 2l3.7-3.7a3.2 3.2 0 0 0 4.2-3.7L11 7 9 5Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        SPARKLES,
+        "sparkles",
+        r#"<path d="M8 2l1.2 3.8L13 7l-3.8 1.2L8 12l-1.2-3.8L3 7l3.8-1.2ZM12.5 11l.5 1.5L14.5 13l-1.5.5-.5 1.5-.5-1.5-1.5-.5 1.5-.5Z" stroke="currentColor" stroke-width="1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        PACKAGE,
+        "package",
+        r#"<path d="M8 2l5.5 3v6L8 14l-5.5-3V5ZM2.5 5L8 8l5.5-3M8 8v6M5.2 3.5l5.6 3" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        BAN,
+        "ban",
+        r#"<circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M4.4 11.6L11.6 4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>"#
+    );
 }

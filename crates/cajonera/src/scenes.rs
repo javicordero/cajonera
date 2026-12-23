@@ -50,6 +50,9 @@ pub const ALL: &[Scene] = &[
     ("bookmarks-light", bookmarks_light),
     ("bookmarks-list", bookmarks_list),
     ("bookmarks-dialog", bookmarks_dialog),
+    ("custom-sidebar", custom_sidebar),
+    ("custom-sidebar-dialog", custom_sidebar_dialog),
+    ("custom-sidebar-dialog-light", custom_sidebar_dialog_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -502,6 +505,79 @@ fn clean_heavy(state: &mut AppState) {
         },
     ];
     state.clean.heavy_selected.clear();
+}
+
+fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog: bool) {
+    use crate::views::shell::{NameDialog, NameKind};
+    use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
+
+    files_with(state, appearance);
+    let root = state.home.clone().unwrap_or_default();
+    let row = |name: &str| SidebarRowView {
+        id: root.join(name).display().to_string(),
+        label: name.to_owned(),
+        glyph: SidebarGlyph::Folder,
+        ..SidebarRowView::default()
+    };
+    let custom = vec![
+        SidebarSectionView {
+            id: "custom:favorites".into(),
+            title: "Favorites".into(),
+            icon: Some("star".into()),
+            collapsed: false,
+            rows: vec![],
+        },
+        SidebarSectionView {
+            id: "custom:s1".into(),
+            title: "Work".into(),
+            icon: Some("briefcase".into()),
+            collapsed: false,
+            rows: vec![row("Clients"), row("Invoices")],
+        },
+        SidebarSectionView {
+            id: "custom:s2".into(),
+            title: "Code".into(),
+            icon: Some("code".into()),
+            collapsed: false,
+            rows: vec![row("cajonera"), row("rune")],
+        },
+        SidebarSectionView {
+            id: "custom:s3".into(),
+            title: "Media".into(),
+            icon: Some("photo".into()),
+            collapsed: true,
+            rows: vec![row("Photos")],
+        },
+    ];
+    let sections = &mut state.shell.sidebar.sections;
+    sections.retain(|sec| !sec.id.starts_with("custom:") && sec.id != "favorites");
+    let insert_at = sections
+        .iter()
+        .position(|sec| sec.id == "devices")
+        .unwrap_or(sections.len());
+    let tail = sections.split_off(insert_at);
+    sections.extend(custom);
+    sections.extend(tail);
+
+    if open_dialog {
+        state.shell.overlays.name_dialog = Some(NameDialog {
+            kind: NameKind::NewSidebarSection,
+            text: rune::TextEdit::new("Projects"),
+            icon: Some("star".into()),
+        });
+    }
+}
+
+fn custom_sidebar(state: &mut AppState) {
+    custom_sidebar_with(state, Appearance::Dark, false);
+}
+
+fn custom_sidebar_dialog(state: &mut AppState) {
+    custom_sidebar_with(state, Appearance::Dark, true);
+}
+
+fn custom_sidebar_dialog_light(state: &mut AppState) {
+    custom_sidebar_with(state, Appearance::Light, true);
 }
 
 /// The tree from the reference video: `Clients/2025/Invoices` on disk (so the

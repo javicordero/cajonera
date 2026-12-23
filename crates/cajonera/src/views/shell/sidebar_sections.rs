@@ -1,23 +1,159 @@
 //! User-defined sidebar folder sections.
 //!
-//! Sections live in the loaded [`cajonera_core::config::Config`] (`[[sidebar.sections]]`
-//! in `config.toml`) and sit between the built-in Favorites and Devices sections.
-//! Built-in sections keep their fixed positions; custom sections can be created,
-//! renamed, collapsed, reordered, populated with folders, and deleted directly from
-//! the sidebar via drag-and-drop and context menus.
+//! All pinned folder sections — including the default Favorites section (`id = "favorites"`,
+//! seeded with the `star` icon on first launch) — live in `[[sidebar.sections]]` inside
+//! `config.toml` and sit above the built-in Devices section. Every section can be renamed,
+//! assigned a built-in icon, collapsed, reordered, populated with folders, and deleted
+//! directly from the sidebar via drag-and-drop and context menus.
 
 use std::path::{Path, PathBuf};
 
-use cajonera_core::config::Favorites;
-use cajonera_core::config::sidebar::{CUSTOM_SECTION_PREFIX, SidebarSectionConfig};
+use cajonera_core::config::sidebar::{
+    CUSTOM_SECTION_PREFIX, FAVORITES_SECTION_ID, SidebarSectionConfig,
+};
 use rune::Tx;
 
-use super::{
-    ConfirmCmd, ConfirmDialog, MenuCmd, MenuItemView, MenuView, NameDialog, NameKind, favorites,
-};
+use super::{ConfirmCmd, ConfirmDialog, MenuCmd, MenuItemView, MenuView, NameDialog, NameKind};
 use crate::i18n::{t, t_args};
 use crate::state::AppState;
 use crate::views::sidebar::{self, PinnedDragPreview, SidebarGlyph};
+
+/// One built-in icon available for custom sidebar sections.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionIcon {
+    pub id: &'static str,
+    pub icon: &'static rune::Icon,
+    pub label_key: &'static str,
+}
+
+/// Default icon library offered when creating or editing a custom sidebar section.
+/// Together with the "No icon" option, the picker forms a balanced 6 × 4 grid.
+pub(crate) const SECTION_ICONS: &[SectionIcon] = &[
+    SectionIcon {
+        id: "folder",
+        icon: &crate::views::icons::FOLDER,
+        label_key: "sidebar.icon.folder",
+    },
+    SectionIcon {
+        id: "star",
+        icon: &crate::views::icons::STAR,
+        label_key: "sidebar.icon.star",
+    },
+    SectionIcon {
+        id: "bookmark",
+        icon: &crate::views::icons::BOOKMARK,
+        label_key: "sidebar.icon.bookmark",
+    },
+    SectionIcon {
+        id: "heart",
+        icon: &crate::views::icons::HEART,
+        label_key: "sidebar.icon.heart",
+    },
+    SectionIcon {
+        id: "briefcase",
+        icon: &crate::views::icons::BRIEFCASE,
+        label_key: "sidebar.icon.briefcase",
+    },
+    SectionIcon {
+        id: "code",
+        icon: &crate::views::icons::CODE,
+        label_key: "sidebar.icon.code",
+    },
+    SectionIcon {
+        id: "terminal",
+        icon: &rune_settings::TERMINAL,
+        label_key: "sidebar.icon.terminal",
+    },
+    SectionIcon {
+        id: "globe",
+        icon: &rune_settings::GLOBE,
+        label_key: "sidebar.icon.globe",
+    },
+    SectionIcon {
+        id: "home",
+        icon: &crate::views::icons::HOME,
+        label_key: "sidebar.icon.home",
+    },
+    SectionIcon {
+        id: "document",
+        icon: &crate::views::icons::DOCUMENT,
+        label_key: "sidebar.icon.document",
+    },
+    SectionIcon {
+        id: "photo",
+        icon: &crate::views::icons::PHOTO,
+        label_key: "sidebar.icon.photo",
+    },
+    SectionIcon {
+        id: "video",
+        icon: &crate::views::icons::VIDEO,
+        label_key: "sidebar.icon.video",
+    },
+    SectionIcon {
+        id: "music",
+        icon: &crate::views::icons::MUSIC,
+        label_key: "sidebar.icon.music",
+    },
+    SectionIcon {
+        id: "archive",
+        icon: &crate::views::icons::ARCHIVE,
+        label_key: "sidebar.icon.archive",
+    },
+    SectionIcon {
+        id: "download",
+        icon: &crate::views::icons::DOWNLOAD,
+        label_key: "sidebar.icon.download",
+    },
+    SectionIcon {
+        id: "cloud",
+        icon: &crate::views::icons::CLOUD,
+        label_key: "sidebar.icon.cloud",
+    },
+    SectionIcon {
+        id: "tag",
+        icon: &crate::views::icons::TAG,
+        label_key: "sidebar.icon.tag",
+    },
+    SectionIcon {
+        id: "layers",
+        icon: &crate::views::icons::LAYERS,
+        label_key: "sidebar.icon.layers",
+    },
+    SectionIcon {
+        id: "wrench",
+        icon: &crate::views::icons::WRENCH,
+        label_key: "sidebar.icon.wrench",
+    },
+    SectionIcon {
+        id: "sparkles",
+        icon: &crate::views::icons::SPARKLES,
+        label_key: "sidebar.icon.sparkles",
+    },
+    SectionIcon {
+        id: "box",
+        icon: &crate::views::icons::PACKAGE,
+        label_key: "sidebar.icon.box",
+    },
+    SectionIcon {
+        id: "drive",
+        icon: &crate::views::icons::DRIVE,
+        label_key: "sidebar.icon.drive",
+    },
+    SectionIcon {
+        id: "clipboard",
+        icon: &crate::views::icons::CLIPBOARD,
+        label_key: "sidebar.icon.clipboard",
+    },
+];
+
+/// Resolve a stored section icon id to its built-in Rune icon, if known.
+pub(crate) fn resolve_icon(id: Option<&str>) -> Option<&'static rune::Icon> {
+    let id = id?.trim();
+    SECTION_ICONS
+        .iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.icon)
+}
 
 /// View-model section id prefix (`"custom:<raw-id>"`).
 pub const CUSTOM_PREFIX: &str = CUSTOM_SECTION_PREFIX;
@@ -78,11 +214,32 @@ pub(crate) fn section_name(s: &AppState, raw: &str) -> Option<String> {
         .map(|sec| sec.name.clone())
 }
 
-/// Create a new custom section with `name` and save atomically.
+/// Optional icon id of custom section `raw`.
+pub(crate) fn section_icon(s: &AppState, raw: &str) -> Option<String> {
+    s.config
+        .as_ref()
+        .and_then(|file| file.config().sidebar.section(raw))
+        .and_then(|sec| sec.icon.clone())
+}
+
+/// Create a new custom section with `name` and no icon, saving atomically.
+#[cfg(test)]
 pub(crate) fn create_section(s: &mut AppState, name: &str) -> Option<String> {
+    create_section_with_icon(s, name, None)
+}
+
+/// Create a new custom section with `name` and an optional icon id, saving atomically.
+pub(crate) fn create_section_with_icon(
+    s: &mut AppState,
+    name: &str,
+    icon: Option<&str>,
+) -> Option<String> {
     let file = s.config.as_mut()?;
     let previous = file.config().sidebar.clone();
-    let id = file.config_mut().sidebar.add_section(name)?;
+    let id = file
+        .config_mut()
+        .sidebar
+        .add_section_with_icon(name, icon)?;
     match file.save() {
         Ok(()) => {
             rebuild_sections(s);
@@ -98,6 +255,7 @@ pub(crate) fn create_section(s: &mut AppState, name: &str) -> Option<String> {
 }
 
 /// Rename custom section `raw` to `name` and save atomically.
+#[cfg(test)]
 pub(crate) fn rename_section(s: &mut AppState, raw: &str, name: &str) -> bool {
     let Some(file) = s.config.as_mut() else {
         s.push_toast(t("settings.unavailable"));
@@ -105,6 +263,19 @@ pub(crate) fn rename_section(s: &mut AppState, raw: &str, name: &str) -> bool {
     };
     let previous = file.config().sidebar.clone();
     if !file.config_mut().sidebar.rename_section(raw, name) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Update custom section `raw`'s name and optional icon id atomically.
+pub(crate) fn update_section(s: &mut AppState, raw: &str, name: &str, icon: Option<&str>) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        s.push_toast(t("settings.unavailable"));
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.update_section(raw, name, icon) {
         return false;
     }
     save_sidebar_or_rollback(s, previous)
@@ -210,6 +381,25 @@ pub(crate) fn toggle_folder(s: &mut AppState, raw: &str, path: &Path) {
     save_sidebar_or_rollback(s, previous);
 }
 
+/// Seed the default Favorites section (with the `star` icon) on first launch,
+/// save atomically when initialized, and rebuild the sidebar view.
+pub(crate) fn ensure_defaults_and_rebuild(s: &mut AppState) {
+    if let Some(file) = s.config.as_mut() {
+        let previous = file.config().sidebar.clone();
+        if file
+            .config_mut()
+            .sidebar
+            .ensure_default_sections(&t("nav.sidebar.favorites"))
+            && let Err(error) = file.save()
+        {
+            file.config_mut().sidebar = previous;
+            let message = error.to_string();
+            s.push_toast(message);
+        }
+    }
+    rebuild_sections(s);
+}
+
 /// Persist the live folder reorder / cross-section move preview atomically.
 pub(crate) fn persist_folder_preview(s: &mut AppState) {
     let Some(preview) = s.shell.sidebar.pinned_drag_preview.take() else {
@@ -220,55 +410,36 @@ pub(crate) fn persist_folder_preview(s: &mut AppState) {
         s.push_toast(t("settings.unavailable"));
         return;
     };
-    let prev_fav = file.config().favorites.clone();
     let prev_sidebar = file.config().sidebar.clone();
     let mut changed = false;
 
     // Remove moving folders from the source section when moving across sections.
     if let Some(source) = &preview.source_section
         && source != &preview.target_section
+        && let Some(raw) = raw_id(source)
     {
         for id in &preview.moving_ids {
-            let path = PathBuf::from(id);
-            if source == "favorites" {
-                changed |= file.config_mut().favorites.remove(&path);
-            } else if let Some(raw) = raw_id(source) {
-                changed |= file.config_mut().sidebar.remove_path(raw, &path);
-            }
+            changed |= file
+                .config_mut()
+                .sidebar
+                .remove_path(raw, &PathBuf::from(id));
         }
     }
 
     // Apply the new order to the target section.
-    let target_paths: Vec<PathBuf> = preview
-        .target_order
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
-    if preview.target_section == "favorites" {
-        let next = Favorites::from_paths(target_paths);
-        if file.config().favorites != next {
-            file.config_mut().favorites = next;
-            changed = true;
-        }
-    } else if let Some(raw) = raw_id(&preview.target_section) {
+    if let Some(raw) = raw_id(&preview.target_section) {
+        let target_paths: Vec<PathBuf> = preview
+            .target_order
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
         changed |= file.config_mut().sidebar.set_paths(raw, target_paths);
     }
 
     if !changed {
         return;
     }
-    match file.save() {
-        Ok(()) => {
-            favorites::rebuild_section(s);
-            rebuild_sections(s);
-        }
-        Err(error) => {
-            file.config_mut().favorites = prev_fav;
-            file.config_mut().sidebar = prev_sidebar;
-            let message = error.to_string();
-            s.push_toast(message);
-        }
-    }
+    save_sidebar_or_rollback(s, prev_sidebar);
 }
 
 /// Update `pinned_drag_preview` while dragging pinned folders over `target_view_id`.
@@ -279,13 +450,10 @@ pub(crate) fn update_folder_preview(
     moving_paths: Vec<PathBuf>,
     point_y: f32,
 ) -> bool {
-    let mut current: Vec<PathBuf> = if target_view_id == "favorites" {
-        favorites::favorite_paths(s)
-    } else if let Some(raw) = raw_id(target_view_id) {
-        section_paths(s, raw)
-    } else {
+    let Some(raw) = raw_id(target_view_id) else {
         return false;
     };
+    let mut current: Vec<PathBuf> = section_paths(s, raw);
 
     // Normalize moving paths so deduplication matches core rules.
     let mut normalized_moving = Vec::new();
@@ -429,18 +597,50 @@ fn save_sidebar_or_rollback(
     }
 }
 
-/// Rebuild all custom sections between Favorites and Devices, keeping
-/// built-in sections in their fixed positions.
+/// Sidebar rows for pinned folder `paths`: folder icon, last component as the label
+/// and the full absolute path as the tooltip.
+pub(crate) fn folder_rows(paths: &[PathBuf]) -> Vec<sidebar::SidebarRowView> {
+    paths
+        .iter()
+        .map(|path| sidebar::SidebarRowView {
+            id: path.display().to_string(),
+            label: path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string()),
+            glyph: SidebarGlyph::Folder,
+            tooltip: Some(path.display().to_string()),
+            ..sidebar::SidebarRowView::default()
+        })
+        .collect()
+}
+
+/// Fill each row's custom icon from the loaded overrides (sidebar only).
+pub(crate) fn apply_custom_icons(s: &AppState, rows: &mut [sidebar::SidebarRowView]) {
+    for row in rows {
+        let path = Path::new(&row.id);
+        if let Some(key) = super::icon_overrides::favorite_icon_key(path)
+            && let Some(pixels) = super::icon_overrides::load_override_pixels(s, &key)
+        {
+            row.custom_icon = Some(sidebar::RowIcon(pixels));
+            row.icon_key = Some(key);
+        }
+    }
+}
+
+/// Rebuild all pinned folder sections (including Favorites) above Devices,
+/// keeping built-in Devices/Tools/Trash at the bottom.
 pub(crate) fn rebuild_sections(s: &mut AppState) {
     let configured = sections_of(s);
     let mut custom_views: Vec<sidebar::SidebarSectionView> = configured
         .into_iter()
         .map(|sec| {
-            let mut rows = favorites::favorite_rows(&sec.paths);
-            favorites::apply_custom_icons(s, &mut rows);
+            let mut rows = folder_rows(&sec.paths);
+            apply_custom_icons(s, &mut rows);
             sidebar::SidebarSectionView {
                 id: view_id(&sec.id),
                 title: sec.name,
+                icon: sec.icon,
                 collapsed: sec.collapsed,
                 rows,
             }
@@ -448,34 +648,37 @@ pub(crate) fn rebuild_sections(s: &mut AppState) {
         .collect();
 
     let sections = &mut s.shell.sidebar.sections;
-    sections.retain(|sec| !is_custom_id(&sec.id));
+    sections.retain(|sec| !is_custom_id(&sec.id) && sec.id != FAVORITES_SECTION_ID);
     let insert_at = sections
         .iter()
-        .position(|sec| sec.id == "devices")
+        .position(|sec| sec.id == "bookmarks" || sec.id == "devices")
         .unwrap_or(sections.len());
     let tail = sections.split_off(insert_at);
     sections.append(&mut custom_views);
     sections.extend(tail);
 }
 
-/// Open the single-field modal to create a new custom section.
+/// Open the modal to create a new custom section (with icon picker).
 pub(crate) fn open_new_section_dialog(s: &mut AppState, tx: &mut Tx) {
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::NewSidebarSection,
         text: rune::TextEdit::default(),
+        icon: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
 
-/// Open the single-field modal to rename custom section `raw`.
+/// Open the modal to edit custom section `raw`'s name and icon.
 pub(crate) fn open_rename_section_dialog(s: &mut AppState, raw: String, tx: &mut Tx) {
     let current = section_name(s, &raw).unwrap_or_default();
+    let icon = section_icon(s, &raw);
     let len = current.len();
     let mut edit = rune::TextEdit::new(current);
     edit.set_selection(0, len);
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::RenameSidebarSection(raw),
         text: edit,
+        icon,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -543,7 +746,7 @@ pub(crate) fn open_section_header_menu(
     let menu = MenuView {
         title: None,
         items: vec![
-            MenuItemView::new("section-rename", t("sidebar.rename_section"))
+            MenuItemView::new("section-rename", t("sidebar.edit_section"))
                 .action(MenuCmd::RenameSidebarSection)
                 .arg(raw),
             move_up,
@@ -632,8 +835,8 @@ pub(crate) fn preview_rows_for_section(
                     .find(|r| &r.id == id)
                     .cloned()
                     .unwrap_or_else(|| {
-                        let mut rows = favorites::favorite_rows(&[PathBuf::from(id)]);
-                        favorites::apply_custom_icons(s, &mut rows);
+                        let mut rows = folder_rows(&[PathBuf::from(id)]);
+                        apply_custom_icons(s, &mut rows);
                         rows.remove(0)
                     })
             })
@@ -677,18 +880,19 @@ mod tests {
             config: Some(ConfigFile::load(root.join("config.toml"))),
             ..AppState::default()
         };
-        favorites::rebuild_section(&mut s);
         s.shell.sidebar.sections.push(sidebar::SidebarSectionView {
             id: "devices".into(),
             title: "Devices".into(),
+            icon: None,
             collapsed: false,
             rows: vec![],
         });
+        ensure_defaults_and_rebuild(&mut s);
         s
     }
 
     #[test]
-    fn custom_sections_sit_between_favorites_and_devices() {
+    fn custom_sections_sit_above_devices_and_favorites_behaves_like_one() {
         let root = temp_root("order");
         let mut s = state_with_config(&root);
         let work = create_section(&mut s, "Work").unwrap();
@@ -701,8 +905,17 @@ mod tests {
             .iter()
             .map(|sec| sec.id.as_str())
             .collect();
-        assert_eq!(ids, ["favorites", "custom:s1", "custom:s2", "devices"]);
+        assert_eq!(
+            ids,
+            ["custom:favorites", "custom:s1", "custom:s2", "devices"]
+        );
+        assert_eq!(
+            section_icon(&s, FAVORITES_SECTION_ID).as_deref(),
+            Some("star")
+        );
 
+        // Favorites itself can move down, be renamed, and be deleted.
+        assert!(move_section_by(&mut s, FAVORITES_SECTION_ID, 1));
         assert!(move_section_by(&mut s, &clients, -1));
         let ids: Vec<&str> = s
             .shell
@@ -711,11 +924,15 @@ mod tests {
             .iter()
             .map(|sec| sec.id.as_str())
             .collect();
-        assert_eq!(ids, ["favorites", "custom:s2", "custom:s1", "devices"]);
+        assert_eq!(
+            ids,
+            ["custom:s1", "custom:s2", "custom:favorites", "devices"]
+        );
 
         assert!(rename_section(&mut s, &work, "Projects"));
         assert_eq!(section_name(&s, &work).as_deref(), Some("Projects"));
 
+        assert!(delete_section(&mut s, FAVORITES_SECTION_ID));
         assert!(delete_section(&mut s, &work));
         let ids: Vec<&str> = s
             .shell
@@ -724,7 +941,11 @@ mod tests {
             .iter()
             .map(|sec| sec.id.as_str())
             .collect();
-        assert_eq!(ids, ["favorites", "custom:s2", "devices"]);
+        assert_eq!(ids, ["custom:s2", "devices"]);
+
+        // Re-running default initialization must not bring Favorites back.
+        ensure_defaults_and_rebuild(&mut s);
+        assert!(section_name(&s, FAVORITES_SECTION_ID).is_none());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -734,24 +955,33 @@ mod tests {
         let dir = root.join("alpha");
         fs::create_dir_all(&dir).unwrap();
         let mut s = state_with_config(&root);
-        favorites::add_folders(&mut s, std::slice::from_ref(&dir));
+        add_folders(&mut s, FAVORITES_SECTION_ID, std::slice::from_ref(&dir));
         let work = create_section(&mut s, "Work").unwrap();
+        let fav_view = view_id(FAVORITES_SECTION_ID);
         let target_view = view_id(&work);
 
         assert!(update_folder_preview(
             &mut s,
             &target_view,
-            Some("favorites".into()),
+            Some(fav_view),
             vec![dir.clone()],
             40.0,
         ));
         persist_folder_preview(&mut s);
 
-        assert!(!favorites::is_favorite(&s, &dir));
+        assert!(!contains_path(&s, FAVORITES_SECTION_ID, &dir));
         assert!(contains_path(&s, &work, &dir));
 
         let reloaded = ConfigFile::load(root.join("config.toml"));
-        assert!(reloaded.config().favorites.paths().is_empty());
+        assert!(
+            reloaded
+                .config()
+                .sidebar
+                .section(FAVORITES_SECTION_ID)
+                .unwrap()
+                .paths
+                .is_empty()
+        );
         assert_eq!(
             reloaded.config().sidebar.section(&work).unwrap().paths,
             [cajonera_core::config::favorites::normalize_absolute(&dir).unwrap()]
@@ -765,14 +995,15 @@ mod tests {
         let dir = root.join("beta");
         fs::create_dir_all(&dir).unwrap();
         let mut s = state_with_config(&root);
-        favorites::add_folders(&mut s, std::slice::from_ref(&dir));
+        add_folders(&mut s, FAVORITES_SECTION_ID, std::slice::from_ref(&dir));
         let work = create_section(&mut s, "Work").unwrap();
+        let fav_view = view_id(FAVORITES_SECTION_ID);
         let target_view = view_id(&work);
 
         update_folder_preview(
             &mut s,
             &target_view,
-            Some("favorites".into()),
+            Some(fav_view.clone()),
             vec![dir.clone()],
             40.0,
         );
@@ -781,7 +1012,7 @@ mod tests {
             .sidebar
             .sections
             .iter()
-            .find(|sec| sec.id == "favorites")
+            .find(|sec| sec.id == fav_view)
             .unwrap();
         let work_sec = s
             .shell
@@ -801,11 +1032,15 @@ mod tests {
         let dir = root.join("shared");
         fs::create_dir_all(&dir).unwrap();
         let mut s = state_with_config(&root);
-        favorites::add_folders(&mut s, std::slice::from_ref(&dir));
+        add_folders(&mut s, FAVORITES_SECTION_ID, std::slice::from_ref(&dir));
         let work = create_section(&mut s, "Work").unwrap();
         add_folders(&mut s, &work, std::slice::from_ref(&dir));
 
-        let fav_key = format!("sidebar/row/{}", dir.display());
+        let fav_key = format!(
+            "sidebar/row/{}/{}",
+            view_id(FAVORITES_SECTION_ID),
+            dir.display()
+        );
         let custom_key = format!("sidebar/row/{}/{}", view_id(&work), dir.display());
         let header_key = format!("sidebar/section/{}/header", view_id(&work));
 
@@ -833,5 +1068,107 @@ mod tests {
         let reloaded = ConfigFile::load(root.join("config.toml"));
         assert!(reloaded.config().sidebar.section(&work).unwrap().collapsed);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn new_section_dialog_centers_input_and_persists_chosen_icon() {
+        use std::cell::RefCell;
+
+        thread_local! {
+            static CARET: RefCell<Option<[f32; 4]>> = const { RefCell::new(None) };
+        }
+
+        fn capturing_view(st: &AppState, cx: &mut rune::Cx<AppState>) -> rune::El {
+            CARET.with_borrow_mut(|c| *c = cx.caret("name-dialog/field"));
+            let mut root = rune::el()
+                .w_full()
+                .h_full()
+                .child(crate::views::sidebar::sidebar(
+                    st,
+                    &st.shell.sidebar,
+                    crate::theme::Appearance::Dark,
+                ));
+            if let Some(dialog) = &st.shell.overlays.name_dialog {
+                root = root.child(crate::views::shell::overlays::name_dialog_overlay(
+                    dialog,
+                    crate::theme::Appearance::Dark,
+                ));
+            }
+            root
+        }
+
+        std::thread::Builder::new()
+            .name("section-dialog-centre".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let root = temp_root("dialog-icon");
+                let mut s = state_with_config(&root);
+                s.shell.overlays.name_dialog = Some(NameDialog {
+                    kind: NameKind::NewSidebarSection,
+                    text: rune::TextEdit::new("Work"),
+                    icon: None,
+                });
+
+                let mut rt = rune::Runtime::new(
+                    s,
+                    capturing_view,
+                    (800.0, 600.0),
+                    rune::Env::new(true, 1.25),
+                );
+                rt.update(|_, tx| tx.focus("name-dialog/field", true));
+                let _ = rt.frame(0.0);
+                let _ = rt.frame(1.0 / 60.0);
+
+                // Every built-in icon tile plus "no icon" must be mounted.
+                assert!(rt.find("name-dialog/icon-picker").is_some());
+                assert!(rt.find("name-dialog/icon/none").is_some());
+                for entry in SECTION_ICONS {
+                    assert!(
+                        rt.find(&format!("name-dialog/icon/{}", entry.id)).is_some(),
+                        "missing icon tile {}",
+                        entry.id
+                    );
+                }
+
+                // Input text/caret must be vertically centred inside its box.
+                let container = rt
+                    .presented("name-dialog/field/container")
+                    .expect("field container")
+                    .0;
+                let caret = CARET.with_borrow(|c| *c).expect("field caret");
+                let caret_centre = caret[1] + caret[3] / 2.0;
+                let box_centre = container[1] + container[3] / 2.0;
+                assert!(
+                    (caret_centre - box_centre).abs() <= 0.5,
+                    "caret centre {caret_centre} vs box centre {box_centre}"
+                );
+
+                // Pick an icon and confirm.
+                rt.click("name-dialog/icon/star");
+                let _ = rt.frame(0.0);
+                rt.click("name-dialog/ok");
+                let _ = rt.frame(0.0);
+
+                let reloaded = ConfigFile::load(root.join("config.toml"));
+                let fav = &reloaded.config().sidebar.sections()[0];
+                assert_eq!(fav.id, FAVORITES_SECTION_ID);
+                assert_eq!(fav.icon.as_deref(), Some("star"));
+                let sec = &reloaded.config().sidebar.sections()[1];
+                assert_eq!(sec.name, "Work");
+                assert_eq!(sec.icon.as_deref(), Some("star"));
+                let id = sec.id.clone();
+
+                // Editing the section with no icon clears it from config.toml.
+                assert!(update_section(&mut rt.state, &id, "Projects", None));
+                let reloaded = ConfigFile::load(root.join("config.toml"));
+                let sec = reloaded.config().sidebar.section(&id).unwrap();
+                assert_eq!(sec.name, "Projects");
+                assert_eq!(sec.icon, None);
+
+                let _ = fs::remove_dir_all(&root);
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("test thread panicked");
     }
 }
