@@ -515,6 +515,13 @@ mod tests {
         let sub = root.path().join("child");
         std::fs::create_dir(&sub).unwrap();
         std::fs::write(sub.join("file"), b"abcd").unwrap();
+        // Smart skips disks of unknown kind, as on some virtual machines.
+        let mut scanner = Scanner::default();
+        scanner.refresh_mounts();
+        if !scanner.automatic(&sub) {
+            eprintln!("skipped: the temp disk is not eligible for Smart sizes");
+            return;
+        }
         let cfg_dir = tempfile::tempdir().unwrap();
         std::fs::write(
             cfg_dir.path().join("config.toml"),
