@@ -22,6 +22,10 @@ pub enum SidebarGlyph {
     Clean,
     /// The trash.
     Trash,
+    /// All Bookmarks entry.
+    Bookmark,
+    /// A user bookmark collection.
+    BookmarkCollection,
 }
 
 impl SidebarGlyph {
@@ -32,6 +36,7 @@ impl SidebarGlyph {
             Self::Drive => &icons::DRIVE,
             Self::Clean => &icons::CLEAN,
             Self::Trash => &icons::TRASH,
+            Self::Bookmark | Self::BookmarkCollection => &icons::BOOKMARK,
         }
     }
 }
@@ -453,6 +458,7 @@ fn row_view(
     section_id: &str,
 ) -> El {
     let in_favorites = section_id == "favorites";
+    let in_bookmarks = section_id == crate::views::shell::bookmarks::SECTION_ID;
     let favorite_path = in_favorites.then(|| PathBuf::from(&r.id));
     let favorite_drop = in_favorites
         && !r.disabled
@@ -508,7 +514,12 @@ fn row_view(
                 super::shell::trash::open(s);
                 return;
             }
+            if in_bookmarks {
+                super::shell::bookmarks::activate_sidebar_row(s, &id);
+                return;
+            }
             if !disabled {
+                super::shell::bookmarks::exit(s);
                 s.navigate(id.clone());
             }
         });
@@ -646,6 +657,21 @@ fn row_view(
             crate::views::shell::favorites::open_favorite_menu(
                 s,
                 path.clone(),
+                (press.x, press.y),
+                trigger.clone(),
+                tx,
+            );
+        });
+    } else if in_bookmarks
+        && let Some(collection) =
+            r.id.strip_prefix(crate::views::shell::bookmarks::ROW_COL_PREFIX)
+    {
+        let col_name = collection.to_owned();
+        let trigger = format!("sidebar/row/{}", r.id);
+        line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+            crate::views::shell::bookmarks::open_collection_menu(
+                s,
+                col_name.clone(),
                 (press.x, press.y),
                 trigger.clone(),
                 tx,

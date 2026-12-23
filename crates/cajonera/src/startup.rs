@@ -18,6 +18,7 @@ pub struct Launch {
     pub outcome: RestoreOutcome,
     pub notices: Vec<String>,
     pub places: crate::views::sidebar::SidebarView,
+    pub bookmarks: cajonera_core::bookmarks::BookmarkLibrary,
 }
 
 fn load(
@@ -41,6 +42,7 @@ fn load(
     let mut recovery = None;
     let mut snapshot = None;
     let mut favorites: Vec<PathBuf> = Vec::new();
+    let mut bookmarks = cajonera_core::bookmarks::BookmarkLibrary::default();
     if let Some(paths) = &paths {
         options.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
@@ -49,6 +51,8 @@ fn load(
         mode = restore_mode(file.config());
         favorites = file.config().favorites.paths().to_vec();
         config = Some(file);
+        bookmarks =
+            cajonera_core::bookmarks::BookmarkStore::new(paths.bookmarks_file()).load_or_default();
         match Journal::recover(paths.state_dir()) {
             Ok(journal) => recovery = Some(journal),
             Err(error) => notices.push(format!("Could not read the operation journal: {error}")),
@@ -82,6 +86,7 @@ fn load(
         outcome,
         notices,
         places,
+        bookmarks,
     })
 }
 

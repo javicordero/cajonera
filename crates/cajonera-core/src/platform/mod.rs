@@ -91,6 +91,15 @@ pub fn open_with_default(path: &Path) -> std::io::Result<()> {
     crate::desktop::open_path(path)
 }
 
+/// Open a validated `http://` or `https://` URL in the user's default browser.
+///
+/// Blocking: call from a background worker, not from the UI thread.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    let validated = crate::bookmarks::validate_url(url)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err.to_string()))?;
+    open::that(validated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

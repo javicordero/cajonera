@@ -121,6 +121,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if let Some(properties) = &m.overlays.properties {
         root = root.child(properties::view(s, properties, appearance));
     }
+    if let Some(bm_overlay) = bookmarks::overlays(s, appearance) {
+        root = root.child(bm_overlay);
+    }
     // Journal cleanup only exists after the user asked for it; the confirm
     // dialog is the only path that ever deletes anything.
     if s.journal_cleanup_pending {
@@ -138,6 +141,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
 
 pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
+    if s.bookmarks.active {
+        return main.child(bookmarks::view(s, appearance));
+    }
     if m.panes.len() >= 2 {
         let stacked = matches!(
             s.workspace.active_tab().map(|t| &t.root),

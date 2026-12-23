@@ -53,6 +53,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         changed |= crate::views::shell::trash::poll(state);
     }
     changed |= crate::views::shell::clean::poll(state);
+    changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::views::shell::icon_overrides::poll_icon_job(state);
     changed |= crate::views::shell::icon_overrides::poll_folder_icons(state);
@@ -163,6 +164,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         outcome,
         notices,
         places,
+        bookmarks,
     } = launch;
     if let Some(core) = core {
         state.core = Some(core);
@@ -187,6 +189,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     }
     state.workspace = outcome.workspace;
     state.shell.sidebar = places;
+    crate::views::shell::bookmarks::install(state, bookmarks);
     state.shell.localize_sidebar();
     state.shell.sidebar.width = outcome.sidebar.width;
     state.shell.sidebar_collapsed = !outcome.sidebar.visible;

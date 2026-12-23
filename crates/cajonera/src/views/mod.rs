@@ -338,4 +338,24 @@ pub mod icons {
         "empty-folder",
         r#"<path d="M2 4.3c0-.7.6-1.3 1.3-1.3H6l1.5 2h5.2c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H3.3c-.7 0-1.3-.6-1.3-1.3V4.3Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-dasharray="2 1.6"/>"#
     );
+    icon!(
+        BOOKMARK,
+        "bookmark",
+        r#"<path d="M4 2.5h8a.8.8 0 0 1 .8.8v10.2L8 10.6l-4.8 2.9V3.3a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        EXTERNAL_LINK,
+        "external-link",
+        r#"<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1H7" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        GLOBE,
+        "globe",
+        r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M2.8 8h10.4M8 2.5c1.6 1.5 2.4 3.4 2.4 5.5S9.6 12 8 13.5M8 2.5C6.4 4 5.6 5.9 5.6 8s.8 4 2.4 5.5" stroke="currentColor" stroke-width="1.0" fill="none"/>"#
+    );
+    icon!(
+        EDIT,
+        "edit",
+        r#"<path d="M10.8 2.6l2.6 2.6-7.6 7.6-3.1.5.5-3.1 7.6-7.6Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
 }

@@ -46,6 +46,10 @@ pub const ALL: &[Scene] = &[
     ("clean-light", clean_light),
     ("clean-confirm", clean_confirm),
     ("clean-heavy", clean_heavy),
+    ("bookmarks", bookmarks_dark),
+    ("bookmarks-light", bookmarks_light),
+    ("bookmarks-list", bookmarks_list),
+    ("bookmarks-dialog", bookmarks_dialog),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -533,6 +537,114 @@ fn drag_cascade(state: &mut AppState) {
         std::sync::Arc::new(NoopWake),
     )
     .ok();
+}
+
+fn populate_bookmarks(state: &mut AppState, appearance: Appearance) {
+    use cajonera_core::bookmarks::{BookmarkDraft, BookmarkLibrary};
+
+    files_with(state, appearance);
+    let mut lib = BookmarkLibrary::default();
+    let samples = [
+        (
+            "https://www.rust-lang.org",
+            "Rust Programming Language",
+            "Development",
+            Some("Empowering everyone to build reliable and efficient software."),
+            vec!["rust", "systems"],
+        ),
+        (
+            "https://github.com/anomalyco/rune",
+            "Rune UI Framework",
+            "Development",
+            Some("Native GPU-accelerated Rust UI framework."),
+            vec!["ui", "gpu"],
+        ),
+        (
+            "https://wiki.archlinux.org",
+            "ArchWiki",
+            "Linux",
+            Some("Comprehensive Arch Linux documentation and guides."),
+            vec!["arch", "docs"],
+        ),
+        (
+            "https://kde.org/plasma-desktop/",
+            "KDE Plasma Desktop",
+            "Linux",
+            Some("Simple by default, powerful when needed."),
+            vec!["wayland", "kde"],
+        ),
+        (
+            "https://docs.rs",
+            "Docs.rs — Rust Crate Docs",
+            "Development",
+            Some("API documentation for every crate on crates.io."),
+            vec!["crates", "reference"],
+        ),
+        (
+            "https://fonts.google.com",
+            "Google Fonts",
+            "Design",
+            Some("Open-source typography and icon families."),
+            vec!["typography"],
+        ),
+    ];
+
+    for (url, title, collection, note, tags) in samples {
+        let _ = lib.add_bookmark(BookmarkDraft {
+            url: url.into(),
+            title: title.into(),
+            collection: collection.into(),
+            note: note.map(str::to_owned),
+            tags: tags.into_iter().map(str::to_owned).collect(),
+        });
+    }
+
+    // Attach a synthetic gradient preview image to the first bookmark so
+    // screenshots show both cached preview images and offline fallback cards.
+    if let Some(first) = lib.items.first().cloned() {
+        let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned();
+        let (w, h) = (240u32, 120u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let fx = x as f32 / w as f32;
+                let fy = y as f32 / h as f32;
+                let r = (36.0 + fx * 110.0) as u8;
+                let g = (42.0 + fy * 70.0) as u8;
+                let b = (118.0 + (1.0 - fx) * 115.0) as u8;
+                rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        state
+            .bookmarks
+            .previews
+            .insert(hash.clone(), rune::Pixels::from_rgba(w, h, rgba));
+        lib.set_preview_hash(&first.id, Some(hash));
+    }
+
+    crate::views::shell::bookmarks::install(state, lib);
+    crate::views::shell::bookmarks::activate_sidebar_row(
+        state,
+        crate::views::shell::bookmarks::ROW_ALL,
+    );
+}
+
+fn bookmarks_dark(state: &mut AppState) {
+    populate_bookmarks(state, Appearance::Dark);
+}
+
+fn bookmarks_light(state: &mut AppState) {
+    populate_bookmarks(state, Appearance::Light);
+}
+
+fn bookmarks_list(state: &mut AppState) {
+    populate_bookmarks(state, Appearance::Dark);
+    state.bookmarks.layout = crate::views::shell::bookmarks::BookmarkLayout::List;
+}
+
+fn bookmarks_dialog(state: &mut AppState) {
+    populate_bookmarks(state, Appearance::Dark);
+    crate::views::shell::bookmarks::open_add_dialog(state);
 }
 
 #[cfg(test)]

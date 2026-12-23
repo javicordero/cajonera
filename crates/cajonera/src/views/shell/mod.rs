@@ -149,6 +149,10 @@ pub enum MenuCmd {
     UnmountDevice,
     /// Ask to eject the device named by the item argument.
     EjectDevice,
+    /// Rename the bookmark collection named by the item argument.
+    RenameBookmarkCollection,
+    /// Delete the bookmark collection named by the item argument.
+    DeleteBookmarkCollection,
 }
 
 /// What a running blocking shell job was asked to do (for its completion handling).
@@ -455,6 +459,14 @@ impl ShellView {
             match section.id.as_str() {
                 "devices" => section.title = t("nav.sidebar.devices"),
                 "favorites" => section.title = t("nav.sidebar.favorites"),
+                "bookmarks" => {
+                    section.title = t("nav.sidebar.bookmarks");
+                    if let Some(first) =
+                        section.rows.iter_mut().find(|r| r.id == bookmarks::ROW_ALL)
+                    {
+                        first.label = t("bookmarks.all");
+                    }
+                }
                 _ => {}
             }
         }
@@ -576,6 +588,7 @@ impl ShellView {
 }
 
 /// The user's home directory, from the platform environment variable.
+pub(crate) mod bookmarks;
 pub(crate) mod cascade;
 pub mod clean;
 pub(crate) mod devices;

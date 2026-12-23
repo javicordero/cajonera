@@ -701,6 +701,16 @@ pub(super) fn run_menu_cmd_on(
                 super::devices::request_eject(s, mount, PathBuf::from(source));
             }
         }
+        MenuCmd::RenameBookmarkCollection => {
+            if let Some(name) = arg {
+                super::bookmarks::open_rename_collection_dialog(s, name.to_owned());
+            }
+        }
+        MenuCmd::DeleteBookmarkCollection => {
+            if let Some(name) = arg {
+                super::bookmarks::delete_collection(s, name);
+            }
+        }
     }
 }
 
@@ -1270,6 +1280,9 @@ pub(super) fn focus_active_tab(state: &AppState, tx: &mut Tx) {
 /// Focus is handed back explicitly for surfaces that are keyed by state rather than
 /// by an element trigger (dialogs, the search panel), so Escape never drops it.
 pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
+    if state.bookmarks.dismiss_dialog() {
+        return true;
+    }
     if !state.shell.overlays.window.visible && state.shell.overlays.preferences.take().is_some() {
         return true;
     }

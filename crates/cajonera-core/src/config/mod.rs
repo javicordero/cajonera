@@ -114,6 +114,16 @@ impl Paths {
         self.state_dir.join("icons")
     }
 
+    /// `$XDG_STATE_HOME/cajonera/bookmarks.json`: saved web bookmarks and collections.
+    pub fn bookmarks_file(&self) -> PathBuf {
+        self.state_dir.join("bookmarks.json")
+    }
+
+    /// `$XDG_CACHE_HOME/cajonera/bookmarks/`: bounded local cache of bookmark preview PNGs.
+    pub fn bookmarks_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("bookmarks")
+    }
+
     /// `$XDG_STATE_HOME/cajonera/journal/`: the directory where `fsops` writes one
     /// append-only JSONL journal per operation (`op-<id>.jsonl`, one record per line).
     /// Architecture §11.1's `journal.jsonl` names the aggregate format; the per-job

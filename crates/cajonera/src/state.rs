@@ -308,6 +308,8 @@ pub struct AppState {
     pub trash: crate::views::shell::trash::Trash,
     /// Free Up Space (Smart Clean) panel state.
     pub clean: crate::views::shell::clean::CleanUi,
+    /// Saved web bookmarks state, dialogs, and non-blocking preview cache.
+    pub bookmarks: crate::views::shell::bookmarks::BookmarksUi,
     /// "Throw to Trash" desktop overlay handle and pending selection.
     pub throw: crate::throw::ThrowUi,
     pub path_check: Option<
@@ -651,6 +653,7 @@ impl AppState {
 
     /// Navigate one pane, pushing history when \`record\` is set.
     pub fn open_path(&mut self, pane: PaneId, path: PathBuf, record: bool) {
+        self.bookmarks.active = false;
         let path = nav::normalize_path(&match &self.home {
             Some(home) => nav::expand_home(&path, home),
             None => path,
@@ -804,7 +807,9 @@ impl AppState {
         }
         self.shell.panes = panes;
         self.shell.sidebar.width = self.shell.sidebar.resolved_width();
-        if let Some(path) = self
+        if self.bookmarks.active {
+            self.shell.sidebar.active = Some(self.bookmarks.active_sidebar_row_id());
+        } else if let Some(path) = self
             .active_pane_id()
             .and_then(|id| self.pane(id))
             .map(|pane| pane.nav.current.display().to_string())
