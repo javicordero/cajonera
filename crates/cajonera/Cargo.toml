@@ -49,6 +49,7 @@ freedesktop-icons.workspace = true
 open.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+cajonera-winshare.workspace = true
 open.workspace = true
 
 [dev-dependencies]

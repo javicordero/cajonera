@@ -49,6 +49,8 @@ pub mod metrics {
     pub const TAB_MAX: f32 = 220.0;
     /// Toolbar height, per pane.
     pub const TOOLBAR: f32 = 44.0;
+    /// Command bar height, per pane (under the toolbar).
+    pub const COMMAND_BAR: f32 = 38.0;
     /// Toolbar icon button.
     pub const TOOLBAR_BUTTON: f32 = 28.0;
     /// Breadcrumb row height.
@@ -329,6 +331,36 @@ pub mod icons {
         CLIPBOARD,
         "clipboard",
         r#"<rect x="3.5" y="3" width="9" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M6 3V2h4v1" stroke="currentColor" stroke-width="1.1"/><path d="M6 7h4M6 10h4" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>"#
+    );
+    icon!(
+        PLUS_CIRCLE,
+        "plus-circle",
+        r#"<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M8 5.3v5.4M5.3 8h5.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#
+    );
+    icon!(
+        CUT,
+        "cut",
+        r#"<circle cx="4.6" cy="11.6" r="1.9" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="11.4" cy="11.6" r="1.9" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M5.9 10.2L11.6 2.5M10.1 10.2L4.4 2.5" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/>"#
+    );
+    icon!(
+        COPY,
+        "copy",
+        r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.6" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+    );
+    icon!(
+        PASTE,
+        "paste",
+        r#"<path d="M5.5 3H4.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h2.5M10.5 3h1a1 1 0 0 1 1 1v2.5" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/><rect x="5.5" y="1.8" width="5" height="2.4" rx=".6" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="8.5" y="8" width="5.5" height="6" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+    );
+    icon!(
+        RENAME,
+        "rename",
+        r#"<path d="M7 4.5H3A1.5 1.5 0 0 0 1.5 6v4A1.5 1.5 0 0 0 3 11.5h4M11 4.5h2A1.5 1.5 0 0 1 14.5 6v4a1.5 1.5 0 0 1-1.5 1.5h-2M9 2.5v11M7.6 2.5h2.8M7.6 13.5h2.8" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/>"#
+    );
+    icon!(
+        SHARE,
+        "share",
+        r#"<circle cx="11.8" cy="3.9" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="4.2" cy="8" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="11.8" cy="12.1" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M5.8 7.1l4.4-2.3M5.8 8.9l4.4 2.3" stroke="currentColor" stroke-width="1.1"/>"#
     );
     icon!(
         CLOSE,
