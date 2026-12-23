@@ -620,7 +620,7 @@ pub(crate) mod cascade;
 pub mod clean;
 pub(crate) mod devices;
 pub(crate) mod icon_overrides;
-mod keys;
+pub(crate) mod keys;
 mod layout;
 mod overlays;
 mod path;
@@ -3380,6 +3380,41 @@ mod tests {
             }
             assert_eq!(rt.state.active_pane_id(), Some(first));
             assert_eq!(rt.state.pane(first).unwrap().nav.current, folder);
+        });
+    }
+    #[test]
+    fn layout_chords_work_from_the_window_and_from_the_popover() {
+        on_big_stack(|| {
+            let tree = TempTree::new("layout-chords");
+            let mut state = AppState {
+                home: Some(tree.path().to_path_buf()),
+                ..AppState::default()
+            };
+            state
+                .workspace
+                .open_tab(tree.path(), cajonera_core::ViewMode::Details);
+            state.sync_shell();
+            let mut rt = runtime_with(state);
+            let chord = rune::Mods::ALT | rune::Mods::SHIFT;
+
+            for (key, panes) in [
+                (Key::Right, 2),
+                (Key::Down, 3),
+                (Key::Text("W".into()), 2),
+                (Key::Text("C".into()), 4),
+                (Key::Text("T".into()), 3),
+                (Key::Text("V".into()), 2),
+                (Key::Text("U".into()), 1),
+            ] {
+                press(&mut rt, key.clone(), chord);
+                assert_eq!(rt.state.visible_panes().len(), panes, "{key:?}");
+            }
+
+            rt.click("toolbar/layouts");
+            let _ = rt.frame(0.5);
+            press(&mut rt, Key::Text("C".into()), chord);
+            assert_eq!(rt.state.visible_panes().len(), 4);
+            assert!(!rt.state.shell.overlays.layouts_open);
         });
     }
 }

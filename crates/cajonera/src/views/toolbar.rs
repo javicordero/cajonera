@@ -807,6 +807,7 @@ fn preset_meta(
 /// The Layouts popover: per-pane split actions (right / down / close),
 /// one-click presets (1–4 panes), and saved layouts persisted in `config.toml`.
 pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
+    use super::shell::keys::LayoutChord;
     use cajonera_core::SplitAxis;
     use cajonera_core::session::{LayoutPreset, MAX_PANES_PER_TAB};
     let p = appearance.palette();
@@ -849,13 +850,18 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
         .modal(true, |s: &mut AppState| {
             s.shell.overlays.layouts_open = false;
         })
-        .anchored(anchor, rune::Side::Bottom, rune::Align::End, 4.0);
+        .anchored(anchor, rune::Side::Bottom, rune::Align::End, 4.0)
+        .on_key(|s: &mut AppState, ev, tx| super::shell::keys::layout_chord(s, ev, tx));
+    let hint = |chord: super::shell::keys::LayoutChord| {
+        super::mono(chord.hint().to_owned(), TYPE_MICRO, p.text_muted.ink())
+    };
 
     // Per-pane split actions (Cacharrito-style: split any pane right or down, or close it).
     let action_row = |key: &'static str,
                       icon: &'static rune::Icon,
                       label: String,
                       enabled: bool,
+                      chord: super::shell::keys::LayoutChord,
                       on_press: fn(&mut AppState, &mut Tx)| {
         let fg = if enabled {
             p.text_primary
@@ -883,7 +889,13 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             .focus_fill(p.surface_active.ink())
             .focus_ring(2.0, 1.0, p.focus_ring.ink())
             .child(super::glyph(icon, 14.0, icon_fg.ink()))
-            .child(txt(label, TYPE_BODY, fg.ink()).truncate());
+            .child(
+                txt(label, TYPE_BODY, fg.ink())
+                    .grow(1.0)
+                    .shrink()
+                    .truncate(),
+            )
+            .child(hint(chord));
         if !enabled {
             r = r.disabled(true);
         }
@@ -903,6 +915,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             &icons::LAYOUT_DUAL_V,
             t("layouts.split_right"),
             can_split,
+            LayoutChord::SplitRight,
             |s, tx| {
                 tx.animated();
                 s.split_pane(SplitAxis::Horizontal);
@@ -914,6 +927,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             &icons::LAYOUT_DUAL_H,
             t("layouts.split_down"),
             can_split,
+            LayoutChord::SplitDown,
             |s, tx| {
                 tx.animated();
                 s.split_pane(SplitAxis::Vertical);
@@ -926,6 +940,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             &icons::CLOSE,
             t("layouts.close_pane"),
             true,
+            LayoutChord::ClosePane,
             |s, tx| {
                 tx.animated();
                 s.close_active_pane();
@@ -988,7 +1003,13 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
                     p.text_secondary.ink()
                 },
             ))
-            .child(txt(label, TYPE_BODY, p.text_primary.ink()).truncate());
+            .child(
+                txt(label, TYPE_BODY, p.text_primary.ink())
+                    .grow(1.0)
+                    .shrink()
+                    .truncate(),
+            )
+            .child(hint(LayoutChord::Preset(preset)));
         if selected {
             item = item.fill(p.selection.ink());
         }

@@ -1108,6 +1108,79 @@ pub(super) fn mouse_nav_pane(state: &mut AppState, id: u32, button: PointerButto
     mouse_nav(state, button)
 }
 
+/// What the Layouts popover offers, each with its direct chord.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LayoutChord {
+    SplitRight,
+    SplitDown,
+    ClosePane,
+    Preset(cajonera_core::session::LayoutPreset),
+}
+
+impl LayoutChord {
+    /// The chord as the popover and the shortcut list spell it. Letters rather
+    /// than digits: Alt+Shift+1 types a different symbol on each layout.
+    pub(crate) fn hint(self) -> &'static str {
+        use cajonera_core::session::LayoutPreset;
+        match self {
+            Self::SplitRight => "Alt+Shift+→",
+            Self::SplitDown => "Alt+Shift+↓",
+            Self::ClosePane => "Alt+Shift+W",
+            Self::Preset(LayoutPreset::Single) => "Alt+Shift+U",
+            Self::Preset(LayoutPreset::DualVertical) => "Alt+Shift+V",
+            Self::Preset(LayoutPreset::DualHorizontal) => "Alt+Shift+H",
+            Self::Preset(LayoutPreset::ThreePanes) => "Alt+Shift+T",
+            Self::Preset(LayoutPreset::QuadGrid) => "Alt+Shift+C",
+        }
+    }
+
+    fn from_event(ev: &KeyEvent) -> Option<Self> {
+        use cajonera_core::session::LayoutPreset;
+        let mods = ev.mods;
+        if !mods.alt || !mods.shift || mods.ctrl || mods.cmd {
+            return None;
+        }
+        Some(match &ev.key {
+            Key::Right => Self::SplitRight,
+            Key::Down => Self::SplitDown,
+            Key::Text(text) => match text.to_ascii_lowercase().as_str() {
+                "w" => Self::ClosePane,
+                "u" => Self::Preset(LayoutPreset::Single),
+                "v" => Self::Preset(LayoutPreset::DualVertical),
+                "h" => Self::Preset(LayoutPreset::DualHorizontal),
+                "t" => Self::Preset(LayoutPreset::ThreePanes),
+                "c" => Self::Preset(LayoutPreset::QuadGrid),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+}
+
+/// Runs a layout chord, from the window or from the open Layouts popover.
+pub(crate) fn layout_chord(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    use cajonera_core::SplitAxis;
+    let Some(chord) = LayoutChord::from_event(ev) else {
+        return false;
+    };
+    tx.animated();
+    match chord {
+        LayoutChord::SplitRight => {
+            state.split_pane(SplitAxis::Horizontal);
+        }
+        LayoutChord::SplitDown => {
+            state.split_pane(SplitAxis::Vertical);
+        }
+        LayoutChord::ClosePane => {
+            state.close_active_pane();
+        }
+        LayoutChord::Preset(preset) => state.apply_layout_preset(preset),
+    }
+    state.shell.overlays.layouts_open = false;
+    focus_file_view(state, tx);
+    true
+}
+
 /// Window shortcuts handled by the shell key layer.
 ///
 /// These are the bindings in docs/shortcuts.md that the chrome can serve today; the
@@ -1115,6 +1188,10 @@ pub(super) fn mouse_nav_pane(state: &mut AppState, id: u32, button: PointerButto
 pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shortcut_blocked(state) {
         return false;
+    }
+    // Before the Alt+arrow history bindings, which ignore Shift.
+    if layout_chord(state, ev, tx) {
+        return true;
     }
     let mods = ev.mods;
     match &ev.key {
