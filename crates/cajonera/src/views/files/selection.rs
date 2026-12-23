@@ -26,6 +26,8 @@ pub enum NavOutcome {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Summary {
     pub count: u64,
+    /// Selected folders (and folder links) among `count`.
+    pub dirs: u64,
     pub size: u64,
     pub single: Option<usize>,
 }
@@ -56,7 +58,9 @@ impl SelectionModel {
             for (i, e) in entries.iter().enumerate() {
                 if self.is_selected(&e.path) {
                     summary.count += 1;
-                    if !e.kind.is_dir() {
+                    if e.kind.is_dir() {
+                        summary.dirs += 1;
+                    } else {
                         summary.size = summary.size.saturating_add(e.size.unwrap_or_default());
                     }
                     summary.single = (summary.count == 1).then_some(i);

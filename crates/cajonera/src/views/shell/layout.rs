@@ -372,11 +372,15 @@ pub(super) fn pane_view(
     if is_swap_target {
         view = view.border(2.0, p.accent.ink());
     }
+    let searching = pane.active && s.search.is_some();
     view = view.child(toolbar::toolbar(
         &pane.toolbar,
         s.recursive_search,
         appearance,
     ));
+    if !searching {
+        view = view.child(command_bar::view(s, pane, appearance, narrow));
+    }
     let content = pane_content(s, pane, appearance, narrow);
     view.child(if pane.active {
         content
