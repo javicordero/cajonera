@@ -403,6 +403,25 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     MenuView { title: None, items }
 }
 
+/// Strip a Windows verbatim drive prefix (`\\?\C:\...` -> `C:\...`) so Rune's
+/// `text/uri-list` encoder accepts the path instead of dropping it.
+#[cfg(windows)]
+pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+#[cfg(not(windows))]
+pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
 /// The OS receives ordinary file URIs. Only the still-owned local cut may move files.
 fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
     use std::sync::{
@@ -421,14 +440,18 @@ fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
     s.clipboard_owner = Some(owned.clone());
     let signal = owned.clone();
     let wake = s.wake.clone();
-    let offer = rune::ClipboardOffer::new()
-        .files(s.clipboard.sources.clone())
-        .on_lost(move || {
-            signal.store(false, Ordering::Release);
-            if let Some(wake) = wake {
-                wake();
-            }
-        });
+    let files: Vec<PathBuf> = s
+        .clipboard
+        .sources
+        .iter()
+        .map(|p| clipboard_uri_path(p))
+        .collect();
+    let offer = rune::ClipboardOffer::new().files(files).on_lost(move || {
+        signal.store(false, Ordering::Release);
+        if let Some(wake) = wake {
+            wake();
+        }
+    });
     tx.copy_formats_then(offer, move |s: &mut AppState, result, _| {
         if let Err(error) = result
             && s.clipboard_owner
@@ -454,7 +477,14 @@ fn paste_files(s: &mut AppState, tx: &mut Tx) {
         {
             return;
         }
-        s.accept_files(content.files());
+        let files = content.files();
+        if !(files.is_empty()
+            && content.is_empty()
+            && s.owns_clipboard()
+            && !s.clipboard.is_empty())
+        {
+            s.accept_files(files);
+        }
         s.paste();
     });
 }

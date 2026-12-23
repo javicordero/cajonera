@@ -79,6 +79,13 @@ pub struct ConflictUi {
     pub source: PathBuf,
     /// Where it would land.
     pub destination: PathBuf,
+    /// Source entry kind when reported by the core.
+    pub source_kind: Option<cajonera_core::EntryKind>,
+    /// Destination entry kind when reported by the core.
+    pub destination_kind: Option<cajonera_core::EntryKind>,
+    /// Whether further conflicts can still occur in this operation (multiple
+    /// top-level sources or a directory).
+    pub multiple: bool,
 }
 
 /// The shell's filesystem clipboard: paths plus whether a paste moves them.
@@ -257,6 +264,8 @@ pub struct AppState {
     /// Destination roots of the running operations, refreshed while they run so
     /// the watcher can suppress their own events.
     pub op_roots: HashMap<u64, Vec<PathBuf>>,
+    /// Running operations that started with more than one source path.
+    pub op_multi: HashSet<u64>,
     /// Conflict the running operation waits on, shown as a modal dialog.
     pub conflict: Option<ConflictUi>,
     /// "Apply to all" toggle of the conflict dialog.
@@ -270,6 +279,9 @@ pub struct AppState {
     /// Last OS dark-mode value seen by the view (interior mutability: the view
     /// only gets `&AppState`).
     pub system_dark: Cell<bool>,
+    /// Last window height in logical points seen by the view, so popups like
+    /// the context menu stay inside short windows and scroll instead of clipping.
+    pub window_height: Cell<f32>,
     /// `appearance.icon_size` applied to mounted file views (0 = view default).
     pub icon_size: u16,
     /// Mounted file views (selection, filter, sort) per pane, keyed by pane id.
@@ -978,6 +990,9 @@ impl AppState {
         let id = self.next_op.max(1);
         self.next_op = id.saturating_add(1);
         self.ops.insert(id, request.kind);
+        if request.sources.len() > 1 {
+            self.op_multi.insert(id);
+        }
         if quiet {
             self.quiet_ops.insert(id);
         } else if let Some(tab) = self.workspace.active_tab().map(|tab| tab.id) {
@@ -1015,6 +1030,7 @@ impl AppState {
                 self.push_toast(t("ops.error.unknown"));
             }
             self.ops.remove(&id);
+            self.op_multi.remove(&id);
             self.quiet_ops.remove(&id);
             self.op_tabs.remove(&id);
             self.op_roots.remove(&id);
@@ -1027,6 +1043,7 @@ impl AppState {
     /// Forget one finished operation and refresh the tab busy marks.
     pub fn finish_op(&mut self, id: u64) {
         self.ops.remove(&id);
+        self.op_multi.remove(&id);
         self.quiet_ops.remove(&id);
         self.op_tabs.remove(&id);
         self.refresh_tab_status();
@@ -1106,13 +1123,15 @@ impl AppState {
         }
     }
 
-    pub fn accept_files(&mut self, files: &[PathBuf]) {
-        if self
-            .clipboard_owner
+    /// Whether this window still owns its last published clipboard offer.
+    pub fn owns_clipboard(&self) -> bool {
+        self.clipboard_owner
             .as_ref()
             .is_some_and(|o| o.load(std::sync::atomic::Ordering::Acquire))
-            && files == self.clipboard.sources
-        {
+    }
+
+    pub fn accept_files(&mut self, files: &[PathBuf]) {
+        if self.owns_clipboard() && files == self.clipboard.sources {
             return;
         }
         self.clear_clipboard();

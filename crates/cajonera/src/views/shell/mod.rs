@@ -722,8 +722,11 @@ mod tests {
             let mut state = AppState::default();
             state.conflict = Some(crate::state::ConflictUi {
                 id: cajonera_core::OpId(7),
-                source: PathBuf::from("C:/src/a.txt"),
-                destination: PathBuf::from("C:/dst/a.txt"),
+                source: PathBuf::from("C:/src/folder"),
+                destination: PathBuf::from("C:/dst/folder"),
+                source_kind: Some(cajonera_core::EntryKind::Dir),
+                destination_kind: Some(cajonera_core::EntryKind::Dir),
+                multiple: true,
             });
             let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
             let _ = rt.frame(0.0);
@@ -738,6 +741,36 @@ mod tests {
             ] {
                 assert!(rt.find(key).is_some(), "missing {key}");
             }
+        });
+    }
+
+    #[test]
+    fn single_file_conflict_hides_merge_and_apply_to_all() {
+        on_big_stack(|| {
+            let mut state = AppState::default();
+            state.conflict = Some(crate::state::ConflictUi {
+                id: cajonera_core::OpId(8),
+                source: PathBuf::from("C:/src/a.txt"),
+                destination: PathBuf::from("C:/dst/a.txt"),
+                source_kind: Some(cajonera_core::EntryKind::File),
+                destination_kind: Some(cajonera_core::EntryKind::File),
+                multiple: false,
+            });
+            let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            assert!(rt.find("conflict/replace").is_some());
+            assert!(rt.find("conflict/skip").is_some());
+            assert!(rt.find("conflict/rename").is_some());
+            assert!(rt.find("conflict/keep-both").is_some());
+            assert!(rt.find("conflict/cancel").is_some());
+            assert!(
+                rt.find("conflict/merge").is_none(),
+                "Merge must not show for single-file conflicts"
+            );
+            assert!(
+                rt.find("conflict/apply-all").is_none(),
+                "Apply-to-all must not show for single-file conflicts"
+            );
         });
     }
 
@@ -1491,6 +1524,184 @@ mod tests {
             press(&mut rt, Key::Command('v'), rune::Mods::CMD);
             assert_eq!(rt.state.clipboard.len(), 1);
         });
+    }
+
+    #[test]
+    fn copy_in_one_pane_and_paste_in_another_pane() {
+        on_big_stack(|| {
+            use cajonera_core::{Config, CoreHandle, SplitAxis, ViewMode};
+            use std::sync::Arc;
+            let temp = tempfile::tempdir().expect("tempdir");
+            let dir_a = temp.path().join("left");
+            let dir_b = temp.path().join("right");
+            std::fs::create_dir_all(&dir_a).expect("dir_a");
+            std::fs::create_dir_all(&dir_b).expect("dir_b");
+            let src_file = dir_b.join("hello.txt");
+            std::fs::write(&src_file, b"payload").expect("src_file");
+
+            struct NoopWake;
+            impl cajonera_core::Wake for NoopWake {
+                fn wake(&self) {}
+            }
+            let core = CoreHandle::start(Config::default(), Arc::new(NoopWake)).expect("core");
+
+            let mut workspace = cajonera_core::session::Workspace::new();
+            workspace.open_tab(&dir_a, ViewMode::Details);
+            let left = workspace.active_pane().expect("left pane").id;
+            let right = workspace
+                .split_active(SplitAxis::Horizontal, 0.5, &dir_b, ViewMode::Details)
+                .expect("right pane");
+
+            let mut state = AppState {
+                core: Some(core),
+                workspace,
+                ..AppState::default()
+            };
+            state.sync_shell();
+
+            let mut left_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            left_files.change_directory(dir_a.clone(), Vec::new());
+            state.files.insert(left, left_files);
+
+            let mut right_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            right_files.change_directory(dir_b.clone(), vec![entry(0, src_file.clone())]);
+            right_files.files_mut().selection.select_only(&src_file);
+            state.files.insert(right, right_files);
+
+            let board = rune::clipboard::memory();
+            let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+            rt.use_clipboard(&board);
+            let _ = rt.frame(0.0);
+
+            assert_eq!(rt.state.active_pane_id(), Some(right));
+
+            // Ctrl+C in the right pane.
+            press(&mut rt, Key::Command('c'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+            assert_eq!(rt.state.clipboard.sources, vec![src_file.clone()]);
+            assert!(!rt.state.clipboard.cut);
+            let written = board.content().expect("clipboard content written");
+            assert_eq!(
+                written.files(),
+                std::slice::from_ref(&src_file),
+                "memory clipboard received the copied file"
+            );
+
+            // Click/focus the left pane.
+            rt.click(&format!("pane/{}", left.0));
+            let _ = rt.frame(0.0);
+            assert_eq!(
+                rt.state.active_pane_id(),
+                Some(left),
+                "clicking the left pane activates it"
+            );
+
+            // Ctrl+V in the left pane.
+            press(&mut rt, Key::Command('v'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+
+            let dst_file = dir_a.join("hello.txt");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !dst_file.exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(
+                dst_file.exists(),
+                "file should be copied into left pane dir (status={:?}, ops={:?})",
+                rt.state.status,
+                rt.state.ops
+            );
+            assert_eq!(std::fs::read(&dst_file).expect("read dst"), b"payload");
+        });
+    }
+
+    #[test]
+    fn paste_keeps_owned_local_clipboard_when_os_read_is_empty() {
+        on_big_stack(|| {
+            use cajonera_core::{Config, CoreHandle, SplitAxis, ViewMode};
+            use std::sync::Arc;
+            let temp = tempfile::tempdir().expect("tempdir");
+            let dir_a = temp.path().join("left");
+            let dir_b = temp.path().join("right");
+            std::fs::create_dir_all(&dir_a).expect("dir_a");
+            std::fs::create_dir_all(&dir_b).expect("dir_b");
+            let src_file = dir_b.join("fallback.txt");
+            std::fs::write(&src_file, b"ok").expect("src_file");
+
+            struct NoopWake;
+            impl cajonera_core::Wake for NoopWake {
+                fn wake(&self) {}
+            }
+            let core = CoreHandle::start(Config::default(), Arc::new(NoopWake)).expect("core");
+
+            let mut workspace = cajonera_core::session::Workspace::new();
+            workspace.open_tab(&dir_a, ViewMode::Details);
+            let left = workspace.active_pane().expect("left pane").id;
+            let right = workspace
+                .split_active(SplitAxis::Horizontal, 0.5, &dir_b, ViewMode::Details)
+                .expect("right pane");
+
+            let mut state = AppState {
+                core: Some(core),
+                workspace,
+                ..AppState::default()
+            };
+            state.sync_shell();
+
+            let mut left_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            left_files.change_directory(dir_a.clone(), Vec::new());
+            state.files.insert(left, left_files);
+
+            let mut right_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            right_files.change_directory(dir_b.clone(), vec![entry(0, src_file.clone())]);
+            right_files.files_mut().selection.select_only(&src_file);
+            state.files.insert(right, right_files);
+
+            let board = rune::clipboard::memory();
+            let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+            rt.use_clipboard(&board);
+            let _ = rt.frame(0.0);
+
+            // Ctrl+C in right pane, then simulate an OS clipboard that returns
+            // no readable forms (offered-types-only) while ownership is still true.
+            press(&mut rt, Key::Command('c'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+            let owner = rt.state.clipboard_owner.clone().expect("owner set");
+            board.set_content(
+                rune::ClipboardContent::default()
+                    .with_offered_types(vec!["text/uri-list".into()])
+                    .into_offered_only(),
+            );
+            // Restore ownership flag to simulate an empty CF_HDROP read on our own offer.
+            owner.store(true, std::sync::atomic::Ordering::Release);
+
+            rt.click(&format!("pane/{}", left.0));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Command('v'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+
+            let dst_file = dir_a.join("fallback.txt");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !dst_file.exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(
+                dst_file.exists(),
+                "owned local clipboard fallback should paste"
+            );
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clipboard_uri_path_strips_windows_verbatim_drive_prefix() {
+        let verbatim = Path::new(r"\\?\C:\Users\Test\hello.txt");
+        assert_eq!(
+            keys::clipboard_uri_path(verbatim),
+            PathBuf::from(r"C:\Users\Test\hello.txt")
+        );
+        let normal = Path::new(r"C:\Users\Test\hello.txt");
+        assert_eq!(keys::clipboard_uri_path(normal), normal.to_path_buf());
     }
 
     #[test]
