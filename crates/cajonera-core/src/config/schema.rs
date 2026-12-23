@@ -12,6 +12,7 @@ use toml::{Table, Value};
 use super::favorites::Favorites;
 use super::icon_overrides::IconOverrides;
 use super::issue::Issue;
+use super::sidebar::{SidebarConfig, SidebarSectionConfig};
 
 /// Default `appearance.icon_size` (features §10).
 pub const DEFAULT_ICON_SIZE: u16 = 48;
@@ -44,6 +45,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("navigation", &["terminal"]),
     ("keymap", &["override"]),
     ("favorites", &["paths"]),
+    ("sidebar", &["sections"]),
     ("icon-overrides", &[]),
 ];
 
@@ -233,6 +235,8 @@ pub struct Keymap {
 pub struct Config {
     /// `[favorites]` pinned sidebar folders (stored in `config.toml`).
     pub favorites: Favorites,
+    /// `[sidebar]` user-defined collapsible folder sections (stored in `config.toml`).
+    pub sidebar: SidebarConfig,
     /// `[icon-overrides]` per-target custom sidebar icon file names.
     #[serde(rename = "icon-overrides")]
     pub icon_overrides: IconOverrides,
@@ -320,6 +324,9 @@ impl Config {
 
         let favorites = section(document, "favorites", &mut issues);
         config.favorites = take_favorites(favorites, &mut issues);
+
+        let sidebar = section(document, "sidebar", &mut issues);
+        config.sidebar = take_sidebar(sidebar, &mut issues);
 
         let icon_overrides = section(document, "icon-overrides", &mut issues);
         config.icon_overrides = take_icon_overrides(icon_overrides, &mut issues);
@@ -504,6 +511,88 @@ fn take_favorites(section: Option<&Table>, issues: &mut Vec<Issue>) -> Favorites
             Favorites::default()
         }
     }
+}
+
+fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConfig {
+    let Some(value) = section.and_then(|table| table.get("sections")) else {
+        return SidebarConfig::default();
+    };
+    let Some(items) = value.as_array() else {
+        issues.push(Issue::warning(
+            "sidebar.sections",
+            format!(
+                "expected an array of tables, found {}; using none",
+                describe(value)
+            ),
+        ));
+        return SidebarConfig::default();
+    };
+    let mut raw = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let Some(table) = item.as_table() else {
+            issues.push(Issue::warning(
+                format!("sidebar.sections[{index}]"),
+                format!("expected a table, found {}; skipping", describe(item)),
+            ));
+            continue;
+        };
+        let path_prefix = format!("sidebar.sections[{index}]");
+        let id = take_string(Some(table), "id", &format!("{path_prefix}.id"), issues)
+            .unwrap_or_default();
+        let name = take_string(Some(table), "name", &format!("{path_prefix}.name"), issues)
+            .unwrap_or_default();
+        if name.trim().is_empty() {
+            issues.push(Issue::warning(
+                format!("{path_prefix}.name"),
+                "section name is empty; skipping",
+            ));
+            continue;
+        }
+        let collapsed = take_bool(
+            Some(table),
+            "collapsed",
+            &format!("{path_prefix}.collapsed"),
+            false,
+            issues,
+        );
+        let paths = match table.get("paths") {
+            None => Vec::new(),
+            Some(Value::Array(list)) => {
+                let mut out = Vec::new();
+                let mut dropped = 0u32;
+                for entry in list {
+                    match entry.as_str() {
+                        Some(text) => out.push(PathBuf::from(text)),
+                        None => dropped += 1,
+                    }
+                }
+                if dropped > 0 {
+                    issues.push(Issue::warning(
+                        format!("{path_prefix}.paths"),
+                        format!("ignoring {dropped} non-string path(s); expected strings"),
+                    ));
+                }
+                out
+            }
+            Some(other) => {
+                issues.push(Issue::warning(
+                    format!("{path_prefix}.paths"),
+                    format!(
+                        "expected an array of strings, found {}; using none",
+                        describe(other)
+                    ),
+                ));
+                Vec::new()
+            }
+        };
+        raw.push(SidebarSectionConfig {
+            id,
+            name,
+            collapsed,
+            paths,
+        });
+    }
+    SidebarConfig::from_sections(raw)
 }
 
 fn take_icon_overrides(section: Option<&Table>, issues: &mut Vec<Issue>) -> IconOverrides {
@@ -828,5 +917,26 @@ mod tests {
         let (parsed, issues) = Config::from_document(&document);
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(parsed.icon_overrides, config.icon_overrides);
+    }
+
+    #[test]
+    fn sidebar_sections_roundtrip_and_warn_on_bad_entries() {
+        let root = if cfg!(windows) { "C:/tmp" } else { "/tmp" };
+        let work = format!("{root}/work");
+        let (config, issues) = parse(&format!(
+            "[[sidebar.sections]]\nid = \"s1\"\nname = \"Work\"\ncollapsed = true\npaths = [\"{work}\", \"rel\"]\n\n[[sidebar.sections]]\nname = \"  \"\npaths = []\n"
+        ));
+        assert_eq!(config.sidebar.sections().len(), 1);
+        let section = &config.sidebar.sections()[0];
+        assert_eq!(section.id, "s1");
+        assert_eq!(section.name, "Work");
+        assert!(section.collapsed);
+        assert_eq!(section.paths, [normalized_path(&work)]);
+        assert_eq!(issues.len(), 1, "empty name warns: {issues:?}");
+
+        let document = config.to_document().expect("serializes");
+        let (parsed, issues) = Config::from_document(&document);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(parsed.sidebar, config.sidebar);
     }
 }

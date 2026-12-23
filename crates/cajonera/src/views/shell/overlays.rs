@@ -185,7 +185,10 @@ pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appear
 
 pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
-    let danger = dialog.action == ConfirmCmd::DeleteSelection;
+    let danger = matches!(
+        dialog.action,
+        ConfirmCmd::DeleteSelection | ConfirmCmd::DeleteSidebarSection
+    );
     let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
         s.shell.overlays.confirm = None;
         focus_file_view(s, tx);
@@ -204,6 +207,11 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
                 }
                 ConfirmCmd::UnmountDevices => super::devices::run_unmounts(s, dialog.targets),
                 ConfirmCmd::EjectDevices => super::devices::run_ejects(s, dialog.targets),
+                ConfirmCmd::DeleteSidebarSection => {
+                    if let Some(raw) = dialog.arg.as_deref() {
+                        super::sidebar_sections::delete_section(s, raw);
+                    }
+                }
                 ConfirmCmd::None => {}
             }
         }

@@ -388,10 +388,11 @@ pub fn drop_on_target(state: &mut AppState, payload: &FileDrag, target: &Path, c
 
 /// Ends a drag session, discarding any cascade panels and highlights.
 pub fn end_drag(state: &mut AppState) {
-    // A drag that only hovered the Favorites section (no cascade state) must
+    // A drag that only hovered a sidebar section (no cascade state) must
     // still drop its highlight when the session ends.
-    state.shell.sidebar.favorites_drop_hover = false;
-    state.shell.sidebar.favorites_order_preview = None;
+    state.shell.sidebar.drop_hover_section = None;
+    state.shell.sidebar.pinned_drag_preview = None;
+    state.shell.sidebar.custom_sections_preview = None;
     if state.drag.is_active() {
         state.drag.clear();
         sync_hover(state);

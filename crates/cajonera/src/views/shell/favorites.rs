@@ -20,17 +20,6 @@ use crate::views::sidebar::{self, SidebarGlyph};
 #[derive(Clone, Debug)]
 pub(crate) struct FavoriteDrag(pub PathBuf);
 
-/// Persist the pinned folders shown in the insertion preview.
-pub(crate) fn persist_preview(s: &mut AppState) {
-    let Some(order) = s.shell.sidebar.favorites_order_preview.take() else {
-        return;
-    };
-    let favorites = Favorites::from_paths(order.into_iter().map(PathBuf::from));
-    if favorites.paths != favorite_paths(s) {
-        persist(s, favorites);
-    }
-}
-
 /// The pinned folders, in insertion order (empty without a loaded config).
 pub(crate) fn favorite_paths(s: &AppState) -> Vec<PathBuf> {
     s.config
@@ -140,7 +129,7 @@ fn folder_label(path: &Path) -> String {
 }
 
 /// Fill each row's custom icon from the loaded overrides (sidebar only).
-fn apply_custom_icons(s: &AppState, rows: &mut [sidebar::SidebarRowView]) {
+pub(crate) fn apply_custom_icons(s: &AppState, rows: &mut [sidebar::SidebarRowView]) {
     for row in rows {
         let path = Path::new(&row.id);
         if let Some(key) = super::icon_overrides::favorite_icon_key(path)

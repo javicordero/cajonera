@@ -190,6 +190,8 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     state.workspace = outcome.workspace;
     state.shell.sidebar = places;
     crate::views::shell::bookmarks::install(state, bookmarks);
+    crate::views::shell::favorites::rebuild_section(state);
+    crate::views::shell::sidebar_sections::rebuild_sections(state);
     state.shell.localize_sidebar();
     state.shell.sidebar.width = outcome.sidebar.width;
     state.shell.sidebar_collapsed = !outcome.sidebar.visible;

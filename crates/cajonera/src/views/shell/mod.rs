@@ -114,6 +114,20 @@ pub enum MenuCmd {
     ClearClipboard,
     /// Pin the target folder to Favorites, or unpin it when already pinned.
     ToggleFavorite,
+    /// Open the dialog to create a new custom sidebar section.
+    NewSidebarSection,
+    /// Open the dialog to rename the custom sidebar section named by `arg`.
+    RenameSidebarSection,
+    /// Ask to delete the custom sidebar section named by `arg`.
+    DeleteSidebarSection,
+    /// Move the custom sidebar section named by `arg` one slot up.
+    MoveSidebarSectionUp,
+    /// Move the custom sidebar section named by `arg` one slot down.
+    MoveSidebarSectionDown,
+    /// Toggle `target` folder in custom sidebar section `arg`.
+    ToggleSectionFolder,
+    /// Remove `target` folder from custom sidebar section `arg`.
+    RemoveSectionFolder,
     /// Navigate the active pane to the menu item's target path.
     OpenTarget,
     /// Show the "Open with" candidate list for the target file.
@@ -266,6 +280,10 @@ pub enum NameKind {
     NewFile,
     /// Rename this entry inside its own folder.
     Rename(PathBuf),
+    /// Create a new custom sidebar section.
+    NewSidebarSection,
+    /// Rename an existing custom sidebar section by its raw id.
+    RenameSidebarSection(String),
 }
 
 /// The single-field dialog behind Rename and New Folder/File.
@@ -284,6 +302,8 @@ impl NameDialog {
             NameKind::NewFolder => t("ops.new_folder"),
             NameKind::NewFile => t("ops.new_file"),
             NameKind::Rename(_) => t("dialog.rename.title"),
+            NameKind::NewSidebarSection => t("sidebar.new_section"),
+            NameKind::RenameSidebarSection(_) => t("sidebar.rename_section"),
         }
     }
 }
@@ -300,6 +320,8 @@ pub enum ConfirmCmd {
     UnmountDevices,
     /// Eject the device named by each target's file name.
     EjectDevices,
+    /// Delete the custom sidebar section named by `ConfirmDialog::arg`.
+    DeleteSidebarSection,
 }
 
 /// A modal confirmation with a real consequence behind its primary button.
@@ -314,6 +336,8 @@ pub struct ConfirmDialog {
     /// What the primary button runs.
     pub action: ConfirmCmd,
     pub targets: Vec<PathBuf>,
+    /// Optional string payload (custom section id).
+    pub arg: Option<String>,
 }
 
 pub use properties::PropertiesView;
@@ -600,6 +624,7 @@ mod overlays;
 mod path;
 pub mod preferences;
 pub(crate) mod properties;
+pub(crate) mod sidebar_sections;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod trash;
 

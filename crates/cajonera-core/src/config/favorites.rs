@@ -105,7 +105,7 @@ pub fn normalize_absolute(path: &Path) -> Option<PathBuf> {
 /// Equality by raw path, falling back to canonical paths when both sides
 /// exist (so a symlink and its target compare equal) and to lexical
 /// normalization when they do not.
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     left == right
         || dedup_key(left) == dedup_key(right)
         || normalize_absolute(left) == normalize_absolute(right)

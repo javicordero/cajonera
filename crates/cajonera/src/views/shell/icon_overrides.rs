@@ -226,10 +226,11 @@ pub(crate) fn reset_icon(s: &mut AppState, key: &str) -> bool {
     }
 }
 
-/// Rebuild both sidebar icon sources from the current config and volumes.
+/// Rebuild all sidebar icon sources from the current config and volumes.
 pub(crate) fn refresh_sidebar_icons(s: &mut AppState) {
     refresh_folder_icons(s);
     favorites::rebuild_section(s);
+    super::sidebar_sections::rebuild_sections(s);
     let volumes = std::mem::take(&mut s.volumes);
     crate::poll::apply_volumes(s, &volumes);
     s.volumes = volumes;

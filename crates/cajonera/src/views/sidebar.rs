@@ -1,5 +1,5 @@
-//! The sidebar: collapsible Favorites, Devices and Trash sections of rows with
-//! active, disabled and drop-target states, plus the device capacity hint.
+//! The sidebar: collapsible Favorites, custom folder sections, Devices and Trash
+//! sections with active, disabled and drop-target states, plus the device capacity hint.
 
 use std::path::PathBuf;
 
@@ -7,6 +7,7 @@ use super::{Ink, badge, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_CAPTION, TYPE_MICRO};
+use crate::views::shell::sidebar_sections;
 use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
 
@@ -66,7 +67,7 @@ pub struct SidebarRowView {
     pub disabled: bool,
     /// Extra trailing text (a shortcut, a size).
     pub detail: Option<String>,
-    /// Full-path tooltip (Favorites rows).
+    /// Full-path tooltip (Favorites and custom section rows).
     pub tooltip: Option<String>,
     /// Trailing count badge.
     pub badge: Option<u32>,
@@ -104,6 +105,19 @@ pub struct CapacityHint {
     pub total: u64,
 }
 
+/// Temporary folder order shown while dragging pinned folders inside or across sections.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinnedDragPreview {
+    /// Section view id the dragged row came from (`None` for drags from the file pane).
+    pub source_section: Option<String>,
+    /// Section view id currently hovered.
+    pub target_section: String,
+    /// Path strings being moved (hidden in `source_section` when crossing sections).
+    pub moving_ids: Vec<String>,
+    /// Temporary row id order for `target_section`.
+    pub target_order: Vec<String>,
+}
+
 /// The sidebar's state.
 #[derive(Clone, Debug, Default)]
 pub struct SidebarView {
@@ -119,10 +133,12 @@ pub struct SidebarView {
     pub capacity: Option<CapacityHint>,
     /// Items in the trash (badge on the Trash row).
     pub trash_count: u32,
-    /// A file drag hovers the Favorites section (drop-target highlight).
-    pub favorites_drop_hover: bool,
-    /// Temporary order shown while one favorite is dragged over another.
-    pub favorites_order_preview: Option<Vec<String>>,
+    /// Section view id currently highlighted for an external OS folder drop.
+    pub drop_hover_section: Option<String>,
+    /// Temporary order shown while dragging pinned folders.
+    pub pinned_drag_preview: Option<PinnedDragPreview>,
+    /// Temporary order of raw custom section ids while dragging a section header.
+    pub custom_sections_preview: Option<Vec<String>>,
 }
 
 impl SidebarView {
@@ -190,10 +206,41 @@ impl SidebarView {
                 total: 512 * 1024 * 1024 * 1024,
             }),
             trash_count: 3,
-            favorites_drop_hover: false,
-            favorites_order_preview: None,
+            drop_hover_section: None,
+            pinned_drag_preview: None,
+            custom_sections_preview: None,
         }
     }
+}
+
+/// Ordered list of sections to render, applying any active custom section header drag preview.
+fn ordered_sections(m: &SidebarView) -> Vec<&SidebarSectionView> {
+    let base: Vec<&SidebarSectionView> = m.sections.iter().filter(|s| s.id != "trash").collect();
+    let Some(preview) = &m.custom_sections_preview else {
+        return base;
+    };
+    let mut out = Vec::with_capacity(base.len());
+    // Built-in Favorites stays first.
+    out.extend(base.iter().copied().filter(|s| s.id == "favorites"));
+    // Custom sections follow the preview order.
+    for raw in preview {
+        let vid = sidebar_sections::view_id(raw);
+        if let Some(sec) = base.iter().copied().find(|s| s.id == vid) {
+            out.push(sec);
+        }
+    }
+    for sec in &base {
+        if sidebar_sections::is_custom_id(&sec.id) && !out.iter().any(|e| e.id == sec.id) {
+            out.push(sec);
+        }
+    }
+    // Any other non-custom section (Devices) stays at the bottom of the scroll area.
+    out.extend(
+        base.iter()
+            .copied()
+            .filter(|s| s.id != "favorites" && !sidebar_sections::is_custom_id(&s.id)),
+    );
+    out
 }
 
 /// The sidebar column (design §3.2). Hidden when collapsed; the shell decides.
@@ -225,14 +272,17 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .children(m.sections.iter().filter(|s| s.id != "trash").map(|sec| {
-                section(
-                    s,
-                    sec,
-                    m.active.as_deref(),
-                    appearance,
-                    m.favorites_drop_hover,
-                )
+            .on_secondary_press(|st: &mut AppState, press, tx| {
+                sidebar_sections::open_new_section_menu(
+                    st,
+                    (press.x, press.y),
+                    "sidebar".into(),
+                    tx,
+                );
+            })
+            .children(ordered_sections(m).into_iter().map(|sec| {
+                let drop_hover = m.drop_hover_section.as_deref() == Some(sec.id.as_str());
+                section(s, sec, m.active.as_deref(), appearance, drop_hover)
             }))
             .scroll_bar_styled(p.scroll_bar_style()),
     );
@@ -274,7 +324,12 @@ fn section(
     drop_hover: bool,
 ) -> El {
     let p = appearance.palette();
-    let header = row()
+    let in_favorites = sec.id == "favorites";
+    let custom_raw = sidebar_sections::raw_id(&sec.id).map(str::to_owned);
+    let in_custom = custom_raw.is_some();
+    let pinnable = in_favorites || in_custom;
+
+    let mut header = row()
         .key(format!("sidebar/section/{}/header", sec.id))
         .h(metrics::SECTION_HEADER)
         .px(metrics::SIDEBAR_PADDING)
@@ -297,130 +352,229 @@ fn section(
             TYPE_MICRO,
             p.text_muted.ink(),
         ))
-        .child(el().grow(1.0))
-        .child(super::glyph(
-            if sec.collapsed {
-                &icons::CHEVRON_RIGHT
-            } else {
-                &icons::CHEVRON_DOWN
-            },
-            10.0,
-            p.text_muted.ink(),
-        ));
+        .child(el().grow(1.0));
+
+    if in_favorites {
+        header = header
+            .child(
+                row()
+                    .key("sidebar/new-section")
+                    .size(16.0, 16.0)
+                    .center()
+                    .radius(theme::RADIUS_XS)
+                    .focusable(true)
+                    .role("button")
+                    .label(t("sidebar.new_section"))
+                    .help(t("sidebar.new_section"))
+                    .hover_fill(p.surface_active.ink())
+                    .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(|st: &mut AppState, tx: &mut Tx| {
+                        sidebar_sections::open_new_section_dialog(st, tx);
+                    })
+                    .child(super::glyph(&icons::PLUS, 10.0, p.text_muted.ink())),
+            )
+            .on_secondary_press(|st: &mut AppState, press, tx| {
+                sidebar_sections::open_new_section_menu(
+                    st,
+                    (press.x, press.y),
+                    "sidebar/section/favorites/header".into(),
+                    tx,
+                );
+            });
+    } else if let Some(raw) = custom_raw.clone() {
+        let drag_raw = raw.clone();
+        let menu_raw = raw.clone();
+        let trigger = format!("sidebar/section/{}/header", sec.id);
+        let label = sec.title.clone();
+        header = header
+            .on_drag_payload(move |_s: &AppState| {
+                Some(rune::DragPayload::new(sidebar_sections::SectionDrag(
+                    drag_raw.clone(),
+                )))
+            })
+            .drag_preview(move |_s: &AppState| {
+                row()
+                    .px(10.0)
+                    .py(5.0)
+                    .radius(theme::RADIUS_MD)
+                    .fill(p.surface_active.ink())
+                    .child(txt(label.clone(), TYPE_MICRO, p.text_primary.ink()))
+            })
+            .on_payload_drag_end(|st: &mut AppState, _outcome, tx: &mut Tx| {
+                st.shell.sidebar.custom_sections_preview = None;
+                tx.animated();
+            })
+            .on_secondary_press(move |st: &mut AppState, press, tx| {
+                sidebar_sections::open_section_header_menu(
+                    st,
+                    menu_raw.clone(),
+                    (press.x, press.y),
+                    trigger.clone(),
+                    tx,
+                );
+            });
+    }
+
+    header = header.child(super::glyph(
+        if sec.collapsed {
+            &icons::CHEVRON_RIGHT
+        } else {
+            &icons::CHEVRON_DOWN
+        },
+        10.0,
+        p.text_muted.ink(),
+    ));
 
     let mut group = col()
         .key(format!("sidebar/section/{}", sec.id))
         .w_full()
         .gap(1.0)
         .radius(theme::RADIUS_MD)
+        .animate_layout()
+        .frame_motion(rune::tok::motion::REFLOW)
         .child(header);
-    let in_favorites = sec.id == "favorites";
-    if in_favorites && drop_hover {
+    if pinnable && drop_hover {
         group = group.fill(p.accent_muted.ink());
     }
-    if in_favorites {
+    if pinnable {
+        let drop_sec_id = sec.id.clone();
+        let hover_sec_id = sec.id.clone();
+        let accept_custom = in_custom;
+        let payload_target_id = sec.id.clone();
+        let payload_custom_raw = custom_raw.clone();
+        let drop_custom_raw = custom_raw.clone();
         group = group
             // External OS drops (from another app) and in-app payload drags
             // (a folder row dragged within Cajonera) both pin folders here;
             // Rune routes them through separate handler sets.
             .accepts_drag(|_: &AppState, paths: &[PathBuf]| paths.iter().any(|path| path.is_dir()))
-            .on_drop_hover(|st: &mut AppState, over: bool, _tx: &mut Tx| {
-                st.shell.sidebar.favorites_drop_hover = over;
+            .on_drop_hover(move |st: &mut AppState, over: bool, _tx: &mut Tx| {
+                if over {
+                    st.shell.sidebar.drop_hover_section = Some(hover_sec_id.clone());
+                } else if st.shell.sidebar.drop_hover_section.as_deref()
+                    == Some(hover_sec_id.as_str())
+                {
+                    st.shell.sidebar.drop_hover_section = None;
+                }
             })
-            .on_drop_files(|st: &mut AppState, files: &[PathBuf], _tx: &mut Tx| {
-                crate::views::shell::favorites::add_folders(st, files);
+            .on_drop_files(move |st: &mut AppState, files: &[PathBuf], _tx: &mut Tx| {
+                if let Some(raw) = sidebar_sections::raw_id(&drop_sec_id) {
+                    sidebar_sections::add_folders(st, raw, files);
+                } else {
+                    crate::views::shell::favorites::add_folders(st, files);
+                }
+                st.shell.sidebar.drop_hover_section = None;
             })
-            .accepts_payload(|_: &AppState, payload: &rune::DragPayload| {
+            .accepts_payload(move |_: &AppState, payload: &rune::DragPayload| {
+                if accept_custom
+                    && payload
+                        .downcast_ref::<sidebar_sections::SectionDrag>()
+                        .is_some()
+                {
+                    return true;
+                }
                 payload
                     .downcast_ref::<crate::views::shell::favorites::FavoriteDrag>()
                     .is_some()
+                    || payload
+                        .downcast_ref::<sidebar_sections::SectionFolderDrag>()
+                        .is_some()
                     || payload
                         .downcast_ref::<crate::files_drag::FileDrag>()
                         .is_some_and(|d| d.sources.iter().any(|p| p.is_dir()))
             })
             .on_payload_hover(
-                |st: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                move |st: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
                     if hover.left() {
-                        st.shell.sidebar.favorites_order_preview = None;
-                        st.shell.sidebar.favorites_drop_hover = false;
+                        if st
+                            .shell
+                            .sidebar
+                            .pinned_drag_preview
+                            .as_ref()
+                            .is_some_and(|p| p.target_section == payload_target_id)
+                        {
+                            st.shell.sidebar.pinned_drag_preview = None;
+                        }
+                        if st.shell.sidebar.drop_hover_section.as_deref()
+                            == Some(payload_target_id.as_str())
+                        {
+                            st.shell.sidebar.drop_hover_section = None;
+                        }
                         tx.animated();
                         return;
                     }
-                    let paths: Vec<PathBuf> = if let Some(drag) =
+                    if let (Some(over_raw), Some(drag)) = (
+                        payload_custom_raw.as_deref(),
+                        hover.downcast_ref::<sidebar_sections::SectionDrag>(),
+                    ) {
+                        if sidebar_sections::update_section_order_preview(st, &drag.0, over_raw) {
+                            tx.animated();
+                        }
+                        return;
+                    }
+                    let (source_view, paths): (Option<String>, Vec<PathBuf>) = if let Some(drag) =
                         hover.downcast_ref::<crate::views::shell::favorites::FavoriteDrag>()
                     {
-                        vec![drag.0.clone()]
+                        (Some("favorites".into()), vec![drag.0.clone()])
+                    } else if let Some(drag) =
+                        hover.downcast_ref::<sidebar_sections::SectionFolderDrag>()
+                    {
+                        (
+                            Some(sidebar_sections::view_id(&drag.section_id)),
+                            vec![drag.path.clone()],
+                        )
                     } else if let Some(drag) = hover.downcast_ref::<crate::files_drag::FileDrag>() {
-                        drag.sources
-                            .iter()
-                            .filter(|p| p.is_dir())
-                            .cloned()
-                            .collect()
+                        (
+                            None,
+                            drag.sources
+                                .iter()
+                                .filter(|p| p.is_dir())
+                                .cloned()
+                                .collect(),
+                        )
                     } else {
                         return;
                     };
                     let Some(point) = hover.point() else { return };
-                    let mut favorites = crate::views::shell::favorites::favorites_of(st);
-                    for path in &paths {
-                        favorites.add(path);
-                    }
-                    let mut moving = Vec::new();
-                    for path in paths {
-                        if let Some(index) = favorites.paths.iter().position(|p| p == &path) {
-                            moving.push(favorites.paths.remove(index));
-                        }
-                    }
-                    if moving.is_empty() {
-                        return;
-                    }
-                    let slot = (((point.y - metrics::SECTION_HEADER - 1.0)
-                        / (metrics::SIDEBAR_ROW + 1.0))
-                        .floor() as isize)
-                        .max(0) as usize;
-                    let index = slot.min(favorites.paths.len());
-                    favorites.paths.splice(index..index, moving);
-                    let order: Vec<String> = favorites
-                        .paths
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect();
-                    if st.shell.sidebar.favorites_order_preview.as_ref() != Some(&order) {
-                        st.shell.sidebar.favorites_order_preview = Some(order);
+                    if sidebar_sections::update_folder_preview(
+                        st,
+                        &payload_target_id,
+                        source_view,
+                        paths,
+                        point.y,
+                    ) {
                         tx.animated();
                     }
                 },
             )
             .on_payload_drop(
-                |st: &mut AppState, _: &rune::DragPayload, _: rune::PointerEvent, tx: &mut Tx| {
-                    crate::views::shell::favorites::persist_preview(st);
-                    st.shell.sidebar.favorites_drop_hover = false;
+                move |st: &mut AppState,
+                      payload: &rune::DragPayload,
+                      _: rune::PointerEvent,
+                      tx: &mut Tx| {
+                    if drop_custom_raw.is_some()
+                        && payload
+                            .downcast_ref::<sidebar_sections::SectionDrag>()
+                            .is_some()
+                    {
+                        sidebar_sections::persist_section_order_preview(st);
+                        tx.animated();
+                        return;
+                    }
+                    sidebar_sections::persist_folder_preview(st);
                     tx.animated();
                 },
             );
     }
 
     if !sec.collapsed {
-        let rows = if in_favorites {
-            if let Some(order) = &s.shell.sidebar.favorites_order_preview {
-                order
-                    .iter()
-                    .map(|id| {
-                        sec.rows
-                            .iter()
-                            .find(|r| &r.id == id)
-                            .cloned()
-                            .unwrap_or_else(|| {
-                                crate::views::shell::favorites::favorite_rows(&[PathBuf::from(id)])
-                                    .remove(0)
-                            })
-                    })
-                    .collect::<Vec<_>>()
-            } else {
-                sec.rows.clone()
-            }
+        let rows = if pinnable {
+            sidebar_sections::preview_rows_for_section(s, sec)
         } else {
             sec.rows.clone()
         };
+        let is_empty = rows.is_empty();
         group = group.children(rows.iter().map(|r| {
             row_view(
                 s,
@@ -430,7 +584,7 @@ fn section(
                 &sec.id,
             )
         }));
-        if in_favorites && sec.rows.is_empty() {
+        if in_favorites && is_empty {
             group = group.child(
                 row()
                     .key("sidebar/favorites-empty")
@@ -440,6 +594,20 @@ fn section(
                     .radius(theme::RADIUS_MD)
                     .child(txt(
                         t("nav.sidebar.favorites_empty"),
+                        TYPE_CAPTION,
+                        p.text_muted.ink(),
+                    )),
+            );
+        } else if in_custom && is_empty {
+            group = group.child(
+                row()
+                    .key(format!("sidebar/section/{}/empty", sec.id))
+                    .h(metrics::SIDEBAR_ROW)
+                    .px(metrics::SIDEBAR_PADDING)
+                    .center_y()
+                    .radius(theme::RADIUS_MD)
+                    .child(txt(
+                        t("sidebar.section_empty"),
                         TYPE_CAPTION,
                         p.text_muted.ink(),
                     )),
@@ -459,12 +627,19 @@ fn row_view(
 ) -> El {
     let in_favorites = section_id == "favorites";
     let in_bookmarks = section_id == crate::views::shell::bookmarks::SECTION_ID;
-    let favorite_path = in_favorites.then(|| PathBuf::from(&r.id));
-    let favorite_drop = in_favorites
+    let custom_raw = sidebar_sections::raw_id(section_id).map(str::to_owned);
+    let pinnable = in_favorites || custom_raw.is_some();
+    let pinned_path = pinnable.then(|| PathBuf::from(&r.id));
+    let folder_drop = pinnable
         && !r.disabled
-        && favorite_path
+        && pinned_path
             .as_deref()
             .is_some_and(|path| s.drag.target.as_deref() == Some(path));
+    let row_key = if custom_raw.is_some() {
+        format!("sidebar/row/{section_id}/{}", r.id)
+    } else {
+        format!("sidebar/row/{}", r.id)
+    };
     let p = appearance.palette();
     let fg = if r.disabled {
         p.text_disabled
@@ -485,7 +660,7 @@ fn row_view(
     let id = r.id.clone();
 
     let mut line = row()
-        .key(format!("sidebar/row/{}", r.id))
+        .key(row_key.clone())
         .h(metrics::SIDEBAR_ROW)
         .px(metrics::SIDEBAR_PADDING)
         .gap(metrics::SIDEBAR_PADDING)
@@ -530,7 +705,7 @@ fn row_view(
     if active {
         line = line.fill(p.selection.ink());
     }
-    if r.drop_target || favorite_drop {
+    if r.drop_target || folder_drop {
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
 
@@ -593,7 +768,7 @@ fn row_view(
     if let Some(tooltip) = &r.tooltip {
         line = line.help(tooltip.clone());
     }
-    if in_favorites {
+    if pinnable {
         // Rows glide into their new slots on the same reflow spring the
         // cascade listing uses when its insertion gap pushes entries down:
         // a spring retargets smoothly while the preview keeps changing,
@@ -603,11 +778,21 @@ fn row_view(
             .frame_motion(rune::tok::motion::REFLOW);
         let path = PathBuf::from(&r.id);
         let drag_path = path.clone();
+        let drag_custom_raw = custom_raw.clone();
         line = line
             .on_drag_payload(move |_s: &AppState| {
-                Some(rune::DragPayload::new(
-                    crate::views::shell::favorites::FavoriteDrag(drag_path.clone()),
-                ))
+                if let Some(raw) = &drag_custom_raw {
+                    Some(rune::DragPayload::new(
+                        sidebar_sections::SectionFolderDrag {
+                            section_id: raw.clone(),
+                            path: drag_path.clone(),
+                        },
+                    ))
+                } else {
+                    Some(rune::DragPayload::new(
+                        crate::views::shell::favorites::FavoriteDrag(drag_path.clone()),
+                    ))
+                }
             })
             .drag_preview({
                 let label = r.label.clone();
@@ -649,19 +834,33 @@ fn row_view(
                 }
             })
             .on_payload_drag_end(|s: &mut AppState, _outcome, tx: &mut Tx| {
-                s.shell.sidebar.favorites_order_preview = None;
+                s.shell.sidebar.pinned_drag_preview = None;
+                s.shell.sidebar.drop_hover_section = None;
                 tx.animated();
             });
-        let trigger = format!("sidebar/row/{}", r.id);
-        line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
-            crate::views::shell::favorites::open_favorite_menu(
-                s,
-                path.clone(),
-                (press.x, press.y),
-                trigger.clone(),
-                tx,
-            );
-        });
+        let trigger = row_key;
+        if let Some(raw) = custom_raw {
+            line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+                sidebar_sections::open_section_row_menu(
+                    s,
+                    raw.clone(),
+                    path.clone(),
+                    (press.x, press.y),
+                    trigger.clone(),
+                    tx,
+                );
+            });
+        } else {
+            line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+                crate::views::shell::favorites::open_favorite_menu(
+                    s,
+                    path.clone(),
+                    (press.x, press.y),
+                    trigger.clone(),
+                    tx,
+                );
+            });
+        }
     } else if in_bookmarks
         && let Some(collection) =
             r.id.strip_prefix(crate::views::shell::bookmarks::ROW_COL_PREFIX)
@@ -687,7 +886,7 @@ fn row_view(
             removable: r.ejectable,
             mounted: !r.disabled,
         };
-        let trigger = format!("sidebar/row/{}", r.id);
+        let trigger = row_key;
         line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
             crate::views::shell::devices::open_device_menu(
                 s,

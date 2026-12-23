@@ -316,6 +316,31 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         ),
     ];
     if cursor_dir {
+        if let Some(cursor_path) = cursor.as_deref() {
+            for section in super::sidebar_sections::sections_of(s) {
+                let pinned = super::sidebar_sections::contains_path(s, &section.id, cursor_path);
+                let label = if pinned {
+                    t_args(
+                        "sidebar.remove_from_section",
+                        &[("name", section.name.clone())],
+                    )
+                } else {
+                    t_args("sidebar.add_to_section", &[("name", section.name.clone())])
+                };
+                items.push(
+                    menu_entry(
+                        &format!("section-toggle-{}", section.id),
+                        label,
+                        None,
+                        true,
+                        pinned,
+                        false,
+                        MenuCmd::ToggleSectionFolder,
+                    )
+                    .arg(section.id),
+                );
+            }
+        }
         items.push(menu_entry(
             "change-icon",
             t("ops.change_icon"),
@@ -575,6 +600,42 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::ToggleFavorite => {
             if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
                 super::favorites::toggle_favorite(s, &path);
+            }
+        }
+        MenuCmd::NewSidebarSection => {
+            super::sidebar_sections::open_new_section_dialog(s, tx);
+        }
+        MenuCmd::RenameSidebarSection => {
+            if let Some(raw) = arg {
+                super::sidebar_sections::open_rename_section_dialog(s, raw.to_owned(), tx);
+            }
+        }
+        MenuCmd::DeleteSidebarSection => {
+            if let Some(raw) = arg {
+                super::sidebar_sections::request_delete_section(s, raw);
+            }
+        }
+        MenuCmd::MoveSidebarSectionUp => {
+            if let Some(raw) = arg {
+                super::sidebar_sections::move_section_by(s, raw, -1);
+            }
+        }
+        MenuCmd::MoveSidebarSectionDown => {
+            if let Some(raw) = arg {
+                super::sidebar_sections::move_section_by(s, raw, 1);
+            }
+        }
+        MenuCmd::ToggleSectionFolder => {
+            if let (Some(raw), Some(path)) = (
+                arg,
+                target.map(Path::to_path_buf).or_else(|| cursor_path(s)),
+            ) {
+                super::sidebar_sections::toggle_folder(s, raw, &path);
+            }
+        }
+        MenuCmd::RemoveSectionFolder => {
+            if let (Some(raw), Some(path)) = (arg, target) {
+                super::sidebar_sections::remove_folder(s, raw, path);
             }
         }
         MenuCmd::OpenTarget => {
@@ -876,6 +937,27 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         return;
     };
     let name = dialog.text.text.trim().to_owned();
+    if matches!(
+        dialog.kind,
+        NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_)
+    ) {
+        if name.is_empty() || name.contains('\0') {
+            s.set_status(t_args("ops.invalid_name", &[("name", name)]));
+            return;
+        }
+        match dialog.kind {
+            NameKind::NewSidebarSection => {
+                super::sidebar_sections::create_section(s, &name);
+            }
+            NameKind::RenameSidebarSection(id) => {
+                super::sidebar_sections::rename_section(s, &id, &name);
+            }
+            _ => unreachable!(),
+        }
+        s.shell.overlays.name_dialog = None;
+        focus_file_view(s, tx);
+        return;
+    }
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
         s.set_status(t_args("ops.invalid_name", &[("name", name)]));
         return;
@@ -896,6 +978,7 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         NameKind::NewFile => {
             s.create_file(&name);
         }
+        NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_) => unreachable!(),
     }
     s.shell.overlays.name_dialog = None;
     focus_file_view(s, tx);
@@ -914,6 +997,7 @@ pub(super) fn request_delete(s: &mut AppState) {
         confirm: t("delete.confirm"),
         action: ConfirmCmd::DeleteSelection,
         targets,
+        arg: None,
     });
 }
 

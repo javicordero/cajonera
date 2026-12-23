@@ -18,6 +18,7 @@ pub mod icon_overrides;
 mod issue;
 mod schema;
 mod session;
+pub mod sidebar;
 mod store;
 
 pub use atomic::{PersistError, atomic_write};
@@ -30,6 +31,7 @@ pub use schema::{
     TERMINAL_AUTO, Theme, Views,
 };
 pub use session::{DebouncedSave, SESSION_DEBOUNCE, SessionLoad, SessionNotice, SessionStore};
+pub use sidebar::{SidebarConfig, SidebarSectionConfig};
 pub use store::ConfigFile;
 
 use std::path::{Path, PathBuf};

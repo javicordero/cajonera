@@ -1697,6 +1697,7 @@ impl AppState {
     }
 
     pub fn toggle_section(&mut self, section: &str) {
+        let mut next = None;
         if let Some(found) = self
             .shell
             .sidebar
@@ -1705,6 +1706,13 @@ impl AppState {
             .find(|candidate| candidate.id == section)
         {
             found.collapsed = !found.collapsed;
+            next = Some(found.collapsed);
+        }
+        if let (Some(collapsed), Some(raw)) = (
+            next,
+            crate::views::shell::sidebar_sections::raw_id(section).map(str::to_owned),
+        ) {
+            crate::views::shell::sidebar_sections::set_collapsed(self, &raw, collapsed);
         }
     }
 

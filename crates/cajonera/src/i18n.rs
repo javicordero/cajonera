@@ -187,8 +187,8 @@ mod tests {
         );
         assert_eq!(
             en.len(),
-            544,
-            "the catalogs include throw, folder size, drag count, group-by-kind, search category, clean and bookmark keys"
+            554,
+            "the catalogs include throw, folder size, drag count, group-by-kind, search category, clean, bookmark and custom sidebar keys"
         );
 
         for (key, english) in &en {
