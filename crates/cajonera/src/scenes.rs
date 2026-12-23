@@ -22,7 +22,7 @@ use cajonera_core::{EntryKind, FileEntry, FsError, ListingState, MetaState, View
 
 use crate::state::{AppState, Startup};
 use crate::theme::{Appearance, ThemeMode};
-use crate::views::files::FilesPane;
+use crate::views::files::{FilesHost, FilesPane};
 use crate::views::shell::ShellView;
 
 /// A named scene: the CLI name and the function that builds its state.
@@ -35,11 +35,29 @@ pub const ALL: &[Scene] = &[
     ("large", large),
     ("error", error),
     ("files-light", files_light),
+    ("search-categorized", search_categorized),
+    ("search-categorized-light", search_categorized_light),
     ("preferences", preferences),
     ("drag-cascade", drag_cascade),
     ("multipane-quad", multipane_quad),
     ("multipane-popover", multipane_popover),
     ("multipane-light", multipane_light),
+    ("kind-grouped", kind_grouped),
+    ("kind-drill", kind_drill),
+    ("kind-grouped-light", kind_grouped_light),
+    ("clean", clean),
+    ("clean-light", clean_light),
+    ("clean-confirm", clean_confirm),
+    ("clean-heavy", clean_heavy),
+    ("bookmarks", bookmarks_dark),
+    ("bookmarks-light", bookmarks_light),
+    ("bookmarks-list", bookmarks_list),
+    ("bookmarks-dialog", bookmarks_dialog),
+    ("custom-sidebar", custom_sidebar),
+    ("custom-sidebar-dialog", custom_sidebar_dialog),
+    ("custom-sidebar-dialog-light", custom_sidebar_dialog_light),
+    ("folder-highlights", folder_highlights),
+    ("folder-highlights-light", folder_highlights_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -178,6 +196,10 @@ fn files_with(state: &mut AppState, appearance: Appearance) {
 
     reset(state, &root, appearance);
     mount(state, entries, ListingState::Complete, None);
+    crate::views::shell::bookmarks::install(
+        state,
+        cajonera_core::bookmarks::BookmarkLibrary::starter(),
+    );
 }
 
 fn large(state: &mut AppState) {
@@ -375,6 +397,472 @@ fn multipane_light(state: &mut AppState) {
     );
 }
 
+fn kind_grouped(state: &mut AppState) {
+    kind_scene(state, Appearance::Dark, None);
+}
+
+fn kind_drill(state: &mut AppState) {
+    kind_scene(
+        state,
+        Appearance::Dark,
+        Some(crate::views::files::FileKind::Images),
+    );
+}
+
+fn kind_grouped_light(state: &mut AppState) {
+    kind_scene(state, Appearance::Light, None);
+}
+
+fn kind_scene(
+    state: &mut AppState,
+    appearance: Appearance,
+    drill: Option<crate::views::files::FileKind>,
+) {
+    let root = fixture("kind-grouped");
+    let mut entries = Vec::new();
+    let mut id = 0u32;
+
+    for folder in ["Projects", "Downloads", "Wallpapers"] {
+        let p = root.join(folder);
+        let _ = std::fs::create_dir_all(&p);
+        entries.push(entry(id, p, EntryKind::Dir, None));
+        id += 1;
+    }
+
+    for (name, size) in [
+        ("sunset.png", 4200u64),
+        ("portrait.jpg", 3100),
+        ("diagram.svg", 1400),
+        ("banner.webp", 2800),
+        ("demo.mp4", 9800),
+        ("clip.webm", 6400),
+        ("track.flac", 5200),
+        ("podcast.mp3", 4100),
+        ("voice.opus", 1900),
+        ("report.pdf", 3500),
+        ("notes.md", 800),
+        ("budget.xlsx", 2200),
+        ("backup.tar.gz", 7600),
+        ("release.zip", 5100),
+        ("main.rs", 1600),
+        ("app.tsx", 1200),
+        ("Cargo.toml", 600),
+        ("firmware.bin", 8192),
+    ] {
+        let p = root.join(name);
+        let _ = std::fs::write(&p, b"fixture");
+        entries.push(entry(id, p, EntryKind::File, Some(size)));
+        id += 1;
+    }
+
+    reset(state, &root, appearance);
+    mount(state, entries, ListingState::Complete, None);
+    state.set_view_mode(crate::views::toolbar::ViewMode::Icons);
+    state.toggle_group_by_kind();
+    if let Some(kind) = drill {
+        state.enter_kind(kind);
+    }
+}
+
+fn search_categorized(state: &mut AppState) {
+    search_categorized_with(state, Appearance::Dark);
+}
+
+fn search_categorized_light(state: &mut AppState) {
+    search_categorized_with(state, Appearance::Light);
+}
+
+fn search_categorized_with(state: &mut AppState, appearance: Appearance) {
+    use crate::state::SearchUi;
+    use cajonera_core::{Generation, SearchHit, SearchId, SearchOutcome};
+
+    files_with(state, appearance);
+    let root = state
+        .workspace
+        .active_pane()
+        .map(|pane| pane.nav.current.clone())
+        .unwrap_or_else(|| fixture("files"));
+    state.recursive_search = true;
+    if let Some(bar) = state.shell.active_toolbar_mut() {
+        bar.search.query = rune::TextEdit::new("project".to_owned());
+    }
+
+    let make_hit = |rel: &str, kind: EntryKind, score: u32| {
+        let path = root.join(rel);
+        let name = path
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
+        SearchHit {
+            path,
+            name,
+            kind,
+            score,
+        }
+    };
+
+    let hits = vec![
+        make_hit("project-alpha", EntryKind::Dir, 95),
+        make_hit("Clients/project-assets", EntryKind::Dir, 80),
+        make_hit("Media/project-hero.png", EntryKind::File, 92),
+        make_hit("Media/project-mockup.webp", EntryKind::File, 84),
+        make_hit("Docs/project-plan.pdf", EntryKind::File, 90),
+        make_hit("Docs/project-notes.md", EntryKind::File, 85),
+        make_hit("project-spec.docx", EntryKind::File, 78),
+        make_hit("Exports/project-demo.mp4", EntryKind::File, 88),
+        make_hit("Audio/project-theme.flac", EntryKind::File, 76),
+        make_hit("Backups/project-2026.tar.zst", EntryKind::File, 82),
+        make_hit("Build/project.bin", EntryKind::File, 60),
+    ];
+
+    let mut search = SearchUi::new(SearchId(1), Generation(1), "project".into(), root.clone());
+    search.has_nested_hits = true;
+    search.hits = hits;
+    search.rebuild_rows(|_| None);
+    // Highlight the first Image hit so the keyboard cursor state is visible.
+    let hero_path = root.join("Media/project-hero.png");
+    let mockup_path = root.join("Media/project-mockup.webp");
+    search.cursor_path = Some(hero_path.clone());
+    search.done = true;
+    search.outcome = Some(SearchOutcome::Completed {
+        errors: 0,
+        capped: false,
+    });
+    // Seed decoded thumbnails for the image hits so headless snapshots show real previews.
+    if let Some(pane) = state.active_pane_id()
+        && let Some(files) = state.files.get_mut(&pane)
+    {
+        let thumb_bytes = include_bytes!("../../../assets/icons/png/cajonera-64.png");
+        for (i, path) in [hero_path, mockup_path].into_iter().enumerate() {
+            let generation = Generation(900 + i as u64);
+            files
+                .files_mut()
+                .note_thumb_request(generation, path.clone());
+            files.files_mut().accept_thumb_png(
+                generation,
+                &path,
+                cajonera_core::ThumbKey(900 + i as u64),
+                thumb_bytes,
+            );
+        }
+    }
+    state.shell.status.search_results = Some(search.hits.len() as u64);
+    state.search = Some(search);
+}
+
+fn clean_with(state: &mut AppState, appearance: Appearance, confirm: bool) {
+    use cajonera_core::clean::{CleanCategory, CleanItem, CleanPolicy, CleanTargetKind};
+
+    files_with(state, appearance);
+    state.clean.open = true;
+    state.clean.scanning = false;
+    state.clean.items = vec![
+        CleanItem {
+            id: "cargo-registry-cache".into(),
+            category: CleanCategory::DeveloperCaches,
+            kind: CleanTargetKind::CargoRegistryCache,
+            path: PathBuf::from("/home/demo/.cargo/registry/cache"),
+            bytes: 612 * 1024 * 1024,
+            item_count: 1_284,
+            policy: CleanPolicy::MoveToTrash,
+            partial: false,
+        },
+        CleanItem {
+            id: "firefox-cache".into(),
+            category: CleanCategory::AppCaches,
+            kind: CleanTargetKind::FirefoxCache,
+            path: PathBuf::from("/home/demo/.cache/mozilla/firefox"),
+            bytes: 284 * 1024 * 1024,
+            item_count: 3_410,
+            policy: CleanPolicy::MoveToTrash,
+            partial: false,
+        },
+        CleanItem {
+            id: "cajonera-thumbnails".into(),
+            category: CleanCategory::Thumbnails,
+            kind: CleanTargetKind::CajoneraThumbnails,
+            path: PathBuf::from("/home/demo/.cache/cajonera/thumbnails"),
+            bytes: 96 * 1024 * 1024,
+            item_count: 642,
+            policy: CleanPolicy::MoveToTrash,
+            partial: false,
+        },
+        CleanItem {
+            id: "trash".into(),
+            category: CleanCategory::Trash,
+            kind: CleanTargetKind::Trash,
+            path: PathBuf::from("/home/demo/.local/share/Trash/files"),
+            bytes: 418 * 1024 * 1024,
+            item_count: 19,
+            policy: CleanPolicy::EmptyTrash,
+            partial: false,
+        },
+    ];
+    state.clean.selected.clear();
+    state.clean.selected.insert("cargo-registry-cache".into());
+    state.clean.selected.insert("firefox-cache".into());
+    state.clean.selected.insert("cajonera-thumbnails".into());
+    if confirm {
+        state.clean.selected.insert("trash".into());
+        state.clean.confirm_open = true;
+    }
+}
+
+fn clean(state: &mut AppState) {
+    clean_with(state, Appearance::Dark, false);
+}
+
+fn clean_light(state: &mut AppState) {
+    clean_with(state, Appearance::Light, false);
+}
+
+fn clean_confirm(state: &mut AppState) {
+    clean_with(state, Appearance::Dark, true);
+}
+
+fn clean_heavy(state: &mut AppState) {
+    use crate::views::shell::clean::CleanTab;
+    use cajonera_core::clean::{HeavyItem, HeavyItemKind};
+
+    files_with(state, Appearance::Dark);
+    state.clean.open = true;
+    state.clean.tab = CleanTab::Heavy;
+    state.clean.heavy_scanned = true;
+    state.clean.heavy_scanning = false;
+    state.clean.heavy_items = vec![
+        HeavyItem {
+            id: "heavy:rust-target".into(),
+            kind: HeavyItemKind::RustTarget,
+            name: "old-engine/target".into(),
+            path: PathBuf::from("/home/demo/Projects/old-engine/target"),
+            bytes: 4_850_000_000,
+            item_count: 6_412,
+            age_days: 74,
+        },
+        HeavyItem {
+            id: "heavy:iso".into(),
+            kind: HeavyItemKind::LargeDownload,
+            name: "archlinux-2026.10.01-x86_64.iso".into(),
+            path: PathBuf::from("/home/demo/Downloads/archlinux-2026.10.01-x86_64.iso"),
+            bytes: 1_240_000_000,
+            item_count: 1,
+            age_days: 52,
+        },
+        HeavyItem {
+            id: "heavy:node-modules".into(),
+            kind: HeavyItemKind::NodeModules,
+            name: "landing-v1/node_modules".into(),
+            path: PathBuf::from("/home/demo/Projects/landing-v1/node_modules"),
+            bytes: 685_000_000,
+            item_count: 18_920,
+            age_days: 41,
+        },
+    ];
+    state.clean.heavy_selected.clear();
+}
+
+fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog: bool) {
+    use crate::views::shell::{NameDialog, NameKind};
+    use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
+
+    files_with(state, appearance);
+    let root = state.home.clone().unwrap_or_default();
+    let row = |name: &str| SidebarRowView {
+        id: root.join(name).display().to_string(),
+        label: name.to_owned(),
+        glyph: SidebarGlyph::Folder,
+        ..SidebarRowView::default()
+    };
+    let custom = vec![
+        SidebarSectionView {
+            id: "custom:favorites".into(),
+            title: "Favorites".into(),
+            icon: Some("star".into()),
+            collapsed: false,
+            rows: vec![],
+        },
+        SidebarSectionView {
+            id: "custom:s1".into(),
+            title: "Work".into(),
+            icon: Some("briefcase".into()),
+            collapsed: false,
+            rows: vec![row("Clients"), row("Invoices")],
+        },
+        SidebarSectionView {
+            id: "custom:s2".into(),
+            title: "Code".into(),
+            icon: Some("code".into()),
+            collapsed: false,
+            rows: vec![row("cajonera"), row("rune")],
+        },
+        SidebarSectionView {
+            id: "custom:s3".into(),
+            title: "Media".into(),
+            icon: Some("photo".into()),
+            collapsed: true,
+            rows: vec![row("Photos")],
+        },
+    ];
+    let sections = &mut state.shell.sidebar.sections;
+    sections.retain(|sec| !sec.id.starts_with("custom:") && sec.id != "favorites");
+    let insert_at = sections
+        .iter()
+        .position(|sec| sec.id == "devices")
+        .unwrap_or(sections.len());
+    let tail = sections.split_off(insert_at);
+    sections.extend(custom);
+    sections.extend(tail);
+
+    if open_dialog {
+        state.shell.overlays.name_dialog = Some(NameDialog {
+            kind: NameKind::NewSidebarSection,
+            text: rune::TextEdit::new("Projects"),
+            icon: Some("star".into()),
+        });
+    }
+}
+
+fn custom_sidebar(state: &mut AppState) {
+    custom_sidebar_with(state, Appearance::Dark, false);
+}
+
+fn custom_sidebar_dialog(state: &mut AppState) {
+    custom_sidebar_with(state, Appearance::Dark, true);
+}
+
+fn custom_sidebar_dialog_light(state: &mut AppState) {
+    custom_sidebar_with(state, Appearance::Light, true);
+}
+
+fn folder_highlights(state: &mut AppState) {
+    folder_highlights_with(state, Appearance::Dark);
+}
+
+fn folder_highlights_light(state: &mut AppState) {
+    folder_highlights_with(state, Appearance::Light);
+}
+
+/// Deterministic Icons-view showcase of Folder Hover Highlights (Phase 1) and
+/// the open-flap drop target (Phase 2) using procedural landscape thumbnails.
+fn folder_highlights_with(state: &mut AppState, appearance: Appearance) {
+    use crate::folder_highlights::{HighlightKey, HoverTarget};
+    use crate::views::files::FilesHost;
+
+    let root = fixture("folder-highlights");
+    let photos = root.join("Photos");
+    let design = root.join("Design");
+    let archive = root.join("Archive");
+    let notes_dir = root.join("Notes");
+    let entries = vec![
+        entry(0, photos.clone(), EntryKind::Dir, None),
+        entry(1, design, EntryKind::Dir, None),
+        entry(2, archive.clone(), EntryKind::Dir, None),
+        entry(3, notes_dir, EntryKind::Dir, None),
+        entry(4, root.join("sunset.png"), EntryKind::File, Some(204_800)),
+        entry(5, root.join("sketch.webp"), EntryKind::File, Some(81_920)),
+        entry(6, root.join("notes.txt"), EntryKind::File, Some(1_024)),
+        entry(7, root.join("backup.zip"), EntryKind::File, Some(524_288)),
+    ];
+
+    reset(state, &root, appearance);
+    if let Some(pane) = state.workspace.active_pane().map(|p| p.id)
+        && let Some(pane_state) = state.pane_mut(pane)
+    {
+        pane_state.view = ViewMode::Grid;
+    }
+    mount(state, entries, ListingState::Complete, None);
+    state.set_icon_size(96);
+
+    if let Some(pane) = state.active_pane_id() {
+        let key = HighlightKey {
+            dir: photos.clone(),
+            mtime: None,
+            show_hidden: state.show_hidden,
+        };
+        state.folder_highlights.insert_scene_pixels(
+            pane,
+            key.clone(),
+            vec![
+                (photos.join("01-sunset.png"), scene_photo_pixels(0)),
+                (photos.join("02-ocean.png"), scene_photo_pixels(1)),
+                (photos.join("03-forest.png"), scene_photo_pixels(2)),
+            ],
+        );
+        state
+            .folder_highlights
+            .open_for_scene(HoverTarget { pane, key });
+        // Show Phase 2 open-flap drop target on `Archive` simultaneously.
+        if let Some(files) = state.files.get_mut(&pane) {
+            files.files_mut().drag.hovered = Some(archive);
+        }
+    }
+}
+
+/// Procedural 96x72 landscape thumbnails so scene snapshots never depend on external files.
+fn scene_photo_pixels(variant: u8) -> rune::Pixels {
+    let (w, h) = (96u32, 72u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let fy = y as f32 / (h - 1) as f32;
+        for x in 0..w {
+            let fx = x as f32 / (w - 1) as f32;
+            let (r, g, b) = match variant {
+                // Warm sunset over purple mountains.
+                0 => {
+                    let ridge = 0.56 + 0.14 * (fx * 6.0).sin() + 0.06 * (fx * 13.0).cos();
+                    let dx = fx - 0.68;
+                    let dy = (fy - 0.34) * 0.75;
+                    if fy > ridge {
+                        (44.0 + 18.0 * fy, 28.0 + 16.0 * fy, 68.0 + 25.0 * fy)
+                    } else if dx * dx + dy * dy < 0.018 {
+                        (255.0, 232.0, 150.0)
+                    } else {
+                        (
+                            245.0 - 55.0 * fy,
+                            120.0 + 70.0 * (1.0 - fy),
+                            110.0 + 80.0 * fy,
+                        )
+                    }
+                }
+                // Bright coastal ocean & sky.
+                1 => {
+                    let horizon = 0.52;
+                    if fy < horizon {
+                        (90.0 + 110.0 * fy, 175.0 + 55.0 * fy, 245.0)
+                    } else {
+                        let wave = ((fx * 18.0 + fy * 10.0).sin() * 0.5 + 0.5) * 24.0;
+                        (
+                            22.0 + wave,
+                            115.0 + 55.0 * (1.0 - fy) + wave,
+                            185.0 + 40.0 * (1.0 - fy),
+                        )
+                    }
+                }
+                // Emerald alpine hills & golden sky.
+                _ => {
+                    let hill = 0.48 + 0.12 * (fx * 5.0 + 1.2).cos();
+                    if fy < hill {
+                        (185.0 + 50.0 * fy, 220.0 + 20.0 * fy, 235.0 - 20.0 * fy)
+                    } else {
+                        (
+                            38.0 + 35.0 * (1.0 - fx),
+                            138.0 - 42.0 * (fy - hill),
+                            96.0 - 20.0 * (fy - hill),
+                        )
+                    }
+                }
+            };
+            rgba.extend_from_slice(&[
+                r.clamp(0.0, 255.0) as u8,
+                g.clamp(0.0, 255.0) as u8,
+                b.clamp(0.0, 255.0) as u8,
+                255,
+            ]);
+        }
+    }
+    rune::Pixels::from_rgba(w, h, rgba)
+}
+
 /// The tree from the reference video: `Clients/2025/Invoices` on disk (so the
 /// cascade panels list real folders) plus `Invoice December.pdf` at the root.
 /// A live core runs the drop's move; unlike the other scenes this one touches
@@ -408,6 +896,114 @@ fn drag_cascade(state: &mut AppState) {
         std::sync::Arc::new(NoopWake),
     )
     .ok();
+}
+
+fn populate_bookmarks(state: &mut AppState, appearance: Appearance) {
+    use cajonera_core::bookmarks::{BookmarkDraft, BookmarkLibrary};
+
+    files_with(state, appearance);
+    let mut lib = BookmarkLibrary::default();
+    let samples = [
+        (
+            "https://www.rust-lang.org",
+            "Rust Programming Language",
+            "Development",
+            Some("Empowering everyone to build reliable and efficient software."),
+            vec!["rust", "systems"],
+        ),
+        (
+            "https://github.com/anomalyco/rune",
+            "Rune UI Framework",
+            "Development",
+            Some("Native GPU-accelerated Rust UI framework."),
+            vec!["ui", "gpu"],
+        ),
+        (
+            "https://wiki.archlinux.org",
+            "ArchWiki",
+            "Linux",
+            Some("Comprehensive Arch Linux documentation and guides."),
+            vec!["arch", "docs"],
+        ),
+        (
+            "https://kde.org/plasma-desktop/",
+            "KDE Plasma Desktop",
+            "Linux",
+            Some("Simple by default, powerful when needed."),
+            vec!["wayland", "kde"],
+        ),
+        (
+            "https://docs.rs",
+            "Docs.rs — Rust Crate Docs",
+            "Development",
+            Some("API documentation for every crate on crates.io."),
+            vec!["crates", "reference"],
+        ),
+        (
+            "https://fonts.google.com",
+            "Google Fonts",
+            "Design",
+            Some("Open-source typography and icon families."),
+            vec!["typography"],
+        ),
+    ];
+
+    for (url, title, collection, note, tags) in samples {
+        let _ = lib.add_bookmark(BookmarkDraft {
+            url: url.into(),
+            title: title.into(),
+            collection: collection.into(),
+            note: note.map(str::to_owned),
+            tags: tags.into_iter().map(str::to_owned).collect(),
+        });
+    }
+
+    // Attach a synthetic gradient preview image to the first bookmark so
+    // screenshots show both cached preview images and offline fallback cards.
+    if let Some(first) = lib.items.first().cloned() {
+        let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned();
+        let (w, h) = (240u32, 120u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let fx = x as f32 / w as f32;
+                let fy = y as f32 / h as f32;
+                let r = (36.0 + fx * 110.0) as u8;
+                let g = (42.0 + fy * 70.0) as u8;
+                let b = (118.0 + (1.0 - fx) * 115.0) as u8;
+                rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        state
+            .bookmarks
+            .previews
+            .insert(hash.clone(), rune::Pixels::from_rgba(w, h, rgba));
+        lib.set_preview_hash(&first.id, Some(hash));
+    }
+
+    crate::views::shell::bookmarks::install(state, lib);
+    crate::views::shell::bookmarks::activate_sidebar_row(
+        state,
+        crate::views::shell::bookmarks::ROW_ALL,
+    );
+}
+
+fn bookmarks_dark(state: &mut AppState) {
+    populate_bookmarks(state, Appearance::Dark);
+}
+
+fn bookmarks_light(state: &mut AppState) {
+    populate_bookmarks(state, Appearance::Light);
+}
+
+fn bookmarks_list(state: &mut AppState) {
+    populate_bookmarks(state, Appearance::Dark);
+    state.bookmarks.layout = crate::views::shell::bookmarks::BookmarkLayout::List;
+}
+
+fn bookmarks_dialog(state: &mut AppState) {
+    populate_bookmarks(state, Appearance::Dark);
+    crate::views::shell::bookmarks::open_add_dialog(state);
 }
 
 #[cfg(test)]

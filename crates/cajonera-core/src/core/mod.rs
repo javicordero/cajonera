@@ -14,6 +14,7 @@
 //! Nothing here polls: every thread blocks on a channel, and every event send is
 //! bounded and cancellation-aware so shutdown always completes.
 
+mod clean;
 mod event;
 mod listing;
 mod ops;
@@ -36,6 +37,7 @@ use crate::ids::CancelToken;
 use crate::nav::normalize_path;
 use crate::watch::{WatchConfig, WatchError, WatchEvent, WatcherService};
 
+use clean::CleanController;
 use listing::ListingPool;
 use ops::OpsWorker;
 use search::SearchController;
@@ -74,7 +76,11 @@ impl Default for Config {
             command_queue: 256,
             event_queue: 2048,
             listing_threads: parallelism.saturating_sub(1).clamp(2, 4),
-            thumbnail_threads: parallelism.clamp(1, 2),
+            thumbnail_threads: if parallelism <= 2 {
+                parallelism.max(1)
+            } else {
+                (parallelism / 2).clamp(2, crate::thumb::MAX_WORKERS)
+            },
             thumbnail_renderer: crate::thumb::render_thumbnail,
             thumb_cache: None,
             state_dir: None,
@@ -126,6 +132,7 @@ pub struct CoreHandle {
     shared: Arc<Shared>,
     ops: ops::OpRegistry,
     search: Arc<search::SearchGate>,
+    clean: Arc<clean::CleanGate>,
     dispatcher: Option<JoinHandle<()>>,
     workers: Vec<JoinHandle<()>>,
 }
@@ -148,6 +155,8 @@ impl CoreHandle {
         let ops_registry = ops.registry();
         let search = SearchController::new(Arc::clone(&shared));
         let search_gate = search.gate();
+        let clean = CleanController::new(Arc::clone(&shared));
+        let clean_gate = clean.gate();
         let thumb = ThumbHost::start(&config, Arc::clone(&shared))?;
         let (watch_tx, watch_rx) = bounded(64);
 
@@ -160,6 +169,7 @@ impl CoreHandle {
                     listing,
                     ops,
                     search,
+                    clean,
                     thumb,
                     watcher: None,
                     watch_tx,
@@ -178,6 +188,7 @@ impl CoreHandle {
             shared,
             ops: ops_registry,
             search: search_gate,
+            clean: clean_gate,
             dispatcher: Some(dispatcher),
             workers,
         })
@@ -195,6 +206,7 @@ impl CoreHandle {
         self.shared.cancel.cancel();
         self.ops.cancel_all();
         self.search.cancel();
+        self.clean.cancel();
         // The dispatcher drains this send even under backpressure; the token above makes
         // its own event sends return instead of blocking.
         match self.commands.try_send(Command::Shutdown) {
@@ -226,6 +238,7 @@ struct Dispatcher {
     listing: ListingPool,
     ops: OpsWorker,
     search: SearchController,
+    clean: CleanController,
     thumb: ThumbHost,
     watcher: Option<WatcherService>,
     watch_tx: Sender<WatchEvent>,
@@ -325,6 +338,13 @@ impl Dispatcher {
                 generation,
             } => self.search.start(id, root, query, generation),
             Command::CancelSearch { id } => self.search.cancel_id(id),
+            Command::StartCleanScan { id, generation } => self.clean.start(id, generation),
+            Command::CancelCleanScan { id } => self.clean.cancel_id(id),
+            Command::StartHeavyScan { id, generation } => self.clean.start_heavy(id, generation),
+            Command::CancelHeavyScan { id } => self.clean.cancel_heavy_id(id),
+            Command::CleanTargets { id, targets, mode } => {
+                self.ops.clean(&self.shared, id, targets, mode)
+            }
             Command::Thumb {
                 key,
                 source,
@@ -336,6 +356,7 @@ impl Dispatcher {
                 class,
                 generation,
             } => self.thumb.request_path(source, class, generation),
+            Command::CancelThumbsBefore { generation } => self.thumb.cancel_before(generation),
             Command::RefreshVolumes => self.refresh_volumes(),
             Command::SetVisible { visible } => {
                 self.visible = visible;
@@ -455,6 +476,7 @@ impl Dispatcher {
         }
         self.thumb.shutdown();
         self.search.shutdown();
+        self.clean.shutdown();
     }
 }
 

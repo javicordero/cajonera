@@ -19,6 +19,7 @@ mod issue;
 pub mod layouts;
 mod schema;
 mod session;
+pub mod sidebar;
 mod store;
 
 pub use atomic::{PersistError, atomic_write};
@@ -32,6 +33,7 @@ pub use schema::{
     TERMINAL_AUTO, Theme, Views,
 };
 pub use session::{DebouncedSave, SESSION_DEBOUNCE, SessionLoad, SessionNotice, SessionStore};
+pub use sidebar::{SidebarConfig, SidebarSectionConfig};
 pub use store::ConfigFile;
 
 use std::path::{Path, PathBuf};
@@ -114,6 +116,16 @@ impl Paths {
     /// `$XDG_STATE_HOME/cajonera/icons/`: normalized custom sidebar icon PNGs.
     pub fn icons_dir(&self) -> PathBuf {
         self.state_dir.join("icons")
+    }
+
+    /// `$XDG_STATE_HOME/cajonera/bookmarks.json`: saved web bookmarks and collections.
+    pub fn bookmarks_file(&self) -> PathBuf {
+        self.state_dir.join("bookmarks.json")
+    }
+
+    /// `$XDG_CACHE_HOME/cajonera/bookmarks/`: bounded local cache of bookmark preview PNGs.
+    pub fn bookmarks_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("bookmarks")
     }
 
     /// `$XDG_STATE_HOME/cajonera/journal/`: the directory where `fsops` writes one

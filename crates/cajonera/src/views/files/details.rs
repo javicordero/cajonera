@@ -132,6 +132,8 @@ pub struct DetailsState {
     pub available_width: f32,
     /// Height of the scrolling rows viewport.
     pub viewport_h: f32,
+    /// Rubber-band multi-selection state.
+    pub marquee: super::grid::Marquee,
     /// Formatted cell text, reused across frames.
     text_cache: RowTextCache,
 }
@@ -160,6 +162,7 @@ impl DetailsState {
             sort_reverse: false,
             available_width: 0.0,
             viewport_h: 0.0,
+            marquee: super::grid::Marquee::default(),
             text_cache: RowTextCache::default(),
         }
     }
@@ -396,6 +399,60 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     rows = rows
         .on_visible_rows(|s: &mut S, range| s.files_mut().set_visible(range) && s.track_sizes());
 
+    let mut content = col()
+        .key("files/details/content")
+        .w_full()
+        .min_h(s.files().details.viewport_h.max(0.0))
+        .frame_motion(rune::Anim::INSTANT)
+        .on_drag(move |s: &mut S, d, _tx| match d.phase {
+            rune::Phase::Down => {
+                let mods = d.press_mods();
+                s.files_mut()
+                    .details
+                    .marquee
+                    .begin(d.start_x, d.start_y, mods.ctrl || mods.cmd);
+            }
+            rune::Phase::Move => {
+                if s.files().details.marquee.is_active() {
+                    s.files_mut().details.marquee.update(d.x, d.y);
+                    if let Some(rect) = s.files().details.marquee.rect() {
+                        let additive = s.files().details.marquee.is_additive();
+                        let hits = super::grid::row_marquee_hits(rect, row_h, s.entries().len());
+                        let paths: Vec<PathBuf> = hits
+                            .iter()
+                            .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                            .collect();
+                        s.files_mut().selection.set_paths(paths, additive);
+                    }
+                }
+            }
+            rune::Phase::Up => {
+                let additive = s.files().details.marquee.is_additive();
+                if let Some(rect) = s.files_mut().details.marquee.finish() {
+                    let hits = super::grid::row_marquee_hits(rect, row_h, s.entries().len());
+                    let paths: Vec<PathBuf> = hits
+                        .iter()
+                        .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                        .collect();
+                    s.files_mut().selection.set_paths(paths, additive);
+                }
+            }
+        })
+        .child(rows);
+    if let Some(rect) = s.files().details.marquee.rect() {
+        content = content.child(
+            rune::el()
+                .key("files/details/marquee")
+                .pin(Some(rect.x), Some(rect.y), None, None)
+                .size(rect.w.max(1.0), rect.h.max(1.0))
+                .radius(2.0)
+                .fill(p.accent.to_rune().alpha(0.16))
+                .border(1.0, p.accent.to_rune())
+                .paint_order(10)
+                .a11y_hidden(),
+        );
+    }
+
     root.child(header).child(
         col()
             .key("files/details/viewport")
@@ -405,7 +462,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(rows)
+            .child(content)
             .scroll_bar_styled(p.scroll_bar_style()),
     )
 }

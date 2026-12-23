@@ -131,6 +131,8 @@ pub struct DragCascade {
     pub levels: Vec<CascadeLevel>,
     /// Current drop target (folder row, panel directory or sidebar favorite).
     pub target: Option<PathBuf>,
+    /// Source paths currently being dragged (lifted out of their grid slots).
+    pub dragging: std::collections::HashSet<PathBuf>,
     /// Insertion gap shown in a cascade listing while the drag hovers it.
     pub insert: Option<InsertPreview>,
     /// Latest window width in points (kept across drags).
@@ -145,6 +147,7 @@ impl DragCascade {
         self.pending.is_some()
             || !self.levels.is_empty()
             || self.target.is_some()
+            || !self.dragging.is_empty()
             || self.insert.is_some()
     }
 
@@ -153,6 +156,7 @@ impl DragCascade {
         self.pending = None;
         self.levels.clear();
         self.target = None;
+        self.dragging.clear();
         self.insert = None;
         self.anchor_rects.clear();
     }
@@ -200,11 +204,37 @@ pub fn accepts_payload(payload: &rune::DragPayload, target: &Path) -> bool {
         .is_some_and(|drag| can_drop_into(target, &drag.sources))
 }
 
-/// Mirrors the current drop target into every mounted file view for row highlight.
+/// Mirrors the current drop target and dragged source paths into every mounted file view.
 pub fn sync_hover(state: &mut AppState) {
     let target = state.drag.target.clone();
+    let dragging = state.drag.dragging.clone();
     for files in state.files.values_mut() {
-        files.files_mut().drag.hovered = target.clone();
+        let drag = &mut files.files_mut().drag;
+        drag.hovered = target.clone();
+        drag.dragging = dragging.clone();
+    }
+}
+
+/// Records the dragged sources when an in-app drag begins and temporarily omits
+/// them from the listing so remaining tiles smoothly reflow to fill their slots.
+pub fn start_drag(state: &mut AppState, payload: &FileDrag, tx: &mut Tx) {
+    state.folder_highlights.clear_hover();
+    state.drag.dragging = payload.sources.iter().cloned().collect();
+    for files in state.files.values_mut() {
+        files.set_omitted_paths(&payload.sources);
+    }
+    sync_hover(state);
+    tx.animated();
+}
+
+/// Restores any dragged source paths that were temporarily omitted during a drag.
+fn restore_dragged_paths(state: &mut AppState) {
+    if state.drag.dragging.is_empty() {
+        return;
+    }
+    let paths: Vec<PathBuf> = state.drag.dragging.iter().cloned().collect();
+    for files in state.files.values_mut() {
+        files.restore_paths(&paths);
     }
 }
 
@@ -351,6 +381,19 @@ pub fn hover_insert(state: &mut AppState, level: usize, y: f32, label: &str) {
 
 /// Applies a drop on `target`. Defaults to moving; Ctrl copies.
 pub fn drop_on_target(state: &mut AppState, payload: &FileDrag, target: &Path, copy: bool) {
+    let invalid = payload.sources.is_empty()
+        || payload
+            .sources
+            .iter()
+            .any(|source| source == target || target.starts_with(source))
+        || payload
+            .sources
+            .iter()
+            .any(|source| source.parent() == Some(target))
+        || !can_drop_into(target, &payload.sources);
+    if copy || invalid {
+        restore_dragged_paths(state);
+    }
     state.drag.clear();
     sync_hover(state);
 
@@ -388,11 +431,13 @@ pub fn drop_on_target(state: &mut AppState, payload: &FileDrag, target: &Path, c
 
 /// Ends a drag session, discarding any cascade panels and highlights.
 pub fn end_drag(state: &mut AppState) {
-    // A drag that only hovered the Favorites section (no cascade state) must
+    // A drag that only hovered a sidebar section (no cascade state) must
     // still drop its highlight when the session ends.
-    state.shell.sidebar.favorites_drop_hover = false;
-    state.shell.sidebar.favorites_order_preview = None;
+    state.shell.sidebar.drop_hover_section = None;
+    state.shell.sidebar.pinned_drag_preview = None;
+    state.shell.sidebar.custom_sections_preview = None;
     if state.drag.is_active() {
+        restore_dragged_paths(state);
         state.drag.clear();
         sync_hover(state);
     }
@@ -411,8 +456,10 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     // A drag can end without a source callback (window focus loss, external
     // handoff edge cases): never leave panels floating outside a drag session.
     if state.drag.is_active() && tx.active_app_drag().is_none() {
+        restore_dragged_paths(state);
         state.drag.clear();
         sync_hover(state);
+        animated = true;
         changed = true;
     }
 

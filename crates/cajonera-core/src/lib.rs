@@ -9,6 +9,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bookmarks;
+pub mod clean;
 pub mod config;
 pub mod core;
 pub mod desktop;
@@ -31,5 +33,7 @@ pub mod watch;
 
 pub use core::{Config, CoreError, CoreHandle, Wake};
 pub use events::*;
-pub use ids::{CancelToken, Generation, GenerationSource, OpId, PaneId, SearchId, TabId};
+pub use ids::{
+    CancelToken, CleanScanId, Generation, GenerationSource, OpId, PaneId, SearchId, TabId,
+};
 pub use model::*;

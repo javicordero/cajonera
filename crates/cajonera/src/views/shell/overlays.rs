@@ -3,6 +3,8 @@
 use super::keys::{commit_name_dialog, focus_file_view, run_menu_cmd_on};
 use super::layout::text_button;
 use super::*;
+use crate::search_results::{SearchCategory, SearchKeyOutcome, SearchRow, handle_search_key};
+use rune_kit::ScrollBar as _;
 
 /// The task center: a small sheet listing the operation in progress, what is queued
 /// and the operations a previous run left in the journal.
@@ -126,34 +128,208 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
 }
 // ---- operations, dialogs and the context menu ---------------------------------------
 
+fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
+    let p = appearance.palette();
+    rune_settings::Look {
+        family: rune::Family::Sans,
+        background: p.surface.ink(),
+        surface: p.surface_overlay.ink(),
+        text: p.text_primary.ink(),
+        muted: p.text_secondary.ink(),
+        accent: p.accent.ink(),
+        border: p.border.ink(),
+    }
+}
+
+fn section_icon_tile(
+    look: rune_settings::Look,
+    key: String,
+    label: String,
+    icon_ref: &'static rune::Icon,
+    selected: bool,
+    target_icon: Option<&'static str>,
+) -> El {
+    let fg = if selected { look.accent } else { look.muted };
+    let bg = if selected {
+        look.accent.alpha(0.16)
+    } else {
+        look.background
+    };
+    let border_color = if selected {
+        look.accent
+    } else {
+        look.border.alpha(0.7)
+    };
+    let border_width = if selected { 1.5 } else { 1.0 };
+    row()
+        .key(key)
+        .grow(1.0)
+        .h(36.0)
+        .center()
+        .radius(6.0)
+        .fill(bg)
+        .border(border_width, border_color)
+        .hover_fill(if selected {
+            look.accent.alpha(0.20)
+        } else {
+            look.text.alpha(0.06)
+        })
+        .press_fill(look.accent.alpha(0.22))
+        .focusable(true)
+        .role("radio")
+        .label(label.clone())
+        .help(label)
+        .a11y_selected(selected)
+        .focus_ring(1.5, 1.0, look.accent)
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
+                dialog.icon = target_icon.map(str::to_owned);
+            }
+            tx.focus("name-dialog/field", false);
+        })
+        .child(super::glyph(icon_ref, 16.0, fg))
+}
+
+fn section_icon_picker(look: rune_settings::Look, selected: Option<&str>) -> El {
+    let selected_label = selected
+        .and_then(|id| {
+            super::sidebar_sections::SECTION_ICONS
+                .iter()
+                .find(|entry| entry.id == id)
+        })
+        .map(|entry| t(entry.label_key))
+        .unwrap_or_else(|| t("sidebar.icon_none"));
+
+    let mut tiles: Vec<El> = Vec::with_capacity(super::sidebar_sections::SECTION_ICONS.len() + 1);
+    tiles.push(section_icon_tile(
+        look,
+        "name-dialog/icon/none".into(),
+        t("sidebar.icon_none"),
+        &icons::BAN,
+        selected.is_none(),
+        None,
+    ));
+    for entry in super::sidebar_sections::SECTION_ICONS {
+        tiles.push(section_icon_tile(
+            look,
+            format!("name-dialog/icon/{}", entry.id),
+            t(entry.label_key),
+            entry.icon,
+            selected == Some(entry.id),
+            Some(entry.id),
+        ));
+    }
+
+    let mut grid = col().w_full().px(12.0).py(10.0).gap(6.0);
+    for chunk in tiles.chunks(6) {
+        let mut line = row().w_full().gap(6.0);
+        for tile in chunk.iter().cloned() {
+            line = line.child(tile);
+        }
+        grid = grid.child(line);
+    }
+
+    rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0)
+        .key("name-dialog/icon-picker")
+        .child(
+            row()
+                .w_full()
+                .px(14.0)
+                .py(7.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    rune::text(t("sidebar.icon"))
+                        .font(rune_settings::CAPTION.family(look.family))
+                        .color(look.muted)
+                        .grow(1.0),
+                )
+                .child(
+                    rune::text(selected_label)
+                        .font(rune_settings::LABEL.family(look.family))
+                        .color(look.text),
+                ),
+        )
+        .child(rune_settings::divider(look.border.alpha(0.6)))
+        .child(grid)
+}
+
 pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
+    let look = settings_look(appearance);
     let title = dialog.title();
-    let field = rune::text_input(&dialog.text, TYPE_BODY.rune())
+    let is_section = matches!(
+        dialog.kind,
+        NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_)
+    );
+    let selected_icon = dialog.icon.as_deref();
+
+    let mut input = rune::text_input(&dialog.text, rune_settings::BODY.family(look.family))
         .key("name-dialog/field")
         .single_line()
-        .h(32.0)
-        .w_full()
-        .px(8.0)
-        .radius(theme::RADIUS_SM)
-        .fill(p.surface_inset.ink())
-        .color(p.text_primary.ink())
-        .border(1.0, p.border.ink())
+        .grow(1.0)
+        .min_w(0.0)
+        .h(23.0)
+        // Verified by headless caret measurement: centres glyph & caret in the 34pt box.
+        .pt(3.5)
+        .color(look.text)
         .autofocus()
         .label(title.clone())
-        .focus_ring(2.0, 0.0, p.focus_ring.ink())
+        .focus_ring(1.0, 1.0, look.accent)
         .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.name_dialog.as_mut()?.text))
         .on_submit(commit_name_dialog);
-    let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
-        s.shell.overlays.name_dialog = None;
-        focus_file_view(s, tx);
-    })
-    .key("name-dialog/cancel");
-    let ok = text_button(t("common.ok"), appearance, true, |s, tx| {
-        commit_name_dialog(s, tx)
-    })
-    .key("name-dialog/ok")
-    .default_button();
+    if is_section {
+        input = input.placeholder(t("sidebar.section_name_placeholder"), look.muted);
+    }
+
+    let mut input_box = row()
+        .key("name-dialog/field/container")
+        .w_full()
+        .h(34.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(6.0)
+        .fill(look.background)
+        .border(1.0, look.border);
+    if is_section && let Some(icon_ref) = super::sidebar_sections::resolve_icon(selected_icon) {
+        input_box = input_box.child(super::glyph(icon_ref, 14.0, look.accent));
+    }
+    let input_box = input_box.child(input);
+
+    let cancel = rune_settings::press(
+        look.button(&t("common.cancel"), false)
+            .key("name-dialog/cancel"),
+        |s: &mut AppState, tx: &mut Tx| {
+            s.shell.overlays.name_dialog = None;
+            focus_file_view(s, tx);
+        },
+    );
+    let ok = rune_settings::press(
+        look.button(&t("common.ok"), true)
+            .key("name-dialog/ok")
+            .default_button(),
+        |s: &mut AppState, tx: &mut Tx| commit_name_dialog(s, tx),
+    );
+
+    let mut body = col().w_full().gap(12.0);
+    if is_section {
+        let name_group =
+            rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0)
+                .child(rune_settings::header(
+                    &t("sidebar.section_name"),
+                    look.muted,
+                    look.family,
+                ))
+                .child(rune_settings::divider(look.border.alpha(0.6)))
+                .child(col().w_full().px(12.0).py(10.0).child(input_box));
+        body = body
+            .child(name_group)
+            .child(section_icon_picker(look, selected_icon));
+    } else {
+        body = body.child(input_box);
+    }
 
     el().key("overlay/name")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -164,26 +340,32 @@ pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appear
                 .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG)),
         )
         .child(
-            col()
+            rune_settings::card(look.surface, look.border, 1.0)
                 .key("name-dialog")
                 .w(420.0)
                 .padding(20.0)
-                .gap(12.0)
-                .radius(theme::RADIUS_XL)
-                .fill(p.surface_overlay.ink())
-                .border(1.0, p.border.ink())
+                .gap(14.0)
+                .shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.32))
                 .role("dialog")
                 .label(title.clone())
                 .modal(true, |s: &mut AppState| s.shell.overlays.name_dialog = None)
-                .child(txt(title, TYPE_HEADING, p.text_primary.ink()))
-                .child(field)
-                .child(row().justify_end().gap(8.0).child(cancel).child(ok)),
+                .child(
+                    rune::text(title)
+                        .font(rune_settings::TITLE.family(look.family))
+                        .color(look.text),
+                )
+                .child(body)
+                .child(rune_settings::divider(look.border))
+                .child(look.bar("").child(cancel).child(ok)),
         )
 }
 
 pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
-    let danger = dialog.action == ConfirmCmd::DeleteSelection;
+    let danger = matches!(
+        dialog.action,
+        ConfirmCmd::DeleteSelection | ConfirmCmd::DeleteSidebarSection
+    );
     let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
         s.shell.overlays.confirm = None;
         focus_file_view(s, tx);
@@ -202,6 +384,11 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
                 }
                 ConfirmCmd::UnmountDevices => super::devices::run_unmounts(s, dialog.targets),
                 ConfirmCmd::EjectDevices => super::devices::run_ejects(s, dialog.targets),
+                ConfirmCmd::DeleteSidebarSection => {
+                    if let Some(raw) = dialog.arg.as_deref() {
+                        super::sidebar_sections::delete_section(s, raw);
+                    }
+                }
                 ConfirmCmd::None => {}
             }
         }
@@ -456,12 +643,78 @@ pub(super) fn journal_cleanup_overlay(s: &AppState, appearance: theme::Appearanc
 
 // ---- search results ------------------------------------------------------------------
 
-/// The recursive search results: a virtualized list under the toolbar, driven by the
-/// AppState search model (hits arrive in batches, so rows are append-only).
+/// Icon representing one search result category in its section header.
+const fn category_icon(category: SearchCategory) -> &'static rune::Icon {
+    match category {
+        SearchCategory::Folders => &icons::FOLDER,
+        SearchCategory::Images => &icons::PHOTO,
+        SearchCategory::Documents => &icons::DOCUMENT,
+        SearchCategory::Videos => &icons::PHOTO,
+        SearchCategory::Audio => &icons::DETAILS,
+        SearchCategory::Archives => &icons::ARCHIVE,
+        SearchCategory::Other => &icons::DETAILS,
+    }
+}
+
+/// Handle keyboard navigation inside the categorized search results list,
+/// seamlessly skipping over category section headers.
+pub(super) fn search_results_key(
+    s: &mut AppState,
+    ev: &KeyEvent,
+    row_height: f32,
+    tx: &mut Tx,
+) -> bool {
+    let outcome = {
+        let Some(search) = &s.search else {
+            return false;
+        };
+        let page = if search.viewport_h > 0.0 {
+            files::page_rows(search.viewport_h, row_height)
+        } else {
+            8
+        };
+        handle_search_key(&search.rows, search.cursor_row(), ev, page)
+    };
+    match outcome {
+        SearchKeyOutcome::Ignored => false,
+        SearchKeyOutcome::Moved(row) => {
+            if let Some(key) = s
+                .search
+                .as_mut()
+                .and_then(|search| search.set_cursor_row(row))
+            {
+                tx.scroll_into_view_in("search/rows", key);
+            }
+            true
+        }
+        SearchKeyOutcome::Open(hit_index) => {
+            s.open_search_hit(hit_index);
+            true
+        }
+        SearchKeyOutcome::OpenNewTab(hit_index) => {
+            s.open_search_hit_in_new_tab(hit_index);
+            true
+        }
+        SearchKeyOutcome::RevealParent(hit_index) => {
+            s.reveal_search_hit(hit_index);
+            true
+        }
+        SearchKeyOutcome::Cancel => {
+            s.clear_search();
+            tx.focus("toolbar/search", true);
+            true
+        }
+    }
+}
+
+/// The recursive search results: a categorized virtualized list under the toolbar,
+/// driven by the AppState search model.
 pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let hits = s.search_hits();
     let count = hits.len();
+    let rows_len = s.search_rows().len();
+    let rows_version = s.search.as_ref().map_or(0, |search| search.rows_version);
     let query = s.search_query().unwrap_or_default().to_owned();
     let done = s.search_done();
     let outcome = s.search.as_ref().and_then(|search| search.outcome.clone());
@@ -470,6 +723,10 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
         .as_ref()
         .map(|search| search.root.clone())
         .unwrap_or_default();
+    let active_hit_index = s.search.as_ref().and_then(|search| {
+        let row = search.cursor_row()?;
+        search.rows.get(row)?.hit_index()
+    });
     // Design B rows: a hit below the search root shows its parent folder on
     // a second small line, so the list grows taller rows only then. The
     // virtual list has one fixed row height, so it is tall for the whole
@@ -489,11 +746,20 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .focusable(true)
+        .role("listbox")
+        .label(t("search.open"))
         .focus_return("toolbar/search")
+        .on_key(move |s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+            search_results_key(s, ev, row_height, tx)
+        })
         .on_escape(|s: &mut AppState, tx: &mut Tx| {
             s.clear_search();
             tx.focus("toolbar/search", true);
         });
+    if let Some(hit_index) = active_hit_index {
+        body = body.active_descendant(format!("search/hit/{hit_index}"));
+    }
     if !done {
         body = body.child(
             row()
@@ -529,7 +795,7 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
         );
     }
 
-    if count == 0 {
+    if count == 0 || rows_len == 0 {
         let message = if done {
             t_args("search.no_results", &[("query", query)])
         } else {
@@ -549,20 +815,49 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
-                count,
+                rows_len,
                 row_height,
-                |s: &AppState, i| {
-                    s.search_hits()
-                        .get(i)
+                |s: &AppState, i| match s.search_rows().get(i).copied() {
+                    Some(SearchRow::Header { category, .. }) => {
+                        std::borrow::Cow::Borrowed(category.header_key())
+                    }
+                    Some(SearchRow::Hit { hit_index, .. }) => s
+                        .search_hits()
+                        .get(hit_index)
                         .map(|hit| hit.path.to_string_lossy())
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    None => std::borrow::Cow::Borrowed(""),
                 },
-                move |s: &AppState, i| match s.search_hits().get(i) {
-                    Some(hit) => search_hit_row(s, i, hit, &row_root, two_line, appearance),
+                move |s: &AppState, i| match s.search_rows().get(i).copied() {
+                    Some(SearchRow::Header { category, count }) => {
+                        search_category_header_row(category, count, row_height, appearance)
+                    }
+                    Some(SearchRow::Hit {
+                        hit_index,
+                        category,
+                    }) => match s.search_hits().get(hit_index) {
+                        Some(hit) => {
+                            let selected = s
+                                .search
+                                .as_ref()
+                                .and_then(|search| search.cursor_path.as_deref())
+                                == Some(hit.path.as_path());
+                            search_hit_row(
+                                s, hit_index, hit, category, &row_root, two_line, selected,
+                                appearance,
+                            )
+                        }
+                        None => row().h(row_height),
+                    },
                     None => row().h(row_height),
                 },
             )
-            .virtual_rows_append_only();
+            .virtual_rows_version(rows_version)
+            .on_visible_rows(|s: &mut AppState, range| {
+                s.search
+                    .as_mut()
+                    .is_some_and(|search| search.set_visible_rows(range))
+            });
         body = body.child(
             col()
                 .key("search/scroll")
@@ -572,7 +867,13 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(rows),
+                .on_layout(|s: &mut AppState, rect: [f32; 4]| {
+                    if let Some(search) = &mut s.search {
+                        search.update_viewport(rect[3]);
+                    }
+                })
+                .child(rows)
+                .scroll_bar_styled(p.scroll_bar_style()),
         );
     }
 
@@ -610,6 +911,39 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
         }
     }
     body
+}
+
+/// Non-interactive category section header row with localized label and hit count.
+fn search_category_header_row(
+    category: SearchCategory,
+    count: usize,
+    row_height: f32,
+    appearance: theme::Appearance,
+) -> El {
+    let p = appearance.palette();
+    let label = t(category.label_key());
+    let icon_color = if category == SearchCategory::Folders {
+        p.accent.ink()
+    } else {
+        p.text_muted.ink()
+    };
+    row()
+        .key(category.header_key())
+        .w_full()
+        .h(row_height)
+        .px(8.0)
+        .gap(6.0)
+        .center_y()
+        .fill(p.surface.ink())
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
+        .role("heading")
+        .label(label.clone())
+        .child(super::glyph(category_icon(category), 12.0, icon_color).a11y_hidden())
+        .child(txt(label, TYPE_SMALL_MEDIUM, p.text_secondary.ink()).truncate())
+        .child(
+            super::badge(appearance, count as u32, false)
+                .key(format!("{}/count", category.header_key())),
+        )
 }
 
 /// Parent folder of a hit relative to the search root (design B second
@@ -653,12 +987,15 @@ fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn search_hit_row(
     s: &AppState,
     index: usize,
     hit: &cajonera_core::SearchHit,
+    category: SearchCategory,
     root: &std::path::Path,
     two_line: bool,
+    selected: bool,
     appearance: theme::Appearance,
 ) -> El {
     let p = appearance.palette();
@@ -675,6 +1012,13 @@ pub(super) fn search_hit_row(
                 .truncate(),
         );
     }
+    let slot_size = if two_line { 28.0 } else { 22.0 };
+    let icon_size = if category == SearchCategory::Images {
+        slot_size
+    } else {
+        20.0
+    };
+    let path = hit.path.clone();
     let mut hit_row = row()
         .key(format!("search/hit/{index}"))
         .h(if two_line { 40.0 } else { 28.0 })
@@ -682,22 +1026,39 @@ pub(super) fn search_hit_row(
         .gap(8.0)
         .center_y()
         .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .role("button")
+        .role("option")
+        .a11y_selected(selected)
         .label(name)
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(move |s: &mut AppState, _: &mut Tx| {
-            s.open_search_hit(index);
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            if let Some(search) = &mut s.search {
+                search.cursor_path = Some(path.clone());
+            }
+            let mods = tx.mods();
+            if mods.ctrl || mods.cmd {
+                s.open_search_hit_in_new_tab(index);
+            } else if mods.shift {
+                s.reveal_search_hit(index);
+            } else {
+                s.open_search_hit(index);
+            }
         })
         .child(
-            files::entry_icon(s, &hit_entry(hit), 20.0)
-                .a11y_hidden()
-                .key(format!("search/hit/{index}/icon")),
+            row().size(slot_size, slot_size).center().child(
+                files::entry_icon(s, &hit_entry(hit), icon_size)
+                    .a11y_hidden()
+                    .key(format!("search/hit/{index}/icon")),
+            ),
         )
         .child(texts);
+    if selected {
+        hit_row = hit_row
+            .fill(p.selection.ink())
+            .outline(1.0, -1.0, p.focus_ring.ink());
+    } else {
+        hit_row = hit_row
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink());
+    }
     if parent.is_some() {
         // Full parent path as the hover tooltip.
         hit_row = hit_row.help(
@@ -714,16 +1075,21 @@ pub(super) fn context_menu(
     menu: &MenuView,
     point: Option<(f32, f32)>,
     trigger: Option<&str>,
+    window_height: f32,
     appearance: theme::Appearance,
 ) -> El {
     let p = appearance.palette();
+    let max_h = if window_height > 0.0 {
+        (window_height - 24.0).max(200.0)
+    } else {
+        520.0
+    };
     let mut m = col()
         .key("overlay/menu")
         // Content-sized (at least the classic 240pt): the widest
         // label+shortcut row decides, so no item clips its shortcut.
         .min_w(240.0)
         .padding(4.0)
-        .gap(1.0)
         .radius(theme::RADIUS_LG)
         .fill(p.surface_overlay.ink())
         .border(1.0, p.border.ink())
@@ -752,12 +1118,23 @@ pub(super) fn context_menu(
                 .py(4.0),
         );
     }
-    m.children(
-        menu.items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| menu_item(item, appearance, index)),
-    )
+    // Keep the scroll area strictly inside the opaque menu surface so the
+    // scrollbar wrapper never makes the outer popup background transparent.
+    let items = col()
+        .key("overlay/menu/items")
+        .gap(1.0)
+        .max_h(max_h)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .children(
+            menu.items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| menu_item(item, appearance, index)),
+        )
+        .scroll_bar_styled(p.scroll_bar_style());
+    m.child(items)
 }
 
 pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance, index: usize) -> El {
@@ -918,61 +1295,149 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
         "conflict.destination",
         &[("path", conflict.destination.display().to_string())],
     );
-    let button = |key: &'static str, label: String, decision: ConflictDecision, primary: bool| {
-        text_button(
-            label,
-            appearance,
-            primary,
-            move |s: &mut AppState, _: &mut Tx| {
-                s.resolve_conflict(decision);
-            },
+    let can_merge = matches!(
+        (conflict.source_kind, conflict.destination_kind),
+        (
+            Some(cajonera_core::EntryKind::Dir),
+            Some(cajonera_core::EntryKind::Dir)
         )
-        .key(format!("conflict/{key}"))
+    );
+    let can_replace = match (conflict.source_kind, conflict.destination_kind) {
+        (Some(src), Some(dst)) => src.is_dir() == dst.is_dir(),
+        _ => true,
     };
 
-    let mut first = row().justify_end().gap(8.0);
-    first = first
-        .child(button(
+    let secondary = |key: &'static str, label: String, desc: String, decision: ConflictDecision| {
+        row()
+            .key(format!("conflict/{key}"))
+            .h(30.0)
+            .px(12.0)
+            .center_y()
+            .radius(theme::RADIUS_MD)
+            .fill(p.surface.ink())
+            .border(1.0, p.border_subtle.ink())
+            .focusable(true)
+            .role("button")
+            .label(label.clone())
+            .help(desc)
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(move |s: &mut AppState, _: &mut Tx| {
+                s.resolve_conflict(decision);
+            })
+            .child(txt(label, TYPE_SMALL_MEDIUM, p.text_primary.ink()))
+    };
+
+    let mut choices = row()
+        .key("conflict/options")
+        .w_full()
+        .gap(8.0)
+        .child(secondary(
             "skip",
             t("common.skip"),
+            t("conflict.skip_desc"),
             ConflictDecision::Skip,
-            false,
         ))
-        .child(button(
+        .child(secondary(
             "rename",
             t("ops.rename"),
+            t("conflict.rename_desc"),
             ConflictDecision::Rename,
-            false,
         ))
-        .child(button(
+        .child(secondary(
             "keep-both",
             t("common.keep_both"),
+            t("conflict.keep_both_desc"),
             ConflictDecision::KeepBoth,
-            false,
         ));
-    let mut second = row().justify_end().gap(8.0);
-    second = second
-        .child(button(
-            "cancel",
-            t("common.cancel"),
-            ConflictDecision::Cancel,
-            false,
-        ))
-        .child(button(
+    if can_merge {
+        choices = choices.child(secondary(
             "merge",
             t("common.merge"),
+            t("conflict.merge_desc"),
             ConflictDecision::Merge,
-            false,
-        ))
-        .child(
-            button(
-                "replace",
+        ));
+    }
+
+    let cancel = row()
+        .key("conflict/cancel")
+        .h(30.0)
+        .px(12.0)
+        .center_y()
+        .radius(theme::RADIUS_MD)
+        .focusable(true)
+        .role("button")
+        .label(t("common.cancel"))
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .on_press(|s: &mut AppState, _: &mut Tx| {
+            s.resolve_conflict(ConflictDecision::Cancel);
+        })
+        .child(txt(
+            t("common.cancel"),
+            TYPE_BODY_MEDIUM,
+            p.text_secondary.ink(),
+        ));
+
+    let replace = can_replace.then(|| {
+        row()
+            .key("conflict/replace")
+            .h(30.0)
+            .px(14.0)
+            .center_y()
+            .radius(theme::RADIUS_MD)
+            .fill(p.accent.ink())
+            .focusable(true)
+            .role("button")
+            .label(t("common.replace"))
+            .help(t("conflict.replace_desc"))
+            .hover_fill(p.accent_hover.ink())
+            .press_fill(p.accent_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .default_button()
+            .on_press(|s: &mut AppState, _: &mut Tx| {
+                s.resolve_conflict(ConflictDecision::Overwrite);
+            })
+            .child(txt(
                 t("common.replace"),
-                ConflictDecision::Overwrite,
-                true,
-            )
-            .default_button(),
+                TYPE_BODY_MEDIUM,
+                p.text_on_accent.ink(),
+            ))
+    });
+
+    let paths_card = col()
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(4.0)
+        .radius(theme::RADIUS_MD)
+        .fill(p.surface.ink())
+        .border(1.0, p.border_subtle.ink())
+        .child(
+            txt(source, TYPE_MONO, p.text_muted.ink())
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            txt(destination, TYPE_MONO, p.text_muted.ink())
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
         );
+
+    let mut footer = row().w_full().center_y().gap(8.0);
+    if conflict.multiple {
+        footer = footer.child(apply_all_toggle(s, appearance).grow(1.0));
+    } else {
+        footer = footer.child(el().grow(1.0));
+    }
+    footer = footer.child(cancel);
+    if let Some(replace) = replace {
+        footer = footer.child(replace);
+    }
 
     el().key("overlay/conflict")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -985,9 +1450,9 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
         .child(
             col()
                 .key("conflict-dialog")
-                .w(480.0)
+                .w(520.0)
                 .padding(20.0)
-                .gap(10.0)
+                .gap(14.0)
                 .radius(theme::RADIUS_XL)
                 .fill(p.surface_overlay.ink())
                 .border(1.0, p.border.ink())
@@ -996,17 +1461,34 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
                 .modal(true, |s: &mut AppState| s.cancel_conflict())
                 .child(
                     row()
-                        .gap(8.0)
+                        .w_full()
+                        .gap(10.0)
                         .center_y()
-                        .child(super::glyph(&icons::WARNING, 16.0, p.warning.ink()))
-                        .child(txt(title, TYPE_HEADING, p.text_primary.ink())),
+                        .child(
+                            row()
+                                .size(28.0, 28.0)
+                                .center()
+                                .radius(theme::RADIUS_MD)
+                                .fill(p.warning.ink().alpha(0.14))
+                                .child(super::glyph(&icons::WARNING, 15.0, p.warning.ink())),
+                        )
+                        .child(
+                            txt(title, TYPE_HEADING, p.text_primary.ink())
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .wrap(),
+                        ),
                 )
-                .child(txt(message, TYPE_BODY, p.text_secondary.ink()).wrap())
-                .child(txt(source, TYPE_MONO, p.text_muted.ink()).truncate())
-                .child(txt(destination, TYPE_MONO, p.text_muted.ink()).truncate())
-                .child(apply_all_toggle(s, appearance))
-                .child(first)
-                .child(second),
+                .child(
+                    txt(message, TYPE_BODY, p.text_secondary.ink())
+                        .w_full()
+                        .min_w(0.0)
+                        .wrap(),
+                )
+                .child(paths_card)
+                .child(choices)
+                .child(hairline(p.border_subtle.ink()))
+                .child(footer),
         )
 }
 
@@ -1061,16 +1543,23 @@ pub(super) fn toasts(list: &[ToastView], appearance: theme::Appearance) -> El {
     col()
         .key("overlay/toasts")
         .pin(None, None, Some(16.0), Some(16.0))
+        .w(360.0)
         .gap(8.0)
         .children(list.iter().take(3).map(|toast| {
-            row()
-                .w(320.0)
-                .padding(16.0)
+            col()
+                .w_full()
+                .padding(14.0)
                 .radius(theme::RADIUS_LG)
                 .fill(p.surface_overlay.ink())
                 .border(1.0, p.border.ink())
+                .clip_soft(0.0)
                 .role("status")
                 .label(toast.message.clone())
-                .child(txt(toast.message.clone(), TYPE_BODY, p.text_primary.ink()).wrap())
+                .child(
+                    txt(toast.message.clone(), TYPE_BODY, p.text_primary.ink())
+                        .w_full()
+                        .min_w(0.0)
+                        .wrap(),
+                )
         }))
 }

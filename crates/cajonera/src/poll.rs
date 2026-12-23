@@ -52,6 +52,8 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     {
         changed |= crate::views::shell::trash::poll(state);
     }
+    changed |= crate::views::shell::clean::poll(state);
+    changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::views::shell::icon_overrides::poll_icon_job(state);
     changed |= crate::views::shell::icon_overrides::poll_folder_icons(state);
@@ -63,6 +65,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
     changed |= crate::files_drag::poll(state, tx);
+    changed |= crate::folder_highlights::poll(state, tx);
     #[cfg(target_os = "linux")]
     crate::read_ahead::poll(state, tx);
     if let Some(deadline) = state.toast_until {
@@ -75,8 +78,14 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= crate::folder_sizes::poll(state, tx);
-    changed |= request_visible_thumbnails(state, tx);
-    changed |= request_inspector_thumbnail(state, tx);
+    // Queuing background thumbnail commands does not alter rendered UI state;
+    // avoid forcing an extra layout+paint frame until `ThumbReady` actually arrives.
+    if state.search.is_some() {
+        let _ = request_visible_search_thumbnails(state, tx);
+    } else {
+        let _ = request_visible_thumbnails(state, tx);
+    }
+    let _ = request_inspector_thumbnail(state, tx);
     // The window title follows the active pane's folder (Alt-Tab/taskbar);
     // sync_window_title only calls set_title when the folder actually changed.
     state.sync_window_title(tx);
@@ -156,6 +165,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         outcome,
         notices,
         places,
+        bookmarks,
     } = launch;
     if let Some(core) = core {
         state.core = Some(core);
@@ -180,6 +190,8 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     }
     state.workspace = outcome.workspace;
     state.shell.sidebar = places;
+    crate::views::shell::bookmarks::install(state, bookmarks);
+    crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
     state.shell.localize_sidebar();
     state.shell.sidebar.width = outcome.sidebar.width;
     state.shell.sidebar_collapsed = !outcome.sidebar.visible;
@@ -436,13 +448,19 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             use cajonera_core::FsEvent;
             match event {
                 FsEvent::Created(p) | FsEvent::Modified(p) | FsEvent::Removed(p) => {
-                    state.folder_sizes.changed(&p)
+                    state.folder_sizes.changed(&p);
+                    state.folder_highlights.invalidate_path(pane, &p);
                 }
                 FsEvent::Renamed { from, to } => {
                     state.folder_sizes.changed(&from);
                     state.folder_sizes.changed(&to);
+                    state.folder_highlights.invalidate_path(pane, &from);
+                    state.folder_highlights.invalidate_path(pane, &to);
                 }
-                FsEvent::Rescan | FsEvent::Overflow => state.folder_sizes.changed(&path),
+                FsEvent::Rescan | FsEvent::Overflow => {
+                    state.folder_sizes.changed(&path);
+                    state.folder_highlights.invalidate_pane(pane);
+                }
             }
             // Coalesced: settle() sends one re-listing per pane after the drain.
             if state.pane_generations.contains_key(&pane) {
@@ -451,6 +469,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             false
         }
         UiEvent::OpProgress(progress) => {
+            crate::views::shell::clean::on_op_progress(state, &progress);
             // Refresh the watcher suppression window: a long operation must keep
             // its own events out of the listing queue.
             if let Some(roots) = state.op_roots.get(&progress.id.0).cloned() {
@@ -488,15 +507,31 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
         UiEvent::OpConflict(conflict) => {
             // The operation is blocked until the dialog answers: never resolve
             // silently here. One operation runs at a time, so one slot is enough.
+            let source_kind = conflict.metadata.source_kind;
+            let destination_kind = conflict.metadata.destination_kind;
+            let multiple_in_progress = state
+                .shell
+                .status
+                .operation
+                .as_ref()
+                .and_then(|op| op.total)
+                .is_some_and(|total| total > 1);
+            let multiple = state.op_multi.contains(&conflict.id.0)
+                || (!source_kind.is_some_and(cajonera_core::EntryKind::is_dir)
+                    && multiple_in_progress);
             state.conflict = Some(crate::state::ConflictUi {
                 id: conflict.id,
                 source: conflict.source,
                 destination: conflict.destination,
+                source_kind,
+                destination_kind,
+                multiple,
             });
             state.conflict_apply_to_all = false;
             true
         }
         UiEvent::OpFinished(outcome) => {
+            crate::views::shell::clean::on_op_finished(state, &outcome);
             if let Some(roots) = state.op_roots.get(&outcome.id.0) {
                 for root in roots {
                     state.folder_sizes.changed(root);
@@ -526,7 +561,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 state.dirty_panes.extend(state.visible_panes());
             }
             state.finish_op(outcome.id.0);
-            if quiet && (outcome.status != OpStatus::Completed || !outcome.errors.is_empty()) {
+            if outcome.status != OpStatus::Completed || !outcome.errors.is_empty() {
                 if outcome.errors.is_empty() {
                     for files in state.files.values_mut() {
                         files.clear_omitted();
@@ -585,8 +620,10 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
         UiEvent::ThumbReady {
             generation,
             key,
-            bytes,
-            size,
+            width,
+            height,
+            rgba,
+            ..
         } => {
             // The result carries the request generation, not the path: route it
             // back to the entry that asked for it (a path may be pending in more
@@ -595,10 +632,12 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 if let Some(path) = files.files().pending_path(generation) {
                     return files
                         .files_mut()
-                        .accept_thumb(generation, &path, key, bytes, size);
+                        .accept_thumb(generation, &path, key, width, height, rgba);
                 }
             }
-            false
+            state
+                .folder_highlights
+                .accept_thumb(generation, width, height, rgba)
         }
         UiEvent::SearchBatch {
             id,
@@ -617,6 +656,31 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             state.finish_search(id, generation, outcome);
             true
         }
+        UiEvent::CleanScanProgress {
+            id,
+            generation,
+            progress,
+        } => crate::views::shell::clean::on_progress(state, id, generation, progress),
+        UiEvent::CleanScanItem {
+            id,
+            generation,
+            item,
+        } => crate::views::shell::clean::on_item(state, id, generation, item),
+        UiEvent::CleanScanDone {
+            id,
+            generation,
+            outcome,
+        } => crate::views::shell::clean::on_done(state, id, generation, outcome),
+        UiEvent::HeavyScanItem {
+            id,
+            generation,
+            item,
+        } => crate::views::shell::clean::on_heavy_item(state, id, generation, item),
+        UiEvent::HeavyScanDone {
+            id,
+            generation,
+            outcome,
+        } => crate::views::shell::clean::on_heavy_done(state, id, generation, outcome),
         UiEvent::VolumesChanged(volumes) => {
             state.folder_sizes.invalidate();
             apply_volumes(state, &volumes);
@@ -677,13 +741,19 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         if !due {
             continue;
         }
-        let (class, wanted) = match state.files.get_mut(&pane) {
-            Some(files) => (
-                files.files().wanted_thumb_class(scale),
-                files.plan_thumb_requests(crate::views::files::THUMB_REQUEST_LIMIT),
-            ),
+        let (class, wanted, cancel_stale) = match state.files.get_mut(&pane) {
+            Some(files) => {
+                let class = files.files().wanted_thumb_class(scale);
+                let wanted = files.plan_thumb_requests(crate::views::files::THUMB_REQUEST_LIMIT);
+                let cancel_stale = files.files_mut().take_thumb_cancel_needed();
+                (class, wanted, cancel_stale)
+            }
             None => continue,
         };
+        if cancel_stale {
+            let floor = state.generations.next();
+            state.send(Command::CancelThumbsBefore { generation: floor });
+        }
         if wanted.is_empty() {
             continue;
         }
@@ -703,6 +773,69 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         }
     }
     queued
+}
+
+/// Queues thumbnails for visible image hits in the categorized search results list.
+///
+/// Reuses the active pane's thumbnail cache and pending-generation routing so
+/// `UiEvent::ThumbReady` automatically delivers decoded previews to `search_hit_row`.
+fn request_visible_search_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
+    let Some(pane) = state.active_pane_id() else {
+        return false;
+    };
+    if !tx.window_visible() {
+        return false;
+    }
+    let Some(search) = state.search.as_mut() else {
+        return false;
+    };
+    if !search.take_visible_dirty() {
+        return false;
+    }
+    let len = search.rows.len();
+    let range = search.visible_rows.start.min(len)..search.visible_rows.end.min(len);
+    if range.is_empty() {
+        return false;
+    }
+    let slot = if search.has_nested_hits { 28.0 } else { 22.0 };
+    let class = crate::views::files::thumb_class(slot * tx.scale());
+    let image_paths: Vec<std::path::PathBuf> = search.rows[range]
+        .iter()
+        .filter_map(|row| match *row {
+            crate::search_results::SearchRow::Hit {
+                hit_index,
+                category: crate::search_results::SearchCategory::Images,
+            } => search.hits.get(hit_index).map(|hit| hit.path.clone()),
+            _ => None,
+        })
+        .collect();
+    if image_paths.is_empty() {
+        return false;
+    }
+    let wanted = match state.files.get_mut(&pane) {
+        Some(files) => files.files_mut().plan_thumb_paths(
+            image_paths.iter().map(std::path::PathBuf::as_path),
+            crate::views::files::THUMB_REQUEST_LIMIT,
+        ),
+        None => return false,
+    };
+    if wanted.is_empty() {
+        return false;
+    }
+    for source in wanted {
+        let generation = state.generations.next();
+        if let Some(files) = state.files.get_mut(&pane) {
+            files
+                .files_mut()
+                .note_thumb_request(generation, source.clone());
+        }
+        state.send(Command::ThumbPath {
+            source,
+            class,
+            generation,
+        });
+    }
+    true
 }
 
 /// The thumbnail class that covers the inspector panel at scale: the
@@ -826,6 +959,7 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
         state.shell.sidebar.sections.push(SidebarSectionView {
             id: "devices".to_owned(),
             title: i18n::t("nav.sidebar.devices"),
+            icon: None,
             collapsed: false,
             rows,
         });
@@ -1309,9 +1443,90 @@ mod tests {
     }
 
     #[test]
-    fn visible_thumbnails_are_requested_once_and_routed_back() {
-        use crate::views::files::TEST_PNG_1X1;
+    fn visible_search_image_thumbnails_are_requested_and_routed_back() {
+        use crate::state::SearchUi;
+        use cajonera_core::{EntryKind, SearchHit, SearchId};
+        use std::path::PathBuf;
 
+        let mut state = state_with_pane();
+        let _ = state.files_pane_mut();
+        let root = PathBuf::from("/tmp/root");
+        let img = root.join("sub/photo.png");
+        let doc = root.join("sub/notes.pdf");
+        let mut search = SearchUi::with_hits(
+            SearchId(1),
+            Generation(1),
+            "sub".into(),
+            root,
+            vec![
+                SearchHit {
+                    path: img.clone(),
+                    name: "photo.png".into(),
+                    kind: EntryKind::File,
+                    score: 10,
+                },
+                SearchHit {
+                    path: doc,
+                    name: "notes.pdf".into(),
+                    kind: EntryKind::File,
+                    score: 10,
+                },
+            ],
+            true,
+        );
+        search.set_visible_rows(0..search.rows.len());
+        state.search = Some(search);
+
+        let mut tx = Tx::default();
+        assert!(request_visible_search_thumbnails(&mut state, &mut tx));
+        let generations = state.files_pane().unwrap().files().pending_generations();
+        assert_eq!(
+            generations.len(),
+            1,
+            "only visible image hits request thumbnails"
+        );
+        assert!(
+            !request_visible_search_thumbnails(&mut state, &mut tx),
+            "a second poll without scroll/batch changes requests nothing"
+        );
+
+        let generation = generations[0];
+        apply_event(
+            &mut state,
+            UiEvent::ThumbReady {
+                generation,
+                key: cajonera_core::ThumbKey(generation.0),
+                width: 1,
+                height: 1,
+                rgba: vec![0, 0, 0, 0],
+                size: 1,
+            },
+        );
+        let entry = cajonera_core::FileEntry {
+            id: 0,
+            path: img,
+            name: "photo.png".into(),
+            kind: EntryKind::File,
+            hidden: false,
+            size: None,
+            modified: None,
+            mime: None,
+            icon: String::new(),
+            meta: cajonera_core::MetaState::Ready,
+        };
+        assert!(
+            state
+                .files_pane()
+                .unwrap()
+                .files()
+                .thumbnail(&entry)
+                .is_some(),
+            "decoded thumbnail is ready for search_hit_row"
+        );
+    }
+
+    #[test]
+    fn visible_thumbnails_are_requested_once_and_routed_back() {
         let mut state = state_with_pane();
         {
             let files = state.files_pane_mut();
@@ -1341,7 +1556,9 @@ mod tests {
                 UiEvent::ThumbReady {
                     generation,
                     key: cajonera_core::ThumbKey(generation.0),
-                    bytes: TEST_PNG_1X1.to_vec(),
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0, 0, 0, 0],
                     size: 1,
                 },
             );

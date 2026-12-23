@@ -16,7 +16,7 @@ use super::cache::{
     CacheLimits, DEFAULT_CACHE_BYTES, DEFAULT_CACHE_DECODED_BYTES, DEFAULT_CACHE_ENTRIES,
     ThumbCache,
 };
-use super::decode::{DecodeLimits, ThumbError, render_thumbnail};
+use super::decode::{DecodeLimits, ThumbError, decode_png_rgba, render_thumbnail};
 use super::queue::{PushOutcome, ThumbQueue, ThumbRequest};
 
 /// Injected by the Linux window host; standalone core users can render locally.
@@ -81,7 +81,13 @@ pub enum ThumbFallback {
 /// Worker output for one request.
 #[derive(Clone, Debug)]
 pub enum ThumbOutcome {
-    Ready { bytes: Vec<u8>, size: u32 },
+    Ready {
+        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        size: u32,
+    },
     Fallback(ThumbFallback),
     Cancelled,
 }
@@ -310,10 +316,16 @@ fn process_request(
     }
 
     if let Some(bytes) = cache.get(key)
-        && let Some((width, height)) = png_dimensions(&bytes, class)
+        && let Some((width, height, rgba)) = decode_png_rgba(&bytes, class)
     {
         let size = width.max(height);
-        return Some(ThumbOutcome::Ready { bytes, size });
+        return Some(ThumbOutcome::Ready {
+            bytes,
+            width,
+            height,
+            rgba,
+            size,
+        });
     }
 
     if queue.is_cancelled(generation) {
@@ -336,9 +348,22 @@ fn process_request(
             if let Err(error) = cache.put(key, &thumb.bytes) {
                 tracing::debug!(%error, "could not write thumbnail cache");
             }
-            let size = thumb.size();
+            let expected_rgba = (thumb.width as usize)
+                .saturating_mul(thumb.height as usize)
+                .saturating_mul(4);
+            let (width, height, rgba) = if thumb.rgba.len() == expected_rgba && expected_rgba > 0 {
+                (thumb.width, thumb.height, thumb.rgba)
+            } else if let Some(decoded) = decode_png_rgba(&thumb.bytes, class) {
+                decoded
+            } else {
+                return Some(ThumbOutcome::Fallback(ThumbFallback::Failed));
+            };
+            let size = width.max(height);
             Some(ThumbOutcome::Ready {
                 bytes: thumb.bytes,
+                width,
+                height,
+                rgba,
                 size,
             })
         }
@@ -435,8 +460,16 @@ mod tests {
         assert_eq!(service.request(request.clone()), PushOutcome::Queued);
         let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         match result.outcome {
-            ThumbOutcome::Ready { bytes, size } => {
+            ThumbOutcome::Ready {
+                bytes,
+                width,
+                height,
+                rgba,
+                size,
+            } => {
                 assert_eq!(size, 64);
+                assert_eq!((width, height), (64, 32));
+                assert_eq!(rgba.len(), 64 * 32 * 4);
                 assert!(!bytes.is_empty());
             }
             other => panic!("expected a thumbnail, got {other:?}"),

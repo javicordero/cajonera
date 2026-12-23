@@ -9,7 +9,8 @@ use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
+use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
+use image::{DynamicImage, GenericImageView, ImageEncoder, ImageFormat, ImageReader};
 use resvg::{tiny_skia, usvg};
 
 use crate::events::ThumbClass;
@@ -39,10 +40,12 @@ impl Default for DecodeLimits {
     }
 }
 
-/// A successfully rendered thumbnail: encoded PNG bytes plus its pixel size.
+/// A successfully rendered thumbnail: encoded PNG bytes (for disk cache) plus
+/// already-decoded straight-alpha RGBA pixels (so the UI thread never runs a PNG decoder).
 #[derive(Clone, Debug)]
 pub struct RenderedThumb {
     pub bytes: Vec<u8>,
+    pub rgba: Vec<u8>,
     pub width: u32,
     pub height: u32,
 }
@@ -94,8 +97,8 @@ impl ThumbError {
     }
 }
 
-/// Worker function: validate → sniff → decode with limits → EXIF orientation → resize
-/// (never upscale) → encode PNG.
+/// Worker function: validate → sniff → decode with limits → resize (never upscale)
+/// → EXIF orientation → fast PNG encode (keeping RGBA pixels for immediate UI display).
 ///
 /// \`is_cancelled\` is checked before decoding and after the decoder returns; a decode
 /// already in flight is not interrupted (the caller drops its result by generation).
@@ -109,7 +112,10 @@ pub fn render_thumbnail(
         return Err(ThumbError::Cancelled);
     }
 
-    let metadata = std::fs::metadata(source).map_err(|error| ThumbError::io(source, error))?;
+    let mut file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| ThumbError::io(source, error))?;
     if !metadata.is_file() {
         return Err(ThumbError::Unsupported);
     }
@@ -117,15 +123,16 @@ pub fn render_thumbnail(
         return Err(ThumbError::SourceTooLarge);
     }
 
-    let head = read_head(source, 1024).map_err(|error| ThumbError::io(source, error))?;
+    let head = read_head_from(&mut file, 1024).map_err(|error| ThumbError::io(source, error))?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| ThumbError::io(source, error))?;
     if looks_like_svg(source, &head) {
-        return render_svg(source, class, limits, is_cancelled);
+        return render_svg(source, file, class, limits, is_cancelled);
     }
-    render_raster(source, &head, class, limits, is_cancelled)
+    render_raster(source, file, &head, class, limits, is_cancelled)
 }
 
-fn read_head(path: &Path, max: usize) -> io::Result<Vec<u8>> {
-    let mut file = File::open(path)?;
+fn read_head_from(file: &mut File, max: usize) -> io::Result<Vec<u8>> {
     let mut head = vec![0u8; max];
     let read = file.read(&mut head)?;
     head.truncate(read);
@@ -148,6 +155,7 @@ fn looks_like_svg(path: &Path, head: &[u8]) -> bool {
 
 fn render_raster(
     source: &Path,
+    file: File,
     head: &[u8],
     class: ThumbClass,
     limits: &DecodeLimits,
@@ -155,14 +163,13 @@ fn render_raster(
 ) -> Result<RenderedThumb, ThumbError> {
     precheck_dimensions(head, limits)?;
 
-    let file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
     let capped = CappedFile::new(file, limits.max_source_bytes.saturating_add(1));
     let mut reader = ImageReader::new(BufReader::new(capped))
         .with_guessed_format()
         .map_err(|error| ThumbError::io(source, error))?;
-    if reader.format().is_none() {
+    let Some(format) = reader.format() else {
         return Err(ThumbError::Unsupported);
-    }
+    };
 
     let mut image_limits = image::Limits::default();
     image_limits.max_image_width = Some(limits.max_dimension);
@@ -180,9 +187,25 @@ fn render_raster(
         return Err(ThumbError::DimensionsTooLarge);
     }
 
-    let orientation = read_exif_orientation(source, limits.max_source_bytes);
-    let oriented = apply_exif_orientation(decoded, orientation);
-    resize_image(oriented, class)
+    // Resize BEFORE applying EXIF orientation: `fit_dimensions` fits the long
+    // edge, which is invariant under 90/270-degree rotations, so orienting the
+    // small thumbnail instead of the full-resolution source avoids transposing
+    // tens of megabytes of pixels.
+    let resized = resize_to_rgba(decoded, class)?;
+    let orientation = if matches!(
+        format,
+        ImageFormat::Jpeg | ImageFormat::Tiff | ImageFormat::WebP | ImageFormat::Png
+    ) {
+        read_exif_orientation(source, limits.max_source_bytes)
+    } else {
+        1
+    };
+    let oriented = if orientation > 1 {
+        apply_exif_orientation(DynamicImage::ImageRgba8(resized), orientation).into_rgba8()
+    } else {
+        resized
+    };
+    encode_png(oriented)
 }
 
 fn classify_image_error(error: image::ImageError) -> ThumbError {
@@ -195,13 +218,13 @@ fn classify_image_error(error: image::ImageError) -> ThumbError {
 
 fn render_svg(
     source: &Path,
+    mut file: File,
     class: ThumbClass,
     limits: &DecodeLimits,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<RenderedThumb, ThumbError> {
     // SVG parsing expands a text tree and may include inline data.
     let max_svg = limits.max_source_bytes.min(8 * 1024 * 1024);
-    let mut file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
     let mut data = Vec::new();
     file.by_ref()
         .take(max_svg.saturating_add(1))
@@ -254,11 +277,16 @@ fn render_svg(
     encode_png(image)
 }
 
+#[cfg(test)]
 fn resize_image(image: DynamicImage, class: ThumbClass) -> Result<RenderedThumb, ThumbError> {
+    encode_png(resize_to_rgba(image, class)?)
+}
+
+fn resize_to_rgba(image: DynamicImage, class: ThumbClass) -> Result<image::RgbaImage, ThumbError> {
     let (width, height) = image.dimensions();
     let (target_width, target_height) = fit_dimensions(width, height, class.long_edge());
     if (target_width, target_height) == (width, height) {
-        return encode_png(image.into_rgba8());
+        return Ok(image.into_rgba8());
     }
 
     // Keep opaque photos at three bytes per pixel until the image is small.
@@ -272,7 +300,7 @@ fn resize_image(image: DynamicImage, class: ThumbClass) -> Result<RenderedThumb,
         .map_err(|error| ThumbError::Resize(error.to_string()))?;
     let mut target = fast_image_resize::images::Image::new(target_width, target_height, pixel_type);
     let options = fast_image_resize::ResizeOptions::new().resize_alg(
-        fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Lanczos3),
+        fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::CatmullRom),
     );
     let mut resizer = fast_image_resize::Resizer::new();
     resizer
@@ -280,27 +308,47 @@ fn resize_image(image: DynamicImage, class: ThumbClass) -> Result<RenderedThumb,
         .map_err(|error| ThumbError::Resize(error.to_string()))?;
 
     let bytes = target.into_vec();
-    let image = if pixel_type == PixelType::U8x3 {
+    if pixel_type == PixelType::U8x3 {
         image::RgbImage::from_raw(target_width, target_height, bytes)
             .map(|rgb| DynamicImage::ImageRgb8(rgb).into_rgba8())
     } else {
         image::RgbaImage::from_raw(target_width, target_height, bytes)
     }
-    .ok_or_else(|| ThumbError::Resize("resized buffer mismatch".to_owned()))?;
-    encode_png(image)
+    .ok_or_else(|| ThumbError::Resize("resized buffer mismatch".to_owned()))
 }
 
 fn encode_png(image: image::RgbaImage) -> Result<RenderedThumb, ThumbError> {
     let (width, height) = image.dimensions();
-    let mut cursor = Cursor::new(Vec::new());
-    DynamicImage::ImageRgba8(image)
-        .write_to(&mut cursor, ImageFormat::Png)
+    let rgba = image.into_raw();
+    let mut bytes = Vec::with_capacity((width as usize * height as usize).min(65_536));
+    let encoder =
+        PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, PngFilterType::Sub);
+    encoder
+        .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
         .map_err(|error| ThumbError::Encode(error.to_string()))?;
     Ok(RenderedThumb {
-        bytes: cursor.into_inner(),
+        bytes,
+        rgba,
         width,
         height,
     })
+}
+
+/// Decodes a validated cached PNG into straight-alpha RGBA pixels on a worker thread.
+pub fn decode_png_rgba(bytes: &[u8], class: ThumbClass) -> Option<(u32, u32, Vec<u8>)> {
+    let (expected_w, expected_h) = super::service::png_dimensions(bytes, class)?;
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(class.long_edge());
+    limits.max_image_height = Some(class.long_edge());
+    limits.max_alloc = Some(u64::from(class.long_edge()) * u64::from(class.long_edge()) * 8);
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?.into_rgba8();
+    let (width, height) = decoded.dimensions();
+    if width != expected_w || height != expected_h {
+        return None;
+    }
+    Some((width, height, decoded.into_raw()))
 }
 
 /// Fits inside a square box of \`long_edge\`, preserving the aspect ratio and never upscaling.

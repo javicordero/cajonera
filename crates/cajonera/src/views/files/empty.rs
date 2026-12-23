@@ -11,6 +11,8 @@ use crate::views::{glyph, icons};
 pub enum EmptyKind<'a> {
     /// A directory with no entries.
     Folder,
+    /// A virtual file-kind category with no remaining files.
+    Category,
     /// A search or filter with no matches.
     NoResults(&'a str),
 }
@@ -20,6 +22,10 @@ fn empty_text(kind: EmptyKind<'_>) -> (String, String) {
     match kind {
         EmptyKind::Folder => (
             tr("view.empty", "This folder is empty"),
+            tr("view.empty.body", "Drop files here or paste to add them."),
+        ),
+        EmptyKind::Category => (
+            tr("view.kind.empty", "No files in this category"),
             tr("view.empty.body", "Drop files here or paste to add them."),
         ),
         EmptyKind::NoResults(query) => (
@@ -154,7 +160,15 @@ pub fn render<S: FilesHost>(s: &S) -> Option<El> {
         NoticeKind::Skeletons => Some(loading_skeletons(s.palette(), 8)),
         NoticeKind::ErrorPanel => Some(error_panel(s)),
         NoticeKind::ErrorBanner => Some(error_banner(s)),
-        NoticeKind::Empty => Some(empty_folder(s.palette())),
+        NoticeKind::Empty => {
+            if s.files().mode == cajonera_core::ViewMode::Grid
+                && s.files().grid.active_kind().is_some()
+            {
+                Some(empty_state(s.palette(), EmptyKind::Category))
+            } else {
+                Some(empty_folder(s.palette()))
+            }
+        }
         NoticeKind::NoResults => {
             let query = s.filter_query().unwrap_or_default();
             Some(no_results(s.palette(), query))

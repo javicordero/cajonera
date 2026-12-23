@@ -7,6 +7,7 @@
 
 mod app;
 mod files_drag;
+mod folder_highlights;
 mod folder_sizes;
 mod i18n;
 mod poll;
@@ -16,6 +17,7 @@ mod preview_worker;
 #[cfg(target_os = "linux")]
 mod read_ahead;
 mod scenes;
+mod search_results;
 mod startup;
 mod state;
 mod theme;

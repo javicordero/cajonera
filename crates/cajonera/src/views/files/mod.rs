@@ -24,11 +24,13 @@
 pub mod details;
 pub mod empty;
 pub mod grid;
+pub mod kind;
 pub mod list;
 pub mod selection;
 
 pub use details::DetailsState;
 pub use grid::GridState;
+pub use kind::FileKind;
 pub use list::ListState;
 pub use selection::{NavOutcome, SelectionModel};
 
@@ -44,7 +46,7 @@ use cajonera_core::{
 use rune::{El, KeyEvent, Pixels, SurfaceFit, Tx, el, text};
 
 use crate::state::ThumbCacheUi;
-use crate::theme::{Appearance, Palette, TYPE_MICRO, TYPE_SMALL_MEDIUM};
+use crate::theme::{Appearance, Palette, TYPE_MICRO};
 
 /// Row rhythm for the three views (design §3.6).
 ///
@@ -113,6 +115,8 @@ pub enum ListingUi {
 pub struct DragState {
     /// Folder under the pointer, if any.
     pub hovered: Option<PathBuf>,
+    /// Source paths currently lifted into an active in-app drag.
+    pub dragging: HashSet<PathBuf>,
 }
 
 /// Everything the three views add to one pane's UI state.
@@ -147,8 +151,8 @@ pub struct FilesState {
     pub visible: Range<usize>,
     /// The visible window changed since the last thumbnail scan.
     visible_dirty: bool,
-    /// Encoded PNG bytes by cache key (the shared UI cache type).
-    thumbs: ThumbCacheUi,
+    /// Bounded LRU cache of decoded thumbnail pixels (never decodes PNGs on the UI thread).
+    thumbs: RefCell<ThumbCacheUi>,
     /// Entry path -> thumbnail key, learned when a `ThumbReady` is routed back.
     thumb_keys: HashMap<PathBuf, ThumbKey>,
     /// Request generation -> entry path, so `ThumbReady` can be matched to its entry.
@@ -157,8 +161,9 @@ pub struct FilesState {
     thumb_requested: HashSet<PathBuf>,
     /// Class of the last request round (a zoom or DPI change re-requests).
     thumb_class: Option<ThumbClass>,
-    /// Lazily decoded pixels, so a frame never re-decodes a PNG.
-    thumb_decoded: RefCell<HashMap<ThumbKey, Pixels>>,
+    /// Queued worker requests older than the next generation should be cancelled
+    /// (directory switch, icon-size change or fast scroll past the previous viewport).
+    thumb_cancel_needed: bool,
 }
 
 impl Default for FilesState {
@@ -182,12 +187,12 @@ impl FilesState {
             rows_version: None,
             visible: 0..0,
             visible_dirty: true,
-            thumbs: ThumbCacheUi::default(),
+            thumbs: RefCell::new(ThumbCacheUi::default()),
             thumb_keys: HashMap::new(),
             thumb_pending: HashMap::new(),
             thumb_requested: HashSet::new(),
             thumb_class: None,
-            thumb_decoded: RefCell::new(HashMap::new()),
+            thumb_cancel_needed: false,
         }
     }
 
@@ -236,7 +241,10 @@ impl FilesState {
         let class = self.wanted_thumb_class(scale);
         if self.thumb_class != Some(class) {
             // A sharper bucket needs new decodes: forget the round's bookkeeping
-            // (old bytes stay in the bounded cache until they are evicted).
+            // and cancel any queued decodes for the old size.
+            if self.thumb_class.is_some() {
+                self.thumb_cancel_needed = true;
+            }
             self.thumb_class = Some(class);
             self.thumb_requested.clear();
             self.thumb_pending.clear();
@@ -244,6 +252,42 @@ impl FilesState {
             self.visible_dirty = true;
         }
         self.take_visible_dirty()
+    }
+
+    /// Takes the flag requesting cancellation of older queued worker thumbnails.
+    pub fn take_thumb_cancel_needed(&mut self) -> bool {
+        std::mem::take(&mut self.thumb_cancel_needed)
+    }
+
+    /// Marks `paths` that are neither cached nor already in flight as requested,
+    /// returning up to `limit` paths to fetch from the core thumbnail worker.
+    pub fn plan_thumb_paths<'a>(
+        &mut self,
+        paths: impl IntoIterator<Item = &'a Path>,
+        limit: usize,
+    ) -> Vec<PathBuf> {
+        let mut wanted = Vec::new();
+        {
+            let thumbs = self.thumbs.borrow();
+            for path in paths {
+                let cached = self
+                    .thumb_keys
+                    .get(path)
+                    .is_some_and(|key| thumbs.contains(*key));
+                if cached || self.thumb_requested.contains(path) {
+                    continue;
+                }
+                wanted.push(path.to_path_buf());
+                if wanted.len() >= limit {
+                    break;
+                }
+            }
+        }
+        if self.thumb_requested.len() > 4096 {
+            self.thumb_requested.clear();
+        }
+        self.thumb_requested.extend(wanted.iter().cloned());
+        wanted
     }
 
     /// Remembers which entry a request generation belongs to.
@@ -265,7 +309,8 @@ impl FilesState {
         self.thumb_pending.keys().copied().collect()
     }
 
-    /// Routes a ready thumbnail to its entry.
+    /// Routes a ready thumbnail (already decoded to straight-alpha RGBA on the worker)
+    /// to its entry.
     ///
     /// The core result carries the request generation, not the path, so the
     /// pending correlation is what preserves identity. Pending requests for the
@@ -276,8 +321,9 @@ impl FilesState {
         generation: Generation,
         path: &Path,
         key: ThumbKey,
-        bytes: Vec<u8>,
-        size: u32,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
     ) -> bool {
         let mut wanted = false;
         self.thumb_pending
@@ -293,29 +339,40 @@ impl FilesState {
             return false;
         }
         self.thumb_requested.remove(path);
-        self.thumb_keys.insert(path.to_path_buf(), key);
-        let decoded = self.thumb_decoded.get_mut();
-        if let Some(evicted) = self.thumbs.insert(key, bytes, size) {
-            decoded.remove(&evicted);
-            self.thumb_keys.retain(|_, cached| *cached != evicted);
+        let expected_len = (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(4);
+        if width == 0 || height == 0 || rgba.len() != expected_len {
+            return false;
         }
-        decoded.remove(&key);
+        let pixels = Pixels::from_rgba(width, height, rgba);
+        self.thumb_keys.insert(path.to_path_buf(), key);
+        let evicted = self.thumbs.get_mut().insert(key, pixels);
+        if !evicted.is_empty() {
+            self.thumb_keys
+                .retain(|_, cached| !evicted.contains(cached));
+        }
         true
     }
 
-    /// Decoded thumbnail for an entry, if one arrived and it decodes.
+    /// Convenience helper for headless scenes and tests that seed a PNG directly.
+    pub fn accept_thumb_png(
+        &mut self,
+        generation: Generation,
+        path: &Path,
+        key: ThumbKey,
+        png_bytes: &[u8],
+    ) -> bool {
+        let Some((width, height, rgba)) = rune::image::png_rgba_bytes(png_bytes) else {
+            return false;
+        };
+        self.accept_thumb(generation, path, key, width, height, rgba)
+    }
+
+    /// Decoded thumbnail for an entry, if one arrived. O(1) LRU hit; never decodes on the UI thread.
     pub fn thumbnail(&self, entry: &FileEntry) -> Option<Thumbnail> {
         let key = *self.thumb_keys.get(&entry.path)?;
-        if let Some(pixels) = self.thumb_decoded.borrow().get(&key) {
-            return Some(Thumbnail(pixels.clone()));
-        }
-        // The cached PNG is already a small thumbnail: decode it once, lazily,
-        // and only when a view actually draws it.
-        let (bytes, _) = self.thumbs.get(key)?;
-        let (width, height, rgba) = rune::image::png_rgba_bytes(bytes)?;
-        let pixels = Pixels::from_rgba(width, height, rgba);
-        self.thumb_decoded.borrow_mut().insert(key, pixels.clone());
-        Some(Thumbnail(pixels))
+        self.thumbs.borrow_mut().get(key).map(Thumbnail)
     }
 
     /// Switches view mode; the shared selection is untouched.
@@ -358,6 +415,10 @@ pub trait FilesHost: 'static {
     fn files_mut(&mut self) -> &mut FilesState;
     /// The current entries, in display order.
     fn entries(&self) -> &[FileEntry];
+    /// Full listing before temporary omissions (e.g. items lifted into an active drag).
+    fn source_entries(&self) -> &[FileEntry] {
+        self.entries()
+    }
     fn folder_size(&self, _path: &Path) -> Option<String> {
         None
     }
@@ -384,6 +445,10 @@ pub trait FilesHost: 'static {
     fn retry_listing(&mut self, _tx: &mut Tx) {}
     /// Navigate to the failed directory's parent.
     fn open_parent(&mut self, _tx: &mut Tx) {}
+    /// Drill into a virtual file-kind category in Icons view.
+    fn enter_kind(&mut self, _kind: FileKind, _tx: &mut Tx) {}
+    /// Return from a drilled-in virtual file-kind category to the grouped overview.
+    fn exit_kind(&mut self, _tx: &mut Tx) {}
     fn throw_fold(&self, _path: &Path) -> Option<f32> {
         None
     }
@@ -399,6 +464,16 @@ pub trait FilesHost: 'static {
     /// Drawn when the entry has no thumbnail; `None` keeps the placeholder.
     fn icon(&self, _entry: &FileEntry, _size: f32) -> Option<Pixels> {
         None
+    }
+    /// Pointer entered or left a folder tile in Icons view.
+    fn folder_hover_changed(&mut self, _path: &Path, _inside: bool, _tx: &mut Tx) {}
+    /// Whether a folder tile in Icons view is in its open hover-highlight state.
+    fn folder_hover_open(&self, _path: &Path) -> bool {
+        false
+    }
+    /// Cached decoded highlight thumbnails (up to 3) for a folder in Icons view.
+    fn folder_highlight_pixels(&self, _entry: &FileEntry) -> Vec<Pixels> {
+        Vec::new()
     }
     /// Optional decoded thumbnail for an entry (falls back to [`Self::icon`]).
     ///
@@ -416,7 +491,7 @@ pub trait FilesHost: 'static {
     /// otherwise just that row.
     fn file_drag_payload(&self, path: &Path) -> Option<crate::files_drag::FileDrag> {
         let files = self.files();
-        let entries = self.entries();
+        let entries = self.source_entries();
         if !entries.iter().any(|entry| entry.path == path) {
             return None;
         }
@@ -460,8 +535,15 @@ pub trait FilesHost: 'static {
     ) {
     }
 
+    /// An in-app payload drag started from a row.
+    fn drag_session_started(&mut self, payload: &crate::files_drag::FileDrag, _tx: &mut Tx) {
+        self.files_mut().drag.dragging = payload.sources.iter().cloned().collect();
+    }
+
     /// The active payload drag finished (dropped, cancelled, escaped or handed off).
-    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {}
+    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {
+        self.files_mut().drag.dragging.clear();
+    }
 
     /// A folder row's cascade anchor element laid out at `rect` (window
     /// points). The host remembers it so the first cascade panel can decide
@@ -565,8 +647,8 @@ pub struct FilesPane {
     stream_generation: Option<Generation>,
 }
 
-/// Thumbnail requests one scan may queue (the core queue is bounded too).
-pub const THUMB_REQUEST_LIMIT: usize = 48;
+/// Thumbnail requests one scan may queue (covers a full 1080p/1440p icon grid).
+pub const THUMB_REQUEST_LIMIT: usize = 128;
 /// Pending request correlations kept before the oldest are dropped.
 const THUMB_PENDING_CAP: usize = 512;
 
@@ -594,8 +676,21 @@ fn matches_filter(entry: &FileEntry, lower: &str) -> bool {
     entry.display_name().to_lowercase().contains(lower)
 }
 
-fn entry_visible(entry: &FileEntry, lower: &str, omitted: &HashSet<PathBuf>) -> bool {
-    !omitted.contains(&entry.path) && matches_filter(entry, lower)
+fn entry_visible(
+    entry: &FileEntry,
+    lower: &str,
+    omitted: &HashSet<PathBuf>,
+    active_kind: Option<FileKind>,
+) -> bool {
+    if omitted.contains(&entry.path) {
+        return false;
+    }
+    if let Some(kind) = active_kind
+        && (entry.kind.is_dir() || kind::classify_entry(entry) != kind)
+    {
+        return false;
+    }
+    matches_filter(entry, lower)
 }
 
 impl FilesPane {
@@ -611,11 +706,11 @@ impl FilesPane {
         self.omitted.clear();
         self.stream_generation = None;
         self.files.selection.invalidate();
-        self.files.thumbs = ThumbCacheUi::default();
+        *self.files.thumbs.get_mut() = ThumbCacheUi::default();
         self.files.thumb_keys.clear();
         self.files.thumb_pending.clear();
         self.files.thumb_requested.clear();
-        self.files.thumb_decoded.get_mut().clear();
+        self.files.thumb_cancel_needed = true;
     }
 
     /// Hides `paths` from the visible entries until they are restored or vanish.
@@ -671,10 +766,16 @@ impl FilesPane {
     pub fn update_metadata(&mut self, updates: Vec<cajonera_core::MetaUpdate>) {
         self.files.selection.invalidate();
         self.files.visible_dirty = true;
+        let mut mime_changed = false;
         for update in updates {
             if let Some(entry) = self.listing.get_mut(update.id as usize)
                 && entry.id == update.id
             {
+                if entry.mime.as_ref().map(|m| m.mime.as_str())
+                    != update.mime.as_ref().map(|m| m.mime.as_str())
+                {
+                    mime_changed = true;
+                }
                 entry.size = update.size;
                 entry.modified = update.modified;
                 entry.mime = update.mime;
@@ -687,6 +788,12 @@ impl FilesPane {
                 {
                     self.entries[i].clone_from(entry);
                 }
+            }
+        }
+        if mime_changed && self.files.mode == ViewMode::Grid && self.files.grid.group_by_kind {
+            self.files.entries_changed();
+            if self.active_kind().is_some() {
+                self.refilter();
             }
         }
     }
@@ -753,6 +860,7 @@ impl FilesPane {
         self.files.entries_changed();
         self.location = Some(path.into());
         self.files.selection.clear();
+        self.files.grid.exit_kind();
         self.filter.clear();
         self.filter_lower.clear();
         self.omitted.clear();
@@ -760,12 +868,12 @@ impl FilesPane {
         // Thumbnails belong to the directory being left: drop the bytes and the
         // path/key correlations instead of letting a closed scope stay resident.
         self.stream_generation = None;
-        self.files.thumbs = ThumbCacheUi::default();
+        *self.files.thumbs.get_mut() = ThumbCacheUi::default();
         self.files.thumb_keys.clear();
         self.files.thumb_pending.clear();
         self.files.thumb_requested.clear();
         self.files.thumb_class = None;
-        self.files.thumb_decoded.get_mut().clear();
+        self.files.thumb_cancel_needed = true;
         self.files.visible = 0..0;
         self.files.visible_dirty = true;
         self.rebuild();
@@ -823,28 +931,34 @@ impl FilesPane {
         if entries.is_empty() {
             return;
         }
-        let filtered = !self.filter_lower.is_empty() || !self.omitted.is_empty();
+        let active_kind = self.active_kind();
+        let filtered =
+            !self.filter_lower.is_empty() || !self.omitted.is_empty() || active_kind.is_some();
         if self.use_listing && filtered {
             let gap = entries
                 .iter()
-                .position(|e| !entry_visible(e, &self.filter_lower, &self.omitted));
+                .position(|e| !entry_visible(e, &self.filter_lower, &self.omitted, active_kind));
             if let Some(gap) = gap {
                 let mut visible: Vec<FileEntry> = self
                     .listing
                     .iter()
-                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted, active_kind))
                     .cloned()
                     .collect();
                 visible.extend(
                     entries[..gap]
                         .iter()
-                        .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                        .filter(|e| {
+                            entry_visible(e, &self.filter_lower, &self.omitted, active_kind)
+                        })
                         .cloned(),
                 );
                 visible.extend(
                     entries[gap + 1..]
                         .iter()
-                        .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                        .filter(|e| {
+                            entry_visible(e, &self.filter_lower, &self.omitted, active_kind)
+                        })
                         .cloned(),
                 );
                 self.use_listing = false;
@@ -854,7 +968,7 @@ impl FilesPane {
             self.entries.extend(
                 entries
                     .iter()
-                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted))
+                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted, active_kind))
                     .cloned(),
             );
         }
@@ -900,7 +1014,7 @@ impl FilesPane {
         }
         self.filter_lower = lower;
         self.files.visible_dirty = true;
-        if !self.omitted.is_empty() {
+        if !self.omitted.is_empty() || self.active_kind().is_some() {
             self.refilter();
             return;
         }
@@ -973,8 +1087,68 @@ impl FilesPane {
     }
 
     /// Switches Details / List / Grid; the shared selection is untouched.
+    ///
+    /// Leaving Grid mode exits any virtual kind drill-in so Details/List show
+    /// the full directory while preserving the pane's `group_by_kind` toggle.
     pub fn set_mode(&mut self, mode: ViewMode) {
         self.files.set_mode(mode);
+        if mode != ViewMode::Grid && self.files.grid.exit_kind() {
+            self.files.entries_changed();
+            self.files.visible_dirty = true;
+            self.refilter();
+        }
+    }
+
+    /// Whether Icons view groups loose files into virtual category folders.
+    pub fn group_by_kind(&self) -> bool {
+        self.files.grid.group_by_kind
+    }
+
+    /// The drilled-in virtual category, if Icons view is currently showing one.
+    pub fn active_kind(&self) -> Option<FileKind> {
+        (self.files.mode == ViewMode::Grid)
+            .then(|| self.files.grid.active_kind())
+            .flatten()
+    }
+
+    /// Enables or disables "Group by Kind" for this pane's Icons view.
+    pub fn set_group_by_kind(&mut self, enabled: bool) {
+        if self.files.grid.set_group_by_kind(enabled) {
+            self.files.entries_changed();
+            self.files.visible_dirty = true;
+            self.refilter();
+        }
+    }
+
+    /// Toggles "Group by Kind" for this pane's Icons view.
+    pub fn toggle_group_by_kind(&mut self) {
+        self.set_group_by_kind(!self.files.grid.group_by_kind);
+    }
+
+    /// Drills into a virtual file-kind category in Icons view.
+    pub fn enter_kind(&mut self, kind: FileKind) {
+        if self.files.mode != ViewMode::Grid || !self.files.grid.group_by_kind {
+            return;
+        }
+        if self.files.grid.enter_kind(kind) {
+            self.files.selection.clear();
+            self.files.entries_changed();
+            self.files.visible_dirty = true;
+            self.refilter();
+        }
+    }
+
+    /// Returns from a drilled-in virtual category to the grouped overview.
+    pub fn exit_kind(&mut self) -> bool {
+        if self.files.grid.exit_kind() {
+            self.files.selection.clear();
+            self.files.entries_changed();
+            self.files.visible_dirty = true;
+            self.refilter();
+            true
+        } else {
+            false
+        }
     }
 
     /// Light or dark palette.
@@ -1039,29 +1213,68 @@ impl FilesPane {
 
     /// Paths in the visible window that still need a thumbnail, at most `limit`.
     ///
-    /// Marks them requested: a frame never re-requests the same path, and a
-    /// class change re-opens the round.
+    /// Prunes off-screen pending requests when the user scrolls away so workers
+    /// never waste time decoding scrolled-past tiles and re-visiting them later
+    /// re-requests cleanly. If more than `limit` visible tiles still need
+    /// thumbnails, `visible_dirty` stays set so the next poll queues the rest.
     pub fn plan_thumb_requests(&mut self, limit: usize) -> Vec<PathBuf> {
         let range = self.visible_entries();
+        let len = self.entries().len();
+
+        // Keep pending/requested bookkeeping only for the visible window plus a
+        // small overscan margin; if every pending request scrolled out of view,
+        // flag the worker queue to cancel stale decodes before queueing new ones.
+        if !self.files.thumb_pending.is_empty() || !self.files.thumb_requested.is_empty() {
+            let entries = if self.use_listing {
+                &self.listing
+            } else {
+                &self.entries
+            };
+            let overscan = range.len().max(32);
+            let keep = range.start.saturating_sub(overscan)..(range.end + overscan).min(len);
+            let keep_paths: HashSet<&Path> = entries[keep]
+                .iter()
+                .map(|entry| entry.path.as_path())
+                .collect();
+            let had_pending = !self.files.thumb_pending.is_empty();
+            self.files
+                .thumb_pending
+                .retain(|_, path| keep_paths.contains(path.as_path()));
+            self.files
+                .thumb_requested
+                .retain(|path| keep_paths.contains(path.as_path()));
+            if had_pending && self.files.thumb_pending.is_empty() {
+                self.files.thumb_cancel_needed = true;
+            }
+        }
+
         let mut wanted = Vec::new();
-        for entry in &self.entries()[range] {
-            if entry.kind != EntryKind::File || !is_thumbnail_candidate(entry) {
-                continue;
+        let mut has_more = false;
+        {
+            let thumbs = self.files.thumbs.borrow();
+            for entry in &self.entries()[range] {
+                if entry.kind != EntryKind::File || !is_thumbnail_candidate(entry) {
+                    continue;
+                }
+                // A key whose pixels were evicted from the bounded LRU cache is
+                // re-requested: the on-disk cache makes it cheap.
+                let cached = self
+                    .files
+                    .thumb_keys
+                    .get(&entry.path)
+                    .is_some_and(|key| thumbs.contains(*key));
+                if cached || self.files.thumb_requested.contains(&entry.path) {
+                    continue;
+                }
+                if wanted.len() >= limit {
+                    has_more = true;
+                    break;
+                }
+                wanted.push(entry.path.clone());
             }
-            // A key whose bytes were evicted from the bounded cache is re-requested:
-            // the on-disk cache makes it cheap, and the row would otherwise stay blank.
-            let cached = self
-                .files
-                .thumb_keys
-                .get(&entry.path)
-                .is_some_and(|key| self.files.thumbs.get(*key).is_some());
-            if cached || self.files.thumb_requested.contains(&entry.path) {
-                continue;
-            }
-            wanted.push(entry.path.clone());
-            if wanted.len() >= limit {
-                break;
-            }
+        }
+        if has_more {
+            self.files.visible_dirty = true;
         }
         if self.files.thumb_requested.len() > 4096 {
             self.files.thumb_requested.clear();
@@ -1086,12 +1299,13 @@ impl FilesPane {
 
     fn refilter_after_prefix(&mut self, matched: usize) {
         let filter = &self.filter_lower;
+        let active_kind = self.active_kind();
         // A broad first query (e.g. ".jpg") can cover the entire folder.
         // Borrow the listing until the first gap, then copy only matching rows.
         let omitted = &self.omitted;
         let gap = self.listing[matched..]
             .iter()
-            .position(|e| !entry_visible(e, filter, omitted))
+            .position(|e| !entry_visible(e, filter, omitted, active_kind))
             .map(|offset| matched + offset);
         let Some(gap) = gap else {
             if !self.use_listing {
@@ -1106,7 +1320,7 @@ impl FilesPane {
         visible.extend(
             self.listing[gap + 1..]
                 .iter()
-                .filter(|e| entry_visible(e, filter, &self.omitted))
+                .filter(|e| entry_visible(e, filter, &self.omitted, active_kind))
                 .cloned(),
         );
         if self.use_listing || rows_delta(&self.entries, &visible) == RowsDelta::Rekeyed {
@@ -1133,6 +1347,10 @@ impl FilesHost for FilesPane {
         } else {
             &self.entries
         }
+    }
+
+    fn source_entries(&self) -> &[FileEntry] {
+        &self.listing
     }
 
     fn filter_query(&self) -> Option<&str> {
@@ -1172,6 +1390,14 @@ impl FilesHost for FilesPane {
 
     fn open_parent(&mut self, _tx: &mut Tx) {
         self.actions.push(FilesAction::OpenParent);
+    }
+
+    fn enter_kind(&mut self, kind: FileKind, _tx: &mut Tx) {
+        self.enter_kind(kind);
+    }
+
+    fn exit_kind(&mut self, _tx: &mut Tx) {
+        self.exit_kind();
     }
 
     fn thumbnail(&self, entry: &FileEntry) -> Option<Thumbnail> {
@@ -1223,6 +1449,11 @@ pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
             .map(rune::DragPayload::new)
     })
     .drag_preview(move |s: &S| drag_preview_pill(s, &preview_path))
+    .on_payload_drag_start(|s: &mut S, payload, tx| {
+        if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
+            s.drag_session_started(drag, tx);
+        }
+    })
     .on_payload_drag_end(|s: &mut S, outcome, tx| s.drag_session_ended(outcome, tx))
     .drag_out(move |s: &S| {
         let drag = s.file_drag_payload(&out_path)?;
@@ -1235,26 +1466,105 @@ pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
 }
 
 fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
-    let p = s.palette();
-    let label = s
+    let drag = s
         .file_drag_payload(path)
-        .map(|drag| drag.label())
-        .unwrap_or_else(|| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default()
+        .unwrap_or_else(|| crate::files_drag::FileDrag {
+            sources: vec![path.to_path_buf()],
+            lead: path.to_path_buf(),
         });
-    rune::row()
-        .px(12.0)
-        .py(6.0)
-        .radius(999.0)
-        .fill(p.accent.to_rune())
-        .child(
-            text(label)
-                .font(TYPE_SMALL_MEDIUM.rune())
-                .color(p.text_on_accent.to_rune())
-                .max_lines(1),
-        )
+    stacked_drag_preview(s, &drag)
+}
+
+/// Framed card preview for 1 item, or a compact fanned stack with a circular count
+/// badge (`N`) for multi-item drags.
+fn stacked_drag_preview<S: FilesHost>(s: &S, drag: &crate::files_drag::FileDrag) -> El {
+    let p = s.palette();
+    let count = drag.sources.len().max(1);
+    let entries = s.source_entries();
+
+    // Pick up to 3 entries for the visible card / fanned stack, keeping the lead item frontmost.
+    let mut stack_entries: Vec<&FileEntry> = Vec::with_capacity(3);
+    if let Some(lead) = entries.iter().find(|e| e.path == drag.lead) {
+        stack_entries.push(lead);
+    }
+    for source in &drag.sources {
+        if stack_entries.len() >= 3 {
+            break;
+        }
+        if stack_entries.iter().any(|e| e.path == *source) {
+            continue;
+        }
+        if let Some(entry) = entries.iter().find(|e| e.path == *source) {
+            stack_entries.push(entry);
+        }
+    }
+
+    let card_count = if count == 1 {
+        1
+    } else {
+        stack_entries.len().clamp(2, 3)
+    };
+    let mut container = el().key("drag-preview/stack").size(66.0, 60.0);
+
+    // Paint back-to-front: index 0 is the frontmost (lead) card.
+    for layer in (0..card_count).rev() {
+        let (dx, dy, deg, z) = match (card_count, layer) {
+            (3, 2) => (-5.0, 2.0, -9.0_f32, 0i16),
+            (3, 1) => (5.0, 1.0, 7.0_f32, 1i16),
+            (2, 1) => (5.0, 1.0, 7.0_f32, 1i16),
+            _ => (0.0, 0.0, 0.0_f32, 2i16),
+        };
+        let content = match stack_entries.get(layer) {
+            Some(entry) => {
+                if let Some(Thumbnail(pixels)) = s.thumbnail(entry) {
+                    el().size(36.0, 36.0)
+                        .radius(crate::theme::RADIUS_XS)
+                        .pixels_fit(&pixels, SurfaceFit::Fill)
+                } else {
+                    entry_icon(s, entry, 28.0)
+                }
+            }
+            None => super::glyph(&super::icons::DOCUMENT, 24.0, p.text_secondary.to_rune()),
+        };
+        let card = el()
+            .key(format!("drag-preview/card/{layer}"))
+            .pin(Some(8.0), Some(10.0), None, None)
+            .size(44.0, 44.0)
+            .center()
+            .radius(crate::theme::RADIUS_MD)
+            .fill(p.surface_overlay.to_rune())
+            .border(1.0, p.border.to_rune())
+            .shadow(2.0, 8.0, p.shadow.to_rune().alpha(0.30))
+            .offset(dx, dy)
+            .rotate(deg.to_radians())
+            .paint_order(z)
+            .child(content);
+        container = container.child(card);
+    }
+
+    if count > 1 {
+        let badge = rune::row()
+            .key("drag-preview/badge")
+            .pin(None, Some(2.0), Some(2.0), None)
+            .min_w(22.0)
+            .h(22.0)
+            .px(5.0)
+            .center()
+            .radius(crate::theme::RADIUS_PILL)
+            .fill(p.accent.to_rune())
+            .border(1.5, p.surface_overlay.to_rune())
+            .shadow(1.0, 4.0, p.shadow.to_rune().alpha(0.35))
+            .paint_order(4)
+            .child(
+                text(count.to_string())
+                    .font(TYPE_MICRO.rune())
+                    .color(p.text_on_accent.to_rune())
+                    .max_lines(1),
+            );
+        container = container.child(badge);
+    }
+
+    container
 }
 
 /// Makes a folder row a payload drop target: hovering it starts the spring timer
@@ -2057,26 +2367,26 @@ mod tests {
     #[test]
     fn scrolling_evicts_only_the_oldest_thumbnail_and_its_path() {
         let mut files = FilesState::default();
-        for i in 0..256_u32 {
+        let total = (ThumbCacheUi::CAPACITY + 64) as u32;
+        for i in 0..total {
             let item = image_entry(i, &format!("image-{i}.png"));
             let generation = Generation(u64::from(i));
             files.note_thumb_request(generation, item.path.clone());
-            assert!(files.accept_thumb(
+            assert!(files.accept_thumb_png(
                 generation,
                 &item.path,
                 ThumbKey(u64::from(i)),
-                TEST_PNG_1X1.to_vec(),
-                1
+                TEST_PNG_1X1,
             ));
             assert!(files.thumbnail(&item).is_some());
             let expected = (i as usize + 1).min(ThumbCacheUi::CAPACITY);
             assert_eq!(files.thumb_keys.len(), expected);
-            assert_eq!(files.thumb_decoded.borrow().len(), expected);
+            assert_eq!(files.thumbs.borrow().len(), expected);
         }
         assert!(files.thumbnail(&image_entry(0, "image-0.png")).is_none());
         assert!(
             files
-                .thumbnail(&image_entry(255, "image-255.png"))
+                .thumbnail(&image_entry(total - 1, &format!("image-{}.png", total - 1)))
                 .is_some()
         );
     }
@@ -2093,20 +2403,18 @@ mod tests {
             Some(PathBuf::from("/tmp/a.png"))
         );
 
-        assert!(pane.files_mut().accept_thumb(
+        assert!(pane.files_mut().accept_thumb_png(
             generation,
             Path::new("/tmp/a.png"),
             ThumbKey(7),
-            TEST_PNG_1X1.to_vec(),
-            1
+            TEST_PNG_1X1,
         ));
         assert_eq!(pane.files().pending_path(generation), None, "routed once");
-        assert!(!pane.files_mut().accept_thumb(
+        assert!(!pane.files_mut().accept_thumb_png(
             generation,
             Path::new("/tmp/a.png"),
             ThumbKey(7),
-            TEST_PNG_1X1.to_vec(),
-            1
+            TEST_PNG_1X1,
         ));
 
         let entry = pane.entries()[0].clone();
@@ -2116,12 +2424,11 @@ mod tests {
             "decoded pixels stay cached across frames"
         );
         // A thumbnail for a path nobody requested is not stored.
-        assert!(!pane.files_mut().accept_thumb(
+        assert!(!pane.files_mut().accept_thumb_png(
             Generation(43),
             Path::new("/tmp/other.png"),
             ThumbKey(9),
-            TEST_PNG_1X1.to_vec(),
-            1
+            TEST_PNG_1X1,
         ));
         pane.begin_stream(Generation(44));
         pane.append_entries(vec![entry.clone()]);
@@ -2357,6 +2664,184 @@ mod tests {
                 !rt.frame(1.0 / 120.0),
                 "list row hover must cut instantly on leave, with no fade-out"
             );
+        });
+    }
+
+    fn typed_entry(id: u32, name: &str, kind: EntryKind, mime: Option<&str>) -> FileEntry {
+        FileEntry {
+            id,
+            path: PathBuf::from(format!("/dir/{name}")),
+            name: name.into(),
+            kind,
+            hidden: false,
+            size: Some(256),
+            modified: None,
+            mime: mime.map(|m| cajonera_core::MimeInfo {
+                mime: m.to_owned(),
+                source: cajonera_core::MimeSource::Extension,
+            }),
+            icon: String::new(),
+            meta: cajonera_core::MetaState::Ready,
+        }
+    }
+
+    #[test]
+    fn files_pane_virtual_kind_drill_in_and_exit_transitions() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Grid);
+        let listing = vec![
+            typed_entry(0, "sub", EntryKind::Dir, None),
+            typed_entry(1, "a.png", EntryKind::File, Some("image/png")),
+            typed_entry(2, "notes.pdf", EntryKind::File, Some("application/pdf")),
+            typed_entry(3, "b.jpg", EntryKind::File, Some("image/jpeg")),
+        ];
+        pane.change_directory("/dir", listing);
+
+        assert!(!pane.group_by_kind());
+        assert_eq!(pane.active_kind(), None);
+        assert_eq!(pane.entries().len(), 4);
+
+        // Enable grouping: full listing remains available for overview bucketing.
+        pane.set_group_by_kind(true);
+        assert!(pane.group_by_kind());
+        assert_eq!(pane.active_kind(), None);
+        assert_eq!(pane.entries().len(), 4);
+
+        // Drill into Images: only image files on their real paths are exposed.
+        pane.enter_kind(FileKind::Images);
+        assert_eq!(pane.active_kind(), Some(FileKind::Images));
+        let paths: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
+        assert_eq!(
+            paths,
+            [PathBuf::from("/dir/a.png"), PathBuf::from("/dir/b.jpg")]
+        );
+
+        // Selection operates on real underlying paths inside the virtual slice.
+        pane.files_mut()
+            .selection
+            .select_only(Path::new("/dir/a.png"));
+        assert!(pane.files().selection.is_selected(Path::new("/dir/a.png")));
+
+        // Exit returns to the grouped overview with all entries visible again.
+        assert!(pane.exit_kind());
+        assert!(pane.group_by_kind());
+        assert_eq!(pane.active_kind(), None);
+        assert_eq!(pane.entries().len(), 4);
+
+        // Switching away from Grid clears active_kind but keeps group_by_kind persisted.
+        pane.enter_kind(FileKind::Documents);
+        assert_eq!(pane.entries().len(), 1);
+        pane.set_mode(ViewMode::Details);
+        assert_eq!(pane.active_kind(), None);
+        assert!(pane.group_by_kind());
+        assert_eq!(pane.entries().len(), 4);
+
+        // Changing directory clears active_kind while keeping group_by_kind enabled.
+        pane.set_mode(ViewMode::Grid);
+        pane.enter_kind(FileKind::Images);
+        assert_eq!(pane.active_kind(), Some(FileKind::Images));
+        pane.change_directory("/other", Vec::new());
+        assert_eq!(pane.active_kind(), None);
+        assert!(pane.group_by_kind());
+    }
+
+    #[test]
+    fn files_pane_virtual_kind_survives_watcher_stream_and_metadata_updates() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Grid);
+        pane.set_group_by_kind(true);
+        pane.change_directory(
+            "/dir",
+            vec![
+                typed_entry(0, "a.png", EntryKind::File, Some("image/png")),
+                typed_entry(1, "mystery", EntryKind::File, None),
+            ],
+        );
+        pane.enter_kind(FileKind::Images);
+        assert_eq!(pane.entries().len(), 1);
+
+        // Metadata batch reveals that `mystery` is actually a PNG (magic sniff):
+        // it enters the active Images slice automatically.
+        pane.update_metadata(vec![cajonera_core::MetaUpdate {
+            id: 1,
+            size: Some(512),
+            modified: None,
+            mime: Some(cajonera_core::MimeInfo {
+                mime: "image/png".to_owned(),
+                source: cajonera_core::MimeSource::Magic,
+            }),
+            icon: None,
+            meta: cajonera_core::MetaState::Ready,
+        }]);
+        let names: Vec<_> = pane.entries().iter().map(|e| e.display_name()).collect();
+        assert_eq!(names, ["a.png", "mystery"]);
+
+        // Simulated DirChanged re-list stream preserves the active kind filter.
+        pane.begin_stream(Generation(2));
+        pane.append_entries(vec![
+            typed_entry(0, "sub", EntryKind::Dir, None),
+            typed_entry(1, "c.webp", EntryKind::File, Some("image/webp")),
+            typed_entry(2, "notes.txt", EntryKind::File, Some("text/plain")),
+        ]);
+        pane.finish_stream();
+        assert_eq!(pane.active_kind(), Some(FileKind::Images));
+        let names: Vec<_> = pane.entries().iter().map(|e| e.display_name()).collect();
+        assert_eq!(names, ["c.webp"]);
+    }
+
+    #[test]
+    fn drag_preview_renders_pill_for_one_and_fanned_stack_for_many() {
+        on_big_stack(|| {
+            fn preview_view(
+                state: &(FilesPane, PathBuf),
+                _cx: &mut rune::Cx<(FilesPane, PathBuf)>,
+            ) -> El {
+                drag_preview_pill(&state.0, &state.1)
+            }
+
+            let entries: Vec<FileEntry> =
+                (0..4).map(|i| entry(i, &format!("item{i}.txt"))).collect();
+            let lead = entries[0].path.clone();
+
+            // Single item -> single framed card without count badge.
+            let mut single = FilesPane::new(Appearance::Dark);
+            single.set_entries(entries.clone());
+            let mut rt = Runtime::new(
+                (single, lead.clone()),
+                preview_view,
+                (300.0, 200.0),
+                Env::new(true, 1.0),
+            );
+            let _ = rt.frame(0.0);
+            assert!(rt.find("drag-preview/stack").is_some());
+            assert!(rt.find("drag-preview/card/0").is_some());
+            assert!(rt.find("drag-preview/card/1").is_none());
+            assert!(rt.find("drag-preview/badge").is_none());
+
+            // Multi-item selection (even while omitted during active drag) -> fanned stack + count badge.
+            let mut multi = FilesPane::new(Appearance::Light);
+            multi.set_entries(entries.clone());
+            let all_paths: Vec<PathBuf> = entries.iter().map(|e| e.path.clone()).collect();
+            multi
+                .files_mut()
+                .selection
+                .set_paths(all_paths.clone(), false);
+            multi.set_omitted_paths(&all_paths);
+            let mut rt = Runtime::new(
+                (multi, lead),
+                preview_view,
+                (300.0, 200.0),
+                Env::new(true, 1.0),
+            );
+            let _ = rt.frame(0.0);
+            assert!(rt.find("drag-preview/stack").is_some());
+            assert!(rt.find("drag-preview/badge").is_some());
+            for layer in 0..3 {
+                assert!(
+                    rt.find(&format!("drag-preview/card/{layer}")).is_some(),
+                    "stack card {layer} should mount"
+                );
+            }
         });
     }
 }

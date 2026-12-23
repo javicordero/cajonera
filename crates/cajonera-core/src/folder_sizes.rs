@@ -273,6 +273,23 @@ impl Scanner {
                 self.mounts.insert(m.mount_point);
             }
         }
+        #[cfg(windows)]
+        if let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() {
+            for disk in &disks {
+                let mount = disk.mount_point().to_path_buf();
+                let fs = disk.file_system().to_string_lossy();
+                if !disk.is_removable()
+                    && matches!(disk.kind(), sysinfo::DiskKind::SSD | sysinfo::DiskKind::HDD)
+                    && (fs.eq_ignore_ascii_case("NTFS")
+                        || fs.eq_ignore_ascii_case("ReFS")
+                        || fs.eq_ignore_ascii_case("FAT32")
+                        || fs.eq_ignore_ascii_case("exFAT"))
+                {
+                    self.local.insert(mount.clone());
+                }
+                self.mounts.insert(mount);
+            }
+        }
     }
 
     pub fn automatic(&self, path: &Path) -> bool {

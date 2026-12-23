@@ -14,7 +14,10 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use parking_lot::Mutex;
 
-use crate::events::{ConflictDecision, FsOpRequest, OpConflict, OpProgress, UiEvent};
+use crate::clean::CleanMode;
+use crate::events::{
+    ConflictDecision, FsOpRequest, OpConflict, OpOutcome, OpProgress, OpStatus, UiEvent,
+};
 use crate::fsops::{ConflictAnswer, ConflictResolver, Journal, OpContext, ProgressSink, run};
 use crate::ids::{CancelToken, OpId};
 
@@ -83,6 +86,11 @@ enum OpsJob {
         id: OpId,
         request: FsOpRequest,
     },
+    Clean {
+        id: OpId,
+        targets: Vec<PathBuf>,
+        mode: CleanMode,
+    },
     /// Launch the desktop default application; blocking on Linux.
     OpenPath(PathBuf),
 }
@@ -116,6 +124,12 @@ impl OpsWorker {
     /// to the UI thread.
     pub(crate) fn run(&self, shared: &Shared, id: OpId, request: FsOpRequest) {
         self.enqueue(shared, OpsJob::Run { id, request });
+    }
+
+    /// Queue a Smart Clean operation that collects non-symlink children off the UI
+    /// thread and executes cleanup through `fsops`.
+    pub(crate) fn clean(&self, shared: &Shared, id: OpId, targets: Vec<PathBuf>, mode: CleanMode) {
+        self.enqueue(shared, OpsJob::Clean { id, targets, mode });
     }
 
     /// Queue one desktop launch. It runs on the operations worker, so a slow
@@ -153,6 +167,9 @@ fn ops_worker(
         match job {
             OpsJob::Run { id, request } => {
                 run_op(&shared, &registry, state_dir.as_deref(), id, request)
+            }
+            OpsJob::Clean { id, targets, mode } => {
+                run_clean(&shared, &registry, state_dir.as_deref(), id, targets, mode)
             }
             OpsJob::OpenPath(path) => {
                 if let Err(error) = crate::desktop::open_path(&path) {
@@ -213,6 +230,69 @@ fn run_op(
     registry.controls.lock().remove(&id);
     // A finished operation with nothing left to recover should not leave a journal
     // behind; an interrupted one (or one whose temps survived) keeps it for recovery.
+    if let Some(journal) = journal
+        && let Err(error) = journal.discard_if_settled()
+    {
+        tracing::debug!(%error, "could not prune the operation journal");
+    }
+    shared.send(UiEvent::OpFinished(outcome));
+}
+
+fn run_clean(
+    shared: &Arc<Shared>,
+    registry: &OpRegistry,
+    state_dir: Option<&std::path::Path>,
+    id: OpId,
+    targets: Vec<PathBuf>,
+    mode: CleanMode,
+) {
+    let cancel = CancelToken::default();
+    let (decisions_tx, decisions_rx) = bounded(4);
+    registry.controls.lock().insert(
+        id,
+        OpControl {
+            cancel: cancel.clone(),
+            decisions: decisions_tx,
+        },
+    );
+
+    let mut resolver = UiResolver {
+        shared,
+        decisions: decisions_rx,
+    };
+    let mut progress = UiProgress { shared };
+    let mut journal = state_dir.and_then(|dir| match Journal::open(dir, id) {
+        Ok(journal) => Some(journal),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                state_dir = %dir.display(),
+                "could not open the operation journal; the operation continues without one"
+            );
+            None
+        }
+    });
+
+    let outcome = {
+        let mut ctx = OpContext::new(id, cancel.clone(), &mut resolver, &mut progress);
+        if let Some(journal) = journal.as_mut() {
+            ctx = ctx.with_journal(journal);
+        }
+        crate::clean::run_clean_op(&targets, mode, &mut ctx).unwrap_or_else(|| OpOutcome {
+            id,
+            status: if cancel.is_cancelled() {
+                OpStatus::Cancelled
+            } else {
+                OpStatus::Completed
+            },
+            files_done: 0,
+            bytes_done: 0,
+            errors: Vec::new(),
+            elapsed: Duration::ZERO,
+        })
+    };
+
+    registry.controls.lock().remove(&id);
     if let Some(journal) = journal
         && let Err(error) = journal.discard_if_settled()
     {

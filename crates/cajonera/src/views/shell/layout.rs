@@ -94,6 +94,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             menu,
             m.overlays.menu_point,
             m.overlays.menu_trigger.as_deref(),
+            s.window_height.get(),
             appearance,
         ));
     }
@@ -105,6 +106,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     #[cfg(any(windows, target_os = "linux"))]
     if s.trash.open {
         root = root.child(trash::view(s, appearance));
+    }
+    if s.clean.open {
+        root = root.child(clean::view(s, appearance));
     }
     if m.overlays.preferences.is_some() && !m.overlays.window.visible {
         return preferences::view(s, appearance);
@@ -120,6 +124,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     }
     if let Some(properties) = &m.overlays.properties {
         root = root.child(properties::view(s, properties, appearance));
+    }
+    if let Some(bm_overlay) = bookmarks::overlays(s, appearance) {
+        root = root.child(bm_overlay);
     }
     // Journal cleanup only exists after the user asked for it; the confirm
     // dialog is the only path that ever deletes anything.
@@ -138,6 +145,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
 
 pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
+    if s.bookmarks.active {
+        return main.child(bookmarks::view(s, appearance));
+    }
     if let Some(tab) = s.workspace.active_tab()
         && pane_tree_matches(&tab.root, &m.panes)
     {
@@ -1080,6 +1090,7 @@ pub(super) fn text_button(
         .radius(theme::RADIUS_SM)
         .focusable(true)
         .role("button")
+        .cursor(rune::Cursor::Pointer)
         .label(label.clone())
         .fill(bg.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())

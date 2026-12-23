@@ -6,7 +6,7 @@
 //! as [\`cajonera_core::UiEvent\`] and are applied by \`poll\`.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -52,8 +52,9 @@ pub const SEARCH_HIT_LIMIT: usize = 2000;
 
 /// One running search as the UI sees it.
 ///
-/// Views read it through [`AppState::search_hits`] (bounded by [`SEARCH_HIT_LIMIT`])
-/// and open one result with [`AppState::open_search_hit`].
+/// Views read categorized rows through [`AppState::search_rows`] and hits through
+/// [`AppState::search_hits`] (bounded by [`SEARCH_HIT_LIMIT`]), and open one
+/// result with [`AppState::open_search_hit`].
 #[derive(Clone, Debug)]
 pub struct SearchUi {
     pub id: SearchId,
@@ -64,10 +65,113 @@ pub struct SearchUi {
     pub root: PathBuf,
     /// Matches received so far, in arrival order, at most [`SEARCH_HIT_LIMIT`].
     pub hits: Vec<cajonera_core::SearchHit>,
+    /// Categorized virtual list rows (section headers interleaved with ranked hits).
+    pub rows: Vec<crate::search_results::SearchRow>,
+    /// Monotonic version bumped whenever `rows` is rebuilt so virtual lists rekey.
+    pub rows_version: u64,
+    /// Path-keyed keyboard cursor in the search results list (always a hit, never a header).
+    pub cursor_path: Option<PathBuf>,
+    /// Viewport height of the search results scroll container, for PageUp/PageDown.
+    pub viewport_h: f32,
+    /// Visible row range reported by `virtual_rows`, for thumbnail planning.
+    pub visible_rows: std::ops::Range<usize>,
+    /// Whether visible image hits need a thumbnail scan on the next poll.
+    pub visible_dirty: bool,
     /// Once a nested hit arrives, the virtual list needs two-line rows.
     pub has_nested_hits: bool,
     pub done: bool,
     pub outcome: Option<SearchOutcome>,
+}
+
+impl SearchUi {
+    /// Start an empty search state for one recursive query.
+    pub fn new(id: SearchId, generation: Generation, query: String, root: PathBuf) -> Self {
+        Self {
+            id,
+            generation,
+            query,
+            root,
+            hits: Vec::new(),
+            rows: Vec::new(),
+            rows_version: 0,
+            cursor_path: None,
+            viewport_h: 0.0,
+            visible_rows: 0..0,
+            visible_dirty: true,
+            has_nested_hits: false,
+            done: false,
+            outcome: None,
+        }
+    }
+
+    /// Construct a search state with pre-populated hits and categorized rows (for tests).
+    #[cfg(test)]
+    pub fn with_hits(
+        id: SearchId,
+        generation: Generation,
+        query: String,
+        root: PathBuf,
+        hits: Vec<cajonera_core::SearchHit>,
+        done: bool,
+    ) -> Self {
+        let has_nested_hits = hits
+            .iter()
+            .any(|hit| hit.path.parent().is_some_and(|parent| parent != root));
+        let mut ui = Self::new(id, generation, query, root);
+        ui.hits = hits;
+        ui.has_nested_hits = has_nested_hits;
+        ui.done = done;
+        ui.rebuild_rows(|_| None);
+        ui
+    }
+
+    /// Rebuild categorized rows from `self.hits`, preserving per-category score ranking.
+    pub fn rebuild_rows<'a>(
+        &'a mut self,
+        mime_for: impl Fn(&'a cajonera_core::SearchHit) -> Option<&'a str>,
+    ) {
+        self.rows = crate::search_results::build_categorized_rows(&self.hits, mime_for);
+        self.rows_version = self.rows_version.wrapping_add(1);
+        self.visible_dirty = true;
+    }
+
+    /// Record the visible row range reported by `virtual_rows`; returns whether it changed.
+    pub fn set_visible_rows(&mut self, range: std::ops::Range<usize>) -> bool {
+        let range = range.start.min(range.end)..range.end;
+        if self.visible_rows == range {
+            return false;
+        }
+        self.visible_rows = range;
+        self.visible_dirty = true;
+        true
+    }
+
+    /// Take the pending thumbnail-scan flag for visible search hits.
+    pub fn take_visible_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.visible_dirty)
+    }
+
+    /// Visual row index of the current keyboard cursor, if any.
+    pub fn cursor_row(&self) -> Option<usize> {
+        let path = self.cursor_path.as_deref()?;
+        crate::search_results::row_index_for_path(&self.rows, &self.hits, path)
+    }
+
+    /// Move the keyboard cursor to visual `row` (must be a selectable `Hit` row)
+    /// and return its virtual-row key for scrolling into view.
+    pub fn set_cursor_row(&mut self, row: usize) -> Option<String> {
+        let hit_index = self.rows.get(row)?.hit_index()?;
+        let hit = self.hits.get(hit_index)?;
+        self.cursor_path = Some(hit.path.clone());
+        Some(hit.path.to_string_lossy().into_owned())
+    }
+
+    /// Record the scroll viewport height for PageUp/PageDown stepping.
+    pub fn update_viewport(&mut self, height: f32) {
+        if height.is_finite() && height > 0.0 && (height - self.viewport_h).abs() > 0.5 {
+            self.viewport_h = height;
+        }
+    }
 }
 
 /// One conflict the running operation is waiting on.
@@ -79,6 +183,13 @@ pub struct ConflictUi {
     pub source: PathBuf,
     /// Where it would land.
     pub destination: PathBuf,
+    /// Source entry kind when reported by the core.
+    pub source_kind: Option<cajonera_core::EntryKind>,
+    /// Destination entry kind when reported by the core.
+    pub destination_kind: Option<cajonera_core::EntryKind>,
+    /// Whether further conflicts can still occur in this operation (multiple
+    /// top-level sources or a directory).
+    pub multiple: bool,
 }
 
 /// The shell's filesystem clipboard: paths plus whether a paste moves them.
@@ -105,31 +216,85 @@ impl ClipboardState {
     }
 }
 
-/// Small bounded cache of encoded PNG thumbnails, ready for the file views.
+/// Bounded LRU cache of already-decoded RGBA thumbnails, ready for the file views.
+///
+/// Storing `Pixels` directly avoids decoding PNGs on the UI thread during `view()`
+/// and avoids keeping duplicate encoded + decoded copies in memory.
 #[derive(Default)]
 pub struct ThumbCacheUi {
-    order: VecDeque<ThumbKey>,
-    map: HashMap<ThumbKey, (Vec<u8>, u32)>,
+    map: HashMap<ThumbKey, ThumbCacheEntry>,
+    total_bytes: usize,
+    tick: u64,
+}
+
+struct ThumbCacheEntry {
+    pixels: Pixels,
+    bytes: usize,
+    last_used: u64,
 }
 
 impl ThumbCacheUi {
-    pub(crate) const CAPACITY: usize = 64;
+    /// Maximum number of decoded thumbnails kept in memory per pane.
+    /// Sized to hold several full icon-grid viewports without thrashing on scroll.
+    pub(crate) const CAPACITY: usize = 512;
+    /// Maximum decoded RGBA bytes kept in memory per pane (48 MiB).
+    pub(crate) const MAX_DECODED_BYTES: usize = 48 * 1024 * 1024;
 
-    /// Return the evicted key so the pane can release its pixels and path.
-    pub fn insert(&mut self, key: ThumbKey, bytes: Vec<u8>, size: u32) -> Option<ThumbKey> {
-        if self.map.insert(key, (bytes, size)).is_none() {
-            self.order.push_back(key);
+    /// Inserts decoded `pixels` and returns any least-recently-used keys evicted
+    /// to stay within [`Self::CAPACITY`] and [`Self::MAX_DECODED_BYTES`].
+    pub fn insert(&mut self, key: ThumbKey, pixels: Pixels) -> Vec<ThumbKey> {
+        let (w, h) = pixels.size();
+        let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        if let Some(prev) = self.map.insert(
+            key,
+            ThumbCacheEntry {
+                pixels,
+                bytes,
+                last_used: tick,
+            },
+        ) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes);
         }
-        if self.order.len() > Self::CAPACITY {
-            let evicted = self.order.pop_front()?;
-            self.map.remove(&evicted);
-            return Some(evicted);
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+
+        let mut evicted = Vec::new();
+        while self.map.len() > 1
+            && (self.map.len() > Self::CAPACITY || self.total_bytes > Self::MAX_DECODED_BYTES)
+        {
+            let Some((&victim_key, _)) = self
+                .map
+                .iter()
+                .filter(|&(&k, _)| k != key)
+                .min_by_key(|(_, entry)| entry.last_used)
+            else {
+                break;
+            };
+            if let Some(removed) = self.map.remove(&victim_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+                evicted.push(victim_key);
+            }
         }
-        None
+        evicted
     }
 
-    pub fn get(&self, key: ThumbKey) -> Option<&(Vec<u8>, u32)> {
-        self.map.get(&key)
+    /// Looks up `key`, promoting it as most-recently-used.
+    pub fn get(&mut self, key: ThumbKey) -> Option<Pixels> {
+        let entry = self.map.get_mut(&key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.last_used = self.tick;
+        Some(entry.pixels.clone())
+    }
+
+    /// Whether `key` is currently cached without updating its LRU recency.
+    pub fn contains(&self, key: ThumbKey) -> bool {
+        self.map.contains_key(&key)
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.map.len()
     }
 }
 
@@ -145,9 +310,14 @@ type OpenWithJob = (
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
 pub struct AppState {
+    pub folder_highlights: crate::folder_highlights::FolderHighlights,
     pub folder_sizes: crate::folder_sizes::Sizes,
     #[cfg(any(windows, target_os = "linux"))]
     pub trash: crate::views::shell::trash::Trash,
+    /// Free Up Space (Smart Clean) panel state.
+    pub clean: crate::views::shell::clean::CleanUi,
+    /// Saved web bookmarks state, dialogs, and non-blocking preview cache.
+    pub bookmarks: crate::views::shell::bookmarks::BookmarksUi,
     /// "Throw to Trash" desktop overlay handle and pending selection.
     pub throw: crate::throw::ThrowUi,
     pub path_check: Option<
@@ -259,6 +429,8 @@ pub struct AppState {
     /// Destination roots of the running operations, refreshed while they run so
     /// the watcher can suppress their own events.
     pub op_roots: HashMap<u64, Vec<PathBuf>>,
+    /// Running operations that started with more than one source path.
+    pub op_multi: HashSet<u64>,
     /// Conflict the running operation waits on, shown as a modal dialog.
     pub conflict: Option<ConflictUi>,
     /// "Apply to all" toggle of the conflict dialog.
@@ -272,6 +444,9 @@ pub struct AppState {
     /// Last OS dark-mode value seen by the view (interior mutability: the view
     /// only gets `&AppState`).
     pub system_dark: Cell<bool>,
+    /// Last window height in logical points seen by the view, so popups like
+    /// the context menu stay inside short windows and scroll instead of clipping.
+    pub window_height: Cell<f32>,
     /// `appearance.icon_size` applied to mounted file views (0 = view default).
     pub icon_size: u16,
     /// Mounted file views (selection, filter, sort) per pane, keyed by pane id.
@@ -469,9 +644,12 @@ impl AppState {
         }
         files.begin_stream(generation);
         files.set_listing(ListingUi::Loading);
-        if switched && let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
-            // The filter belonged to the previous directory.
-            view.toolbar.search = SearchField::default();
+        if switched {
+            self.folder_highlights.clear_hover();
+            if let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
+                // The filter belonged to the previous directory.
+                view.toolbar.search = SearchField::default();
+            }
         }
 
         if let Some(state) = self.pane_mut(pane) {
@@ -493,6 +671,7 @@ impl AppState {
 
     /// Navigate one pane, pushing history when \`record\` is set.
     pub fn open_path(&mut self, pane: PaneId, path: PathBuf, record: bool) {
+        self.bookmarks.active = false;
         let path = nav::normalize_path(&match &self.home {
             Some(home) => nav::expand_home(&path, home),
             None => path,
@@ -505,6 +684,10 @@ impl AppState {
                 .get_mut(&pane)
                 .and_then(|history| history.navigate(&path, false));
             if moved.is_none() {
+                if self.files.get_mut(&pane).is_some_and(FilesPane::exit_kind) {
+                    self.sync_shell();
+                    return;
+                }
                 // Same location: refresh without touching the history stacks.
                 self.start_listing(pane, path);
                 return;
@@ -544,6 +727,7 @@ impl AppState {
             if let Some(files) = self.files.get_mut(&pane) {
                 files.suspend();
             }
+            self.folder_highlights.invalidate_pane(pane);
         }
         for pane in visible {
             if self.pane_generations.contains_key(&pane) {
@@ -642,7 +826,9 @@ impl AppState {
         }
         self.shell.panes = panes;
         self.shell.sidebar.width = self.shell.sidebar.resolved_width();
-        if let Some(path) = self
+        if self.bookmarks.active {
+            self.shell.sidebar.active = Some(self.bookmarks.active_sidebar_row_id());
+        } else if let Some(path) = self
             .active_pane_id()
             .and_then(|id| self.pane(id))
             .map(|pane| pane.nav.current.display().to_string())
@@ -671,6 +857,21 @@ impl AppState {
             .files
             .get(&pane.id)
             .is_some_and(|files| !files.entries().is_empty());
+        let group_by_kind = self
+            .files
+            .get(&pane.id)
+            .is_some_and(FilesPane::group_by_kind);
+        let virtual_kind = self
+            .files
+            .get(&pane.id)
+            .and_then(FilesPane::active_kind)
+            .map(crate::views::files::FileKind::label);
+        let mut crumb_segments = segments(&pane.nav.current, self.home.as_deref());
+        if virtual_kind.is_some()
+            && let Some(last) = crumb_segments.last_mut()
+        {
+            last.current = false;
+        }
         PaneView {
             id: pane.id.0,
             active,
@@ -679,18 +880,20 @@ impl AppState {
                 first_pane: index == 0,
                 active,
                 sidebar_collapsed: self.shell.sidebar.collapsed,
-                back: history.is_some_and(History::can_back),
+                back: virtual_kind.is_some() || history.is_some_and(History::can_back),
                 forward: history.is_some_and(History::can_forward),
-                up: pane.nav.current.parent().is_some(),
+                up: virtual_kind.is_some() || pane.nav.current.parent().is_some(),
                 path: BreadcrumbsView {
-                    segments: segments(&pane.nav.current, self.home.as_deref()),
+                    segments: crumb_segments,
                     overflow_open: crumb_overflow,
                     editing,
+                    virtual_kind,
                     active_pane: active,
                     ..BreadcrumbsView::default()
                 },
                 search,
                 view: toolbar_view(pane.view),
+                group_by_kind,
                 narrow: self.shell.narrow,
                 overflow_open,
                 // The layout renders every visible pane side by side, so the
@@ -788,19 +991,10 @@ impl AppState {
         self.next_search = self.next_search.saturating_add(1);
         let id = SearchId(self.next_search);
         let generation = self.generations.next();
-        self.search = Some(SearchUi {
-            id,
-            generation,
-            query: text.clone(),
-            root: root.clone(),
-            has_nested_hits: false,
-            hits: Vec::new(),
-            done: false,
-            outcome: None,
-        });
+        self.search = Some(SearchUi::new(id, generation, text.clone(), root.clone()));
         if let Some(view) = self.shell.active_pane_mut() {
             view.toolbar.search.state = SearchState::Searching;
-            if view.toolbar.search.query.text != text {
+            if view.toolbar.search.query.text.trim() != text {
                 view.toolbar.search.query = rune::TextEdit::new(text.clone());
             }
         }
@@ -817,13 +1011,15 @@ impl AppState {
         });
     }
 
-    /// Append one search batch, bounded.
+    /// Append one search batch, bounded, and rebuild categorized rows.
     pub fn push_search_hits(
         &mut self,
         id: SearchId,
         generation: Generation,
         hits: Vec<cajonera_core::SearchHit>,
     ) {
+        let active_pane = self.active_pane_id();
+        let files = active_pane.and_then(|pane| self.files.get(&pane));
         let Some(search) = &mut self.search else {
             return;
         };
@@ -840,6 +1036,15 @@ impl AppState {
                 hit.path
                     .parent()
                     .is_some_and(|parent| parent != search.root)
+            });
+        }
+        if search.hits.len() != start {
+            search.rebuild_rows(|hit| {
+                files
+                    .filter(|f| f.location() == hit.path.parent())
+                    .and_then(|f| f.entries().iter().find(|e| e.path == hit.path))
+                    .and_then(|e| e.mime.as_ref())
+                    .map(|m| m.mime.as_str())
             });
         }
         self.shell.status.search_results = Some(search.hits.len() as u64);
@@ -883,6 +1088,14 @@ impl AppState {
             .unwrap_or(&[])
     }
 
+    /// Categorized rows (section headers + ranked hits) for the active search.
+    pub fn search_rows(&self) -> &[crate::search_results::SearchRow] {
+        self.search
+            .as_ref()
+            .map(|search| search.rows.as_slice())
+            .unwrap_or(&[])
+    }
+
     /// Query of the running (or last) search.
     pub fn search_query(&self) -> Option<&str> {
         self.search.as_ref().map(|search| search.query.as_str())
@@ -913,6 +1126,75 @@ impl AppState {
             }
         } else {
             self.open_external(&hit.path);
+        }
+        true
+    }
+
+    /// Navigate the active pane to the hit's parent folder (or the folder itself
+    /// for directories) and select the hit. Returns whether the index existed.
+    pub fn reveal_search_hit(&mut self, index: usize) -> bool {
+        let Some(hit) = self
+            .search
+            .as_ref()
+            .and_then(|search| search.hits.get(index))
+            .cloned()
+        else {
+            return false;
+        };
+        let target_dir = if hit.kind == cajonera_core::EntryKind::Dir {
+            hit.path.clone()
+        } else {
+            hit.path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| hit.path.clone())
+        };
+        self.clear_search();
+        if let Some(pane) = self.active_pane_id() {
+            self.open_path(pane, target_dir, true);
+            if hit.kind != cajonera_core::EntryKind::Dir
+                && let Some(files) = self.files.get_mut(&pane)
+            {
+                files.files_mut().selection.select_only(&hit.path);
+            }
+        }
+        true
+    }
+
+    /// Open one search result in a new tab: folders open directly, files open
+    /// their parent folder and select the file. Returns whether the index existed.
+    pub fn open_search_hit_in_new_tab(&mut self, index: usize) -> bool {
+        let Some(hit) = self
+            .search
+            .as_ref()
+            .and_then(|search| search.hits.get(index))
+            .cloned()
+        else {
+            return false;
+        };
+        let target_dir = if hit.kind == cajonera_core::EntryKind::Dir {
+            hit.path.clone()
+        } else {
+            hit.path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| hit.path.clone())
+        };
+        self.clear_search();
+        let view = self
+            .active_pane_id()
+            .and_then(|pane| self.pane(pane))
+            .map(|pane| pane.view)
+            .unwrap_or_default();
+        self.workspace.open_tab(&target_dir, view);
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+        if hit.kind != cajonera_core::EntryKind::Dir
+            && let Some(pane) = self.active_pane_id()
+            && let Some(files) = self.files.get_mut(&pane)
+        {
+            files.files_mut().selection.select_only(&hit.path);
         }
         true
     }
@@ -982,6 +1264,9 @@ impl AppState {
         let id = self.next_op.max(1);
         self.next_op = id.saturating_add(1);
         self.ops.insert(id, request.kind);
+        if request.sources.len() > 1 {
+            self.op_multi.insert(id);
+        }
         if quiet {
             self.quiet_ops.insert(id);
         } else if let Some(tab) = self.workspace.active_tab().map(|tab| tab.id) {
@@ -1019,6 +1304,7 @@ impl AppState {
                 self.push_toast(t("ops.error.unknown"));
             }
             self.ops.remove(&id);
+            self.op_multi.remove(&id);
             self.quiet_ops.remove(&id);
             self.op_tabs.remove(&id);
             self.op_roots.remove(&id);
@@ -1031,6 +1317,7 @@ impl AppState {
     /// Forget one finished operation and refresh the tab busy marks.
     pub fn finish_op(&mut self, id: u64) {
         self.ops.remove(&id);
+        self.op_multi.remove(&id);
         self.quiet_ops.remove(&id);
         self.op_tabs.remove(&id);
         self.refresh_tab_status();
@@ -1110,13 +1397,15 @@ impl AppState {
         }
     }
 
-    pub fn accept_files(&mut self, files: &[PathBuf]) {
-        if self
-            .clipboard_owner
+    /// Whether this window still owns its last published clipboard offer.
+    pub fn owns_clipboard(&self) -> bool {
+        self.clipboard_owner
             .as_ref()
             .is_some_and(|o| o.load(std::sync::atomic::Ordering::Acquire))
-            && files == self.clipboard.sources
-        {
+    }
+
+    pub fn accept_files(&mut self, files: &[PathBuf]) {
+        if self.owns_clipboard() && files == self.clipboard.sources {
             return;
         }
         self.clear_clipboard();
@@ -1436,6 +1725,7 @@ impl AppState {
     }
 
     pub fn toggle_section(&mut self, section: &str) {
+        let mut next = None;
         if let Some(found) = self
             .shell
             .sidebar
@@ -1444,6 +1734,13 @@ impl AppState {
             .find(|candidate| candidate.id == section)
         {
             found.collapsed = !found.collapsed;
+            next = Some(found.collapsed);
+        }
+        if let (Some(collapsed), Some(raw)) = (
+            next,
+            crate::views::shell::sidebar_sections::raw_id(section).map(str::to_owned),
+        ) {
+            crate::views::shell::sidebar_sections::set_collapsed(self, &raw, collapsed);
         }
     }
 
@@ -1497,6 +1794,9 @@ impl AppState {
     }
 
     pub fn back(&mut self) {
+        if self.exit_kind() {
+            return;
+        }
         let Some(pane) = self.active_pane_id() else {
             return;
         };
@@ -1519,6 +1819,9 @@ impl AppState {
     }
 
     pub fn up(&mut self) {
+        if self.exit_kind() {
+            return;
+        }
         let Some(pane) = self.active_pane_id() else {
             return;
         };
@@ -1545,6 +1848,7 @@ impl AppState {
             None => return,
         };
         self.folder_sizes.changed(&path);
+        self.folder_highlights.invalidate_pane(pane);
         self.start_listing(pane, path);
     }
 
@@ -1931,6 +2235,39 @@ impl AppState {
         self.sync_shell();
     }
 
+    pub fn toggle_group_by_kind(&mut self) {
+        let Some(pane_id) = self.active_pane_id() else {
+            return;
+        };
+        let files = self.mount_files_pane(pane_id);
+        files.toggle_group_by_kind();
+        self.sync_shell();
+    }
+
+    pub fn enter_kind(&mut self, kind: crate::views::files::FileKind) {
+        let Some(pane_id) = self.active_pane_id() else {
+            return;
+        };
+        if let Some(files) = self.files.get_mut(&pane_id) {
+            files.enter_kind(kind);
+        }
+        self.sync_shell();
+    }
+
+    pub fn exit_kind(&mut self) -> bool {
+        let Some(pane_id) = self.active_pane_id() else {
+            return false;
+        };
+        let exited = self
+            .files
+            .get_mut(&pane_id)
+            .is_some_and(FilesPane::exit_kind);
+        if exited {
+            self.sync_shell();
+        }
+        exited
+    }
+
     pub fn toggle_path_edit(&mut self) {
         let index = self.shell.panes.iter().position(|view| view.active).or(
             if self.shell.panes.is_empty() {
@@ -2080,8 +2417,13 @@ impl FilesHost for AppState {
         crate::files_drag::drop_on_target(self, payload, target, copy);
     }
 
-    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, _tx: &mut Tx) {
+    fn drag_session_started(&mut self, payload: &crate::files_drag::FileDrag, tx: &mut Tx) {
+        crate::files_drag::start_drag(self, payload, tx);
+    }
+
+    fn drag_session_ended(&mut self, _outcome: rune::PayloadDragOutcome, tx: &mut Tx) {
         crate::files_drag::end_drag(self);
+        tx.animated();
     }
 
     fn note_cascade_anchor(&mut self, key: &str, rect: [f32; 4]) {
@@ -2127,6 +2469,12 @@ impl FilesHost for AppState {
         self.files_pane().map(FilesPane::entries).unwrap_or(&[])
     }
 
+    fn source_entries(&self) -> &[FileEntry] {
+        self.files_pane()
+            .map(FilesPane::source_entries)
+            .unwrap_or(&[])
+    }
+
     fn filter_query(&self) -> Option<&str> {
         self.files_pane().and_then(|pane| pane.filter_query())
     }
@@ -2150,6 +2498,14 @@ impl FilesHost for AppState {
         } else {
             self.open_external(path);
         }
+    }
+
+    fn enter_kind(&mut self, kind: crate::views::files::FileKind, _tx: &mut Tx) {
+        self.enter_kind(kind);
+    }
+
+    fn exit_kind(&mut self, _tx: &mut Tx) {
+        self.exit_kind();
     }
 
     fn split_mut(&mut self) -> (&mut FilesState, &[FileEntry]) {
@@ -2184,6 +2540,23 @@ impl FilesHost for AppState {
     fn entry_context_menu(&mut self, path: &Path, point: (f32, f32), tx: &mut Tx) {
         crate::views::shell::open_context_menu(self, Some(point), tx);
         self.throw.source = Some(path.to_owned());
+    }
+
+    fn folder_hover_changed(&mut self, path: &Path, inside: bool, tx: &mut Tx) {
+        crate::folder_highlights::on_tile_hover(self, path, inside, tx);
+    }
+
+    fn folder_hover_open(&self, path: &Path) -> bool {
+        self.active_pane_id()
+            .is_some_and(|pane| self.folder_highlights.is_open(pane, path))
+    }
+
+    fn folder_highlight_pixels(&self, entry: &FileEntry) -> Vec<Pixels> {
+        let Some(pane) = self.active_pane_id() else {
+            return Vec::new();
+        };
+        self.folder_highlights
+            .pixels_for(pane, &entry.path, entry.modified, self.show_hidden)
     }
 
     /// Freedesktop theme icon for the entry (design §6.2): the metadata
@@ -2615,16 +2988,12 @@ mod tests {
             "an unchanged folder is not resent to the window"
         );
         // Search mode is not a folder change: the title stays with the pane.
-        state.search = Some(SearchUi {
-            id: SearchId(1),
-            generation: Generation(1),
-            query: "needle".into(),
-            root: PathBuf::from("/elsewhere"),
-            has_nested_hits: false,
-            hits: Vec::new(),
-            done: false,
-            outcome: None,
-        });
+        state.search = Some(SearchUi::new(
+            SearchId(1),
+            Generation(1),
+            "needle".into(),
+            PathBuf::from("/elsewhere"),
+        ));
         assert_eq!(state.window_title(), "alpha — Cajoner\u{61}");
         assert!(!state.sync_window_title(&mut tx));
         // Navigating the active pane does retitle.
@@ -2788,16 +3157,12 @@ mod tests {
     #[test]
     fn search_hits_are_bounded_and_exposed_to_views() {
         let (mut state, _) = state_with_pane(&std::env::temp_dir().join("cajonera-search-test"));
-        state.search = Some(SearchUi {
-            id: SearchId(1),
-            generation: Generation(1),
-            query: "needle".into(),
-            root: std::env::temp_dir().join("cajonera-search-test"),
-            has_nested_hits: false,
-            hits: Vec::new(),
-            done: false,
-            outcome: None,
-        });
+        state.search = Some(SearchUi::new(
+            SearchId(1),
+            Generation(1),
+            "needle".into(),
+            std::env::temp_dir().join("cajonera-search-test"),
+        ));
         let hits: Vec<cajonera_core::SearchHit> = (0..(SEARCH_HIT_LIMIT + 10))
             .map(|index| cajonera_core::SearchHit {
                 path: PathBuf::from(format!("hit-{index}")),
@@ -2823,21 +3188,19 @@ mod tests {
         let dir = std::env::temp_dir().join("cajonera-hit-test");
         let (mut state, pane) = state_with_pane(&dir);
         let sub = dir.join("sub");
-        state.search = Some(SearchUi {
-            id: SearchId(1),
-            generation: Generation(1),
-            query: "sub".into(),
-            root: dir.clone(),
-            has_nested_hits: false,
-            hits: vec![cajonera_core::SearchHit {
+        state.search = Some(SearchUi::with_hits(
+            SearchId(1),
+            Generation(1),
+            "sub".into(),
+            dir.clone(),
+            vec![cajonera_core::SearchHit {
                 path: sub.clone(),
                 name: "sub".into(),
                 kind: cajonera_core::EntryKind::Dir,
                 score: 1,
             }],
-            done: true,
-            outcome: None,
-        });
+            true,
+        ));
 
         assert!(state.open_search_hit(0));
 

@@ -112,8 +112,20 @@ pub enum MenuCmd {
     Refresh,
     /// Empty the internal clipboard.
     ClearClipboard,
-    /// Pin the target folder to Favorites, or unpin it when already pinned.
-    ToggleFavorite,
+    /// Open the dialog to create a new custom sidebar section.
+    NewSidebarSection,
+    /// Open the dialog to rename the custom sidebar section named by `arg`.
+    RenameSidebarSection,
+    /// Ask to delete the custom sidebar section named by `arg`.
+    DeleteSidebarSection,
+    /// Move the custom sidebar section named by `arg` one slot up.
+    MoveSidebarSectionUp,
+    /// Move the custom sidebar section named by `arg` one slot down.
+    MoveSidebarSectionDown,
+    /// Toggle `target` folder in custom sidebar section `arg`.
+    ToggleSectionFolder,
+    /// Remove `target` folder from custom sidebar section `arg`.
+    RemoveSectionFolder,
     /// Navigate the active pane to the menu item's target path.
     OpenTarget,
     /// Show the "Open with" candidate list for the target file.
@@ -149,6 +161,10 @@ pub enum MenuCmd {
     UnmountDevice,
     /// Ask to eject the device named by the item argument.
     EjectDevice,
+    /// Rename the bookmark collection named by the item argument.
+    RenameBookmarkCollection,
+    /// Delete the bookmark collection named by the item argument.
+    DeleteBookmarkCollection,
 }
 
 /// What a running blocking shell job was asked to do (for its completion handling).
@@ -262,15 +278,21 @@ pub enum NameKind {
     NewFile,
     /// Rename this entry inside its own folder.
     Rename(PathBuf),
+    /// Create a new custom sidebar section.
+    NewSidebarSection,
+    /// Rename an existing custom sidebar section by its raw id.
+    RenameSidebarSection(String),
 }
 
-/// The single-field dialog behind Rename and New Folder/File.
+/// The dialog behind Rename, New Folder/File, and custom sidebar section creation/editing.
 #[derive(Clone, Debug, Default)]
 pub struct NameDialog {
     /// Commit target.
     pub kind: NameKind,
     /// Text being typed.
     pub text: rune::TextEdit,
+    /// Optional built-in icon id (used by custom sidebar sections).
+    pub icon: Option<String>,
 }
 
 impl NameDialog {
@@ -280,6 +302,8 @@ impl NameDialog {
             NameKind::NewFolder => t("ops.new_folder"),
             NameKind::NewFile => t("ops.new_file"),
             NameKind::Rename(_) => t("dialog.rename.title"),
+            NameKind::NewSidebarSection => t("sidebar.new_section"),
+            NameKind::RenameSidebarSection(_) => t("sidebar.edit_section"),
         }
     }
 }
@@ -296,6 +320,8 @@ pub enum ConfirmCmd {
     UnmountDevices,
     /// Eject the device named by each target's file name.
     EjectDevices,
+    /// Delete the custom sidebar section named by `ConfirmDialog::arg`.
+    DeleteSidebarSection,
 }
 
 /// A modal confirmation with a real consequence behind its primary button.
@@ -310,6 +336,8 @@ pub struct ConfirmDialog {
     /// What the primary button runs.
     pub action: ConfirmCmd,
     pub targets: Vec<PathBuf>,
+    /// Optional string payload (custom section id).
+    pub arg: Option<String>,
 }
 
 pub use properties::PropertiesView;
@@ -458,7 +486,14 @@ impl ShellView {
         for section in &mut self.sidebar.sections {
             match section.id.as_str() {
                 "devices" => section.title = t("nav.sidebar.devices"),
-                "favorites" => section.title = t("nav.sidebar.favorites"),
+                "bookmarks" => {
+                    section.title = t("nav.sidebar.bookmarks");
+                    if let Some(first) =
+                        section.rows.iter_mut().find(|r| r.id == bookmarks::ROW_ALL)
+                    {
+                        first.label = t("bookmarks.all");
+                    }
+                }
                 _ => {}
             }
         }
@@ -508,7 +543,7 @@ impl ShellView {
             },
         };
         v.panes = vec![pane];
-        v.sidebar = path::favorites_sidebar(&[]);
+        v.sidebar = path::default_sidebar();
         v
     }
 
@@ -580,9 +615,10 @@ impl ShellView {
 }
 
 /// The user's home directory, from the platform environment variable.
+pub(crate) mod bookmarks;
 pub(crate) mod cascade;
+pub mod clean;
 pub(crate) mod devices;
-pub(crate) mod favorites;
 pub(crate) mod icon_overrides;
 mod keys;
 mod layout;
@@ -590,11 +626,12 @@ mod overlays;
 mod path;
 pub mod preferences;
 pub(crate) mod properties;
+pub(crate) mod sidebar_sections;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod trash;
 
-pub(crate) fn discover_sidebar(favorites: &[PathBuf]) -> sidebar::SidebarView {
-    path::favorites_sidebar(favorites)
+pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
+    path::default_sidebar()
 }
 
 use self::path::{folder_label, path_segments};
@@ -726,8 +763,11 @@ mod tests {
             let mut state = AppState::default();
             state.conflict = Some(crate::state::ConflictUi {
                 id: cajonera_core::OpId(7),
-                source: PathBuf::from("C:/src/a.txt"),
-                destination: PathBuf::from("C:/dst/a.txt"),
+                source: PathBuf::from("C:/src/folder"),
+                destination: PathBuf::from("C:/dst/folder"),
+                source_kind: Some(cajonera_core::EntryKind::Dir),
+                destination_kind: Some(cajonera_core::EntryKind::Dir),
+                multiple: true,
             });
             let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
             let _ = rt.frame(0.0);
@@ -742,6 +782,36 @@ mod tests {
             ] {
                 assert!(rt.find(key).is_some(), "missing {key}");
             }
+        });
+    }
+
+    #[test]
+    fn single_file_conflict_hides_merge_and_apply_to_all() {
+        on_big_stack(|| {
+            let mut state = AppState::default();
+            state.conflict = Some(crate::state::ConflictUi {
+                id: cajonera_core::OpId(8),
+                source: PathBuf::from("C:/src/a.txt"),
+                destination: PathBuf::from("C:/dst/a.txt"),
+                source_kind: Some(cajonera_core::EntryKind::File),
+                destination_kind: Some(cajonera_core::EntryKind::File),
+                multiple: false,
+            });
+            let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            assert!(rt.find("conflict/replace").is_some());
+            assert!(rt.find("conflict/skip").is_some());
+            assert!(rt.find("conflict/rename").is_some());
+            assert!(rt.find("conflict/keep-both").is_some());
+            assert!(rt.find("conflict/cancel").is_some());
+            assert!(
+                rt.find("conflict/merge").is_none(),
+                "Merge must not show for single-file conflicts"
+            );
+            assert!(
+                rt.find("conflict/apply-all").is_none(),
+                "Apply-to-all must not show for single-file conflicts"
+            );
         });
     }
 
@@ -1197,6 +1267,16 @@ mod tests {
                 rt.state.search.is_none(),
                 "turning it off returns to the current-level filter"
             );
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert_eq!(
+                rt.state.shell.panes[0].toolbar.search.query.text, "needlex ",
+                "trailing spaces typed while composing a multi-word query must not be stripped"
+            );
+            press(&mut rt, Key::Text("two".into()), rune::Mods::NONE);
+            assert_eq!(
+                rt.state.shell.panes[0].toolbar.search.query.text, "needlex two",
+                "multi-word recursive search queries keep spaces intact"
+            );
         });
     }
 
@@ -1280,13 +1360,12 @@ mod tests {
             let root = std::env::temp_dir().join("cajonera-shell-tests");
             let mut state = state_with_files().0;
             state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
-            state.search = Some(SearchUi {
-                id: SearchId(1),
-                generation: Generation(1),
-                query: "needle".into(),
-                root: root.clone(),
-                has_nested_hits: true,
-                hits: vec![
+            state.search = Some(SearchUi::with_hits(
+                SearchId(1),
+                Generation(1),
+                "needle".into(),
+                root.clone(),
+                vec![
                     cajonera_core::SearchHit {
                         path: root.join("docs").join("a.txt"),
                         name: "a.txt".into(),
@@ -1300,9 +1379,8 @@ mod tests {
                         score: 1,
                     },
                 ],
-                done: true,
-                outcome: None,
-            });
+                true,
+            ));
             let rt = runtime_with(state);
             assert!(rt.find("search/results").is_some());
             assert!(
@@ -1362,21 +1440,19 @@ mod tests {
             let root = std::env::temp_dir().join("cajonera-shell-tests");
             let mut state = state_with_files().0;
             state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("docs".to_owned());
-            state.search = Some(SearchUi {
-                id: SearchId(1),
-                generation: Generation(1),
-                query: "docs".into(),
-                root: root.clone(),
-                has_nested_hits: false,
-                hits: vec![cajonera_core::SearchHit {
+            state.search = Some(SearchUi::with_hits(
+                SearchId(1),
+                Generation(1),
+                "docs".into(),
+                root.clone(),
+                vec![cajonera_core::SearchHit {
                     path: root.join("docs"),
                     name: "docs".into(),
                     kind: cajonera_core::EntryKind::Dir,
                     score: 1,
                 }],
-                done: true,
-                outcome: None,
-            });
+                true,
+            ));
             let mut rt = runtime_with(state);
             assert!(rt.find("toolbar/search/exit").is_some());
             // Virtual rows key off the hit path, so drive the same state
@@ -1423,13 +1499,12 @@ mod tests {
                 shell: ShellView::sample(),
                 ..AppState::default()
             };
-            state.search = Some(SearchUi {
-                id: SearchId(1),
-                generation: Generation(1),
-                query: "needle".into(),
-                root: PathBuf::from("C:/root"),
-                has_nested_hits: true,
-                hits: (0..2000)
+            state.search = Some(SearchUi::with_hits(
+                SearchId(1),
+                Generation(1),
+                "needle".into(),
+                PathBuf::from("C:/root"),
+                (0..2000)
                     .map(|i| cajonera_core::SearchHit {
                         path: PathBuf::from(format!("C:/root/dir/file-{i}.txt")),
                         name: format!("file-{i}.txt").into(),
@@ -1437,9 +1512,8 @@ mod tests {
                         score: i as u32,
                     })
                     .collect(),
-                done: false,
-                outcome: None,
-            });
+                false,
+            ));
             let mut rt = runtime_with(state);
             assert!(
                 rt.find("search/results").is_some(),
@@ -1475,6 +1549,122 @@ mod tests {
     }
 
     #[test]
+    fn categorized_search_renders_headers_and_keyboard_skips_them() {
+        use crate::state::SearchUi;
+        use cajonera_core::{EntryKind, Generation, SearchHit, SearchId};
+
+        on_big_stack(|| {
+            let root = std::env::temp_dir().join("cajonera-categorized-search");
+            let mut state = state_with_files().0;
+            state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("item".to_owned());
+            let folder_path = root.join("item-folder");
+            let img_path = root.join("item.png");
+            let doc_path = root.join("sub").join("item.pdf");
+            state.search = Some(SearchUi::with_hits(
+                SearchId(1),
+                Generation(1),
+                "item".into(),
+                root.clone(),
+                vec![
+                    SearchHit {
+                        path: doc_path.clone(),
+                        name: "item.pdf".into(),
+                        kind: EntryKind::File,
+                        score: 30,
+                    },
+                    SearchHit {
+                        path: img_path.clone(),
+                        name: "item.png".into(),
+                        kind: EntryKind::File,
+                        score: 40,
+                    },
+                    SearchHit {
+                        path: folder_path.clone(),
+                        name: "item-folder".into(),
+                        kind: EntryKind::Dir,
+                        score: 20,
+                    },
+                ],
+                true,
+            ));
+
+            let mut rt = runtime_with(state);
+            // Category headers and per-category count badges are mounted in Dark theme.
+            for header_key in [
+                "search/category/folders",
+                "search/category/folders/count",
+                "search/category/images",
+                "search/category/images/count",
+                "search/category/documents",
+                "search/category/documents/count",
+            ] {
+                assert!(rt.find(header_key).is_some(), "missing {header_key}");
+            }
+            // Light theme renders the same headers without issues.
+            rt.state.theme_mode = theme::ThemeMode::Light;
+            let _ = rt.frame(0.0);
+            assert!(rt.find("search/category/folders").is_some());
+
+            // Pressing Down from the search field hands focus to search/results
+            // and selects the first hit (skipping the Folders header at row 0).
+            rt.update(|_, tx| tx.focus("toolbar/search", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Down, rune::Mods::NONE);
+            assert_eq!(rt.presented_focus_key(), Some("search/results"));
+            assert_eq!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.cursor_path.as_deref()),
+                Some(folder_path.as_path()),
+                "first Down lands on Folders hit, skipping header"
+            );
+
+            // Next Down skips the Images header and lands on item.png.
+            press(&mut rt, Key::Down, rune::Mods::NONE);
+            assert_eq!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.cursor_path.as_deref()),
+                Some(img_path.as_path()),
+                "second Down skips Images header"
+            );
+
+            // End jumps straight to the last hit (item.pdf); Home returns to item-folder.
+            press(&mut rt, Key::End, rune::Mods::NONE);
+            assert_eq!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.cursor_path.as_deref()),
+                Some(doc_path.as_path())
+            );
+            press(&mut rt, Key::Home, rune::Mods::NONE);
+            assert_eq!(
+                rt.state
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.cursor_path.as_deref()),
+                Some(folder_path.as_path())
+            );
+
+            // Ctrl+Enter opens the selected folder hit in a new tab.
+            let tabs_before = rt.state.workspace.tab_count();
+            press(&mut rt, Key::Enter, rune::Mods::CTRL);
+            assert_eq!(
+                rt.state.workspace.tab_count(),
+                tabs_before + 1,
+                "Ctrl+Enter opens the hit in a new tab"
+            );
+            assert!(
+                rt.state.search.is_none(),
+                "opening in a new tab exits search mode"
+            );
+        });
+    }
+
+    #[test]
     fn clipboard_shortcuts_reach_the_state_and_the_badge() {
         on_big_stack(|| {
             let (state, _, _) = state_with_files();
@@ -1495,6 +1685,184 @@ mod tests {
             press(&mut rt, Key::Command('v'), rune::Mods::CMD);
             assert_eq!(rt.state.clipboard.len(), 1);
         });
+    }
+
+    #[test]
+    fn copy_in_one_pane_and_paste_in_another_pane() {
+        on_big_stack(|| {
+            use cajonera_core::{Config, CoreHandle, SplitAxis, ViewMode};
+            use std::sync::Arc;
+            let temp = tempfile::tempdir().expect("tempdir");
+            let dir_a = temp.path().join("left");
+            let dir_b = temp.path().join("right");
+            std::fs::create_dir_all(&dir_a).expect("dir_a");
+            std::fs::create_dir_all(&dir_b).expect("dir_b");
+            let src_file = dir_b.join("hello.txt");
+            std::fs::write(&src_file, b"payload").expect("src_file");
+
+            struct NoopWake;
+            impl cajonera_core::Wake for NoopWake {
+                fn wake(&self) {}
+            }
+            let core = CoreHandle::start(Config::default(), Arc::new(NoopWake)).expect("core");
+
+            let mut workspace = cajonera_core::session::Workspace::new();
+            workspace.open_tab(&dir_a, ViewMode::Details);
+            let left = workspace.active_pane().expect("left pane").id;
+            let right = workspace
+                .split_active(SplitAxis::Horizontal, 0.5, &dir_b, ViewMode::Details)
+                .expect("right pane");
+
+            let mut state = AppState {
+                core: Some(core),
+                workspace,
+                ..AppState::default()
+            };
+            state.sync_shell();
+
+            let mut left_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            left_files.change_directory(dir_a.clone(), Vec::new());
+            state.files.insert(left, left_files);
+
+            let mut right_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            right_files.change_directory(dir_b.clone(), vec![entry(0, src_file.clone())]);
+            right_files.files_mut().selection.select_only(&src_file);
+            state.files.insert(right, right_files);
+
+            let board = rune::clipboard::memory();
+            let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+            rt.use_clipboard(&board);
+            let _ = rt.frame(0.0);
+
+            assert_eq!(rt.state.active_pane_id(), Some(right));
+
+            // Ctrl+C in the right pane.
+            press(&mut rt, Key::Command('c'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+            assert_eq!(rt.state.clipboard.sources, vec![src_file.clone()]);
+            assert!(!rt.state.clipboard.cut);
+            let written = board.content().expect("clipboard content written");
+            assert_eq!(
+                written.files(),
+                std::slice::from_ref(&src_file),
+                "memory clipboard received the copied file"
+            );
+
+            // Click/focus the left pane.
+            rt.click(&format!("pane/{}", left.0));
+            let _ = rt.frame(0.0);
+            assert_eq!(
+                rt.state.active_pane_id(),
+                Some(left),
+                "clicking the left pane activates it"
+            );
+
+            // Ctrl+V in the left pane.
+            press(&mut rt, Key::Command('v'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+
+            let dst_file = dir_a.join("hello.txt");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !dst_file.exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(
+                dst_file.exists(),
+                "file should be copied into left pane dir (status={:?}, ops={:?})",
+                rt.state.status,
+                rt.state.ops
+            );
+            assert_eq!(std::fs::read(&dst_file).expect("read dst"), b"payload");
+        });
+    }
+
+    #[test]
+    fn paste_keeps_owned_local_clipboard_when_os_read_is_empty() {
+        on_big_stack(|| {
+            use cajonera_core::{Config, CoreHandle, SplitAxis, ViewMode};
+            use std::sync::Arc;
+            let temp = tempfile::tempdir().expect("tempdir");
+            let dir_a = temp.path().join("left");
+            let dir_b = temp.path().join("right");
+            std::fs::create_dir_all(&dir_a).expect("dir_a");
+            std::fs::create_dir_all(&dir_b).expect("dir_b");
+            let src_file = dir_b.join("fallback.txt");
+            std::fs::write(&src_file, b"ok").expect("src_file");
+
+            struct NoopWake;
+            impl cajonera_core::Wake for NoopWake {
+                fn wake(&self) {}
+            }
+            let core = CoreHandle::start(Config::default(), Arc::new(NoopWake)).expect("core");
+
+            let mut workspace = cajonera_core::session::Workspace::new();
+            workspace.open_tab(&dir_a, ViewMode::Details);
+            let left = workspace.active_pane().expect("left pane").id;
+            let right = workspace
+                .split_active(SplitAxis::Horizontal, 0.5, &dir_b, ViewMode::Details)
+                .expect("right pane");
+
+            let mut state = AppState {
+                core: Some(core),
+                workspace,
+                ..AppState::default()
+            };
+            state.sync_shell();
+
+            let mut left_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            left_files.change_directory(dir_a.clone(), Vec::new());
+            state.files.insert(left, left_files);
+
+            let mut right_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            right_files.change_directory(dir_b.clone(), vec![entry(0, src_file.clone())]);
+            right_files.files_mut().selection.select_only(&src_file);
+            state.files.insert(right, right_files);
+
+            let board = rune::clipboard::memory();
+            let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+            rt.use_clipboard(&board);
+            let _ = rt.frame(0.0);
+
+            // Ctrl+C in right pane, then simulate an OS clipboard that returns
+            // no readable forms (offered-types-only) while ownership is still true.
+            press(&mut rt, Key::Command('c'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+            let owner = rt.state.clipboard_owner.clone().expect("owner set");
+            board.set_content(
+                rune::ClipboardContent::default()
+                    .with_offered_types(vec!["text/uri-list".into()])
+                    .into_offered_only(),
+            );
+            // Restore ownership flag to simulate an empty CF_HDROP read on our own offer.
+            owner.store(true, std::sync::atomic::Ordering::Release);
+
+            rt.click(&format!("pane/{}", left.0));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Command('v'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+
+            let dst_file = dir_a.join("fallback.txt");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !dst_file.exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(
+                dst_file.exists(),
+                "owned local clipboard fallback should paste"
+            );
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clipboard_uri_path_strips_windows_verbatim_drive_prefix() {
+        let verbatim = Path::new(r"\\?\C:\Users\Test\hello.txt");
+        assert_eq!(
+            keys::clipboard_uri_path(verbatim),
+            PathBuf::from(r"C:\Users\Test\hello.txt")
+        );
+        let normal = Path::new(r"C:\Users\Test\hello.txt");
+        assert_eq!(keys::clipboard_uri_path(normal), normal.to_path_buf());
     }
 
     #[test]
@@ -1729,27 +2097,13 @@ mod tests {
     }
 
     #[test]
-    fn favorites_sidebar_lists_only_the_pinned_folders() {
-        let pinned = [PathBuf::from("/tmp/cajonera-pinned")];
-        let landed = path::favorites_sidebar(&pinned);
-        assert_eq!(landed.sections.len(), 1, "only Favorites at startup");
-        let section = &landed.sections[0];
-        assert_eq!(section.id, "favorites");
-        assert_eq!(section.rows.len(), 1);
-        assert_eq!(section.rows[0].label, "cajonera-pinned");
-        assert_eq!(
-            section.rows[0].tooltip.as_deref(),
-            Some("/tmp/cajonera-pinned")
-        );
-        assert_eq!(landed.active.as_deref(), Some("/tmp/cajonera-pinned"));
-
-        let empty = path::favorites_sidebar(&[]);
-        assert_eq!(
-            empty.sections.len(),
-            1,
-            "the section stays as a drop target"
-        );
-        assert!(empty.sections[0].rows.is_empty());
+    fn default_sidebar_starts_with_favorites_star_section() {
+        let empty = path::default_sidebar();
+        assert_eq!(empty.sections.len(), 1, "only default Favorites at startup");
+        let section = &empty.sections[0];
+        assert_eq!(section.id, "custom:favorites");
+        assert_eq!(section.icon.as_deref(), Some("star"));
+        assert!(section.rows.is_empty());
     }
     fn menu_keys(menu: &MenuView) -> Vec<&str> {
         menu.items.iter().map(|item| item.key.as_str()).collect()
@@ -1871,8 +2225,10 @@ mod tests {
                 "single file offers Open with"
             );
             assert!(
-                !menu_item(&menu, "favorite").enabled,
-                "files cannot be favorited"
+                !menu_keys(&menu)
+                    .iter()
+                    .any(|k| k.starts_with("section-toggle-")),
+                "files cannot be pinned to sidebar sections"
             );
             assert!(menu_item(&menu, "properties").enabled);
             assert!(
@@ -2141,6 +2497,13 @@ mod tests {
                 .files_mut()
                 .selection
                 .select_only(&root.join("a.txt"));
+            let mut state = state;
+            let cfg_dir = root.join(".cfg");
+            std::fs::create_dir_all(&cfg_dir).unwrap();
+            state.config = Some(cajonera_core::config::ConfigFile::load(
+                cfg_dir.join("config.toml"),
+            ));
+            sidebar_sections::ensure_defaults_and_rebuild(&mut state);
             state.files.get_mut(&pane).unwrap().set_mode(ViewMode::List);
             let mut rt = runtime_with(state);
             let row = format!("list/{}", root.join("sub").display());
@@ -2154,8 +2517,9 @@ mod tests {
                 .as_ref()
                 .expect("secondary click on a folder row opens the menu");
             assert!(
-                menu_item(menu, "favorite").enabled,
-                "folder offers favorites"
+                menu_keys(menu).iter().any(|k| k.contains("favorites")),
+                "folder offers default Favorites section: {:?}",
+                menu_keys(menu)
             );
             assert!(
                 menu_item(menu, "change-icon").enabled,
@@ -2675,12 +3039,14 @@ mod tests {
             std::fs::write(&source, b"hello").unwrap();
 
             let mut state = drag_state(root, vec![entry(0, source.clone())]);
-            state.shell.sidebar = discover_sidebar(std::slice::from_ref(&favorite));
+            state.shell.sidebar = discover_sidebar();
+            state.shell.sidebar.sections[0].rows =
+                sidebar_sections::folder_rows(std::slice::from_ref(&favorite));
             let mut rt = runtime_with(state);
             let source_key = format!("details/{}", source.display());
             start_drag_from(&mut rt, &source_key);
 
-            let favorite_key = format!("sidebar/row/{}", favorite.display());
+            let favorite_key = format!("sidebar/row/custom:favorites/{}", favorite.display());
             let (x, y) = hover_row(&mut rt, &favorite_key);
             assert_eq!(rt.state.drag.target.as_deref(), Some(favorite.as_path()));
             assert!(

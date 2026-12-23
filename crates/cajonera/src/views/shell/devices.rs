@@ -105,6 +105,7 @@ pub(crate) fn request_unmount(s: &mut AppState, mount_point: PathBuf) {
         confirm: t("nav.device.unmount"),
         action: ConfirmCmd::UnmountDevices,
         targets: vec![mount_point],
+        arg: None,
     });
 }
 
@@ -116,6 +117,7 @@ pub(crate) fn request_eject(s: &mut AppState, mount_point: &std::path::Path, sou
         confirm: t("nav.device.eject"),
         action: ConfirmCmd::EjectDevices,
         targets: vec![source],
+        arg: None,
     });
 }
 

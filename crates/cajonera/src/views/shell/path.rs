@@ -45,15 +45,16 @@ pub(super) fn path_segments(path: &Path, home: Option<&Path>) -> Vec<breadcrumbs
 /// Home, Desktop and the other XDG folders appear only when pinned, and the
 /// Devices section is added later by the volume refresh. The section exists
 /// even when empty so it stays visible as a drop target.
-pub(super) fn favorites_sidebar(favorites: &[PathBuf]) -> sidebar::SidebarView {
+pub(super) fn default_sidebar() -> sidebar::SidebarView {
     sidebar::SidebarView {
         width: metrics::SIDEBAR_WIDTH,
-        active: favorites.first().map(|path| path.display().to_string()),
+        active: None,
         sections: vec![sidebar::SidebarSectionView {
-            id: "favorites".into(),
+            id: "custom:favorites".into(),
             title: t("nav.sidebar.favorites"),
+            icon: Some("star".into()),
             collapsed: false,
-            rows: super::favorites::favorite_rows(favorites),
+            rows: Vec::new(),
         }],
         ..sidebar::SidebarView::default()
     }

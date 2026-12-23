@@ -18,6 +18,7 @@ pub struct Launch {
     pub outcome: RestoreOutcome,
     pub notices: Vec<String>,
     pub places: crate::views::sidebar::SidebarView,
+    pub bookmarks: cajonera_core::bookmarks::BookmarkLibrary,
 }
 
 fn load(
@@ -40,15 +41,19 @@ fn load(
     let mut config = None;
     let mut recovery = None;
     let mut snapshot = None;
-    let mut favorites: Vec<PathBuf> = Vec::new();
+    let mut bookmarks = cajonera_core::bookmarks::BookmarkLibrary::default();
     if let Some(paths) = &paths {
         options.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
         let file = ConfigFile::load(paths.config_file());
         notices.extend(file.issues().iter().take(4).map(ToString::to_string));
         mode = restore_mode(file.config());
-        favorites = file.config().favorites.paths().to_vec();
         config = Some(file);
+        bookmarks = if paths.bookmarks_file().exists() {
+            cajonera_core::bookmarks::BookmarkStore::new(paths.bookmarks_file()).load_or_default()
+        } else {
+            cajonera_core::bookmarks::BookmarkLibrary::starter()
+        };
         match Journal::recover(paths.state_dir()) {
             Ok(journal) => recovery = Some(journal),
             Err(error) => notices.push(format!("Could not read the operation journal: {error}")),
@@ -67,7 +72,7 @@ fn load(
         None => session::restore_from_toml(None, mode, &home),
     };
     open_requested_folder(&mut outcome.workspace, restored, requested);
-    let places = crate::views::shell::discover_sidebar(&favorites);
+    let places = crate::views::shell::discover_sidebar();
     let core = wake
         .map(|w| CoreHandle::start(options, std::sync::Arc::new(crate::app::RuneWake(w))))
         .transpose()
@@ -82,6 +87,7 @@ fn load(
         outcome,
         notices,
         places,
+        bookmarks,
     })
 }
 

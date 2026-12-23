@@ -12,7 +12,6 @@ use cajonera_core::config::icon_overrides::{device_key, favorite_key};
 use cajonera_core::thumb::{DecodeLimits, ThumbClass, render_thumbnail};
 use rune::{FileDialogOptions, Pixels, Tx};
 
-use super::favorites;
 use crate::i18n::t;
 use crate::state::AppState;
 
@@ -226,10 +225,10 @@ pub(crate) fn reset_icon(s: &mut AppState, key: &str) -> bool {
     }
 }
 
-/// Rebuild both sidebar icon sources from the current config and volumes.
+/// Rebuild all sidebar icon sources from the current config and volumes.
 pub(crate) fn refresh_sidebar_icons(s: &mut AppState) {
     refresh_folder_icons(s);
-    favorites::rebuild_section(s);
+    super::sidebar_sections::rebuild_sections(s);
     let volumes = std::mem::take(&mut s.volumes);
     crate::poll::apply_volumes(s, &volumes);
     s.volumes = volumes;

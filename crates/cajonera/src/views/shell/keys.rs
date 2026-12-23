@@ -178,9 +178,6 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     let cursor_kind = cursor.as_ref().and_then(|path| s.entry_kind(path));
     let cursor_dir = cursor_kind.is_some_and(cajonera_core::EntryKind::is_dir);
     let cursor_file = matches!(cursor_kind, Some(cajonera_core::EntryKind::File));
-    let cursor_favorite = cursor
-        .as_ref()
-        .is_some_and(|path| super::favorites::is_favorite(s, path));
     let cursor_icon_key = cursor
         .as_ref()
         .and_then(|path| super::icon_overrides::favorite_icon_key(path));
@@ -301,21 +298,33 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             MenuCmd::Delete,
         ),
         MenuItemView::separator(),
-        menu_entry(
-            "favorite",
-            if cursor_favorite {
-                t("ops.remove_favorite")
-            } else {
-                t("ops.add_favorite")
-            },
-            None,
-            cursor_dir,
-            cursor_favorite,
-            false,
-            MenuCmd::ToggleFavorite,
-        ),
     ];
     if cursor_dir {
+        if let Some(cursor_path) = cursor.as_deref() {
+            for section in super::sidebar_sections::sections_of(s) {
+                let pinned = super::sidebar_sections::contains_path(s, &section.id, cursor_path);
+                let label = if pinned {
+                    t_args(
+                        "sidebar.remove_from_section",
+                        &[("name", section.name.clone())],
+                    )
+                } else {
+                    t_args("sidebar.add_to_section", &[("name", section.name.clone())])
+                };
+                items.push(
+                    menu_entry(
+                        &format!("section-toggle-{}", section.id),
+                        label,
+                        None,
+                        true,
+                        pinned,
+                        false,
+                        MenuCmd::ToggleSectionFolder,
+                    )
+                    .arg(section.id),
+                );
+            }
+        }
         items.push(menu_entry(
             "change-icon",
             t("ops.change_icon"),
@@ -403,6 +412,25 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     MenuView { title: None, items }
 }
 
+/// Strip a Windows verbatim drive prefix (`\\?\C:\...` -> `C:\...`) so Rune's
+/// `text/uri-list` encoder accepts the path instead of dropping it.
+#[cfg(windows)]
+pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+#[cfg(not(windows))]
+pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
 /// The OS receives ordinary file URIs. Only the still-owned local cut may move files.
 fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
     use std::sync::{
@@ -421,14 +449,18 @@ fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
     s.clipboard_owner = Some(owned.clone());
     let signal = owned.clone();
     let wake = s.wake.clone();
-    let offer = rune::ClipboardOffer::new()
-        .files(s.clipboard.sources.clone())
-        .on_lost(move || {
-            signal.store(false, Ordering::Release);
-            if let Some(wake) = wake {
-                wake();
-            }
-        });
+    let files: Vec<PathBuf> = s
+        .clipboard
+        .sources
+        .iter()
+        .map(|p| clipboard_uri_path(p))
+        .collect();
+    let offer = rune::ClipboardOffer::new().files(files).on_lost(move || {
+        signal.store(false, Ordering::Release);
+        if let Some(wake) = wake {
+            wake();
+        }
+    });
     tx.copy_formats_then(offer, move |s: &mut AppState, result, _| {
         if let Err(error) = result
             && s.clipboard_owner
@@ -454,7 +486,14 @@ fn paste_files(s: &mut AppState, tx: &mut Tx) {
         {
             return;
         }
-        s.accept_files(content.files());
+        let files = content.files();
+        if !(files.is_empty()
+            && content.is_empty()
+            && s.owns_clipboard()
+            && !s.clipboard.is_empty())
+        {
+            s.accept_files(files);
+        }
         s.paste();
     });
 }
@@ -572,9 +611,40 @@ pub(super) fn run_menu_cmd_on(
         }
         MenuCmd::Refresh => s.reload(),
         MenuCmd::ClearClipboard => s.clear_clipboard(),
-        MenuCmd::ToggleFavorite => {
-            if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
-                super::favorites::toggle_favorite(s, &path);
+        MenuCmd::NewSidebarSection => {
+            super::sidebar_sections::open_new_section_dialog(s, tx);
+        }
+        MenuCmd::RenameSidebarSection => {
+            if let Some(raw) = arg {
+                super::sidebar_sections::open_rename_section_dialog(s, raw.to_owned(), tx);
+            }
+        }
+        MenuCmd::DeleteSidebarSection => {
+            if let Some(raw) = arg {
+                super::sidebar_sections::request_delete_section(s, raw);
+            }
+        }
+        MenuCmd::MoveSidebarSectionUp => {
+            if let Some(raw) = arg {
+                super::sidebar_sections::move_section_by(s, raw, -1);
+            }
+        }
+        MenuCmd::MoveSidebarSectionDown => {
+            if let Some(raw) = arg {
+                super::sidebar_sections::move_section_by(s, raw, 1);
+            }
+        }
+        MenuCmd::ToggleSectionFolder => {
+            if let (Some(raw), Some(path)) = (
+                arg,
+                target.map(Path::to_path_buf).or_else(|| cursor_path(s)),
+            ) {
+                super::sidebar_sections::toggle_folder(s, raw, &path);
+            }
+        }
+        MenuCmd::RemoveSectionFolder => {
+            if let (Some(raw), Some(path)) = (arg, target) {
+                super::sidebar_sections::remove_folder(s, raw, path);
             }
         }
         MenuCmd::OpenTarget => {
@@ -699,6 +769,16 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::EjectDevice => {
             if let (Some(mount), Some(source)) = (target, arg) {
                 super::devices::request_eject(s, mount, PathBuf::from(source));
+            }
+        }
+        MenuCmd::RenameBookmarkCollection => {
+            if let Some(name) = arg {
+                super::bookmarks::open_rename_collection_dialog(s, name.to_owned());
+            }
+        }
+        MenuCmd::DeleteBookmarkCollection => {
+            if let Some(name) = arg {
+                super::bookmarks::delete_collection(s, name);
             }
         }
     }
@@ -849,6 +929,7 @@ pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mu
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::Rename(path),
         text: edit,
+        icon: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -857,6 +938,7 @@ pub(super) fn open_name_dialog(s: &mut AppState, kind: NameKind, tx: &mut Tx) {
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind,
         text: rune::TextEdit::default(),
+        icon: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -866,6 +948,27 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         return;
     };
     let name = dialog.text.text.trim().to_owned();
+    if matches!(
+        dialog.kind,
+        NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_)
+    ) {
+        if name.is_empty() || name.contains('\0') {
+            s.set_status(t_args("ops.invalid_name", &[("name", name)]));
+            return;
+        }
+        match dialog.kind {
+            NameKind::NewSidebarSection => {
+                super::sidebar_sections::create_section_with_icon(s, &name, dialog.icon.as_deref());
+            }
+            NameKind::RenameSidebarSection(id) => {
+                super::sidebar_sections::update_section(s, &id, &name, dialog.icon.as_deref());
+            }
+            _ => unreachable!(),
+        }
+        s.shell.overlays.name_dialog = None;
+        focus_file_view(s, tx);
+        return;
+    }
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
         s.set_status(t_args("ops.invalid_name", &[("name", name)]));
         return;
@@ -886,6 +989,7 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         NameKind::NewFile => {
             s.create_file(&name);
         }
+        NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_) => unreachable!(),
     }
     s.shell.overlays.name_dialog = None;
     focus_file_view(s, tx);
@@ -904,6 +1008,7 @@ pub(super) fn request_delete(s: &mut AppState) {
         confirm: t("delete.confirm"),
         action: ConfirmCmd::DeleteSelection,
         targets,
+        arg: None,
     });
 }
 
@@ -1293,6 +1398,9 @@ pub(super) fn focus_active_tab(state: &AppState, tx: &mut Tx) {
 /// Focus is handed back explicitly for surfaces that are keyed by state rather than
 /// by an element trigger (dialogs, the search panel), so Escape never drops it.
 pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
+    if state.bookmarks.dismiss_dialog() {
+        return true;
+    }
     if !state.shell.overlays.window.visible && state.shell.overlays.preferences.take().is_some() {
         return true;
     }
@@ -1358,6 +1466,10 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if search_open {
         state.clear_search();
         tx.focus("toolbar/search", true);
+        return true;
+    }
+    if state.exit_kind() {
+        focus_file_view(state, tx);
         return true;
     }
     false

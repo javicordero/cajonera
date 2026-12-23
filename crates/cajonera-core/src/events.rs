@@ -7,7 +7,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use crate::ids::{Generation, OpId, PaneId, SearchId};
+use crate::clean::{CleanItem, CleanMode, CleanScanOutcome, CleanScanProgress, HeavyItem};
+use crate::ids::{CleanScanId, Generation, OpId, PaneId, SearchId};
 use crate::model::{DirStats, EntryId, EntryKind, FileEntry, MetaState, MimeInfo, SortSpec};
 
 /// Typed filesystem error. Clones preserve the kind and message of the underlying IO error.
@@ -350,6 +351,27 @@ pub enum Command {
     CancelSearch {
         id: SearchId,
     },
+    StartCleanScan {
+        id: CleanScanId,
+        generation: Generation,
+    },
+    CancelCleanScan {
+        id: CleanScanId,
+    },
+    StartHeavyScan {
+        id: CleanScanId,
+        generation: Generation,
+    },
+    CancelHeavyScan {
+        id: CleanScanId,
+    },
+    /// Clean the contents of the selected cache/temp directories through `fsops`,
+    /// collecting children off the UI thread with progress and cancellation.
+    CleanTargets {
+        id: OpId,
+        targets: Vec<PathBuf>,
+        mode: CleanMode,
+    },
     Thumb {
         key: ThumbKey,
         source: PathBuf,
@@ -361,6 +383,11 @@ pub enum Command {
     ThumbPath {
         source: PathBuf,
         class: ThumbClass,
+        generation: Generation,
+    },
+    /// Cancel every queued thumbnail request older than `generation` (scroll jump,
+    /// directory change or icon-size change).
+    CancelThumbsBefore {
         generation: Generation,
     },
     RefreshVolumes,
@@ -415,7 +442,9 @@ pub enum UiEvent {
     ThumbReady {
         generation: Generation,
         key: ThumbKey,
-        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
         size: u32,
     },
     SearchBatch {
@@ -427,6 +456,31 @@ pub enum UiEvent {
         id: SearchId,
         generation: Generation,
         outcome: SearchOutcome,
+    },
+    CleanScanProgress {
+        id: CleanScanId,
+        generation: Generation,
+        progress: CleanScanProgress,
+    },
+    CleanScanItem {
+        id: CleanScanId,
+        generation: Generation,
+        item: CleanItem,
+    },
+    CleanScanDone {
+        id: CleanScanId,
+        generation: Generation,
+        outcome: CleanScanOutcome,
+    },
+    HeavyScanItem {
+        id: CleanScanId,
+        generation: Generation,
+        item: HeavyItem,
+    },
+    HeavyScanDone {
+        id: CleanScanId,
+        generation: Generation,
+        outcome: CleanScanOutcome,
     },
     VolumesChanged(Vec<Volume>),
     Toast(Toast),

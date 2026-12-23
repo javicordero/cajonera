@@ -101,6 +101,8 @@ pub struct ToolbarView {
     pub search: SearchField,
     /// Active file view mode.
     pub view: ViewMode,
+    /// View-only grouping by file kind in Icons view.
+    pub group_by_kind: bool,
     /// Narrow window: the view switcher folds into the overflow menu.
     pub narrow: bool,
     /// Overflow menu open.
@@ -130,6 +132,7 @@ impl ToolbarView {
             path: breadcrumbs::BreadcrumbsView::sample(),
             search: SearchField::default(),
             view: ViewMode::Details,
+            group_by_kind: false,
             narrow: false,
             overflow_open: false,
             show_split: true,
@@ -324,6 +327,19 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
 
     if !m.narrow && !m.split_active {
         bar = bar.child(view_switcher(m, appearance));
+        if m.view == ViewMode::Icons {
+            bar = bar.child(
+                super::icon_button(
+                    appearance,
+                    &icons::GROUP_BY_KIND,
+                    Some(t("view.group_by_kind")),
+                    true,
+                    m.group_by_kind,
+                    |s, _| s.toggle_group_by_kind(),
+                )
+                .key("toolbar/group-by-kind"),
+            );
+        }
     }
 
     let layouts_key = if !m.split_active {
@@ -479,6 +495,53 @@ fn search_field(
             .focus_ring(1.0, 1.0, p.focus_ring.ink())
             .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.active_toolbar_mut()?.search.query))
             .on_input_change(|s: &mut AppState, _| s.query_changed())
+            .on_key_preview(|s: &mut AppState, ev: &rune::KeyEvent, tx: &mut Tx| {
+                if s.search.is_none() || s.search_rows().is_empty() {
+                    return false;
+                }
+                match &ev.key {
+                    rune::Key::Down | rune::Key::PageDown => {
+                        if let Some(row) = crate::search_results::first_hit_row(s.search_rows())
+                            && let Some(key) = s
+                                .search
+                                .as_mut()
+                                .and_then(|search| search.set_cursor_row(row))
+                        {
+                            tx.focus("search/results", true);
+                            tx.scroll_into_view_in("search/rows", key);
+                            return true;
+                        }
+                        false
+                    }
+                    rune::Key::Up | rune::Key::PageUp => {
+                        if let Some(row) = crate::search_results::last_hit_row(s.search_rows())
+                            && let Some(key) = s
+                                .search
+                                .as_mut()
+                                .and_then(|search| search.set_cursor_row(row))
+                        {
+                            tx.focus("search/results", true);
+                            tx.scroll_into_view_in("search/rows", key);
+                            return true;
+                        }
+                        false
+                    }
+                    rune::Key::Enter if (ev.mods.ctrl || ev.mods.cmd) && !ev.mods.alt => {
+                        let hit_index = s.search.as_ref().and_then(|search| {
+                            search
+                                .cursor_row()
+                                .or_else(|| crate::search_results::first_hit_row(&search.rows))
+                                .and_then(|row| search.rows.get(row)?.hit_index())
+                        });
+                        if let Some(hit_index) = hit_index {
+                            s.open_search_hit_in_new_tab(hit_index);
+                            return true;
+                        }
+                        false
+                    }
+                    _ => false,
+                }
+            })
             .on_escape(|s: &mut AppState, _| s.clear_search())
             .on_submit(|s: &mut AppState, tx| {
                 if s.recursive_search {
@@ -598,6 +661,7 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             .on_press(move |s: &mut AppState, tx: &mut Tx| {
                 match action {
                     MenuAction::View(mode) => s.set_view_mode(mode),
+                    MenuAction::GroupByKind => s.toggle_group_by_kind(),
                     MenuAction::Split => {
                         tx.animated();
                         s.toggle_split();
@@ -649,6 +713,15 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             t(mode.label_key()),
             m.view == mode,
             MenuAction::View(mode),
+        ));
+    }
+    if m.view == ViewMode::Icons {
+        menu = menu.child(item(
+            "group-by-kind",
+            &icons::GROUP_BY_KIND,
+            t("view.group_by_kind"),
+            m.group_by_kind,
+            MenuAction::GroupByKind,
         ));
     }
     menu = menu.child(super::hairline(p.border_subtle.ink()));
@@ -1152,6 +1225,7 @@ mod tests {
 #[derive(Clone, Copy)]
 enum MenuAction {
     View(ViewMode),
+    GroupByKind,
     Split,
     Layouts,
     Preview,
