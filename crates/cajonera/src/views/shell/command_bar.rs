@@ -228,7 +228,7 @@ pub(super) fn view(
     let more_key = format!("pane/{pane_id}/command-bar/more");
 
     let new_btn = dropdown_button(
-        "command-bar/new".to_owned(),
+        "new".to_owned(),
         t("command_bar.new"),
         &icons::PLUS_CIRCLE,
         (!compact).then(|| t("command_bar.new")),
@@ -245,7 +245,7 @@ pub(super) fn view(
     );
 
     let more_btn = dropdown_button(
-        "command-bar/more".to_owned(),
+        "more".to_owned(),
         t("command_bar.more"),
         &icons::MORE,
         None,
@@ -280,7 +280,7 @@ pub(super) fn view(
         .child(new_btn)
         .child(sep)
         .child(cmd_button(
-            "command-bar/cut",
+            "cut",
             &icons::CUT,
             t("ops.cut"),
             has_selection,
@@ -288,7 +288,7 @@ pub(super) fn view(
             MenuCmd::Cut,
         ))
         .child(cmd_button(
-            "command-bar/copy",
+            "copy",
             &icons::COPY,
             t("ops.copy"),
             has_selection,
@@ -296,7 +296,7 @@ pub(super) fn view(
             MenuCmd::Copy,
         ))
         .child(cmd_button(
-            "command-bar/paste",
+            "paste",
             &icons::PASTE,
             t("ops.paste"),
             true,
@@ -304,7 +304,7 @@ pub(super) fn view(
             MenuCmd::Paste,
         ))
         .child(cmd_button(
-            "command-bar/rename",
+            "rename",
             &icons::RENAME,
             t("ops.rename"),
             single,
@@ -312,7 +312,7 @@ pub(super) fn view(
             MenuCmd::Rename,
         ))
         .child(cmd_button(
-            "command-bar/share",
+            "share",
             &icons::SHARE,
             share_label,
             share_enabled,
@@ -320,7 +320,7 @@ pub(super) fn view(
             MenuCmd::Share,
         ))
         .child(cmd_button(
-            "command-bar/trash",
+            "trash",
             &icons::TRASH,
             t("ops.trash"),
             has_selection,
@@ -328,7 +328,7 @@ pub(super) fn view(
             MenuCmd::Trash,
         ))
         .child(cmd_button(
-            "command-bar/properties",
+            "properties",
             &icons::WRENCH,
             t("ops.properties"),
             true,
@@ -449,29 +449,29 @@ mod tests {
                 let _ = rt.frame(0.0);
 
                 for key in [
-                    "command-bar",
-                    "command-bar/new",
-                    "command-bar/cut",
-                    "command-bar/copy",
-                    "command-bar/paste",
-                    "command-bar/rename",
-                    "command-bar/share",
-                    "command-bar/trash",
-                    "command-bar/properties",
-                    "command-bar/more",
+                    "pane/0/command-bar",
+                    "pane/0/command-bar/new",
+                    "pane/0/command-bar/cut",
+                    "pane/0/command-bar/copy",
+                    "pane/0/command-bar/paste",
+                    "pane/0/command-bar/rename",
+                    "pane/0/command-bar/share",
+                    "pane/0/command-bar/trash",
+                    "pane/0/command-bar/properties",
+                    "pane/0/command-bar/more",
                 ] {
                     assert!(rt.presented(key).is_some(), "missing {key}");
                 }
 
-                let bar = rt.presented("command-bar").unwrap().0;
-                let more = rt.presented("command-bar/more").unwrap().0;
+                let bar = rt.presented("pane/0/command-bar").unwrap().0;
+                let more = rt.presented("pane/0/command-bar/more").unwrap().0;
                 assert!(
                     more[0] + more[2] <= bar[0] + bar[2],
                     "more button stays inside command bar: more={more:?} bar={bar:?}"
                 );
 
-                // Click `+ New ⌄` and confirm its dropdown opens with New Folder and New File.
-                let new_rect = rt.presented("command-bar/new").unwrap().0;
+                // Click `+ New ⌄` and confirm its dropdown opens anchored right below it.
+                let new_rect = rt.presented("pane/0/command-bar/new").unwrap().0;
                 let (cx, cy) = (
                     new_rect[0] + new_rect[2] / 2.0,
                     new_rect[1] + new_rect[3] / 2.0,
@@ -480,6 +480,17 @@ mod tests {
                 rt.pointer_up(cx, cy);
                 let _ = rt.frame(1.0 / 60.0);
                 let _ = rt.frame(2.0 / 60.0);
+                let point = rt
+                    .state
+                    .shell
+                    .overlays
+                    .menu_point
+                    .expect("new dropdown must anchor to the button, not top-right fallback");
+                assert!(
+                    (point.0 - new_rect[0]).abs() < 1.0
+                        && (point.1 - (new_rect[1] + new_rect[3] + 2.0)).abs() < 1.0,
+                    "unexpected anchor point {point:?} for button {new_rect:?}"
+                );
                 let menu = rt
                     .state
                     .shell
@@ -490,6 +501,15 @@ mod tests {
                 let keys: Vec<&str> = menu.items.iter().map(|i| i.key.as_str()).collect();
                 assert_eq!(keys, ["new-folder", "new-file"]);
                 assert!(rt.presented("menu/new-folder").is_some());
+                let menu_rect = rt.presented("overlay/menu").expect("menu presented").0;
+                assert!(
+                    (menu_rect[0] - new_rect[0]).abs() < 2.0,
+                    "menu left edge aligns with button: menu={menu_rect:?} new={new_rect:?}"
+                );
+                assert!(
+                    menu_rect[1] >= new_rect[1] + new_rect[3],
+                    "menu opens below button: menu={menu_rect:?} new={new_rect:?}"
+                );
             })
             .expect("spawn test thread")
             .join()
@@ -508,8 +528,11 @@ mod tests {
                 };
                 let mut rt = Runtime::new(state, render_shell, (420.0, 760.0), Env::new(true, 1.0));
                 let _ = rt.frame(0.0);
-                let bar = rt.presented("command-bar").expect("bar present").0;
-                let more = rt.presented("command-bar/more").expect("more present").0;
+                let bar = rt.presented("pane/0/command-bar").expect("bar present").0;
+                let more = rt
+                    .presented("pane/0/command-bar/more")
+                    .expect("more present")
+                    .0;
                 assert!(
                     more[0] + more[2] <= bar[0] + bar[2] + 0.5,
                     "more button stays inside narrow command bar: more={more:?} bar={bar:?}"
