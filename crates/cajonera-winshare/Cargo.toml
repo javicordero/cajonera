@@ -1,0 +1,25 @@
+[package]
+name = "cajonera-winshare"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Isolated Windows Share UI bridge (IDataTransferManagerInterop) for Cajonera."
+
+[target.'cfg(windows)'.dependencies]
+dunce.workspace = true
+windows = { workspace = true, features = [
+    "ApplicationModel_DataTransfer",
+    "Foundation",
+    "Foundation_Collections",
+    "Storage",
+    "Storage_Search",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-collections.workspace = true
+
+[lints]
+workspace = true

@@ -90,6 +90,8 @@ pub enum MenuCmd {
     Paste,
     /// Rename the single selected entry.
     Rename,
+    /// Open the system share sheet for the selected files (Windows).
+    Share,
     /// Move the selection to the trash.
     Trash,
     /// Throw the selection into the trash through the desktop overlay game.
@@ -614,6 +616,7 @@ impl ShellView {
 pub(crate) mod bookmarks;
 pub(crate) mod cascade;
 pub mod clean;
+mod command_bar;
 pub(crate) mod devices;
 pub(crate) mod icon_overrides;
 mod keys;

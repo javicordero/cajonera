@@ -222,11 +222,15 @@ pub(super) fn pane_view(
         // Mouse buttons 8/9 inside this pane: back/forward in this pane's
         // own history (the press activates the pane first).
         .on_button(move |s: &mut AppState, button, _tx| mouse_nav_pane(s, id, button));
+    let searching = pane.active && s.search.is_some();
     view = view.child(toolbar::toolbar(
         &pane.toolbar,
         s.recursive_search,
         appearance,
     ));
+    if !searching {
+        view = view.child(command_bar::view(s, pane, appearance, narrow));
+    }
     let content = pane_content(s, pane, appearance, narrow);
     view.child(if pane.active {
         content

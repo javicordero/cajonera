@@ -39,6 +39,23 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
     }
 }
 
+/// Open a command-bar dropdown menu anchored at `point`, returning focus to `trigger`.
+pub(super) fn open_command_menu(
+    s: &mut AppState,
+    menu: MenuView,
+    point: Option<(f32, f32)>,
+    trigger: String,
+    tx: &mut Tx,
+) {
+    s.throw.source = None;
+    if let Some(first) = menu.items.iter().find(|item| item.enabled) {
+        tx.focus_when_shown(format!("menu/{}", first.key), true);
+    }
+    s.shell.overlays.menu = Some(menu);
+    s.shell.overlays.menu_point = point;
+    s.shell.overlays.menu_trigger = Some(trigger);
+}
+
 /// Open the context menu at a window point (None anchors it top right).
 pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx: &mut Tx) {
     s.throw.source = None;
@@ -269,6 +286,15 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             false,
             MenuCmd::Rename,
+        ),
+        menu_entry(
+            "share",
+            t("ops.share"),
+            None,
+            cfg!(windows) && selection > 0,
+            false,
+            false,
+            MenuCmd::Share,
         ),
         menu_entry(
             "trash",
@@ -543,6 +569,24 @@ pub(super) fn run_menu_cmd_on(
             paste_files(s, tx);
         }
         MenuCmd::Rename => open_rename_dialog(s, tx),
+        MenuCmd::Share => {
+            #[cfg(windows)]
+            {
+                let paths = match target {
+                    Some(path) => vec![path.to_path_buf()],
+                    None => s.selection_in_order(),
+                };
+                if !paths.is_empty()
+                    && let Err(error) = cajonera_winshare::share_paths(&paths)
+                {
+                    s.push_toast(t_args("ops.share_failed", &[("error", error.to_string())]));
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                s.push_toast(t("ops.share_unavailable"));
+            }
+        }
         MenuCmd::Trash => {
             s.trash_selection();
         }

@@ -636,6 +636,7 @@ name = "cajonera"
 version = "0.2.0"
 dependencies = [
  "cajonera-core",
+ "cajonera-winshare",
  "fastrand",
  "freedesktop-icons",
  "human_bytes",
@@ -700,6 +701,15 @@ dependencies = [
  "xattr",
  "xdg 3.0.0",
  "zbus 6.6.0",
+]
+
+[[package]]
+name = "cajonera-winshare"
+version = "0.2.0"
+dependencies = [
+ "dunce",
+ "windows",
+ "windows-collections",
 ]
 
 [[package]]
