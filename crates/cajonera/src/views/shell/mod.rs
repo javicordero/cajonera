@@ -3303,4 +3303,83 @@ mod tests {
             );
         });
     }
+    #[test]
+    fn inactive_pane_takes_the_first_click_double_click_and_drag() {
+        on_big_stack(|| {
+            let tree = TempTree::new("inactive-first-press");
+            let root = tree.path().to_path_buf();
+            let folder = root.join("sub");
+            std::fs::create_dir_all(&folder).unwrap();
+            let file = root.join("a.txt");
+            std::fs::write(&file, b"hello").unwrap();
+            let mut listing = vec![entry(0, folder.clone()), entry(1, file.clone())];
+            listing[0].kind = cajonera_core::EntryKind::Dir;
+
+            let mut state = drag_state(&root, listing.clone());
+            let first = state.active_pane_id().unwrap();
+            let second = state
+                .workspace
+                .split_active(
+                    cajonera_core::SplitAxis::Horizontal,
+                    0.5,
+                    &root,
+                    cajonera_core::ViewMode::Details,
+                )
+                .expect("second pane");
+            let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            files.change_directory(root.clone(), listing);
+            state.files.insert(second, files);
+            keys::activate_pane(&mut state, first.0);
+            state.sync_shell();
+            let mut rt = runtime_with(state);
+
+            // A toolbar button of the other pane works on the first press.
+            rt.click(&format!("pane/{}/toolbar/layouts", second.0));
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.active_pane_id(), Some(second));
+            assert!(
+                rt.find("layouts-popover").is_some(),
+                "popover opens at once"
+            );
+            rt.update(|s, _| s.shell.overlays.layouts_open = false);
+            let _ = rt.frame(0.5);
+
+            // A row drags straight out of the pane without the keyboard.
+            // The rows of the unfocused pane are keyed by path under its box.
+            let row = |rt: &Runtime<AppState>, name: &str| {
+                let pane = format!("pane%2F{}", first.0);
+                let el = rt
+                    .elements()
+                    .into_iter()
+                    .find(|el| el.path.contains(&pane) && el.path.ends_with(name))
+                    .unwrap_or_else(|| panic!("missing row {name}"));
+                let [x, y, w, h] = el.target;
+                (x + w * 0.5, y + h * 0.5)
+            };
+            let (x, y) = row(&rt, "a.txt");
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 30.0, y);
+            let _ = rt.frame(0.016);
+            assert!(rt.is_app_dragging(), "the drag starts on the first press");
+            assert!(rt.state.drag.dragging.contains(&file));
+            assert_eq!(rt.state.active_pane_id(), Some(second));
+            rt.pointer_up(2.0, 2.0);
+            for _ in 0..4 {
+                let _ = rt.frame(0.1);
+            }
+            assert!(!rt.state.drag.is_active());
+
+            // A double click on a folder there opens it.
+            let (x, y) = row(&rt, "sub");
+            for _ in 0..2 {
+                rt.pointer_move(x, y);
+                rt.pointer_down(x, y);
+                let _ = rt.frame(0.016);
+                rt.pointer_up(x, y);
+                let _ = rt.frame(0.016);
+            }
+            assert_eq!(rt.state.active_pane_id(), Some(first));
+            assert_eq!(rt.state.pane(first).unwrap().nav.current, folder);
+        });
+    }
 }

@@ -437,6 +437,8 @@ pub trait FilesHost: 'static {
     fn view_focused(&self) -> bool;
     /// Opens a folder (navigate) or file (default app).
     fn open_path(&mut self, path: &Path, tx: &mut Tx);
+    /// A row was single-clicked, after the selection moved to it.
+    fn clicked(&mut self, _path: &Path, _tx: &mut Tx) {}
     /// Both halves of the pane at once, for keyboard and click handling.
     fn split_mut(&mut self) -> (&mut FilesState, &[FileEntry]);
     /// A column header was pressed; the view already updated its sort state.
@@ -1482,7 +1484,7 @@ pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
     })
 }
 
-fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
+pub(crate) fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
     let drag = s
         .file_drag_payload(path)
         .unwrap_or_else(|| crate::files_drag::FileDrag {

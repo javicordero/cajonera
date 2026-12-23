@@ -238,6 +238,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         if entries.iter().any(|e| e.path == press_path) {
             files.selection.click(&press_path, mods, entries);
         }
+        s.clicked(&press_path, tx);
     });
     let open_path = entry.path.clone();
     let menu_path = entry.path.clone();

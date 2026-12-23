@@ -1269,6 +1269,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             if entries.iter().any(|e| e.path == press_path) {
                 files.selection.click(&press_path, mods, entries);
             }
+            s.clicked(&press_path, tx);
         })
         .on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
         .on_secondary_press(move |s: &mut S, press, tx| {

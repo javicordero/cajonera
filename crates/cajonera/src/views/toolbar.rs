@@ -155,7 +155,7 @@ impl ToolbarView {
 /// One pane's toolbar, 44px tall (design §3.3).
 pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
-    let bar_key = if m.active {
+    let bar_key = if !m.split_active {
         "toolbar".to_owned()
     } else {
         format!("pane/{}/toolbar", m.pane_id)

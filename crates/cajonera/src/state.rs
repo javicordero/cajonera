@@ -336,6 +336,9 @@ pub struct AppState {
     pub drag: crate::files_drag::DragCascade,
     /// Target pane currently hovered while dragging another pane to swap.
     pub drag_pane_hover: Option<PaneId>,
+    /// Row clicked in a pane that then took the keyboard: a second click on it
+    /// completes the double click the view swap would otherwise split.
+    pub inactive_click: Option<(PaneId, PathBuf, std::time::Instant)>,
     /// Custom folder icons decoded off the UI thread.
     pub folder_icons: crate::views::shell::icon_overrides::FolderIcons,
     pub folder_icon_job:
@@ -2415,6 +2418,18 @@ impl FilesHost for AppState {
         _tx: &mut Tx,
     ) {
         crate::files_drag::drop_on_target(self, payload, target, copy);
+    }
+
+    fn clicked(&mut self, path: &Path, tx: &mut Tx) {
+        let Some((pane, clicked, at)) = self.inactive_click.take() else {
+            return;
+        };
+        if Some(pane) == self.active_pane_id()
+            && clicked == path
+            && at.elapsed() <= std::time::Duration::from_millis(500)
+        {
+            FilesHost::open_path(self, path, tx);
+        }
     }
 
     fn drag_session_started(&mut self, payload: &crate::files_drag::FileDrag, tx: &mut Tx) {

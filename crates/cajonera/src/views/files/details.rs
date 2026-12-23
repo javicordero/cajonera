@@ -508,6 +508,7 @@ fn row_el<S: FilesHost>(
         if entries.iter().any(|e| e.path == press_path) {
             files.selection.click(&press_path, mods, entries);
         }
+        s.clicked(&press_path, tx);
     });
     let open_path = entry.path.clone();
     r = r.on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx));

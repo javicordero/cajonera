@@ -350,10 +350,16 @@ pub(super) fn pane_view(
         )
         // A press anywhere inside switches the keyboard to this pane before the
         // pressed control runs, so toolbar actions always target the pane you used.
-        .on_any_press(move |s: &mut AppState, _button, press, tx| {
+        .on_any_press(move |s: &mut AppState, button, press, tx| {
             let inside =
                 press.x >= 0.0 && press.y >= 0.0 && press.x <= press.w && press.y <= press.h;
-            if inside {
+            // Activating swaps an inactive pane's file view for the live one,
+            // which would drop the element under the pointer mid-gesture. A
+            // primary press there waits for the release (or becomes a drag).
+            let in_files = button == rune::PointerButton::Primary
+                && press.y > metrics::TOOLBAR
+                && s.files.contains_key(&cajonera_core::PaneId(id));
+            if inside && !(in_files && s.active_pane_id() != Some(cajonera_core::PaneId(id))) {
                 if s.active_pane_id() != Some(cajonera_core::PaneId(id)) {
                     tx.animated();
                 }
@@ -434,7 +440,12 @@ pub(super) fn pane_content(
         let hover_dir = dir.clone();
         let drop_dir = dir;
         let anchor = format!("pane/{}/content", pane.id);
+        let id = pane.id;
         content = content
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                tx.animated();
+                activate_pane(s, id);
+            })
             .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
                 crate::files_drag::accepts_payload(payload, &accept_dir)
             })
@@ -703,6 +714,39 @@ fn inactive_entry_icon(
     files::entry_icon(files, entry, size)
 }
 
+/// Lets a row of a pane that does not have the keyboard be dragged straight
+/// away, carrying that pane's own selection.
+fn inactive_drag_source(el: El, pane: cajonera_core::PaneId, path: &std::path::Path) -> El {
+    let payload_path = path.to_path_buf();
+    let preview_path = path.to_path_buf();
+    let out_path = path.to_path_buf();
+    let payload = move |s: &AppState, path: &std::path::Path| {
+        files::FilesHost::file_drag_payload(s.files.get(&pane)?, path)
+    };
+    el.on_drag_payload(move |s: &AppState| payload(s, &payload_path).map(rune::DragPayload::new))
+        .drag_preview(move |s: &AppState| match s.files.get(&pane) {
+            Some(files) => files::drag_preview_pill(files, &preview_path),
+            None => rune::el(),
+        })
+        .on_payload_drag_start(|s: &mut AppState, payload, tx| {
+            if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
+                crate::files_drag::start_drag(s, drag, tx);
+            }
+        })
+        .on_payload_drag_end(|s: &mut AppState, _outcome, tx| {
+            crate::files_drag::end_drag(s);
+            tx.animated();
+        })
+        .drag_out(move |s: &AppState| {
+            let drag = payload(s, &out_path)?;
+            let mut item = rune::DragItem::new();
+            for source in drag.sources {
+                item = item.file(source);
+            }
+            Some(item.within_app())
+        })
+}
+
 fn inactive_grid_tile(
     s: &AppState,
     pane: cajonera_core::PaneId,
@@ -725,7 +769,6 @@ fn inactive_grid_tile(
     let cut = selection.is_cut(&entry.path);
     let name = entry.display_name().into_owned();
     let press_path = entry.path.clone();
-    let open_path = entry.path.clone();
     let menu_path = entry.path.clone();
 
     let mut tile = col()
@@ -743,21 +786,17 @@ fn inactive_grid_tile(
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            tx.animated();
             activate_pane(s, pane.0);
+            if tx.mods() == rune::Mods::NONE {
+                s.inactive_click = Some((pane, press_path.clone(), std::time::Instant::now()));
+            }
             if let Some(files) = s.files.get_mut(&pane) {
                 let mods = tx.mods();
                 let (state, entries) = files.split_mut();
                 if entries.iter().any(|entry| entry.path == press_path) {
                     state.selection.click(&press_path, mods, entries);
                 }
-            }
-        })
-        .on_double_press(move |s: &mut AppState, _: &mut Tx| {
-            activate_pane(s, pane.0);
-            if s.entry_kind(&open_path) == Some(cajonera_core::EntryKind::Dir) {
-                s.open_path(pane, open_path.clone(), true);
-            } else {
-                s.open_external(&open_path);
             }
         })
         .on_secondary_press(move |s: &mut AppState, press, tx| {
@@ -781,6 +820,7 @@ fn inactive_grid_tile(
         };
         tile = tile.fill(fill.ink());
     }
+    tile = inactive_drag_source(tile, pane, &entry.path);
     if is_drop_target {
         tile = tile.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
@@ -896,7 +936,6 @@ pub(super) fn inactive_row(
         .map(|m| files::format_modified(Some(m)))
         .unwrap_or_default();
     let press_path = entry.path.clone();
-    let open_path = entry.path.clone();
     let menu_path = entry.path.clone();
 
     let mut line = row()
@@ -913,21 +952,17 @@ pub(super) fn inactive_row(
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            tx.animated();
             activate_pane(s, pane.0);
+            if tx.mods() == rune::Mods::NONE {
+                s.inactive_click = Some((pane, press_path.clone(), std::time::Instant::now()));
+            }
             if let Some(files) = s.files.get_mut(&pane) {
                 let mods = tx.mods();
                 let (state, entries) = files.split_mut();
                 if entries.iter().any(|entry| entry.path == press_path) {
                     state.selection.click(&press_path, mods, entries);
                 }
-            }
-        })
-        .on_double_press(move |s: &mut AppState, _: &mut Tx| {
-            activate_pane(s, pane.0);
-            if s.entry_kind(&open_path) == Some(cajonera_core::EntryKind::Dir) {
-                s.open_path(pane, open_path.clone(), true);
-            } else {
-                s.open_external(&open_path);
             }
         })
         .on_secondary_press(move |s: &mut AppState, press, tx| {
@@ -951,6 +986,7 @@ pub(super) fn inactive_row(
         };
         line = line.fill(fill.ink());
     }
+    line = inactive_drag_source(line, pane, &entry.path);
     if is_drop_target {
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
