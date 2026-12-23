@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 use image::ImageFormat;
+use resvg::{tiny_skia, usvg};
 use sha2::{Digest, Sha256};
 
 use crate::config::atomic_write;
@@ -92,29 +93,34 @@ impl PreviewFetcher for SystemPreviewFetcher {
         let connect_secs = timeout.as_secs().clamp(1, 3).to_string();
         let max_size_str = max_bytes.to_string();
 
+        let mut args = vec![
+            "--silent".to_owned(),
+            "--show-error".to_owned(),
+            "--fail".to_owned(),
+            "--location".to_owned(),
+            "--max-redirs".to_owned(),
+            "3".to_owned(),
+            "--connect-timeout".to_owned(),
+            connect_secs,
+            "--max-time".to_owned(),
+            secs,
+            "--proto".to_owned(),
+            "=http,https".to_owned(),
+            "--proto-redir".to_owned(),
+            "=http,https".to_owned(),
+            "--user-agent".to_owned(),
+            "Cajonera/0.2".to_owned(),
+        ];
+        let is_html_cap = max_bytes == MAX_HTML_BYTES;
+        if !is_html_cap {
+            args.push("--max-filesize".to_owned());
+            args.push(max_size_str);
+        }
+        args.push("--".to_owned());
+        args.push(validated);
+
         let mut child = Command::new("curl")
-            .args([
-                "--silent",
-                "--show-error",
-                "--fail",
-                "--location",
-                "--max-redirs",
-                "3",
-                "--connect-timeout",
-                &connect_secs,
-                "--max-time",
-                &secs,
-                "--max-filesize",
-                &max_size_str,
-                "--proto",
-                "=http,https",
-                "--proto-redir",
-                "=http,https",
-                "--user-agent",
-                "Cajonera/0.2",
-                "--",
-                &validated,
-            ])
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -126,23 +132,35 @@ impl PreviewFetcher for SystemPreviewFetcher {
             .take()
             .ok_or_else(|| PreviewError::Network("missing stdout pipe".into()))?;
         let mut buf = Vec::new();
-        let cap = max_bytes.saturating_add(1) as u64;
+        let cap = if is_html_cap {
+            max_bytes as u64
+        } else {
+            max_bytes.saturating_add(1) as u64
+        };
         stdout
             .by_ref()
             .take(cap)
             .read_to_end(&mut buf)
             .map_err(|err| PreviewError::Network(err.to_string()))?;
 
-        if buf.len() > max_bytes {
+        if !is_html_cap && buf.len() > max_bytes {
             let _ = child.kill();
             let _ = child.wait();
             return Err(PreviewError::TooLarge { limit: max_bytes });
+        }
+        if is_html_cap && buf.len() >= max_bytes {
+            let _ = child.kill();
         }
 
         let status = child
             .wait()
             .map_err(|err| PreviewError::Network(err.to_string()))?;
-        if !status.success() {
+        if !is_html_cap && !status.success() {
+            return Err(PreviewError::Network(format!(
+                "curl exited with status {status}"
+            )));
+        }
+        if is_html_cap && buf.is_empty() {
             return Err(PreviewError::Network(format!(
                 "curl exited with status {status}"
             )));
@@ -294,20 +312,56 @@ impl BookmarkPreviewCache {
     }
 }
 
-/// Decode an image (PNG, JPEG, WebP, GIF, ICO, BMP) and resize it into a bounded
-/// PNG thumbnail suitable for bookmark cards.
+/// Decode an image (PNG, JPEG, WebP, GIF, ICO, BMP, or SVG) and resize it
+/// into a bounded PNG thumbnail suitable for bookmark cards.
 pub fn normalize_preview_image(raw: &[u8]) -> Option<Vec<u8>> {
-    let img = image::load_from_memory(raw).ok()?;
-    if img.width() == 0 || img.height() == 0 {
+    if let Ok(img) = image::load_from_memory(raw)
+        && img.width() > 0
+        && img.height() > 0
+    {
+        let resized = if img.width() > PREVIEW_MAX_WIDTH || img.height() > PREVIEW_MAX_HEIGHT {
+            img.thumbnail(PREVIEW_MAX_WIDTH, PREVIEW_MAX_HEIGHT)
+        } else {
+            img
+        };
+        let mut out = std::io::Cursor::new(Vec::new());
+        resized.write_to(&mut out, ImageFormat::Png).ok()?;
+        return Some(out.into_inner());
+    }
+
+    render_svg_preview(raw)
+}
+
+fn render_svg_preview(raw: &[u8]) -> Option<Vec<u8>> {
+    let options = usvg::Options::default();
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_href, _options, _resolvers| None),
+        },
+        ..usvg::Resolvers::default()
+    };
+    let tree = usvg::Tree::from_data(raw, &options, &resolvers).ok()?;
+    let size = tree.size();
+    let (width, height) = (size.width(), size.height());
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }
-    let resized = if img.width() > PREVIEW_MAX_WIDTH || img.height() > PREVIEW_MAX_HEIGHT {
-        img.thumbnail(PREVIEW_MAX_WIDTH, PREVIEW_MAX_HEIGHT)
-    } else {
-        img
-    };
+    let scale = (PREVIEW_MAX_WIDTH as f32 / width).min(PREVIEW_MAX_HEIGHT as f32 / height);
+    let target_w = ((width * scale).round() as u32).clamp(1, PREVIEW_MAX_WIDTH);
+    let target_h = ((height * scale).round() as u32).clamp(1, PREVIEW_MAX_HEIGHT);
+
+    let mut pixmap = tiny_skia::Pixmap::new(target_w, target_h)?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(target_w as f32 / width, target_h as f32 / height),
+        &mut pixmap.as_mut(),
+    );
+    let img = image::RgbaImage::from_raw(target_w, target_h, pixmap.data().to_vec())?;
     let mut out = std::io::Cursor::new(Vec::new());
-    resized.write_to(&mut out, ImageFormat::Png).ok()?;
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut out, ImageFormat::Png)
+        .ok()?;
     Some(out.into_inner())
 }
 
@@ -318,8 +372,8 @@ pub fn extract_preview_candidates(html: &str, page_url: &str) -> Vec<String> {
     let mut twitter_images = Vec::new();
     let mut icons = Vec::new();
 
-    // Only scan the first 64 KiB (metadata lives in <head>).
-    let head = &html[..html.len().min(64 * 1024)];
+    // Only scan the first 128 KiB (metadata lives in <head>).
+    let head = &html[..html.len().min(128 * 1024)];
     let mut rest = head;
     while let Some(lt) = rest.find('<') {
         rest = &rest[lt + 1..];
@@ -548,6 +602,14 @@ mod tests {
             cache.fetch_and_cache("https://example.com", &fetcher),
             PreviewOutcome::Fallback
         );
+    }
+
+    #[test]
+    fn svg_favicon_normalizes_to_png_preview() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#B9A5FF"/></svg>"##;
+        let png = normalize_preview_image(svg).expect("SVG should render to PNG");
+        let decoded = image::load_from_memory(&png).unwrap();
+        assert!(decoded.width() > 0 && decoded.height() > 0);
     }
 
     #[test]
