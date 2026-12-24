@@ -23,9 +23,9 @@
 
 <p align="center">
   <a href="#funciones-destacadas">Funciones</a> ·
-  <a href="#descargar-cajonera-030">Descargar</a> ·
-  <a href="#rendimiento">Rendimiento</a> ·
   <a href="#my-pc-my-software">El proyecto</a> ·
+  <a href="#descargar-cajonera-040">Descargar</a> ·
+  <a href="#rendimiento">Rendimiento</a> ·
   <a href="#instalar-con-ia">Instalar con IA</a> ·
   <a href="#instalación-manual">Instalación manual</a> ·
   <a href="#atajos">Atajos</a>
@@ -41,7 +41,7 @@
 
 <table>
   <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade-es.webp" width="560" alt="Arrastrando una foto por cuatro niveles de carpetas en cascada en un solo gesto"><br><b>Mueve archivos entre carpetas y sus subcarpetas</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en cascada. Sueltas donde quieras en un solo gesto.</td>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade-es.webp" width="560" alt="Arrastrando una foto por cuatro niveles de carpetas en cascada y soltándola dentro de la última, ya abierta, en un solo gesto"><br><b>Mueve archivos entre carpetas y sus subcarpetas</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en cascada. Sueltas donde quieras en un solo gesto.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/peek-es.webp" alt="Carpetas que asoman sus fotos al pasar el cursor por encima"><br><b>Carpetas que enseñan lo que guardan</b><br>Pasa por encima y asoman sus archivos.</td>
@@ -59,6 +59,9 @@
     <td width="50%" valign="top"><img src="docs/assets/features/space-es.webp" alt="Limpiando cachés seguras y eligiendo después una descarga grande en Archivos pesados"><br><b>Liberar espacio</b><br>Limpia cachés seguras y revisa lo que más pesa antes de borrar nada.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo, gran pamplina.</td>
   </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews-es.webp" width="400" alt="Una carpeta de Descargas cuyos iconos crecen y enseñan la página, la portada o el fotograma de cada archivo"><br><b>Reconoce cada archivo de un vistazo</b><br>Ves la página, la portada o el fotograma que guarda, o un icono de su tipo.</td>
+  </tr>
 </table>
 
 - **Búsqueda por categorías**: sin índice, con miniaturas y teclado; busca en la carpeta o en sus subcarpetas.
@@ -66,6 +69,26 @@
 - **Vistas**: detalles, lista e iconos, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`).
 - **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
 - **A tu escritorio**: tema oscuro, claro o del sistema, en español e inglés.
+
+## My PC, My Software
+
+<p align="center"><a href="https://mypcmysoftware.com/"><img src="docs/assets/mypc-suite.webp" width="100%" alt="My PC My Software: un ordenador antiguo escribe 4 8 15 16 23 42 en su pantalla"></a></p>
+
+Cajonera es el proyecto **#004** de **My PC, My Software**.
+
+Los otros proyectos:
+
+- **#001** [Capturador](https://github.com/javicordero/capturador): Capturas de pantalla en lote.
+- **#002** [Cacharrito](https://github.com/javicordero/cacharrito): Terminal que te sugiere comandos mientras escribes.
+- **#003** [Marco](https://github.com/javicordero/marco): Visor de imágenes que permite copiar el texto de una foto.
+
+Os cuento:
+
+Llevaba un tiempo con ganas de desarrollar algo, pero no se me ocurría nada… Entonces se me ocurrió: ¿por qué no todo?
+
+Instalé un Arch Linux vacío y empecé a desarrollar cada aplicación que necesitaba.
+
+[Descubre My PC, My Software →](https://mypcmysoftware.com/)
 
 ## Descargar Cajonera 0.4.0
 
@@ -96,25 +119,6 @@ Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), 
 | CPU en reposo | **0,1 %** de un núcleo |
 
 Son escenas de demostración, no carpetas reales, y el equipo es potente: en el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
-
-## My PC, My Software
-
-Instalé Arch Linux y KDE Plasma en un viejo HP Pavilion y paré justo antes de descargar los programas de siempre. ¿Y si me hacía mis propias herramientas con Rust y [Rune](https://github.com/anomalyco/rune)?
-
-Cajonera es el proyecto **#004**. El nombre viene del mueble: muchos cajones organizados como una sola pieza.
-
-![My PC, My Software: el portátil del proyecto y las diez fichas de proyecto, con #004 Cajonera resaltada en lavanda](docs/assets/desktop-es.png)
-
-### ¿Cómo ordenaría una semana de descargas?
-
-| Proyecto | Un paso |
-| :--- | :--- |
-| `#001` Capturador | Capturo las imágenes. |
-| `#004` **[Cajonera](#funciones-destacadas)** | **Las muevo a carpetas y envío el resto a la Papelera.** |
-| `#005` Folio | Escribo las notas en Markdown. |
-| `#008` Chivato | Miro qué procesos consumen CPU. |
-| `#002` Cacharrito | Lanzo la limpieza en la terminal. |
-| `#000` My PC, My Software | Publico la entrada en español e inglés. |
 
 ## Instalar con IA
 

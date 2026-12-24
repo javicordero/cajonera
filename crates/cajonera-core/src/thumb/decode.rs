@@ -15,6 +15,9 @@ use resvg::{tiny_skia, usvg};
 
 use crate::events::ThumbClass;
 
+use super::document::{DocumentKind, render_document};
+use super::video::{is_video_path, render_video};
+
 /// Maximum width/height accepted from a decoder.
 pub const DEFAULT_MAX_DIMENSION: u32 = 16_384;
 /// Maximum total pixels accepted from a decoder (32 Mi pixels = 128 MiB of RGBA).
@@ -89,7 +92,7 @@ pub enum ThumbError {
 }
 
 impl ThumbError {
-    fn io(path: &Path, source: io::Error) -> Self {
+    pub(super) fn io(path: &Path, source: io::Error) -> Self {
         Self::Io {
             path: path.to_path_buf(),
             source,
@@ -119,8 +122,17 @@ pub fn render_thumbnail(
     if !metadata.is_file() {
         return Err(ThumbError::Unsupported);
     }
-    if metadata.len() > limits.max_source_bytes {
+    if is_video_path(source) {
+        return render_video(source, class, is_cancelled);
+    }
+    let document = DocumentKind::of(source);
+    if metadata.len() > limits.max_source_bytes
+        && !document.is_some_and(DocumentKind::reads_partially)
+    {
         return Err(ThumbError::SourceTooLarge);
+    }
+    if let Some(kind) = document {
+        return render_document(source, kind, class, limits, is_cancelled);
     }
 
     let head = read_head_from(&mut file, 1024).map_err(|error| ThumbError::io(source, error))?;
@@ -145,7 +157,7 @@ fn looks_like_svg(path: &Path, head: &[u8]) -> bool {
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if extension == "svg" {
+    if matches!(extension.as_str(), "svg" | "svgz") {
         return true;
     }
     let text = String::from_utf8_lossy(head);
@@ -208,6 +220,30 @@ fn render_raster(
     encode_png(oriented)
 }
 
+/// Decodes an image held by another file, under the same limits as image files.
+pub(super) fn decode_raster(
+    source: impl io::BufRead + Seek,
+    limits: &DecodeLimits,
+) -> Result<DynamicImage, ThumbError> {
+    let mut reader = ImageReader::new(source)
+        .with_guessed_format()
+        .map_err(|error| ThumbError::Decode(error.to_string()))?;
+    if reader.format().is_none() {
+        return Err(ThumbError::Unsupported);
+    }
+    let mut image_limits = image::Limits::default();
+    image_limits.max_image_width = Some(limits.max_dimension);
+    image_limits.max_image_height = Some(limits.max_dimension);
+    image_limits.max_alloc = Some(limits.max_pixels.saturating_mul(4));
+    reader.limits(image_limits);
+    let decoded = reader.decode().map_err(classify_image_error)?;
+    let (width, height) = decoded.dimensions();
+    if u64::from(width) * u64::from(height) > limits.max_pixels {
+        return Err(ThumbError::DimensionsTooLarge);
+    }
+    Ok(decoded)
+}
+
 fn classify_image_error(error: image::ImageError) -> ThumbError {
     match error {
         image::ImageError::Limits(_) => ThumbError::DimensionsTooLarge,
@@ -230,6 +266,15 @@ fn render_svg(
         .take(max_svg.saturating_add(1))
         .read_to_end(&mut data)
         .map_err(|error| ThumbError::io(source, error))?;
+    if data.starts_with(&[0x1F, 0x8B]) {
+        // `.svgz`: bound the expanded size here, before the parser sees it.
+        let mut text = Vec::new();
+        flate2::read::GzDecoder::new(data.as_slice())
+            .take(max_svg.saturating_add(1))
+            .read_to_end(&mut text)
+            .map_err(|error| ThumbError::Svg(error.to_string()))?;
+        data = text;
+    }
     if data.len() as u64 > max_svg {
         return Err(ThumbError::SourceTooLarge);
     }
@@ -275,6 +320,34 @@ fn render_svg(
     let image = image::RgbaImage::from_raw(target_width, target_height, pixmap.data().to_vec())
         .ok_or_else(|| ThumbError::Svg("pixmap buffer mismatch".to_owned()))?;
     encode_png(image)
+}
+
+/// Rasterizes SVG art shipped with the app to a `long_edge` square fit, returning
+/// `(width, height, straight_rgba)`. Unlike thumbnails it may upscale. `None` when the
+/// art does not parse or the size is zero.
+pub fn rasterize_bundled_svg(svg: &str, long_edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let tree =
+        usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let size = tree.size();
+    let scale = long_edge as f32 / size.width().max(size.height());
+    let width = (size.width() * scale).round() as u32;
+    let height = (size.height() * scale).round() as u32;
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    // tiny-skia stores premultiplied alpha; the UI expects straight alpha.
+    let rgba = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+            [color.red(), color.green(), color.blue(), color.alpha()]
+        })
+        .collect();
+    Some((width, height, rgba))
 }
 
 #[cfg(test)]
@@ -379,7 +452,10 @@ pub fn probe_image_dimensions_batch(
         .collect()
 }
 
-fn resize_to_rgba(image: DynamicImage, class: ThumbClass) -> Result<image::RgbaImage, ThumbError> {
+pub(super) fn resize_to_rgba(
+    image: DynamicImage,
+    class: ThumbClass,
+) -> Result<image::RgbaImage, ThumbError> {
     resize_to_rgba_edge(image, class.long_edge())
 }
 
@@ -421,7 +497,7 @@ fn resize_to_rgba_edge(
     .ok_or_else(|| ThumbError::Resize("resized buffer mismatch".to_owned()))
 }
 
-fn encode_png(image: image::RgbaImage) -> Result<RenderedThumb, ThumbError> {
+pub(super) fn encode_png(image: image::RgbaImage) -> Result<RenderedThumb, ThumbError> {
     let (width, height) = image.dimensions();
     let rgba = image.into_raw();
     let mut bytes = Vec::with_capacity((width as usize * height as usize).min(65_536));
@@ -737,6 +813,27 @@ mod tests {
         assert_eq!(image.dimensions(), (10, 10));
         let pixel = image.get_pixel(5, 5);
         assert!(pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60);
+    }
+
+    #[test]
+    fn compressed_svg_renders_within_the_expanded_size_cap() {
+        use std::io::Write;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("icon.svgz");
+        let gzip = |text: &[u8]| {
+            let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            out.write_all(text).unwrap();
+            out.finish().unwrap()
+        };
+        let render =
+            || render_thumbnail(&path, ThumbClass::Px128, &DecodeLimits::default(), &never);
+        let mut svg =
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="10"/>"#.to_vec();
+        std::fs::write(&path, gzip(&svg)).unwrap();
+        assert_eq!(render().unwrap().width, 12);
+        svg.resize(9 * 1024 * 1024, b' ');
+        std::fs::write(&path, gzip(&svg)).unwrap();
+        assert!(matches!(render(), Err(ThumbError::SourceTooLarge)));
     }
 
     #[test]

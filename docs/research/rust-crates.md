@@ -139,6 +139,9 @@ A file manager needs a copy engine with semantics no generic crate exposes. Buil
 | `libheif-rs` | 3.0.0 | MIT | 2026-08-18 | 5 (+1) deps · 1881 KB | L/W/M | **CONSIDER** | HEIC/HEIF support, but requires the native `libheif` (LGPL) plus decoders. Only if iPhone photos are in scope. |
 | `heif` | 0.1.0 | MIT | 2025-09-09 | 1 KB | L/W/M | **REJECT** | Immature pure-Rust HEIF decoder (0.1.0). Not production material. |
 | `resvg` | 0.51.0 | Apache-2.0 OR MIT | 2026-12-07 | 7 (+3) deps · 62 KB | L/W/M | **ADOPT** | Pure-Rust SVG rendering for thumbnails (and icons). Uses `usvg` internally; do not depend on `usvg` separately. |
+| `hayro` | 0.10.0 | MIT OR Apache-2.0 | – | – | L/W/M | **ADOPT** | Pure-Rust PDF rendering, used for first-page thumbnails. No native library to ship, unlike Pdfium. |
+| `lofty` | 0.26 | MIT OR Apache-2.0 | – | – | L/W/M | **ADOPT** | Audio tags; used for embedded covers. |
+| `zip` | 9 | MIT | – | – | L/W/M | **ADOPT** | Reads EPUB and CBZ covers (`deflate` only). |
 | `usvg` | 0.51.0 | Apache-2.0 OR MIT | 2026-12-07 | 143 KB | L/W/M | **REJECT** (direct) | Transitive through `resvg`; a direct dependency would just duplicate the version. |
 | `pdfium-render` | 0.9.7 | MIT OR Apache-2.0 | 2026-12-06 | 16 (+5) deps · 4121 KB | L/W/M | **CONSIDER** | PDF page rendering via a dynamically loaded Pdfium (BSD-3). Great thumbnails, but we must ship the native library and handle its versioning. Optional feature. |
 | `mupdf` | 0.8.0 | AGPL-3.0 | 2026-06-22 | 5 (+5) deps · 8755 KB | L/W/M | **REJECT** | MuPDF is AGPL-3.0: linking it forces the whole app to be AGPL. Also a huge native build. |

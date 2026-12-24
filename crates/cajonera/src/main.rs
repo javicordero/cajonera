@@ -13,7 +13,7 @@ mod folder_sizes;
 mod i18n;
 mod poll;
 mod preview;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod preview_worker;
 #[cfg(target_os = "linux")]
 mod read_ahead;
@@ -27,7 +27,7 @@ mod throw;
 mod views;
 
 fn main() {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if let Some(code) = preview_worker::entry() {
         std::process::exit(code);
     }
@@ -67,6 +67,17 @@ fn main() {
         .app_id("cajonera");
     let throw_overlay = crate::throw::create(&mut app);
     let handle = app.handle();
+    let menus = handle.clone();
+    let app = app
+        .on_window(move |window| {
+            let window = window.clone();
+            let wake = menus.clone();
+            menus.update(move |state, _| {
+                state.floating_menu.bind(window, move || wake.wake());
+            });
+        })
+        .on_focus(|state, focused, _| state.floating_menu.parent_focus_changed(focused))
+        .on_close(|state, _| state.floating_menu.parent_closed());
     // Runs once after the first frame: config, session and the thumbnail pool
     // never gate the window opening.
     let updates = handle.clone();

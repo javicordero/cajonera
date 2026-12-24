@@ -113,7 +113,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if m.overlays.layouts_open {
         root = root.child(toolbar::layouts_popover(s, appearance));
     }
-    if let Some(menu) = &m.overlays.menu {
+    if let Some(menu) = &m.overlays.menu
+        && s.floating_menu.draws_in_window(m.overlays.menu_serial)
+    {
         if let Some((x, y)) = m.overlays.menu_point {
             root = root.child(el().key("menu-anchor").absolute(x, y).size(1.0, 1.0));
         }
@@ -121,7 +123,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             menu,
             m.overlays.menu_point,
             m.overlays.menu_trigger.as_deref(),
-            s.window_height.get(),
+            s.window_size.get().1,
             appearance,
         ));
     }
@@ -321,6 +323,9 @@ fn split_divider_horizontal(appearance: theme::Appearance, id: String) -> El {
         .child(el().w_full().h(1.0).fill(p.border_subtle.ink()))
 }
 
+/// Travel of a touchpad, in points, that zooms icons as much as one wheel notch.
+const TOUCHPAD_NOTCH: f32 = 40.0;
+
 pub(super) fn pane_view(
     s: &AppState,
     pane: &PaneView,
@@ -471,6 +476,30 @@ pub(super) fn pane_content(
         .min_h(0.0)
         .fill(p.bg.ink())
         .child(body);
+    // Rows and tiles handle their own right click, so this one only sees empty
+    // space: it deselects, as a left click there does, and opens the folder menu.
+    let pane_id = pane.id;
+    content = content.on_secondary_press(move |s: &mut AppState, press, tx| {
+        activate_pane(s, pane_id);
+        if let Some(files) = s.files.get_mut(&cajonera_core::PaneId(pane_id)) {
+            files.files_mut().selection.none();
+        }
+        open_context_menu(s, Some((press.x, press.y)), tx);
+    });
+    let icons = s
+        .files
+        .get(&cajonera_core::PaneId(pane_id))
+        .is_some_and(|files| files.mode() == cajonera_core::ViewMode::Grid);
+    if icons {
+        content = content.on_wheel(|s: &mut AppState, wheel: rune::WheelEvent, _tx| {
+            let mods = wheel.mods;
+            if !(mods.ctrl || mods.cmd) || mods.alt || mods.shift {
+                return false;
+            }
+            s.zoom_icons(wheel.ticks.unwrap_or(wheel.dy / TOUCHPAD_NOTCH));
+            true
+        });
+    }
     if let Some(dir) = drawer_drop_dir {
         content = drawer::pane_target(s, content, dir, &p);
     }
@@ -747,7 +776,9 @@ fn inactive_entry_icon(
     if entry.kind.is_dir() {
         return files::entry_icon(s, entry, size);
     }
-    if let Some(files::Thumbnail(pixels)) = files.thumbnail(entry) {
+    if files::has_plain_thumbnail(entry, size)
+        && let Some(files::Thumbnail(pixels)) = files.thumbnail(entry)
+    {
         return el()
             .size(size, size)
             .radius(3.0)

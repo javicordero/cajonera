@@ -17,7 +17,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
 | Views and sorting (2.1, 2.2) | **Implemented** | Details (rune-kit Table), List and Icons grid, virtualized; header sorting; empty/loading/error states. Icon zoom keys work; column width persistence is pending. |
 | Hidden files (2.3) | **Partial** | Toggle in the toolbar overflow menu and Ctrl+H. |
-| Icons and thumbnails (2.4) | **Partial** | MIME-based type icons, plus image thumbnails drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
+| Icons and thumbnails (2.4) | **Partial** | Theme or bundled file-type icons, plus thumbnails of images, videos, PDF pages, audio and book covers and fonts, drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
 | Status bar (2.5) | **Partial** | The region renders item/selection/operation/queued/tasks fields; several figures (free space, trash count, read-only) are not fed yet. |
 | Large directories and watching (2.6) | **Partial** | Streaming listing in batches + metadata pass, generation checks, virtualized views, watcher with coalesced re-listing and rescan on overflow. Changes are applied by re-listing, not incrementally per event. |
 | Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in the Icons grid. |
@@ -222,9 +222,11 @@ Each pane shows one of:
 
 ### 2.4 Icons and thumbnails
 
-- Type icons come from the active freedesktop icon theme (KDE `kdeglobals`, then GTK): exact MIME name (`application-pdf`, `text-plain`, `application-json`), then archive/family names (`package-x-generic`, `video-x-generic`, …), then the extension map, rasterized at the row/grid size and cached (design §6.2). Names the theme lacks fall back to the bundled glyphs (image, archive, generic document), so unknown types always show the neutral glyph. Folders use a dedicated Cajonera glyph at every size. The Type column shows localized labels for common formats and preserves unrecognized MIME names. Symlinks get a link badge; broken symlinks a warning badge.
+- Type icons come from the active freedesktop icon theme (KDE `kdeglobals`, then GTK): exact MIME name (`application-pdf`, `text-plain`, `application-json`), then archive/family names (`package-x-generic`, `video-x-generic`, …), then the extension map, rasterized at the row/grid size and cached (design §6.2). Names the theme lacks, and every file on Windows, use the bundled file-type icons: one sheet of paper per type, with a colored corner and drawing (document, spreadsheet, slides, text, PDF, book, code, archive, font, app, image, video, audio, 3D model, database, mail, subtitles, disk image, key, system file, shortcut, calendar, contact, partial download, design, unknown), with the extension as a tag from 64 px up. Folders use a dedicated Cajonera glyph at every size. The Type column shows localized labels for common formats and preserves unrecognized MIME names. Symlinks get a link badge; broken symlinks a warning badge.
 - Icon size: configurable in Settings (16–256 px; the −/+ buttons step through the presets 16/24/32/48/64/96/128/192/256 and the value pill cycles them) and with `Ctrl+wheel` / `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in Icons view. Details and List use 16 px icons.
-- **Thumbnails** (Icons view): images decodable by Rune (PNG, JPEG, WebP, GIF first frame, BMP, SVG) render as thumbnails when the entry is visible; files > 100 MiB or undecodable show the type icon. Video/PDF/office thumbnails are later.
+- **Thumbnails** (Icons view): images decodable by Rune (PNG, JPEG, WebP, GIF first frame, BMP, SVG) render as thumbnails when the entry is visible; images > 100 MiB or undecodable show the type icon. Videos show one frame with no size cap: the Explorer thumbnail on Windows, or a frame extracted by an optional `ffmpeg` on PATH elsewhere (without it, the type icon). From 64 px up the frame carries its extension, and where both fit a play mark. Folder hover highlights include them.
+- **Document thumbnails** (from 48 px; smaller icons and rows show the type icon): the first page of a PDF, the cover embedded in an audio file, the cover of an EPUB, the first page of a comic (CBZ, CBR, CBT, CB7), the preview stored in a Photoshop file, an Illustrator file saved with PDF content, and an "Aa" sample drawn with the font itself (TTF, OTF, TTC). CBR, CBT and CB7 need `bsdtar`, which Windows 10 and later and Arch include. From 64 px up, PDF, Illustrator, Photoshop, audio and font thumbnails carry their extension in a dark tag at the bottom right. Files without a cover, encrypted or damaged ones show the type icon. On Windows, HEIC, AVIF, JPEG XL, DDS and camera raw photos use the installed system codecs, programs show their own icon, shortcuts (`.lnk`, `.url`) show the icon of what they open with an arrow, and cloud files that are not downloaded are never fetched for any of these. Office thumbnails are later.
+- **Extensions with two meanings** are told apart by size, without reading the file: `.ts`, `.mts` and `.cts` are TypeScript below 4 MiB and video from there up; `.key` is a key below 32 KiB and a Keynote presentation from there up. Properties checks the content.
 - Thumbnails are deferred: only visible rows enqueue decode; scrolling cancels work for rows that left the viewport; the cache is a 256 MiB LRU shared by all panes; decode failures are remembered and fall back to icons.
 - Icons view cell size derives from icon size; grid reflows on resize.
 
@@ -271,6 +273,7 @@ One status bar per window, always reflecting the active pane:
 - The anchor is the last item focused without Shift. Keyboard focus may differ from selected items (dotted focus outline vs accent selection).
 - Icons view supports rubber-band selection by dragging on empty space (Ctrl+drag adds to the existing selection).
 - Right-click on an unselected item selects it first; right-click on a selected item keeps the multi-selection.
+- Right-click on empty space in the listing clears the selection and opens the folder menu.
 - Selection clears on navigation; Back/Forward restore the stored selection when the location matches.
 - When a selected entry disappears (external delete), it is removed from the selection and focus moves to the nearest surviving neighbor.
 - Shift+click with no anchor selects from the first item.
@@ -555,7 +558,7 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 
 The drawer ("Cajón" in Spanish) gathers files and folders from different folders, tabs and panes, to copy or move them all together. It only remembers paths: putting something in or taking it out never touches a file. It lives in memory, shared by every tab, and is empty after closing the app.
 
-**Where it is:** at the bottom, between the panes and the status bar and beside the sidebar. It slides in when an internal file drag starts, stays open while it holds something, and closes when it is empty. It looks like an open drawer: a front with a handle, and behind it the inside between two side walls. An empty drawer shows the inside and the handle, where a drag drops its files. With items, they stand behind the front as the same cards the drag preview uses, a thumbnail for images and an icon for the rest, each under its name and with a `×` on its corner. It always looks like this: there is nothing to open or close. When they do not all fit, the wheel moves the row from anywhere on the drawer, front included, and adding something moves it to the new items. A long name is cut in the middle, so its extension stays, and the tooltip gives the full path. It takes its own space instead of floating, so it covers no row, the sidebar does not move, and the zone where a drag scrolls a view ends above it. With the system's reduced motion setting it fades in place.
+**Where it is:** at the bottom, between the panes and the status bar and beside the sidebar. It slides in when an internal file drag starts, stays open while it holds something, and closes when it is empty. It looks like an open drawer: a front with a handle, and behind it the inside between two side walls. An empty drawer shows the inside and the handle, where a drag drops its files. With items, they stand behind the front as the same cards the drag preview uses, the thumbnail of the files that have one, such as pictures, videos and PDFs, and an icon for the rest, each under its name and with a `×` on its corner. It always looks like this: there is nothing to open or close. When they do not all fit, the wheel moves the row from anywhere on the drawer, front included, and adding something moves it to the new items. A long name is cut in the middle, so its extension stays, and the tooltip gives the full path. It takes its own space instead of floating, so it covers no row, the sidebar does not move, and the zone where a drag scrolls a view ends above it. With the system's reduced motion setting it fades in place.
 
 **Add:** drop a file drag on it, choose **Add to Drawer** in the context menu, or press `Ctrl+Alt+B`. During a search, the shortcut adds the result under the cursor. Items already there are not repeated, and items in the Trash are refused with a message.
 
@@ -632,8 +635,8 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Content by selection:
   - **Image** (decodable by Rune, ≤ 100 MiB): scaled preview preserving aspect ratio, EXIF orientation applied, plus dimensions and size.
   - **Text** (UTF-8, ≤ 1 MiB): read-only, selectable first 64 KiB in a monospace font with a "Preview truncated" notice when truncated; binary content → metadata card.
-  - **Video/audio:** metadata card (duration, dimensions when known) with the type icon; frame preview is later.
-  - **PDF / office / archives:** metadata card + type icon (rich previews are later).
+  - **Video/audio, PDF, books, fonts:** the thumbnail of §2.4 scaled to the panel, plus the metadata card.
+  - **Office / archives:** metadata card + type icon (rich previews are later).
   - **Folder:** type icon, item count (async), modified time.
   - **Symlink:** target path plus the target's metadata when readable; broken target warning.
   - **Multi-selection:** `N items selected` summary with total size.
@@ -799,7 +802,7 @@ Explicitly **not** in v1:
 - More than two panes per tab, tab tear-out windows, restoring multiple windows.
 - Pause/resume of jobs and resuming interrupted copies.
 - In-app keymap editor (config-file overrides only) and Vim keymap preset.
-- Rich previews (PDF, office, video frames, archives).
+- Rich previews (paged PDF, office, archives).
 - Drag out of the Trash, drag tabs between windows.
 - Mobile and web targets.
 - Following the system UI language automatically (English is the default; Spanish is selectable).

@@ -557,7 +557,7 @@ fn request_thumbs(state: &mut AppState) {
         if !item.thumb.asked
             && !item.missing
             && !item.entry.kind.is_dir()
-            && files::is_thumbnail_candidate(&item.entry)
+            && files::has_thumbnail(&item.entry)
         {
             item.thumb.asked = true;
             wanted.push(item.entry.path.clone());

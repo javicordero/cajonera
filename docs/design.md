@@ -824,7 +824,8 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 ## 5.12 Context menu
 
 - Surface `surface.overlay`, 1px `border`, radius 8, padding 4, shadow.1, width 240–320.
-- Item 28px, padding 0 8, radius 4, gap 8, icon 16, label 13/18, shortcut 12/16 `text.muted` right.
+- Floats in its own native popup, so it may extend past the window; it is drawn inside the window only when the platform offers no popup.
+- Item 28px, padding 0 12 0 8 (the end side clears the scrollbar), radius 4, gap 8, icon 16, label 13/18, shortcut 12/16 `text.muted` right.
 - Separator 1px `border.subtle`, margin 4 0.
 - Submenu arrow 12 right; submenu opens after 120ms hover, offset 2px, clamped to viewport.
 
@@ -836,7 +837,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 | Checked | Check icon `accent` in the leading slot; label unchanged. |
 | Disabled | Label and icon `text.disabled`; no hover. |
 | Danger | Label and icon `danger`; hover `danger.muted`. |
-| Scrolling | Viewport-clamped with a 6px scrollbar when taller than 60vh. |
+| Scrolling | Clamped to the monitor work area (to the window when it falls back) with a 6px scrollbar when taller. |
 
 ## 5.13 Buttons and form controls
 
@@ -996,13 +997,15 @@ Strategy: **theme first, bundled fallback, always normalized**.
 1. Resolve the exact MIME name in the active icon theme (freedesktop naming): `application/pdf`, `image-x-generic`, `video-x-generic`, `audio-x-generic`, `text-x-generic`, `x-office-document`, `x-office-spreadsheet`, `x-office-presentation`, `application-x-executable`, `package-x-generic`, `font-x-generic`, `text-html`, `application-json`, `inode-directory`.
 2. If missing, try the MIME family icon (`image-*` → `image-x-generic`, `video-*` → `video-x-generic`, `text-*` → `text-x-generic`).
 3. If missing, use the extension map (for example `.rs` → `text-x-generic`, `.pdf` → `application-pdf`, `.zip`/`.tar`/`.7z` → `package-x-generic`).
-4. Final fallback: a bundled neutral file glyph.
+4. Final fallback: a bundled file-type icon (`assets/file-types`). All share one silhouette, a portrait sheet with a folded corner, so files never read as folders; color and drawing identify the type. From 64 px up a tag in the bottom-right corner shows the extension (up to 5 characters, 6 from 96 px). Windows always uses this set.
+
+Thumbnails replace the icon for pictures and videos at any size, and for documents from 48 px up. Document thumbnails keep their own aspect ratio, with a 1 px `border.strong` hairline at 50% so white pages stand out on a light background. Video frames get the same hairline and a centered play mark (28% of the icon size) from 48 px up, except from 64 to 95 px, where it would collide with the tag. PDF, Illustrator, Photoshop, audio, font and video thumbnails show the extension in a dark tag at the bottom right from 64 px up; book covers and photos have no tag. Program icons are drawn as they are; shortcuts add a white arrow mark at the bottom right (30% of the icon size, from 32 px).
 
 Rules:
 - Icons are rendered into a 20x20 box at 90% fit for list/details, and into the configured grid size (48–128) with the same optical fit.
 - Never recolor theme icons. They adapt through the theme's own dark/light variants.
 - Overlay badges (10px, bottom-right, 2px `surface` cutout): symlink arrow, lock (no permission), danger dot (broken link), and a hidden-file dot when hidden files are shown.
-- Unknown types always get the neutral file glyph, never a broken-image placeholder.
+- Unknown types always get the blank sheet with a gray corner, never a broken-image placeholder.
 - Executable files use the theme's executable icon; scripts fall back to `text-x-script` when available.
 
 ## 6.3 Folder and special icons

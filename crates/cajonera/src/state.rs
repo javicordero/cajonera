@@ -29,6 +29,7 @@ use rune::{Pixels, Tx};
 use crate::i18n::{t, t_args};
 use crate::theme::ThemeMode;
 use crate::views::breadcrumbs::{BreadcrumbsView, PathEdit, Segment};
+use crate::views::files::grid::IconSize;
 use crate::views::files::{FilesHost, FilesPane, FilesState, ListingUi};
 use crate::views::shell::{PaneContent, PaneLoadState, PaneView, ShellView, ToastView};
 use crate::views::tabs::{TabStatus, TabView};
@@ -466,11 +467,15 @@ pub struct AppState {
     /// Last OS dark-mode value seen by the view (interior mutability: the view
     /// only gets `&AppState`).
     pub system_dark: Cell<bool>,
-    /// Last window height in logical points seen by the view, so popups like
-    /// the context menu stay inside short windows and scroll instead of clipping.
-    pub window_height: Cell<f32>,
+    /// Last window size in logical points seen by the view: it bounds the in-window
+    /// context menu and places the native one.
+    pub window_size: Cell<(f32, f32)>,
+    /// Native popup that draws the context menu outside the window.
+    pub floating_menu: crate::views::shell::floating_menu::FloatingMenu,
     /// `appearance.icon_size` applied to mounted file views (0 = view default).
     pub icon_size: u16,
+    /// Part of an icon size step turned with the wheel but not applied yet.
+    pub icon_zoom_rest: f32,
     /// Mounted file views (selection, filter, sort) per pane, keyed by pane id.
     pub files: HashMap<PaneId, FilesPane>,
     /// Stand-in file state for a pane that has not mounted its file view yet.
@@ -625,6 +630,44 @@ impl AppState {
         self.icon_size = icon_size;
         for files in self.files.values_mut() {
             files.files_mut().grid.set_icon_size(icon_size);
+        }
+    }
+
+    /// The icon size to go back to.
+    pub fn default_icon_size(&self) -> u16 {
+        self.config
+            .as_ref()
+            .map_or(48, |file| file.config().appearance.icon_size)
+    }
+
+    /// Grow (or shrink, when negative) the icons by steps of 8 px, within the sizes the
+    /// grid draws, so that every step shows.
+    pub fn step_icon_size(&mut self, steps: i32) {
+        let current = match self.icon_size {
+            0 => self.default_icon_size(),
+            size => size,
+        };
+        let change = (steps.unsigned_abs().min(100) * 8) as u16;
+        let current = current.clamp(IconSize::MIN, IconSize::MAX);
+        let size = if steps < 0 {
+            current.saturating_sub(change)
+        } else {
+            current + change
+        };
+        self.set_icon_size(size.clamp(IconSize::MIN, IconSize::MAX));
+    }
+
+    /// Zoom the icons by `notches` of the wheel. Touchpads and fine wheels send fractions,
+    /// which add up until they make a step.
+    pub fn zoom_icons(&mut self, notches: f32) {
+        if self.icon_zoom_rest * notches < 0.0 {
+            self.icon_zoom_rest = 0.0;
+        }
+        let turned = self.icon_zoom_rest + notches;
+        self.icon_zoom_rest = turned.fract();
+        let steps = turned.trunc() as i32;
+        if steps != 0 {
+            self.step_icon_size(steps);
         }
     }
 

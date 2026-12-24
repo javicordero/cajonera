@@ -33,7 +33,7 @@ fn load(
     let paths = paths.or_else(|| Paths::discover().ok());
     let mut notices = Vec::new();
     let mut options = cajonera_core::Config::default();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         options.thumbnail_renderer = crate::preview_worker::thumbnail;
     }

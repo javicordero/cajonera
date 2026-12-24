@@ -360,6 +360,8 @@ pub struct OverlayView {
     pub preferences: Option<preferences::Panel>,
     /// Context menu, if open.
     pub menu: Option<MenuView>,
+    /// Bumped by [`Self::open_menu`], so a menu's popup is never confused with the next one.
+    pub menu_serial: u64,
     /// Where the context menu was requested (window points); None anchors it top right.
     pub menu_point: Option<(f32, f32)>,
     /// Key of the control that opened the context menu (focus returns to it when it closes).
@@ -380,6 +382,22 @@ pub struct OverlayView {
     pub layouts_name: rune::TextEdit,
     /// Toasts, oldest first.
     pub toasts: Vec<ToastView>,
+}
+
+impl OverlayView {
+    /// Show `menu` at `point` (window points; None anchors it top right), giving
+    /// focus back to `trigger` when it closes.
+    pub fn open_menu(
+        &mut self,
+        menu: MenuView,
+        point: Option<(f32, f32)>,
+        trigger: Option<String>,
+    ) {
+        self.menu = Some(menu);
+        self.menu_serial = self.menu_serial.wrapping_add(1);
+        self.menu_point = point;
+        self.menu_trigger = trigger;
+    }
 }
 
 /// The whole window's view state.
@@ -599,6 +617,7 @@ impl ShellView {
                     },
                 ],
             }),
+            menu_serial: 0,
             menu_point: Some((160.0, 240.0)),
             menu_trigger: None,
             task_center: false,
@@ -625,6 +644,7 @@ pub mod clean;
 mod command_bar;
 pub(crate) mod devices;
 mod drawer;
+pub mod floating_menu;
 pub(crate) mod icon_overrides;
 pub(crate) mod keys;
 mod layout;
@@ -2201,6 +2221,73 @@ mod tests {
             "label ends before the shortcut starts: label={label:?} shortcut={shortcut:?}"
         );
     }
+
+    /// The native popup is sized before its first frame, so the estimate has to
+    /// match what the shared menu surface really lays out.
+    #[test]
+    fn native_menu_size_matches_the_laid_out_menu() {
+        on_big_stack(|| {
+            let (mut state, _, _) = state_with_files();
+            let mut menu = super::keys::context_menu_model(&state);
+            menu.items.truncate(12);
+            for title in [None, Some("Heading".to_owned())] {
+                menu.title = title;
+                let (w, h) = super::overlays::menu_size(&menu);
+                state
+                    .shell
+                    .overlays
+                    .open_menu(menu.clone(), Some((20.0, 20.0)), None);
+                let mut rt = runtime_with(std::mem::take(&mut state));
+                let _ = rt.frame(1.0);
+                let rect = menu_rect(&rt);
+                assert!(
+                    w >= rect[2] && w - rect[2] <= 1.0 && (h - rect[3]).abs() <= 1.0,
+                    "estimated {w}x{h}, laid out {rect:?}"
+                );
+                state = std::mem::take(&mut rt.state);
+            }
+        });
+    }
+
+    #[test]
+    fn overflowing_menu_keeps_shortcuts_clear_of_the_scroll_bar() {
+        on_big_stack(|| {
+            let (mut state, _, _) = state_with_files();
+            let menu = super::keys::context_menu_model(&state);
+            state
+                .shell
+                .overlays
+                .open_menu(menu, Some((100.0, 100.0)), None);
+            let mut rt = Runtime::new(
+                state,
+                crate::app::view,
+                (1180.0, 400.0),
+                rune::Env::new(true, 1.0),
+            );
+            for t in [0.0, 0.5, 1.0] {
+                let _ = rt.frame(t);
+            }
+            let m = menu_rect(&rt);
+            assert!(m[3] <= 400.0, "the in-window menu still fits: {m:?}");
+            let shortcut = text_rect(&rt, "Ctrl+C");
+            // 1pt border side, 4pt padding, 10pt scroll bar strip.
+            assert!(
+                shortcut[0] + shortcut[2] <= m[0] + m[2] - 14.0,
+                "menu={m:?} shortcut={shortcut:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn each_opened_menu_gets_its_own_serial() {
+        let mut overlays = OverlayView::default();
+        overlays.open_menu(MenuView::default(), None, None);
+        let first = overlays.menu_serial;
+        overlays.open_menu(MenuView::default(), None, None);
+        assert_ne!(first, overlays.menu_serial);
+        assert!(super::floating_menu::FloatingMenu::default().draws_in_window(first));
+    }
+
     #[test]
     fn background_menu_is_separate_from_the_element_menu() {
         on_big_stack(|| {
@@ -2497,6 +2584,45 @@ mod tests {
                 "single file offers Open with"
             );
             assert!(menu_item(menu, "properties").enabled);
+        });
+    }
+
+    #[test]
+    fn secondary_click_on_empty_space_deselects_and_opens_the_folder_menu() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for (mode, prefix) in [
+                (ViewMode::List, "list"),
+                (ViewMode::Grid, "grid"),
+                (ViewMode::Details, "details"),
+            ] {
+                let (mut state, pane, root) = state_with_files();
+                state.files.get_mut(&pane).unwrap().set_mode(mode);
+                let mut rt = runtime_with(state);
+                let row = format!("{prefix}/{}", root.join("b.txt").display());
+                secondary_click(&mut rt, &row);
+                press(&mut rt, Key::Escape, rune::Mods::NONE);
+                assert_eq!(rt.state.selection_in_order(), [root.join("b.txt")]);
+
+                let content = format!("pane/{}/content", pane.0);
+                let [x, y, w, h] = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(content.as_str()))
+                    .expect("pane content is mounted")
+                    .target;
+                let (x, y) = (x + w / 2.0, y + h - 12.0);
+                rt.pointer_move(x, y);
+                rt.secondary_down(x, y);
+                let _ = rt.frame(1.0 / 60.0);
+                rt.secondary_up(x, y);
+                let _ = rt.frame(1.0 / 60.0);
+
+                assert!(rt.state.selection_in_order().is_empty(), "{prefix}");
+                let menu = rt.state.shell.overlays.menu.as_ref().expect("folder menu");
+                assert!(!menu_keys(menu).contains(&"open"), "{prefix}");
+                assert!(menu_keys(menu).contains(&"new-folder"), "{prefix}");
+            }
         });
     }
 

@@ -266,9 +266,9 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
                     ],
                 };
                 tx.focus_when_shown("menu/copy-path", true);
-                st.shell.overlays.menu = Some(menu);
-                st.shell.overlays.menu_point = Some((press.x, press.y));
-                st.shell.overlays.menu_trigger = Some(trigger.clone());
+                st.shell
+                    .overlays
+                    .open_menu(menu, Some((press.x, press.y)), Some(trigger.clone()));
             }
         });
     if s.home {

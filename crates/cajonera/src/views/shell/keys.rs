@@ -56,9 +56,7 @@ pub(super) fn open_command_menu(
     if let Some(first) = menu.items.iter().find(|item| item.enabled) {
         tx.focus_when_shown(format!("menu/{}", first.key), true);
     }
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = point;
-    s.shell.overlays.menu_trigger = Some(trigger);
+    s.shell.overlays.open_menu(menu, point, Some(trigger));
 }
 
 /// Open the context menu at a window point (None anchors it top right).
@@ -68,9 +66,8 @@ pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx:
     if let Some(first) = menu.items.iter().find(|item| item.enabled) {
         tx.focus_when_shown(format!("menu/{}", first.key), true);
     }
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = point;
-    s.shell.overlays.menu_trigger = Some(file_view_key(s));
+    let trigger = file_view_key(s);
+    s.shell.overlays.open_menu(menu, point, Some(trigger));
 }
 
 fn properties_entry() -> MenuItemView {
@@ -1308,23 +1305,11 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         Key::Command(c @ ('+' | '=' | '-' | '0')) if mods.cmd && ops_allowed(state, tx) => {
-            let default = state
-                .config
-                .as_ref()
-                .map_or(48, |f| f.config().appearance.icon_size);
-            let current = if state.icon_size == 0 {
-                default
-            } else {
-                state.icon_size
-            };
-            state.set_icon_size(
-                match c {
-                    '0' => default,
-                    '-' => current.saturating_sub(8),
-                    _ => current.saturating_add(8),
-                }
-                .clamp(16, 256),
-            );
+            match c {
+                '0' => state.set_icon_size(state.default_icon_size()),
+                '-' => state.step_icon_size(-1),
+                _ => state.step_icon_size(1),
+            }
             true
         }
         Key::Command('b') if mods.cmd && !mods.shift && !mods.alt => {

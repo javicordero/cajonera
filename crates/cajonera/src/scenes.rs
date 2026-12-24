@@ -11,6 +11,7 @@
 //! - `large`       10.000 synthetic entries (virtualized views);
 //! - `error`       one pane whose listing failed;
 //! - `files-light` the `files` scene in the light theme.
+//! - `file-types`  every bundled file-type icon in Icons view (also `-light`);
 //! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
 //!   root) with a live core, so a scripted headless drag can spring-load the
 //!   cascade panels and drop the file three levels deep.
@@ -62,6 +63,8 @@ pub const ALL: &[Scene] = &[
     ("custom-sidebar-dialog-light", custom_sidebar_dialog_light),
     ("folder-highlights", folder_highlights),
     ("folder-highlights-light", folder_highlights_light),
+    ("file-types", file_types),
+    ("file-types-light", file_types_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -467,6 +470,42 @@ fn kind_scene(
     if let Some(kind) = drill {
         state.enter_kind(kind);
     }
+}
+
+fn file_types(state: &mut AppState) {
+    file_types_with(state, Appearance::Dark);
+}
+
+fn file_types_light(state: &mut AppState) {
+    file_types_with(state, Appearance::Light);
+}
+
+/// Every bundled file-type icon next to a folder, in Icons view.
+fn file_types_with(state: &mut AppState, appearance: Appearance) {
+    let root = fixture("file-types");
+    let mut entries = vec![entry(0, root.join("Work"), EntryKind::Dir, None)];
+    for (id, name) in (1u32..).zip([
+        "Letter.docx",
+        "Budget.xlsx",
+        "Proposal.pptx",
+        "Notes.txt",
+        "main.rs",
+        "Delivery.zip",
+        "Reading.ttf",
+        "Editor.exe",
+        "Contract.pdf",
+        "Tide.mp3",
+        "Trip.mp4",
+        "Lighthouse.epub",
+        "Beach.heic",
+        "Data.xyz",
+        "LICENSE",
+    ]) {
+        entries.push(entry(id, root.join(name), EntryKind::File, Some(2048)));
+    }
+    reset(state, &root, appearance);
+    mount(state, entries, ListingState::Complete, None);
+    state.set_view_mode(crate::views::toolbar::ViewMode::Icons);
 }
 
 fn search_categorized(state: &mut AppState) {

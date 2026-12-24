@@ -1,4 +1,4 @@
-//! Minimal native Windows Share sheet bridge.
+//! Minimal native Windows shell bridges: the Share sheet and shell thumbnails.
 //!
 //! Both `cajonera` and `cajonera-core` keep `#![forbid(unsafe_code)]`; this crate
 //! isolates the Win32/WinRT interop needed for `IDataTransferManagerInterop`.
@@ -22,6 +22,178 @@ pub fn share_paths(_paths: &[PathBuf]) -> io::Result<()> {
         io::ErrorKind::Unsupported,
         "native share sheet is only available on Windows",
     ))
+}
+
+/// The shell's thumbnail for `path` (the one Explorer shows), as `(width, height, rgba)`
+/// fitting a `max_edge` square. Fails when no thumbnail provider handles the file.
+///
+/// Blocks: call it from a worker thread.
+#[cfg(windows)]
+pub fn shell_thumbnail(path: &std::path::Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+    thumbnail::shell_thumbnail(path, max_edge)
+}
+
+/// The icon the shell shows for `path`, as `(width, height, straight rgba)` in a
+/// `max_edge` square; for a shortcut, the icon of its target. Fails for a program without
+/// an icon of its own.
+///
+/// Blocks: call it from a worker thread.
+#[cfg(windows)]
+pub fn shell_icon(path: &std::path::Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+    thumbnail::shell_icon(path, max_edge)
+}
+
+#[cfg(windows)]
+mod thumbnail {
+    use std::ffi::c_void;
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDIBits, GetObjectW, HBITMAP, HGDIOBJ,
+    };
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::UI::Shell::{
+        ExtractIconExW, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF,
+        SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
+    };
+    use windows::core::PCWSTR;
+
+    struct Com(bool);
+
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: balances the successful CoInitializeEx on this thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct Bitmap(HBITMAP);
+
+    impl Drop for Bitmap {
+        fn drop(&mut self) {
+            // SAFETY: GetImage transferred ownership of this bitmap to us.
+            let _ = unsafe { DeleteObject(HGDIOBJ(self.0.0)) };
+        }
+    }
+
+    pub(super) fn shell_thumbnail(path: &Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+        let (width, height, mut data) = shell_image(&wide(path), max_edge, SIIGBF_THUMBNAILONLY)?;
+        // Video frames are opaque, but their alpha is often left at zero.
+        for pixel in data.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+        Ok((width, height, data))
+    }
+
+    pub(super) fn shell_icon(path: &Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+        let name = wide(path);
+        let is_program = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("scr"));
+        // SAFETY: `name` is NUL-terminated; index -1 without buffers only counts icons.
+        if is_program && unsafe { ExtractIconExW(PCWSTR(name.as_ptr()), -1, None, None, 0) } == 0 {
+            return Err(io::Error::other("the program has no icon"));
+        }
+        let (width, height, mut data) = shell_image(&name, max_edge, SIIGBF_ICONONLY)?;
+        let pixels = data.as_chunks_mut::<4>().0;
+        // Old icons carry no alpha at all.
+        let opaque = pixels.iter().all(|pixel| pixel[3] == 0);
+        for pixel in pixels {
+            if opaque {
+                pixel[3] = 255;
+                continue;
+            }
+            // The shell returns premultiplied colors.
+            let alpha = u16::from(pixel[3]).max(1);
+            for channel in &mut pixel[..3] {
+                *channel = (u16::from(*channel) * 255 / alpha).min(255) as u8;
+            }
+        }
+        Ok((width, height, data))
+    }
+
+    fn wide(path: &Path) -> Vec<u16> {
+        // The shell rejects verbatim (`\\?\`) names and `/` separators; collecting the
+        // components rewrites those as `\`.
+        let path: std::path::PathBuf = dunce::simplified(path).components().collect();
+        path.as_os_str().encode_wide().chain(Some(0)).collect()
+    }
+
+    fn shell_image(name: &[u16], max_edge: u32, source: SIIGBF) -> io::Result<(u32, u32, Vec<u8>)> {
+        // SAFETY: no reserved pointer; a failure (already MTA) is not uninitialized.
+        let _com = Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
+        let edge = max_edge as i32;
+        // SAFETY: `name` is NUL-terminated and outlives the call.
+        let factory: IShellItemImageFactory =
+            unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }
+                .map_err(io::Error::other)?;
+        // SAFETY: plain by-value arguments.
+        let bitmap = Bitmap(
+            unsafe { factory.GetImage(SIZE { cx: edge, cy: edge }, source) }
+                .map_err(io::Error::other)?,
+        );
+        pixels(&bitmap)
+    }
+
+    fn pixels(bitmap: &Bitmap) -> io::Result<(u32, u32, Vec<u8>)> {
+        let mut info = BITMAP::default();
+        // SAFETY: the buffer is a BITMAP of exactly the size passed.
+        let read = unsafe {
+            GetObjectW(
+                HGDIOBJ(bitmap.0.0),
+                size_of::<BITMAP>() as i32,
+                Some((&raw mut info).cast::<c_void>()),
+            )
+        };
+        let (width, height) = (info.bmWidth, info.bmHeight.saturating_abs());
+        if read == 0 || !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+            return Err(io::Error::other("unusable thumbnail bitmap"));
+        }
+        let mut header = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative height asks for top-down rows.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut data = vec![0u8; width as usize * height as usize * 4];
+        // SAFETY: a memory DC needs no source DC and is deleted below.
+        let dc = unsafe { CreateCompatibleDC(None) };
+        // SAFETY: `data` holds `height` rows of `width` 32-bit pixels, as `header` asks.
+        let lines = unsafe {
+            GetDIBits(
+                dc,
+                bitmap.0,
+                0,
+                height as u32,
+                Some(data.as_mut_ptr().cast::<c_void>()),
+                &mut header,
+                DIB_RGB_COLORS,
+            )
+        };
+        // SAFETY: created above and no longer used.
+        let _ = unsafe { DeleteDC(dc) };
+        if lines != height {
+            return Err(io::Error::other("could not read thumbnail bitmap"));
+        }
+        // BGRA to RGBA.
+        for pixel in data.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        Ok((width as u32, height as u32, data))
+    }
 }
 
 #[cfg(windows)]

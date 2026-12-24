@@ -24,7 +24,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; dark theme by default, light available.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
-**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, PDF/video/office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
+**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
 
 ---
 
@@ -487,7 +487,7 @@ All primitives below are documented in [Rune research](research/rune.md); nothin
 | Folder tree | `rune_kit::Tree` + `TreeModel` / `FileTree` | Available if a tree mode is added; v1 sidebar uses virtual rows |
 | Tabs | `rune_kit::shell::TabStrip` | Reorder + close; tear-out deferred (single window) |
 | Split panes | `rune_kit::SplitPane` | Recursive split of a tab; ratios persisted |
-| Context menu | `rune_kit::context_menu(key, trigger, point)` | Store the `on_secondary_press` point in state, clear in `on_close` |
+| Context menu | `rune::PopupHost` (`views/shell/floating_menu.rs`) | `OverlayView::open_menu` stores the menu and its point; `poll` mirrors it into a native popup, and the shell draws it in the window when there is none |
 | Drag and drop | `on_drag`, payload handlers, `accepts_drag`, `on_drop_*`, `El::drag_out` | Internal pane-to-pane drag; OS file drop in; drag out to other apps |
 | Clipboard | `Tx::copy_rich(ClipboardContent::with_files(...))`, `Tx::paste` | Internal copy/cut plus OS file clipboard |
 | Shortcuts | `Keybind`, `App::on_key_capture`, `AppSpec::on_key`, `El::on_key_preview` | One central keymap |
@@ -545,7 +545,7 @@ AppState (workspace, histories, files, search, ops…)           ▼
 - **Task center:** running/queued operations with progress, cancel, errors and retry.
 - **Permanent delete:** explicit confirmation with item count; trash is the default action.
 - **Properties:** the shell owns the tab state and worker replies. `cajonera-core::properties` handles disk usage, permission writes, format probes and streaming SHA-256. Closing the modal drops pending replies and requests cancellation of long reads. An in-flight permission write finishes before the panel closes.
-- **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). PDF/video/office previews are out of v1.
+- **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). PDF pages, covers and font samples use the thumbnail; paged PDF and office previews are out of v1.
 
 ---
 
@@ -726,10 +726,10 @@ visible row requests thumb
 ### 9.3 Safety and fallbacks
 
 - Source cap: 100 MiB (8 MiB for SVG). Raster limits: 16,384 px per side and 33,554,432 pixels. Check recognized headers early, apply decoder limits and check the decoded dimensions. Resize RGB8 before expanding to RGBA.
-- Linux uses up to two thumbnail workers by default. Cache misses and text previews run in child processes of the same executable before Rune startup. Each child has limits of 384 MiB virtual address space, 5 CPU seconds and 2 MiB file output. The parent kills and reaps on cancellation or an 8 s timeout. Filesystem access remains unrestricted by this mechanism.
+- Linux uses up to two thumbnail workers by default. Cache misses and text previews run in child processes of the same executable before Rune startup. Each child has limits of 384 MiB virtual address space, 5 CPU seconds and 2 MiB file output. The parent kills and reaps on cancellation or an 8 s timeout. Filesystem access remains unrestricted by this mechanism. Windows uses the same child only for PDF, with the 8 s timeout and the output cap but no memory or CPU limit; the other formats decode in process.
 - SVG via `resvg` with no external resource loading.
 - Treat every decoder as hostile; a failed decode falls back to the MIME icon and is cached as a negative result for the session.
-- Formats in v1: raster images (`image`: PNG/JPEG/GIF/WebP/BMP/ICO/TIFF) and SVG. PDF/HEIC/JPEG XL/video are optional features later.
+- Formats in v1: raster images (`image`: PNG/JPEG/GIF/WebP/BMP/ICO/TIFF) and SVG. Documents (`thumb::document`): PDF first page (`hayro`), audio cover (`lofty`), EPUB cover and first CBZ page (`zip`, at most 32 MiB for the image and 2 MiB per XML part), first page of RAR, tar and 7z comics (a `bsdtar` child with an 8 s deadline and bounded output), the JPEG preview of PSD/PSB files, and a font sample (`ttf-parser`). Embedded images go through the raster limits; parser panics become decode errors. Audio, books and photos are read partially, so the source cap does not apply to them. HEIC, AVIF, JPEG XL, DDS, camera raw, program and shortcut icons come from the Windows shell only. JPEG XL is an optional feature later. Video frames come from the Windows shell (`cajonera-winshare`) or, elsewhere, from an optional `ffmpeg` child with an 8 s deadline and bounded output, started outside the preview worker.
 - Fallback icon comes from `freedesktop-icons` via the MIME/icon mapping; icons are cached separately.
 
 ---
