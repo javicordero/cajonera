@@ -29,7 +29,7 @@ pub use cache::{
 };
 pub use decode::{
     DEFAULT_MAX_DIMENSION, DEFAULT_MAX_PIXELS, DEFAULT_MAX_SOURCE_BYTES, DecodeLimits,
-    RenderedThumb, ThumbError, render_thumbnail,
+    RenderedThumb, ThumbError, render_backdrop, render_thumbnail,
 };
 pub use key::CODEC_VERSION;
 pub use queue::{PushOutcome, ThumbPriority, ThumbQueue, ThumbRequest};

@@ -84,7 +84,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         root = root.child(notice);
     }
     if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
-        root = root.child(empty::loading_line(p));
+        root = root.child(empty::loading_line(&p));
     }
 
     let mut rows = col()
@@ -193,7 +193,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     let mut label = text(entry.display_name())
         .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
         .font(TYPE_BODY.rune())
-        .color(name_color(p, flags))
+        .color(name_color(&p, flags))
         .max_lines(1)
         .shrink();
     if entry.kind.is_dir() {
@@ -218,7 +218,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .child(label)
         .child(el().grow(1.0));
     if flags.symlink {
-        r = r.child(symlink_badge(p).a11y_hidden());
+        r = r.child(symlink_badge(&p).a11y_hidden());
     }
     r = r.child(
         super::size_cell(s, entry, || text(format_size(entry.size)))
@@ -227,7 +227,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
             .align(Align::End)
             .max_lines(1),
     );
-    r = style_row(r, p, flags);
+    r = style_row(r, &p, flags);
     if !flags.selected && !flags.drag_over {
         r = r.press_fill(p.surface_active.to_rune());
     }

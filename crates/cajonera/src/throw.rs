@@ -1155,7 +1155,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
     let height = height.max(1.0);
     game.viewport.set((width, height));
     let paper = match game.appearance {
-        Appearance::Dark => p.text_primary,
+        Appearance::Dark | Appearance::DarkGray => p.text_primary,
         Appearance::Light => p.surface_overlay,
     };
     let ball_d = ball_diameter(width, height);
@@ -1274,7 +1274,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         ThrowPhase::Intro | ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying
     ) && !game.engine.inside_bin
     {
-        root = root.child(exit_controls(width, p));
+        root = root.child(exit_controls(width, &p));
     }
 
     root

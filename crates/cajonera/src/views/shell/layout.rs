@@ -34,6 +34,16 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         // pane's own handler consumes the press first, so nothing doubles.
         .on_button(|s: &mut AppState, button, _tx| mouse_nav(s, button));
 
+    if let Some(backdrop) = &s.backdrop_pixels {
+        root = root.child(
+            el().key("shell/backdrop")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels_fit(backdrop, rune::SurfaceFit::Fill)
+                .paint_order(-10)
+                .a11y_hidden(),
+        );
+    }
+
     // The tab strip is always visible in v1, even with one tab (design §2.1).
     root = rune_updater::pill!(
         on_press,
@@ -503,8 +513,8 @@ pub(super) fn inactive_files_view(
     }
     if files.entries().is_empty() {
         return match files.filter_query() {
-            Some(query) if !query.is_empty() => files::empty::no_results(p, query),
-            _ => files::empty::empty_folder(p),
+            Some(query) if !query.is_empty() => files::empty::no_results(&p, query),
+            _ => files::empty::empty_folder(&p),
         };
     }
 
@@ -1062,12 +1072,12 @@ pub(super) fn inactive_row(
 }
 
 pub(super) fn empty_state(appearance: theme::Appearance) -> El {
-    files::empty::empty_folder(appearance.palette())
+    files::empty::empty_folder(&appearance.palette())
 }
 
 /// Streaming skeletons, shared with the mounted file views.
 pub(super) fn loading_state(appearance: theme::Appearance) -> El {
-    files::empty::loading_skeletons(appearance.palette(), 8)
+    files::empty::loading_skeletons(&appearance.palette(), 8)
 }
 
 pub(super) fn error_state(pane: &PaneView, appearance: theme::Appearance) -> El {

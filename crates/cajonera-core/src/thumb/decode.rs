@@ -282,9 +282,75 @@ fn resize_image(image: DynamicImage, class: ThumbClass) -> Result<RenderedThumb,
     encode_png(resize_to_rgba(image, class)?)
 }
 
+/// Decodes, orients, and scales an image for use as a window background (up to `max_edge`
+/// on the long edge, never upscaling), returning `(width, height, straight_rgba)`.
+pub fn render_backdrop(source: &Path, max_edge: u32) -> Result<(u32, u32, Vec<u8>), ThumbError> {
+    let limits = DecodeLimits::default();
+    let mut file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| ThumbError::io(source, error))?;
+    if !metadata.is_file() {
+        return Err(ThumbError::Unsupported);
+    }
+    if metadata.len() > limits.max_source_bytes {
+        return Err(ThumbError::SourceTooLarge);
+    }
+    let head = read_head_from(&mut file, 1024).map_err(|error| ThumbError::io(source, error))?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| ThumbError::io(source, error))?;
+    if looks_like_svg(source, &head) {
+        let rendered = render_svg(source, file, ThumbClass::Px512, &limits, &|| false)?;
+        return Ok((rendered.width, rendered.height, rendered.rgba));
+    }
+    let orientation = read_exif_orientation(source, limits.max_source_bytes);
+    let mut reader = ImageReader::new(BufReader::new(CappedFile::new(
+        file,
+        limits.max_source_bytes,
+    )))
+    .with_guessed_format()
+    .map_err(|error| ThumbError::io(source, error))?;
+    let mut img_limits = image::Limits::default();
+    img_limits.max_image_width = Some(limits.max_dimension);
+    img_limits.max_image_height = Some(limits.max_dimension);
+    img_limits.max_alloc = Some(limits.max_pixels.saturating_mul(8));
+    reader.limits(img_limits.clone());
+    let (w, h) = reader
+        .into_dimensions()
+        .map_err(|error| ThumbError::Decode(error.to_string()))?;
+    if w == 0 || h == 0 || w > limits.max_dimension || h > limits.max_dimension {
+        return Err(ThumbError::DimensionsTooLarge);
+    }
+    if u64::from(w) * u64::from(h) > limits.max_pixels {
+        return Err(ThumbError::DimensionsTooLarge);
+    }
+    let file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
+    let mut reader = ImageReader::new(BufReader::new(CappedFile::new(
+        file,
+        limits.max_source_bytes,
+    )))
+    .with_guessed_format()
+    .map_err(|error| ThumbError::io(source, error))?;
+    reader.limits(img_limits.clone());
+    let decoded = reader
+        .decode()
+        .map_err(|error| ThumbError::Decode(error.to_string()))?;
+    let oriented = apply_exif_orientation(decoded, orientation);
+    let rgba = resize_to_rgba_edge(oriented, max_edge.max(64))?;
+    let (rw, rh) = rgba.dimensions();
+    Ok((rw, rh, rgba.into_raw()))
+}
+
 fn resize_to_rgba(image: DynamicImage, class: ThumbClass) -> Result<image::RgbaImage, ThumbError> {
+    resize_to_rgba_edge(image, class.long_edge())
+}
+
+fn resize_to_rgba_edge(
+    image: DynamicImage,
+    long_edge: u32,
+) -> Result<image::RgbaImage, ThumbError> {
     let (width, height) = image.dimensions();
-    let (target_width, target_height) = fit_dimensions(width, height, class.long_edge());
+    let (target_width, target_height) = fit_dimensions(width, height, long_edge);
     if (target_width, target_height) == (width, height) {
         return Ok(image.into_rgba8());
     }

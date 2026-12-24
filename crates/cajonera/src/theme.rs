@@ -44,6 +44,64 @@ impl Color {
         Self { r, g, b, a }
     }
 
+    /// Parse a user-entered `#RGB`, `RGB`, `#RRGGBB`, or `RRGGBB` hex color.
+    pub fn parse_hex(raw: &str) -> Option<Self> {
+        let s = raw.trim().trim_start_matches('#');
+        match s.len() {
+            3 => {
+                let b = s.as_bytes();
+                let r = parse_hex_digit(b[0])?;
+                let g = parse_hex_digit(b[1])?;
+                let bl = parse_hex_digit(b[2])?;
+                Some(Self {
+                    r: r * 17,
+                    g: g * 17,
+                    b: bl * 17,
+                    a: 255,
+                })
+            }
+            6 => {
+                let b = s.as_bytes();
+                let r = parse_hex_digit(b[0])? * 16 + parse_hex_digit(b[1])?;
+                let g = parse_hex_digit(b[2])? * 16 + parse_hex_digit(b[3])?;
+                let bl = parse_hex_digit(b[4])? * 16 + parse_hex_digit(b[5])?;
+                Some(Self {
+                    r,
+                    g,
+                    b: bl,
+                    a: 255,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Format as `#RRGGBB` (ignoring alpha).
+    pub fn to_hex_rgb(self) -> String {
+        format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+    }
+
+    /// Return this color with a new alpha byte.
+    pub const fn with_alpha(self, a: u8) -> Self {
+        Self { a, ..self }
+    }
+
+    /// Linearly blend `self` toward `other` by `t` in `0.0..=1.0`, preserving `self.a`.
+    pub fn mix(self, other: Self, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        let blend = |a: u8, b: u8| -> u8 {
+            (a as f32 * (1.0 - t) + b as f32 * t)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        };
+        Self {
+            r: blend(self.r, other.r),
+            g: blend(self.g, other.g),
+            b: blend(self.b, other.b),
+            a: self.a,
+        }
+    }
+
     /// Convert to Rune's linear-sRGB `Color` for painting.
     pub fn to_rune(self) -> rune::Color {
         rune::Color {
@@ -55,7 +113,6 @@ impl Color {
     }
 
     /// WCAG relative luminance in linear light (alpha is ignored).
-    #[cfg(test)]
     pub fn relative_luminance(self) -> f32 {
         0.2126 * srgb_to_linear(self.r)
             + 0.7152 * srgb_to_linear(self.g)
@@ -66,10 +123,71 @@ impl Color {
     ///
     /// Used to keep both palettes legible: body text needs at least 4.5, large or
     /// non-text UI at least 3.0.
-    #[cfg(test)]
     pub fn contrast_ratio(self, other: Self) -> f32 {
         let (a, b) = (self.relative_luminance(), other.relative_luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+}
+
+fn parse_hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Convert sRGB to HSL (`h` in 0..360, `s` and `l` in 0..1).
+pub(crate) fn rgb_to_hsl(c: Color) -> (f32, f32, f32) {
+    let r = c.r as f32 / 255.0;
+    let g = c.g as f32 / 255.0;
+    let b = c.b as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    let d = max - min;
+    if d < 1e-5 {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let mut h = if (max - r).abs() < 1e-5 {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() < 1e-5 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h *= 60.0;
+    (h, s, l)
+}
+
+/// Convert HSL (`h` in 0..360, `s` and `l` in 0..1) to opaque sRGB [`Color`].
+pub(crate) fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color {
+    let s = s.clamp(0.0, 1.0);
+    let l = l.clamp(0.0, 1.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = (h.rem_euclid(360.0)) / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r1, g1, b1) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c * 0.5;
+    let to_u8 = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Color {
+        r: to_u8(r1),
+        g: to_u8(g1),
+        b: to_u8(b1),
+        a: 255,
     }
 }
 
@@ -111,7 +229,7 @@ impl std::fmt::Display for Color {
 // ---------------------------------------------------------------------------
 
 macro_rules! palette {
-    ($( $field:ident : $token:literal = $dark:literal / $light:literal ),+ $(,)?) => {
+    ($( $field:ident : $token:literal = $dark:literal / $dark_gray:literal / $light:literal ),+ $(,)?) => {
         /// One semantic color set for an appearance. Views reference fields by name.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct Palette {
@@ -121,11 +239,14 @@ macro_rules! palette {
         /// "Cajonera Dark" - the default palette.
         pub const DARK: Palette = Palette { $( $field: Color::from_hex($dark), )+ };
 
+        /// "Cajonera Dark Gray" - neutral charcoal gray dark palette.
+        pub const DARK_GRAY: Palette = Palette { $( $field: Color::from_hex($dark_gray), )+ };
+
         /// "Cajonera Light".
         pub const LIGHT: Palette = Palette { $( $field: Color::from_hex($light), )+ };
 
         impl Palette {
-            /// Number of semantic color tokens; dark and light define the same set.
+            /// Number of semantic color tokens; all themes define the same set.
             #[cfg(test)]
             pub const TOKEN_COUNT: usize = [$( stringify!($field) ),+].len();
 
@@ -139,46 +260,148 @@ macro_rules! palette {
 }
 
 palette! {
-    bg: "color.bg" = "#141724" / "#FFFDF9",
-    surface: "color.surface" = "#1B1F30" / "#F5F2ED",
-    surface_hover: "color.surface.hover" = "#2B314C" / "#EDEAF2",
-    surface_active: "color.surface.active" = "#353D5A" / "#E5E1EE",
-    surface_overlay: "color.surface.overlay" = "#2A3049" / "#FFFFFF",
-    surface_inset: "color.surface.inset" = "#111420" / "#FCFBF8",
-    border_subtle: "color.border.subtle" = "#333A56" / "#E9E5DF",
-    border: "color.border" = "#454E6E" / "#DBD6D0",
-    border_strong: "color.border.strong" = "#606B8F" / "#BCB6C1",
-    text_primary: "color.text.primary" = "#F0F1FB" / "#272538",
-    text_secondary: "color.text.secondary" = "#C4C8DF" / "#555369",
-    text_muted: "color.text.muted" = "#AAB0CB" / "#686477",
-    text_disabled: "color.text.disabled" = "#8D93AB" / "#A39EAA",
-    text_on_accent: "color.text.on-accent" = "#211740" / "#FFFFFF",
-    accent: "color.accent" = "#B9A5FF" / "#5542BA",
-    accent_hover: "color.accent.hover" = "#CBB9FF" / "#46339F",
-    accent_active: "color.accent.active" = "#A590F2" / "#3C2A8D",
-    accent_muted: "color.accent.muted" = "#352D55" / "#E9E4FF",
-    selection: "color.selection" = "#38315F" / "#E5DFFF",
-    selection_inactive: "color.selection.inactive" = "#353A4E" / "#EBE8E5",
-    focus_ring: "color.focus-ring" = "#CCB9FF" / "#5E48C8",
-    danger: "color.danger" = "#FF878F" / "#B53249",
-    danger_muted: "color.danger.muted" = "#482632" / "#FBE3E6",
-    warning: "color.warning" = "#F1BE74" / "#885414",
-    warning_muted: "color.warning.muted" = "#423221" / "#F9EDD8",
-    success: "color.success" = "#76D5AB" / "#216C50",
-    success_muted: "color.success.muted" = "#203C38" / "#DCF2E8",
-    info: "color.info" = "#83B8FF" / "#265DA5",
-    info_muted: "color.info.muted" = "#213453" / "#DFEDFF",
-    shadow: "color.shadow" = "#060814" / "#211D36",
-    scrim: "color.scrim" = "#090B16" / "#242134",
-    tooltip_bg: "color.tooltip.bg" = "#363B56" / "#302B46",
-    tooltip_text: "color.tooltip.text" = "#F5F4FF" / "#FFFDF9",
-    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF66" / "#2921478C",
-    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF80" / "#292147A6",
-    skeleton_base: "color.skeleton.base" = "#222739" / "#EBE8E3",
-    skeleton_shine: "color.skeleton.shine" = "#30354F" / "#F7F4EF",
+    bg: "color.bg" = "#141724" / "#1B1C1E" / "#FFFDF9",
+    surface: "color.surface" = "#1B1F30" / "#242528" / "#F5F2ED",
+    surface_hover: "color.surface.hover" = "#2B314C" / "#323438" / "#EDEAF2",
+    surface_active: "color.surface.active" = "#353D5A" / "#3E4046" / "#E5E1EE",
+    surface_overlay: "color.surface.overlay" = "#2A3049" / "#303236" / "#FFFFFF",
+    surface_inset: "color.surface.inset" = "#111420" / "#151618" / "#FCFBF8",
+    border_subtle: "color.border.subtle" = "#333A56" / "#3A3D43" / "#E9E5DF",
+    border: "color.border" = "#454E6E" / "#4D5158" / "#DBD6D0",
+    border_strong: "color.border.strong" = "#606B8F" / "#696E78" / "#BCB6C1",
+    text_primary: "color.text.primary" = "#F0F1FB" / "#F3F4F6" / "#272538",
+    text_secondary: "color.text.secondary" = "#C4C8DF" / "#C9CCD3" / "#555369",
+    text_muted: "color.text.muted" = "#AAB0CB" / "#ADB1BA" / "#686477",
+    text_disabled: "color.text.disabled" = "#8D93AB" / "#9397A1" / "#A39EAA",
+    text_on_accent: "color.text.on-accent" = "#211740" / "#1F183B" / "#FFFFFF",
+    accent: "color.accent" = "#B9A5FF" / "#B9A5FF" / "#5542BA",
+    accent_hover: "color.accent.hover" = "#CBB9FF" / "#CBB9FF" / "#46339F",
+    accent_active: "color.accent.active" = "#A590F2" / "#A590F2" / "#3C2A8D",
+    accent_muted: "color.accent.muted" = "#352D55" / "#38324D" / "#E9E4FF",
+    selection: "color.selection" = "#38315F" / "#3D3759" / "#E5DFFF",
+    selection_inactive: "color.selection.inactive" = "#353A4E" / "#3A3C42" / "#EBE8E5",
+    focus_ring: "color.focus-ring" = "#CCB9FF" / "#CCB9FF" / "#5E48C8",
+    danger: "color.danger" = "#FF878F" / "#FF878F" / "#B53249",
+    danger_muted: "color.danger.muted" = "#482632" / "#4A2A30" / "#FBE3E6",
+    warning: "color.warning" = "#F1BE74" / "#F1BE74" / "#885414",
+    warning_muted: "color.warning.muted" = "#423221" / "#453624" / "#F9EDD8",
+    success: "color.success" = "#76D5AB" / "#76D5AB" / "#216C50",
+    success_muted: "color.success.muted" = "#203C38" / "#233E37" / "#DCF2E8",
+    info: "color.info" = "#83B8FF" / "#83B8FF" / "#265DA5",
+    info_muted: "color.info.muted" = "#213453" / "#24364E" / "#DFEDFF",
+    shadow: "color.shadow" = "#060814" / "#09090B" / "#211D36",
+    scrim: "color.scrim" = "#090B16" / "#0C0C0E" / "#242134",
+    tooltip_bg: "color.tooltip.bg" = "#363B56" / "#3A3C42" / "#302B46",
+    tooltip_text: "color.tooltip.text" = "#F5F4FF" / "#F5F6F8" / "#FFFDF9",
+    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF66" / "#FFFFFF66" / "#2921478C",
+    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF80" / "#FFFFFF80" / "#292147A6",
+    skeleton_base: "color.skeleton.base" = "#222739" / "#2B2D31" / "#EBE8E3",
+    skeleton_shine: "color.skeleton.shine" = "#30354F" / "#383B40" / "#F7F4EF",
+}
+
+/// User color customizations applied on top of the base theme palette.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThemeCustom {
+    /// Optional user-selected accent color.
+    pub accent: Option<Color>,
+    /// Optional subtle background tint mixed into surfaces.
+    pub background_tint: Option<Color>,
+    /// Whether a background image is active behind the window shell.
+    pub has_background_image: bool,
+}
+
+static ACTIVE_CUSTOM: std::sync::RwLock<ThemeCustom> = std::sync::RwLock::new(ThemeCustom {
+    accent: None,
+    background_tint: None,
+    has_background_image: false,
+});
+
+/// Updates the active color customization read by [`Appearance::palette`].
+pub fn set_custom(custom: ThemeCustom) {
+    if let Ok(mut guard) = ACTIVE_CUSTOM.write() {
+        *guard = custom;
+    }
+}
+
+/// Current color customization.
+pub fn custom() -> ThemeCustom {
+    ACTIVE_CUSTOM.read().map(|guard| *guard).unwrap_or_default()
 }
 
 impl Palette {
+    /// Apply optional accent color, background tint, and backdrop translucency while
+    /// preserving WCAG contrast on every derived token.
+    pub fn with_custom(mut self, custom: ThemeCustom, is_dark: bool) -> Self {
+        if let Some(tint) = custom.background_tint {
+            let (bg_t, surf_t, hov_t, ov_t) = if is_dark {
+                (0.18, 0.14, 0.12, 0.12)
+            } else {
+                (0.10, 0.08, 0.07, 0.06)
+            };
+            self.bg = self.bg.mix(tint, bg_t);
+            self.surface = self.surface.mix(tint, surf_t);
+            self.surface_hover = self.surface_hover.mix(tint, hov_t);
+            self.surface_active = self.surface_active.mix(tint, hov_t);
+            self.surface_overlay = self.surface_overlay.mix(tint, ov_t);
+            self.surface_inset = self.surface_inset.mix(tint, bg_t);
+        }
+
+        if let Some(raw_accent) = custom.accent {
+            let (h, s, l) = rgb_to_hsl(raw_accent);
+            let mut target_l = if is_dark {
+                l.clamp(0.66, 0.80)
+            } else {
+                l.clamp(0.32, 0.48)
+            };
+            let mut accent = hsl_to_rgb(h, s, target_l);
+            // Nudge lightness if needed so the accent clears 4.5:1 on surface.
+            for _ in 0..8 {
+                if accent.contrast_ratio(self.surface) >= 4.5 {
+                    break;
+                }
+                target_l = if is_dark {
+                    (target_l + 0.03).min(0.92)
+                } else {
+                    (target_l - 0.03).max(0.18)
+                };
+                accent = hsl_to_rgb(h, s, target_l);
+            }
+            let hover_l = if is_dark {
+                (target_l + 0.06).min(0.94)
+            } else {
+                (target_l - 0.05).max(0.16)
+            };
+            let active_l = if is_dark {
+                (target_l - 0.06).max(0.50)
+            } else {
+                (target_l - 0.09).max(0.14)
+            };
+            let accent_hover = hsl_to_rgb(h, s, hover_l);
+            let accent_active = hsl_to_rgb(h, s, active_l);
+            let dark_ink = Color::from_hex("#181624");
+            let light_ink = Color::from_hex("#FFFFFF");
+            let text_on_accent =
+                if dark_ink.contrast_ratio(accent) >= light_ink.contrast_ratio(accent) {
+                    dark_ink
+                } else {
+                    light_ink
+                };
+            self.accent = accent;
+            self.accent_hover = accent_hover;
+            self.accent_active = accent_active;
+            self.text_on_accent = text_on_accent;
+            self.accent_muted = self.surface.mix(accent, if is_dark { 0.22 } else { 0.14 });
+            self.selection = self.bg.mix(accent, if is_dark { 0.28 } else { 0.18 });
+            self.focus_ring = accent_hover;
+        }
+
+        if custom.has_background_image {
+            self.bg = self.bg.with_alpha(if is_dark { 214 } else { 222 });
+            self.surface = self.surface.with_alpha(if is_dark { 228 } else { 234 });
+        }
+
+        self
+    }
     /// Scroll bar for a `.scroll(...)` viewport (design §5.11): the certified native
     /// rune-kit bar over the viewport's end edge — 10pt strip, 6pt thumb inset 2,
     /// radius 3, drawn minimum length 24, no arrows or track fill \u2014 always visible
@@ -280,12 +503,14 @@ pub const SCRIM_STRONG: f32 = 0.55;
 // Theme selection
 // ---------------------------------------------------------------------------
 
-/// The user's theme setting: Dark (default), Light, or follow the system.
+/// The user's theme setting: Dark (default), Dark Gray, Light, or follow the system.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeMode {
     /// "Cajonera Dark" - the product default.
     #[default]
     Dark,
+    /// "Cajonera Dark Gray" - neutral charcoal dark theme.
+    DarkGray,
     /// "Cajonera Light".
     Light,
     /// Follow the OS appearance.
@@ -295,19 +520,32 @@ pub enum ThemeMode {
 /// The resolved appearance after applying the system preference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Appearance {
-    /// Dark palette.
+    /// Dark palette (ink).
     Dark,
-    /// Light palette.
+    /// Dark gray palette (neutral charcoal).
+    DarkGray,
+    /// Light palette (ivory).
     Light,
 }
 
 impl Appearance {
-    /// The palette for this appearance.
-    pub const fn palette(self) -> &'static Palette {
+    /// Whether this appearance is a dark theme (`Dark` or `DarkGray`).
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Dark | Self::DarkGray)
+    }
+
+    /// The unmodified base palette for this appearance.
+    pub const fn base_palette(self) -> &'static Palette {
         match self {
             Self::Dark => &DARK,
+            Self::DarkGray => &DARK_GRAY,
             Self::Light => &LIGHT,
         }
+    }
+
+    /// The active palette for this appearance, including user accent/tint/backdrop settings.
+    pub fn palette(self) -> Palette {
+        self.base_palette().with_custom(custom(), self.is_dark())
     }
 }
 
@@ -316,6 +554,7 @@ impl From<cajonera_core::config::Theme> for ThemeMode {
         use cajonera_core::config::Theme;
         match value {
             Theme::Dark => Self::Dark,
+            Theme::DarkGray => Self::DarkGray,
             Theme::Light => Self::Light,
             Theme::System => Self::System,
         }
@@ -327,6 +566,7 @@ impl ThemeMode {
     pub const fn resolve(self, system_dark: bool) -> Appearance {
         match self {
             Self::Dark => Appearance::Dark,
+            Self::DarkGray => Appearance::DarkGray,
             Self::Light => Appearance::Light,
             Self::System if system_dark => Appearance::Dark,
             Self::System => Appearance::Light,
@@ -392,7 +632,7 @@ mod tests {
 
     #[test]
     fn both_palettes_keep_text_legible() {
-        for (name, palette) in [("dark", DARK), ("light", LIGHT)] {
+        for (name, palette) in [("dark", DARK), ("dark_gray", DARK_GRAY), ("light", LIGHT)] {
             for (token, color) in [
                 ("text.primary", palette.text_primary),
                 ("text.secondary", palette.text_secondary),

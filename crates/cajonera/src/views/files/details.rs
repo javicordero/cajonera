@@ -298,7 +298,7 @@ fn mono_style() -> rune::tok::TextStyle {
 /// Renders the details view for one pane.
 pub fn view<S: FilesHost>(s: &S) -> El {
     let p = s.palette();
-    let kit = kit_for(p);
+    let kit = kit_for(&p);
     let row_h = s.files().density.details_row();
     let count = s.entries().len();
     let locale = crate::i18n::current();
@@ -373,7 +373,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         root = root.child(notice);
     }
     if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
-        root = root.child(super::empty::loading_line(p));
+        root = root.child(super::empty::loading_line(&p));
     }
 
     let mut rows = col()
@@ -492,11 +492,11 @@ fn row_el<S: FilesHost>(
     for (visible, column) in columns.iter().enumerate() {
         let width = s.files().details.table.column_width(column.id());
         r = r.child(column.size_el(
-            cell_el::<S>(s, entry, column.id(), &texts, flags, p, visible + 1),
+            cell_el::<S>(s, entry, column.id(), &texts, flags, &p, visible + 1),
             width,
         ));
     }
-    r = style_row(r, p, flags);
+    r = style_row(r, &p, flags);
     if !flags.selected && !flags.drag_over {
         r = r.press_fill(p.surface_active.to_rune());
     }
@@ -726,8 +726,8 @@ mod tests {
         fn entries(&self) -> &[FileEntry] {
             &self.entries
         }
-        fn palette(&self) -> &crate::theme::Palette {
-            self.palette
+        fn palette(&self) -> crate::theme::Palette {
+            *self.palette
         }
         fn view_focused(&self) -> bool {
             true

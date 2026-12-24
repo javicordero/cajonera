@@ -687,7 +687,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         root = root.child(notice);
     }
     if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
-        root = root.child(super::empty::loading_line(p));
+        root = root.child(super::empty::loading_line(&p));
     }
 
     let sections: Vec<GridSection> = groups
@@ -881,7 +881,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
         root = root.child(notice);
     }
     if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
-        root = root.child(super::empty::loading_line(p));
+        root = root.child(super::empty::loading_line(&p));
     }
 
     let mut sections: Vec<GridSection> = Vec::new();
@@ -1105,7 +1105,7 @@ fn kind_back_bar<S: FilesHost>(s: &S, kind: FileKind, count: usize) -> El {
         .child(super::super::glyph(
             &super::super::icons::FOLDER_SOLID,
             14.0,
-            kind.tint(p).to_rune(),
+            kind.tint(&p).to_rune(),
         ))
         .child(
             text(format!("{} · {count}", kind.label()))
@@ -1146,7 +1146,7 @@ fn kind_folder_tile<S: FilesHost>(
         .child(super::super::glyph(
             &super::super::icons::FOLDER_SOLID,
             icon_size,
-            kind.tint(p).to_rune(),
+            kind.tint(&p).to_rune(),
         ))
         .child(count_badge)
         .a11y_hidden();
@@ -1206,7 +1206,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         } else {
             Vec::new()
         };
-        let art = || layered_folder_icon(p, icon_size, &entry.path, flap_state, &highlights);
+        let art = || layered_folder_icon(&p, icon_size, &entry.path, flap_state, &highlights);
         let layered = match s.throw_fold(&entry.path) {
             Some(progress) => crate::throw::fold_icon(art, icon_size, progress),
             None => art(),
@@ -1230,13 +1230,13 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             text(entry.display_name())
                 .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
                 .font(TYPE_SMALL.rune())
-                .color(name_color(p, flags))
+                .color(name_color(&p, flags))
                 .align(Align::Center)
                 .max_lines(2)
                 .w(label_w),
         );
     if flags.symlink {
-        tile = tile.child(symlink_badge(p).a11y_hidden());
+        tile = tile.child(symlink_badge(&p).a11y_hidden());
     }
     if is_dragging_source {
         // Lifted into the consolidated drag stack: leave an empty slot in the grid
@@ -1247,7 +1247,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             .scale_motion(FOLDER_SPRING)
             .motion(FOLDER_SPRING);
     } else {
-        tile = style_row(tile, p, flags);
+        tile = style_row(tile, &p, flags);
         if !flags.selected && !flags.drag_over {
             tile = tile.press_fill(p.surface_active.to_rune());
         }

@@ -157,21 +157,21 @@ fn notice_kind(empty: bool, listing: &ListingUi, filter: Option<&str>) -> Notice
 /// The state to show instead of (or above) rows, if any.
 pub fn render<S: FilesHost>(s: &S) -> Option<El> {
     match notice_kind(s.entries().is_empty(), &s.files().listing, s.filter_query()) {
-        NoticeKind::Skeletons => Some(loading_skeletons(s.palette(), 8)),
+        NoticeKind::Skeletons => Some(loading_skeletons(&s.palette(), 8)),
         NoticeKind::ErrorPanel => Some(error_panel(s)),
         NoticeKind::ErrorBanner => Some(error_banner(s)),
         NoticeKind::Empty => {
             if s.files().mode == cajonera_core::ViewMode::Grid
                 && s.files().grid.active_kind().is_some()
             {
-                Some(empty_state(s.palette(), EmptyKind::Category))
+                Some(empty_state(&s.palette(), EmptyKind::Category))
             } else {
-                Some(empty_folder(s.palette()))
+                Some(empty_folder(&s.palette()))
             }
         }
         NoticeKind::NoResults => {
             let query = s.filter_query().unwrap_or_default();
-            Some(no_results(s.palette(), query))
+            Some(no_results(&s.palette(), query))
         }
         NoticeKind::None => None,
     }
@@ -214,11 +214,11 @@ pub fn error_panel<S: FilesHost>(s: &S) -> El {
                 .gap(8.0)
                 .mt(8.0)
                 .child(
-                    button(tr("common.retry", "Retry"), true, p)
+                    button(tr("common.retry", "Retry"), true, &p)
                         .on_press(|s: &mut S, tx: &mut Tx| s.retry_listing(tx)),
                 )
                 .child(
-                    button(tr("view.open_parent", "Open Parent Folder"), false, p)
+                    button(tr("view.open_parent", "Open Parent Folder"), false, &p)
                         .on_press(|s: &mut S, tx: &mut Tx| s.open_parent(tx)),
                 ),
         )
@@ -255,7 +255,7 @@ pub fn error_banner<S: FilesHost>(s: &S) -> El {
                 .shrink(),
         )
         .child(
-            button(tr("common.retry", "Retry"), false, p)
+            button(tr("common.retry", "Retry"), false, &p)
                 .on_press(|s: &mut S, tx: &mut Tx| s.retry_listing(tx)),
         )
 }

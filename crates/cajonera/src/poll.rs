@@ -55,6 +55,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::clean::poll(state);
     changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
+    changed |= state.poll_backdrop();
     changed |= crate::views::shell::icon_overrides::poll_icon_job(state);
     changed |= crate::views::shell::icon_overrides::poll_folder_icons(state);
     changed |= crate::views::shell::properties::poll(state);
@@ -305,6 +306,7 @@ pub(crate) fn apply_theme(state: &mut AppState) {
         .as_ref()
         .map(|file| file.config().appearance.theme.into())
         .unwrap_or_default();
+    crate::theme::set_custom(state.active_theme_custom());
 }
 
 fn track_visibility(state: &mut AppState, tx: &mut Tx) {

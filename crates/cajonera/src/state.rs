@@ -307,6 +307,9 @@ type OpenWithJob = (
     rune::task::Reply<Vec<(String, String)>>,
 );
 
+/// Decoded background image reply: `(path, Option<(width, height, rgba)>)`.
+pub type BackdropReply = rune::task::Reply<(PathBuf, Option<(u32, u32, Vec<u8>)>)>;
+
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
 pub struct AppState {
@@ -444,6 +447,16 @@ pub struct AppState {
     pub journal_cleanup_pending: bool,
     /// Theme setting from the configuration (System follows the OS).
     pub theme_mode: ThemeMode,
+    /// Path of the currently loaded (or loading) window background image.
+    pub backdrop_path: Option<PathBuf>,
+    /// Decoded background image pixels rendered behind the shell, when configured.
+    pub backdrop_pixels: Option<rune::Pixels>,
+    /// Background decode task for the window background image.
+    pub backdrop_job: Option<BackdropReply>,
+    /// Draft custom accent hex input in the Settings window.
+    pub accent_hex_edit: rune::TextEdit,
+    /// Draft custom background tint hex input in the Settings window.
+    pub tint_hex_edit: rune::TextEdit,
     /// Last OS dark-mode value seen by the view (interior mutability: the view
     /// only gets `&AppState`).
     pub system_dark: Cell<bool>,
@@ -790,6 +803,92 @@ impl AppState {
             .and_then(|panel| panel.preview_theme())
             .unwrap_or(self.theme_mode)
             .resolve(self.system_dark.get())
+    }
+
+    /// Active custom color overrides (draft settings preview takes priority over saved config).
+    pub fn active_theme_custom(&self) -> crate::theme::ThemeCustom {
+        let appearance_cfg = self
+            .shell
+            .overlays
+            .preferences
+            .as_ref()
+            .and_then(|panel| panel.preview_appearance())
+            .or_else(|| self.config.as_ref().map(|file| &file.config().appearance));
+        let Some(cfg) = appearance_cfg else {
+            return crate::theme::ThemeCustom::default();
+        };
+        crate::theme::ThemeCustom {
+            accent: cfg
+                .accent
+                .as_deref()
+                .and_then(crate::theme::Color::parse_hex),
+            background_tint: cfg
+                .background_tint
+                .as_deref()
+                .and_then(crate::theme::Color::parse_hex),
+            has_background_image: self.backdrop_pixels.is_some(),
+        }
+    }
+
+    /// Desired background image path (from Settings draft preview or saved config).
+    pub fn desired_backdrop_path(&self) -> Option<PathBuf> {
+        let appearance_cfg = self
+            .shell
+            .overlays
+            .preferences
+            .as_ref()
+            .and_then(|panel| panel.preview_appearance())
+            .or_else(|| self.config.as_ref().map(|file| &file.config().appearance));
+        appearance_cfg
+            .and_then(|cfg| cfg.background_image.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    }
+
+    /// Starts or clears the background image decode job when the configured path changes,
+    /// and collects finished decodes.
+    pub fn poll_backdrop(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(result) = self.backdrop_job.as_mut().and_then(|job| job.take()) {
+            self.backdrop_job = None;
+            if let Ok((path, decoded)) = result
+                && self.backdrop_path.as_ref() == Some(&path)
+            {
+                self.backdrop_pixels = decoded.and_then(|(w, h, rgba)| {
+                    if w > 0 && h > 0 && rgba.len() == (w as usize) * (h as usize) * 4 {
+                        Some(rune::Pixels::from_rgba(w, h, rgba))
+                    } else {
+                        None
+                    }
+                });
+                changed = true;
+            }
+        }
+        let wanted = self.desired_backdrop_path();
+        if wanted != self.backdrop_path {
+            self.backdrop_path = wanted.clone();
+            self.backdrop_job = None;
+            match wanted {
+                None => {
+                    if self.backdrop_pixels.take().is_some() {
+                        changed = true;
+                    }
+                }
+                Some(path) => {
+                    let source = path.clone();
+                    if let Ok(job) =
+                        rune::task::spawn_reply("load-backdrop", self.wake.clone(), move || {
+                            let decoded = cajonera_core::thumb::render_backdrop(&source, 1920).ok();
+                            (source, decoded)
+                        })
+                    {
+                        self.backdrop_job = Some(job);
+                    }
+                }
+            }
+        }
+        changed
     }
 
     pub fn sync_shell(&mut self) {
@@ -2494,7 +2593,7 @@ impl FilesHost for AppState {
         self.files_pane().and_then(|pane| pane.filter_query())
     }
 
-    fn palette(&self) -> &crate::theme::Palette {
+    fn palette(&self) -> crate::theme::Palette {
         self.appearance().palette()
     }
 

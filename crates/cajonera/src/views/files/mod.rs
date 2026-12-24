@@ -432,7 +432,7 @@ pub trait FilesHost: 'static {
         None
     }
     /// The active palette.
-    fn palette(&self) -> &Palette;
+    fn palette(&self) -> Palette;
     /// Whether this pane has keyboard focus (drives selection.inactive).
     fn view_focused(&self) -> bool;
     /// Opens a folder (navigate) or file (default app).
@@ -1376,7 +1376,7 @@ impl FilesHost for FilesPane {
         (!self.filter.is_empty()).then_some(self.filter.as_str())
     }
 
-    fn palette(&self) -> &Palette {
+    fn palette(&self) -> Palette {
         self.appearance.palette()
     }
 
@@ -1773,7 +1773,7 @@ pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
     if let Some(pixels) = s.icon(entry, size) {
         return el().size(size, size).pixels_fit(&pixels, SurfaceFit::Fit);
     }
-    placeholder_icon(entry, size, s.palette())
+    placeholder_icon(entry, size, &s.palette())
 }
 
 /// Whether an entry is worth requesting a thumbnail for: an image the

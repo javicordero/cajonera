@@ -32,6 +32,9 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
         "appearance",
         &[
             "theme",
+            "accent",
+            "background_tint",
+            "background_image",
             "icon_size",
             "show_hidden",
             "folders_first",
@@ -123,7 +126,7 @@ setting_enum! {
 
 setting_enum! {
     /// Color scheme.
-    Theme { Dark => "dark", Light => "light", System => "system" } default Dark
+    Theme { Dark => "dark", DarkGray => "dark_gray", Light => "light", System => "system" } default Dark
 }
 
 setting_enum! {
@@ -165,6 +168,15 @@ setting_enum! {
 #[serde(default)]
 pub struct Appearance {
     pub theme: Theme,
+    /// Optional custom accent hex color (`#RRGGBB`), or `None` for the theme default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// Optional background tint hex color (`#RRGGBB`), or `None` for no tint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_tint: Option<String>,
+    /// Optional path to a background image rendered softly behind the window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_image: Option<String>,
     pub icon_size: u16,
     pub show_hidden: bool,
     pub folder_sizes: FolderSizes,
@@ -175,6 +187,9 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            accent: None,
+            background_tint: None,
+            background_image: None,
             icon_size: DEFAULT_ICON_SIZE,
             show_hidden: false,
             folder_sizes: FolderSizes::default(),
@@ -275,6 +290,26 @@ impl Config {
         let appearance = section(document, "appearance", &mut issues);
         config.appearance.theme =
             take_setting(appearance, "theme", "appearance.theme", &mut issues);
+        config.appearance.accent =
+            take_string(appearance, "accent", "appearance.accent", &mut issues)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+        config.appearance.background_tint = take_string(
+            appearance,
+            "background_tint",
+            "appearance.background_tint",
+            &mut issues,
+        )
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+        config.appearance.background_image = take_string(
+            appearance,
+            "background_image",
+            "appearance.background_image",
+            &mut issues,
+        )
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
         config.appearance.icon_size = take_icon_size(appearance, &mut issues);
         config.appearance.folder_sizes = take_setting(
             appearance,

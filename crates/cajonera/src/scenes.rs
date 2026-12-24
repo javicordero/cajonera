@@ -71,6 +71,7 @@ fn reset(state: &mut AppState, root: &Path, appearance: Appearance) {
     state.shell = ShellView::launch_at(Some(root));
     state.theme_mode = match appearance {
         Appearance::Light => ThemeMode::Light,
+        Appearance::DarkGray => ThemeMode::DarkGray,
         Appearance::Dark => ThemeMode::Dark,
     };
     state.startup = Startup::Ready;
