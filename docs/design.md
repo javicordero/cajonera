@@ -275,6 +275,7 @@ Sections (the dialog edits `config.toml`; features §10 is the single schema):
 - **Views:** Default view (Details / List / Icons), Default sort (Name / Size / Type / Modified), Sort direction (Ascending / Descending).
 - **Search:** Include subfolders by default.
 - **Shortcuts:** Read-only list in v1 with a note that bindings are overridden through `[keymap.override]` in `config.toml`; the in-app editor is later.
+- **Updates:** Updater state with one action (Check for updates, or Restart and update once a version is ready), Download updates automatically, Install when closing. A copy that does not update itself shows a single explanatory line.
 - **Advanced:** Configuration file path, Reset to defaults (per section, with confirmation). Hand-written unknown keys are preserved.
 
 Layout: nav column 168px, content padding 20px, rows 36px with 12px gaps, labels 13/18 `text.primary`, control column right or below depending on width. Footer 56px with a 1px top border.

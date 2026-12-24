@@ -708,6 +708,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `keymap.override` | table | `{}` | Action → chord overrides (docs/shortcuts.md). |
 
 - Changes apply immediately where safe; language changes apply after the dialog closes (no restart).
+- **Updates** shows the updater state, a button to check now (or to restart into a downloaded version, disabled while file operations run), and two options: download updates automatically and install when closing. They apply at once and are kept by the updater next to the executable, not in `config.toml`. A copy that does not update itself (system package, AppImage, portable executable or source build) says so instead.
 - "Reset to defaults" per section with confirmation.
 - "Set as default file manager" is a button, not a toggle, with a confirmation (§11).
 - Config parse errors are shown with file/line and the app falls back to defaults for the broken keys.
