@@ -140,7 +140,7 @@ installed_size_kib() {
 # Args: binary path.
 runtime_depends() {
     binary=$1
-    packages="libfontconfig1,libgcc-s1,libwayland-client0,libvulkan1,libxcb1,libxkbcommon0"
+    packages="libfontconfig1,libgcc-s1,libwayland-client0,libvulkan1,libx11-6,libx11-xcb1,libxcb1,libxcursor1,libxi6,libxkbcommon0,libxkbcommon-x11-0"
     libc=libc6
     if command -v readelf >/dev/null 2>&1; then
         minimum=$(LC_ALL=C readelf --version-info "$binary" 2>/dev/null |
