@@ -285,6 +285,76 @@ fn copying_keeps_the_items_and_moving_empties_the_drawer() {
 }
 
 #[test]
+fn a_second_press_does_not_repeat_the_transfer() {
+    let tree = Tree::new();
+    let here = tree.0.join("here");
+    let (one, two) = (tree.file("a/one.txt"), tree.file("b/two.txt"));
+    in_window(here.clone(), move |rt| {
+        put(rt, &[&one, &two]);
+        let twice = |rt: &mut Window, kind: OpKind| {
+            let next = rt.state.next_op;
+            rt.update(|s, _| {
+                bring_here(s, kind);
+                bring_here(s, kind);
+            });
+            until(rt, "one operation and no dialog", |s| {
+                assert!(s.conflict.is_none(), "the second press copies again");
+                s.drawer.job.is_none() && s.drawer.queue.is_empty() && s.ops.is_empty()
+            });
+            settle(rt);
+            assert_eq!(rt.state.next_op.max(1), next.max(1) + 1, "one operation");
+        };
+        twice(rt, OpKind::Copy);
+        std::fs::remove_file(here.join("one.txt")).unwrap();
+        std::fs::remove_file(here.join("two.txt")).unwrap();
+        twice(rt, OpKind::Move);
+        assert!(here.join("one.txt").is_file() && here.join("two.txt").is_file());
+        assert!(rt.state.drawer.is_empty());
+    });
+}
+
+#[test]
+fn a_copy_asked_during_a_move_leaves_the_moving_items_alone() {
+    let tree = Tree::new();
+    let (here, target) = (tree.0.join("here"), tree.dir("target"));
+    let one = tree.file("a/one.txt");
+    std::fs::write(here.join("one.txt"), "another file").unwrap();
+    in_window(here, move |rt| {
+        put(rt, &[&one]);
+        // Both wait for a look: the conflict holds the move when the copy's turn comes.
+        rt.update(|s, _| {
+            bring_here(s, OpKind::Move);
+            transfer(s, &target, OpKind::Copy);
+        });
+        until(rt, "the conflict", |s| {
+            s.conflict.is_some() && s.drawer.job.is_none() && s.drawer.queue.is_empty()
+        });
+        rt.state.resolve_conflict(ConflictDecision::Skip);
+        settle(rt);
+        assert!(!target.join("one.txt").exists());
+        assert_eq!(rt.state.drawer.paths(), std::slice::from_ref(&one));
+    });
+}
+
+#[test]
+fn two_items_with_the_same_name_ask_before_replacing() {
+    let tree = Tree::new();
+    let here = tree.0.join("here");
+    let (one, two) = (tree.file("a/same.txt"), tree.file("b/same.txt"));
+    in_window(here.clone(), move |rt| {
+        put(rt, &[&one, &two]);
+        rt.update(|s, _| bring_here(s, OpKind::Move));
+        until(rt, "the conflict between them", |s| s.conflict.is_some());
+        rt.state.resolve_conflict(ConflictDecision::Skip);
+        settle(rt);
+        let arrived = std::fs::read_to_string(here.join("same.txt")).unwrap();
+        assert_eq!(arrived, "a/same.txt");
+        assert!(two.is_file(), "the second one is not lost");
+        assert_eq!(rt.state.drawer.paths(), [two]);
+    });
+}
+
+#[test]
 fn a_partial_move_keeps_what_was_skipped() {
     let tree = Tree::new();
     let here = tree.0.join("here");

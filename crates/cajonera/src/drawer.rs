@@ -40,6 +40,7 @@ enum Found {
 }
 
 /// Why the worker looks at the items.
+#[derive(PartialEq)]
 enum Task {
     /// Refresh which items are missing.
     Look,
@@ -336,14 +337,17 @@ pub fn transfer(state: &mut AppState, target: &Path, kind: OpKind) {
         let all: HashSet<PathBuf> = sources.iter().cloned().collect();
         sources.retain(|source| !source.ancestors().skip(1).any(|dir| all.contains(dir)));
     }
-    request(
-        state,
-        Task::Transfer {
-            sources,
-            target: target.to_path_buf(),
-            kind,
-        },
-    );
+    let task = Task::Transfer {
+        sources,
+        target: target.to_path_buf(),
+        kind,
+    };
+    // A second press before the first look ends asks for the same thing.
+    let drawer = &state.drawer;
+    let looking = drawer.job.as_ref().map(|(task, _)| task);
+    if !looking.into_iter().chain(&drawer.queue).any(|t| *t == task) {
+        request(state, task);
+    }
 }
 
 /// Looks again at which items still exist.
@@ -495,6 +499,9 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
                 target,
                 kind,
             } => {
+                // A move that started while this one waited owns its items.
+                let busy: HashSet<&PathBuf> = state.drawer.moves.values().flatten().collect();
+                sources.retain(|source| !busy.contains(source));
                 let here: HashSet<&PathBuf> = look
                     .iter()
                     .filter(|(_, found)| matches!(found, Found::Here(_)))
