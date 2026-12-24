@@ -172,7 +172,7 @@ Each pane shows one of:
 | **List** | Virtualized single column | Icon, Name, right-aligned size |
 | **Icons** | Virtualized grid | Icon/thumbnail above a 2-line label |
 
-- Switch from the toolbar, the view menu, or `Ctrl+Shift+1`/`Ctrl+Shift+2`/`Ctrl+Shift+3` (Details/List/Icons) — shortcuts configurable.
+- Switch from the toolbar, the view menu, or `Ctrl+Shift+1`/`Ctrl+Shift+2`/`Ctrl+Shift+3`/`Ctrl+Shift+4` (Details/List/Icons/Photos) — shortcuts configurable.
 - View mode is per pane; the default for new panes comes from Settings.
 - Column widths (Details) are resizable by dragging the header edge and persist globally. Sorting by clicking a column header; the active column shows an arrow.
 - Rows/cells truncate with an ellipsis; tooltips show the full name. Long names in Icons view wrap to two lines then ellipsize.
