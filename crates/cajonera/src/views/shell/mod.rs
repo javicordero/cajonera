@@ -2926,6 +2926,49 @@ mod tests {
     }
 
     #[test]
+    fn a_second_drag_still_opens_the_cascade_beside_the_folder() {
+        on_big_stack(|| {
+            let tree = TempTree::new("icons-second-drag");
+            let root = tree.path();
+            let clients = root.join("Clients");
+            std::fs::create_dir_all(clients.join("2025")).unwrap();
+            let source = root.join("Invoice December.pdf");
+            std::fs::write(&source, b"invoice").unwrap();
+
+            let mut state = drag_state(
+                root,
+                vec![dir_entry(0, clients.clone()), entry(1, source.clone())],
+            );
+            let pane = state.active_pane_id().expect("active pane");
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .set_mode(cajonera_core::ViewMode::Grid);
+            let mut rt = runtime_with(state);
+
+            // The folder tile never moves between drags, so it reports its
+            // rect only once: the second drag must still find it.
+            for drag in 1..=2 {
+                start_drag_from(&mut rt, &format!("grid/{}", source.display()));
+                hover_row(&mut rt, &format!("grid/{}", clients.display()));
+                open_pending_spring(&mut rt);
+                wait_cascade_ready(&mut rt, 0);
+                assert!(
+                    rt.find("cascade/0/panel").is_some(),
+                    "drag {drag} shows the panel"
+                );
+                assert_first_panel_clear(&rt);
+                rt.pointer_up(2.0, 2.0);
+                for _ in 0..30 {
+                    let _ = rt.frame(0.1);
+                }
+                assert!(!rt.state.drag.is_active());
+            }
+        });
+    }
+
+    #[test]
     fn dragging_in_icons_view_cascades_and_drops_into_the_last_listing() {
         on_big_stack(|| {
             let tree = TempTree::new("icons-cascade-drop");

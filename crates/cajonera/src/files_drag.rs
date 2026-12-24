@@ -137,7 +137,9 @@ pub struct DragCascade {
     pub insert: Option<InsertPreview>,
     /// Latest window width in points (kept across drags).
     pub window_w: f32,
-    /// Latest laid-out rects of folder anchor elements, by anchor key.
+    /// Latest laid-out rects of folder anchor elements, by anchor key. Kept
+    /// across drags: an element reports its rect only when it first lays out
+    /// or moves, so a dropped entry would not come back.
     pub anchor_rects: std::collections::HashMap<String, [f32; 4]>,
     /// The last poll found no app drag behind this state.
     orphaned: bool,
@@ -160,7 +162,6 @@ impl DragCascade {
         self.target = None;
         self.dragging.clear();
         self.insert = None;
-        self.anchor_rects.clear();
         self.orphaned = false;
     }
 }
