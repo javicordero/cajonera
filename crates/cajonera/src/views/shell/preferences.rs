@@ -435,6 +435,7 @@ fn updates_group(
         .child(hint("settings.updates.immediate"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn color_wheel_card(
     key_prefix: &'static str,
     title: String,
