@@ -23,9 +23,9 @@
 
 <p align="center">
   <a href="#funciones-destacadas">Funciones</a> ·
-  <a href="#descargar-cajonera-030">Descargar</a> ·
-  <a href="#rendimiento">Rendimiento</a> ·
   <a href="#my-pc-my-software">El proyecto</a> ·
+  <a href="#descargar-cajonera-040">Descargar</a> ·
+  <a href="#rendimiento">Rendimiento</a> ·
   <a href="#instalar-con-ia">Instalar con IA</a> ·
   <a href="#instalación-manual">Instalación manual</a> ·
   <a href="#atajos">Atajos</a>
@@ -67,6 +67,18 @@
 - **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
 - **A tu escritorio**: tema oscuro, claro o del sistema, en español e inglés.
 
+## My PC, My Software
+
+<p align="center"><a href="https://mypcmysoftware.com/"><img src="docs/assets/mypc-suite.webp" width="100%" alt="My PC My Software: un ordenador antiguo escribe 4 8 15 16 23 42 en su pantalla"></a></p>
+
+Cajonera es el proyecto **#004** de **My PC, My Software**. Os cuento:
+
+Llevaba un tiempo con ganas de desarrollar algo, pero no se me ocurría nada… Entonces se me ocurrió: ¿por qué no todo?
+
+Instalé un Arch Linux vacío y empecé a desarrollar cada aplicación que necesitaba.
+
+[Descubre My PC, My Software →](https://mypcmysoftware.com/)
+
 ## Descargar Cajonera 0.4.0
 
 Linux requiere glibc 2.39 o posterior (Ubuntu 24.04 o más reciente). El instalador de Windows es por usuario y no está firmado, así que SmartScreen puede avisar.
@@ -96,25 +108,6 @@ Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), 
 | CPU en reposo | **0,1 %** de un núcleo |
 
 Son escenas de demostración, no carpetas reales, y el equipo es potente: en el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
-
-## My PC, My Software
-
-Instalé Arch Linux y KDE Plasma en un viejo HP Pavilion y paré justo antes de descargar los programas de siempre. ¿Y si me hacía mis propias herramientas con Rust y [Rune](https://github.com/anomalyco/rune)?
-
-Cajonera es el proyecto **#004**. El nombre viene del mueble: muchos cajones organizados como una sola pieza.
-
-![My PC, My Software: el portátil del proyecto y las diez fichas de proyecto, con #004 Cajonera resaltada en lavanda](docs/assets/desktop-es.png)
-
-### ¿Cómo ordenaría una semana de descargas?
-
-| Proyecto | Un paso |
-| :--- | :--- |
-| `#001` Capturador | Capturo las imágenes. |
-| `#004` **[Cajonera](#funciones-destacadas)** | **Las muevo a carpetas y envío el resto a la Papelera.** |
-| `#005` Folio | Escribo las notas en Markdown. |
-| `#008` Chivato | Miro qué procesos consumen CPU. |
-| `#002` Cacharrito | Lanzo la limpieza en la terminal. |
-| `#000` My PC, My Software | Publico la entrada en español e inglés. |
 
 ## Instalar con IA
 

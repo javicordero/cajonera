@@ -64,8 +64,8 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
 - Los documentos técnicos de `docs/` están en inglés. El README público existe
   en inglés (`README.md`) y español (`README.es.md`): mantén ambos con los
   mismos comandos, alcance, límites y enlaces, y revisa las anclas.
-- Las animaciones de `docs/assets/features/` y los mapas `desktop-en.png` /
-  `desktop-es.png` se usan en ambos README; su procedencia está en
+- Las animaciones de `docs/assets/features/` y el banner común
+  `mypc-suite.webp` se usan en ambos README; su procedencia está en
   `docs/assets/README.md`. Usa solo datos de demostración.
 
 ## Commits

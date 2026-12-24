@@ -23,9 +23,9 @@
 
 <p align="center">
   <a href="#highlights">Highlights</a> ·
-  <a href="#download-cajonera-030">Download</a> ·
-  <a href="#performance">Performance</a> ·
   <a href="#my-pc-my-software">The project</a> ·
+  <a href="#download-cajonera-040">Download</a> ·
+  <a href="#performance">Performance</a> ·
   <a href="#install-with-ai">Install with AI</a> ·
   <a href="#manual-installation">Manual installation</a> ·
   <a href="#shortcuts">Shortcuts</a>
@@ -67,6 +67,18 @@
 - **Safe operations**: conflicts, progress, cancellation and a Trash you can restore from.
 - **Fits your desktop**: dark, light or system theme, in English and Spanish.
 
+## My PC, My Software
+
+<p align="center"><a href="https://mypcmysoftware.com/en/"><img src="docs/assets/mypc-suite.webp" width="100%" alt="My PC My Software: a vintage computer typing 4 8 15 16 23 42 on its screen"></a></p>
+
+Cajonera is project **#004** in **My PC, My Software**. Here’s the story:
+
+I wanted to build something, but I couldn’t decide what. Then I thought: why not everything?
+
+I started with a bare Arch Linux install and began building every app I needed.
+
+[Explore My PC, My Software →](https://mypcmysoftware.com/en/)
+
 ## Download Cajonera 0.4.0
 
 Linux needs glibc 2.39 or later (Ubuntu 24.04 or newer). The Windows installer is per user and unsigned, so SmartScreen may warn.
@@ -96,25 +108,6 @@ Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with n
 | CPU at rest | **0.1%** of one core |
 
 These are demo scenes, not real folders, on a fast machine: the reference laptop (HP Pavilion 15) has not been measured yet. [Method and detail](docs/performance.md).
-
-## My PC, My Software
-
-I put Arch Linux and KDE Plasma on an old HP Pavilion and stopped just before installing my usual apps. What if I built the tools I needed myself, using Rust and [Rune](https://github.com/anomalyco/rune)?
-
-Cajonera is project **#004**. Its name is Spanish for a chest of drawers: many containers organized as one calm piece of furniture.
-
-![My PC, My Software: the project laptop and ten project cards, with #004 Cajonera highlighted in lavender](docs/assets/desktop-en.png)
-
-### How would I tidy a week of downloads?
-
-| Project | One step |
-| :--- | :--- |
-| `#001` Capturador | Capture the screenshots. |
-| `#004` **[Cajonera](#highlights)** | **Move them into folders and send the rest to the Trash.** |
-| `#005` Folio | Write the notes in Markdown. |
-| `#008` Chivato | Check which processes are using the CPU. |
-| `#002` Cacharrito | Run the cleanup in the terminal. |
-| `#000` My PC, My Software | Publish the entry in English and Spanish. |
 
 ## Install with AI
 
