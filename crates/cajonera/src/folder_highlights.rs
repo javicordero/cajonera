@@ -3,7 +3,7 @@
 //! Hovering a folder tile in Icons view (`IconSize >= 64` px) waits for a short
 //! dwell ([`HOVER_DWELL`]), then runs a non-recursive bounded directory scan on
 //! a background thread (`rune::task::spawn_reply`) to pick up to 3 decodable
-//! image files. Those paths are routed through the existing `cajonera-core::thumb`
+//! image or video files. Those paths are routed through the existing `cajonera-core::thumb`
 //! pipeline (`ThumbClass::Px128`), and decoded pixels are kept in a small per-pane
 //! LRU cache keyed by `(dir_path, mtime, show_hidden)`.
 //!
@@ -15,7 +15,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use cajonera_core::thumb::DEFAULT_MAX_SOURCE_BYTES;
+use cajonera_core::thumb::{DEFAULT_MAX_SOURCE_BYTES, is_video_path};
 use cajonera_core::{CancelToken, Command, Generation, PaneId, ThumbClass, ViewMode};
 use rune::{Pixels, Tx};
 
@@ -521,7 +521,7 @@ pub fn is_supported_image_ext(path: &Path) -> bool {
     )
 }
 
-/// Non-recursive bounded scan of `dir` for up to [`MAX_HIGHLIGHTS`] decodable image files.
+/// Non-recursive bounded scan of `dir` for up to [`MAX_HIGHLIGHTS`] image or video files.
 ///
 /// Never follows symlinks (neither `dir` itself nor its entries), respects `show_hidden`,
 /// enforces the local-filesystem guard, and caps work at [`MAX_SCAN_ENTRIES`].
@@ -560,14 +560,15 @@ pub fn sample_folder_images(dir: &Path, show_hidden: bool, cancel: &CancelToken)
             continue;
         }
         let path = entry.path();
-        if !is_supported_image_ext(&path) {
+        let video = is_video_path(&path);
+        if !video && !is_supported_image_ext(&path) {
             continue;
         }
         let Ok(file_meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
         let len = file_meta.len();
-        if len == 0 || len > DEFAULT_MAX_SOURCE_BYTES {
+        if len == 0 || (!video && len > DEFAULT_MAX_SOURCE_BYTES) {
             continue;
         }
         candidates.push((name, path));

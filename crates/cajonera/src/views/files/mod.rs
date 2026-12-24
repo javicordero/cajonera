@@ -1818,13 +1818,14 @@ pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
     placeholder_icon(entry, size, &s.palette())
 }
 
-/// Whether an entry is worth requesting a thumbnail for: an image the
-/// thumbnail service can decode, never a folder.
+/// Whether an entry is worth requesting a thumbnail for: an image or video the
+/// thumbnail service can render, never a folder.
 fn is_thumbnail_candidate(entry: &FileEntry) -> bool {
-    entry
-        .mime
-        .as_ref()
-        .is_some_and(|mime| mime.mime.starts_with("image/"))
+    cajonera_core::thumb::is_video_path(&entry.path)
+        || entry
+            .mime
+            .as_ref()
+            .is_some_and(|mime| mime.mime.starts_with("image/"))
 }
 
 /// Smallest thumbnail class whose long edge covers `need` physical pixels.

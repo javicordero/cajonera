@@ -18,6 +18,7 @@ use super::cache::{
 };
 use super::decode::{DecodeLimits, ThumbError, decode_png_rgba, render_thumbnail};
 use super::queue::{PushOutcome, ThumbQueue, ThumbRequest};
+use super::video::is_video_path;
 
 /// Injected by the Linux window host; standalone core users can render locally.
 pub type Renderer = fn(
@@ -304,7 +305,7 @@ fn process_request(
         negative.insert(key);
         return Some(ThumbOutcome::Fallback(ThumbFallback::Unsupported));
     }
-    if metadata.len() > limits.max_source_bytes {
+    if metadata.len() > limits.max_source_bytes && !is_video_path(&request.source) {
         return Some(ThumbOutcome::Fallback(ThumbFallback::TooLarge));
     }
     if ThumbKey::of(&request.source, &metadata, class) != key {

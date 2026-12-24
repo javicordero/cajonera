@@ -27,6 +27,7 @@ arch=('x86_64')
 url="https://github.com/javicordero/cajonera"
 license=('MIT')
 depends=('libxkbcommon' 'wayland')
+optdepends=('ffmpeg: video thumbnails')
 makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP') # TODO: replace via `makepkg -g` (see header)

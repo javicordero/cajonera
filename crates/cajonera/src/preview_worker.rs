@@ -158,6 +158,11 @@ pub fn thumbnail(
     {
         return Err(ThumbError::Unsupported);
     }
+    // ffmpeg is already its own bounded process, and would not fit in the worker's
+    // address-space limit.
+    if cajonera_core::thumb::is_video_path(path) {
+        return render_thumbnail(path, class, limits, cancelled);
+    }
     let bytes = invoke(&class.long_edge().to_string(), path, cancelled)?;
     let (width, height) = cajonera_core::thumb::png_dimensions(&bytes, class)
         .ok_or_else(|| ThumbError::Decode("invalid thumbnail response".into()))?;

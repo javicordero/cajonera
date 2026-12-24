@@ -21,6 +21,7 @@ mod decode;
 mod key;
 mod queue;
 mod service;
+mod video;
 
 pub use crate::events::{ThumbClass, ThumbKey};
 pub use cache::{
@@ -38,3 +39,4 @@ pub use service::{
     MAX_WORKERS, NegativeCache, Renderer, ThumbFallback, ThumbOutcome, ThumbResult, ThumbService,
     ThumbServiceConfig, png_dimensions,
 };
+pub use video::is_video_path;

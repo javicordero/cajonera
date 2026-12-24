@@ -664,6 +664,7 @@ name = "cajonera-core"
 version = "0.4.0"
 dependencies = [
  "bstr",
+ "cajonera-winshare",
  "crossbeam-channel",
  "directories",
  "dunce",

@@ -15,6 +15,8 @@ use resvg::{tiny_skia, usvg};
 
 use crate::events::ThumbClass;
 
+use super::video::{is_video_path, render_video};
+
 /// Maximum width/height accepted from a decoder.
 pub const DEFAULT_MAX_DIMENSION: u32 = 16_384;
 /// Maximum total pixels accepted from a decoder (32 Mi pixels = 128 MiB of RGBA).
@@ -118,6 +120,9 @@ pub fn render_thumbnail(
         .map_err(|error| ThumbError::io(source, error))?;
     if !metadata.is_file() {
         return Err(ThumbError::Unsupported);
+    }
+    if is_video_path(source) {
+        return render_video(source, class, is_cancelled);
     }
     if metadata.len() > limits.max_source_bytes {
         return Err(ThumbError::SourceTooLarge);
@@ -379,7 +384,10 @@ pub fn probe_image_dimensions_batch(
         .collect()
 }
 
-fn resize_to_rgba(image: DynamicImage, class: ThumbClass) -> Result<image::RgbaImage, ThumbError> {
+pub(super) fn resize_to_rgba(
+    image: DynamicImage,
+    class: ThumbClass,
+) -> Result<image::RgbaImage, ThumbError> {
     resize_to_rgba_edge(image, class.long_edge())
 }
 
@@ -421,7 +429,7 @@ fn resize_to_rgba_edge(
     .ok_or_else(|| ThumbError::Resize("resized buffer mismatch".to_owned()))
 }
 
-fn encode_png(image: image::RgbaImage) -> Result<RenderedThumb, ThumbError> {
+pub(super) fn encode_png(image: image::RgbaImage) -> Result<RenderedThumb, ThumbError> {
     let (width, height) = image.dimensions();
     let rgba = image.into_raw();
     let mut bytes = Vec::with_capacity((width as usize * height as usize).min(65_536));
