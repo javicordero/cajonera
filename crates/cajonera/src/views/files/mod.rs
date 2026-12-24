@@ -8,7 +8,7 @@
 //! sort/filter and [`FilesState`], and records view requests as [`FilesAction`]s. A shell
 //! that already has its own pane state can implement [`FilesHost`] directly instead.
 //!
-//! Performance notes (from `docs/research/strata-deep-dive.md` §4.2):
+//! Performance notes:
 //! - Applied: stable path row keys plus an explicit identity version counter
 //!   ([`FilesState::rows_version`], passed to `virtual_rows_version` and
 //!   `virtual_rows_append_only`) so a pure append avoids Rune #203's O(k) key scan while a

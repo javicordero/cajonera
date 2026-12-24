@@ -17,7 +17,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9
 cajonera-core = { path = "crates/cajonera-core" }
 cajonera-winshare = { path = "crates/cajonera-winshare" }
 
-# Third-party versions follow docs/research/rust-crates.md. They are declared here once;
+# Third-party versions are declared here once;
 # members opt in with "dep.workspace = true" (also from target-specific sections).
 # errors & logging
 thiserror = "2"
