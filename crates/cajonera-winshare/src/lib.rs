@@ -72,12 +72,10 @@ mod thumbnail {
     }
 
     pub(super) fn shell_thumbnail(path: &Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
-        // The shell rejects verbatim (`\\?\`) names.
-        let wide: Vec<u16> = dunce::simplified(path)
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
+        // The shell rejects verbatim (`\\?\`) names and `/` separators; collecting the
+        // components rewrites those as `\`.
+        let path: std::path::PathBuf = dunce::simplified(path).components().collect();
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: no reserved pointer; a failure (already MTA) is not uninitialized.
         let _com = Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
         let edge = max_edge as i32;
