@@ -451,6 +451,16 @@ pub(super) fn pane_content(
         .min_h(0.0)
         .fill(p.bg.ink())
         .child(body);
+    // Rows and tiles handle their own right click, so this one only sees empty
+    // space: it deselects, as a left click there does, and opens the folder menu.
+    let pane_id = pane.id;
+    content = content.on_secondary_press(move |s: &mut AppState, press, tx| {
+        activate_pane(s, pane_id);
+        if let Some(files) = s.files.get_mut(&cajonera_core::PaneId(pane_id)) {
+            files.files_mut().selection.none();
+        }
+        open_context_menu(s, Some((press.x, press.y)), tx);
+    });
     if let Some(dir) = inactive_drop_dir {
         let accept_dir = dir.clone();
         let hover_dir = dir.clone();

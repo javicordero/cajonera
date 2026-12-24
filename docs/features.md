@@ -271,6 +271,7 @@ One status bar per window, always reflecting the active pane:
 - The anchor is the last item focused without Shift. Keyboard focus may differ from selected items (dotted focus outline vs accent selection).
 - Icons view supports rubber-band selection by dragging on empty space (Ctrl+drag adds to the existing selection).
 - Right-click on an unselected item selects it first; right-click on a selected item keeps the multi-selection.
+- Right-click on empty space in the listing clears the selection and opens the folder menu.
 - Selection clears on navigation; Back/Forward restore the stored selection when the location matches.
 - When a selected entry disappears (external delete), it is removed from the selection and focus moves to the nearest surviving neighbor.
 - Shift+click with no anchor selects from the first item.

@@ -2585,6 +2585,45 @@ mod tests {
     }
 
     #[test]
+    fn secondary_click_on_empty_space_deselects_and_opens_the_folder_menu() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for (mode, prefix) in [
+                (ViewMode::List, "list"),
+                (ViewMode::Grid, "grid"),
+                (ViewMode::Details, "details"),
+            ] {
+                let (mut state, pane, root) = state_with_files();
+                state.files.get_mut(&pane).unwrap().set_mode(mode);
+                let mut rt = runtime_with(state);
+                let row = format!("{prefix}/{}", root.join("b.txt").display());
+                secondary_click(&mut rt, &row);
+                press(&mut rt, Key::Escape, rune::Mods::NONE);
+                assert_eq!(rt.state.selection_in_order(), [root.join("b.txt")]);
+
+                let content = format!("pane/{}/content", pane.0);
+                let [x, y, w, h] = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(content.as_str()))
+                    .expect("pane content is mounted")
+                    .target;
+                let (x, y) = (x + w / 2.0, y + h - 12.0);
+                rt.pointer_move(x, y);
+                rt.secondary_down(x, y);
+                let _ = rt.frame(1.0 / 60.0);
+                rt.secondary_up(x, y);
+                let _ = rt.frame(1.0 / 60.0);
+
+                assert!(rt.state.selection_in_order().is_empty(), "{prefix}");
+                let menu = rt.state.shell.overlays.menu.as_ref().expect("folder menu");
+                assert!(!menu_keys(menu).contains(&"open"), "{prefix}");
+                assert!(menu_keys(menu).contains(&"new-folder"), "{prefix}");
+            }
+        });
+    }
+
+    #[test]
     fn secondary_click_on_a_list_folder_row_offers_favorite_and_icon() {
         on_big_stack(|| {
             use cajonera_core::ViewMode;
