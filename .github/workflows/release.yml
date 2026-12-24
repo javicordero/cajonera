@@ -71,7 +71,8 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - os: ubuntu-24.04
+          # Oldest supported Ubuntu: it sets the glibc floor of the Linux artifacts.
+          - os: ubuntu-22.04
             platform: linux
             exe: cajonera
           - os: windows-latest
@@ -105,10 +106,11 @@ jobs:
         name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev desktop-file-utils
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-v1
+          # Changing the build OS needs a new key: cached binaries carry its glibc.
+          shared-key: release-v2
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: false
       - run: cargo test --locked --workspace
