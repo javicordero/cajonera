@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use crate::clean::{CleanItem, CleanMode, CleanScanOutcome, CleanScanProgress, HeavyItem};
 use crate::ids::{CleanScanId, Generation, OpId, PaneId, SearchId};
 use crate::model::{DirStats, EntryId, EntryKind, FileEntry, MetaState, MimeInfo, SortSpec};
+use crate::undo::{UndoDirection, UndoHistory, UndoOutcome, UndoStepId};
 
 /// Typed filesystem error. Clones preserve the kind and message of the underlying IO error.
 #[derive(Debug, thiserror::Error)]
@@ -316,6 +317,17 @@ pub enum Command {
         id: OpId,
         request: FsOpRequest,
     },
+    /// Undo or redo `step`, only if it is still the next one of its list. Runs in the
+    /// operations queue under its own id and answers with UndoFinished.
+    Undo {
+        id: OpId,
+        direction: UndoDirection,
+        step: UndoStepId,
+    },
+    /// Drop one step from the undo history without touching any file.
+    ForgetUndo {
+        step: UndoStepId,
+    },
     /// Open a file or directory with the desktop default application. The core runs
     /// it on the operations worker: on Linux it does D-Bus round trips and spawns a
     /// child, which must never block the UI thread.
@@ -439,6 +451,10 @@ pub enum UiEvent {
     OpProgress(OpProgress),
     OpConflict(OpConflict),
     OpFinished(OpOutcome),
+    /// The undo history changed. Sent before the OpFinished or UndoFinished that caused it.
+    UndoHistory(UndoHistory),
+    /// Ends a Command::Undo, instead of OpFinished.
+    UndoFinished(UndoOutcome),
     ThumbReady {
         generation: Generation,
         key: ThumbKey,

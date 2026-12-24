@@ -16,6 +16,7 @@ use crate::events::{
 };
 use crate::ids::{Generation, OpId, PaneId, SearchId};
 use crate::model::{SortBy, SortSpec};
+use crate::undo::{UndoDirection, UndoHistory, UndoOutcome, UndoStepId};
 
 use super::{Config, CoreHandle, Wake, affects};
 
@@ -598,4 +599,101 @@ fn volumes_refresh_reports_a_snapshot() {
             .any(|event| matches!(event, UiEvent::VolumesChanged(_))),
         "no VolumesChanged: {events:?}"
     );
+}
+
+fn rename_and_wait(core: &CoreHandle, id: u64, from: &Path, to: &Path) -> UndoHistory {
+    core.commands
+        .send(Command::FsOp {
+            id: OpId(id),
+            request: FsOpRequest {
+                kind: OpKind::Rename,
+                sources: vec![from.to_path_buf()],
+                destination: Destination::Replace(to.to_path_buf()),
+                options: OpOptions::default(),
+            },
+        })
+        .unwrap();
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::OpFinished(outcome) if outcome.id == OpId(id)),
+    );
+    // The history comes first, so the UI can offer to undo the result it is about to show.
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            UiEvent::UndoHistory(history) => Some(history),
+            _ => None,
+        })
+        .expect("the operation is remembered")
+}
+
+fn replay_and_wait(
+    core: &CoreHandle,
+    id: u64,
+    direction: UndoDirection,
+    step: UndoStepId,
+) -> (Option<UndoHistory>, UndoOutcome) {
+    core.commands
+        .send(Command::Undo {
+            id: OpId(id),
+            direction,
+            step,
+        })
+        .unwrap();
+    let mut history = None;
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(event, UiEvent::UndoFinished(_))
+    });
+    for event in events {
+        match event {
+            UiEvent::UndoHistory(now) => history = Some(now),
+            UiEvent::UndoFinished(outcome) => return (history, outcome),
+            _ => {}
+        }
+    }
+    panic!("the undo never finished");
+}
+
+#[test]
+fn operations_are_undone_and_redone_through_the_core() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+    fs::write(&a, "A").unwrap();
+    let core = start();
+
+    let history = rename_and_wait(&core, 1, &a, &b);
+    let step = &history.undo[0];
+    assert_eq!(
+        (step.op, step.kind, step.items),
+        (OpId(1), OpKind::Rename, 1)
+    );
+    assert_eq!((&step.path, step.target.as_ref()), (&a, Some(&b)));
+    let step = step.id;
+
+    let (history, outcome) = replay_and_wait(&core, 2, UndoDirection::Undo, step);
+    assert_eq!((outcome.id, outcome.status), (OpId(2), OpStatus::Completed));
+    assert_eq!((outcome.done, outcome.refused), (1, 0));
+    assert!(a.exists() && !b.exists());
+    let history = history.expect("the step moved to the redo list");
+    assert_eq!((history.undo.len(), history.redo.len()), (0, 1));
+
+    // The same request again is stale: it touches nothing and says so.
+    let (history, outcome) = replay_and_wait(&core, 3, UndoDirection::Undo, step);
+    assert!(history.is_none() && outcome.step.is_none() && outcome.done == 0);
+    assert!(a.exists() && !b.exists());
+
+    let (history, _) = replay_and_wait(&core, 4, UndoDirection::Redo, step);
+    assert!(b.exists() && !a.exists());
+
+    core.commands
+        .send(Command::ForgetUndo {
+            step: history.unwrap().undo[0].id,
+        })
+        .unwrap();
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(event, UiEvent::UndoHistory(_))
+    });
+    assert!(matches!(events.last(), Some(UiEvent::UndoHistory(h)) if h.undo.is_empty()));
+    assert!(b.exists(), "forgetting a step touches no file");
 }

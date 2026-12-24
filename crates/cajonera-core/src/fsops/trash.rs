@@ -52,7 +52,7 @@ impl Job<'_> {
                 break;
             }
             self.set_current(&pair.source);
-            match ::trash::delete(&pair.source) {
+            match self.bin.discard(&pair.source) {
                 Ok(()) => {
                     self.progress.files_done += pair.entries;
                     self.progress.bytes_done += pair.bytes;
@@ -62,46 +62,27 @@ impl Job<'_> {
                 Err(error) => {
                     // A failed trash never falls back to deleting: the entry stays
                     // where it is and the error is reported.
-                    let error = TrashError::Unavailable {
-                        path: pair.source.clone(),
-                        source: error,
-                    }
-                    .into_fs_error();
                     if !self.handle(FlowError::Io(error)) {
                         break;
                     }
                 }
             }
         }
-        self.journal_trash_pointers(&trashed);
+        self.record_trashed(&trashed);
     }
 
-    /// Journal the trash items created for `trashed`, listing the trash once per
-    /// operation: the list is taken after the deletes because a pre-delete list cannot
+    /// Find the trash items created for `trashed`, for the undo history and the journal. The
+    /// trash is listed once per operation and after the deletes: an earlier list cannot
     /// contain the new items (and may hold older ones with the same original path).
-    fn journal_trash_pointers(&mut self, trashed: &[PathBuf]) {
-        if trashed.is_empty() || self.journal.is_none() {
-            return;
-        }
-        #[cfg(any(windows, target_os = "linux"))]
-        {
-            let Ok(items) = ::trash::os_limited::list() else {
-                return;
-            };
-            for original in trashed {
-                if let Some(item) = items
-                    .iter()
-                    .filter(|item| item.original_path() == *original)
-                    .max_by_key(|item| item.time_deleted)
-                    && let Some(journal) = self.journal.as_deref_mut()
-                {
-                    journal.trash_pointer(original, &item.id, item.time_deleted);
-                }
+    fn record_trashed(&mut self, trashed: &[PathBuf]) {
+        let tokens = self.bin.locate(trashed);
+        for (original, token) in trashed.iter().zip(tokens) {
+            if let Some(token) = &token
+                && let Some(journal) = self.journal.as_deref_mut()
+            {
+                journal.trash_pointer(original, &token.id, token.time_deleted);
             }
-        }
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            let _ = trashed;
+            self.changes.trashed(original, token);
         }
     }
 

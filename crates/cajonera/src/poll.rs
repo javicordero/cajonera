@@ -661,6 +661,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             }
             true
         }
+        UiEvent::UndoHistory(_) | UiEvent::UndoFinished(_) => false,
         UiEvent::ThumbReady {
             generation,
             key,

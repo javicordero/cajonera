@@ -303,6 +303,12 @@ impl Dispatcher {
                 sort,
             } => self.listing.sort(&self.shared, pane, generation, sort),
             Command::FsOp { id, request } => self.ops.run(&self.shared, id, request),
+            Command::Undo {
+                id,
+                direction,
+                step,
+            } => self.ops.undo(&self.shared, id, direction, step),
+            Command::ForgetUndo { step } => self.ops.forget_undo(&self.shared, step),
             Command::OpenPath { path } => self.ops.open(&self.shared, path),
             Command::RegisterOpRoots { id, roots } => {
                 if let Some(watcher) = &self.watcher {

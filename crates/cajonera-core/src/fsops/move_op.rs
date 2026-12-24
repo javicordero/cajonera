@@ -69,7 +69,7 @@ impl Job<'_> {
         }
     }
 
-    fn move_to(
+    pub(crate) fn move_to(
         &mut self,
         source: &Path,
         source_meta: &fs::Metadata,
@@ -92,6 +92,7 @@ impl Job<'_> {
 
         match fs::rename(source, target) {
             Ok(()) => {
+                self.changes.moved(source, target, overwrite);
                 self.count_moved(source_meta, planned, target);
                 Ok(())
             }
@@ -109,6 +110,7 @@ impl Job<'_> {
                             super::remove_path_best_effort(&backup);
                             self.journal_temp_removed(&backup);
                         }
+                        self.changes.moved(source, target, true);
                         self.count_moved(source_meta, planned, target);
                         Ok(())
                     }
@@ -155,12 +157,15 @@ impl Job<'_> {
             journal.temp_file(&staging);
         }
 
+        // The staged tree is not at its final name: only the finished move is recorded.
+        self.changes.enter();
         let copied = match kind {
             EntryKind::Dir => self.copy_dir_new(source, &staging),
             // A move always moves the link itself, never what it points at.
             EntryKind::Symlink => self.copy_symlink(source, &staging, false),
             _ => self.copy_file(source, &staging, false),
         };
+        self.changes.leave();
         let installed = match copied {
             Ok(()) => self.install_staged(source, &staging, target, overwrite, &prefix),
             Err(flow) => Err(flow),
@@ -209,6 +214,11 @@ impl Job<'_> {
         match installed {
             Ok(()) => {
                 self.remove_source_after_copy(source);
+                if fs::symlink_metadata(source).is_err() {
+                    self.changes.moved(source, target, overwrite);
+                } else {
+                    self.changes.source_left(source, target, overwrite);
+                }
                 Ok(())
             }
             Err(error) => Err(FlowError::Io(map_io(target, error))),
@@ -259,8 +269,12 @@ impl Job<'_> {
                 }
             }
         }
+        let permissions = fs::symlink_metadata(source)
+            .map(|meta| meta.permissions())
+            .ok();
         match fs::remove_dir(source) {
             Ok(()) => {
+                self.changes.folder_removed(source, permissions);
                 self.progress.files_done += 1;
                 Ok(())
             }

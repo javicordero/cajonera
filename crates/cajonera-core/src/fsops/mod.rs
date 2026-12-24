@@ -45,6 +45,7 @@ use crate::events::{
 };
 use crate::ids::{CancelToken, OpId};
 use crate::model::EntryKind;
+use crate::undo::{ChangeLog, SystemTrash, TrashBin};
 
 pub use conflict::{
     ChannelResolver, ConflictAnswer, ConflictResolver, NameStyle, PolicyResolver, ScriptedResolver,
@@ -147,6 +148,10 @@ pub struct OpContext<'a> {
     pub resolver: &'a mut dyn ConflictResolver,
     pub progress: &'a mut dyn ProgressSink,
     pub journal: Option<&'a mut Journal>,
+    /// Where trashed entries go. `None` uses the desktop's Trash.
+    pub bin: Option<&'a mut dyn TrashBin>,
+    /// What the operation really changed; filled by [`run`] for the undo history.
+    pub changes: ChangeLog,
     /// Minimum time between coalesced progress events.
     pub progress_interval: Duration,
     /// Test-only: force the cross-device move path on a single filesystem.
@@ -170,6 +175,8 @@ impl<'a> OpContext<'a> {
             resolver,
             progress,
             journal: None,
+            bin: None,
+            changes: ChangeLog::default(),
             progress_interval: Duration::from_millis(100),
             #[cfg(test)]
             force_cross_device: false,
@@ -180,6 +187,11 @@ impl<'a> OpContext<'a> {
 
     pub fn with_journal(mut self, journal: &'a mut Journal) -> Self {
         self.journal = Some(journal);
+        self
+    }
+
+    pub fn with_bin(mut self, bin: &'a mut dyn TrashBin) -> Self {
+        self.bin = Some(bin);
         self
     }
 }
@@ -258,24 +270,16 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
         }
     }
 
-    let mut job = Job {
-        id,
-        cancel: ctx.cancel.clone(),
-        options: plan.options,
-        resolver: &mut *ctx.resolver,
-        sink: &mut *ctx.progress,
-        progress: ProgressReporter::new(ctx.progress_interval),
-        journal: ctx.journal.as_deref_mut(),
-        errors: Vec::new(),
-        apply_to_all: None,
-        stopped: None,
-        visited: std::collections::HashSet::new(),
-        buffer: Vec::new(),
-        #[cfg(test)]
-        force_cross_device: ctx.force_cross_device,
-        #[cfg(test)]
-        fail_verify: ctx.fail_verify,
-    };
+    let mut system = SystemTrash::default();
+    let mut bin = ctx.bin.take();
+    let mut job = Job::new(
+        ctx,
+        plan.options,
+        match &mut bin {
+            Some(bin) => &mut **bin,
+            None => &mut system,
+        },
+    );
 
     job.progress.files_total = Some(plan.pairs.iter().map(|p| p.entries).sum());
     job.progress.bytes_total = Some(plan.pairs.iter().map(|p| p.bytes).sum());
@@ -328,6 +332,8 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     if let Some(journal) = job.journal.as_deref_mut() {
         journal.record(&JournalRecord::end(&outcome));
     }
+    ctx.changes = job.changes;
+    ctx.bin = bin;
     outcome
 }
 
@@ -368,6 +374,8 @@ pub(crate) struct Job<'a> {
     pub sink: &'a mut dyn ProgressSink,
     pub progress: ProgressReporter,
     pub journal: Option<&'a mut Journal>,
+    pub bin: &'a mut dyn TrashBin,
+    pub changes: ChangeLog,
     pub errors: Vec<OpError>,
     pub apply_to_all: Option<ConflictDecision>,
     pub stopped: Option<Stop>,
@@ -379,6 +387,35 @@ pub(crate) struct Job<'a> {
     pub force_cross_device: bool,
     #[cfg(test)]
     pub fail_verify: bool,
+}
+
+impl<'a> Job<'a> {
+    pub(crate) fn new(
+        ctx: &'a mut OpContext<'_>,
+        options: OpOptions,
+        bin: &'a mut dyn TrashBin,
+    ) -> Self {
+        Self {
+            id: ctx.id,
+            cancel: ctx.cancel.clone(),
+            options,
+            resolver: &mut *ctx.resolver,
+            sink: &mut *ctx.progress,
+            progress: ProgressReporter::new(ctx.progress_interval),
+            journal: ctx.journal.as_deref_mut(),
+            bin,
+            changes: ChangeLog::default(),
+            errors: Vec::new(),
+            apply_to_all: None,
+            stopped: None,
+            visited: std::collections::HashSet::new(),
+            buffer: Vec::new(),
+            #[cfg(test)]
+            force_cross_device: ctx.force_cross_device,
+            #[cfg(test)]
+            fail_verify: ctx.fail_verify,
+        }
+    }
 }
 
 impl Job<'_> {

@@ -125,6 +125,14 @@ impl Job<'_> {
     pub(crate) fn copy_dir_new(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
         self.check_cancel()?;
         fs::create_dir(target).map_err(|error| FlowError::Io(map_io(target, error)))?;
+        self.changes.folder_created(target);
+        let filled = self.fill_dir(source, target);
+        self.changes.folder_filled(target);
+        filled
+    }
+
+    /// Copy the children of `source` into the directory just created for them.
+    fn fill_dir(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
         self.progress.files_done += 1;
         self.set_current(target);
         self.emit(false);
@@ -295,6 +303,7 @@ impl Job<'_> {
                 let _ = temp_path.keep();
                 self.journal_temp_removed(&temp_path_recorded);
                 super::fsync_parent(parent);
+                self.record_copied(target, overwrite);
                 self.progress.files_done += 1;
                 self.emit(false);
                 Ok(())
@@ -375,6 +384,7 @@ impl Job<'_> {
             Ok(()) => {
                 let _ = temp_path.keep();
                 self.journal_temp_removed(&temp_recorded);
+                self.record_copied(target, overwrite);
                 self.progress.files_done += 1;
                 self.emit(false);
                 Ok(())
@@ -399,7 +409,10 @@ impl Job<'_> {
         if let Some(journal) = self.journal.as_deref_mut() {
             journal.temp_file(&staging);
         }
-        if let Err(flow) = self.copy_dir_new(source, &staging) {
+        self.changes.enter();
+        let staged = self.copy_dir_new(source, &staging);
+        self.changes.leave();
+        if let Err(flow) = staged {
             super::remove_path_best_effort(&staging);
             self.journal_temp_removed(&staging);
             return Err(flow);
@@ -411,6 +424,7 @@ impl Job<'_> {
                     self.journal_temp_removed(&backup);
                 }
                 self.journal_temp_removed(&staging);
+                self.changes.replaced_by_copy(target);
                 Ok(())
             }
             Err(error) => {
@@ -418,6 +432,14 @@ impl Job<'_> {
                 self.journal_temp_removed(&staging);
                 Err(FlowError::Io(map_io(target, error)))
             }
+        }
+    }
+
+    fn record_copied(&mut self, target: &Path, overwrote: bool) {
+        if overwrote {
+            self.changes.replaced_by_copy(target);
+        } else {
+            self.changes.created(target);
         }
     }
 

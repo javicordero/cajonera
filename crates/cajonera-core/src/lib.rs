@@ -29,6 +29,7 @@ pub mod search;
 pub mod session;
 pub mod terminal;
 pub mod thumb;
+pub mod undo;
 pub mod watch;
 
 pub use core::{Config, CoreError, CoreHandle, Wake};
@@ -37,3 +38,6 @@ pub use ids::{
     CancelToken, CleanScanId, Generation, GenerationSource, OpId, PaneId, SearchId, TabId,
 };
 pub use model::*;
+pub use undo::{
+    UndoDirection, UndoHistory, UndoOutcome, UndoProblem, UndoRefusal, UndoStepId, UndoStepView,
+};

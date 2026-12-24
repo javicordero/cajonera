@@ -6,7 +6,7 @@
 //! progress sink that coalesces events into the UI channel.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -16,10 +16,13 @@ use parking_lot::Mutex;
 
 use crate::clean::CleanMode;
 use crate::events::{
-    ConflictDecision, FsOpRequest, OpConflict, OpOutcome, OpProgress, OpStatus, UiEvent,
+    ConflictDecision, FsOpRequest, OpConflict, OpKind, OpOutcome, OpProgress, OpStatus, UiEvent,
 };
 use crate::fsops::{ConflictAnswer, ConflictResolver, Journal, OpContext, ProgressSink, run};
 use crate::ids::{CancelToken, OpId};
+use crate::undo::{
+    ChangeLog, SystemTrash, UndoDirection, UndoOutcome, UndoStack, UndoStepId, replay,
+};
 
 use super::{Config, CoreError, Shared};
 
@@ -91,6 +94,12 @@ enum OpsJob {
         targets: Vec<PathBuf>,
         mode: CleanMode,
     },
+    Undo {
+        id: OpId,
+        direction: UndoDirection,
+        step: UndoStepId,
+    },
+    ForgetUndo(UndoStepId),
     /// Launch the desktop default application; blocking on Linux.
     OpenPath(PathBuf),
 }
@@ -132,6 +141,29 @@ impl OpsWorker {
         self.enqueue(shared, OpsJob::Clean { id, targets, mode });
     }
 
+    /// Queue one undo or redo. It waits its turn like any operation, so it never runs while
+    /// another one is changing the same entries.
+    pub(crate) fn undo(
+        &self,
+        shared: &Shared,
+        id: OpId,
+        direction: UndoDirection,
+        step: UndoStepId,
+    ) {
+        self.enqueue(
+            shared,
+            OpsJob::Undo {
+                id,
+                direction,
+                step,
+            },
+        );
+    }
+
+    pub(crate) fn forget_undo(&self, shared: &Shared, step: UndoStepId) {
+        self.enqueue(shared, OpsJob::ForgetUndo(step));
+    }
+
     /// Queue one desktop launch. It runs on the operations worker, so a slow
     /// xdg-open / portal round trip never touches the UI thread.
     pub(crate) fn open(&self, shared: &Shared, path: PathBuf) {
@@ -154,22 +186,64 @@ impl OpsWorker {
     }
 }
 
+/// The undo history and the Trash it restores from. They live as long as the worker.
+#[derive(Default)]
+struct UndoState {
+    stack: UndoStack,
+    bin: SystemTrash,
+}
+
+impl UndoState {
+    /// Remember what an operation changed, before its OpFinished is sent.
+    fn record(&mut self, shared: &Shared, kind: OpKind, outcome: &OpOutcome, changes: ChangeLog) {
+        if self
+            .stack
+            .record(outcome.id, kind, changes, outcome.files_done > 0)
+        {
+            shared.send(UiEvent::UndoHistory(self.stack.view()));
+        }
+    }
+}
+
 fn ops_worker(
     jobs: Receiver<OpsJob>,
     shared: Arc<Shared>,
     registry: OpRegistry,
     state_dir: Option<PathBuf>,
 ) {
+    let mut undo = UndoState::default();
+    let state_dir = state_dir.as_deref();
     while let Ok(job) = jobs.recv() {
         if shared.cancelled() {
             break;
         }
         match job {
             OpsJob::Run { id, request } => {
-                run_op(&shared, &registry, state_dir.as_deref(), id, request)
+                let kind = request.kind;
+                run_op(&shared, &registry, state_dir, &mut undo, id, kind, |ctx| {
+                    run(request, ctx)
+                })
             }
             OpsJob::Clean { id, targets, mode } => {
-                run_clean(&shared, &registry, state_dir.as_deref(), id, targets, mode)
+                let kind = match mode {
+                    CleanMode::MoveToTrash => OpKind::Trash,
+                    CleanMode::PermanentDelete => OpKind::Delete,
+                };
+                run_op(&shared, &registry, state_dir, &mut undo, id, kind, |ctx| {
+                    run_clean(&targets, mode, ctx)
+                })
+            }
+            OpsJob::Undo {
+                id,
+                direction,
+                step,
+            } => run_undo(
+                &shared, &registry, state_dir, &mut undo, id, direction, step,
+            ),
+            OpsJob::ForgetUndo(step) => {
+                if undo.stack.forget(step) {
+                    shared.send(UiEvent::UndoHistory(undo.stack.view()));
+                }
             }
             OpsJob::OpenPath(path) => {
                 if let Err(error) = crate::desktop::open_path(&path) {
@@ -183,13 +257,80 @@ fn ops_worker(
     }
 }
 
+/// Run one operation and remember it for undo. Every operation goes through here, so no
+/// sender has to do anything for its work to be undoable.
 fn run_op(
     shared: &Arc<Shared>,
     registry: &OpRegistry,
-    state_dir: Option<&std::path::Path>,
+    state_dir: Option<&Path>,
+    undo: &mut UndoState,
     id: OpId,
-    request: FsOpRequest,
+    kind: OpKind,
+    work: impl FnOnce(&mut OpContext<'_>) -> OpOutcome,
 ) {
+    let bin = &mut undo.bin;
+    let (outcome, changes) = with_context(shared, registry, state_dir, id, bin, |ctx| {
+        let outcome = work(ctx);
+        (outcome, std::mem::take(&mut ctx.changes))
+    });
+    undo.record(shared, kind, &outcome, changes);
+    shared.send(UiEvent::OpFinished(outcome));
+}
+
+fn run_clean(targets: &[PathBuf], mode: CleanMode, ctx: &mut OpContext<'_>) -> OpOutcome {
+    crate::clean::run_clean_op(targets, mode, ctx).unwrap_or_else(|| OpOutcome {
+        id: ctx.id,
+        status: if ctx.cancel.is_cancelled() {
+            OpStatus::Cancelled
+        } else {
+            OpStatus::Completed
+        },
+        files_done: 0,
+        bytes_done: 0,
+        errors: Vec::new(),
+        elapsed: Duration::ZERO,
+    })
+}
+
+fn run_undo(
+    shared: &Arc<Shared>,
+    registry: &OpRegistry,
+    state_dir: Option<&Path>,
+    undo: &mut UndoState,
+    id: OpId,
+    direction: UndoDirection,
+    step: UndoStepId,
+) {
+    let Some(step) = undo.stack.take(direction, step) else {
+        shared.send(UiEvent::UndoFinished(UndoOutcome {
+            id,
+            direction,
+            step: None,
+            status: OpStatus::Failed,
+            done: 0,
+            refused: 0,
+            problems: Vec::new(),
+        }));
+        return;
+    };
+    let replayed = with_context(shared, registry, state_dir, id, &mut undo.bin, |ctx| {
+        replay(step, direction, ctx)
+    });
+    let outcome = replayed.outcome.clone();
+    undo.stack.settle(direction, replayed);
+    shared.send(UiEvent::UndoHistory(undo.stack.view()));
+    shared.send(UiEvent::UndoFinished(outcome));
+}
+
+/// Give `work` the control block, journal, conflict bridge and progress of one operation.
+fn with_context<T>(
+    shared: &Arc<Shared>,
+    registry: &OpRegistry,
+    state_dir: Option<&Path>,
+    id: OpId,
+    bin: &mut SystemTrash,
+    work: impl FnOnce(&mut OpContext<'_>) -> T,
+) -> T {
     let cancel = CancelToken::default();
     let (decisions_tx, decisions_rx) = bounded(4);
     registry.controls.lock().insert(
@@ -219,12 +360,12 @@ fn run_op(
         }
     });
 
-    let outcome = {
-        let mut ctx = OpContext::new(id, cancel.clone(), &mut resolver, &mut progress);
+    let result = {
+        let mut ctx = OpContext::new(id, cancel, &mut resolver, &mut progress).with_bin(bin);
         if let Some(journal) = journal.as_mut() {
             ctx = ctx.with_journal(journal);
         }
-        run(request, &mut ctx)
+        work(&mut ctx)
     };
 
     registry.controls.lock().remove(&id);
@@ -235,70 +376,7 @@ fn run_op(
     {
         tracing::debug!(%error, "could not prune the operation journal");
     }
-    shared.send(UiEvent::OpFinished(outcome));
-}
-
-fn run_clean(
-    shared: &Arc<Shared>,
-    registry: &OpRegistry,
-    state_dir: Option<&std::path::Path>,
-    id: OpId,
-    targets: Vec<PathBuf>,
-    mode: CleanMode,
-) {
-    let cancel = CancelToken::default();
-    let (decisions_tx, decisions_rx) = bounded(4);
-    registry.controls.lock().insert(
-        id,
-        OpControl {
-            cancel: cancel.clone(),
-            decisions: decisions_tx,
-        },
-    );
-
-    let mut resolver = UiResolver {
-        shared,
-        decisions: decisions_rx,
-    };
-    let mut progress = UiProgress { shared };
-    let mut journal = state_dir.and_then(|dir| match Journal::open(dir, id) {
-        Ok(journal) => Some(journal),
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                state_dir = %dir.display(),
-                "could not open the operation journal; the operation continues without one"
-            );
-            None
-        }
-    });
-
-    let outcome = {
-        let mut ctx = OpContext::new(id, cancel.clone(), &mut resolver, &mut progress);
-        if let Some(journal) = journal.as_mut() {
-            ctx = ctx.with_journal(journal);
-        }
-        crate::clean::run_clean_op(&targets, mode, &mut ctx).unwrap_or_else(|| OpOutcome {
-            id,
-            status: if cancel.is_cancelled() {
-                OpStatus::Cancelled
-            } else {
-                OpStatus::Completed
-            },
-            files_done: 0,
-            bytes_done: 0,
-            errors: Vec::new(),
-            elapsed: Duration::ZERO,
-        })
-    };
-
-    registry.controls.lock().remove(&id);
-    if let Some(journal) = journal
-        && let Err(error) = journal.discard_if_settled()
-    {
-        tracing::debug!(%error, "could not prune the operation journal");
-    }
-    shared.send(UiEvent::OpFinished(outcome));
+    result
 }
 
 /// Shows the conflict dialog and waits for the answer, cancellably.

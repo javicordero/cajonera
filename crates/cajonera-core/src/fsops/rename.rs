@@ -65,6 +65,7 @@ impl Job<'_> {
             Err(error) => Err(FlowError::Io(map_io(source, error))),
         };
         renamed?;
+        self.changes.moved(source, &target, replace);
         self.progress.files_done += 1;
         self.progress.bytes_done += source_meta.len();
         self.set_current(&target);
@@ -73,7 +74,11 @@ impl Job<'_> {
     }
 
     /// `foo.txt` -> `FOO.txt` on a case-insensitive filesystem: go through a temp name.
-    fn case_only_rename(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+    pub(crate) fn case_only_rename(
+        &mut self,
+        source: &Path,
+        target: &Path,
+    ) -> Result<(), FlowError> {
         let parent = source.parent().unwrap_or_else(|| Path::new("."));
         let temp_name = super::reserved_temp_path(parent, ".cajonera-rename-", ".tmp")
             .map_err(|error| FlowError::Io(map_io(parent, error)))?;
@@ -87,6 +92,7 @@ impl Job<'_> {
         fs::rename(source, &temp_name).map_err(|error| FlowError::Io(map_io(source, error)))?;
         match fs::rename(&temp_name, target) {
             Ok(()) => {
+                self.changes.moved(source, target, false);
                 self.progress.files_done += 1;
                 self.set_current(target);
                 self.emit(true);

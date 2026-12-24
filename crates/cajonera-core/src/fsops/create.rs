@@ -111,6 +111,7 @@ impl Job<'_> {
 
         match result {
             Ok(()) => {
+                self.changes.created(&pair.target);
                 self.progress.files_done += 1;
                 self.emit(true);
             }
