@@ -59,6 +59,9 @@
     <td width="50%" valign="top"><img src="docs/assets/features/space-es.webp" alt="Limpiando cachés seguras y eligiendo después una descarga grande en Archivos pesados"><br><b>Liberar espacio</b><br>Limpia cachés seguras y revisa lo que más pesa antes de borrar nada.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo, gran pamplina.</td>
   </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews-es.webp" width="400" alt="Una carpeta de Descargas cuyos iconos crecen y enseñan la página, la portada o el fotograma de cada archivo"><br><b>Reconoce cada archivo de un vistazo</b><br>Ves la página, la portada o el fotograma que guarda, o un icono de su tipo.</td>
+  </tr>
 </table>
 
 - **Búsqueda por categorías**: sin índice, con miniaturas y teclado; busca en la carpeta o en sus subcarpetas.
