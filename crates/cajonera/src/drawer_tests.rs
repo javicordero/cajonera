@@ -565,6 +565,38 @@ fn the_whole_set_drags_out_onto_a_folder_or_the_open_one() {
 }
 
 #[test]
+fn the_handle_opens_closes_and_pulls_everything_out() {
+    let tree = Tree::new();
+    let here = tree.0.join("here");
+    let (one, two) = (tree.file("a/one.txt"), tree.file("b/two.txt"));
+    in_window(here.clone(), move |rt| {
+        put(rt, &[&one, &two]);
+        let inside = |rt: &Window| {
+            let elements = rt.elements();
+            let el = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("drawer/inside"));
+            el.expect("the inside shows").target[3]
+        };
+        let tops = inside(rt);
+        for (open, taller) in [(true, true), (false, false)] {
+            let (x, y) = center(rt, "drawer/handle");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rest(rt);
+            assert_eq!(rt.state.drawer.expanded, open);
+            assert_eq!(inside(rt) > tops, taller);
+        }
+        grab(rt, "drawer/handle");
+        let empty_space = center(rt, "shell/work");
+        release_at(rt, empty_space);
+        settle(rt);
+        assert!(here.join("one.txt").is_file() && here.join("two.txt").is_file());
+        assert!(rt.state.drawer.is_empty());
+    });
+}
+
+#[test]
 fn the_shortcut_and_the_menu_add_the_selection() {
     let tree = Tree::new();
     let (one, two) = (tree.file("here/one.txt"), tree.file("here/two.txt"));

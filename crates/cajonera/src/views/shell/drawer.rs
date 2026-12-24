@@ -2,7 +2,10 @@
 //! be copied or moved together. The model and the rules live in [`crate::drawer`].
 
 use cajonera_core::{FileEntry, OpKind};
-use rune::{Curve, DragOutcome, Easing, Edge, PayloadHover, PointerEvent, Transition};
+use rune::{
+    Curve, DragOutcome, Easing, Edge, PayloadHover, PointerEvent, Shape, ShapeGradient, Transition,
+    canvas_with,
+};
 use rune_kit::ScrollBar as _;
 
 use super::keys::focus_file_view;
@@ -12,8 +15,21 @@ use super::*;
 use crate::files_drag::{self, FileDrag};
 use crate::views::icon_button;
 
-/// The bar that is always visible while the drawer is open.
-const BAR: f32 = 48.0;
+/// The drawer's front, with the handle and the actions.
+const FRONT: f32 = 54.0;
+/// The front of an empty drawer, seen only during a drag: just the handle.
+const EMPTY_FRONT: f32 = 26.0;
+/// What shows of the inside while the list is folded: the tops of the items.
+const PEEK: f32 = 34.0;
+/// The inside of an empty drawer, where a drag drops its files.
+const EMPTY_INSIDE: f32 = 46.0;
+/// How far the side walls lean in at the back and at the front.
+const WALL_BACK: f32 = 30.0;
+const WALL_FRONT: f32 = 8.0;
+/// Thickness of the side walls.
+const WALL: f32 = 7.0;
+/// Items that show their tops; more never fit.
+const MAX_TABS: usize = 12;
 /// One row of the unfolded list.
 const ROW: f32 = 30.0;
 /// Rows on screen before the list scrolls.
@@ -27,8 +43,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     let mut drawer = col()
         .key("drawer")
         .w_full()
-        .fill(if hovered { p.accent_muted } else { p.surface }.ink())
-        .border_sides([2.0, 0.0, 0.0, 0.0], p.accent.ink())
+        .fill(p.surface.ink())
         .role("group")
         .label(t("drawer.title"))
         // It slides out from behind the status bar, like a drawer from its cabinet.
@@ -58,35 +73,197 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
                 }
             },
         );
-    if s.drawer.is_empty() {
-        return drawer.child(empty_bar(&p, hovered));
-    }
-    if s.drawer.expanded {
-        drawer = drawer.child(list(s, appearance));
-    }
-    drawer.child(bar(s, appearance))
+    let (height, content) = if s.drawer.is_empty() {
+        (EMPTY_INSIDE, drop_hint(&p, hovered))
+    } else if s.drawer.expanded {
+        (list_height(s) + 12.0, list(s, appearance))
+    } else {
+        (PEEK, tabs(s, &p))
+    };
+    drawer = drawer
+        .child(
+            col()
+                .key("drawer/inside")
+                .w_full()
+                .h(height)
+                .clip_soft(0.0)
+                .child(cavity(appearance, hovered))
+                .child(content),
+        )
+        .child(front(s, appearance));
+    drawer
 }
 
-/// The bar of an empty drawer, seen only during a drag.
-fn empty_bar(p: &theme::Palette, hovered: bool) -> El {
+/// The inside of the drawer seen from above: the back edge is narrower than the front,
+/// the side walls lean out towards the reader, and the cabinet shades the back.
+fn cavity(appearance: theme::Appearance, hovered: bool) -> El {
+    let p = appearance.palette();
+    let light = appearance == theme::Appearance::Light;
+    let shadow = p.shadow.ink();
+    let shade = move |alpha: f32| shadow.alpha(alpha);
+    let (wall, floor, back) = if light {
+        (shade(0.22), p.surface_active.ink(), shade(0.18))
+    } else {
+        (shade(0.85), shade(0.50), shade(0.75))
+    };
+    let floor = if hovered { p.accent_muted.ink() } else { floor };
+    let edge = p.border_strong.ink();
+    canvas_with(move |[w, h], _| {
+        // Outer top corner, outer bottom corner, inner bottom corner, inner top corner.
+        let (back_x, front_x) = (WALL_BACK, WALL_FRONT);
+        let left = vec![
+            [back_x, 0.0],
+            [front_x, h],
+            [front_x + WALL, h],
+            [back_x + WALL, 0.0],
+        ];
+        let mirror = |points: &[[f32; 2]]| -> Vec<[f32; 2]> {
+            points.iter().map(|[x, y]| [w - x, *y]).collect()
+        };
+        let right = mirror(&left);
+        let inside = vec![
+            [back_x + WALL, 0.0],
+            [w - back_x - WALL, 0.0],
+            [w - front_x - WALL, h],
+            [front_x + WALL, h],
+        ];
+        let depth = h.min(16.0);
+        Shape::new()
+            .fill(inside.clone(), floor)
+            .fill(left.clone(), wall)
+            .fill(right.clone(), wall)
+            .fill_gradient(
+                vec![
+                    [back_x, 0.0],
+                    [w - back_x, 0.0],
+                    [w - back_x + (back_x - front_x) * depth / h, depth],
+                    [back_x - (back_x - front_x) * depth / h, depth],
+                ],
+                ShapeGradient::linear([0.0, 0.0], [0.0, depth], [(0.0, back), (1.0, shade(0.0))]),
+            )
+            .stroke(vec![left[0], left[1]], 1.0, edge)
+            .stroke(vec![right[0], right[1]], 1.0, edge)
+            .stroke(vec![[0.0, 0.5], [w, 0.5]], 1.0, edge)
+    })
+    .key("drawer/cavity")
+    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+}
+
+/// What an empty drawer says during a drag.
+fn drop_hint(p: &theme::Palette, hovered: bool) -> El {
     let ink = if hovered {
         p.text_primary
     } else {
         p.text_secondary
     };
     row()
+        .key("drawer/hint")
         .w_full()
-        .h(BAR)
-        .px(16.0)
-        .gap(10.0)
+        .h(EMPTY_INSIDE)
+        .px(WALL_BACK + WALL + 8.0)
         .center()
-        .child(glyph(&icons::DRAWER, 18.0, p.accent.ink()))
         .child(
             txt(t("drawer.drop_hint"), TYPE_BODY_MEDIUM, ink.ink())
                 .min_w(0.0)
                 .shrink()
                 .truncate(),
         )
+}
+
+/// The tops of the items, standing in the drawer behind its front.
+fn tabs(s: &AppState, p: &theme::Palette) -> El {
+    let mut tabs = row()
+        .key("drawer/tabs")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(PEEK)
+        .pt(8.0)
+        .gap(6.0)
+        .clip_soft(0.0);
+    for item in s.drawer.items.iter().take(MAX_TABS) {
+        let ink = if item.missing {
+            p.text_muted
+        } else {
+            p.text_primary
+        };
+        tabs = tabs.child(
+            row()
+                .key(format!("drawer/tab/{}", item.entry.path.display()))
+                .w(132.0)
+                .min_w(64.0)
+                .shrink()
+                .h(PEEK)
+                .px(8.0)
+                .pt(5.0)
+                .gap(6.0)
+                .radius(theme::RADIUS_SM)
+                .fill(p.surface_overlay.ink())
+                .border(1.0, p.border.ink())
+                // They rise from behind the front, like files in a drawer being opened.
+                .transition(Transition::move_edge(Edge::Bottom).fade_last(0.01))
+                .child(files::entry_icon(s, &item.entry, 14.0))
+                .child(
+                    txt(
+                        item.entry.name.to_string_lossy().into_owned(),
+                        TYPE_SMALL,
+                        ink.ink(),
+                    )
+                    .min_w(0.0)
+                    .shrink()
+                    .truncate(),
+                ),
+        );
+    }
+    // The items that do not fit end at the wall, never over it.
+    row()
+        .key("drawer/peek")
+        .w_full()
+        .h(PEEK)
+        .px(WALL_BACK + WALL + 4.0)
+        // They are gone before the list below them can be read.
+        .transition(Transition::opacity())
+        .transition_motion(
+            Curve::tween(0.14, Easing::EASE_OUT),
+            Curve::tween(0.05, Easing::EASE_IN),
+        )
+        .child(tabs)
+}
+
+/// The front of the drawer. All of it is the handle: a press opens or closes the
+/// drawer and a drag takes everything out.
+fn front(s: &AppState, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let empty = s.drawer.is_empty();
+    let front = col()
+        .key("drawer/front")
+        .w_full()
+        .h(if empty { EMPTY_FRONT } else { FRONT })
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .radius(theme::RADIUS_SM)
+        .shadow(-1.0, 6.0, p.shadow.ink().alpha(0.22))
+        .child(
+            row()
+                .key("drawer/handle")
+                .pin(
+                    Some(0.0),
+                    Some(if empty { 10.0 } else { 5.0 }),
+                    Some(0.0),
+                    None,
+                )
+                .h(5.0)
+                .center()
+                .child(el().size(52.0, 5.0).radius(2.5).fill(p.accent.ink())),
+        );
+    if empty {
+        return front;
+    }
+    drag_source(front.on_press(toggle).child(bar(s, appearance)))
+}
+
+fn toggle(s: &mut AppState, tx: &mut Tx) {
+    s.drawer.expanded = !s.drawer.expanded;
+    tx.animated();
 }
 
 fn bar(s: &AppState, appearance: theme::Appearance) -> El {
@@ -107,7 +284,8 @@ fn bar(s: &AppState, appearance: theme::Appearance) -> El {
     row()
         .key("drawer/bar")
         .w_full()
-        .h(BAR)
+        .h(FRONT)
+        .pt(8.0)
         .px(8.0)
         .gap(8.0)
         .center_y()
@@ -132,17 +310,11 @@ fn bar(s: &AppState, appearance: theme::Appearance) -> El {
         )
 }
 
-/// Icon, count and names. A press unfolds the list; a drag takes everything out.
+/// Icon and count. A press unfolds the list; a drag takes everything out.
 fn items_button(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let items = &s.drawer.items;
     let expanded = s.drawer.expanded;
-    // More names never fit in one line.
-    let names: Vec<_> = items
-        .iter()
-        .take(8)
-        .map(|item| item.entry.name.to_string_lossy())
-        .collect();
     let button = row()
         .key(ITEMS)
         .grow(1.0)
@@ -162,10 +334,7 @@ fn items_button(s: &AppState, appearance: theme::Appearance) -> El {
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(|s: &mut AppState, tx: &mut Tx| {
-            s.drawer.expanded = !s.drawer.expanded;
-            tx.animated();
-        })
+        .on_press(toggle)
         // With the keyboard here Delete must not reach the selected files.
         .on_key(|_: &mut AppState, ev: &KeyEvent, _: &mut Tx| {
             matches!(ev.key, Key::Delete) && !ev.mods.cmd
@@ -178,13 +347,6 @@ fn items_button(s: &AppState, appearance: theme::Appearance) -> El {
                 .truncate(),
         )
         .child(badge(appearance, items.len() as u32, true))
-        .child(
-            txt(names.join(", "), TYPE_SMALL, p.text_muted.ink())
-                .grow(1.0)
-                .min_w(0.0)
-                .shrink()
-                .truncate(),
-        )
         .child(glyph(
             if expanded {
                 &icons::CHEVRON_DOWN
@@ -229,6 +391,17 @@ fn drag_source(el: El) -> El {
         })
 }
 
+/// Height of the unfolded rows. A short window keeps most of its height for the files.
+fn list_height(s: &AppState) -> f32 {
+    let window = s.window_height.get();
+    let max = if window > 0.0 {
+        (window * 0.3).clamp(ROW, ROW * MAX_ROWS)
+    } else {
+        ROW * MAX_ROWS
+    };
+    (s.drawer.len() as f32 * ROW).min(max)
+}
+
 fn list(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let count = s.drawer.len();
@@ -250,19 +423,13 @@ fn list(s: &AppState, appearance: theme::Appearance) -> El {
             },
             move |s: &AppState, index| item_row(s, index, appearance),
         );
-    // A short window keeps most of its height for the files.
-    let window = s.window_height.get();
-    let max = if window > 0.0 {
-        (window * 0.3).clamp(ROW, ROW * MAX_ROWS)
-    } else {
-        ROW * MAX_ROWS
-    };
     col()
         .key("drawer/list")
         .w_full()
-        .h((count as f32 * ROW).min(max) + 8.0)
-        .px(8.0)
+        .h(list_height(s) + 12.0)
+        .px(WALL_BACK + WALL)
         .pt(8.0)
+        .pb(4.0)
         .child(
             col()
                 .key("drawer/viewport")
