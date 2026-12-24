@@ -226,6 +226,7 @@ fn tabs(s: &AppState, p: &theme::Palette) -> El {
             Curve::tween(0.14, Easing::EASE_OUT),
             Curve::tween(0.05, Easing::EASE_IN),
         )
+        .on_press(toggle)
         .child(tabs)
 }
 

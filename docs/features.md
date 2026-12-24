@@ -562,7 +562,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 **Use:**
 - **Copy Here** and **Move Here** act on the active pane's folder.
 - Dragging the front takes the whole set to any drop target: a folder row, a cascade panel, a favorite, another pane, the background of the active pane, or another app. Dropping moves; `Ctrl` copies.
-- Pressing the front, handle included, opens the drawer and shows the list; pressing it again closes it to the tops of the items. Each item can be taken out, and the `×` on the front clears the drawer. Neither deletes files.
+- Pressing the front, handle included, or the tops of the items opens the drawer and shows the list; pressing the front again closes it to the tops of the items. Each item can be taken out, and the `×` on the front clears the drawer. Neither deletes files.
 
 **Rules:**
 - All items go in one operation, with the usual conflict dialog, progress and cancellation (4.11, 4.13).

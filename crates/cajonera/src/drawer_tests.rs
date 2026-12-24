@@ -579,13 +579,19 @@ fn the_handle_opens_closes_and_pulls_everything_out() {
             el.expect("the inside shows").target[3]
         };
         let tops = inside(rt);
-        for (open, taller) in [(true, true), (false, false)] {
-            let (x, y) = center(rt, "drawer/handle");
+        // The tops of the items open it too.
+        for (key, open) in [
+            ("drawer/handle", true),
+            ("drawer/handle", false),
+            ("drawer/peek", true),
+            ("drawer/handle", false),
+        ] {
+            let (x, y) = center(rt, key);
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
             rest(rt);
             assert_eq!(rt.state.drawer.expanded, open);
-            assert_eq!(inside(rt) > tops, taller);
+            assert_eq!(inside(rt) > tops, open);
         }
         grab(rt, "drawer/handle");
         let empty_space = center(rt, "shell/work");
