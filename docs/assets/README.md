@@ -54,7 +54,7 @@ Both files are 1200 × 1486 px, RGBA. SHA-256:
 ## `features/`
 
 Animations for the "Highlights" section of both READMEs: `<name>.webp` in
-English and `<name>-es.webp` in Spanish, 800 × 510 px at 15 fps, all with demo
+English and `<name>-es.webp` in Spanish, 800 × 510 px at 12–15 fps, all with demo
 data. They are not screen recordings: the interface is redrawn from the app's
 own measurements, colors and strings on a sample desktop. `Cajonera-004.mp4`
 and `Cajonera-004-es.mp4` in the repository root are the trailer linked from

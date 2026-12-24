@@ -41,16 +41,23 @@
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/highlights-es.webp" alt="Carpetas que asoman sus fotos al pasar el cursor y tres archivos arrastrados en pila a una de ellas"><br><b>Carpetas que enseñan lo que guardan</b><br>Pasa por encima y asoman sus archivos. Selecciona con un recuadro y arrástralos en pila.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/cascade-es.webp" alt="Arrastrando una foto por cuatro niveles de carpetas en cascada en un solo gesto"><br><b>Arrastra varias carpetas adentro</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en cascada. Sueltas donde quieras en un solo gesto.</td>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade-es.webp" width="560" alt="Arrastrando una foto por cuatro niveles de carpetas en cascada en un solo gesto"><br><b>Mueve archivos entre carpetas y sus subcarpetas</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en cascada. Sueltas donde quieras en un solo gesto.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/panes-es.webp" alt="Dividiendo la ventana hasta cuatro paneles y arrastrando cuatro fotos de uno a otro"><br><b>Hasta 4 paneles</b><br>Uno, dos en columnas, dos en filas, tres o cuatro. Guarda tus disposiciones e intercambia paneles arrastrándolos.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/peek-es.webp" alt="Carpetas que asoman sus fotos al pasar el cursor por encima"><br><b>Carpetas que enseñan lo que guardan</b><br>Pasa por encima y asoman sus archivos.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/stack-es.webp" alt="Tres fotos seleccionadas con un recuadro y arrastradas en pila a una carpeta"><br><b>Arrastra archivos en pila</b><br>Selecciona varios y muévelos todos a la vez.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/panes-es.webp" alt="Dividiendo la ventana hasta cuatro paneles y arrastrando fotos de uno a otro"><br><b>Paneles múltiples</b><br>Uno, dos en columnas, dos en filas, tres o cuatro. Arrastra archivos de uno a otro y guarda tus disposiciones.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/photos-es.webp" alt="Una carpeta que pasa a la vista Fotos, recorre tres años y salta de vuelta a un mes"><br><b>Vista Fotos</b><br>Tus imágenes sin recortar, con una línea de tiempo para saltar a cualquier mes o año.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/colors-es.webp" alt="Cambiando el color de acento y el tinte de fondo con ruedas de color y poniendo una imagen de fondo"><br><b>Tus colores</b><br>Elige el color de acento y de fondo o pon tu propia imagen de fondo.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/sidebar-es.webp" alt="Creando la sección Viajes con su icono, soltando en ella una carpeta y subiéndola arriba del todo"><br><b>Barra lateral a tu gusto</b><br>Crea secciones propias con su icono y ordena carpetas y secciones arrastrando.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/space-es.webp" alt="Limpiando cachés seguras y eligiendo después una descarga grande en Archivos pesados"><br><b>Liberar espacio</b><br>Limpia cachés seguras y revisa lo que más pesa antes de borrar nada.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo. Borrar también puede tener su gracia.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo, gran pamplina.</td>
   </tr>
 </table>
 
