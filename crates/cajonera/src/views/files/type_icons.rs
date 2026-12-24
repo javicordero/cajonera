@@ -5,6 +5,7 @@
 //! every extension of its type. Classification never touches the filesystem.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use cajonera_core::thumb::{DocumentKind, is_video_path, rasterize_bundled_svg};
@@ -23,8 +24,10 @@ const PLAY_WITH_TAG_MIN_SIZE: f32 = 96.0;
 /// Space around the sheet in the art, as a fraction of the icon size.
 const SHEET_MARGIN_X: f32 = 18.0 / 120.0;
 const SHEET_MARGIN_Y: f32 = 4.0 / 120.0;
-/// Longest extension that fits the tag.
-const TAG_MAX_CHARS: usize = 5;
+/// Longest extension that fits the tag, on small and on large icons.
+const TAG_MAX_CHARS: (usize, usize) = (5, 6);
+/// From this size the longer limit applies.
+const LONG_TAG_MIN_SIZE: f32 = 96.0;
 /// Rasters kept before the cache starts over (every type at several sizes).
 const CACHE_CAP: usize = 96;
 
@@ -44,12 +47,24 @@ pub enum TypeIcon {
     Image,
     Video,
     Audio,
+    Model,
+    Database,
+    Mail,
+    Subtitles,
+    Disk,
+    Key,
+    System,
+    Shortcut,
+    Calendar,
+    Contact,
+    Download,
+    Design,
     Unknown,
 }
 
 impl TypeIcon {
     #[cfg(test)]
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 26] = [
         Self::Document,
         Self::Sheet,
         Self::Slides,
@@ -63,6 +78,18 @@ impl TypeIcon {
         Self::Image,
         Self::Video,
         Self::Audio,
+        Self::Model,
+        Self::Database,
+        Self::Mail,
+        Self::Subtitles,
+        Self::Disk,
+        Self::Key,
+        Self::System,
+        Self::Shortcut,
+        Self::Calendar,
+        Self::Contact,
+        Self::Download,
+        Self::Design,
         Self::Unknown,
     ];
 
@@ -72,9 +99,16 @@ impl TypeIcon {
             return Self::Unknown;
         }
         let mime = entry.mime.as_ref().map(|info| info.mime.as_str());
+        // `.env` has no extension, and `.env.local` a meaningless one.
+        let name = entry.name.to_string_lossy();
+        if name == ".env" || name.starts_with(".env.") {
+            return Self::Code;
+        }
         extension(entry)
             .and_then(|ext| Self::from_extension(&ext))
             .or_else(|| mime.and_then(Self::from_mime))
+            // Until its size is known, `.key` is more likely a secret.
+            .or_else(|| (extension(entry)? == "key").then_some(Self::Key))
             .unwrap_or_else(|| match classify_entry(entry) {
                 FileKind::Images => Self::Image,
                 FileKind::Videos => Self::Video,
@@ -88,13 +122,51 @@ impl TypeIcon {
 
     fn from_extension(ext: &str) -> Option<Self> {
         Some(match ext {
-            "doc" | "docx" | "docm" | "dotx" | "odt" | "rtf" | "pages" => Self::Document,
-            "xls" | "xlsx" | "xlsm" | "xlsb" | "ods" | "csv" | "tsv" | "numbers" => Self::Sheet,
-            "ppt" | "pptx" | "pptm" | "ppsx" | "odp" => Self::Slides,
+            "doc" | "docx" | "docm" | "dot" | "dotx" | "odt" | "ott" | "rtf" | "pages" | "wps"
+            | "wpd" | "pub" | "xps" | "oxps" | "odf" => Self::Document,
+            "xls" | "xlsx" | "xlsm" | "xlsb" | "xltx" | "ods" | "ots" | "csv" | "tsv"
+            | "numbers" | "mpp" => Self::Sheet,
+            "ppt" | "pptx" | "pptm" | "pps" | "ppsx" | "pot" | "potx" | "odp" | "otp" => {
+                Self::Slides
+            }
+            "txt" | "log" | "nfo" | "one" => Self::Text,
             "pdf" => Self::Pdf,
-            "epub" | "mobi" | "azw3" | "fb2" | "djvu" | "cbz" | "cbr" => Self::Book,
-            "ttf" | "otf" | "ttc" | "woff" | "woff2" => Self::Font,
-            "exe" | "msi" | "msix" | "appimage" => Self::App,
+            "epub" | "mobi" | "azw" | "azw3" | "kfx" | "fb2" | "lit" | "djvu" | "cbz" | "cbr"
+            | "cb7" | "cbt" => Self::Book,
+            "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" | "eot" | "fon" | "pfa" | "pfb" => {
+                Self::Font
+            }
+            "exe" | "msi" | "msix" | "msixbundle" | "appx" | "appxbundle" | "com" | "scr"
+            | "appimage" | "deb" | "rpm" | "flatpak" | "flatpakref" | "snap" | "run" | "apk"
+            | "xapk" | "aab" | "ipa" => Self::App,
+            "psd" | "psb" | "ai" | "eps" | "xcf" | "kra" | "ora" | "cdr" | "afdesign"
+            | "afphoto" | "afpub" | "procreate" | "clip" | "sketch" | "fig" | "xd" | "indd"
+            | "vsd" | "vsdx" | "drawio" | "odg" => Self::Design,
+            "srw" | "srf" | "3fr" | "iiq" | "erf" | "dcr" | "mos" | "hif" | "jxr" | "dds"
+            | "exr" | "qoi" | "pcx" | "j2k" | "icns" | "cur" | "emf" | "wmf" => Self::Image,
+            "ogm" | "rm" | "rmvb" | "mxf" => Self::Video,
+            "ape" | "wv" | "mpc" | "amr" | "dsf" | "dff" | "cue" => Self::Audio,
+            "stl" | "obj" | "fbx" | "gltf" | "glb" | "3mf" | "step" | "stp" | "iges" | "igs"
+            | "blend" | "dwg" | "dxf" | "skp" | "ply" | "dae" | "usd" | "usdz" | "f3d"
+            | "gcode" => Self::Model,
+            "db" | "db3" | "sqlite" | "sqlite3" | "mdb" | "accdb" | "dbf" | "parquet" => {
+                Self::Database
+            }
+            "eml" | "msg" | "mbox" | "pst" | "ost" => Self::Mail,
+            "srt" | "vtt" | "ass" | "ssa" | "sub" => Self::Subtitles,
+            "iso" | "img" | "dmg" | "vhd" | "vhdx" | "vmdk" | "vdi" | "qcow2" | "ova" | "wim" => {
+                Self::Disk
+            }
+            "pem" | "crt" | "cer" | "der" | "csr" | "p12" | "pfx" | "jks" | "ppk" | "gpg"
+            | "asc" | "kdbx" => Self::Key,
+            "dll" | "sys" | "ocx" | "drv" | "cpl" | "so" | "dylib" | "reg" => Self::System,
+            "lnk" | "url" | "webloc" | "desktop" => Self::Shortcut,
+            "ics" => Self::Calendar,
+            "vcf" => Self::Contact,
+            "torrent" | "part" | "crdownload" => Self::Download,
+            "br" => Self::Archive,
+            "ipynb" | "diff" | "patch" | "env" | "lock" | "ino" | "asm" | "vb" | "vbs" | "sln"
+            | "csproj" | "gpx" | "kml" | "geojson" => Self::Code,
             _ => return None,
         })
     }
@@ -106,6 +178,9 @@ impl TypeIcon {
             "application/vnd.ms-excel" => Self::Sheet,
             "application/vnd.ms-powerpoint" => Self::Slides,
             "application/epub+zip" => Self::Book,
+            // `.key` is a presentation or a secret; the listing tells them apart by size.
+            "application/vnd.apple.keynote" => Self::Slides,
+            "application/x-pem-key" | "application/pgp-keys" => Self::Key,
             "application/x-executable" | "application/x-pie-executable" => Self::App,
             m if m.starts_with("font/") => Self::Font,
             m if m.contains("officedocument.wordprocessingml")
@@ -147,6 +222,18 @@ impl TypeIcon {
             Self::Image => art!("image"),
             Self::Video => art!("video"),
             Self::Audio => art!("audio"),
+            Self::Model => art!("model"),
+            Self::Database => art!("database"),
+            Self::Mail => art!("mail"),
+            Self::Subtitles => art!("subtitles"),
+            Self::Disk => art!("disk"),
+            Self::Key => art!("key"),
+            Self::System => art!("system"),
+            Self::Shortcut => art!("shortcut"),
+            Self::Calendar => art!("calendar"),
+            Self::Contact => art!("contact"),
+            Self::Download => art!("download"),
+            Self::Design => art!("design"),
             Self::Unknown => art!("unknown"),
         }
     }
@@ -167,31 +254,82 @@ impl TypeIcon {
             Self::Image => "#1C6E9E",
             Self::Video => "#3843BD",
             Self::Audio => "#0F6F7D",
+            Self::Model => "#4A7D18",
+            Self::Database => "#3A5588",
+            Self::Mail => "#1F68B8",
+            Self::Subtitles => "#5238BD",
+            Self::Disk => "#59637D",
+            Self::Key => "#8A5E08",
+            Self::System => "#454D69",
+            Self::Shortcut => "#374EC2",
+            Self::Calendar => "#B8372A",
+            Self::Contact => "#17735C",
+            Self::Download => "#176C90",
+            Self::Design => "#8A2FA8",
             Self::Unknown => "#4A5068",
         })
     }
 }
 
-/// Mark laid over the frame of a video.
-const PLAY: &str = include_str!("../../../../../assets/file-types/play.svg");
+/// Marks laid over a thumbnail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Overlay {
+    /// Over the frame of a video.
+    Play,
+    /// In the corner of a shortcut's icon.
+    Shortcut,
+}
+
+/// Bundled art that is rasterized and cached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Art {
+    Icon(TypeIcon),
+    Overlay(Overlay),
+}
+
+impl From<TypeIcon> for Art {
+    fn from(icon: TypeIcon) -> Self {
+        Self::Icon(icon)
+    }
+}
+
+impl From<Overlay> for Art {
+    fn from(overlay: Overlay) -> Self {
+        Self::Overlay(overlay)
+    }
+}
+
+impl Art {
+    const fn svg(self) -> &'static str {
+        match self {
+            Self::Icon(icon) => icon.svg(),
+            Self::Overlay(Overlay::Play) => {
+                include_str!("../../../../../assets/file-types/play.svg")
+            }
+            Self::Overlay(Overlay::Shortcut) => {
+                include_str!("../../../../../assets/file-types/shortcut-mark.svg")
+            }
+        }
+    }
+}
 
 /// Bundled art at logical `size`, rasterized at twice that so it stays sharp on scaled
-/// displays. Each drawing and size is rasterized once; `None` is the play mark.
-fn pixels(icon: Option<TypeIcon>, size: f32) -> Option<Pixels> {
-    type Cache = HashMap<(Option<TypeIcon>, u32), Pixels>;
+/// displays. Each drawing and size is rasterized once.
+fn pixels(art: Art, size: f32) -> Option<Pixels> {
+    type Cache = HashMap<(Art, u32), Pixels>;
     static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
 
     let edge = (size * 2.0).round().clamp(32.0, 512.0) as u32;
     let mut cache = CACHE.lock();
-    if let Some(pixels) = cache.get(&(icon, edge)) {
+    if let Some(pixels) = cache.get(&(art, edge)) {
         return Some(pixels.clone());
     }
-    let (width, height, rgba) = rasterize_bundled_svg(icon.map_or(PLAY, TypeIcon::svg), edge)?;
+    let (width, height, rgba) = rasterize_bundled_svg(art.svg(), edge)?;
     if cache.len() >= CACHE_CAP {
         cache.clear();
     }
     let pixels = Pixels::from_rgba(width, height, rgba);
-    cache.insert((icon, edge), pixels.clone());
+    cache.insert((art, edge), pixels.clone());
     Some(pixels)
 }
 
@@ -201,9 +339,14 @@ fn extension(entry: &FileEntry) -> Option<String> {
 
 /// The extension as tag text, or `None` when it is missing, too long or not a file type
 /// (for example the `2024` in `report.2024`).
-fn tag(entry: &FileEntry) -> Option<String> {
+fn tag(entry: &FileEntry, size: f32) -> Option<String> {
+    let max = if size < LONG_TAG_MIN_SIZE {
+        TAG_MAX_CHARS.0
+    } else {
+        TAG_MAX_CHARS.1
+    };
     let ext = extension(entry)?;
-    let readable = (1..=TAG_MAX_CHARS).contains(&ext.len())
+    let readable = (1..=max).contains(&ext.len())
         && ext.bytes().all(|b| b.is_ascii_alphanumeric())
         && ext.bytes().any(|b| b.is_ascii_alphabetic());
     readable.then(|| ext.to_ascii_uppercase())
@@ -213,13 +356,13 @@ fn tag(entry: &FileEntry) -> Option<String> {
 pub fn view(entry: &FileEntry, size: f32) -> El {
     let icon = TypeIcon::of(entry);
     let mut art = el().size(size, size);
-    if let Some(pixels) = pixels(Some(icon), size) {
+    if let Some(pixels) = pixels(icon.into(), size) {
         art = art.pixels_fit(&pixels, SurfaceFit::Fit);
     }
     if size < TAG_MIN_SIZE {
         return art;
     }
-    let Some(tag) = tag(entry) else {
+    let Some(tag) = tag(entry, size) else {
         return art;
     };
     let inset = tag_inset(size);
@@ -234,6 +377,28 @@ pub fn view(entry: &FileEntry, size: f32) -> El {
 /// Distance from the tag to the right and bottom edges of the sheet or thumbnail.
 fn tag_inset(size: f32) -> f32 {
     (size * 0.04).round()
+}
+
+/// Whether `path` is a file that only opens something else.
+pub fn is_shortcut(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("url"))
+}
+
+/// Adds an arrow to the icon of a shortcut, which otherwise looks like its target.
+pub fn with_shortcut_mark(entry: &FileEntry, art: El, size: f32) -> El {
+    let mark = (size * 0.3).round();
+    if !is_shortcut(&entry.path) || size < 32.0 {
+        return art;
+    }
+    let Some(pixels) = pixels(Overlay::Shortcut.into(), mark) else {
+        return art;
+    };
+    art.child(
+        el().size(mark, mark)
+            .pin(None, None, Some(0.0), Some(0.0))
+            .pixels_fit(&pixels, SurfaceFit::Fit),
+    )
 }
 
 /// The extension label for an icon of `size`.
@@ -273,7 +438,7 @@ pub fn framed_thumbnail(entry: &FileEntry, pixels: &Pixels, size: f32, p: &Palet
     let play_fits = !(TAG_MIN_SIZE..PLAY_WITH_TAG_MIN_SIZE).contains(&size);
     if video
         && play_fits
-        && let Some(play) = self::pixels(None, play_size)
+        && let Some(play) = self::pixels(Overlay::Play.into(), play_size)
     {
         art = art.center().child(
             el().size(play_size, play_size)
@@ -283,11 +448,16 @@ pub fn framed_thumbnail(entry: &FileEntry, pixels: &Pixels, size: f32, p: &Palet
     let labelled = video
         || matches!(
             DocumentKind::of(&entry.path),
-            Some(DocumentKind::Pdf | DocumentKind::Audio | DocumentKind::Font)
+            Some(
+                DocumentKind::Pdf
+                    | DocumentKind::Audio
+                    | DocumentKind::Font
+                    | DocumentKind::Photoshop
+            )
         );
     if labelled
         && size >= TAG_MIN_SIZE
-        && let Some(tag) = tag(entry)
+        && let Some(tag) = tag(entry, size)
     {
         let inset = tag_inset(size);
         let fill = Color::from_hex("#12141E").to_rune().alpha(0.82);
@@ -328,7 +498,9 @@ mod tests {
             let centre = &rgba[(48 * 96 + 48) * 4..][..4];
             assert_eq!(centre[3], 255, "{icon:?} has no opaque sheet");
         }
-        assert!(pixels(None, 32.0).is_some());
+        for overlay in [Overlay::Play, Overlay::Shortcut] {
+            assert!(pixels(overlay.into(), 32.0).is_some());
+        }
     }
 
     #[test]
@@ -351,8 +523,23 @@ mod tests {
             (
                 "driver.dll",
                 Some("application/x-msdownload"),
-                TypeIcon::Unknown,
+                TypeIcon::System,
             ),
+            ("main.ts", None, TypeIcon::Code),
+            ("main.ts", Some("text/typescript"), TypeIcon::Code),
+            ("tele.ts", Some("video/mp2t"), TypeIcon::Video),
+            (
+                "charla.key",
+                Some("application/vnd.apple.keynote"),
+                TypeIcon::Slides,
+            ),
+            ("server.key", Some("application/x-pem-key"), TypeIcon::Key),
+            ("vieja.key", None, TypeIcon::Key),
+            ("main.ts", Some("video/vnd.dlna.mpeg-tts"), TypeIcon::Code),
+            (".env.local", None, TypeIcon::Code),
+            ("pieza.stl", None, TypeIcon::Model),
+            ("disco.iso", None, TypeIcon::Disk),
+            ("foto.SRW", None, TypeIcon::Image),
             ("foto.heic", None, TypeIcon::Image),
             ("sin-extension", Some("application/pdf"), TypeIcon::Pdf),
             ("dato.zzz", None, TypeIcon::Unknown),
@@ -363,11 +550,16 @@ mod tests {
 
     #[test]
     fn tags_show_only_readable_extensions() {
-        assert_eq!(tag(&entry("a.docx", None)).as_deref(), Some("DOCX"));
-        assert_eq!(tag(&entry("a.7z", None)).as_deref(), Some("7Z"));
-        assert_eq!(tag(&entry("a.tar.gz", None)).as_deref(), Some("GZ"));
+        assert_eq!(tag(&entry("a.docx", None), 64.0).as_deref(), Some("DOCX"));
+        assert_eq!(tag(&entry("a.7z", None), 64.0).as_deref(), Some("7Z"));
+        assert_eq!(tag(&entry("a.tar.gz", None), 64.0).as_deref(), Some("GZ"));
+        assert_eq!(tag(&entry("a.sqlite", None), 64.0), None);
+        assert_eq!(
+            tag(&entry("a.sqlite", None), 128.0).as_deref(),
+            Some("SQLITE")
+        );
         for name in ["README", ".gitignore", "informe.2024", "a.crdownload"] {
-            assert_eq!(tag(&entry(name, None)), None, "{name}");
+            assert_eq!(tag(&entry(name, None), 128.0), None, "{name}");
         }
     }
 }

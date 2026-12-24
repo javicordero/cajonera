@@ -1836,9 +1836,11 @@ pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
         return if is_framed(entry, size) {
             type_icons::framed_thumbnail(entry, &pixels, size, &s.palette())
         } else {
-            el().size(size, size)
+            let art = el()
+                .size(size, size)
                 .radius(3.0)
-                .pixels_fit(&pixels, SurfaceFit::Fit)
+                .pixels_fit(&pixels, SurfaceFit::Fit);
+            type_icons::with_shortcut_mark(entry, art, size)
         };
     }
     if let Some(pixels) = s.icon(entry, size) {
@@ -1860,15 +1862,11 @@ pub fn has_thumbnail(entry: &FileEntry) -> bool {
     cajonera_core::thumb::has_thumbnail(&entry.path, mime)
 }
 
-/// A page, a cover or a font sample, as opposed to a picture or a video.
+/// A page, a cover or a font sample, as opposed to a picture, a video or a program icon.
 fn is_document_thumbnail(entry: &FileEntry) -> bool {
     use cajonera_core::thumb::DocumentKind;
-    DocumentKind::of(&entry.path).is_some_and(|kind| kind != DocumentKind::Photo)
-}
-
-/// Whether `entry` shows its thumbnail bare, like a photo, at `size`.
-pub fn has_plain_thumbnail(entry: &FileEntry, size: f32) -> bool {
-    thumbnail_reads_at(entry, size) && !is_framed(entry, size)
+    DocumentKind::of(&entry.path)
+        .is_some_and(|kind| !matches!(kind, DocumentKind::Photo | DocumentKind::Program))
 }
 
 /// Whether a thumbnail of `entry` at `size` gets the frame, and the tag or play mark, that
@@ -1876,6 +1874,13 @@ pub fn has_plain_thumbnail(entry: &FileEntry, size: f32) -> bool {
 fn is_framed(entry: &FileEntry, size: f32) -> bool {
     size >= DOCUMENT_THUMB_MIN_SIZE
         && (is_document_thumbnail(entry) || cajonera_core::thumb::is_video_path(&entry.path))
+}
+
+/// Whether `entry` shows its thumbnail bare, like a photo, at `size`.
+pub fn has_plain_thumbnail(entry: &FileEntry, size: f32) -> bool {
+    thumbnail_reads_at(entry, size)
+        && !is_framed(entry, size)
+        && !type_icons::is_shortcut(&entry.path)
 }
 
 fn thumbnail_reads_at(entry: &FileEntry, size: f32) -> bool {
