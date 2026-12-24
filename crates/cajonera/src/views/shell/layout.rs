@@ -306,6 +306,9 @@ fn split_divider_horizontal(appearance: theme::Appearance, id: String) -> El {
         .child(el().w_full().h(1.0).fill(p.border_subtle.ink()))
 }
 
+/// Travel of a touchpad, in points, that zooms icons as much as one wheel notch.
+const TOUCHPAD_NOTCH: f32 = 40.0;
+
 pub(super) fn pane_view(
     s: &AppState,
     pane: &PaneView,
@@ -461,6 +464,20 @@ pub(super) fn pane_content(
         }
         open_context_menu(s, Some((press.x, press.y)), tx);
     });
+    let icons = s
+        .files
+        .get(&cajonera_core::PaneId(pane_id))
+        .is_some_and(|files| files.mode() == cajonera_core::ViewMode::Grid);
+    if icons {
+        content = content.on_wheel(|s: &mut AppState, wheel: rune::WheelEvent, _tx| {
+            let mods = wheel.mods;
+            if !(mods.ctrl || mods.cmd) || mods.alt || mods.shift {
+                return false;
+            }
+            s.zoom_icons(wheel.ticks.unwrap_or(wheel.dy / TOUCHPAD_NOTCH));
+            true
+        });
+    }
     if let Some(dir) = inactive_drop_dir {
         let accept_dir = dir.clone();
         let hover_dir = dir.clone();

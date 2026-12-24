@@ -189,6 +189,85 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_wheel_zooms_the_icons_view_only() {
+        use std::path::PathBuf;
+
+        use crate::views::files::FilesHost;
+        use cajonera_core::session::Workspace;
+        use cajonera_core::{EntryKind, FileEntry, MetaState, ViewMode};
+        use rune::{Mods, WheelEvent};
+
+        on_big_stack(|| {
+            let root = PathBuf::from("/work");
+            let mut workspace = Workspace::new();
+            workspace.open_tab(&root, ViewMode::Grid);
+            let mut state = AppState {
+                workspace,
+                ..AppState::default()
+            };
+            state.sync_shell();
+            state.set_icon_size(64);
+            let entries = vec![FileEntry {
+                id: 1,
+                path: root.join("song.mp3"),
+                name: "song.mp3".into(),
+                kind: EntryKind::File,
+                hidden: false,
+                size: None,
+                modified: None,
+                mime: None,
+                icon: String::new(),
+                meta: MetaState::Pending,
+            }];
+            let files = state.files_pane_mut();
+            files.change_directory(root.clone(), entries);
+            files.set_mode(ViewMode::Grid);
+            let mut rt = Runtime::new(state, view, (1180.0, 760.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            let _ = rt.frame(1.0 / 60.0);
+            let tile = root.join("song.mp3").display().to_string();
+            let (x, y) = rt.find(&tile).expect("tile mounted");
+            rt.pointer_move(x, y);
+
+            let ctrl = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            let mut turn = |ticks: f32, mods: Mods| {
+                let event = WheelEvent::new(0.0, ticks * 48.0)
+                    .at(x, y)
+                    .ticks(Some(ticks))
+                    .mods(mods);
+                rt.wheel_event(event);
+                let _ = rt.frame(1.0 / 60.0);
+                rt.state.files_pane().unwrap().files().grid.icon_size.px()
+            };
+            assert_eq!(turn(1.0, Mods::default()), 64.0, "a plain wheel scrolls");
+            assert_eq!(turn(1.0, ctrl), 72.0);
+            assert_eq!(turn(-2.0, ctrl), 56.0);
+            assert_eq!(turn(0.5, ctrl), 56.0, "half a notch waits for the rest");
+            assert_eq!(turn(0.5, ctrl), 64.0);
+            assert_eq!(turn(50.0, ctrl), 128.0);
+            assert_eq!(turn(-1.0, ctrl), 120.0, "no hidden steps past the end");
+
+            let mut state = rt.state;
+            state.files_pane_mut().set_mode(ViewMode::List);
+            let mut rt = Runtime::new(state, view, (1180.0, 760.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            let _ = rt.frame(1.0 / 60.0);
+            let (x, y) = rt.find(&tile).expect("row mounted");
+            rt.wheel_event(
+                WheelEvent::new(0.0, 48.0)
+                    .at(x, y)
+                    .ticks(Some(1.0))
+                    .mods(ctrl),
+            );
+            let _ = rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.icon_size, 120, "only the Icons view zooms");
+        });
+    }
+
+    #[test]
     fn virtual_row_hover_exit_is_instant_under_within_context() {
         on_big_stack(|| {
             assert!(

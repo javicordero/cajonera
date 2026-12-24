@@ -1295,23 +1295,11 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             true
         }
         Key::Command(c @ ('+' | '=' | '-' | '0')) if mods.cmd && ops_allowed(state, tx) => {
-            let default = state
-                .config
-                .as_ref()
-                .map_or(48, |f| f.config().appearance.icon_size);
-            let current = if state.icon_size == 0 {
-                default
-            } else {
-                state.icon_size
-            };
-            state.set_icon_size(
-                match c {
-                    '0' => default,
-                    '-' => current.saturating_sub(8),
-                    _ => current.saturating_add(8),
-                }
-                .clamp(16, 256),
-            );
+            match c {
+                '0' => state.set_icon_size(state.default_icon_size()),
+                '-' => state.step_icon_size(-1),
+                _ => state.step_icon_size(1),
+            }
             true
         }
         Key::Command('b') if mods.cmd && !mods.shift && !mods.alt => {
