@@ -75,16 +75,8 @@ impl Job<'_> {
     /// `foo.txt` -> `FOO.txt` on a case-insensitive filesystem: go through a temp name.
     fn case_only_rename(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
         let parent = source.parent().unwrap_or_else(|| Path::new("."));
-        let reservation = tempfile::Builder::new()
-            .prefix(".cajonera-rename-")
-            .suffix(".tmp")
-            .tempfile_in(parent)
+        let temp_name = super::reserved_temp_path(parent, ".cajonera-rename-", ".tmp")
             .map_err(|error| FlowError::Io(map_io(parent, error)))?;
-        let temp_path = reservation.into_temp_path();
-        fs::remove_file(&temp_path).map_err(|error| FlowError::Io(map_io(&temp_path, error)))?;
-        let temp_name = temp_path
-            .keep()
-            .map_err(|error| FlowError::Io(map_io(parent, error.error)))?;
         // If the process dies between the two renames the entry lives under the temp
         // name; the journal lets the next launch point the user at it. It is never
         // auto-deleted because it may be the only copy.

@@ -675,6 +675,12 @@ fn case_only_rename_works() {
         "{:?}",
         run.outcome.errors
     );
+    assert!(run.outcome.errors.is_empty(), "{:?}", run.outcome.errors);
+    let names: Vec<_> = fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["CASE.txt"], "the name on disk really changed");
     assert_eq!(read(&target), "case");
 }
 
