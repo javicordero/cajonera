@@ -683,7 +683,7 @@ pub(super) fn search_results_key(
                 .as_mut()
                 .and_then(|search| search.set_cursor_row(row))
             {
-                tx.scroll_into_view_in("search/rows", key);
+                tx.scroll_into_view_in("search/scroll", key);
             }
             true
         }

@@ -1541,6 +1541,20 @@ mod tests {
                 "only the visible window is built, got {mounted} of 2000"
             );
 
+            // The keyboard brings a far hit into view.
+            rt.update(|_, tx| tx.focus("search/results", true));
+            let _ = rt.frame(0.1);
+            press(&mut rt, Key::End, rune::Mods::NONE);
+            for i in 0..20 {
+                let _ = rt.frame(0.2 + 0.1 * f64::from(i));
+            }
+            let cursor = rt.state.search.as_ref().unwrap().cursor_path.clone();
+            let cursor = cursor.expect("End moves the cursor");
+            assert!(
+                rt.presented(&cursor.to_string_lossy()).is_some(),
+                "{cursor:?} is revealed"
+            );
+
             press(&mut rt, Key::Escape, rune::Mods::NONE);
             assert!(rt.state.search.is_none(), "Escape closes the search");
             assert_eq!(
@@ -3418,6 +3432,47 @@ mod tests {
             press(&mut rt, Key::Text("C".into()), chord);
             assert_eq!(rt.state.visible_panes().len(), 4);
             assert!(!rt.state.shell.overlays.layouts_open);
+        });
+    }
+
+    #[test]
+    fn keyboard_navigation_reveals_the_cursor_in_every_view() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for (mode, view) in [
+                (ViewMode::Details, "files/details"),
+                (ViewMode::List, "files/list"),
+                (ViewMode::Grid, "files/grid"),
+            ] {
+                let (mut state, pane, root) = state_with_files();
+                let path = |i: u32| root.join(format!("f{i:03}.txt"));
+                let files = state.files.get_mut(&pane).unwrap();
+                files.set_entries((0..500).map(|i| entry(i, path(i))).collect());
+                files.set_mode(mode);
+                let mut rt = runtime_with(state);
+                rt.update(|_, tx| tx.focus(view, true));
+                let mut now = 0.0;
+                let mut settle = |rt: &mut Runtime<AppState>| {
+                    for _ in 0..20 {
+                        now += 0.1;
+                        let _ = rt.frame(now);
+                    }
+                };
+                settle(&mut rt);
+                for (key, i) in [(Key::End, 499), (Key::Home, 0)] {
+                    press(&mut rt, key, rune::Mods::NONE);
+                    settle(&mut rt);
+                    let [_, y, _, h] = rt
+                        .presented(&path(i).to_string_lossy())
+                        .unwrap_or_else(|| panic!("{mode:?}: entry {i} is mounted"))
+                        .0;
+                    let [_, top, _, height] = rt.presented(&format!("{view}/viewport")).unwrap().0;
+                    assert!(
+                        y >= top - 1.0 && y + h <= top + height + 1.0,
+                        "{mode:?}: entry {i} at {y}+{h} shows inside {top}+{height}"
+                    );
+                }
+            }
         });
     }
 }

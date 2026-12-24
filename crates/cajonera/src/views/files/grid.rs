@@ -669,7 +669,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         .multiselectable(true)
         .on_key(move |s: &mut S, ev, tx| {
             let page = s.files().grid.page();
-            nav_key(s, ev, page, "files/grid/rows", tx)
+            nav_key(s, ev, page, "files/grid", tx)
         });
 
     if let Some(cursor) = s.files().selection.cursor() {
@@ -867,7 +867,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
         .multiselectable(true)
         .on_key(move |s: &mut S, ev, tx| {
             let page = s.files().grid.page();
-            nav_key(s, ev, page, "files/grid/rows", tx)
+            nav_key(s, ev, page, "files/grid", tx)
         });
 
     if let Some(cursor) = s.files().selection.cursor() {

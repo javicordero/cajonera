@@ -357,7 +357,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 let files = s.files();
                 page_rows(files.details.viewport_h, row_h)
             };
-            nav_key(s, ev, page, "files/details/rows", tx)
+            nav_key(s, ev, page, "files/details", tx)
         });
 
     if let Some(cursor) = s.files().selection.cursor() {

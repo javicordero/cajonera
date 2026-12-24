@@ -508,7 +508,7 @@ fn search_field(
                                 .and_then(|search| search.set_cursor_row(row))
                         {
                             tx.focus("search/results", true);
-                            tx.scroll_into_view_in("search/rows", key);
+                            tx.scroll_into_view_in("search/scroll", key);
                             return true;
                         }
                         false
@@ -521,7 +521,7 @@ fn search_field(
                                 .and_then(|search| search.set_cursor_row(row))
                         {
                             tx.focus("search/results", true);
-                            tx.scroll_into_view_in("search/rows", key);
+                            tx.scroll_into_view_in("search/scroll", key);
                             return true;
                         }
                         false

@@ -1616,8 +1616,9 @@ pub(crate) fn attach_folder_drop<S: FilesHost>(
 
 /// Runs one key event through the shared navigation model and reveals the cursor.
 ///
-/// `page` is the number of rows in a viewport; `scroll_key` is the key of the scrolling rows
-/// container (the selection model's cursor row is revealed inside it).
+/// `page` is the number of rows in a viewport; `scroll_key` is the key of the view,
+/// which contains the scrolling viewport: Rune only scrolls viewports at or inside that scope,
+/// so the rows container within the viewport would not do.
 pub fn nav_key<S: FilesHost>(
     s: &mut S,
     ev: &KeyEvent,

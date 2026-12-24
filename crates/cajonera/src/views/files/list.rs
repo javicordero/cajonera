@@ -70,7 +70,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 let files = s.files();
                 page_rows(files.list.viewport_h, row_h)
             };
-            nav_key(s, ev, page, "files/list/rows", tx)
+            nav_key(s, ev, page, "files/list", tx)
         });
 
     if let Some(cursor) = s.files().selection.cursor() {
