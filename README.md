@@ -71,7 +71,15 @@
 
 <p align="center"><a href="https://mypcmysoftware.com/en/"><img src="docs/assets/mypc-suite.webp" width="100%" alt="My PC My Software: a vintage computer typing 4 8 15 16 23 42 on its screen"></a></p>
 
-Cajonera is project **#004** in **My PC, My Software**. Here’s the story:
+Cajonera is project **#004** in **My PC, My Software**.
+
+The other projects:
+
+- **#001** [Capturador](https://github.com/javicordero/capturador): Batch screenshots.
+- **#002** [Cacharrito](https://github.com/javicordero/cacharrito): Terminal that suggests commands as you type.
+- **#003** [Marco](https://github.com/javicordero/marco): Image viewer that lets you copy text from a photo.
+
+Here’s the story:
 
 I wanted to build something, but I couldn’t decide what. Then I thought: why not everything?
 
