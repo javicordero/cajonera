@@ -822,7 +822,8 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 ## 5.12 Context menu
 
 - Surface `surface.overlay`, 1px `border`, radius 8, padding 4, shadow.1, width 240–320.
-- Item 28px, padding 0 8, radius 4, gap 8, icon 16, label 13/18, shortcut 12/16 `text.muted` right.
+- Floats in its own native popup, so it may extend past the window; it is drawn inside the window only when the platform offers no popup.
+- Item 28px, padding 0 12 0 8 (the end side clears the scrollbar), radius 4, gap 8, icon 16, label 13/18, shortcut 12/16 `text.muted` right.
 - Separator 1px `border.subtle`, margin 4 0.
 - Submenu arrow 12 right; submenu opens after 120ms hover, offset 2px, clamped to viewport.
 
@@ -834,7 +835,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 | Checked | Check icon `accent` in the leading slot; label unchanged. |
 | Disabled | Label and icon `text.disabled`; no hover. |
 | Danger | Label and icon `danger`; hover `danger.muted`. |
-| Scrolling | Viewport-clamped with a 6px scrollbar when taller than 60vh. |
+| Scrolling | Clamped to the monitor work area (to the window when it falls back) with a 6px scrollbar when taller. |
 
 ## 5.13 Buttons and form controls
 

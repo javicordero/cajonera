@@ -487,7 +487,7 @@ All primitives below are documented in [Rune research](research/rune.md); nothin
 | Folder tree | `rune_kit::Tree` + `TreeModel` / `FileTree` | Available if a tree mode is added; v1 sidebar uses virtual rows |
 | Tabs | `rune_kit::shell::TabStrip` | Reorder + close; tear-out deferred (single window) |
 | Split panes | `rune_kit::SplitPane` | Recursive split of a tab; ratios persisted |
-| Context menu | `rune_kit::context_menu(key, trigger, point)` | Store the `on_secondary_press` point in state, clear in `on_close` |
+| Context menu | `rune::PopupHost` (`views/shell/floating_menu.rs`) | `OverlayView::open_menu` stores the menu and its point; `poll` mirrors it into a native popup, and the shell draws it in the window when there is none |
 | Drag and drop | `on_drag`, payload handlers, `accepts_drag`, `on_drop_*`, `El::drag_out` | Internal pane-to-pane drag; OS file drop in; drag out to other apps |
 | Clipboard | `Tx::copy_rich(ClipboardContent::with_files(...))`, `Tx::paste` | Internal copy/cut plus OS file clipboard |
 | Shortcuts | `Keybind`, `App::on_key_capture`, `AppSpec::on_key`, `El::on_key_preview` | One central keymap |
