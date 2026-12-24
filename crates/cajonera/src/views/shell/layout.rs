@@ -96,7 +96,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if m.overlays.layouts_open {
         root = root.child(toolbar::layouts_popover(s, appearance));
     }
-    if let Some(menu) = &m.overlays.menu {
+    if let Some(menu) = &m.overlays.menu
+        && s.floating_menu.draws_in_window(m.overlays.menu_serial)
+    {
         if let Some((x, y)) = m.overlays.menu_point {
             root = root.child(el().key("menu-anchor").absolute(x, y).size(1.0, 1.0));
         }
@@ -104,7 +106,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             menu,
             m.overlays.menu_point,
             m.overlays.menu_trigger.as_deref(),
-            s.window_height.get(),
+            s.window_size.get().1,
             appearance,
         ));
     }

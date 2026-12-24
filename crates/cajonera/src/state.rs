@@ -464,9 +464,11 @@ pub struct AppState {
     /// Last OS dark-mode value seen by the view (interior mutability: the view
     /// only gets `&AppState`).
     pub system_dark: Cell<bool>,
-    /// Last window height in logical points seen by the view, so popups like
-    /// the context menu stay inside short windows and scroll instead of clipping.
-    pub window_height: Cell<f32>,
+    /// Last window size in logical points seen by the view: it bounds the in-window
+    /// context menu and places the native one.
+    pub window_size: Cell<(f32, f32)>,
+    /// Native popup that draws the context menu outside the window.
+    pub floating_menu: crate::views::shell::floating_menu::FloatingMenu,
     /// `appearance.icon_size` applied to mounted file views (0 = view default).
     pub icon_size: u16,
     /// Mounted file views (selection, filter, sort) per pane, keyed by pane id.

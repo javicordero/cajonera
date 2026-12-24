@@ -713,9 +713,7 @@ pub(crate) fn open_new_section_menu(
         ],
     };
     tx.focus_when_shown("menu/new-sidebar-section", true);
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = Some(point);
-    s.shell.overlays.menu_trigger = Some(trigger);
+    s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 
 /// Context menu for a custom section header.
@@ -759,9 +757,7 @@ pub(crate) fn open_section_header_menu(
         ],
     };
     tx.focus_when_shown("menu/section-rename", true);
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = Some(point);
-    s.shell.overlays.menu_trigger = Some(trigger);
+    s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 
 /// Context menu for a folder row inside a custom section.
@@ -812,9 +808,7 @@ pub(crate) fn open_section_row_menu(
     ]);
     let menu = MenuView { title: None, items };
     tx.focus_when_shown("menu/open", true);
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = Some(point);
-    s.shell.overlays.menu_trigger = Some(trigger);
+    s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 
 /// Build the sidebar row list for a section, honoring any active pinned-folder drag preview.

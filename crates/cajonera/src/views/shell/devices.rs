@@ -89,9 +89,7 @@ pub(crate) fn open_device_menu(
     );
     let menu = MenuView { title: None, items };
     tx.focus_when_shown("menu/open", true);
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = Some(point);
-    s.shell.overlays.menu_trigger = Some(trigger);
+    s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 
 /// Ask before unmounting the device mounted at `mount_point`.
@@ -212,9 +210,9 @@ pub(crate) fn poll_open_with(s: &mut AppState, tx: &mut Tx) -> bool {
     if let Some(first) = items.first() {
         tx.focus_when_shown(format!("menu/{}", first.key), true);
     }
-    s.shell.overlays.menu = Some(MenuView { title: None, items });
-    s.shell.overlays.menu_point = point;
-    s.shell.overlays.menu_trigger = trigger;
+    s.shell
+        .overlays
+        .open_menu(MenuView { title: None, items }, point, trigger);
     true
 }
 

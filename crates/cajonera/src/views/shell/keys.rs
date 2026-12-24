@@ -56,9 +56,7 @@ pub(super) fn open_command_menu(
     if let Some(first) = menu.items.iter().find(|item| item.enabled) {
         tx.focus_when_shown(format!("menu/{}", first.key), true);
     }
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = point;
-    s.shell.overlays.menu_trigger = Some(trigger);
+    s.shell.overlays.open_menu(menu, point, Some(trigger));
 }
 
 /// Open the context menu at a window point (None anchors it top right).
@@ -68,9 +66,8 @@ pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx:
     if let Some(first) = menu.items.iter().find(|item| item.enabled) {
         tx.focus_when_shown(format!("menu/{}", first.key), true);
     }
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = point;
-    s.shell.overlays.menu_trigger = Some(file_view_key(s));
+    let trigger = file_view_key(s);
+    s.shell.overlays.open_menu(menu, point, Some(trigger));
 }
 
 fn properties_entry() -> MenuItemView {

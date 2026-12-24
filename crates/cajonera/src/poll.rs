@@ -80,6 +80,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= crate::folder_sizes::poll(state, tx);
+    changed |= crate::views::shell::floating_menu::poll(state, tx);
     // Queuing background thumbnail commands does not alter rendered UI state;
     // avoid forcing an extra layout+paint frame until `ThumbReady` actually arrives.
     if state.search.is_some() {
