@@ -681,6 +681,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                         .accept_thumb(generation, &path, key, width, height, rgba);
                 }
             }
+            if state.drawer.expects_thumb(generation) {
+                return state.drawer.accept_thumb(generation, width, height, rgba);
+            }
             state
                 .folder_highlights
                 .accept_thumb(generation, width, height, rgba)
@@ -799,6 +802,7 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         if cancel_stale {
             let floor = state.generations.next();
             state.send(Command::CancelThumbsBefore { generation: floor });
+            state.drawer.thumbs_cancelled();
         }
         if wanted.is_empty() {
             continue;

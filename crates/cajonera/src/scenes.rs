@@ -920,7 +920,7 @@ fn drawer_with(state: &mut AppState, appearance: Appearance, expanded: bool) {
         ),
         ("Budget.xlsx", EntryKind::File),
         ("Contract.pdf", EntryKind::File),
-        ("Meeting notes.md", EntryKind::File),
+        ("Mountain hike.jpg", EntryKind::File),
     ];
     let mut entries = Vec::new();
     for (id, (name, kind)) in items.into_iter().enumerate() {
@@ -933,6 +933,8 @@ fn drawer_with(state: &mut AppState, appearance: Appearance, expanded: bool) {
     }
     state.drawer.add(entries);
     state.drawer.items[2].missing = true;
+    state.drawer.set_thumb(3, scene_photo_pixels(0));
+    state.drawer.set_thumb(6, scene_photo_pixels(2));
     state.drawer.expanded = expanded;
 }
 

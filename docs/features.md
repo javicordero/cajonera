@@ -555,14 +555,14 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 
 The drawer ("Cajón" in Spanish) gathers files and folders from different folders, tabs and panes, to copy or move them all together. It only remembers paths: putting something in or taking it out never touches a file. It lives in memory, shared by every tab, and is empty after closing the app.
 
-**Where it is:** at the bottom, between the panes and the status bar and beside the sidebar. It slides in when an internal file drag starts, stays open while it holds something, and closes when it is empty. It looks like an open drawer: a front with a handle, and behind it the inside between two side walls. An empty drawer shows the inside and the handle, where a drag drops its files. With items, their tops show behind the front. It takes its own space instead of floating, so it covers no row, the sidebar does not move, and the zone where a drag scrolls a view ends above it. With the system's reduced motion setting it fades in place.
+**Where it is:** at the bottom, between the panes and the status bar and beside the sidebar. It slides in when an internal file drag starts, stays open while it holds something, and closes when it is empty. It looks like an open drawer: a front with a handle, and behind it the inside between two side walls. An empty drawer shows the inside and the handle, where a drag drops its files. With items, they stand behind the front as the same cards the drag preview uses: a thumbnail for images, an icon for the rest, and the name as a tooltip. It takes its own space instead of floating, so it covers no row, the sidebar does not move, and the zone where a drag scrolls a view ends above it. With the system's reduced motion setting it fades in place.
 
 **Add:** drop a file drag on it, choose **Add to Drawer** in the context menu, or press `Ctrl+Alt+B`. During a search, the shortcut adds the result under the cursor. Items already there are not repeated, and items in the Trash are refused with a message.
 
 **Use:**
 - **Copy Here** and **Move Here** act on the active pane's folder.
 - Dragging the front takes the whole set to any drop target: a folder row, a cascade panel, a favorite, another pane, the background of the active pane, or another app. Dropping moves; `Ctrl` copies.
-- Pressing the front, handle included, or the tops of the items opens the drawer and shows the list; pressing the front again closes it to the tops of the items. Each item can be taken out, and the `×` on the front clears the drawer. Neither deletes files.
+- Pressing the front, handle included, or the cards opens the drawer and shows the list; pressing the front again closes it to the cards. Each item can be taken out, and the `×` on the front clears the drawer. Neither deletes files.
 
 **Rules:**
 - All items go in one operation, with the usual conflict dialog, progress and cancellation (4.11, 4.13).

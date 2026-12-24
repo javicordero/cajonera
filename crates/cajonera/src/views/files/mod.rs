@@ -1581,31 +1581,12 @@ pub(crate) fn stacked_drag_preview<S: FilesHost>(
             (2, 1) => (5.0, 1.0, 7.0_f32, 1i16),
             _ => (0.0, 0.0, 0.0_f32, 2i16),
         };
-        let content = match stack_entries.get(layer) {
-            Some(entry) => {
-                if let Some(Thumbnail(pixels)) = s.thumbnail(entry) {
-                    el().size(36.0, 36.0)
-                        .radius(crate::theme::RADIUS_XS)
-                        .pixels_fit(&pixels, SurfaceFit::Fill)
-                } else {
-                    entry_icon(s, entry, 28.0)
-                }
-            }
-            None => super::glyph(&super::icons::DOCUMENT, 24.0, p.text_secondary.to_rune()),
-        };
-        let card = el()
+        let card = item_card(s, stack_entries.get(layer).copied(), 44.0)
             .key(format!("drag-preview/card/{layer}"))
             .pin(Some(8.0), Some(10.0), None, None)
-            .size(44.0, 44.0)
-            .center()
-            .radius(crate::theme::RADIUS_MD)
-            .fill(p.surface_overlay.to_rune())
-            .border(1.0, p.border.to_rune())
-            .shadow(2.0, 8.0, p.shadow.to_rune().alpha(0.30))
             .offset(dx, dy)
             .rotate(deg.to_radians())
-            .paint_order(z)
-            .child(content);
+            .paint_order(z);
         container = container.child(card);
     }
 
@@ -1632,6 +1613,31 @@ pub(crate) fn stacked_drag_preview<S: FilesHost>(
     }
 
     container
+}
+
+/// Framed square card of one item: its thumbnail, or its icon while there is none.
+/// The drag preview and the drawer share it, so an item looks the same in both.
+pub(crate) fn item_card<S: FilesHost>(s: &S, entry: Option<&FileEntry>, size: f32) -> El {
+    let p = s.palette();
+    let content = match entry {
+        Some(entry) => {
+            if let Some(Thumbnail(pixels)) = s.thumbnail(entry) {
+                el().size(size - 8.0, size - 8.0)
+                    .radius(crate::theme::RADIUS_XS)
+                    .pixels_fit(&pixels, SurfaceFit::Fill)
+            } else {
+                entry_icon(s, entry, 28.0)
+            }
+        }
+        None => super::glyph(&super::icons::DOCUMENT, 24.0, p.text_secondary.to_rune()),
+    };
+    el().size(size, size)
+        .center()
+        .radius(crate::theme::RADIUS_MD)
+        .fill(p.surface_overlay.to_rune())
+        .border(1.0, p.border.to_rune())
+        .shadow(2.0, 8.0, p.shadow.to_rune().alpha(0.30))
+        .child(content)
 }
 
 /// Makes a folder row a payload drop target: hovering it starts the spring timer
@@ -1826,7 +1832,7 @@ pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
 
 /// Whether an entry is worth requesting a thumbnail for: an image the
 /// thumbnail service can decode, never a folder.
-fn is_thumbnail_candidate(entry: &FileEntry) -> bool {
+pub(crate) fn is_thumbnail_candidate(entry: &FileEntry) -> bool {
     entry
         .mime
         .as_ref()

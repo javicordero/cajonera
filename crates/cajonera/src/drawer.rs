@@ -15,12 +15,19 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use cajonera_core::{Destination, EntryKind, FileEntry, FsOpRequest, MetaState, OpKind, OpOutcome};
-use rune::{LiveRegion, Tx};
+use cajonera_core::{
+    Command, Destination, EntryKind, FileEntry, FsOpRequest, Generation, MetaState, OpKind,
+    OpOutcome, ThumbClass,
+};
+use rune::{LiveRegion, Pixels, Tx};
 
 use crate::files_drag::{self, FileDrag};
 use crate::i18n::{self, t};
 use crate::state::AppState;
+use crate::views::files;
+
+/// Items that get a thumbnail. More than fit on screen; the rest show their icon.
+const MAX_THUMBS: usize = 48;
 
 /// One remembered file or folder.
 pub struct Item {
@@ -28,6 +35,15 @@ pub struct Item {
     pub entry: FileEntry,
     /// The last look did not find it.
     pub missing: bool,
+    thumb: Thumb,
+}
+
+/// The thumbnail of one item.
+#[derive(Default)]
+struct Thumb {
+    /// Already asked for. One that cannot be decoded never answers.
+    asked: bool,
+    pixels: Option<Pixels>,
 }
 
 /// What a worker found at one path.
@@ -69,6 +85,8 @@ pub struct Drawer {
     moves: HashMap<u64, Vec<PathBuf>>,
     queue: VecDeque<Task>,
     job: Option<(Task, rune::task::Reply<Look>)>,
+    /// Thumbnails on their way, by request generation.
+    thumbs: HashMap<Generation, PathBuf>,
 }
 
 impl Drawer {
@@ -126,6 +144,7 @@ impl Drawer {
                 self.items.push(Item {
                     entry,
                     missing: false,
+                    thumb: Thumb::default(),
                 });
             }
         }
@@ -142,6 +161,58 @@ impl Drawer {
     pub fn clear(&mut self) {
         self.items.clear();
         self.fold_if_empty();
+    }
+
+    /// The decoded thumbnail of an item, if it has one.
+    pub fn thumbnail(&self, path: &Path) -> Option<Pixels> {
+        let mut items = self.items.iter().take(MAX_THUMBS);
+        items
+            .find(|item| item.entry.path == path)
+            .and_then(|item| item.thumb.pixels.clone())
+    }
+
+    /// Whether the drawer asked for the thumbnail of `generation`.
+    pub fn expects_thumb(&self, generation: Generation) -> bool {
+        self.thumbs.contains_key(&generation)
+    }
+
+    /// Keeps a decoded thumbnail; returns whether an item shows it.
+    pub fn accept_thumb(
+        &mut self,
+        generation: Generation,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> bool {
+        let Some(path) = self.thumbs.remove(&generation) else {
+            return false;
+        };
+        let valid = width > 0 && height > 0 && rgba.len() == width as usize * height as usize * 4;
+        match self.items.iter_mut().find(|item| item.entry.path == path) {
+            Some(item) if valid => {
+                item.thumb.pixels = Some(Pixels::from_rgba(width, height, rgba));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Puts a picture on the item at `index`, for scenes without a core.
+    pub(crate) fn set_thumb(&mut self, index: usize, pixels: Pixels) {
+        self.items[index].thumb = Thumb {
+            asked: true,
+            pixels: Some(pixels),
+        };
+    }
+
+    /// A pane cancelled every queued thumbnail, the drawer's too: ask again.
+    pub fn thumbs_cancelled(&mut self) {
+        let lost: HashSet<PathBuf> = self.thumbs.drain().map(|(_, path)| path).collect();
+        for item in &mut self.items {
+            if lost.contains(&item.entry.path) {
+                item.thumb.asked = false;
+            }
+        }
     }
 
     fn fold_if_empty(&mut self) {
@@ -166,6 +237,10 @@ impl Drawer {
         for item in &mut self.items {
             match found.remove(&item.entry.path) {
                 Some(Found::Here(entry)) => {
+                    // A changed file asks again and keeps the old picture meanwhile.
+                    if entry.modified != item.entry.modified {
+                        item.thumb.asked = false;
+                    }
                     item.entry = *entry;
                     item.missing = false;
                 }
@@ -475,8 +550,38 @@ fn look(paths: Vec<PathBuf>) -> Look {
         .collect()
 }
 
-/// Applies the worker's reply and starts what was waiting for it.
+/// Asks for the thumbnails the first items lack.
+fn request_thumbs(state: &mut AppState) {
+    let mut wanted = Vec::new();
+    for item in state.drawer.items.iter_mut().take(MAX_THUMBS) {
+        if !item.thumb.asked
+            && !item.missing
+            && !item.entry.kind.is_dir()
+            && files::is_thumbnail_candidate(&item.entry)
+        {
+            item.thumb.asked = true;
+            wanted.push(item.entry.path.clone());
+        }
+    }
+    for source in wanted {
+        let generation = state.generations.next();
+        state.drawer.thumbs.insert(generation, source.clone());
+        state.send(Command::ThumbPath {
+            source,
+            class: ThumbClass::Px128,
+            generation,
+        });
+    }
+}
+
+/// Applies the worker's reply, starts what was waiting for it and asks for thumbnails.
 pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
+    let changed = poll_job(state, tx);
+    request_thumbs(state);
+    changed
+}
+
+fn poll_job(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(reply) = state
         .drawer
         .job

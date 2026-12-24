@@ -2504,6 +2504,14 @@ impl AppState {
 }
 
 impl FilesHost for AppState {
+    fn thumbnail(&self, entry: &FileEntry) -> Option<crate::views::files::Thumbnail> {
+        // The drawer keeps its own: its items may be in folders no pane shows.
+        self.files().thumbnail(entry).or_else(|| {
+            let pixels = self.drawer.thumbnail(&entry.path)?;
+            Some(crate::views::files::Thumbnail(pixels))
+        })
+    }
+
     fn drag_hover_target(
         &mut self,
         target: &Path,

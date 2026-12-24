@@ -20,7 +20,9 @@ const FRONT: f32 = 54.0;
 /// The front of an empty drawer, seen only during a drag: just the handle.
 const EMPTY_FRONT: f32 = 26.0;
 /// What shows of the inside while the list is folded: the tops of the items.
-const PEEK: f32 = 34.0;
+const PEEK: f32 = 50.0;
+/// Size of an item's card. The front hides its lower edge.
+const CARD: f32 = 52.0;
 /// The inside of an empty drawer, where a drag drops its files.
 const EMPTY_INSIDE: f32 = 46.0;
 /// How far the side walls lean in at the back and at the front.
@@ -28,8 +30,8 @@ const WALL_BACK: f32 = 30.0;
 const WALL_FRONT: f32 = 8.0;
 /// Thickness of the side walls.
 const WALL: f32 = 7.0;
-/// Items that show their tops; more never fit.
-const MAX_TABS: usize = 12;
+/// Cards drawn; more never fit.
+const MAX_CARDS: usize = 40;
 /// One row of the unfolded list.
 const ROW: f32 = 30.0;
 /// Rows on screen before the list scrolls.
@@ -78,7 +80,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     } else if s.drawer.expanded {
         (list_height(s) + 12.0, list(s, appearance))
     } else {
-        (PEEK, tabs(s, &p))
+        (PEEK, cards(s))
     };
     drawer = drawer
         .child(
@@ -170,48 +172,29 @@ fn drop_hint(p: &theme::Palette, hovered: bool) -> El {
         )
 }
 
-/// The tops of the items, standing in the drawer behind its front.
-fn tabs(s: &AppState, p: &theme::Palette) -> El {
-    let mut tabs = row()
-        .key("drawer/tabs")
+/// The items as cards, standing in the drawer behind its front. They are the cards of
+/// the drag preview: what was dragged in keeps its look.
+fn cards(s: &AppState) -> El {
+    let mut cards = row()
+        .key("drawer/cards")
         .grow(1.0)
         .min_w(0.0)
         .h(PEEK)
         .pt(8.0)
-        .gap(6.0)
+        .px(2.0)
+        .gap(8.0)
         .clip_soft(0.0);
-    for item in s.drawer.items.iter().take(MAX_TABS) {
-        let ink = if item.missing {
-            p.text_muted
-        } else {
-            p.text_primary
-        };
-        tabs = tabs.child(
-            row()
-                .key(format!("drawer/tab/{}", item.entry.path.display()))
-                .w(132.0)
-                .min_w(64.0)
-                .shrink()
-                .h(PEEK)
-                .px(8.0)
-                .pt(5.0)
-                .gap(6.0)
-                .radius(theme::RADIUS_SM)
-                .fill(p.surface_overlay.ink())
-                .border(1.0, p.border.ink())
+    for item in s.drawer.items.iter().take(MAX_CARDS) {
+        let name = item.entry.name.to_string_lossy().into_owned();
+        cards = cards.child(
+            files::item_card(s, Some(&item.entry), CARD)
+                .key(format!("drawer/card/{}", item.entry.path.display()))
+                .opacity(if item.missing { 0.45 } else { 1.0 })
+                .role("image")
+                .label(name.clone())
+                .help(name)
                 // They rise from behind the front, like files in a drawer being opened.
-                .transition(Transition::move_edge(Edge::Bottom).fade_last(0.01))
-                .child(files::entry_icon(s, &item.entry, 14.0))
-                .child(
-                    txt(
-                        item.entry.name.to_string_lossy().into_owned(),
-                        TYPE_SMALL,
-                        ink.ink(),
-                    )
-                    .min_w(0.0)
-                    .shrink()
-                    .truncate(),
-                ),
+                .transition(Transition::move_edge(Edge::Bottom).fade_last(0.01)),
         );
     }
     // The items that do not fit end at the wall, never over it.
@@ -219,7 +202,7 @@ fn tabs(s: &AppState, p: &theme::Palette) -> El {
         .key("drawer/peek")
         .w_full()
         .h(PEEK)
-        .px(WALL_BACK + WALL + 4.0)
+        .px(WALL_BACK + WALL + 2.0)
         // They are gone before the list below them can be read.
         .transition(Transition::opacity())
         .transition_motion(
@@ -227,7 +210,7 @@ fn tabs(s: &AppState, p: &theme::Palette) -> El {
             Curve::tween(0.05, Easing::EASE_IN),
         )
         .on_press(toggle)
-        .child(tabs)
+        .child(cards)
 }
 
 /// The front of the drawer. All of it is the handle: a press opens or closes the

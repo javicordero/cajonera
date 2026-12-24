@@ -77,9 +77,14 @@ fn window(folder: &Path) -> Window {
     let mut workspace = Workspace::new();
     workspace.open_tab(folder, ViewMode::Details);
     let pane = workspace.active_pane().expect("a pane").id;
+    // Without a cache folder the core makes no thumbnails.
+    let config = Config {
+        thumb_cache: folder.parent().map(|root| root.join("cache")),
+        ..Config::default()
+    };
     let mut state = AppState {
         workspace,
-        core: Some(CoreHandle::start(Config::default(), Arc::new(NoWake)).expect("core")),
+        core: Some(CoreHandle::start(config, Arc::new(NoWake)).expect("core")),
         startup: Startup::Ready,
         ..AppState::default()
     };
@@ -600,6 +605,45 @@ fn the_handle_opens_closes_and_pulls_everything_out() {
         assert!(here.join("one.txt").is_file() && here.join("two.txt").is_file());
         assert!(rt.state.drawer.is_empty());
     });
+}
+
+#[test]
+fn images_from_other_folders_show_their_thumbnail() {
+    let tree = Tree::new();
+    let (picture, note) = (tree.path("a/picture.png"), tree.file("b/note.txt"));
+    let png = include_bytes!("../../../assets/icons/png/cajonera-64.png");
+    std::fs::write(&picture, png).unwrap();
+    in_window(tree.0.join("here"), move |rt| {
+        put(rt, &[&note, &picture]);
+        let shows = |s: &AppState, path: &Path| {
+            let item = s.drawer.items.iter().find(|item| item.entry.path == path);
+            s.thumbnail(&item.expect("an item").entry).is_some()
+        };
+        until(rt, "the thumbnail", |s| shows(s, &picture));
+        assert!(!shows(&rt.state, &note));
+        assert!(rt.state.drawer.thumbs.is_empty());
+        let label = "picture.png";
+        rt.find_by_role("image", label).expect("a named card");
+    });
+}
+
+#[test]
+fn a_cancelled_thumbnail_is_asked_again() {
+    let path = PathBuf::from("/a/picture.png");
+    let mut drawer = Drawer::default();
+    drawer.add(vec![bare_entry(&path, EntryKind::File)]);
+    drawer.items[0].thumb.asked = true;
+    drawer.thumbs.insert(Generation(5), path.clone());
+    drawer.thumbs_cancelled();
+    assert!(!drawer.items[0].thumb.asked && !drawer.expects_thumb(Generation(5)));
+
+    // A broken answer shows nothing, and a late one for a removed item is dropped.
+    drawer.thumbs.insert(Generation(6), path.clone());
+    assert!(!drawer.accept_thumb(Generation(6), 2, 2, vec![0; 3]));
+    assert!(drawer.thumbnail(&path).is_none());
+    drawer.thumbs.insert(Generation(7), path.clone());
+    drawer.clear();
+    assert!(!drawer.accept_thumb(Generation(7), 1, 1, vec![0; 4]));
 }
 
 #[test]
