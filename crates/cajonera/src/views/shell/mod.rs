@@ -83,6 +83,8 @@ pub enum MenuCmd {
     /// Copy the selection into the clipboard.
     Copy,
     CopyPath,
+    /// Remember the selection in the drawer.
+    AddToDrawer,
     Duplicate,
     /// Cut the selection into the clipboard.
     Cut,
@@ -622,6 +624,7 @@ pub(crate) mod cascade;
 pub mod clean;
 mod command_bar;
 pub(crate) mod devices;
+mod drawer;
 pub(crate) mod icon_overrides;
 pub(crate) mod keys;
 mod layout;

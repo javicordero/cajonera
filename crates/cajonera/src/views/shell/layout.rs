@@ -64,12 +64,29 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         body = body.child(sidebar::sidebar(s, &m.sidebar, appearance));
         body = body.child(split_divider(appearance, "sidebar"));
     }
-    body = body.child(main_area(s, m, appearance));
+    let mut work = row()
+        .key("shell/work")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(main_area(s, m, appearance));
     if m.inspector_open && !m.narrow {
-        body = body.child(split_divider(appearance, "inspector"));
-        body = body.child(inspector(s, m, appearance));
+        work = work.child(split_divider(appearance, "inspector"));
+        work = work.child(inspector(s, m, appearance));
     }
-    root = root.child(body);
+    // The drawer takes its own space beside the sidebar. It never covers a row, the
+    // edge where a drag scrolls a view ends above it, and the sidebar stays put.
+    let mut area = col()
+        .key("shell/area")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(work);
+    if crate::drawer::visible(s) {
+        area = area.child(drawer::view(s, appearance));
+    }
+    root = root.child(body.child(area));
 
     let mut status = m.status.clone();
     if let Some(files) = s.files_pane() {
@@ -436,6 +453,11 @@ pub(super) fn pane_content(
             PaneLoadState::Ready => empty_state(appearance),
         }
     };
+    // The active pane takes no drag of its own rows, only what comes from the drawer.
+    let drawer_drop_dir = (pane.active && s.search.is_none())
+        .then(|| s.pane(cajonera_core::PaneId(pane.id)))
+        .flatten()
+        .map(|p| p.nav.current.clone());
     let inactive_drop_dir = if !pane.active {
         s.pane(cajonera_core::PaneId(pane.id))
             .map(|p| p.nav.current.clone())
@@ -449,6 +471,9 @@ pub(super) fn pane_content(
         .min_h(0.0)
         .fill(p.bg.ink())
         .child(body);
+    if let Some(dir) = drawer_drop_dir {
+        content = drawer::pane_target(s, content, dir, &p);
+    }
     if let Some(dir) = inactive_drop_dir {
         let accept_dir = dir.clone();
         let hover_dir = dir.clone();

@@ -322,6 +322,7 @@ fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
         ("ops.rename", "F2"),
         ("ops.duplicate", "Ctrl+D"),
         ("ops.copy_path", "Ctrl+Shift+C"),
+        ("drawer.add", "Ctrl+Alt+B"),
         ("ops.trash", "Del"),
         ("ops.delete", "Shift+Del"),
         ("view.show_hidden", "Ctrl+H"),

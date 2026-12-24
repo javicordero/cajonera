@@ -339,6 +339,8 @@ pub struct AppState {
     pub preview: crate::preview::Preview,
     /// In-app file drag payload and spring-loaded folder cascade.
     pub drag: crate::files_drag::DragCascade,
+    /// Items gathered from any folder to copy or move together.
+    pub drawer: crate::drawer::Drawer,
     /// Target pane currently hovered while dragging another pane to swap.
     pub drag_pane_hover: Option<PaneId>,
     /// Row clicked in a pane that then took the keyboard: a second click on it

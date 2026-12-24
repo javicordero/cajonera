@@ -367,6 +367,12 @@ pub mod icons {
         "share",
         r#"<circle cx="11.8" cy="3.9" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="4.2" cy="8" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="11.8" cy="12.1" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M5.8 7.1l4.4-2.3M5.8 8.9l4.4 2.3" stroke="currentColor" stroke-width="1.1"/>"#
     );
+    // An open drawer seen from the front: the cabinet edge and the tray below it.
+    icon!(
+        DRAWER,
+        "drawer",
+        r#"<path d="M3.5 7V3.5q0-1 1-1h7q1 0 1 1V7M1.8 7h12.4v5q0 1.5-1.5 1.5H3.3q-1.5 0-1.5-1.5ZM6 10h4" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
     icon!(
         CLOSE,
         "close",

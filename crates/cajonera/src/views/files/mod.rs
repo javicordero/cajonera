@@ -528,6 +528,7 @@ pub trait FilesHost: 'static {
         (!sources.is_empty()).then(|| crate::files_drag::FileDrag {
             sources,
             lead: path.to_path_buf(),
+            from_drawer: false,
         })
     }
 
@@ -1532,20 +1533,25 @@ pub(crate) fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
         .unwrap_or_else(|| crate::files_drag::FileDrag {
             sources: vec![path.to_path_buf()],
             lead: path.to_path_buf(),
+            from_drawer: false,
         });
-    stacked_drag_preview(s, &drag)
+    let entries: Vec<&FileEntry> = s.source_entries().iter().collect();
+    stacked_drag_preview(s, &drag, &entries)
 }
 
 /// Framed card preview for 1 item, or a compact fanned stack with a circular count
-/// badge (`N`) for multi-item drags.
-fn stacked_drag_preview<S: FilesHost>(s: &S, drag: &crate::files_drag::FileDrag) -> El {
+/// badge (`N`) for multi-item drags. `entries` holds the dragged ones among others.
+pub(crate) fn stacked_drag_preview<S: FilesHost>(
+    s: &S,
+    drag: &crate::files_drag::FileDrag,
+    entries: &[&FileEntry],
+) -> El {
     let p = s.palette();
     let count = drag.sources.len().max(1);
-    let entries = s.source_entries();
 
     // Pick up to 3 entries for the visible card / fanned stack, keeping the lead item frontmost.
     let mut stack_entries: Vec<&FileEntry> = Vec::with_capacity(3);
-    if let Some(lead) = entries.iter().find(|e| e.path == drag.lead) {
+    if let Some(&lead) = entries.iter().find(|e| e.path == drag.lead) {
         stack_entries.push(lead);
     }
     for source in &drag.sources {
@@ -1555,7 +1561,7 @@ fn stacked_drag_preview<S: FilesHost>(s: &S, drag: &crate::files_drag::FileDrag)
         if stack_entries.iter().any(|e| e.path == *source) {
             continue;
         }
-        if let Some(entry) = entries.iter().find(|e| e.path == *source) {
+        if let Some(&entry) = entries.iter().find(|e| e.path == *source) {
             stack_entries.push(entry);
         }
     }

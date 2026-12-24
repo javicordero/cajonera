@@ -67,6 +67,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
     changed |= crate::files_drag::poll(state, tx);
+    changed |= crate::drawer::poll(state, tx);
     changed |= crate::folder_highlights::poll(state, tx);
     #[cfg(target_os = "linux")]
     crate::read_ahead::poll(state, tx);
@@ -576,6 +577,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
         }
         UiEvent::OpFinished(outcome) => {
             crate::views::shell::clean::on_op_finished(state, &outcome);
+            crate::drawer::on_op_finished(state, &outcome);
             if let Some(roots) = state.op_roots.get(&outcome.id.0) {
                 for root in roots {
                     state.folder_sizes.changed(root);

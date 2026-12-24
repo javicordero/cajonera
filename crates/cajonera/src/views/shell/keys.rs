@@ -274,6 +274,15 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             MenuCmd::CopyPath,
         ),
         menu_entry(
+            "drawer-add",
+            t("drawer.add"),
+            Some("Ctrl+Alt+B"),
+            selection > 0,
+            false,
+            false,
+            MenuCmd::AddToDrawer,
+        ),
+        menu_entry(
             "duplicate",
             t("ops.duplicate"),
             Some("Ctrl+D"),
@@ -597,6 +606,7 @@ pub(super) fn run_menu_cmd_on(
                 );
             }
         }
+        MenuCmd::AddToDrawer => crate::drawer::add_selection(s, tx),
         MenuCmd::Cut => {
             publish_files(s, tx, true);
         }
@@ -1319,6 +1329,10 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         }
         Key::Command('b') if mods.cmd && !mods.shift && !mods.alt => {
             state.toggle_sidebar();
+            true
+        }
+        Key::Command('b') if mods.cmd && mods.alt && !mods.shift && ops_allowed(state, tx) => {
+            run_menu_cmd(state, MenuCmd::AddToDrawer, tx);
             true
         }
         Key::Command('t') if mods.cmd && !mods.shift => {
