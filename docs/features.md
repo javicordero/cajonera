@@ -21,7 +21,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Status bar (2.5) | **Partial** | The region renders item/selection/operation/queued/tasks fields; several figures (free space, trash count, read-only) are not fed yet. |
 | Large directories and watching (2.6) | **Partial** | Streaming listing in batches + metadata pass, generation checks, virtualized views, watcher with coalesced re-listing and rescan on overflow. Changes are applied by re-listing, not incrementally per event. |
 | Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in the Icons grid. |
-| File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate and restore from Trash are available; undo/redo is pending. |
+| File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate and restore from Trash are available; undo/redo is pending. The drawer (4.19) gathers items from several folders and copies or moves them together. |
 | Trash view (5) | **Partial** | On-demand listing, restore by native item, confirmed purge of a revalidated snapshot. |
 | Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into the pane's main file area in place of the listing, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
@@ -550,6 +550,33 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 - The overlay shows only the playfield plus the centered top **X** button and its Esc hint; no alerts, score messages, retry text or counts are drawn.
 - Cancelling with `Esc`, right-click or the **X** button always closes the overlay without starting an operation.
 - No normal window is opened; only the transparent full-screen overlay is shown for the attempt.
+
+### 4.19 Drawer
+
+The drawer ("Cajón" in Spanish) gathers files and folders from different folders, tabs and panes, to copy or move them all together. It only remembers paths: putting something in or taking it out never touches a file. It lives in memory, shared by every tab, and is empty after closing the app.
+
+**Where it is:** at the bottom, between the panes and the status bar and beside the sidebar. It slides in when an internal file drag starts, stays open while it holds something, and closes when it is empty. It takes its own space instead of floating, so it covers no row, the sidebar does not move, and the zone where a drag scrolls a view ends above it. With the system's reduced motion setting it fades in place.
+
+**Add:** drop a file drag on it, choose **Add to Drawer** in the context menu, or press `Ctrl+Alt+B`. During a search, the shortcut adds the result under the cursor. Items already there are not repeated, and items in the Trash are refused with a message.
+
+**Use:**
+- **Copy Here** and **Move Here** act on the active pane's folder.
+- Dragging the bar takes the whole set to any drop target: a folder row, a cascade panel, a favorite, another pane, the background of the active pane, or another app. Dropping moves; `Ctrl` copies.
+- Pressing the bar shows the list. Each item can be taken out, and the `×` on the bar clears the drawer. Neither deletes files.
+
+**Rules:**
+- All items go in one operation, with the usual conflict dialog, progress and cancellation (4.11, 4.13).
+- Copied items stay. After a move only the items that are really gone from their folder leave; the skipped, failed and cancelled ones stay.
+- An item that no longer exists is marked "No longer there" and skipped, without stopping the others.
+- Items already in the destination folder are skipped. If they all are, a message says so. A folder never goes inside itself.
+- When a folder and something inside it are both in the drawer, a move takes the folder with its contents.
+
+**Keyboard:** with nothing selected, `Ctrl+Alt+B` moves the keyboard to the bar. `Enter` or `Space` shows the list, `Delete` on an item takes it out of the drawer, and `Escape` folds the list and returns to the files.
+
+**Acceptance criteria**
+- Gather files from two folders, open a third and choose Move Here: all arrive in one operation and the drawer closes.
+- Skip one conflict during that move: only the skipped item stays in the drawer.
+- Delete a gathered file elsewhere, then choose Copy Here: the others are copied and a message counts the missing one.
 
 ---
 
