@@ -29,11 +29,11 @@ the documented exception allowed by the icon procedure.
 
 Project map for the "My PC, My Software" section of the English (`README.md`)
 and Spanish (`README.es.md`) READMEs. These are generated images, not
-screenshots: the project laptop (workbench) and the seven project cards, each
-with its pixel-art icon, number, official name and role. The Cajonera card
-(#003) is highlighted with the lavender accent `#B9A5FF`.
+screenshots: the project laptop (workbench) and the ten project cards, each
+with its number, official name, role and, when published, pixel-art icon. The
+Cajonera card (#004) is highlighted with the lavender accent `#B9A5FF`.
 
-Regenerate from the repository root with Node.js (v26.15.0 used):
+Regenerate from the repository root with Node.js (v24.22.3 used):
 
 ```sh
 node ../mypc-platform/mapa-readme.mjs cajonera docs/assets
@@ -41,19 +41,21 @@ node ../mypc-platform/mapa-readme.mjs cajonera docs/assets
 
 The script reads `projects/cajonera/identity/palette.md` and the web assets from the
 `my-pc-my-software` repository, and resolves `sharp` (0.35.6) from that
-repository's `node_modules`. Guide revision: `a6eefa5`
+repository's `node_modules`. Guide revision: `0e44f99`
 (`git -C ../mypc-platform rev-parse --short HEAD`).
 
-Both files are 1200 × 1298 px, RGBA. SHA-256:
+Both files are 1200 × 1486 px, RGBA. SHA-256:
 
-- `desktop-en.png` (133723 bytes):
-  `7a6e773b580b2b3edd3f54ee6f94c2992a151e3af8eaa20d7036d1fef8cd1535`
-- `desktop-es.png` (138199 bytes):
-  `78041ae990f286f4f21beed8a4a8dfb51f5ae1cba5a2b1cacda03af317874f49`
+- `desktop-en.png` (153273 bytes):
+  `05e5c9eaa1046cd9882aab2900ade304aeeb84aa40df236b6eecd7147db8c6b8`
+- `desktop-es.png` (161677 bytes):
+  `441e561066f56d3d7a39db364a0a4e7c7438ee41d1ef5ff780290710b0e6f606`
 
 ## `features/`
 
-Animations for the "Highlights" section of both READMEs, all with demo data.
-`highlights`, `cascade`, `sidebar`, `space` and `throw` are cropped from the
-project's demo videos; `panes` chains headless snapshots of the five layout
-presets.
+Animations for the "Highlights" section of both READMEs: `<name>.webp` in
+English and `<name>-es.webp` in Spanish, 800 × 510 px at 15 fps, all with demo
+data. They are not screen recordings: the interface is redrawn from the app's
+own measurements, colors and strings on a sample desktop. `Cajonera-004.mp4`
+and `Cajonera-004-es.mp4` in the repository root are the trailer linked from
+the top of each README, and the `.webp` next to each one is its silent preview.

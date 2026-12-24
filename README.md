@@ -9,7 +9,7 @@
 
 <p align="center"><strong>Every folder in its drawer.</strong></p>
 
-<p align="center">Native file manager for Linux and Windows · Pre-alpha · Project #003 in <em>My PC, My Software</em></p>
+<p align="center">Native file manager for Linux and Windows · Pre-alpha · Project #004 in <em>My PC, My Software</em></p>
 
 <p align="center">
   <a href="https://github.com/javicordero/cajonera/releases/tag/v0.3.0"><img alt="Linux · 0.3.0" src="https://img.shields.io/badge/Linux-0.3.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
@@ -33,20 +33,24 @@
 
 **Status:** v0.3.0 is a pre-1.0 release, published so you can try it and tell me what breaks and what is missing. [Open an issue](https://github.com/javicordero/cajonera/issues/new) or reach me on [X](https://x.com/javicordero_dev).
 
+[![Cajonera in action: folders that peek, a cascading drag, four panes and a paper ball in the bin](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4)
+
+[Download the video with sound](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4) · 0:39 · MP4 · 1080p60 · 13 MB
+
 ## Highlights
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/highlights.webp" alt="Folders previewing their contents on hover and several files dragged as a stack"><br><b>Folders that show what they hold</b><br>Hover and their files peek out. Select with a marquee and drag them as a stack.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/cascade.webp" alt="A file dragged through cascading subfolders"><br><b>Drag several folders deep</b><br>Hold a file over a folder and its subfolders cascade open. Drop wherever you want in one gesture.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/highlights.webp" alt="Folders peeking their photos on hover and three files dragged as a stack into one of them"><br><b>Folders that show what they hold</b><br>Hover and their files peek out. Select with a marquee and drag them as a stack.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/cascade.webp" alt="Dragging a photo through four levels of cascading folders in one gesture"><br><b>Drag several folders deep</b><br>Hold a file over a folder and its subfolders cascade open. Drop wherever you want in one gesture.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/panes.webp" alt="The one to four pane layouts, one after another"><br><b>Up to 4 panes</b><br>One, two columns, two rows, three or four. Save your layouts and drag panes to swap them.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/sidebar.webp" alt="Creating a section with an icon and reordering the sidebar"><br><b>A sidebar your way</b><br>Create your own sections with icons and reorder folders and sections by dragging.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/panes.webp" alt="Splitting the window up to four panes and dragging four photos from one to another"><br><b>Up to 4 panes</b><br>One, two columns, two rows, three or four. Save your layouts and drag panes to swap them.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/sidebar.webp" alt="Creating a Trips section with an icon, dropping a folder in it and moving it to the top"><br><b>A sidebar your way</b><br>Create your own sections with icons and reorder folders and sections by dragging.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/space.webp" alt="Reviewing safe caches and heavy items"><br><b>Free Up Space</b><br>Clear safe caches and review the heaviest items before deleting anything.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" alt="A file turned into a paper ball and thrown into a bin"><br><b>Throw to Trash</b><br>Crumple the file and shoot it into the bin. Deleting can be fun too.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/space.webp" alt="Cleaning safe caches and then picking a large download in Heavy Items"><br><b>Free Up Space</b><br>Clear safe caches and review the heaviest items before deleting anything.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" alt="A document crumpled into a paper ball and thrown into a bin"><br><b>Throw to Trash</b><br>Crumple the file and shoot it into the bin. Deleting can be fun too.</td>
   </tr>
 </table>
 
@@ -90,18 +94,18 @@ These are demo scenes, not real folders, on a fast machine: the reference laptop
 
 I put Arch Linux and KDE Plasma on an old HP Pavilion and stopped just before installing my usual apps. What if I built the tools I needed myself, using Rust and [Rune](https://github.com/anomalyco/rune)?
 
-Cajonera is project **#003**. Its name is Spanish for a chest of drawers: many containers organized as one calm piece of furniture.
+Cajonera is project **#004**. Its name is Spanish for a chest of drawers: many containers organized as one calm piece of furniture.
 
-![My PC, My Software: the project laptop and seven project cards, with #003 Cajonera highlighted in lavender](docs/assets/desktop-en.png)
+![My PC, My Software: the project laptop and ten project cards, with #004 Cajonera highlighted in lavender](docs/assets/desktop-en.png)
 
 ### How would I tidy a week of downloads?
 
 | Project | One step |
 | :--- | :--- |
 | `#001` Capturador | Capture the screenshots. |
-| `#003` **[Cajonera](#highlights)** | **Move them into folders and send the rest to the Trash.** |
-| `#005` Papelillo | Write the notes in Markdown. |
-| `#004` Chivato | Check which processes are using the CPU. |
+| `#004` **[Cajonera](#highlights)** | **Move them into folders and send the rest to the Trash.** |
+| `#005` Folio | Write the notes in Markdown. |
+| `#008` Chivato | Check which processes are using the CPU. |
 | `#002` Cacharrito | Run the cleanup in the terminal. |
 | `#000` My PC, My Software | Publish the entry in English and Spanish. |
 

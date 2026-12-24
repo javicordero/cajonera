@@ -9,7 +9,7 @@
 
 <p align="center"><strong>Cada carpeta en su cajón.</strong></p>
 
-<p align="center">Gestor de archivos nativo para Linux y Windows · Pre-alfa · Proyecto #003 de <em>My PC, My Software</em></p>
+<p align="center">Gestor de archivos nativo para Linux y Windows · Pre-alfa · Proyecto #004 de <em>My PC, My Software</em></p>
 
 <p align="center">
   <a href="https://github.com/javicordero/cajonera/releases/tag/v0.3.0"><img alt="Linux · 0.3.0" src="https://img.shields.io/badge/Linux-0.3.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
@@ -33,20 +33,24 @@
 
 **Estado:** v0.3.0 es una versión previa a la 1.0, publicada para que la pruebes y me cuentes qué falla y qué echas en falta. [Abre una incidencia](https://github.com/javicordero/cajonera/issues/new) o escríbeme en [X](https://x.com/javicordero_dev).
 
+[![Cajonera en acción: carpetas que se asoman, un arrastre en cascada, cuatro paneles y una bola de papel a la papelera](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4)
+
+[Descargar el vídeo con sonido](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4) · 0:39 · MP4 · 1080p60 · 13 MB
+
 ## Funciones destacadas
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/highlights.webp" alt="Carpetas mostrando vistas previas al pasar el cursor y varios archivos arrastrados en pila"><br><b>Carpetas que enseñan lo que guardan</b><br>Pasa por encima y asoman sus archivos. Selecciona con un recuadro y arrástralos en pila.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/cascade.webp" alt="Un archivo arrastrado a través de subcarpetas abiertas en cascada"><br><b>Arrastra varias carpetas adentro</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en cascada. Sueltas donde quieras en un solo gesto.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/highlights-es.webp" alt="Carpetas que asoman sus fotos al pasar el cursor y tres archivos arrastrados en pila a una de ellas"><br><b>Carpetas que enseñan lo que guardan</b><br>Pasa por encima y asoman sus archivos. Selecciona con un recuadro y arrástralos en pila.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/cascade-es.webp" alt="Arrastrando una foto por cuatro niveles de carpetas en cascada en un solo gesto"><br><b>Arrastra varias carpetas adentro</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en cascada. Sueltas donde quieras en un solo gesto.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/panes.webp" alt="Las disposiciones de uno a cuatro paneles, una tras otra"><br><b>Hasta 4 paneles</b><br>Uno, dos en columnas, dos en filas, tres o cuatro. Guarda tus disposiciones e intercambia paneles arrastrándolos.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/sidebar.webp" alt="Creando una sección con icono y reordenando la barra lateral"><br><b>Barra lateral a tu gusto</b><br>Crea secciones propias con su icono y ordena carpetas y secciones arrastrando.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/panes-es.webp" alt="Dividiendo la ventana hasta cuatro paneles y arrastrando cuatro fotos de uno a otro"><br><b>Hasta 4 paneles</b><br>Uno, dos en columnas, dos en filas, tres o cuatro. Guarda tus disposiciones e intercambia paneles arrastrándolos.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/sidebar-es.webp" alt="Creando la sección Viajes con su icono, soltando en ella una carpeta y subiéndola arriba del todo"><br><b>Barra lateral a tu gusto</b><br>Crea secciones propias con su icono y ordena carpetas y secciones arrastrando.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/space.webp" alt="Revisión de cachés seguras y elementos pesados"><br><b>Liberar espacio</b><br>Limpia cachés seguras y revisa lo que más pesa antes de borrar nada.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" alt="Un archivo convertido en bola de papel y lanzado a una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo. Borrar también puede tener su gracia.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/space-es.webp" alt="Limpiando cachés seguras y eligiendo después una descarga grande en Archivos pesados"><br><b>Liberar espacio</b><br>Limpia cachés seguras y revisa lo que más pesa antes de borrar nada.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo. Borrar también puede tener su gracia.</td>
   </tr>
 </table>
 
@@ -90,18 +94,18 @@ Son escenas de demostración, no carpetas reales, y el equipo es potente: en el 
 
 Instalé Arch Linux y KDE Plasma en un viejo HP Pavilion y paré justo antes de descargar los programas de siempre. ¿Y si me hacía mis propias herramientas con Rust y [Rune](https://github.com/anomalyco/rune)?
 
-Cajonera es el proyecto **#003**. El nombre viene del mueble: muchos cajones organizados como una sola pieza.
+Cajonera es el proyecto **#004**. El nombre viene del mueble: muchos cajones organizados como una sola pieza.
 
-![My PC, My Software: el portátil del proyecto y las siete fichas de proyecto, con #003 Cajonera resaltada en lavanda](docs/assets/desktop-es.png)
+![My PC, My Software: el portátil del proyecto y las diez fichas de proyecto, con #004 Cajonera resaltada en lavanda](docs/assets/desktop-es.png)
 
 ### ¿Cómo ordenaría una semana de descargas?
 
 | Proyecto | Un paso |
 | :--- | :--- |
 | `#001` Capturador | Capturo las imágenes. |
-| `#003` **[Cajonera](#funciones-destacadas)** | **Las muevo a carpetas y envío el resto a la Papelera.** |
-| `#005` Papelillo | Escribo las notas en Markdown. |
-| `#004` Chivato | Miro qué procesos consumen CPU. |
+| `#004` **[Cajonera](#funciones-destacadas)** | **Las muevo a carpetas y envío el resto a la Papelera.** |
+| `#005` Folio | Escribo las notas en Markdown. |
+| `#008` Chivato | Miro qué procesos consumen CPU. |
 | `#002` Cacharrito | Lanzo la limpieza en la terminal. |
 | `#000` My PC, My Software | Publico la entrada en español e inglés. |
 

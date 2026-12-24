@@ -4,7 +4,7 @@ Status: v1 architecture, implemented and integrated at the pipeline level (see Â
 Date: 2026-12-12 (as-built notes updated after the final wave).
 Inputs: [Rune research](research/rune.md), [Rust crates research](research/rust-crates.md), and the binding product specification.
 
-Cajonera is a native file manager written in Rust with the Rune UI framework, part of "My PC, My Software" (project #003, by Javier Cordero). This document decides how v1 is built. Where Rune's exact API is not yet verified, it says so instead of assuming.
+Cajonera is a native file manager written in Rust with the Rune UI framework, part of "My PC, My Software" (project #004, by Javier Cordero). This document decides how v1 is built. Where Rune's exact API is not yet verified, it says so instead of assuming.
 
 ---
 
