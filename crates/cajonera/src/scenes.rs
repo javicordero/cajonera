@@ -14,7 +14,7 @@
 //! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
 //!   root) with a live core, so a scripted headless drag can spring-load the
 //!   cascade panels and drop the file three levels deep.
-//! - `drawer`, `drawer-open` (and `-light`) the `files` scene with seven items in the
+//! - `drawer` (and `-light`) the `files` scene with seven items in the
 //!   drawer, one of them missing, folded and unfolded.
 
 use std::path::{Path, PathBuf};
@@ -43,8 +43,6 @@ pub const ALL: &[Scene] = &[
     ("drag-cascade", drag_cascade),
     ("drawer", drawer),
     ("drawer-light", drawer_light),
-    ("drawer-open", drawer_open),
-    ("drawer-open-light", drawer_open_light),
     ("multipane-quad", multipane_quad),
     ("multipane-popover", multipane_popover),
     ("multipane-light", multipane_light),
@@ -907,7 +905,7 @@ fn drag_cascade(state: &mut AppState) {
 
 /// The file scene with items from other folders waiting in the drawer. One of them
 /// no longer exists.
-fn drawer_with(state: &mut AppState, appearance: Appearance, expanded: bool) {
+fn drawer_with(state: &mut AppState, appearance: Appearance) {
     files_with(state, appearance);
     let root = fixture("drawer");
     let items = [
@@ -935,23 +933,14 @@ fn drawer_with(state: &mut AppState, appearance: Appearance, expanded: bool) {
     state.drawer.items[2].missing = true;
     state.drawer.set_thumb(3, scene_photo_pixels(0));
     state.drawer.set_thumb(6, scene_photo_pixels(2));
-    state.drawer.expanded = expanded;
 }
 
 fn drawer(state: &mut AppState) {
-    drawer_with(state, Appearance::Dark, false);
+    drawer_with(state, Appearance::Dark);
 }
 
 fn drawer_light(state: &mut AppState) {
-    drawer_with(state, Appearance::Light, false);
-}
-
-fn drawer_open(state: &mut AppState) {
-    drawer_with(state, Appearance::Dark, true);
-}
-
-fn drawer_open_light(state: &mut AppState) {
-    drawer_with(state, Appearance::Light, true);
+    drawer_with(state, Appearance::Light);
 }
 
 fn populate_bookmarks(state: &mut AppState, appearance: Appearance) {

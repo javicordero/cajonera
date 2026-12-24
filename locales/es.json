@@ -146,7 +146,7 @@
   "drawer.copy_here": "Copiar aquí",
   "drawer.count.one": "{{count}} elemento en el cajón",
   "drawer.count.other": "{{count}} elementos en el cajón",
-  "drawer.drag_hint": "Haz clic para ver los elementos. Arrastra para sacarlos todos.",
+  "drawer.drag_hint": "Arrastra para sacarlo todo.",
   "drawer.drop_hint": "Suelta archivos aquí para reunirlos desde varias carpetas",
   "drawer.missing": "Ya no está ahí",
   "drawer.move_here": "Mover aquí",

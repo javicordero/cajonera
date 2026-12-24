@@ -146,7 +146,7 @@
   "drawer.copy_here": "Copy Here",
   "drawer.count.one": "{{count}} item in the drawer",
   "drawer.count.other": "{{count}} items in the drawer",
-  "drawer.drag_hint": "Click to see the items. Drag to take them all out.",
+  "drawer.drag_hint": "Drag to take everything out.",
   "drawer.drop_hint": "Drop files here to gather them from several folders",
   "drawer.missing": "No longer there",
   "drawer.move_here": "Move Here",

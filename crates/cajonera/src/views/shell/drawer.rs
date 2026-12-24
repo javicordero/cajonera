@@ -6,11 +6,11 @@ use rune::{
     Curve, DragOutcome, Easing, Edge, PayloadHover, PointerEvent, Shape, ShapeGradient, Transition,
     canvas_with,
 };
-use rune_kit::ScrollBar as _;
 
 use super::keys::focus_file_view;
 use super::layout::text_button;
 use super::*;
+use crate::drawer::remove_key;
 use crate::files_drag::{self, FileDrag};
 use crate::views::icon_button;
 
@@ -18,8 +18,8 @@ use crate::views::icon_button;
 const FRONT: f32 = 54.0;
 /// The front of an empty drawer, seen only during a drag: just the handle.
 const EMPTY_FRONT: f32 = 26.0;
-/// What shows of the inside while the drawer is closed: the names and the tops of the
-/// cards. The front hides the rest.
+/// What shows of the inside: the names and the tops of the cards. The front hides the
+/// rest.
 const PEEK: f32 = 64.0;
 /// Size of an item's card.
 const CARD: f32 = 60.0;
@@ -39,10 +39,6 @@ const WALL_BACK: f32 = 30.0;
 const WALL_FRONT: f32 = 8.0;
 /// Thickness of the side walls.
 const WALL: f32 = 7.0;
-/// Rows of items on screen before the open drawer scrolls.
-const MAX_ROWS: usize = 2;
-/// Key of the bar's main control: it opens the drawer and drags everything out.
-const ITEMS: &str = "drawer/items";
 
 pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
@@ -61,11 +57,11 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
             Curve::tween(0.12, Easing::EASE_IN),
         )
         .on_escape(|s: &mut AppState, tx: &mut Tx| {
-            if s.drawer.expanded {
-                s.drawer.expanded = false;
-                tx.animated();
-            }
             focus_file_view(s, tx);
+        })
+        // With the keyboard here Delete must not reach the selected files.
+        .on_key(|_: &mut AppState, ev: &KeyEvent, _: &mut Tx| {
+            matches!(ev.key, Key::Delete) && !ev.mods.cmd
         })
         .accepts_payload(|_: &AppState, payload: &rune::DragPayload| {
             crate::drawer::accepts_payload(payload)
@@ -83,12 +79,9 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     let (height, content) = if s.drawer.is_empty() {
         (EMPTY_INSIDE, drop_hint(&p, hovered))
     } else {
-        let open = s.drawer.expanded;
-        let height = if open { items_height(s) } else { PEEK };
-        (height, items(s, appearance))
+        (PEEK, items(s, appearance))
     };
     drawer = drawer
-        .on_layout(|s: &mut AppState, [_, _, width, _]: [f32; 4]| s.drawer.width = width)
         .child(
             col()
                 .key("drawer/inside")
@@ -178,80 +171,42 @@ fn drop_hint(p: &theme::Palette, hovered: bool) -> El {
         )
 }
 
-/// Items side by side between the walls.
-fn columns(s: &AppState) -> usize {
-    // Before the first layout any sensible width will do.
-    let width = if s.drawer.width > 0.0 {
-        s.drawer.width
-    } else {
-        640.0
-    };
-    let free = width - 2.0 * (WALL_BACK + WALL);
-    (((free + GAP) / (TILE_W + GAP)).floor() as usize).max(1)
-}
-
-/// Height of the open drawer's inside. A short window keeps most of it for the files.
-fn items_height(s: &AppState) -> f32 {
-    let height = |rows: usize| GAP + rows as f32 * (TILE_H + GAP);
-    let rows = s.drawer.len().div_ceil(columns(s)).clamp(1, MAX_ROWS);
-    let window = s.window_height.get();
-    if window > 0.0 {
-        height(rows).min((window * 0.3).max(height(1)))
-    } else {
-        height(rows)
-    }
-}
-
-/// The items, standing in the drawer: the cards of the drag preview under their names.
-/// Closed, the front hides the lower part of the first row; open, nothing moves and
-/// the rest comes into view.
+/// The items, standing in the drawer in one row: the cards of the drag preview under
+/// their names. The wheel moves the row when they do not all fit.
 fn items(s: &AppState, appearance: theme::Appearance) -> El {
-    let p = appearance.palette();
-    let open = s.drawer.expanded;
-    let columns = columns(s);
     let count = s.drawer.len();
-    let (shown, height) = if open {
-        (count, items_height(s))
-    } else {
-        (count.min(columns), GAP + TILE_H + GAP)
-    };
-    let grid = col()
-        .key("drawer/grid")
+    let cards = row().key("drawer/cards").h(TILE_H).gap(GAP).virtual_cols(
+        count,
+        TILE_W,
+        |s: &AppState, index| {
+            s.drawer
+                .items
+                .get(index)
+                .map(|item| item.entry.path.to_string_lossy())
+                .unwrap_or_default()
+        },
+        move |s: &AppState, index| tile(s, index, appearance),
+    );
+    // The walls stay outside: the items end at them, never over them.
+    row()
+        .key("drawer/peek")
         .w_full()
-        .gap(GAP)
-        .growth(GrowthSpec::default())
-        .virtual_grid(
-            shown,
-            (TILE_W, TILE_H),
-            |s: &AppState, index| {
-                s.drawer
-                    .items
-                    .get(index)
-                    .map(|item| item.entry.path.to_string_lossy())
-                    .unwrap_or_default()
-            },
-            move |s: &AppState, index| tile(s, index, appearance),
-        )
-        .virtual_grid_cols(columns);
-    let viewport = col()
-        .key("drawer/viewport")
-        .w_full()
-        .h(height)
+        .h(GAP + TILE_H)
         .px(WALL_BACK + WALL)
-        .py(GAP)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(grid)
-        .scroll_bar_styled(p.scroll_bar_style())
-        // Named here, or a press on the closed drawer would make it a second button.
-        .role("list")
-        .label(crate::drawer::count_label(count));
-    if open {
-        viewport
-    } else {
-        viewport.on_press(toggle)
-    }
+        .pt(GAP)
+        .child(
+            row()
+                .key(crate::drawer::VIEWPORT)
+                .grow(1.0)
+                .min_w(0.0)
+                .h(TILE_H)
+                .role("list")
+                .label(crate::drawer::count_label(count))
+                .scroll_x()
+                .scroll_x_wheel(true)
+                .scroll_edge_fade(24.0)
+                .child(cards),
+        )
 }
 
 fn tile(s: &AppState, index: usize, appearance: theme::Appearance) -> El {
@@ -272,7 +227,8 @@ fn tile(s: &AppState, index: usize, appearance: theme::Appearance) -> El {
     if item.missing {
         card = card.child(
             row()
-                .pin(Some(0.0), None, Some(0.0), Some(4.0))
+                // On the part of the card that shows, below the `×`.
+                .pin(Some(0.0), Some(17.0), Some(0.0), None)
                 .center()
                 .child(
                     row()
@@ -283,9 +239,7 @@ fn tile(s: &AppState, index: usize, appearance: theme::Appearance) -> El {
                 ),
         );
     }
-    if s.drawer.expanded {
-        card = card.child(remove_button(path, name.clone(), appearance));
-    }
+    card = card.child(remove_button(path, name.clone(), appearance));
     col()
         .size(TILE_W, TILE_H)
         .gap(NAME_GAP)
@@ -342,8 +296,7 @@ fn remove_button(path: &Path, name: String, appearance: theme::Appearance) -> El
         })
 }
 
-/// The front of the drawer. All of it is the handle: a press opens or closes the
-/// drawer and a drag takes everything out.
+/// The front of the drawer. All of it is the handle: a drag takes everything out.
 fn front(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let empty = s.drawer.is_empty();
@@ -366,17 +319,13 @@ fn front(s: &AppState, appearance: theme::Appearance) -> El {
                 )
                 .h(5.0)
                 .center()
+                .cursor(rune::Cursor::Grab)
                 .child(el().size(52.0, 5.0).radius(2.5).fill(p.accent.ink())),
         );
     if empty {
         return front;
     }
-    drag_source(front.on_press(toggle).child(bar(s, appearance)))
-}
-
-fn toggle(s: &mut AppState, tx: &mut Tx) {
-    s.drawer.expanded = !s.drawer.expanded;
-    tx.animated();
+    drag_source(front.child(bar(s, appearance)))
 }
 
 fn bar(s: &AppState, appearance: theme::Appearance) -> El {
@@ -402,7 +351,7 @@ fn bar(s: &AppState, appearance: theme::Appearance) -> El {
         .px(8.0)
         .gap(8.0)
         .center_y()
-        .child(items_button(s, appearance))
+        .child(summary(s, appearance))
         .child(action("drawer/copy", "drawer.copy_here", OpKind::Copy))
         .child(action("drawer/move", "drawer.move_here", OpKind::Move))
         .child(
@@ -423,13 +372,11 @@ fn bar(s: &AppState, appearance: theme::Appearance) -> El {
         )
 }
 
-/// Icon and count. A press opens the drawer; a drag takes everything out.
-fn items_button(s: &AppState, appearance: theme::Appearance) -> El {
+/// Icon, name and count.
+fn summary(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
-    let items = &s.drawer.items;
-    let expanded = s.drawer.expanded;
-    let button = row()
-        .key(ITEMS)
+    row()
+        .key("drawer/summary")
         .grow(1.0)
         .min_w(0.0)
         .shrink()
@@ -437,21 +384,8 @@ fn items_button(s: &AppState, appearance: theme::Appearance) -> El {
         .px(8.0)
         .gap(8.0)
         .center_y()
-        .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .press_on_return()
-        .role("button")
-        .label(crate::drawer::count_label(items.len()))
+        .cursor(rune::Cursor::Grab)
         .help(t("drawer.drag_hint"))
-        .expanded(expanded)
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(toggle)
-        // With the keyboard here Delete must not reach the selected files.
-        .on_key(|_: &mut AppState, ev: &KeyEvent, _: &mut Tx| {
-            matches!(ev.key, Key::Delete) && !ev.mods.cmd
-        })
         .child(glyph(&icons::DRAWER, 18.0, p.accent.ink()))
         .child(
             txt(t("drawer.title"), TYPE_BODY_MEDIUM, p.text_primary.ink())
@@ -459,17 +393,7 @@ fn items_button(s: &AppState, appearance: theme::Appearance) -> El {
                 .shrink()
                 .truncate(),
         )
-        .child(badge(appearance, items.len() as u32, true))
-        .child(glyph(
-            if expanded {
-                &icons::CHEVRON_DOWN
-            } else {
-                &icons::CHEVRON_RIGHT
-            },
-            14.0,
-            p.text_muted.ink(),
-        ));
-    drag_source(button)
+        .child(badge(appearance, s.drawer.len() as u32, true))
 }
 
 /// Makes `el` the handle that takes every item out of the drawer.
@@ -502,10 +426,6 @@ fn drag_source(el: El) -> El {
         .on_drag_end(|s: &mut AppState, outcome: DragOutcome, _: &mut Tx| {
             crate::drawer::taken_out(s, matches!(outcome, DragOutcome::Moved));
         })
-}
-
-fn remove_key(path: &Path) -> String {
-    format!("drawer/remove/{}", path.display())
 }
 
 /// Takes one item out and leaves the keyboard on the item that follows it.

@@ -548,7 +548,7 @@ fn the_whole_set_drags_out_onto_a_folder_or_the_open_one() {
     let (three, four) = (tree.file("a/three.txt"), tree.file("b/four.txt"));
     in_window(here.clone(), move |rt| {
         put(rt, &[&one, &two]);
-        grab(rt, "drawer/items");
+        grab(rt, "drawer/summary");
         let folder = center(rt, &row_key(&target));
         release_at(rt, folder);
         settle(rt);
@@ -557,7 +557,7 @@ fn the_whole_set_drags_out_onto_a_folder_or_the_open_one() {
         assert!(rt.state.drawer.is_empty());
 
         put(rt, &[&three, &four]);
-        grab(rt, "drawer/items");
+        grab(rt, "drawer/summary");
         let empty_space = center(rt, "shell/work");
         rt.pointer_move(empty_space.0, empty_space.1);
         let _ = rt.frame(0.016);
@@ -570,34 +570,12 @@ fn the_whole_set_drags_out_onto_a_folder_or_the_open_one() {
 }
 
 #[test]
-fn the_handle_opens_closes_and_pulls_everything_out() {
+fn the_handle_pulls_everything_out() {
     let tree = Tree::new();
     let here = tree.0.join("here");
     let (one, two) = (tree.file("a/one.txt"), tree.file("b/two.txt"));
     in_window(here.clone(), move |rt| {
         put(rt, &[&one, &two]);
-        let inside = |rt: &Window| {
-            let elements = rt.elements();
-            let el = elements
-                .iter()
-                .find(|el| el.key.as_deref() == Some("drawer/inside"));
-            el.expect("the inside shows").target[3]
-        };
-        let tops = inside(rt);
-        // The tops of the items open it too.
-        for (key, open) in [
-            ("drawer/handle", true),
-            ("drawer/handle", false),
-            ("drawer/viewport", true),
-            ("drawer/handle", false),
-        ] {
-            let (x, y) = center(rt, key);
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rest(rt);
-            assert_eq!(rt.state.drawer.expanded, open);
-            assert_eq!(inside(rt) > tops, open);
-        }
         grab(rt, "drawer/handle");
         let empty_space = center(rt, "shell/work");
         release_at(rt, empty_space);
@@ -614,27 +592,25 @@ fn the_cross_on_a_card_takes_only_that_item_out() {
         .map(|n| tree.file(&format!("a/{n:02}.txt")))
         .collect();
     in_window(tree.0.join("here"), move |rt| {
-        put(rt, &files.iter().collect::<Vec<_>>());
-        let cross = format!("drawer/remove/{}", files[1].display());
-        let shown = |rt: &Window| {
-            let elements = rt.elements();
-            elements
-                .iter()
-                .any(|el| el.key.as_deref() == Some(cross.as_str()))
-        };
-        assert!(!shown(rt), "a closed drawer only opens");
-        rt.update(|s, tx| {
-            s.drawer.expanded = true;
-            tx.animated();
-        });
-        rest(rt);
-        let (x, y) = center(rt, &cross);
+        put(rt, &files[..29].iter().collect::<Vec<_>>());
+        put(rt, &[&files[29]]);
+        let last = files.last().expect("a file");
+        let cross = format!("drawer/remove/{}", last.display());
+        // Thirty do not fit: the row moved to the one just added.
+        // `rect` counts the scroll; the `target` of `center` does not.
+        let elements = rt.elements();
+        let button = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(cross.as_str()))
+            .expect("a cross on the last item");
+        let [x, y, w, h] = button.rect;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        assert!(x < 1180.0, "the last item is in sight, not at {x}");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rest(rt);
         assert_eq!(rt.state.drawer.len(), 29);
-        assert!(!shown(rt) && files[1].is_file());
-        assert!(rt.state.drawer.expanded);
+        assert!(!rt.state.drawer.paths().contains(last) && last.is_file());
     });
 }
 
@@ -713,7 +689,7 @@ fn the_shortcut_and_the_menu_add_the_selection() {
 }
 
 #[test]
-fn the_keyboard_opens_the_list_takes_items_out_and_leaves() {
+fn the_keyboard_takes_items_out_and_leaves() {
     let tree = Tree::new();
     let selected = tree.file("here/selected.txt");
     let (one, two) = (tree.file("a/one.txt"), tree.file("b/two.txt"));
@@ -722,19 +698,23 @@ fn the_keyboard_opens_the_list_takes_items_out_and_leaves() {
         let pane = rt.state.active_pane_id().expect("pane");
         let files = rt.state.files.get_mut(&pane).expect("files");
         files.files_mut().selection.select_only(&selected);
-        rt.update(|_, tx| tx.focus("drawer/items", true));
+        rt.update(|_, tx| tx.focus("drawer/copy", true));
         let _ = rt.frame(0.0);
         // Delete in the drawer never reaches the selected file.
         press(rt, Key::Delete, Mods::NONE);
         assert!(rt.state.ops.is_empty() && rt.state.drawer.len() == 2);
 
-        press(rt, Key::Enter, Mods::NONE);
-        assert!(rt.state.drawer.expanded);
         for name in ["one.txt", "two.txt"] {
             let label = i18n::t_args("drawer.remove", &[("name", name.to_owned())]);
             rt.find_by_role("button", &label).expect("a named button");
         }
-        rt.update(|_, tx| tx.focus(format!("drawer/remove/{}", one.display()), true));
+        // With nothing to add, the shortcut comes here.
+        rt.update(|s, tx| {
+            let pane = s.active_pane_id().expect("pane");
+            let files = s.files.get_mut(&pane).expect("files");
+            files.files_mut().selection.clear();
+            add_selection(s, tx);
+        });
         let _ = rt.frame(0.0);
         press(rt, Key::Delete, Mods::NONE);
         assert_eq!(rt.state.drawer.paths(), std::slice::from_ref(&two));
@@ -744,7 +724,7 @@ fn the_keyboard_opens_the_list_takes_items_out_and_leaves() {
             "the keyboard stays on the next item"
         );
         press(rt, Key::Escape, Mods::NONE);
-        assert!(!rt.state.drawer.expanded && rt.state.drawer.len() == 1);
+        assert_eq!(rt.state.drawer.len(), 1);
         assert_eq!(focused(rt).as_deref(), Some("files/details"));
 
         rt.update(|_, tx| tx.focus("drawer/clear", true));
@@ -764,8 +744,8 @@ fn the_buttons_copy_and_move_into_the_open_folder() {
     let one = tree.file("a/one.txt");
     in_window(here.clone(), move |rt| {
         put(rt, &[&one]);
-        rt.find_by_role("button", &count_label(1))
-            .expect("the bar says how many items it holds");
+        rt.find_by_role("list", &count_label(1))
+            .expect("it says how many items it holds");
         rt.click_by_role("button", &t("drawer.copy_here"));
         settle(rt);
         assert!(here.join("one.txt").is_file() && one.is_file());

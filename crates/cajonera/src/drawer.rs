@@ -26,6 +26,8 @@ use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::views::files;
 
+/// Key of the viewport that scrolls the items.
+pub(crate) const VIEWPORT: &str = "drawer/viewport";
 /// Items that get a thumbnail, to bound the memory; the rest show their icon.
 const MAX_THUMBS: usize = 200;
 
@@ -77,10 +79,6 @@ type Look = Vec<(PathBuf, Found)>;
 pub struct Drawer {
     /// The remembered items, oldest first.
     pub items: Vec<Item>,
-    /// The drawer is open and shows whole items.
-    pub expanded: bool,
-    /// Width of the drawer on screen, which decides the items in a row.
-    pub width: f32,
     /// A file drag is over the drawer.
     pub hovered: bool,
     /// Sources of the moves still running, by operation id.
@@ -156,13 +154,11 @@ impl Drawer {
     /// Takes one item out of the drawer. The file stays where it is.
     pub fn remove(&mut self, path: &Path) {
         self.items.retain(|item| item.entry.path != path);
-        self.fold_if_empty();
     }
 
     /// Takes everything out of the drawer. The files stay where they are.
     pub fn clear(&mut self) {
         self.items.clear();
-        self.fold_if_empty();
     }
 
     /// The decoded thumbnail of an item, if it has one.
@@ -217,12 +213,6 @@ impl Drawer {
         }
     }
 
-    fn fold_if_empty(&mut self) {
-        if self.items.is_empty() {
-            self.expanded = false;
-        }
-    }
-
     /// Applies one look: refreshes the entries and marks the missing ones. The
     /// sources of a move that ended leave the drawer when they are gone, with the
     /// items that were inside them.
@@ -251,7 +241,6 @@ impl Drawer {
                 _ => {}
             }
         }
-        self.fold_if_empty();
     }
 }
 
@@ -354,10 +343,17 @@ pub fn add(state: &mut AppState, paths: &[PathBuf], tx: &mut Tx) -> usize {
     }
     if added > 0 {
         tx.animated();
+        // The new ones are at the end, perhaps out of sight.
+        tx.scroll_to_x(VIEWPORT, f32::MAX);
         tx.announce(count_label(state.drawer.len()), LiveRegion::Polite);
         request(state, Task::Look);
     }
     added
+}
+
+/// Key of the button that takes `path` out.
+pub(crate) fn remove_key(path: &Path) -> String {
+    format!("drawer/remove/{}", path.display())
 }
 
 /// "3 items in the drawer".
@@ -377,7 +373,7 @@ pub fn add_selection(state: &mut AppState, tx: &mut Tx) {
     } else if state.drawer.is_empty() {
         state.push_toast(t("drawer.nothing_selected"));
     } else {
-        tx.focus("drawer/items", true);
+        tx.focus(remove_key(&state.drawer.items[0].entry.path), true);
     }
 }
 
