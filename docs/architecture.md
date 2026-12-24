@@ -24,7 +24,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; dark theme by default, light available.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
-**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, PDF/video/office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
+**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, PDF/office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
 
 ---
 
@@ -545,7 +545,7 @@ AppState (workspace, histories, files, search, ops…)           ▼
 - **Task center:** running/queued operations with progress, cancel, errors and retry.
 - **Permanent delete:** explicit confirmation with item count; trash is the default action.
 - **Properties:** the shell owns the tab state and worker replies. `cajonera-core::properties` handles disk usage, permission writes, format probes and streaming SHA-256. Closing the modal drops pending replies and requests cancellation of long reads. An in-flight permission write finishes before the panel closes.
-- **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). PDF/video/office previews are out of v1.
+- **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). PDF/office previews are out of v1.
 
 ---
 
@@ -729,7 +729,7 @@ visible row requests thumb
 - Linux uses up to two thumbnail workers by default. Cache misses and text previews run in child processes of the same executable before Rune startup. Each child has limits of 384 MiB virtual address space, 5 CPU seconds and 2 MiB file output. The parent kills and reaps on cancellation or an 8 s timeout. Filesystem access remains unrestricted by this mechanism.
 - SVG via `resvg` with no external resource loading.
 - Treat every decoder as hostile; a failed decode falls back to the MIME icon and is cached as a negative result for the session.
-- Formats in v1: raster images (`image`: PNG/JPEG/GIF/WebP/BMP/ICO/TIFF) and SVG. PDF/HEIC/JPEG XL/video are optional features later.
+- Formats in v1: raster images (`image`: PNG/JPEG/GIF/WebP/BMP/ICO/TIFF) and SVG. PDF/HEIC/JPEG XL are optional features later. Video frames come from the Windows shell (`cajonera-winshare`) or, elsewhere, from an optional `ffmpeg` child with an 8 s deadline and bounded output, started outside the preview worker.
 - Fallback icon comes from `freedesktop-icons` via the MIME/icon mapping; icons are cached separately.
 
 ---
