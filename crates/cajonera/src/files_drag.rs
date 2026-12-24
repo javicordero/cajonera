@@ -20,7 +20,7 @@ use crate::state::AppState;
 use crate::views::files::FilesHost;
 
 /// Time the pointer must stay on a folder row before its cascade panel opens.
-pub const SPRING_DELAY: Duration = Duration::from_millis(450);
+pub const SPRING_DELAY: Duration = Duration::from_millis(75);
 
 /// Maximum number of nested cascade panels.
 pub const MAX_DEPTH: usize = 8;
