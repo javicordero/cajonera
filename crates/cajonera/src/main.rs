@@ -12,7 +12,7 @@ mod folder_sizes;
 mod i18n;
 mod poll;
 mod preview;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod preview_worker;
 #[cfg(target_os = "linux")]
 mod read_ahead;
@@ -26,7 +26,7 @@ mod throw;
 mod views;
 
 fn main() {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if let Some(code) = preview_worker::entry() {
         std::process::exit(code);
     }

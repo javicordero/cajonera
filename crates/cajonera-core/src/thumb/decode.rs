@@ -15,6 +15,7 @@ use resvg::{tiny_skia, usvg};
 
 use crate::events::ThumbClass;
 
+use super::document::{DocumentKind, render_document};
 use super::video::{is_video_path, render_video};
 
 /// Maximum width/height accepted from a decoder.
@@ -91,7 +92,7 @@ pub enum ThumbError {
 }
 
 impl ThumbError {
-    fn io(path: &Path, source: io::Error) -> Self {
+    pub(super) fn io(path: &Path, source: io::Error) -> Self {
         Self::Io {
             path: path.to_path_buf(),
             source,
@@ -124,8 +125,14 @@ pub fn render_thumbnail(
     if is_video_path(source) {
         return render_video(source, class, is_cancelled);
     }
-    if metadata.len() > limits.max_source_bytes {
+    let document = DocumentKind::of(source);
+    if metadata.len() > limits.max_source_bytes
+        && !document.is_some_and(DocumentKind::reads_partially)
+    {
         return Err(ThumbError::SourceTooLarge);
+    }
+    if let Some(kind) = document {
+        return render_document(source, kind, class, limits, is_cancelled);
     }
 
     let head = read_head_from(&mut file, 1024).map_err(|error| ThumbError::io(source, error))?;
@@ -213,6 +220,30 @@ fn render_raster(
     encode_png(oriented)
 }
 
+/// Decodes an image held by another file, under the same limits as image files.
+pub(super) fn decode_raster(
+    source: impl io::BufRead + Seek,
+    limits: &DecodeLimits,
+) -> Result<DynamicImage, ThumbError> {
+    let mut reader = ImageReader::new(source)
+        .with_guessed_format()
+        .map_err(|error| ThumbError::Decode(error.to_string()))?;
+    if reader.format().is_none() {
+        return Err(ThumbError::Unsupported);
+    }
+    let mut image_limits = image::Limits::default();
+    image_limits.max_image_width = Some(limits.max_dimension);
+    image_limits.max_image_height = Some(limits.max_dimension);
+    image_limits.max_alloc = Some(limits.max_pixels.saturating_mul(4));
+    reader.limits(image_limits);
+    let decoded = reader.decode().map_err(classify_image_error)?;
+    let (width, height) = decoded.dimensions();
+    if u64::from(width) * u64::from(height) > limits.max_pixels {
+        return Err(ThumbError::DimensionsTooLarge);
+    }
+    Ok(decoded)
+}
+
 fn classify_image_error(error: image::ImageError) -> ThumbError {
     match error {
         image::ImageError::Limits(_) => ThumbError::DimensionsTooLarge,
@@ -280,6 +311,34 @@ fn render_svg(
     let image = image::RgbaImage::from_raw(target_width, target_height, pixmap.data().to_vec())
         .ok_or_else(|| ThumbError::Svg("pixmap buffer mismatch".to_owned()))?;
     encode_png(image)
+}
+
+/// Rasterizes SVG art shipped with the app to a `long_edge` square fit, returning
+/// `(width, height, straight_rgba)`. Unlike thumbnails it may upscale. `None` when the
+/// art does not parse or the size is zero.
+pub fn rasterize_bundled_svg(svg: &str, long_edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let tree =
+        usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let size = tree.size();
+    let scale = long_edge as f32 / size.width().max(size.height());
+    let width = (size.width() * scale).round() as u32;
+    let height = (size.height() * scale).round() as u32;
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    // tiny-skia stores premultiplied alpha; the UI expects straight alpha.
+    let rgba = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+            [color.red(), color.green(), color.blue(), color.alpha()]
+        })
+        .collect();
+    Some((width, height, rgba))
 }
 
 #[cfg(test)]

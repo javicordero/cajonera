@@ -37,11 +37,15 @@ nucleo-matcher.workspace = true
 infer.workspace = true
 mime_guess.workspace = true
 
-# thumb: decode/resize, EXIF, SVG
+# thumb: decode/resize, EXIF, SVG, PDF pages, embedded covers
 fast_image_resize.workspace = true
 image.workspace = true
 kamadak-exif.workspace = true
 resvg.workspace = true
+hayro.workspace = true
+lofty.workspace = true
+ttf-parser.workspace = true
+zip.workspace = true
 
 # config / session / state: XDG paths, TOML config, JSON session
 directories.workspace = true
