@@ -7,6 +7,8 @@
 //! Only the tokens the views actually consume are kept, so a token that stops
 //! being used is a compile warning instead of silent dead weight.
 
+use cajonera_core::config::OPACITY_MIN;
+
 // ---------------------------------------------------------------------------
 // Color
 // ---------------------------------------------------------------------------
@@ -329,20 +331,30 @@ impl ThemeCustom {
         self.opacity < 100
     }
 
+    /// Alpha (0..=1) of the window backgrounds for the chosen setting.
+    ///
+    /// Anything bright behind a window stands out strongly, so the setting is eased:
+    /// the first steps below 100 barely show and the minimum lets half through.
+    pub fn background_alpha(self) -> f32 {
+        let span = f32::from(100 - OPACITY_MIN);
+        let step = f32::from(100 - self.opacity.clamp(OPACITY_MIN, 100)) / span;
+        1.0 - 0.5 * step * step.sqrt()
+    }
+
     /// Fill for a window region (tab strip, sidebar, toolbar, pane, status bar).
     ///
     /// Each pixel of the window gets exactly one such fill. Menus, dialogs, popovers and
     /// controls use the palette tokens directly and stay solid.
     pub fn window_fill(self, color: Color) -> Color {
-        let alpha = (u16::from(color.a) * u16::from(self.opacity) + 50) / 100;
-        color.with_alpha(alpha.min(255) as u8)
+        let alpha = (f32::from(color.a) * self.background_alpha()).round();
+        color.with_alpha(alpha as u8)
     }
 
     /// Opacity of the background image, so that image plus region fill add up to
-    /// [`Self::opacity`] and keep the mix they have in an opaque window. `fill` is the
+    /// [`Self::background_alpha`] and keep the mix they have in an opaque window. `fill` is the
     /// alpha (0..=1) of the region fill drawn over the image at 100%.
     pub fn image_opacity(self, fill: f32) -> f32 {
-        let opacity = f32::from(self.opacity) / 100.0;
+        let opacity = self.background_alpha();
         if opacity >= 1.0 {
             return 1.0;
         }
@@ -654,6 +666,21 @@ mod tests {
     }
 
     #[test]
+    fn opacity_is_eased_near_the_top_and_keeps_half_at_the_minimum() {
+        let alpha = |opacity| {
+            ThemeCustom {
+                opacity,
+                ..ThemeCustom::default()
+            }
+            .background_alpha()
+        };
+        assert_eq!(alpha(100), 1.0);
+        assert!(alpha(95) > 0.98);
+        assert!((alpha(OPACITY_MIN) - 0.5).abs() < 0.001);
+        assert!((OPACITY_MIN..100).all(|o| alpha(o) < alpha(o + 1)));
+    }
+
+    #[test]
     fn opacity_only_fades_window_fills() {
         let custom = ThemeCustom {
             opacity: 60,
@@ -672,8 +699,8 @@ mod tests {
             );
             // Tokens (text, menus, dialogs, controls) are the same as when opaque.
             assert_eq!(palette.with_custom(custom, is_dark), solid);
-            assert_eq!(custom.window_fill(solid.bg).a, 153);
-            assert_eq!(custom.window_fill(solid.surface).a, 153);
+            assert_eq!(custom.window_fill(solid.bg).a, 186);
+            assert_eq!(custom.window_fill(solid.surface).a, 186);
         }
     }
 
@@ -689,7 +716,10 @@ mod tests {
         let fill = f32::from(custom.window_fill(palette.bg).a) / 255.0;
         let image = custom.image_opacity(base);
         let total = fill + image * (1.0 - fill);
-        assert!((total - 0.60).abs() < 0.01, "total {total}");
+        assert!(
+            (total - custom.background_alpha()).abs() < 0.01,
+            "total {total}"
+        );
         assert!((fill / total - base).abs() < 0.01);
     }
 

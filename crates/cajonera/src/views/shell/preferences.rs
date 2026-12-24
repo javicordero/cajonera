@@ -751,12 +751,15 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             .label(opacity_title.clone())
                             .hide_label()
                             .value_text(percent.clone())
-                            .on_change_tx(|s: &mut AppState, value, _done, tx| {
+                            .on_change_tx(|s: &mut AppState, value, done, tx| {
                                 if let Some(Panel::Settings { config: d, .. }) =
                                     &mut s.shell.overlays.preferences
                                 {
                                     d.appearance.opacity = value.round() as u8;
                                 }
+                                // Windows rebuilds the window to change its transparency,
+                                // which would break a drag in progress.
+                                s.opacity_dragging = !done;
                                 s.sync_window_transparency();
                                 tx.request_poll();
                             })

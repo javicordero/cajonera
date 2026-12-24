@@ -319,6 +319,8 @@ pub struct AppState {
     pub window: Option<rune::WindowHandle>,
     /// Whether that window was last asked to be transparent.
     pub window_transparent: bool,
+    /// The opacity slider is being dragged: the native window must not change under it.
+    pub opacity_dragging: bool,
     pub folder_highlights: crate::folder_highlights::FolderHighlights,
     pub folder_sizes: crate::folder_sizes::Sizes,
     #[cfg(any(windows, target_os = "linux"))]
@@ -835,7 +837,12 @@ impl AppState {
                 .as_deref()
                 .and_then(crate::theme::Color::parse_hex),
             has_background_image: self.backdrop_pixels.is_some(),
-            opacity: cfg.opacity,
+            // An opaque window cannot show translucent fills: preview them on release.
+            opacity: if self.opacity_dragging && !self.window_transparent {
+                100
+            } else {
+                cfg.opacity
+            },
         }
     }
 
@@ -849,6 +856,10 @@ impl AppState {
 
     /// Switches the main window between opaque and transparent when the setting asks for it.
     pub fn sync_window_transparency(&mut self) {
+        self.opacity_dragging &= self.shell.overlays.preferences.is_some();
+        if self.opacity_dragging {
+            return;
+        }
         let wanted = self.wants_window_transparency();
         if wanted == self.window_transparent {
             return;
