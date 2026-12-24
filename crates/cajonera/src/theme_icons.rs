@@ -8,8 +8,8 @@
 //! name+size into a process-wide pixel cache. PNG theme icons decode
 //! directly; SVG and other raster formats go through the core thumbnail
 //! pipeline (hostile-input limits included), never the UI thread's own
-//! decoders. Any failure returns `None` and the file views draw their
-//! current placeholder glyph.
+//! decoders. Any failure returns `None` and the file views draw the
+//! bundled file-type icon (`views::files::type_icons`).
 //!
 //! First decode of each distinct icon happens on the view thread: the
 //! distinct count is bounded by the file types on screen, and repeats

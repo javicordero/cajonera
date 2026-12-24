@@ -734,7 +734,9 @@ fn inactive_entry_icon(
     if entry.kind.is_dir() {
         return files::entry_icon(s, entry, size);
     }
-    if let Some(files::Thumbnail(pixels)) = files.thumbnail(entry) {
+    if files::has_plain_thumbnail(entry, size)
+        && let Some(files::Thumbnail(pixels)) = files.thumbnail(entry)
+    {
         return el()
             .size(size, size)
             .radius(3.0)

@@ -922,12 +922,7 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(entry) = state.selected_entry() else {
         return false;
     };
-    if entry.kind != cajonera_core::EntryKind::File
-        || !entry
-            .mime
-            .as_ref()
-            .is_some_and(|m| m.mime.starts_with("image/"))
-    {
+    if entry.kind != cajonera_core::EntryKind::File || !crate::views::files::has_thumbnail(entry) {
         return false;
     }
     let scale = tx.scale();
@@ -937,7 +932,9 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(files) = state.files.get(&pane) else {
         return false;
     };
-    if need.long_edge() <= files.files().wanted_thumb_class(scale).long_edge() {
+    if files.files().requests_thumbnail(entry)
+        && need.long_edge() <= files.files().wanted_thumb_class(scale).long_edge()
+    {
         return false;
     }
     let path = entry.path.clone();

@@ -28,6 +28,7 @@ pub mod kind;
 pub mod list;
 pub mod photos;
 pub mod selection;
+pub mod type_icons;
 
 pub use details::DetailsState;
 pub use grid::GridState;
@@ -165,6 +166,8 @@ pub struct FilesState {
     thumb_requested: HashSet<PathBuf>,
     /// Class of the last request round (a zoom or DPI change re-requests).
     thumb_class: Option<ThumbClass>,
+    /// Whether icons were large enough for document thumbnails at the last scan.
+    thumb_documents: bool,
     /// Queued worker requests older than the next generation should be cancelled
     /// (directory switch, icon-size change or fast scroll past the previous viewport).
     thumb_cancel_needed: bool,
@@ -197,6 +200,7 @@ impl FilesState {
             thumb_pending: HashMap::new(),
             thumb_requested: HashSet::new(),
             thumb_class: None,
+            thumb_documents: false,
             thumb_cancel_needed: false,
         }
     }
@@ -235,7 +239,22 @@ impl FilesState {
         match self.mode {
             ViewMode::Photos => ThumbClass::Px256,
             ViewMode::Grid => thumb_class(self.grid.icon_size.px() * scale),
-            _ => thumb_class(20.0 * scale),
+            _ => thumb_class(ROW_ICON * scale),
+        }
+    }
+
+    /// Whether the current view asks for `entry`'s thumbnail: it has one and its icon is
+    /// drawn large enough to show it.
+    pub fn requests_thumbnail(&self, entry: &FileEntry) -> bool {
+        has_thumbnail(entry) && thumbnail_reads_at(entry, self.thumb_slot())
+    }
+
+    /// Logical size entries are drawn at in the current view.
+    fn thumb_slot(&self) -> f32 {
+        match self.mode {
+            ViewMode::Photos => f32::INFINITY,
+            ViewMode::Grid => self.grid.icon_size.px(),
+            _ => ROW_ICON,
         }
     }
 
@@ -254,6 +273,13 @@ impl FilesState {
             self.thumb_requested.clear();
             self.thumb_pending.clear();
             self.thumb_keys.clear();
+            self.visible_dirty = true;
+        }
+        // Rows and small icons skip documents, so growing past the limit within the same
+        // class still leaves some to ask for.
+        let documents = self.thumb_slot() >= DOCUMENT_THUMB_MIN_SIZE;
+        if self.thumb_documents != documents {
+            self.thumb_documents = documents;
             self.visible_dirty = true;
         }
         self.take_visible_dirty()
@@ -1312,7 +1338,7 @@ impl FilesPane {
         {
             let thumbs = self.files.thumbs.borrow();
             for entry in &self.entries()[range] {
-                if entry.kind != EntryKind::File || !is_thumbnail_candidate(entry) {
+                if entry.kind != EntryKind::File || !self.files.requests_thumbnail(entry) {
                     continue;
                 }
                 // A key whose pixels were evicted from the bounded LRU cache is
@@ -1804,28 +1830,56 @@ pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
             s.palette().accent.to_rune(),
         );
     }
-    if let Some(thumb) = s.thumbnail(entry) {
-        return match thumb {
-            Thumbnail(pixels) => el()
-                .size(size, size)
+    if thumbnail_reads_at(entry, size)
+        && let Some(Thumbnail(pixels)) = s.thumbnail(entry)
+    {
+        return if is_framed(entry, size) {
+            type_icons::framed_thumbnail(entry, &pixels, size, &s.palette())
+        } else {
+            el().size(size, size)
                 .radius(3.0)
-                .pixels_fit(&pixels, SurfaceFit::Fit),
+                .pixels_fit(&pixels, SurfaceFit::Fit)
         };
     }
     if let Some(pixels) = s.icon(entry, size) {
         return el().size(size, size).pixels_fit(&pixels, SurfaceFit::Fit);
     }
-    placeholder_icon(entry, size, &s.palette())
+    type_icons::view(entry, size)
 }
 
-/// Whether an entry is worth requesting a thumbnail for: an image or video the
-/// thumbnail service can render, never a folder.
-fn is_thumbnail_candidate(entry: &FileEntry) -> bool {
-    cajonera_core::thumb::is_video_path(&entry.path)
-        || entry
-            .mime
-            .as_ref()
-            .is_some_and(|mime| mime.mime.starts_with("image/"))
+/// Icon size of the Details and List rows.
+const ROW_ICON: f32 = 20.0;
+
+/// Below this logical size a page, a cover or a font sample is a smudge, so the type icon
+/// stands in for it. Pictures and videos stay recognisable at any size.
+const DOCUMENT_THUMB_MIN_SIZE: f32 = 48.0;
+
+/// Whether the thumbnail service can show the content of `entry`.
+pub fn has_thumbnail(entry: &FileEntry) -> bool {
+    let mime = entry.mime.as_ref().map(|info| info.mime.as_str());
+    cajonera_core::thumb::has_thumbnail(&entry.path, mime)
+}
+
+/// A page, a cover or a font sample, as opposed to a picture or a video.
+fn is_document_thumbnail(entry: &FileEntry) -> bool {
+    use cajonera_core::thumb::DocumentKind;
+    DocumentKind::of(&entry.path).is_some_and(|kind| kind != DocumentKind::Photo)
+}
+
+/// Whether `entry` shows its thumbnail bare, like a photo, at `size`.
+pub fn has_plain_thumbnail(entry: &FileEntry, size: f32) -> bool {
+    thumbnail_reads_at(entry, size) && !is_framed(entry, size)
+}
+
+/// Whether a thumbnail of `entry` at `size` gets the frame, and the tag or play mark, that
+/// tell it apart from a photo.
+fn is_framed(entry: &FileEntry, size: f32) -> bool {
+    size >= DOCUMENT_THUMB_MIN_SIZE
+        && (is_document_thumbnail(entry) || cajonera_core::thumb::is_video_path(&entry.path))
+}
+
+fn thumbnail_reads_at(entry: &FileEntry, size: f32) -> bool {
+    size >= DOCUMENT_THUMB_MIN_SIZE || !is_document_thumbnail(entry)
 }
 
 /// Smallest thumbnail class whose long edge covers `need` physical pixels.
@@ -1835,26 +1889,6 @@ pub fn thumb_class(need: f32) -> ThumbClass {
         .into_iter()
         .find(|class| class.long_edge() as f32 >= need)
         .unwrap_or(ThumbClass::Px512)
-}
-
-fn placeholder_icon(entry: &FileEntry, size: f32, p: &Palette) -> El {
-    use super::icons;
-    let mime = entry
-        .mime
-        .as_ref()
-        .map(|m| m.mime.as_str())
-        .unwrap_or_default();
-    let (icon, color) = match mime {
-        m if m.starts_with("image/") => (&icons::PHOTO, p.info),
-        "application/zip"
-        | "application/x-tar"
-        | "application/gzip"
-        | "application/x-7z-compressed" => (&icons::ARCHIVE, p.warning),
-        _ => (&icons::DOCUMENT, p.text_secondary),
-    };
-    el().size(size, size)
-        .center()
-        .child(super::glyph(icon, (size * 0.9).round(), color.to_rune()))
 }
 
 /// Badge shown next to a symlink's name.
@@ -2382,6 +2416,41 @@ mod tests {
             source: cajonera_core::MimeSource::Extension,
         });
         entry
+    }
+
+    #[test]
+    fn documents_ask_for_thumbnails_only_when_large_enough_to_read() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Details);
+        pane.set_entries(vec![
+            image_entry(0, "a.png"),
+            entry(1, "b.pdf"),
+            entry(2, "c.mp3"),
+            entry(3, "d.epub"),
+            entry(4, "e.ttf"),
+            entry(5, "f.docx"),
+        ]);
+        pane.files_mut().set_visible(0..6);
+        assert!(pane.files_mut().thumb_scan_due(1.0));
+        assert_eq!(pane.plan_thumb_requests(THUMB_REQUEST_LIMIT).len(), 1);
+        assert!(!pane.files_mut().thumb_scan_due(1.0));
+
+        // The class is the same, but pages and covers are legible now.
+        pane.files_mut().set_mode(ViewMode::Grid);
+        pane.files_mut().grid.set_icon_size(96);
+        assert_eq!(
+            pane.files().wanted_thumb_class(1.0),
+            thumb_class(ROW_ICON),
+            "same class"
+        );
+        assert!(pane.files_mut().thumb_scan_due(1.0));
+        let mut wanted: Vec<_> = pane
+            .plan_thumb_requests(THUMB_REQUEST_LIMIT)
+            .into_iter()
+            .map(|path| path.extension().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        wanted.sort();
+        assert_eq!(wanted, ["epub", "mp3", "pdf", "ttf"]);
     }
 
     #[test]

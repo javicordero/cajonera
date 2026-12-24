@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="4 2 120 120" width="120" height="120">
+<defs><linearGradient id="tile" x2="0" y2="1"><stop stop-color="#FF8DBB"/><stop offset="1" stop-color="#C93F82"/></linearGradient><linearGradient id="paper" x2="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#EFEDF5"/></linearGradient><filter id="lift" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.5" flood-color="#05060D" flood-opacity=".3"/></filter></defs>
+<path d="M31 4h49l26 26v79a9 9 0 0 1-9 9H31a9 9 0 0 1-9-9V13a9 9 0 0 1 9-9z" fill="url(#paper)" filter="url(#lift)"/>
+<path d="M31 4h49l26 26v79a9 9 0 0 1-9 9H31a9 9 0 0 1-9-9V13a9 9 0 0 1 9-9z" fill="none" stroke="#1B1D30" stroke-opacity=".16" stroke-width="1.5"/>
+<path d="M29 75h70M29 40h70" stroke="#F0A9C8" stroke-width="2" stroke-dasharray="4 4"/><g transform="translate(64 75) scale(.8) translate(-64 -80)"><path d="M41.1 78.3V80H27.3V78.3L32.1 77.5L46.3 37.8H52.3L67.1 77.5L72.4 78.3V80H54.7V78.3L60.3 77.5L56.2 65.4H39.7L35.5 77.5ZM47.8 42.2 40.6 62.6H55.2ZM87.4 50Q92.2 50 94.5 51.9Q96.8 53.9 96.8 58V77.8L100.4 78.6V80H92.4L91.8 77.1Q88.2 80.6 82.7 80.6Q75.2 80.6 75.2 71.9Q75.2 68.9 76.3 67Q77.4 65.1 79.9 64.1Q82.4 63.1 87.2 63L91.6 62.8V58.2Q91.6 55.2 90.5 53.8Q89.4 52.3 87.1 52.3Q83.9 52.3 81.3 53.8L80.3 57.5H78.5V51.1Q83.6 50 87.4 50ZM91.6 65 87.5 65.2Q83.3 65.3 81.8 66.8Q80.3 68.2 80.3 71.7Q80.3 77.2 84.8 77.2Q86.9 77.2 88.5 76.7Q90 76.2 91.6 75.5Z" fill="url(#tile)"/></g>
+<path d="M80 4l26 26H88a8 8 0 0 1-8-8z" fill="url(#tile)"/>
+</svg>
