@@ -319,6 +319,8 @@ pub struct AppState {
     pub folder_sizes: crate::folder_sizes::Sizes,
     #[cfg(any(windows, target_os = "linux"))]
     pub trash: crate::views::shell::trash::Trash,
+    /// Undo history, its panel and the undo that is running.
+    pub undo: crate::views::shell::undo::UndoUi,
     /// Free Up Space (Smart Clean) panel state.
     pub clean: crate::views::shell::clean::CleanUi,
     /// Saved web bookmarks state, dialogs, and non-blocking preview cache.
@@ -1069,8 +1071,13 @@ impl AppState {
         if self.toasts.len() > 32 {
             self.toasts.drain(..self.toasts.len() - 32);
         }
-        self.toast_until = Some(std::time::Instant::now() + Duration::from_secs(5));
-        self.shell.overlays.toasts.push(ToastView { message });
+        // An older toast may still be offering to undo.
+        let until = Some(std::time::Instant::now() + Duration::from_secs(5));
+        self.toast_until = self.toast_until.max(until);
+        self.shell.overlays.toasts.push(ToastView {
+            message,
+            undo: None,
+        });
         let overflow = self.shell.overlays.toasts.len().saturating_sub(3);
         if overflow > 0 {
             self.shell.overlays.toasts.drain(..overflow);

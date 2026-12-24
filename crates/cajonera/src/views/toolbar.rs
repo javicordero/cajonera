@@ -679,6 +679,7 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
                     // The authoritative path: flips the global flag, re-lists every
                     // visible pane and reprojects the shell (toolbar checkbox included).
                     MenuAction::Hidden => s.toggle_show_hidden(),
+                    MenuAction::History => super::shell::undo::open(s, tx),
                     MenuAction::Settings => super::shell::preferences::launch(s, tx, true),
                     MenuAction::Shortcuts => super::shell::preferences::launch(s, tx, false),
                     MenuAction::Preview => s.shell.inspector_open = !s.shell.inspector_open,
@@ -759,6 +760,13 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             t("preview.title"),
             false,
             MenuAction::Preview,
+        ))
+        .child(item(
+            "history",
+            &icons::RELOAD,
+            t("undo.title"),
+            false,
+            MenuAction::History,
         ))
         .child(item(
             "settings",
@@ -1255,6 +1263,7 @@ enum MenuAction {
     Split,
     Layouts,
     Preview,
+    History,
     Settings,
     Shortcuts,
     Hidden,

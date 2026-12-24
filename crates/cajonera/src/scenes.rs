@@ -49,6 +49,8 @@ pub const ALL: &[Scene] = &[
     ("clean-light", clean_light),
     ("clean-confirm", clean_confirm),
     ("clean-heavy", clean_heavy),
+    ("undo-history", undo_history),
+    ("undo-history-light", undo_history_light),
     ("bookmarks", bookmarks_dark),
     ("bookmarks-light", bookmarks_light),
     ("bookmarks-list", bookmarks_list),
@@ -549,6 +551,70 @@ fn search_categorized_with(state: &mut AppState, appearance: Appearance) {
     }
     state.shell.status.search_results = Some(search.hits.len() as u64);
     state.search = Some(search);
+}
+
+fn undo_with(state: &mut AppState, appearance: Appearance) {
+    use cajonera_core::{OpId, OpKind, UndoHistory, UndoStepId, UndoStepView};
+
+    files_with(state, appearance);
+    let step = |id, kind, items, path: &str, target: Option<&str>, replaced| UndoStepView {
+        id: UndoStepId(id),
+        op: OpId(id),
+        kind,
+        items,
+        path: PathBuf::from(path),
+        target: target.map(PathBuf::from),
+        replaced,
+    };
+    let demo = "/home/demo/Documents";
+    let invoice = format!("{demo}/invoice.pdf");
+    let filed = format!("{demo}/Clients/invoice.pdf");
+    state.undo.history = UndoHistory {
+        undo: vec![
+            step(4, OpKind::Move, 1, &invoice, Some(&filed), 1),
+            step(
+                3,
+                OpKind::Trash,
+                12,
+                "/home/demo/Downloads/setup.exe",
+                None,
+                0,
+            ),
+            step(2, OpKind::CreateDir, 1, &format!("{demo}/Clients"), None, 0),
+            step(
+                1,
+                OpKind::Duplicate,
+                1,
+                &format!("{demo}/notes (copy).txt"),
+                None,
+                0,
+            ),
+        ],
+        redo: vec![step(
+            5,
+            OpKind::Rename,
+            1,
+            &format!("{demo}/draft.txt"),
+            Some(&format!("{demo}/final.txt")),
+            0,
+        )],
+    };
+    state.undo.open = true;
+    state.push_toast(crate::i18n::t_args(
+        "ops.progress.done",
+        &[("completed", "1".into()), ("failed", "0".into())],
+    ));
+    if let Some(toast) = state.shell.overlays.toasts.last_mut() {
+        toast.undo = Some(UndoStepId(4));
+    }
+}
+
+fn undo_history(state: &mut AppState) {
+    undo_with(state, Appearance::Dark);
+}
+
+fn undo_history_light(state: &mut AppState) {
+    undo_with(state, Appearance::Light);
 }
 
 fn clean_with(state: &mut AppState, appearance: Appearance, confirm: bool) {

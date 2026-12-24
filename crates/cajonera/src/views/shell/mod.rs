@@ -349,6 +349,8 @@ pub use properties::PropertiesView;
 pub struct ToastView {
     /// Message.
     pub message: String,
+    /// The step its Undo button takes back.
+    pub undo: Option<cajonera_core::UndoStepId>,
 }
 
 /// Everything that floats above the shell.
@@ -479,7 +481,10 @@ impl ShellView {
             .toasts
             .iter()
             .cloned()
-            .map(|message| ToastView { message })
+            .map(|message| ToastView {
+                message,
+                undo: None,
+            })
             .collect();
         v
     }
@@ -609,6 +614,7 @@ impl ShellView {
             }),
             toasts: vec![ToastView {
                 message: t("settings.saved"),
+                undo: None,
             }],
             ..OverlayView::default()
         };
@@ -632,6 +638,7 @@ pub(crate) mod properties;
 pub(crate) mod sidebar_sections;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod trash;
+pub(crate) mod undo;
 
 pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
     path::default_sidebar()

@@ -1116,7 +1116,8 @@ fn shortcut_blocked(state: &AppState) -> bool {
         return true;
     }
     let overlays = &state.shell.overlays;
-    overlays.name_dialog.is_some()
+    state.undo.open
+        || overlays.name_dialog.is_some()
         || overlays.properties.is_some()
         || (overlays.preferences.is_some() && !overlays.window.visible)
         || overlays.confirm.is_some()
@@ -1239,7 +1240,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         return false;
     }
     // Before the Alt+arrow history bindings, which ignore Shift.
-    if layout_chord(state, ev, tx) {
+    if layout_chord(state, ev, tx) || undo::shortcut(state, ev, tx) {
         return true;
     }
     let mods = ev.mods;

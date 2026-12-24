@@ -522,11 +522,11 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     roots,
                 });
             }
-            let label = state
-                .ops
-                .get(&progress.id.0)
-                .copied()
-                .map(AppState::op_label)
+            let label = crate::views::shell::undo::running_label(state, progress.id.0)
+                .or_else(|| {
+                    let kind = state.ops.get(&progress.id.0).copied();
+                    kind.map(AppState::op_label)
+                })
                 .unwrap_or_else(|| i18n::t("app.name"));
             let percent = match (progress.files_done, progress.files_total) {
                 (done, Some(total)) if total > 0 => {
@@ -658,10 +658,18 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 quiet && !matches!(outcome.status, OpStatus::Failed) && outcome.errors.is_empty();
             if !silent {
                 state.push_toast(message);
+                crate::views::shell::undo::offer(state, outcome.id);
             }
             true
         }
-        UiEvent::UndoHistory(_) | UiEvent::UndoFinished(_) => false,
+        UiEvent::UndoHistory(history) => {
+            crate::views::shell::undo::on_history(state, history);
+            true
+        }
+        UiEvent::UndoFinished(outcome) => {
+            crate::views::shell::undo::on_finished(state, &outcome);
+            true
+        }
         UiEvent::ThumbReady {
             generation,
             key,

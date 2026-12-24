@@ -1546,8 +1546,10 @@ pub(super) fn toasts(list: &[ToastView], appearance: theme::Appearance) -> El {
         .w(360.0)
         .gap(8.0)
         .children(list.iter().take(3).map(|toast| {
-            col()
+            row()
                 .w_full()
+                .gap(12.0)
+                .center_y()
                 .padding(14.0)
                 .radius(theme::RADIUS_LG)
                 .fill(p.surface_overlay.ink())
@@ -1557,9 +1559,10 @@ pub(super) fn toasts(list: &[ToastView], appearance: theme::Appearance) -> El {
                 .label(toast.message.clone())
                 .child(
                     txt(toast.message.clone(), TYPE_BODY, p.text_primary.ink())
-                        .w_full()
+                        .grow(1.0)
                         .min_w(0.0)
                         .wrap(),
                 )
+                .children(toast.undo.map(|step| undo::toast_button(step, appearance)))
         }))
 }

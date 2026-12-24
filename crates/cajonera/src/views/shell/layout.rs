@@ -120,6 +120,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if s.clean.open {
         root = root.child(clean::view(s, appearance));
     }
+    if s.undo.open {
+        root = root.child(undo::view(s, appearance));
+    }
     if m.overlays.preferences.is_some() && !m.overlays.window.visible {
         return preferences::view(s, appearance);
     }
