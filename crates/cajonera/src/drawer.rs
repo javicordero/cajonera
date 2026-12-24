@@ -343,8 +343,10 @@ pub fn add(state: &mut AppState, paths: &[PathBuf], tx: &mut Tx) -> usize {
     }
     if added > 0 {
         tx.animated();
-        // The new ones are at the end, perhaps out of sight.
-        tx.scroll_to_x(VIEWPORT, f32::MAX);
+        if state.drawer.len() > added {
+            // The new ones are after the others, perhaps out of sight.
+            tx.scroll_to_x(VIEWPORT, f32::MAX);
+        }
         tx.announce(count_label(state.drawer.len()), LiveRegion::Polite);
         request(state, Task::Look);
     }

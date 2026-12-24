@@ -615,6 +615,55 @@ fn the_cross_on_a_card_takes_only_that_item_out() {
 }
 
 #[test]
+fn the_wheel_moves_the_items_from_anywhere_on_the_drawer() {
+    let tree = Tree::new();
+    let files: Vec<PathBuf> = (0..14)
+        .map(|n| tree.file(&format!("a/{n:02}.txt")))
+        .collect();
+    in_window(tree.0.join("here"), move |rt| {
+        put(rt, &files.iter().collect::<Vec<_>>());
+        let left = |rt: &Window| {
+            let elements = rt.elements();
+            let cards = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("drawer/cards"));
+            cards.expect("the items").rect[0]
+        };
+        let [x, y, w, h] = {
+            let elements = rt.elements();
+            let drawer = elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some("drawer"));
+            drawer.expect("the drawer").rect
+        };
+        let cross = center(rt, &format!("drawer/remove/{}", files[1].display()));
+        let start = left(rt);
+        let mut stuck = Vec::new();
+        for (place, (px, py)) in [
+            ("a card", center(rt, "drawer/viewport")),
+            ("a cross", cross),
+            ("the top edge", (x + w * 0.5, y + 3.0)),
+            ("the left wall", (x + 6.0, y + 40.0)),
+            ("the right wall", (x + w - 6.0, y + 40.0)),
+            ("the handle", center(rt, "drawer/handle")),
+            ("the name", center(rt, "drawer/summary")),
+            ("a button", center(rt, "drawer/copy")),
+            ("the bottom edge", (x + w * 0.5, y + h - 3.0)),
+        ] {
+            rt.wheel_event(rune::WheelEvent::new(0.0, -100.0).at(px, py));
+            rest(rt);
+            if left(rt) >= start - 50.0 {
+                stuck.push(place);
+            }
+            rt.update(|_, tx| tx.scroll_to_x(VIEWPORT, 0.0));
+            rest(rt);
+            assert_eq!(left(rt), start);
+        }
+        assert!(stuck.is_empty(), "the wheel does nothing over {stuck:?}");
+    });
+}
+
+#[test]
 fn images_from_other_folders_show_their_thumbnail() {
     let tree = Tree::new();
     let (picture, note) = (tree.path("a/picture.png"), tree.file("b/note.txt"));

@@ -56,6 +56,8 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
             Curve::tween(0.18, Easing::EASE_OUT),
             Curve::tween(0.12, Easing::EASE_IN),
         )
+        // The wheel moves the items from anywhere on the drawer: walls, gaps and front.
+        .wheel_scrolls(crate::drawer::VIEWPORT)
         .on_escape(|s: &mut AppState, tx: &mut Tx| {
             focus_file_view(s, tx);
         })
@@ -88,6 +90,8 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
                 .w_full()
                 .h(height)
                 .clip_soft(0.0)
+                // Nothing drawn here takes the pointer, and the wheel needs a target.
+                .hit()
                 .child(cavity(appearance, hovered))
                 .child(content),
         )
