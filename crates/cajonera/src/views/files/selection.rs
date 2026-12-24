@@ -388,7 +388,7 @@ impl SelectionModel {
     /// - Shift extends the selection from the anchor (replacing it, as a file manager does).
     /// - Ctrl (without Shift) moves focus without changing the selection.
     /// - Otherwise the row is selected alone.
-    fn move_to(
+    pub(super) fn move_to(
         &mut self,
         target: usize,
         entries: &[FileEntry],

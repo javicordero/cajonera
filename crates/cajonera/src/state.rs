@@ -309,6 +309,8 @@ type OpenWithJob = (
 
 /// Decoded background image reply: `(path, Option<(width, height, rgba)>)`.
 pub type BackdropReply = rune::task::Reply<(PathBuf, Option<(u32, u32, Vec<u8>)>)>;
+/// Background header-probe reply for Photos view: `(pane, Vec<(path, width, height)>)`.
+pub type PhotoProbeReply = rune::task::Reply<(PaneId, Vec<(PathBuf, u32, u32)>)>;
 
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
@@ -453,6 +455,8 @@ pub struct AppState {
     pub backdrop_pixels: Option<rune::Pixels>,
     /// Background decode task for the window background image.
     pub backdrop_job: Option<BackdropReply>,
+    /// Background header-probe task for Photos view image aspect ratios.
+    pub photo_probe_job: Option<PhotoProbeReply>,
     /// Draft custom accent hex input in the Settings window.
     pub accent_hex_edit: rune::TextEdit,
     /// Draft custom background tint hex input in the Settings window.
@@ -2326,6 +2330,7 @@ impl AppState {
             ToolbarViewMode::Details => ViewMode::Details,
             ToolbarViewMode::List => ViewMode::List,
             ToolbarViewMode::Icons => ViewMode::Grid,
+            ToolbarViewMode::Photos => ViewMode::Photos,
         };
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.view = view;
@@ -2567,6 +2572,25 @@ impl FilesHost for AppState {
     fn track_sizes(&self) -> bool {
         crate::folder_sizes::mode(self) == cajonera_core::config::FolderSizes::Smart
             || self.folder_sizes.started()
+    }
+
+    fn pane_id(&self) -> u32 {
+        self.active_pane_id().map_or(0, |pane| pane.0)
+    }
+
+    fn focus_pane(&mut self, pane: u32, tx: &mut Tx) {
+        if self.active_pane_id() != Some(PaneId(pane)) {
+            tx.animated();
+            crate::views::shell::activate_pane(self, pane);
+        }
+    }
+
+    fn pane_files_mut(&mut self, pane: u32) -> Option<&mut FilesState> {
+        self.files.get_mut(&PaneId(pane)).map(FilesPane::files_mut)
+    }
+
+    fn pane_drag_source(el: rune::El, pane: u32, path: &Path) -> rune::El {
+        crate::views::shell::pane_drag_source(el, PaneId(pane), path)
     }
 
     fn files(&self) -> &FilesState {
@@ -2861,6 +2885,7 @@ fn toolbar_view(mode: ViewMode) -> ToolbarViewMode {
         ViewMode::Details => ToolbarViewMode::Details,
         ViewMode::List => ToolbarViewMode::List,
         ViewMode::Grid => ToolbarViewMode::Icons,
+        ViewMode::Photos => ToolbarViewMode::Photos,
     }
 }
 

@@ -514,6 +514,7 @@ pub(super) fn inactive_files_view(
     if files.entries().is_empty() {
         return match files.filter_query() {
             Some(query) if !query.is_empty() => files::empty::no_results(&p, query),
+            _ if files.mode() == cajonera_core::ViewMode::Photos => files::photos::no_photos(&p),
             _ => files::empty::empty_folder(&p),
         };
     }
@@ -523,6 +524,9 @@ pub(super) fn inactive_files_view(
     match files.mode() {
         cajonera_core::ViewMode::Grid => {
             return inactive_grid_view(files, pane.id, appearance);
+        }
+        cajonera_core::ViewMode::Photos => {
+            return files::photos::render(s, files.files(), files.entries(), pane.id, false);
         }
         cajonera_core::ViewMode::List => {
             return inactive_list_view(pane.id, count, version, appearance);
@@ -730,7 +734,8 @@ fn inactive_entry_icon(
 
 /// Lets a row of a pane that does not have the keyboard be dragged straight
 /// away, carrying that pane's own selection.
-fn inactive_drag_source(el: El, pane: cajonera_core::PaneId, path: &std::path::Path) -> El {
+/// Makes a row of `pane` draggable, whichever pane has the keyboard.
+pub(crate) fn pane_drag_source(el: El, pane: cajonera_core::PaneId, path: &std::path::Path) -> El {
     let payload_path = path.to_path_buf();
     let preview_path = path.to_path_buf();
     let out_path = path.to_path_buf();
@@ -834,7 +839,7 @@ fn inactive_grid_tile(
         };
         tile = tile.fill(fill.ink());
     }
-    tile = inactive_drag_source(tile, pane, &entry.path);
+    tile = pane_drag_source(tile, pane, &entry.path);
     if is_drop_target {
         tile = tile.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
@@ -1000,7 +1005,7 @@ pub(super) fn inactive_row(
         };
         line = line.fill(fill.ink());
     }
-    line = inactive_drag_source(line, pane, &entry.path);
+    line = pane_drag_source(line, pane, &entry.path);
     if is_drop_target {
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }

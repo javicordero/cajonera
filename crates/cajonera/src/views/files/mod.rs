@@ -26,12 +26,14 @@ pub mod empty;
 pub mod grid;
 pub mod kind;
 pub mod list;
+pub mod photos;
 pub mod selection;
 
 pub use details::DetailsState;
 pub use grid::GridState;
 pub use kind::FileKind;
 pub use list::ListState;
+pub use photos::PhotosState;
 pub use selection::{NavOutcome, SelectionModel};
 
 use std::cell::RefCell;
@@ -133,6 +135,8 @@ pub struct FilesState {
     pub list: ListState,
     /// Grid-only state (icon size, marquee).
     pub grid: GridState,
+    /// Photos-only state (wall layout, picture shapes, timeline).
+    pub photos: PhotosState,
     /// Listing status for the empty/loading/error states.
     pub listing: ListingUi,
     /// Drag hover/source state.
@@ -182,6 +186,7 @@ impl FilesState {
             details: DetailsState::new(),
             list: ListState::new(),
             grid: GridState::new(),
+            photos: PhotosState::new(),
             listing: ListingUi::Ready,
             drag: DragState::default(),
             rows_version: None,
@@ -227,11 +232,11 @@ impl FilesState {
     /// The grid draws its icon slot, the table views their 20 pt row icon; the
     /// class is the smallest bucket whose long edge covers that at this scale.
     pub fn wanted_thumb_class(&self, scale: f32) -> ThumbClass {
-        let slot = match self.mode {
-            ViewMode::Grid => self.grid.icon_size.px(),
-            _ => 20.0,
-        };
-        thumb_class(slot * scale)
+        match self.mode {
+            ViewMode::Photos => ThumbClass::Px256,
+            ViewMode::Grid => thumb_class(self.grid.icon_size.px() * scale),
+            _ => thumb_class(20.0 * scale),
+        }
     }
 
     /// Opens a scan when the visible window or the needed class changed.
@@ -346,6 +351,7 @@ impl FilesState {
             return false;
         }
         let pixels = Pixels::from_rgba(width, height, rgba);
+        self.photos.record_dimensions(path, width, height);
         self.thumb_keys.insert(path.to_path_buf(), key);
         let evicted = self.thumbs.get_mut().insert(key, pixels);
         if !evicted.is_empty() {
@@ -430,6 +436,23 @@ pub trait FilesHost: 'static {
     /// then says "no results" instead of "folder is empty").
     fn filter_query(&self) -> Option<&str> {
         None
+    }
+    /// Id of the pane this host currently shows (0 when it has only one).
+    fn pane_id(&self) -> u32 {
+        0
+    }
+    /// Makes `pane` the active one, so the rest of this host acts on it.
+    fn focus_pane(&mut self, _pane: u32, _tx: &mut Tx) {}
+    /// File-view state of `pane`, active or not.
+    fn pane_files_mut(&mut self, _pane: u32) -> Option<&mut FilesState> {
+        Some(self.files_mut())
+    }
+    /// Makes a tile of `pane` draggable, active or not.
+    fn pane_drag_source(el: El, _pane: u32, path: &Path) -> El
+    where
+        Self: Sized,
+    {
+        attach_drag_source::<Self>(el, path)
     }
     /// The active palette.
     fn palette(&self) -> Palette;
@@ -794,7 +817,10 @@ impl FilesPane {
                 }
             }
         }
-        if mime_changed && self.files.mode == ViewMode::Grid && self.files.grid.group_by_kind {
+        if mime_changed
+            && (self.files.mode == ViewMode::Photos
+                || (self.files.mode == ViewMode::Grid && self.files.grid.group_by_kind))
+        {
             self.files.entries_changed();
             if self.active_kind().is_some() {
                 self.refilter();
@@ -865,6 +891,7 @@ impl FilesPane {
         self.location = Some(path.into());
         self.files.selection.clear();
         self.files.grid.exit_kind();
+        self.files.photos.reset_for_directory();
         self.filter.clear();
         self.filter_lower.clear();
         self.omitted.clear();
@@ -1095,8 +1122,13 @@ impl FilesPane {
     /// Leaving Grid mode exits any virtual kind drill-in so Details/List show
     /// the full directory while preserving the pane's `group_by_kind` toggle.
     pub fn set_mode(&mut self, mode: ViewMode) {
+        let shown = self.active_kind();
         self.files.set_mode(mode);
-        if mode != ViewMode::Grid && self.files.grid.exit_kind() {
+        if mode != ViewMode::Grid {
+            self.files.grid.exit_kind();
+        }
+        // Photos shows pictures only, and so does a drilled-in category.
+        if self.active_kind() != shown {
             self.files.entries_changed();
             self.files.visible_dirty = true;
             self.refilter();
@@ -1108,11 +1140,15 @@ impl FilesPane {
         self.files.grid.group_by_kind
     }
 
-    /// The drilled-in virtual category, if Icons view is currently showing one.
+    /// The only kind of file shown: the category drilled into in Icons view, or
+    /// pictures in Photos view. Selection, Ctrl+A, ranges and the item count all
+    /// follow the narrowed entries.
     pub fn active_kind(&self) -> Option<FileKind> {
-        (self.files.mode == ViewMode::Grid)
-            .then(|| self.files.grid.active_kind())
-            .flatten()
+        match self.files.mode {
+            ViewMode::Grid => self.files.grid.active_kind(),
+            ViewMode::Photos => Some(FileKind::Images),
+            _ => None,
+        }
     }
 
     /// Enables or disables "Group by Kind" for this pane's Icons view.
@@ -1204,6 +1240,9 @@ impl FilesPane {
                 ViewMode::Grid => {
                     self.files.grid.viewport.0 > 0.0 && self.files.grid.viewport.1 > 0.0
                 }
+                ViewMode::Photos => {
+                    self.files.photos.viewport.0 > 0.0 && self.files.photos.viewport.1 > 0.0
+                }
                 ViewMode::Details => self.files.details.viewport_h > 0.0,
                 ViewMode::List => self.files.list.viewport_h > 0.0,
             };
@@ -1215,6 +1254,7 @@ impl FilesPane {
                     let grid = &self.files.grid;
                     grid.cols() * page_rows(grid.viewport.1, grid.cell())
                 }
+                ViewMode::Photos => 24,
                 ViewMode::Details => page_rows(
                     self.files.details.viewport_h,
                     self.files.density.details_row(),
@@ -1436,6 +1476,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         ViewMode::Details => (details::view(s), "grid"),
         ViewMode::List => (list::view(s), "list"),
         ViewMode::Grid => (grid::view(s), "grid"),
+        ViewMode::Photos => (photos::view(s), "grid"),
     };
     root = root.role(role);
     if let Some(name) = s.accessible_name() {
@@ -1455,6 +1496,7 @@ pub(crate) fn entry_anchor_key(mode: ViewMode, path: &Path) -> String {
         ViewMode::Details => format!("details/anchor/{}", path.display()),
         ViewMode::List => format!("list/anchor/{}", path.display()),
         ViewMode::Grid => format!("grid/anchor/{}", path.display()),
+        ViewMode::Photos => format!("photo/{}", path.display()),
     }
 }
 

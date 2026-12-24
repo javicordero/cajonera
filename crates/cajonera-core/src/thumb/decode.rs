@@ -341,6 +341,44 @@ pub fn render_backdrop(source: &Path, max_edge: u32) -> Result<(u32, u32, Vec<u8
     Ok((rw, rh, rgba.into_raw()))
 }
 
+/// Reads only the image header and EXIF orientation (for JPEG/TIFF/WebP) to return display
+/// `(width, height)` without decoding pixel data.
+pub fn probe_image_dimensions(source: &Path) -> Option<(u32, u32)> {
+    let file = File::open(source).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > DEFAULT_MAX_SOURCE_BYTES {
+        return None;
+    }
+    let reader = ImageReader::new(BufReader::new(CappedFile::new(file, 256 * 1024)))
+        .with_guessed_format()
+        .ok()?;
+    let format = reader.format();
+    let (w, h) = reader.into_dimensions().ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let needs_exif = matches!(
+        format,
+        Some(ImageFormat::Jpeg | ImageFormat::Tiff | ImageFormat::WebP)
+    );
+    if needs_exif && matches!(read_exif_orientation(source, 256 * 1024), 5..=8) {
+        Some((h, w))
+    } else {
+        Some((w, h))
+    }
+}
+
+/// Probes image dimensions for a batch of paths in parallel across CPU cores.
+pub fn probe_image_dimensions_batch(
+    paths: &[std::path::PathBuf],
+) -> Vec<(std::path::PathBuf, u32, u32)> {
+    use rayon::prelude::*;
+    paths
+        .par_iter()
+        .filter_map(|path| probe_image_dimensions(path).map(|(w, h)| (path.clone(), w, h)))
+        .collect()
+}
+
 fn resize_to_rgba(image: DynamicImage, class: ThumbClass) -> Result<image::RgbaImage, ThumbError> {
     resize_to_rgba_edge(image, class.long_edge())
 }

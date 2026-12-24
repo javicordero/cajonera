@@ -165,6 +165,8 @@ pub fn render<S: FilesHost>(s: &S) -> Option<El> {
                 && s.files().grid.active_kind().is_some()
             {
                 Some(empty_state(&s.palette(), EmptyKind::Category))
+            } else if s.files().mode == cajonera_core::ViewMode::Photos {
+                Some(super::photos::no_photos(&s.palette()))
             } else {
                 Some(empty_folder(&s.palette()))
             }

@@ -5,12 +5,17 @@ use rune::PointerButton;
 
 /// Root focus key of the active file view, so closing a transient hands focus back
 /// to the listing instead of nowhere.
-pub(super) fn file_view_key(s: &AppState) -> &'static str {
-    match s.files_pane().map(|files| files.mode()) {
+pub(super) fn file_view_key(s: &AppState) -> String {
+    let key = match s.files_pane().map(|files| files.mode()) {
         Some(cajonera_core::ViewMode::List) => "files/list",
         Some(cajonera_core::ViewMode::Grid) => "files/grid",
+        // Every visible pane mounts this view, so its key names the pane.
+        Some(cajonera_core::ViewMode::Photos) => {
+            return files::photos::root_key(files::FilesHost::pane_id(s));
+        }
         _ => "files/details",
-    }
+    };
+    key.to_owned()
 }
 
 pub(crate) fn focus_file_view(s: &AppState, tx: &mut Tx) {
@@ -65,7 +70,7 @@ pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx:
     }
     s.shell.overlays.menu = Some(menu);
     s.shell.overlays.menu_point = point;
-    s.shell.overlays.menu_trigger = Some(file_view_key(s).to_owned());
+    s.shell.overlays.menu_trigger = Some(file_view_key(s));
 }
 
 fn properties_entry() -> MenuItemView {
@@ -1287,7 +1292,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             }
             true
         }
-        Key::Command(c @ '1'..='3') if mods.cmd && mods.shift => {
+        Key::Command(c @ '1'..='4') if mods.cmd && mods.shift => {
             state.set_view_mode(toolbar::ViewMode::ALL[*c as usize - '1' as usize]);
             focus_file_view(state, tx);
             true
@@ -1611,7 +1616,7 @@ pub fn close_breadcrumb_overflow(state: &mut AppState) {
 }
 
 /// Make a pane the active one: the workspace's focus follows and the shell reprojects.
-pub(super) fn activate_pane(state: &mut AppState, id: u32) {
+pub(crate) fn activate_pane(state: &mut AppState, id: u32) {
     let pane = cajonera_core::PaneId(id);
     if state.active_pane_id() == Some(pane) {
         return;

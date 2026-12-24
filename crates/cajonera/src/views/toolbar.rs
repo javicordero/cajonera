@@ -23,6 +23,8 @@ pub enum ViewMode {
     List,
     /// Icon grid.
     Icons,
+    /// Pictures at their own proportions with a month and year timeline.
+    Photos,
 }
 
 impl ViewMode {
@@ -32,6 +34,7 @@ impl ViewMode {
             Self::Details => "view.mode.details",
             Self::List => "view.mode.list",
             Self::Icons => "view.mode.icons",
+            Self::Photos => "view.mode.photos",
         }
     }
 
@@ -41,6 +44,7 @@ impl ViewMode {
             Self::Details => "details",
             Self::List => "list",
             Self::Icons => "icons",
+            Self::Photos => "photos",
         }
     }
 
@@ -50,11 +54,12 @@ impl ViewMode {
             Self::Details => &icons::DETAILS,
             Self::List => &icons::LIST,
             Self::Icons => &icons::GRID,
+            Self::Photos => &icons::PHOTOS,
         }
     }
 
     /// All modes in switcher order.
-    pub const ALL: [Self; 3] = [Self::Details, Self::List, Self::Icons];
+    pub const ALL: [Self; 4] = [Self::Details, Self::List, Self::Icons, Self::Photos];
 }
 
 /// Search entry state for one pane.
@@ -422,9 +427,9 @@ fn search_field(
     field = if narrow {
         field.grow(1.0).min_w(96.0)
     } else {
-        // Preferred 320pt, but yield down when the inspector narrows the pane
-        // so the view switcher, layouts button and overflow button stay inside.
-        field.w(320.0).min_w(72.0).shrink()
+        // Preferred 280pt, but yield down when the inspector narrows the pane
+        // so the 4-mode view switcher, layouts button and overflow button stay inside.
+        field.w(280.0).min_w(52.0).shrink()
     };
 
     field = field.child(super::glyph(&icons::SEARCH, 12.0, p.text_muted.ink()));

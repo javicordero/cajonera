@@ -56,6 +56,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= state.poll_backdrop();
+    changed |= poll_photo_dimensions(state);
     changed |= crate::views::shell::icon_overrides::poll_icon_job(state);
     changed |= crate::views::shell::icon_overrides::poll_folder_icons(state);
     changed |= crate::views::shell::properties::poll(state);
@@ -256,6 +257,7 @@ fn apply_config_defaults(state: &mut AppState) {
         cajonera_core::config::DefaultView::Details => ViewMode::Details,
         cajonera_core::config::DefaultView::List => ViewMode::List,
         cajonera_core::config::DefaultView::Icons => ViewMode::Grid,
+        cajonera_core::config::DefaultView::Photos => ViewMode::Photos,
     };
     let sort = sort_from_config(config);
     let hidden = config.appearance.show_hidden;
@@ -307,6 +309,46 @@ pub(crate) fn apply_theme(state: &mut AppState) {
         .map(|file| file.config().appearance.theme.into())
         .unwrap_or_default();
     crate::theme::set_custom(state.active_theme_custom());
+}
+
+/// Probes image headers in the background for any pane currently in `ViewMode::Photos`
+/// so the wall knows each picture's exact aspect ratio before thumbnails decode.
+fn poll_photo_dimensions(state: &mut AppState) -> bool {
+    let mut changed = false;
+    if let Some(result) = state.photo_probe_job.as_mut().and_then(|job| job.take()) {
+        state.photo_probe_job = None;
+        if let Ok((pane, dims)) = result
+            && let Some(files) = state.files.get_mut(&pane)
+        {
+            for (path, w, h) in dims {
+                changed |= files.files_mut().photos.record_dimensions(&path, w, h);
+            }
+        }
+    }
+    if state.photo_probe_job.is_some() {
+        return changed;
+    }
+    let mut next_batch: Option<(PaneId, Vec<std::path::PathBuf>)> = None;
+    for (&pane_id, files) in &mut state.files {
+        if files.mode() != ViewMode::Photos {
+            continue;
+        }
+        let (fs, entries) = files.split_mut();
+        let batch = fs.photos.take_unprobed(entries, 128);
+        if !batch.is_empty() {
+            next_batch = Some((pane_id, batch));
+            break;
+        }
+    }
+    if let Some((pane_id, paths)) = next_batch
+        && let Ok(job) = rune::task::spawn_reply("photo-probe", state.wake.clone(), move || {
+            let results = cajonera_core::thumb::probe_image_dimensions_batch(&paths);
+            (pane_id, results)
+        })
+    {
+        state.photo_probe_job = Some(job);
+    }
+    changed
 }
 
 fn track_visibility(state: &mut AppState, tx: &mut Tx) {

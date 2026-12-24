@@ -638,8 +638,9 @@ pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
 }
 
 use self::path::{folder_label, path_segments};
+pub(crate) use keys::{activate_pane, focus_file_view, open_context_menu};
 pub use keys::{close_breadcrumb_overflow, close_overflow};
-pub(crate) use keys::{focus_file_view, open_context_menu};
+pub(crate) use layout::pane_drag_source;
 pub use layout::view;
 
 #[cfg(test)]
@@ -2261,10 +2262,11 @@ mod tests {
         // the path itself, so match on the stripped remainder too.
         let _ = rt.frame(1.0 / 60.0);
         let bare = key.split_once('/').map(|(_, rest)| rest).unwrap_or(key);
-        let found = rt
-            .elements()
-            .into_iter()
-            .find(|element| element.key.as_deref() == Some(bare) || element.path.ends_with(key));
+        let found = rt.elements().into_iter().find(|element| {
+            element.key.as_deref() == Some(bare)
+                || element.key.as_deref() == Some(key)
+                || element.path.ends_with(key)
+        });
         let el = found.unwrap_or_else(|| panic!("element {key} is mounted"));
         // ElementInfo.target is [x, y, w, h] (same as the drawn rect).
         let [x0, y0, w, h] = el.target;
@@ -2553,15 +2555,29 @@ mod tests {
                 (ViewMode::Grid, "grid"),
                 (ViewMode::Details, "details"),
                 (ViewMode::List, "list"),
+                (ViewMode::Photos, "photo"),
             ] {
                 let (mut state, pane, root) = state_with_files();
-                state.files.get_mut(&pane).unwrap().set_mode(mode);
+                let path = root.join(match mode {
+                    ViewMode::Photos => "b.png",
+                    _ => "b.txt",
+                });
+                let files = state.files.get_mut(&pane).unwrap();
+                files.set_mode(mode);
+                if mode == ViewMode::Photos {
+                    files.set_entries(vec![entry(0, path.clone())]);
+                }
                 let mut rt = runtime_with(state);
-                let path = root.join("b.txt");
+                // The photo wall lays out again once its viewport is measured.
+                for t in [0.002, 0.004, 0.006] {
+                    rt.update(|_, tx| tx.instant());
+                    let _ = rt.frame(t);
+                }
                 secondary_click(&mut rt, &format!("{prefix}/{}", path.display()));
                 assert_eq!(rt.state.throw.source.as_ref(), Some(&path));
                 let key = files::throw_icon_key(&path);
-                let (x, y) = rt.find(&key).expect("mounted source icon");
+                let [left, top, w, h] = rt.presented(&key).expect("mounted source icon").0;
+                let (x, y) = (left + w / 2., top + h / 2.);
                 rt.update(move |_, tx| {
                     tx.read_layout(key, move |s: &mut AppState, rect, tx| {
                         let [left, top, w, h] = rect.expect("icon rect");
@@ -3432,6 +3448,193 @@ mod tests {
             press(&mut rt, Key::Text("C".into()), chord);
             assert_eq!(rt.state.visible_panes().len(), 4);
             assert!(!rt.state.shell.overlays.layouts_open);
+        });
+    }
+
+    /// Two Photos panes side by side, the first one active: a folder, a text file
+    /// and `count` pictures in each.
+    fn photo_panes(
+        tree: &TempTree,
+        count: u32,
+    ) -> (Runtime<AppState>, [cajonera_core::PaneId; 2], [PathBuf; 2]) {
+        use cajonera_core::ViewMode;
+        let dirs = [tree.path().join("left"), tree.path().join("right")];
+        let listing = |dir: &Path| {
+            let mut all = vec![entry(0, dir.join("sub")), entry(1, dir.join("a.txt"))];
+            all[0].kind = cajonera_core::EntryKind::Dir;
+            all.extend((0..count).map(|i| entry(i + 2, dir.join(format!("p{i:03}.png")))));
+            all
+        };
+        let mut state = drag_state(&dirs[0], listing(&dirs[0]));
+        let first = state.active_pane_id().unwrap();
+        let second = state
+            .workspace
+            .split_active(
+                cajonera_core::SplitAxis::Horizontal,
+                0.5,
+                &dirs[1],
+                ViewMode::Photos,
+            )
+            .expect("second pane");
+        let mut files = files::FilesPane::new(theme::Appearance::Dark);
+        files.change_directory(dirs[1].clone(), listing(&dirs[1]));
+        state.files.insert(second, files);
+        for pane in [first, second] {
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .set_mode(ViewMode::Photos);
+            let pane = state.pane_mut(pane).unwrap();
+            pane.view = ViewMode::Photos;
+            pane.dir.state = cajonera_core::ListingState::Complete;
+        }
+        keys::activate_pane(&mut state, first.0);
+        state.sync_shell();
+        let mut rt = runtime_with(state);
+        for i in 1..4 {
+            let _ = rt.frame(0.1 * f64::from(i));
+        }
+        (rt, [first, second], dirs)
+    }
+
+    fn click_with(rt: &mut Runtime<AppState>, key: &str, mods: rune::Mods) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.physical_input(rune::PhysicalInput::Modifiers(mods));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+        let _ = rt.frame(1.0);
+    }
+
+    #[test]
+    fn photos_select_like_the_other_views() {
+        on_big_stack(|| {
+            let tree = TempTree::new("photos-selection");
+            let (mut rt, _, [dir, _]) = photo_panes(&tree, 6);
+            let photo = |i: usize| dir.join(format!("p{i:03}.png"));
+            let key = |i: usize| format!("photo/{}", photo(i).display());
+            let selected = |rt: &Runtime<AppState>| rt.state.selection_in_order();
+
+            click_with(&mut rt, &key(1), rune::Mods::NONE);
+            assert_eq!(selected(&rt), [photo(1)]);
+            click_with(&mut rt, &key(3), rune::Mods::CTRL);
+            assert_eq!(selected(&rt), [photo(1), photo(3)]);
+            click_with(&mut rt, &key(5), rune::Mods::SHIFT);
+            assert_eq!(selected(&rt), [photo(3), photo(4), photo(5)]);
+
+            // The keyboard follows the click.
+            press(&mut rt, Key::Command('a'), rune::Mods::CTRL);
+            assert_eq!(
+                selected(&rt),
+                (0..6).map(photo).collect::<Vec<_>>(),
+                "Ctrl+A takes the pictures, not the hidden folder and text file"
+            );
+            press(&mut rt, Key::Home, rune::Mods::NONE);
+            press(&mut rt, Key::Right, rune::Mods::SHIFT);
+            assert_eq!(selected(&rt), [photo(0), photo(1)]);
+            press(&mut rt, Key::Down, rune::Mods::CTRL);
+            assert_eq!(
+                selected(&rt),
+                [photo(0), photo(1)],
+                "Ctrl+arrow only moves the cursor"
+            );
+            assert_eq!(
+                rt.state.files_pane().unwrap().files().selection.cursor(),
+                Some(photo(3).as_path())
+            );
+        });
+    }
+
+    #[test]
+    fn photos_marquee_selects_in_either_pane() {
+        on_big_stack(|| {
+            let tree = TempTree::new("photos-marquee");
+            let (mut rt, [first, second], dirs) = photo_panes(&tree, 6);
+            for (pane, dir) in [(second, &dirs[1]), (first, &dirs[0])] {
+                let rect = |rt: &Runtime<AppState>, i: usize| {
+                    let key = format!("photo/{}", dir.join(format!("p{i:03}.png")).display());
+                    rt.presented(&key).expect("tile").0
+                };
+                // From the side margin of the first tile across to the second.
+                let (a, b) = (rect(&rt, 0), rect(&rt, 1));
+                rt.pointer_move(a[0] - 6.0, a[1] + 10.0);
+                rt.pointer_down(a[0] - 6.0, a[1] + 10.0);
+                rt.pointer_move(b[0] + 20.0, b[1] + 30.0);
+                let _ = rt.frame(1.0);
+                rt.pointer_up(b[0] + 20.0, b[1] + 30.0);
+                let _ = rt.frame(1.1);
+                assert_eq!(rt.state.active_pane_id(), Some(pane));
+                assert_eq!(
+                    rt.state.selection_in_order(),
+                    [dir.join("p000.png"), dir.join("p001.png")]
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn photos_pane_survives_focus_moving_to_the_other_pane() {
+        on_big_stack(|| {
+            let tree = TempTree::new("photos-split");
+            let (mut rt, [first, second], dirs) = photo_panes(&tree, 120);
+            let key = |pane: usize, i: usize| {
+                format!(
+                    "photo/{}",
+                    dirs[pane].join(format!("p{i:03}.png")).display()
+                )
+            };
+
+            // Scroll the active wall to its end with the keyboard.
+            click_with(&mut rt, &key(0, 0), rune::Mods::NONE);
+            press(&mut rt, Key::End, rune::Mods::NONE);
+            for i in 0..30 {
+                let _ = rt.frame(2.0 + 0.1 * f64::from(i));
+            }
+            let last = rt.presented(&key(0, 119)).expect("End reveals the last").0;
+
+            // First click in the other pane selects there.
+            click_with(&mut rt, &key(1, 1), rune::Mods::NONE);
+            for i in 0..10 {
+                let _ = rt.frame(6.0 + 0.1 * f64::from(i));
+            }
+            assert_eq!(rt.state.active_pane_id(), Some(second));
+            assert_eq!(rt.state.selection_in_order(), [dirs[1].join("p001.png")]);
+            assert_eq!(
+                rt.state.files[&first].mode(),
+                cajonera_core::ViewMode::Photos
+            );
+            let after = rt
+                .presented(&key(0, 119))
+                .expect("the wall stays mounted")
+                .0;
+            assert!(
+                (after[1] - last[1]).abs() < 1.0,
+                "the scroll position is kept: {last:?} -> {after:?}"
+            );
+            assert!(
+                rt.state.files[&first]
+                    .files()
+                    .selection
+                    .is_selected(&dirs[0].join("p119.png")),
+                "and so is its selection"
+            );
+
+            // Ctrl+click back in the first pane adds to that selection.
+            click_with(&mut rt, &key(0, 118), rune::Mods::CTRL);
+            assert_eq!(rt.state.active_pane_id(), Some(first));
+            assert_eq!(rt.state.selection_in_order().len(), 2);
+
+            // A picture drags straight out of the unfocused pane.
+            let (x, y) = rt.find(&key(1, 0)).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 30.0, y);
+            let _ = rt.frame(8.0);
+            assert!(rt.is_app_dragging());
+            assert!(rt.state.drag.dragging.contains(&dirs[1].join("p000.png")));
+            rt.pointer_up(2.0, 2.0);
         });
     }
 

@@ -156,6 +156,7 @@ pub enum ViewMode {
     Details,
     List,
     Grid,
+    Photos,
 }
 
 #[derive(Clone, Debug)]
