@@ -688,6 +688,7 @@ dependencies = [
  "fast_image_resize",
  "file-id",
  "filesize",
+ "flate2",
  "freedesktop-desktop-entry",
  "freedesktop-icons",
  "globset",

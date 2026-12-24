@@ -1,13 +1,13 @@
 //! Thumbnails drawn from what a document contains: the first page of a PDF, the cover art
-//! of a song, the cover of a book, a sample of a font and, on Windows, photos that need a
-//! system codec.
+//! of a song, the cover of a book, a sample of a font, the preview of a Photoshop file and, on
+//! Windows, photos that need a system codec and the icons of programs.
 //!
 //! The files are untrusted. Reads and sizes are bounded, embedded images go through the
 //! same limits as image files, and a panic in a parser becomes a decode error. PDF is the
 //! only full interpreter here: the app renders it in a child process (`preview_worker`).
 
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read};
+use std::io::{BufReader, Cursor, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -36,11 +36,15 @@ pub enum DocumentKind {
     Audio,
     /// EPUB cover.
     Book,
-    /// First page of a zipped comic.
+    /// First page of a comic archive.
     Comic,
     Font,
-    /// HEIC, AVIF and camera raw, through the system codecs.
+    /// The preview Photoshop stores in the file.
+    Photoshop,
+    /// HEIC, AVIF, JPEG XL, DDS and camera raw, through the system codecs.
     Photo,
+    /// The icon of a program or of what a shortcut opens.
+    Program,
 }
 
 impl DocumentKind {
@@ -49,25 +53,30 @@ impl DocumentKind {
     pub fn of(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
-            "pdf" => Self::Pdf,
+            // Illustrator files usually are a PDF with extra data.
+            "pdf" | "ai" => Self::Pdf,
             "mp3" | "flac" | "m4a" | "m4b" | "ogg" | "oga" | "opus" | "aac" | "aif" | "aiff"
             | "wav" | "ape" | "wv" => Self::Audio,
             "epub" => Self::Book,
-            "cbz" => Self::Comic,
+            "cbz" | "cbr" | "cbt" | "cb7" => Self::Comic,
             "ttf" | "otf" | "ttc" => Self::Font,
-            "heic" | "heif" | "avif" | "dng" | "cr2" | "cr3" | "nef" | "arw" | "orf" | "rw2"
-            | "raf"
+            "psd" | "psb" => Self::Photoshop,
+            "heic" | "heif" | "hif" | "avif" | "jxl" | "jxr" | "wdp" | "dds" | "dng" | "cr2"
+            | "cr3" | "crw" | "nef" | "nrw" | "arw" | "sr2" | "srf" | "srw" | "orf" | "rw2"
+            | "raf" | "pef" | "3fr" | "iiq" | "rwl" | "x3f" | "erf" | "mrw" | "kdc" | "dcr"
+            | "mos"
                 if cfg!(windows) =>
             {
                 Self::Photo
             }
+            "exe" | "scr" | "lnk" | "url" if cfg!(windows) => Self::Program,
             _ => return None,
         })
     }
 
     /// Whether only part of the file is read, so the source-size cap does not apply.
     pub(super) fn reads_partially(self) -> bool {
-        matches!(self, Self::Audio | Self::Book | Self::Comic | Self::Photo)
+        !matches!(self, Self::Pdf | Self::Font)
     }
 }
 
@@ -85,9 +94,11 @@ pub(super) fn render_document(
         DocumentKind::Pdf => pdf_page(source, class, limits),
         DocumentKind::Audio => embedded(&audio_cover(source)?, class, limits),
         DocumentKind::Book => embedded(&epub_cover(source)?, class, limits),
-        DocumentKind::Comic => embedded(&comic_page(source)?, class, limits),
+        DocumentKind::Comic => embedded(&comic_page(source, is_cancelled)?, class, limits),
         DocumentKind::Font => font_sample(source, class),
+        DocumentKind::Photoshop => embedded(&photoshop_preview(source)?, class, limits),
         DocumentKind::Photo => photo(source, class),
+        DocumentKind::Program => program_icon(source, class),
     }))
     .unwrap_or_else(|_| Err(ThumbError::Decode("document parser panicked".to_owned())))?;
     if is_cancelled() {
@@ -322,10 +333,116 @@ fn join_href(base: &str, href: &str) -> String {
     String::from_utf8(decoded).unwrap_or(joined)
 }
 
-fn comic_page(source: &Path) -> Result<Vec<u8>, ThumbError> {
-    let mut archive = open_archive(source)?;
+fn comic_page(source: &Path, is_cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, ThumbError> {
+    // The extension is not reliable: many `.cbr` files are zip archives.
+    let Ok(mut archive) = open_archive(source) else {
+        return tar_comic_page(source, is_cancelled);
+    };
     let name = image_names(&archive).min().ok_or(ThumbError::Unsupported)?;
     archive_file(&mut archive, &name, MAX_EMBEDDED_IMAGE)
+}
+
+/// RAR, tar and 7z comics, read by libarchive's `bsdtar`: part of Windows, and of every
+/// Arch system through pacman. Without it the file keeps its icon.
+fn tar_comic_page(source: &Path, is_cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, ThumbError> {
+    const MAX_LISTING: u64 = 1024 * 1024;
+
+    if !source.is_absolute() {
+        return Err(ThumbError::Unsupported);
+    }
+    let tar = |mode: &str| {
+        // The full path: another `tar` earlier on PATH may not read RAR.
+        #[cfg(windows)]
+        let program = std::env::var_os("SystemRoot")
+            .map_or_else(|| "C:\\Windows".into(), std::path::PathBuf::from)
+            .join("System32\\tar.exe");
+        #[cfg(not(windows))]
+        let program = "bsdtar";
+        let mut command = std::process::Command::new(program);
+        command.arg(mode).arg(source);
+        command
+    };
+    let listing = super::child::run(&mut tar("-tf"), MAX_LISTING, is_cancelled)?;
+    let listing = String::from_utf8_lossy(&listing);
+    let name = listing
+        .lines()
+        .filter(|name| is_image_name(name))
+        .min()
+        .ok_or(ThumbError::Unsupported)?;
+    let mut extract = tar("-xOf");
+    extract.arg("--").arg(tar_pattern(name));
+    super::child::run(&mut extract, MAX_EMBEDDED_IMAGE, is_cancelled)
+}
+
+/// `name` as a bsdtar pattern. Wildcards, and characters the listing may have escaped or
+/// converted, become `*`; should that match two pages, the decoder reads the first.
+fn tar_pattern(name: &str) -> String {
+    let mut pattern = String::new();
+    let mut rest = name.chars().peekable();
+    while let Some(character) = rest.next() {
+        if character.is_ascii_alphanumeric() || " ._-/()!,+=".contains(character) {
+            pattern.push(character);
+            continue;
+        }
+        if character == '\\' {
+            // An octal escape such as `\303`.
+            for _ in 0..3 {
+                rest.next_if(char::is_ascii_digit);
+            }
+        }
+        if !pattern.ends_with('*') {
+            pattern.push('*');
+        }
+    }
+    pattern
+}
+
+// --- Photoshop ------------------------------------------------------------------------
+
+/// The JPEG preview in the image resources of a PSD or PSB file.
+fn photoshop_preview(source: &Path) -> Result<Vec<u8>, ThumbError> {
+    const PREVIEW: u16 = 1036;
+    /// Fixed fields before the JPEG data.
+    const PREVIEW_HEADER: u64 = 28;
+
+    fn number(file: &mut impl Read) -> Result<u32, ThumbError> {
+        let mut bytes = [0; 4];
+        file.read_exact(&mut bytes).map_err(decode_error)?;
+        Ok(u32::from_be_bytes(bytes))
+    }
+    fn skip(file: &mut impl Seek, bytes: u64) -> Result<(), ThumbError> {
+        file.seek_relative(i64::try_from(bytes).map_err(decode_error)?)
+            .map_err(decode_error)
+    }
+
+    let mut file = BufReader::new(open(source)?);
+    if number(&mut file)? != u32::from_be_bytes(*b"8BPS") {
+        return Err(ThumbError::Unsupported);
+    }
+    skip(&mut file, 22)?;
+    let palette = number(&mut file)?;
+    skip(&mut file, palette.into())?;
+    let mut left = u64::from(number(&mut file)?);
+    while left > 12 {
+        let _signature = number(&mut file)?;
+        // Identifier and the length of the name, whose padding makes it even in total.
+        let mut head = [0; 3];
+        file.read_exact(&mut head).map_err(decode_error)?;
+        let name = u64::from(head[2]) | 1;
+        skip(&mut file, name)?;
+        let size = u64::from(number(&mut file)?);
+        if u16::from_be_bytes([head[0], head[1]]) == PREVIEW && size > PREVIEW_HEADER {
+            skip(&mut file, PREVIEW_HEADER)?;
+            if size > MAX_EMBEDDED_IMAGE {
+                return Err(ThumbError::SourceTooLarge);
+            }
+            return read_capped(file.take(size - PREVIEW_HEADER), MAX_EMBEDDED_IMAGE);
+        }
+        let padded = size + size % 2;
+        skip(&mut file, padded)?;
+        left = left.saturating_sub(4 + 3 + name + 4 + padded);
+    }
+    Err(ThumbError::Unsupported)
 }
 
 // --- Fonts ----------------------------------------------------------------------------
@@ -452,6 +569,36 @@ fn photo(_source: &Path, _class: ThumbClass) -> Result<RenderedThumb, ThumbError
     Err(ThumbError::Unsupported)
 }
 
+// --- Programs -------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn program_icon(source: &Path, class: ThumbClass) -> Result<RenderedThumb, ThumbError> {
+    let (width, height, rgba) = cajonera_winshare::shell_icon(source, class.long_edge())
+        .map_err(|_| ThumbError::Unsupported)?;
+    let mut image = image::RgbaImage::from_raw(width, height, rgba)
+        .ok_or_else(|| ThumbError::Decode("shell icon buffer mismatch".to_owned()))?;
+    // An icon without large sizes comes tiny inside an empty canvas.
+    let visible = image.enumerate_pixels().filter(|(.., pixel)| pixel[3] > 0);
+    let (left, top, right, bottom) = visible.fold(
+        (width, height, 0, 0),
+        |(left, top, right, bottom), (x, y, _)| {
+            (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1))
+        },
+    );
+    if right == 0 {
+        return Err(ThumbError::Unsupported);
+    }
+    if (right - left).max(bottom - top) * 2 <= width.max(height) {
+        image = image::imageops::crop_imm(&image, left, top, right - left, bottom - top).to_image();
+    }
+    encode_png(resize_to_rgba(image.into(), class)?)
+}
+
+#[cfg(not(windows))]
+fn program_icon(_source: &Path, _class: ThumbClass) -> Result<RenderedThumb, ThumbError> {
+    Err(ThumbError::Unsupported)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -529,7 +676,9 @@ mod tests {
 
     #[test]
     fn damaged_documents_fail_without_panicking() {
-        for name in ["a.pdf", "a.epub", "a.cbz", "a.ttf", "a.mp3", "a.flac"] {
+        for name in [
+            "a.pdf", "a.epub", "a.cbz", "a.cbr", "a.ttf", "a.mp3", "a.flac", "a.psd",
+        ] {
             let (_dir, path) = fixture(name);
             for bytes in [&b""[..], &b"not really that format"[..], &[0xFF; 4096][..]] {
                 std::fs::write(&path, bytes).unwrap();
@@ -585,6 +734,56 @@ mod tests {
             ],
         );
         assert_eq!(render(&path).unwrap().height, 30);
+    }
+
+    #[test]
+    fn a_zip_comic_with_a_rar_name_still_opens() {
+        let (_dir, path) = fixture("comic.cbr");
+        write_zip(&path, &[("01.png", &png(20, 30))]);
+        assert_eq!(render(&path).unwrap().height, 30);
+    }
+
+    #[test]
+    fn tar_patterns_match_names_the_listing_changed() {
+        assert_eq!(tar_pattern("Vol 1/p-01.jpg"), "Vol 1/p-01.jpg");
+        assert_eq!(tar_pattern("p\\303\\241g[1]?.jpg"), "p*g*1*.jpg");
+        assert_eq!(tar_pattern("página.jpg"), "p*gina.jpg");
+    }
+
+    #[test]
+    fn photoshop_uses_the_stored_preview() {
+        let mut jpeg = Cursor::new(Vec::new());
+        image::RgbImage::new(50, 40)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut preview = vec![0; 28];
+        preview.extend(jpeg.into_inner());
+
+        let mut resources = Vec::new();
+        // An unrelated resource with an odd name and an odd size comes first.
+        for (id, name, data) in [(1005u16, &b"abc"[..], &[7u8; 5][..]), (1036, b"", &preview)] {
+            resources.extend(b"8BIM");
+            resources.extend(id.to_be_bytes());
+            resources.push(name.len() as u8);
+            resources.extend(name);
+            if name.len() % 2 == 0 {
+                resources.push(0);
+            }
+            resources.extend((data.len() as u32).to_be_bytes());
+            resources.extend(data);
+            if data.len() % 2 == 1 {
+                resources.push(0);
+            }
+        }
+        let mut file = b"8BPS".to_vec();
+        file.extend([0; 22]);
+        file.extend([0; 4]);
+        file.extend((resources.len() as u32).to_be_bytes());
+        file.extend(&resources);
+        let (_dir, path) = fixture("poster.psd");
+        std::fs::write(&path, &file).unwrap();
+        let thumb = render(&path).unwrap();
+        assert_eq!((thumb.width, thumb.height), (50, 40));
     }
 
     #[test]

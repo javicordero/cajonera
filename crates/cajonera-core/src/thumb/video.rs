@@ -11,7 +11,8 @@ use crate::events::ThumbClass;
 
 use super::decode::{RenderedThumb, ThumbError, encode_png, resize_to_rgba};
 
-/// Whether `path` has a video extension. Videos are exempt from the image source-size
+/// Whether `path` has a video extension. `.ts` is left out because it is usually
+/// TypeScript. Videos are exempt from the image source-size
 /// cap: the platform reads only the frames it needs.
 pub fn is_video_path(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
@@ -28,10 +29,24 @@ pub fn is_video_path(path: &Path) -> bool {
             | "wmv"
             | "mpg"
             | "mpeg"
+            | "mpe"
+            | "m2v"
+            | "mts"
             | "m2ts"
+            | "vob"
+            | "asf"
             | "flv"
+            | "f4v"
             | "ogv"
+            | "ogm"
             | "3gp"
+            | "3g2"
+            | "divx"
+            | "dv"
+            | "qt"
+            | "mxf"
+            | "rm"
+            | "rmvb"
     )
 }
 
@@ -83,11 +98,6 @@ fn ffmpeg_frame(
     long_edge: u32,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, ThumbError> {
-    use std::io::{self, Read};
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    const TIMEOUT: Duration = Duration::from_secs(8);
     const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 
     // A relative name could be read as an option or a protocol.
@@ -97,63 +107,19 @@ fn ffmpeg_frame(
     let scale = format!(
         "scale=w='min({long_edge},iw)':h='min({long_edge},ih)':force_original_aspect_ratio=decrease"
     );
-    let mut child = Command::new("ffmpeg")
+    let mut command = std::process::Command::new("ffmpeg");
+    command
         .args(["-v", "error", "-nostdin", "-threads", "1"])
         .args(["-protocol_whitelist", "file,pipe"])
         .args([
             "-format_whitelist",
-            "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,avi,mpeg,mpegts,asf,flv",
+            "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,avi,mpeg,mpegvideo,mpegts,asf,flv,mxf,dv,rm",
         ])
         .args(["-ss", seek, "-i"])
         .arg(source)
         .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &scale])
-        .args(["-f", "image2pipe", "-c:v", "png", "pipe:1"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => ThumbError::Unsupported,
-            _ => ThumbError::Spawn(error.to_string()),
-        })?;
-    let stdout = child.stdout.take();
-    std::thread::scope(|scope| {
-        // Drain while waiting: a full pipe would otherwise stall ffmpeg.
-        let reader = scope.spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(stdout) = stdout {
-                stdout.take(MAX_OUTPUT).read_to_end(&mut bytes)?;
-            }
-            Ok::<_, io::Error>(bytes)
-        });
-        let start = Instant::now();
-        let failure = loop {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => break None,
-                Ok(Some(status)) => {
-                    break Some(ThumbError::Decode(format!("ffmpeg: {status}")));
-                }
-                Err(error) => break Some(ThumbError::Spawn(error.to_string())),
-                Ok(None) if is_cancelled() => break Some(ThumbError::Cancelled),
-                Ok(None) if start.elapsed() >= TIMEOUT => {
-                    break Some(ThumbError::Decode("ffmpeg timed out".to_owned()));
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            }
-        };
-        if failure.is_some() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        let bytes = reader.join();
-        match failure {
-            Some(error) => Err(error),
-            None => bytes
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(|| ThumbError::Decode("ffmpeg output unreadable".to_owned())),
-        }
-    })
+        .args(["-f", "image2pipe", "-c:v", "png", "pipe:1"]);
+    super::child::run(&mut command, MAX_OUTPUT, is_cancelled)
 }
 
 #[cfg(test)]

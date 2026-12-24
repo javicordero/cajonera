@@ -61,6 +61,7 @@ resvg = "0.51"
 # document thumbnails: PDF pages, cover art, book covers
 hayro = "0.10"
 ttf-parser = "0.25"
+flate2 = "1"
 lofty = { version = "0.26", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

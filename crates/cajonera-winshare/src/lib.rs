@@ -33,6 +33,16 @@ pub fn shell_thumbnail(path: &std::path::Path, max_edge: u32) -> io::Result<(u32
     thumbnail::shell_thumbnail(path, max_edge)
 }
 
+/// The icon the shell shows for `path`, as `(width, height, straight rgba)` in a
+/// `max_edge` square; for a shortcut, the icon of its target. Fails for a program without
+/// an icon of its own.
+///
+/// Blocks: call it from a worker thread.
+#[cfg(windows)]
+pub fn shell_icon(path: &std::path::Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+    thumbnail::shell_icon(path, max_edge)
+}
+
 #[cfg(windows)]
 mod thumbnail {
     use std::ffi::c_void;
@@ -47,7 +57,8 @@ mod thumbnail {
     };
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::UI::Shell::{
-        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY,
+        ExtractIconExW, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF,
+        SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
     };
     use windows::core::PCWSTR;
 
@@ -72,20 +83,59 @@ mod thumbnail {
     }
 
     pub(super) fn shell_thumbnail(path: &Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+        let (width, height, mut data) = shell_image(&wide(path), max_edge, SIIGBF_THUMBNAILONLY)?;
+        // Video frames are opaque, but their alpha is often left at zero.
+        for pixel in data.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+        Ok((width, height, data))
+    }
+
+    pub(super) fn shell_icon(path: &Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
+        let name = wide(path);
+        let is_program = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("scr"));
+        // SAFETY: `name` is NUL-terminated; index -1 without buffers only counts icons.
+        if is_program && unsafe { ExtractIconExW(PCWSTR(name.as_ptr()), -1, None, None, 0) } == 0 {
+            return Err(io::Error::other("the program has no icon"));
+        }
+        let (width, height, mut data) = shell_image(&name, max_edge, SIIGBF_ICONONLY)?;
+        let pixels = data.as_chunks_mut::<4>().0;
+        // Old icons carry no alpha at all.
+        let opaque = pixels.iter().all(|pixel| pixel[3] == 0);
+        for pixel in pixels {
+            if opaque {
+                pixel[3] = 255;
+                continue;
+            }
+            // The shell returns premultiplied colors.
+            let alpha = u16::from(pixel[3]).max(1);
+            for channel in &mut pixel[..3] {
+                *channel = (u16::from(*channel) * 255 / alpha).min(255) as u8;
+            }
+        }
+        Ok((width, height, data))
+    }
+
+    fn wide(path: &Path) -> Vec<u16> {
         // The shell rejects verbatim (`\\?\`) names and `/` separators; collecting the
         // components rewrites those as `\`.
         let path: std::path::PathBuf = dunce::simplified(path).components().collect();
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        path.as_os_str().encode_wide().chain(Some(0)).collect()
+    }
+
+    fn shell_image(name: &[u16], max_edge: u32, source: SIIGBF) -> io::Result<(u32, u32, Vec<u8>)> {
         // SAFETY: no reserved pointer; a failure (already MTA) is not uninitialized.
         let _com = Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
         let edge = max_edge as i32;
-        // SAFETY: `wide` is NUL-terminated and outlives the call.
+        // SAFETY: `name` is NUL-terminated and outlives the call.
         let factory: IShellItemImageFactory =
-            unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }
+            unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }
                 .map_err(io::Error::other)?;
         // SAFETY: plain by-value arguments.
         let bitmap = Bitmap(
-            unsafe { factory.GetImage(SIZE { cx: edge, cy: edge }, SIIGBF_THUMBNAILONLY) }
+            unsafe { factory.GetImage(SIZE { cx: edge, cy: edge }, source) }
                 .map_err(io::Error::other)?,
         );
         pixels(&bitmap)
@@ -138,10 +188,9 @@ mod thumbnail {
         if lines != height {
             return Err(io::Error::other("could not read thumbnail bitmap"));
         }
-        // BGRA to RGBA. Video frames are opaque, but their alpha is often left at zero.
+        // BGRA to RGBA.
         for pixel in data.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
-            pixel[3] = 255;
         }
         Ok((width as u32, height as u32, data))
     }

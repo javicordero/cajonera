@@ -157,7 +157,7 @@ fn looks_like_svg(path: &Path, head: &[u8]) -> bool {
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if extension == "svg" {
+    if matches!(extension.as_str(), "svg" | "svgz") {
         return true;
     }
     let text = String::from_utf8_lossy(head);
@@ -266,6 +266,15 @@ fn render_svg(
         .take(max_svg.saturating_add(1))
         .read_to_end(&mut data)
         .map_err(|error| ThumbError::io(source, error))?;
+    if data.starts_with(&[0x1F, 0x8B]) {
+        // `.svgz`: bound the expanded size here, before the parser sees it.
+        let mut text = Vec::new();
+        flate2::read::GzDecoder::new(data.as_slice())
+            .take(max_svg.saturating_add(1))
+            .read_to_end(&mut text)
+            .map_err(|error| ThumbError::Svg(error.to_string()))?;
+        data = text;
+    }
     if data.len() as u64 > max_svg {
         return Err(ThumbError::SourceTooLarge);
     }
@@ -804,6 +813,27 @@ mod tests {
         assert_eq!(image.dimensions(), (10, 10));
         let pixel = image.get_pixel(5, 5);
         assert!(pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60);
+    }
+
+    #[test]
+    fn compressed_svg_renders_within_the_expanded_size_cap() {
+        use std::io::Write;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("icon.svgz");
+        let gzip = |text: &[u8]| {
+            let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            out.write_all(text).unwrap();
+            out.finish().unwrap()
+        };
+        let render =
+            || render_thumbnail(&path, ThumbClass::Px128, &DecodeLimits::default(), &never);
+        let mut svg =
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="10"/>"#.to_vec();
+        std::fs::write(&path, gzip(&svg)).unwrap();
+        assert_eq!(render().unwrap().width, 12);
+        svg.resize(9 * 1024 * 1024, b' ');
+        std::fs::write(&path, gzip(&svg)).unwrap();
+        assert!(matches!(render(), Err(ThumbError::SourceTooLarge)));
     }
 
     #[test]

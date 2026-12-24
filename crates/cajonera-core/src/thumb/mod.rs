@@ -17,6 +17,7 @@
 //! reads environment variables.
 
 mod cache;
+mod child;
 mod decode;
 mod document;
 mod key;

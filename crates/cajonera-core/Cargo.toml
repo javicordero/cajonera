@@ -45,6 +45,7 @@ resvg.workspace = true
 hayro.workspace = true
 lofty.workspace = true
 ttf-parser.workspace = true
+flate2.workspace = true
 zip.workspace = true
 
 # config / session / state: XDG paths, TOML config, JSON session
