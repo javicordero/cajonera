@@ -3,8 +3,8 @@
 Date: 2026-12-11
 Reviewer: QA subagent (read-only)
 Scope: `crates/cajonera-core/src/nav/**` (W2), `session/**` (W2), `watch/**` (W4),
-`config/**` (W7), against `docs/architecture.md` (§4.3, §10, §11),
-`docs/features.md` (§1, §2.6, §9, §10) and `docs/research/rust-crates.md` (§5, §13).
+`config/**` (W7), against `docs/architecture.md` (§4.3, §10, §11)
+and `docs/features.md` (§1, §2.6, §9, §10).
 
 ## Verdict
 
@@ -32,7 +32,7 @@ restore also accepts split trees deeper than the v1 two-pane invariant.
 | 1 | High | `crates/cajonera-core/src/lib.rs:10-17` | `watch` and `config` are not declared (`pub mod ...`), so all of W4/W7 is dead code for the compiler and their tests never run. If this is pending concurrent work, it still must land before the wave gate. | Add `pub mod config;` and `pub mod watch;` (owner W0/orchestrator) and keep them in the module list. |
 | 2 | Medium | `crates/cajonera-core/src/watch/mod.rs:177-181` | When the bounded debounce queue is full, the handler drops the whole batch with `let _ = try_send(...)`; the comment claims "the consumer will rescan on overflow", but no Overflow/Rescan is ever emitted, so the model silently desynchronizes. | Record the drop (e.g. an `AtomicBool`) and have the worker emit `FsEvent::Rescan`, or make the debounce hand-off lossless while keeping the output channel bounded. |
 | 3 | Medium | `crates/cajonera-core/src/watch/mod.rs:481-502` | Backend errors add the path to the polling schedule but never remove it from `self.watched`; `watch_path` early-returns while `watched` contains it (`:407-410`), so the path is never re-watched after an error. | Remove the path from `watched` when a backend error invalidates it (and retry on the next `ReplaceScope`). |
-| 4 | Medium | `crates/cajonera-core/src/watch/mod.rs:460-478` | Events are normalized and delivered without re-validating metadata, although architecture §10.2 and research §5 require `metadata()` re-validation (deleted paths are common). `RenameMode::Any` with one path is guessed as `Modified` (`normalize.rs:31-36`). | Stat each path before emitting (missing Created/Modified -> Removed or drop), or document and enforce that the consumer must re-validate. |
+| 4 | Medium | `crates/cajonera-core/src/watch/mod.rs:460-478` | Events are normalized and delivered without re-validating metadata, although architecture §10.2 requires `metadata()` re-validation (deleted paths are common). `RenameMode::Any` with one path is guessed as `Modified` (`normalize.rs:31-36`). | Stat each path before emitting (missing Created/Modified -> Removed or drop), or document and enforce that the consumer must re-validate. |
 | 5 | Medium | `crates/cajonera-core/src/session/snapshot.rs:295-333` | Restore accepts arbitrarily nested split trees and never enforces `MAX_PANES_PER_TAB` (2). A hand-edited/corrupt session yields tabs with 3+ panes, breaking the v1 invariant (and `split_active` then always returns `PaneLimit`). | Validate the restored tree (`pane_count`) and collapse/reject extra panes with a `RestoreIssue`. |
 | 6 | Low | `crates/cajonera-core/src/session/store.rs:75` | `FileSessionStore::save` uses plain `fs::write` (non-atomic), contradicting architecture §11.3 / features §9, and duplicates `config::SessionStore`, which is atomic. The `SessionStore` trait's claim that "the config module can substitute its atomic store" is false: `config::SessionStore` does not implement it. | Delete the duplicate store or delegate its save to `config::atomic_write`; implement the trait for the atomic store if the trait stays. |
 | 7 | Low | `crates/cajonera-core/src/session/store.rs:85-107` vs `config/mod.rs:99-107` | Two session path resolvers disagree on Windows: `default_session_path` uses `%APPDATA%`, `Paths::session_file` uses `state_dir` (`%LOCALAPPDATA%` on Windows). | Keep one source of truth (`config::Paths`). |
@@ -88,7 +88,7 @@ restore also accepts split trees deeper than the v1 two-pane invariant.
 - session: snapshot never stores entries; restore recomputes titles and clamps indices;
   typed `RestoreIssue` messages; workspace tab/split/focus logic is correct and tested
   (close keeps the focused pane, move keeps the active tab active).
-- watch: notify 9 + notify-debouncer-full 0.8 as researched; bounded channels; refresh
+- watch: notify 9 + notify-debouncer-full 0.8 as planned; bounded channels; refresh
   throttle with injected clock and "Overflow wins"; suppression table is pure and tested;
   polling interval clamped; thread is joined on shutdown and in `Drop`.
 - config: features §10 keys and defaults exactly; partial files, wrong types and invalid

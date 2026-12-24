@@ -22,7 +22,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 8. App icon
 9. Accessibility
 10. KDE Plasma / Wayland notes
-11. Do / avoid synthesis of the inspirations
+11. Do / avoid
 12. Rune implementation map
 13. v1 scope and open decisions
 
@@ -49,7 +49,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 Cajonera is **calm, precise and quietly warm**: the tool of someone who keeps their desk in order without making a display of it.
 
 - **Confident, not loud.** Generous alignment, restrained color, no decoration that does not carry meaning.
-- **Native, not generic.** It feels at home on KDE without looking like Dolphin.
+- **Native, not generic.** It feels at home on KDE and still has its own look.
 - **Fast and honest.** Progress is visible, errors are specific, nothing pretends to have happened.
 - **Warm through language, not costume.** The Spanish name and careful microcopy carry the personality; the pixels stay disciplined.
 
@@ -1355,30 +1355,17 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 
 ---
 
-# 11. Do / avoid: what to take from each inspiration
+# 11. Do / avoid
 
-| Source | Take | Avoid |
-|---|---|---|
-| **File Pilot** | Command-palette level speed, inspector preview, panels + tabs, "small and fast, no daemon" positioning. | Undiscoverable minimalism; hiding core actions behind shortcuts only. |
-| **Files (Windows)** | Organized sidebar, tabs, modern settings, tags presentation. | Heavy chrome, feature sprawl, oversized padding, shell-extension dependence. |
-| **COSMIC Files** | Tab + split state model, operation controller UX (conflict dialogs, progress), clear dialogs. | Sparse utilitarian feel, oversized controls, inconsistent spacing. |
-| **Spacedrive** | Confident brand, polished preview/inspector presentation, metadata hierarchy. | Catalog-first mental model, gradient-heavy marketing look, architecture weight. |
-| **Finder** | Quick Look-style preview, tags in the sidebar, calm typography, per-folder view memory. | `.DS_Store`-style hidden metadata files, one-button heritage, hidden path bar. |
-| **Dolphin** | Per-tab split view, Places panel, Information panel, service actions. | Config overload, KIO weight assumptions, dated toolbar density. |
-| **Nautilus** | Simple default path, search UX, async responsiveness, clean empty states. | No-split rigidity, headerbar/GNOME look, missing power features. |
-| **Yazi** | Priority/cancellation task model, preview breadth, keyboard-first power, chunked loading. | Mandatory modal/vi interaction, TUI-only density, config-file-first settings. |
-| **Strata** | Rune-native patterns: bounded loading, virtualized lists, sandboxed preview, footer clipboard status, theme tokens. | 95-theme sprawl, clone aesthetics, configuration sprawl. |
-| **Windows Explorer** | Familiar structure (sidebar + breadcrumb + details + status), file associations. | Command-bar churn, ads/cloud noise, inconsistent context menus. |
+**Do:** compact rhythm, one accent, 1px discipline, clear active pane, keyboard parity, honest progress, calm empty states.
 
-**General do:** compact rhythm, one accent, 1px discipline, clear active pane, keyboard parity, honest progress, calm empty states.
-
-**General avoid:** glassmorphism, card-on-card layouts, gradients in chrome, neon or multiple accents, zebra stripes, hover movement, staggered file animations, modal dialogs for routine actions, hidden scrollbars that never appear, text below 11px.
+**Avoid:** glassmorphism, card-on-card layouts, gradients in chrome, neon or multiple accents, zebra stripes, hover movement, staggered file animations, modal dialogs for routine actions, hidden scrollbars that never appear, text below 11px.
 
 ---
 
 # 12. Rune implementation map
 
-This table grounds each design area in Rune capabilities documented in `docs/research/rune.md`.
+This table grounds each design area in the capabilities of the pinned Rune revision.
 
 | Design area | Rune building blocks |
 |---|---|
@@ -1403,7 +1390,7 @@ This table grounds each design area in Rune capabilities documented in `docs/res
 | i18n | `rust-i18n` catalogs (English, Spanish), CLDR plural categories |
 | Accessibility | `El::role`, `label`, `focusable`, `on_a11y_action`, focus routing |
 
-Known implementation risks (from research): the icon grid is app-assembled, not a kit widget; file-manager-grade DnD between panes is app plumbing on top of Rune's primitives; Rune is pre-release and pinned to a `dev` revision.
+Known implementation risks: the icon grid is app-assembled, not a kit widget; file-manager-grade DnD between panes is app plumbing on top of Rune's primitives; Rune is pre-release and pinned to a `dev` revision.
 
 ---
 

@@ -3,7 +3,7 @@
 **Project:** Cajonera, a native file manager written in Rust with the Rune UI framework (Anomaly).
 **Status:** v1 behavioral specification. This document is normative: **must** = v1 requirement, **later** = explicitly deferred (§13).
 **Targets:** Linux first (Arch Linux, KDE Plasma, Wayland), then Windows.
-**Companions:** `docs/shortcuts.md` (default keymap), `docs/i18n.md` (string catalog), `docs/research/*.md` (background).
+**Companions:** `docs/shortcuts.md` (default keymap), `docs/i18n.md` (string catalog).
 
 ## Implementation status (2026-12-12)
 
@@ -392,7 +392,7 @@ One status bar per window, always reflecting the active pane:
 - External drop of a file from the desktop imports it into the current folder.
 - Drop of an unsupported payload shows a rejection indicator.
 
-**Spring-loaded folder expansion (implemented, inspired by [@iamdavidoti](https://x.com/iamdavidoti/status/2132438490533233081)):**
+**Spring-loaded folder expansion (implemented):**
 
 Holding the pointer over a folder row for ~450 ms opens an anchored panel listing that folder (folders first, listed off the UI thread); hovering a subfolder inside a panel cascades another panel from that row, up to 8 levels. Dropping on a folder row, anywhere in a cascade panel's listing (the open folder itself), or on a sidebar favorite moves (or copies with `Ctrl`/`Cmd`) the dragged items into that directory in the same continuous drag, without navigating folder by folder. Panels fade and slide in from their anchor row over ~280 ms, with listing rows settling in staggered. While the drag hovers a panel's listing, an insertion gap opens between the entries at the pointer position — entries below it shift down and the panel grows by one row — showing exactly where the items will land. Dropping a folder into itself or a descendant, or into its current parent, is refused with a message and no job is created.
 

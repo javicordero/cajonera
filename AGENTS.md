@@ -67,6 +67,11 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
 - Las animaciones de `docs/assets/features/` y el banner común
   `mypc-suite.webp` se usan en ambos README; su procedencia está en
   `docs/assets/README.md`. Usa solo datos de demostración.
+- Los estudios de otras aplicaciones, repositorios o publicaciones no se
+  guardan ni se citan aquí, tampoco en código o commits: este repositorio es
+  público. Van a `../mypc-platform/projects/cajonera/research/`. Describe solo
+  la decisión propia. Se conservan las dependencias, la compatibilidad con
+  otros programas y las licencias obligatorias.
 
 ## Commits
 

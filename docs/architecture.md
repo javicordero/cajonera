@@ -2,7 +2,7 @@
 
 Status: v1 architecture, implemented and integrated at the pipeline level (see §17.4 for what remains).
 Date: 2026-12-12 (as-built notes updated after the final wave).
-Inputs: [Rune research](research/rune.md), [Rust crates research](research/rust-crates.md), and the binding product specification.
+Input: the binding product specification.
 
 Cajonera is a native file manager written in Rust with the Rune UI framework, part of "My PC, My Software" (project #004, by Javier Cordero). This document decides how v1 is built. Where Rune's exact API is not yet verified, it says so instead of assuming.
 
@@ -47,8 +47,7 @@ cajonera/                                  # repo root (workspace)
 │   ├── shortcuts.md                       # default keymap
 │   ├── i18n.md                            # string catalog contract
 │   ├── build.md · install.md · platform-linux.md
-│   ├── reviews/                           # historical QA reviews (context in reviews/README.md)
-│   └── research/                          # historical research inputs
+│   └── reviews/                           # historical QA reviews (context in reviews/README.md)
 ├── crates/
 │   ├── cajonera-core/                     # library: no Rune, no GPU, no window
 │   │   ├── Cargo.toml
@@ -100,7 +99,7 @@ cajonera/                                  # repo root (workspace)
 ### 2.2 Why exactly two crates
 
 - **`cajonera-core` has no Rune, GPU or window dependency.** Its tests (`cargo test -p cajonera-core`) run on any machine, including this Windows host and WSL2, which is where the filesystem, conflict, cancellation, search, config and thumbnail bugs live.
-- **`cajonera` is the Rune shell.** It owns `AppState`, views, theme and key handling, and it is the only crate that links `rune`. UI behavior is tested with Rune's headless runtime (`Runtime::new`, `rt.frame`, `rt.pointer_down/up`, `rt.find`, `rt.accessibility_json`), documented in [Rune research §5](research/rune.md).
+- **`cajonera` is the Rune shell.** It owns `AppState`, views, theme and key handling, and it is the only crate that links `rune`. UI behavior is tested with Rune's headless runtime (`Runtime::new`, `rt.frame`, `rt.pointer_down/up`, `rt.find`, `rt.accessibility_json`).
 - **A third crate is not justified.** Platform integration lives in `cajonera-core/src/platform/` behind `cfg` modules. If Windows grows real platform code later, `cajonera-platform` can be extracted then.
 - **Dependency direction is one-way:** `cajonera` → `cajonera-core`. Core never imports Rune, and UI code never performs raw filesystem IO (except reading assets it owns).
 
@@ -120,8 +119,8 @@ rust-version = "1.100"
 rune = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
 cajonera-core = { path = "crates/cajonera-core" }
 
-# Third-party versions follow docs/research/rust-crates.md (serde, toml, crossbeam-channel,
-# rayon, notify, trash, image, zbus, ...). They are declared here once.
+# Third-party versions (serde, toml, crossbeam-channel, rayon, notify, trash, image,
+# zbus, ...) are declared here once.
 
 # Required by Rune: every Rune line and every patch must share one URL and one rev.
 [patch.crates-io]
@@ -134,7 +133,7 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0b
 
 As built, `crates/cajonera` also depends on `rune-kit` directly from the same Rune URL and rev (the Details view uses its `Table`/`TableState`); `cajonera-core` has no Rune dependency at all.
 
-`rust-toolchain.toml` pins `1.100.1` (the researched toolchain). This is above the MSRVs of the adopted dependencies (`notify` 9 needs 1.91, `zbus` 6 needs 1.89, as noted in [Rust crates research](research/rust-crates.md)).
+`rust-toolchain.toml` pins `1.100.1` (the toolchain v1 was planned on). This is above the MSRVs of the adopted dependencies (`notify` 9 needs 1.91, `zbus` 6 needs 1.89).
 
 `crates/cajonera/rune.toml`:
 
@@ -228,7 +227,7 @@ impl CancelToken {
 }
 ```
 
-No tokio in v1: `CancelToken` is an `Arc<AtomicBool>` checked between files, between directory entries and inside copy chunks. The research's `tokio-util` suggestion applies only if an async runtime is adopted for portals; zbus 6 is async-only, so the Linux integration drives it with `zbus::block_on` on dedicated threads (the udisks2 listener, mount/unmount/eject and portal calls) instead of adding a runtime.
+No tokio in v1: `CancelToken` is an `Arc<AtomicBool>` checked between files, between directory entries and inside copy chunks. `tokio-util` would only be worth adding if an async runtime is adopted for portals; zbus 6 is async-only, so the Linux integration drives it with `zbus::block_on` on dedicated threads (the udisks2 listener, mount/unmount/eject and portal calls) instead of adding a runtime.
 
 ### 4.2 Entries and directory model
 
@@ -475,7 +474,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
 ### 5.3 Mapping product needs to Rune primitives
 
-All primitives below are documented in [Rune research](research/rune.md); nothing else is assumed.
+All primitives below exist in the pinned Rune revision; nothing else is assumed.
 
 | Need | Rune primitive | Cajonera decision |
 |---|---|---|
@@ -698,7 +697,7 @@ pub struct OpProgress {
 
 ### 8.3 Why no persistent index in v1
 
-An index must be maintained against external changes, permissions, removals and disk cost, and a stale index is worse than no index. The researched crates explicitly reject `tantivy` for v1. On-demand parallel walking with early streaming gives fast enough results for the directories a file manager is actually used in, with zero background service. Revisit only if "search my whole home instantly" becomes a product requirement.
+An index must be maintained against external changes, permissions, removals and disk cost, and a stale index is worse than no index. A full-text engine such as `tantivy` is rejected for v1. On-demand parallel walking with early streaming gives fast enough results for the directories a file manager is actually used in, with zero background service. Revisit only if "search my whole home instantly" becomes a product requirement.
 
 ---
 
@@ -897,7 +896,7 @@ Navigation to an unreadable directory keeps the previous listing visible and rep
 | Copy/move | fixture trees (many small files, one large file); throughput, cancellation latency, UI responsiveness during the op |
 | Thumbnails | generated images; thumbnails/second, cache hit rate, memory ceiling |
 | Binary size | release binary size per target, with and without optional features |
-| Comparison | Dolphin/Thunar/Files via portable packages in a VM or installed temporarily and removed; never permanently installed on the experiment system |
+| Comparison | Other file managers via portable packages in a VM or installed temporarily and removed; never permanently installed on the experiment system |
 
 Core micro-benchmarks use `divan` (listing, sort, MIME, resize). Fixtures are generated by `scripts/gen-fixtures.*` so runs are reproducible.
 
@@ -930,11 +929,11 @@ Destructive tests only ever operate inside `tempfile`/`assert_fs` roots. A test 
 
 ## 16. Rune version pinning
 
-- **One pinned dev rev everywhere:** `45c195d24a0bd86f388a9f17d3a4446b45262c8f` (the rev read by the Rune research). It appears in `[workspace.dependencies]` for `rune` and in every `[patch.crates-io]` entry (same URL, same rev). `rune.toml` lives in `crates/cajonera`.
+- **One pinned dev rev everywhere:** `45c195d24a0bd86f388a9f17d3a4446b45262c8f` (the rev v1 was planned on). It appears in `[workspace.dependencies]` for `rune` and in every `[patch.crates-io]` entry (same URL, same rev). `rune.toml` lives in `crates/cajonera`.
 - **Why a pin:** Rune has no releases and no semver; only `dev` revs. `dev` is never rewritten per the Rune README, so a rev is reproducible. Upgrades are deliberate: read the changelog, bump all pins together, run `rune check`.
 - **`rune check`** verifies the pins and runs `cargo check`; it is part of the merge gate. `rune pins sync` is the intended way to align pins if a tool writes them.
 - **Local CLI caveat:** this machine's installed CLI is `rune 0.0.1 (a32440d3cf78)`, older than the pinned rev. It may scaffold with older pins; pins are kept in version control and reviewed, never blindly rewritten by the CLI. If the CLI cannot work against the newer pin, scaffold manually and use the CLI only for `rune check`/`rune dev` after syncing.
-- **Toolchain:** `rust-toolchain.toml` pins `1.100.1` (researched). Any CI must use the same file; there is no CI configuration in the repository yet.
+- **Toolchain:** `rust-toolchain.toml` pins `1.100.1`. Any CI must use the same file; there is no CI configuration in the repository yet.
 - **Hot reload:** on Linux `rune dev` can hot-patch when `dx` 0.7.10 is installed; on Windows it is watch-and-restart. Developer convenience only.
 
 ---
@@ -1009,5 +1008,5 @@ M0 (skeleton) is long done: the app integrates the full pipeline today, so the t
 
 Only two decisions could change the plan; both have a proposal:
 
-1. **Rune rev:** the plan pins `45c195d…` (the researched rev). If the orchestrator prefers a newer `dev` rev, it must be re-researched and all pins updated together.
+1. **Rune rev:** the plan pins `45c195d…` (the rev v1 was planned on). A newer `dev` rev must be checked against the APIs used here and all pins updated together.
 2. **Distribution targets:** Linux has local packaging scripts for a portable tarball, a `.deb` and an AppImage (plus an unpublished Arch PKGBUILD); Windows x64 has a per-user Inno Setup installer and the release workflow matrix covers both platforms. No release is published yet; licensing, a real upstream URL and native validation remain pending.
