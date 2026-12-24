@@ -41,7 +41,7 @@
 
 <table>
   <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade.webp" width="560" alt="Dragging a photo through four levels of cascading folders in one gesture"><br><b>Move files between folders and their subfolders</b><br>Hold a file over a folder and its subfolders cascade open. Drop wherever you want in one gesture.</td>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade.webp" width="560" alt="Dragging a photo through four levels of cascading folders and dropping it inside the last open one in a single gesture"><br><b>Move files between folders and their subfolders</b><br>Hold a file over a folder and its subfolders cascade open. Drop wherever you want in one gesture.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/peek.webp" alt="Folders peeking their photos as the cursor passes over them"><br><b>Folders that show what they hold</b><br>Hover and their files peek out.</td>
