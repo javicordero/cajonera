@@ -60,7 +60,8 @@
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" alt="A document crumpled into a paper ball and thrown into a bin"><br><b>Throw to Trash</b><br>Crumple the file and sink the shot, glorious nonsense.</td>
   </tr>
   <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews.webp" width="400" alt="A Downloads folder whose icons grow to show the page, cover or frame of each file"><br><b>Know each file at a glance</b><br>See the page, cover or frame it holds, or an icon for its type.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/drawer.webp" alt="Gathering posters, documents and media from three folders in the drawer, taking one out and moving the rest to a fourth folder"><br><b>The drawer</b><br>Gather files from several folders, then copy or move them all to one place.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" alt="A Downloads folder whose icons grow to show the page, cover or frame of each file"><br><b>Know each file at a glance</b><br>See the page, cover or frame it holds, or an icon for its type.</td>
   </tr>
 </table>
 

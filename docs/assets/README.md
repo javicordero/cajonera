@@ -46,6 +46,10 @@ python ../mypc-platform/banner-readme.py docs/assets/mypc-suite.webp
 Animations for the "Highlights" section of both READMEs: `<name>.webp` in
 English and `<name>-es.webp` in Spanish, 800 × 510 px at 12–15 fps, all with demo
 data. They are not screen recordings: the interface is redrawn from the app's
-own measurements, colors and strings on a sample desktop. `Cajonera-004.mp4`
+own measurements, colors and strings on a sample desktop. The exception is
+`drawer`: its window shows frames rendered by the app itself with sample files,
+placed on that same desktop with a redrawn title bar and cursor. Its sample
+files use NASA images and posters (NASA/JPL-Caltech) and public-domain paintings
+by Hokusai, Van Gogh and Vermeer. `Cajonera-004.mp4`
 and `Cajonera-004-es.mp4` in the repository root are the trailer linked from
 the top of each README, and the `.webp` next to each one is its silent preview.

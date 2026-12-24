@@ -60,7 +60,8 @@
     <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo, gran pamplina.</td>
   </tr>
   <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews-es.webp" width="400" alt="Una carpeta de Descargas cuyos iconos crecen y enseñan la página, la portada o el fotograma de cada archivo"><br><b>Reconoce cada archivo de un vistazo</b><br>Ves la página, la portada o el fotograma que guarda, o un icono de su tipo.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/drawer-es.webp" alt="Reuniendo en el cajón carteles, documentos y multimedia de tres carpetas, quitando uno y moviendo el resto a una cuarta"><br><b>El cajón</b><br>Reúne archivos de varias carpetas y cópialos o muévelos todos juntos a otra.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/previews-es.webp" alt="Una carpeta de Descargas cuyos iconos crecen y enseñan la página, la portada o el fotograma de cada archivo"><br><b>Reconoce cada archivo de un vistazo</b><br>Ves la página, la portada o el fotograma que guarda, o un icono de su tipo.</td>
   </tr>
 </table>
 
