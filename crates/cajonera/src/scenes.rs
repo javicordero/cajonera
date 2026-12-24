@@ -14,6 +14,8 @@
 //! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
 //!   root) with a live core, so a scripted headless drag can spring-load the
 //!   cascade panels and drop the file three levels deep.
+//! - `drawer`, `drawer-open` (and `-light`) the `files` scene with seven items in the
+//!   drawer, one of them missing, folded and unfolded.
 
 use std::path::{Path, PathBuf};
 
@@ -39,6 +41,10 @@ pub const ALL: &[Scene] = &[
     ("search-categorized-light", search_categorized_light),
     ("preferences", preferences),
     ("drag-cascade", drag_cascade),
+    ("drawer", drawer),
+    ("drawer-light", drawer_light),
+    ("drawer-open", drawer_open),
+    ("drawer-open-light", drawer_open_light),
     ("multipane-quad", multipane_quad),
     ("multipane-popover", multipane_popover),
     ("multipane-light", multipane_light),
@@ -897,6 +903,53 @@ fn drag_cascade(state: &mut AppState) {
         std::sync::Arc::new(NoopWake),
     )
     .ok();
+}
+
+/// The file scene with items from other folders waiting in the drawer. One of them
+/// no longer exists.
+fn drawer_with(state: &mut AppState, appearance: Appearance, expanded: bool) {
+    files_with(state, appearance);
+    let root = fixture("drawer");
+    let items = [
+        ("Clients", EntryKind::Dir),
+        ("Invoice December.pdf", EntryKind::File),
+        ("Old draft.docx", EntryKind::File),
+        (
+            "Beach at sunset, first day of the holidays.jpg",
+            EntryKind::File,
+        ),
+        ("Budget.xlsx", EntryKind::File),
+        ("Contract.pdf", EntryKind::File),
+        ("Meeting notes.md", EntryKind::File),
+    ];
+    let mut entries = Vec::new();
+    for (id, (name, kind)) in items.into_iter().enumerate() {
+        let path = root.join(name);
+        let _ = match kind {
+            EntryKind::Dir => std::fs::create_dir_all(&path),
+            _ => std::fs::write(&path, b"demo"),
+        };
+        entries.push(entry(id as u32, path, kind, Some(4)));
+    }
+    state.drawer.add(entries);
+    state.drawer.items[2].missing = true;
+    state.drawer.expanded = expanded;
+}
+
+fn drawer(state: &mut AppState) {
+    drawer_with(state, Appearance::Dark, false);
+}
+
+fn drawer_light(state: &mut AppState) {
+    drawer_with(state, Appearance::Light, false);
+}
+
+fn drawer_open(state: &mut AppState) {
+    drawer_with(state, Appearance::Dark, true);
+}
+
+fn drawer_open_light(state: &mut AppState) {
+    drawer_with(state, Appearance::Light, true);
 }
 
 fn populate_bookmarks(state: &mut AppState, appearance: Appearance) {
