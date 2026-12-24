@@ -11,6 +11,7 @@
 //! - `large`       10.000 synthetic entries (virtualized views);
 //! - `error`       one pane whose listing failed;
 //! - `files-light` the `files` scene in the light theme.
+//! - `preferences-updates` the Updates section of a copy that does not update itself;
 //! - `file-types`  every bundled file-type icon in Icons view (also `-light`);
 //! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
 //!   root) with a live core, so a scripted headless drag can spring-load the
@@ -41,6 +42,7 @@ pub const ALL: &[Scene] = &[
     ("search-categorized", search_categorized),
     ("search-categorized-light", search_categorized_light),
     ("preferences", preferences),
+    ("preferences-updates", preferences_updates),
     ("drag-cascade", drag_cascade),
     ("drawer", drawer),
     ("drawer-light", drawer_light),
@@ -254,6 +256,12 @@ fn error(state: &mut AppState) {
 fn preferences(state: &mut AppState) {
     files(state);
     crate::views::shell::preferences::open(state, true);
+}
+
+fn preferences_updates(state: &mut AppState) {
+    use crate::views::shell::preferences::{SettingsTab, switch_tab};
+    preferences(state);
+    switch_tab(state, SettingsTab::Updates);
 }
 
 fn files_light(state: &mut AppState) {

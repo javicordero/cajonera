@@ -648,5 +648,17 @@
   "settings.colors.none": "Ninguno",
   "settings.tab.general": "General",
   "settings.tab.colors": "Tus colores",
-  "settings.tab.files": "Archivos y búsqueda"
+  "settings.tab.files": "Archivos y búsqueda",
+  "settings.tab.updates": "Actualizaciones",
+  "settings.updates.idle": "Aún no se ha buscado",
+  "settings.updates.checking": "Buscando…",
+  "settings.updates.current": "Al día",
+  "settings.updates.ready": "Versión {{version}} lista",
+  "settings.updates.error": "No se pudo actualizar",
+  "settings.updates.check": "Buscar actualizaciones",
+  "settings.updates.restart": "Reiniciar y actualizar",
+  "settings.updates.automatic": "Descargar automáticamente",
+  "settings.updates.on_quit": "Instalar al cerrar Cajonera",
+  "settings.updates.immediate": "Estas opciones se aplican al momento.",
+  "settings.updates.unmanaged": "Esta copia de Cajonera no se actualiza sola. Instálala con el instalador para recibir aquí las actualizaciones, o actualízala igual que la instalaste."
 }

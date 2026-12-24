@@ -648,5 +648,17 @@
   "settings.colors.none": "None",
   "settings.tab.general": "General",
   "settings.tab.colors": "Your Colors",
-  "settings.tab.files": "Files & Search"
+  "settings.tab.files": "Files & Search",
+  "settings.tab.updates": "Updates",
+  "settings.updates.idle": "Not checked yet",
+  "settings.updates.checking": "Checking…",
+  "settings.updates.current": "Up to date",
+  "settings.updates.ready": "Version {{version}} ready",
+  "settings.updates.error": "Could not update",
+  "settings.updates.check": "Check for updates",
+  "settings.updates.restart": "Restart and update",
+  "settings.updates.automatic": "Download updates automatically",
+  "settings.updates.on_quit": "Install when closing Cajonera",
+  "settings.updates.immediate": "These options apply right away.",
+  "settings.updates.unmanaged": "This copy of Cajonera does not update itself. Install it with the installer to get updates here, or update it the same way you installed it."
 }
