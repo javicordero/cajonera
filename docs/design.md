@@ -42,7 +42,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 
 **What the metaphor does not mean:** no wood textures, no brass gradients, no fake handles, no skeuomorphism. Cajonera is furniture-grade software, not a furniture replica.
 
-**One exception: the drawer** (features 4.19). It is drawn as an open drawer, with side walls, a shaded back and a front with a handle, because it is where things are put in and taken out. It stays flat and uses only theme colors, and its handle is real: a press opens or closes it and a drag takes everything out. No other region copies this look.
+**One exception: the drawer** (features 4.19). It is drawn as an open drawer, with side walls, a shaded back and a front with a handle, because it is where things are put in and taken out. It stays flat and uses only theme colors, and its handle is real: a drag takes everything out. No other region copies this look.
 
 ## 1.2 Personality
 
