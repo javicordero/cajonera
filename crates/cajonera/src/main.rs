@@ -71,11 +71,13 @@ fn main() {
     let updates = handle.clone();
     rune_updater::watch_boot!(app)
         .on_quit(|_, _| rune_updater::on_quit())
-        .on_ready(move |_window| {
+        .on_ready(move |window| {
+            let window = window.clone();
             let updates = updates.clone();
             rune_updater::start(move || updates.update(|_, _| {}));
             let throw_for_state = throw_overlay.clone();
             handle.update(move |state, tx| {
+                state.window = Some(window);
                 state.throw.overlay = Some(throw_for_state);
                 if state.startup == state::Startup::Pending {
                     startup::start(state);

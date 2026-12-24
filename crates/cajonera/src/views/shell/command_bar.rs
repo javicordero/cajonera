@@ -273,7 +273,7 @@ pub(super) fn view(
         .px(8.0)
         .gap(if compact { 2.0 } else { 4.0 })
         .center_y()
-        .fill(p.surface.ink())
+        .fill(crate::theme::window_fill(p.surface).ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .role("toolbar")
         .label(t("command_bar.new"))

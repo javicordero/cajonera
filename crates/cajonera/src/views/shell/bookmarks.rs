@@ -795,7 +795,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(look.background)
+        .fill(theme::window_fill(p.surface).ink())
         .child(header)
         .child(body)
 }

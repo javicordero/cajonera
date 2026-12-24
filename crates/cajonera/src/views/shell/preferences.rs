@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 use super::*;
 use cajonera_core::config::{
-    Appearance as AppearanceConfig, Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, Theme,
+    Appearance as AppearanceConfig, Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, OPACITY_MAX,
+    OPACITY_MIN, Theme,
 };
 use rune::{Phase, Pixels, SurfaceFit};
 
@@ -735,6 +736,37 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         );
                     }
 
+                    let opacity = c.appearance.opacity;
+                    let opacity_title = t("settings.colors.opacity");
+                    let percent = format!("{opacity}%");
+                    let kit = rune_kit::Kit::from_palette(rune_kit::PaletteSeed {
+                        bg: p.surface_overlay.with_alpha(255).to_rune(),
+                        fg: p.text_primary.to_rune(),
+                        accent: p.accent.to_rune(),
+                    });
+                    let opacity_slider =
+                        rune_kit::Slider::new("settings.opacity", f32::from(opacity))
+                            .range(f32::from(OPACITY_MIN)..=f32::from(OPACITY_MAX))
+                            .step(1.0)
+                            .label(opacity_title.clone())
+                            .hide_label()
+                            .value_text(percent.clone())
+                            .on_change_tx(|s: &mut AppState, value, _done, tx| {
+                                if let Some(Panel::Settings { config: d, .. }) =
+                                    &mut s.shell.overlays.preferences
+                                {
+                                    d.appearance.opacity = value.round() as u8;
+                                }
+                                s.sync_window_transparency();
+                                tx.request_poll();
+                            })
+                            .build(&kit);
+                    let opacity_controls = row()
+                        .gap(10.0)
+                        .center_y()
+                        .child(opacity_slider)
+                        .child(txt(percent, TYPE_SMALL, p.text_secondary.ink()).min_w(36.0));
+
                     col()
                         .key("preferences")
                         .w_full()
@@ -754,7 +786,9 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 .py(4.)
                                 .child(accent_wheel)
                                 .child(rune_settings::divider(look.border))
-                                .child(tint_wheel),
+                                .child(tint_wheel)
+                                .child(rune_settings::divider(look.border))
+                                .child(look.row(&opacity_title, opacity_controls)),
                         )
                 }
                 SettingsTab::Files => {

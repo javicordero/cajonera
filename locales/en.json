@@ -630,6 +630,7 @@
   "settings.colors.clear": "Clear",
   "settings.colors.default": "Default",
   "settings.colors.none": "None",
+  "settings.colors.opacity": "Window opacity",
   "settings.tab.general": "General",
   "settings.tab.colors": "Your Colors",
   "settings.tab.files": "Files & Search"

@@ -1069,7 +1069,7 @@ fn kind_back_bar<S: FilesHost>(s: &S, kind: FileKind, count: usize) -> El {
         .px(12.0)
         .gap(8.0)
         .center_y()
-        .fill(p.surface.to_rune())
+        .fill(crate::theme::window_fill(p.surface).to_rune())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.to_rune())
         .child(
             row()

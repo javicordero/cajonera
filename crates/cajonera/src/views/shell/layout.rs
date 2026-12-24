@@ -16,11 +16,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     // ThemeMode::System resolves from the OS value app::view copied into AppState.
     let appearance = s.appearance();
     let p = appearance.palette();
+    let custom = theme::custom();
     let mut root = col()
         .key("shell")
         .w_full()
         .h_full()
-        .fill(p.bg.ink())
         // Window-wide shortcuts. A key layer hears keys wherever focus is, and is
         // inactive behind a modal, so dialogs and menus keep their own keys.
         .key_layer(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| shortcut(s, ev, tx))
@@ -33,12 +33,17 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         // strip, status bar): navigate the active pane. Inside a pane the
         // pane's own handler consumes the press first, so nothing doubles.
         .on_button(|s: &mut AppState, button, _tx| mouse_nav(s, button));
+    // A translucent window has no root fill: each region paints its own, once.
+    if !custom.translucent() {
+        root = root.fill(p.bg.ink());
+    }
 
     if let Some(backdrop) = &s.backdrop_pixels {
         root = root.child(
             el().key("shell/backdrop")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .pixels_fit(backdrop, rune::SurfaceFit::Fill)
+                .opacity(custom.image_opacity(f32::from(p.bg.a) / 255.0))
                 .paint_order(-10)
                 .a11y_hidden(),
         );
@@ -280,7 +285,7 @@ pub(super) fn split_divider(appearance: theme::Appearance, id: &'static str) -> 
 
 fn split_divider_owned(appearance: theme::Appearance, id: String) -> El {
     let p = appearance.palette();
-    row()
+    divider_backing(appearance, row())
         .key(format!("divider/{id}"))
         .w(metrics::DIVIDER_HIT)
         .h_full()
@@ -291,9 +296,18 @@ fn split_divider_owned(appearance: theme::Appearance, id: String) -> El {
         .child(el().w(1.0).h_full().fill(p.border_subtle.ink()))
 }
 
+/// In a translucent window the divider strip is a region of its own.
+fn divider_backing(appearance: theme::Appearance, strip: El) -> El {
+    if theme::custom().translucent() {
+        strip.fill(theme::window_fill(appearance.palette().bg).ink())
+    } else {
+        strip
+    }
+}
+
 fn split_divider_horizontal(appearance: theme::Appearance, id: String) -> El {
     let p = appearance.palette();
-    col()
+    divider_backing(appearance, col())
         .key(format!("divider/{id}"))
         .w_full()
         .h(metrics::DIVIDER_HIT)
@@ -322,7 +336,6 @@ pub(super) fn pane_view(
         .h_full()
         .min_h(if narrow { 0.0 } else { metrics::PANE_MIN })
         .min_w(if narrow { 0.0 } else { metrics::PANE_MIN })
-        .fill(p.bg.ink())
         .clip_soft(0.0)
         .animate_layout()
         .frame_motion(rune::tok::motion::REFLOW)
@@ -385,6 +398,10 @@ pub(super) fn pane_view(
         // Mouse buttons 8/9 inside this pane: back/forward in this pane's
         // own history (the press activates the pane first).
         .on_button(move |s: &mut AppState, button, _tx| mouse_nav_pane(s, id, button));
+    let translucent = theme::custom().translucent();
+    if !translucent {
+        view = view.fill(p.bg.ink());
+    }
     if is_swap_target {
         view = view.border(2.0, p.accent.ink());
     }
@@ -398,11 +415,23 @@ pub(super) fn pane_view(
         view = view.child(command_bar::view(s, pane, appearance, narrow));
     }
     let content = pane_content(s, pane, appearance, narrow);
-    view.child(if pane.active {
+    let content = if pane.active {
         content
     } else {
         content.opacity(theme::OPACITY_INACTIVE)
-    })
+    };
+    if !translucent {
+        return view.child(content);
+    }
+    // The fill goes outside the inactive-pane dimming, so both panes match.
+    view.child(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .fill(theme::window_fill(p.bg).ink())
+            .child(content),
+    )
 }
 
 pub(super) fn pane_content(
@@ -447,8 +476,10 @@ pub(super) fn pane_content(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .fill(p.bg.ink())
         .child(body);
+    if !theme::custom().translucent() {
+        content = content.fill(p.bg.ink());
+    }
     if let Some(dir) = inactive_drop_dir {
         let accept_dir = dir.clone();
         let hover_dir = dir.clone();
@@ -1181,7 +1212,7 @@ pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearan
         .min_h(0.0)
         .padding(12.0)
         .gap(12.0)
-        .fill(p.surface.ink())
+        .fill(theme::window_fill(p.surface).ink())
         .border_sides([0.0, 0.0, 0.0, 1.0], p.border_subtle.ink())
         .child(
             row()
@@ -1295,6 +1326,7 @@ pub(super) fn sidebar_peek(s: &AppState, m: &ShellView, appearance: theme::Appea
             row()
                 .key("sidebar-peek/panel")
                 .pin(Some(0.0), Some(0.0), None, Some(0.0))
+                .fill(p.surface.ink())
                 .child(sidebar::sidebar(s, &sb, appearance)),
         )
 }
@@ -1312,6 +1344,7 @@ pub(super) fn inspector_sheet(s: &AppState, m: &ShellView, appearance: theme::Ap
             row()
                 .key("inspector-sheet/panel")
                 .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .fill(p.surface.ink())
                 .child(inspector(s, m, appearance)),
         )
 }

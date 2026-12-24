@@ -260,7 +260,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         .py(metrics::SIDEBAR_PADDING)
         .px(metrics::SIDEBAR_PADDING)
         .gap(metrics::CLUSTER_GAP)
-        .fill(p.surface.ink())
+        .fill(crate::theme::window_fill(p.surface).ink())
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border_subtle.ink())
         .role("navigation")
         .label(t("nav.sidebar.label"));

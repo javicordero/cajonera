@@ -178,7 +178,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
             },
         )
         .center_y()
-        .fill(p.surface.ink())
+        .fill(crate::theme::window_fill(p.surface).ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .role("toolbar");
 

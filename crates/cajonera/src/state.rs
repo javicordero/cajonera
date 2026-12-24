@@ -315,6 +315,10 @@ pub type PhotoProbeReply = rune::task::Reply<(PaneId, Vec<(PathBuf, u32, u32)>)>
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
 pub struct AppState {
+    /// The main native window, set once it is up.
+    pub window: Option<rune::WindowHandle>,
+    /// Whether that window was last asked to be transparent.
+    pub window_transparent: bool,
     pub folder_highlights: crate::folder_highlights::FolderHighlights,
     pub folder_sizes: crate::folder_sizes::Sizes,
     #[cfg(any(windows, target_os = "linux"))]
@@ -831,6 +835,27 @@ impl AppState {
                 .as_deref()
                 .and_then(crate::theme::Color::parse_hex),
             has_background_image: self.backdrop_pixels.is_some(),
+            opacity: cfg.opacity,
+        }
+    }
+
+    /// Whether the native window should be transparent. It stays opaque at 100%, and once
+    /// transparent it stays so while Settings is open, so dragging the slider back and
+    /// forth does not rebuild the native window (Windows and X11 recreate it).
+    fn wants_window_transparency(&self) -> bool {
+        self.active_theme_custom().translucent()
+            || (self.window_transparent && self.shell.overlays.preferences.is_some())
+    }
+
+    /// Switches the main window between opaque and transparent when the setting asks for it.
+    pub fn sync_window_transparency(&mut self) {
+        let wanted = self.wants_window_transparency();
+        if wanted == self.window_transparent {
+            return;
+        }
+        if let Some(window) = &self.window {
+            window.set_transparent(wanted);
+            self.window_transparent = wanted;
         }
     }
 

@@ -21,6 +21,10 @@ pub const DEFAULT_ICON_SIZE: u16 = 48;
 pub const ICON_SIZE_MIN: u16 = 16;
 /// Largest accepted icon size.
 pub const ICON_SIZE_MAX: u16 = 256;
+/// Most transparent window allowed, in percent: below this the app gets hard to find and read.
+pub const OPACITY_MIN: u8 = 40;
+/// Fully opaque window, the default.
+pub const OPACITY_MAX: u8 = 100;
 /// `navigation.terminal` value that means "auto-detect the terminal".
 pub const TERMINAL_AUTO: &str = "auto";
 
@@ -35,6 +39,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "accent",
             "background_tint",
             "background_image",
+            "opacity",
             "icon_size",
             "show_hidden",
             "folders_first",
@@ -177,6 +182,8 @@ pub struct Appearance {
     /// Optional path to a background image rendered softly behind the window.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
+    /// Window background opacity in percent ([`OPACITY_MIN`]..=[`OPACITY_MAX`]).
+    pub opacity: u8,
     pub icon_size: u16,
     pub show_hidden: bool,
     pub folder_sizes: FolderSizes,
@@ -190,6 +197,7 @@ impl Default for Appearance {
             accent: None,
             background_tint: None,
             background_image: None,
+            opacity: OPACITY_MAX,
             icon_size: DEFAULT_ICON_SIZE,
             show_hidden: false,
             folder_sizes: FolderSizes::default(),
@@ -310,6 +318,7 @@ impl Config {
         )
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
+        config.appearance.opacity = take_opacity(appearance, &mut issues);
         config.appearance.icon_size = take_icon_size(appearance, &mut issues);
         config.appearance.folder_sizes = take_setting(
             appearance,
@@ -493,6 +502,29 @@ fn take_setting<T: Setting>(
                 ),
             ));
             default
+        }
+    }
+}
+
+fn take_opacity(section: Option<&Table>, issues: &mut Vec<Issue>) -> u8 {
+    match section.and_then(|table| table.get("opacity")) {
+        None => OPACITY_MAX,
+        Some(Value::Integer(percent)) => {
+            let clamped = (*percent).clamp(i64::from(OPACITY_MIN), i64::from(OPACITY_MAX)) as u8;
+            if i64::from(clamped) != *percent {
+                issues.push(Issue::warning(
+                    "appearance.opacity",
+                    format!("{percent} is outside {OPACITY_MIN}..={OPACITY_MAX}; using {clamped}"),
+                ));
+            }
+            clamped
+        }
+        Some(other) => {
+            issues.push(Issue::warning(
+                "appearance.opacity",
+                format!("expected an integer, found {}", describe(other)),
+            ));
+            OPACITY_MAX
         }
     }
 }
@@ -796,6 +828,26 @@ mod tests {
                 parse(&format!("[appearance]\nfolder_sizes = '{}'", mode.name()));
             assert!(issues.is_empty());
             assert_eq!(config.appearance.folder_sizes, *mode);
+            assert_eq!(parse(&toml::to_string(&config).unwrap()).0, config);
+        }
+    }
+
+    #[test]
+    fn window_opacity_defaults_clamps_and_roundtrips() {
+        assert_eq!(parse("").0.appearance.opacity, OPACITY_MAX);
+        for (source, expected, warns) in [
+            ("85", 85, false),
+            ("40", 40, false),
+            ("100", 100, false),
+            ("0", OPACITY_MIN, true),
+            ("-5", OPACITY_MIN, true),
+            ("250", OPACITY_MAX, true),
+            ("0.5", OPACITY_MAX, true),
+            ("'half'", OPACITY_MAX, true),
+        ] {
+            let (config, issues) = parse(&format!("[appearance]\nopacity = {source}"));
+            assert_eq!(config.appearance.opacity, expected, "{source}");
+            assert_eq!(!issues.is_empty(), warns, "{source}");
             assert_eq!(parse(&toml::to_string(&config).unwrap()).0, config);
         }
     }
