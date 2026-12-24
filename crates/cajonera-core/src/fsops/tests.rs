@@ -748,6 +748,33 @@ fn duplicate_auto_names_without_a_conflict() {
     assert_eq!(read(&source), "A");
 }
 
+#[test]
+fn folders_are_duplicated_and_pasted_beside_themselves() {
+    for kind in [OpKind::Duplicate, OpKind::Copy] {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("docs");
+        write(&source.join("sub/a.txt"), "A");
+        let run = run_default(request(
+            kind,
+            vec![source.clone()],
+            Destination::IntoDir(root.path().to_path_buf()),
+            ConflictPolicy::Ask,
+        ));
+        assert_eq!(
+            run.outcome.status,
+            OpStatus::Completed,
+            "{:?}",
+            run.outcome.errors
+        );
+        assert_eq!(
+            read(&root.path().join("docs (copy)").join("sub/a.txt")),
+            "A"
+        );
+        assert_eq!(read(&source.join("sub/a.txt")), "A");
+        assert!(!source.join("docs").exists());
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Validation and journal
 // ---------------------------------------------------------------------------------------

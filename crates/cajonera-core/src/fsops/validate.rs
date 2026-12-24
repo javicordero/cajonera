@@ -93,7 +93,9 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                 if meta.is_dir() {
                     let source_canonical = canonicalize_lenient(source);
                     let target_canonical = canonicalize_lenient(&target);
-                    if target_canonical.starts_with(&source_canonical) {
+                    // A copy onto its own path is named beside the original, not inside it.
+                    let beside = kind != OpKind::Move && target_canonical == source_canonical;
+                    if !beside && target_canonical.starts_with(&source_canonical) {
                         return Err(FsOpsError::DestinationInsideSource {
                             source_path: source.clone(),
                             destination: target,
