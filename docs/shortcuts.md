@@ -219,7 +219,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | `Ctrl`+wheel | Icons view | Zoom icons. |
 | Mouse buttons 8 / 9 | anywhere | Back / Forward. |
 | Hover | truncated name | Tooltip with the full name. |
-| Hover on folder during drag | folder row / cascade panel | Opens a cascade panel of its subfolders after ~450 ms (spring-loaded); dropping there moves (`Ctrl`/`Cmd` copies) into it. |
+| Hover on folder during drag | folder row / cascade panel | Opens a cascade panel of its subfolders after ~75 ms (spring-loaded); dropping there moves (`Ctrl`/`Cmd` copies) into it. |
 | Hover on tab during drag | tab bar | Activate the tab after 600 ms. |
 
 ## 10. Reserved and unbound

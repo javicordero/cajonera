@@ -373,7 +373,7 @@ One status bar per window, always reflecting the active pane:
 **Internal (Cajonera → Cajonera):**
 - Drag the selection: source pane → folder row, sidebar favorite, or cascade panel (see below). Dragging out to the OS exports every selected source.
 - Default action: **move** (the core copies, verifies and removes across mounts). `Ctrl`/`Cmd` = copy. `Shift` has no effect on internal drops yet.
-- Hovering a folder row highlights it as drop target and, after ~450 ms, expands it in place (spring-loaded cascade, below); hovering a tab activates it after 600 ms.
+- Hovering a folder row highlights it as drop target and, after ~75 ms, expands it in place (spring-loaded cascade, below); hovering a tab activates it after 600 ms.
 - Drag preview is a pill with the lead item's name, or a localized count (`3 items`) for multi-item drags.
 - Auto-scroll near view edges.
 - Invalid targets show a "no drop" indicator and no drop occurs: dropping into a file, into the source directory, into itself/descendant, or onto a read-only location (rejected with a message).
