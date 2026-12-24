@@ -17,7 +17,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
 | Views and sorting (2.1, 2.2) | **Implemented** | Details (rune-kit Table), List and Icons grid, virtualized; header sorting; empty/loading/error states. Icon zoom keys work; column width persistence is pending. |
 | Hidden files (2.3) | **Partial** | Toggle in the toolbar overflow menu and Ctrl+H. |
-| Icons and thumbnails (2.4) | **Partial** | MIME-based type icons, plus image thumbnails drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
+| Icons and thumbnails (2.4) | **Partial** | Theme or bundled file-type icons, plus thumbnails of images, videos, PDF pages, audio and book covers and fonts, drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
 | Status bar (2.5) | **Partial** | The region renders item/selection/operation/queued/tasks fields; several figures (free space, trash count, read-only) are not fed yet. |
 | Large directories and watching (2.6) | **Partial** | Streaming listing in batches + metadata pass, generation checks, virtualized views, watcher with coalesced re-listing and rescan on overflow. Changes are applied by re-listing, not incrementally per event. |
 | Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in the Icons grid. |
@@ -222,9 +222,10 @@ Each pane shows one of:
 
 ### 2.4 Icons and thumbnails
 
-- Type icons come from the active freedesktop icon theme (KDE `kdeglobals`, then GTK): exact MIME name (`application-pdf`, `text-plain`, `application-json`), then archive/family names (`package-x-generic`, `video-x-generic`, …), then the extension map, rasterized at the row/grid size and cached (design §6.2). Names the theme lacks fall back to the bundled glyphs (image, archive, generic document), so unknown types always show the neutral glyph. Folders use a dedicated Cajonera glyph at every size. The Type column shows localized labels for common formats and preserves unrecognized MIME names. Symlinks get a link badge; broken symlinks a warning badge.
+- Type icons come from the active freedesktop icon theme (KDE `kdeglobals`, then GTK): exact MIME name (`application-pdf`, `text-plain`, `application-json`), then archive/family names (`package-x-generic`, `video-x-generic`, …), then the extension map, rasterized at the row/grid size and cached (design §6.2). Names the theme lacks, and every file on Windows, use the bundled file-type icons: one sheet of paper per type, with a colored corner and drawing (document, spreadsheet, slides, text, PDF, book, code, archive, font, app, image, video, audio, unknown), with the extension as a tag from 64 px up. Folders use a dedicated Cajonera glyph at every size. The Type column shows localized labels for common formats and preserves unrecognized MIME names. Symlinks get a link badge; broken symlinks a warning badge.
 - Icon size: configurable in Settings (16–256 px; the −/+ buttons step through the presets 16/24/32/48/64/96/128/192/256 and the value pill cycles them) and with `Ctrl+wheel` / `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in Icons view. Details and List use 16 px icons.
-- **Thumbnails** (Icons view): images decodable by Rune (PNG, JPEG, WebP, GIF first frame, BMP, SVG) render as thumbnails when the entry is visible; images > 100 MiB or undecodable show the type icon. Videos show one frame with no size cap: the Explorer thumbnail on Windows, or a frame extracted by an optional `ffmpeg` on PATH elsewhere (without it, the type icon). Folder hover highlights include them. PDF/office thumbnails are later.
+- **Thumbnails** (Icons view): images decodable by Rune (PNG, JPEG, WebP, GIF first frame, BMP, SVG) render as thumbnails when the entry is visible; images > 100 MiB or undecodable show the type icon. Videos show one frame with no size cap: the Explorer thumbnail on Windows, or a frame extracted by an optional `ffmpeg` on PATH elsewhere (without it, the type icon). From 64 px up the frame carries its extension, and where both fit a play mark. Folder hover highlights include them.
+- **Document thumbnails** (from 48 px; smaller icons and rows show the type icon): the first page of a PDF, the cover embedded in an audio file, the cover of an EPUB, the first page of a CBZ and an "Aa" sample drawn with the font itself (TTF, OTF, TTC). From 64 px up, PDF, audio and font thumbnails carry their extension in a dark tag at the bottom right. Files without a cover, encrypted or damaged ones show the type icon. On Windows, HEIC, AVIF and camera raw photos use the installed system codecs, and cloud files that are not downloaded are never fetched for a document or photo thumbnail. Office thumbnails are later.
 - Thumbnails are deferred: only visible rows enqueue decode; scrolling cancels work for rows that left the viewport; the cache is a 256 MiB LRU shared by all panes; decode failures are remembered and fall back to icons.
 - Icons view cell size derives from icon size; grid reflows on resize.
 
@@ -606,8 +607,8 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 - Content by selection:
   - **Image** (decodable by Rune, ≤ 100 MiB): scaled preview preserving aspect ratio, EXIF orientation applied, plus dimensions and size.
   - **Text** (UTF-8, ≤ 1 MiB): read-only, selectable first 64 KiB in a monospace font with a "Preview truncated" notice when truncated; binary content → metadata card.
-  - **Video/audio:** metadata card (duration, dimensions when known) with the type icon; frame preview is later.
-  - **PDF / office / archives:** metadata card + type icon (rich previews are later).
+  - **Video/audio, PDF, books, fonts:** the thumbnail of §2.4 scaled to the panel, plus the metadata card.
+  - **Office / archives:** metadata card + type icon (rich previews are later).
   - **Folder:** type icon, item count (async), modified time.
   - **Symlink:** target path plus the target's metadata when readable; broken target warning.
   - **Multi-selection:** `N items selected` summary with total size.
@@ -773,7 +774,7 @@ Explicitly **not** in v1:
 - More than two panes per tab, tab tear-out windows, restoring multiple windows.
 - Pause/resume of jobs and resuming interrupted copies.
 - In-app keymap editor (config-file overrides only) and Vim keymap preset.
-- Rich previews (PDF, office, video frames, archives).
+- Rich previews (paged PDF, office, archives).
 - Drag out of the Trash, drag tabs between windows.
 - Mobile and web targets.
 - Following the system UI language automatically (English is the default; Spanish is selectable).
