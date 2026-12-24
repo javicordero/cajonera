@@ -12,10 +12,10 @@
 <p align="center">Gestor de archivos nativo para Linux y Windows · Pre-alfa · Proyecto #004 de <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.3.0"><img alt="Linux · 0.3.0" src="https://img.shields.io/badge/Linux-0.3.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.3.0"><img alt="Windows x64 · 0.3.0" src="https://img.shields.io/badge/Windows_x64-0.3.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.4.0"><img alt="Linux · 0.4.0" src="https://img.shields.io/badge/Linux-0.4.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.4.0"><img alt="Windows x64 · 0.4.0" src="https://img.shields.io/badge/Windows_x64-0.4.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.3.0.md"><img alt="Pre-alfa" src="https://img.shields.io/badge/Pre--alfa-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.4.0.md"><img alt="Pre-alfa" src="https://img.shields.io/badge/Pre--alfa-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -31,7 +31,7 @@
   <a href="#atajos">Atajos</a>
 </p>
 
-**Estado:** v0.3.0 es una versión previa a la 1.0, publicada para que la pruebes y me cuentes qué falla y qué echas en falta. [Abre una incidencia](https://github.com/javicordero/cajonera/issues/new) o escríbeme en [X](https://x.com/javicordero_dev).
+**Estado:** v0.4.0 es una versión previa a la 1.0, publicada para que la pruebes y me cuentes qué falla y qué echas en falta. [Abre una incidencia](https://github.com/javicordero/cajonera/issues/new) o escríbeme en [X](https://x.com/javicordero_dev).
 
 [![Cajonera en acción: carpetas que se asoman, un arrastre en cascada, cuatro paneles y una bola de papel a la papelera](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4)
 
@@ -67,18 +67,18 @@
 - **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
 - **A tu escritorio**: tema oscuro, claro o del sistema, en español e inglés.
 
-## Descargar Cajonera 0.3.0
+## Descargar Cajonera 0.4.0
 
 Linux requiere glibc 2.39 o posterior (Ubuntu 24.04 o más reciente). El instalador de Windows es por usuario y no está firmado, así que SmartScreen puede avisar.
 
 | Plataforma | Descarga directa |
 | --- | --- |
-| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.3.0/Cajonera-0.3.0-x64-setup.exe) |
-| Debian / Ubuntu amd64 | [Paquete (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.3.0/cajonera_0.3.0-1_amd64.deb) |
-| Linux x86_64 | [Instalación por usuario (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.3.0/Cajonera-0.3.0-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.3.0/Cajonera-0.3.0-x86_64.AppImage) |
+| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.4.0/Cajonera-0.4.0-x64-setup.exe) |
+| Debian / Ubuntu amd64 | [Paquete (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.4.0/cajonera_0.4.0-1_amd64.deb) |
+| Linux x86_64 | [Instalación por usuario (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.4.0/Cajonera-0.4.0-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.4.0/Cajonera-0.4.0-x86_64.AppImage) |
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.3.0/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.3.0.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.4.0/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.4.0.md)
 
 Todavía falta probarlo en un escritorio KDE Plasma real y en más equipos Windows: cualquier informe ayuda.
 
@@ -122,7 +122,7 @@ Para instalar desde el código en Linux, copia este bloque en un agente con acce
 
 ```text
 Instala Cajonera para mi usuario de Linux desde el repositorio público
-https://github.com/javicordero/cajonera (v0.3.0).
+https://github.com/javicordero/cajonera (v0.4.0).
 Comprueba los requisitos de docs/install.md: rustup selecciona Rust 1.100.1
 desde rust-toolchain.toml, y Linux necesita libxkbcommon, wayland y un
 controlador Vulkan que funcione. Usa una copia limpia y no uses sudo.
