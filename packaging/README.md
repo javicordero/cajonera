@@ -33,7 +33,7 @@ bash packaging/linux/build-appimage.sh --skip-build   # needs linuxdeploy + appi
 Outputs land in `packaging/linux/out/` with a `.sha256` sidecar each; the
 release workflow consolidates them into one `SHA256SUMS`. `.deb` packages
 built on Arch pick up that host's glibc floor; release artifacts are built on
-Ubuntu 24.04 (glibc 2.39) in the workflow. The AppImage needs `linuxdeploy`
+Ubuntu 22.04 (glibc 2.35) in the workflow. The AppImage needs `linuxdeploy`
 and `appimagetool` in `PATH` (or `LINUXDEPLOY` / `APPIMAGETOOL`); with
 `--appdir-only` the script stops after staging `Cajonera.AppDir`.
 
@@ -60,7 +60,7 @@ without an embedded icon but the installer keeps its own.
 
 Pushing a `v<version>` tag that matches the workspace version in
 `Cargo.toml` and `AppVersion` in `packaging/cajonera.iss` runs
-`.github/workflows/release.yml`. It tests and builds on Ubuntu 24.04 and
+`.github/workflows/release.yml`. It tests and builds on Ubuntu 22.04 and
 Windows, packages every artifact above, signs the updater manifests for both
 platforms on stable tags and publishes them together with
 `docs/release-notes-<version>.md` when present. Versions with a suffix such as
