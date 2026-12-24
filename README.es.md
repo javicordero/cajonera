@@ -44,6 +44,9 @@
     <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade-es.webp" width="560" alt="Arrastrando una foto por cuatro niveles de carpetas en cascada y soltándola dentro de la última, ya abierta, en un solo gesto"><br><b>Mueve archivos entre carpetas y sus subcarpetas</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en cascada. Sueltas donde quieras en un solo gesto.</td>
   </tr>
   <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/drawer-es.webp" width="560" alt="Reuniendo en el cajón carteles, documentos y multimedia de tres carpetas, quitando uno y moviendo el resto a una cuarta"><br><b>El cajón</b><br>Reúne archivos de varias carpetas y cópialos o muévelos todos juntos a otra.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/peek-es.webp" alt="Carpetas que asoman sus fotos al pasar el cursor por encima"><br><b>Carpetas que enseñan lo que guardan</b><br>Pasa por encima y asoman sus archivos.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack-es.webp" alt="Tres fotos seleccionadas con un recuadro y arrastradas en pila a una carpeta"><br><b>Arrastra archivos en pila</b><br>Selecciona varios y muévelos todos a la vez.</td>
   </tr>
@@ -60,8 +63,7 @@
     <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo, gran pamplina.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/drawer-es.webp" alt="Reuniendo en el cajón carteles, documentos y multimedia de tres carpetas, quitando uno y moviendo el resto a una cuarta"><br><b>El cajón</b><br>Reúne archivos de varias carpetas y cópialos o muévelos todos juntos a otra.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/previews-es.webp" alt="Una carpeta de Descargas cuyos iconos crecen y enseñan la página, la portada o el fotograma de cada archivo"><br><b>Reconoce cada archivo de un vistazo</b><br>Ves la página, la portada o el fotograma que guarda, o un icono de su tipo.</td>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews-es.webp" width="400" alt="Una carpeta de Descargas cuyos iconos crecen y enseñan la página, la portada o el fotograma de cada archivo"><br><b>Reconoce cada archivo de un vistazo</b><br>Ves la página, la portada o el fotograma que guarda, o un icono de su tipo.</td>
   </tr>
 </table>
 

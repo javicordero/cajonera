@@ -44,6 +44,9 @@
     <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade.webp" width="560" alt="Dragging a photo through four levels of cascading folders and dropping it inside the last open one in a single gesture"><br><b>Move files between folders and their subfolders</b><br>Hold a file over a folder and its subfolders cascade open. Drop wherever you want in one gesture.</td>
   </tr>
   <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/drawer.webp" width="560" alt="Gathering posters, documents and media from three folders in the drawer, taking one out and moving the rest to a fourth folder"><br><b>The drawer</b><br>Gather files from several folders, then copy or move them all to one place.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/peek.webp" alt="Folders peeking their photos as the cursor passes over them"><br><b>Folders that show what they hold</b><br>Hover and their files peek out.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" alt="Three photos selected with a marquee and dragged as a stack into a folder"><br><b>Drag files as a stack</b><br>Select several and move them all at once.</td>
   </tr>
@@ -60,8 +63,7 @@
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" alt="A document crumpled into a paper ball and thrown into a bin"><br><b>Throw to Trash</b><br>Crumple the file and sink the shot, glorious nonsense.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/drawer.webp" alt="Gathering posters, documents and media from three folders in the drawer, taking one out and moving the rest to a fourth folder"><br><b>The drawer</b><br>Gather files from several folders, then copy or move them all to one place.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" alt="A Downloads folder whose icons grow to show the page, cover or frame of each file"><br><b>Know each file at a glance</b><br>See the page, cover or frame it holds, or an icon for its type.</td>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews.webp" width="400" alt="A Downloads folder whose icons grow to show the page, cover or frame of each file"><br><b>Know each file at a glance</b><br>See the page, cover or frame it holds, or an icon for its type.</td>
   </tr>
 </table>
 
