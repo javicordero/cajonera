@@ -21,7 +21,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Status bar (2.5) | **Partial** | The region renders item/selection/operation/queued/tasks fields; several figures (free space, trash count, read-only) are not fed yet. |
 | Large directories and watching (2.6) | **Partial** | Streaming listing in batches + metadata pass, generation checks, virtualized views, watcher with coalesced re-listing and rescan on overflow. Changes are applied by re-listing, not incrementally per event. |
 | Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in the Icons grid. |
-| File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate and restore from Trash are available; undo/redo is pending. |
+| File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate, restore from Trash, and undo/redo with a history panel are available; undo has only been run on Windows. |
 | Trash view (5) | **Partial** | On-demand listing, restore by native item, confirmed purge of a revalidated snapshot. |
 | Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into the pane's main file area in place of the listing, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
@@ -491,16 +491,22 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 
 ### 4.14 Undo / redo
 
-- Session-scoped journal (20 entries). `Ctrl+Z` / `Ctrl+Shift+Z`.
-- Undoable: rename, move, trash (undo restores from trash), copy/duplicate (undo moves the created items to trash).
-- Not undoable: permanent delete, empty trash, metadata changes.
-- Undo is refused with an explanation if the target state changed (name occupied, item modified since the copy) rather than overwriting.
-- The undo action is also offered as a toast with an "Undo" button for 10 s after the operation.
+- Session-scoped history (20 entries, in memory only). `Ctrl+Z` / `Ctrl+Shift+Z`. A text field with focus keeps its own undo.
+- Undoable: rename, move, trash (undo restores from trash), copy/duplicate (undo moves the created items to trash), new file/new folder (undo moves the item to trash, only while it is as it was created). Free Up Space is undoable when it moved items to the Trash.
+- Not undoable: permanent delete, empty trash, restore from the Trash view, metadata changes. A new operation, undoable or not, clears what could be redone.
+- One operation is one step, however many items it had. The step records what really happened: the names "Keep both" chose, and only the items that were not skipped, failed or cancelled.
+- Undo is refused with an explanation if the target state changed (name occupied, item modified since the copy) rather than overwriting. Each item is checked on its own: the ones that can go back do, and the rest stay in the history to try again. A renamed or moved file may be edited and still goes back.
+- A replaced item cannot be recovered. Undoing a move or rename that replaced something puts the moved item back and says what was lost. A copy that replaced something stays in place, because removing it would leave neither version.
+- Redo repeats the same step; items that undo sent to the Trash come back from there, so emptying the Trash prevents it.
+- A step with more than 50,000 changes is listed but cannot be undone.
+- The undo action is also offered as a toast with an "Undo" button for 10 s after the operation, while that step is still the next one. An item thrown to the Trash shows no toast on success; `Ctrl+Z` still brings it back.
+- **Undo History** (`Ctrl+Alt+Z` or the toolbar overflow menu) lists what redo and undo would do, newest first. Only the next step of each can run. `×` removes that step from the history without changing files, so one that can no longer be undone does not block older ones.
+- Undo waits for its turn: while another operation runs it asks to wait instead of queueing.
 
 **Acceptance criteria**
 - Trashing a file and pressing Ctrl+Z restores it to its original path.
 - Undoing a copy moves the copies to trash, never deletes permanently.
-- Undo of a rename after the new name was occupied by another item refuses with a message.
+- Undo of a rename after the old name was occupied by another item refuses with a message.
 
 ### 4.15 Open with default / another app
 

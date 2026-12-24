@@ -365,6 +365,8 @@ pub enum Command {
     FsOp { id: OpId, request: FsOpRequest },
     ResolveConflict { id: OpId, decision: ConflictDecision, apply_to_all: bool },
     CancelOp { id: OpId },
+    Undo { id: OpId, direction: UndoDirection, step: UndoStepId },
+    ForgetUndo { step: UndoStepId },
     Search { id: SearchId, root: PathBuf, query: SearchQuery, generation: Generation },
     CancelSearch { id: SearchId },
     Thumb { key: ThumbKey, source: PathBuf, class: ThumbClass, generation: Generation },
@@ -385,6 +387,8 @@ pub enum UiEvent {
     OpProgress(OpProgress),
     OpConflict(OpConflict),
     OpFinished(OpOutcome),
+    UndoHistory(UndoHistory),
+    UndoFinished(UndoOutcome),
     ThumbReady { generation: Generation, key: ThumbKey, bytes: Vec<u8>, size: u32 },
     SearchBatch { id: SearchId, generation: Generation, hits: Vec<SearchHit> },
     SearchDone { id: SearchId, generation: Generation, outcome: SearchOutcome },
@@ -998,7 +1002,7 @@ M0 (skeleton) is long done: the app integrates the full pipeline today, so the t
 |---|---|---|---|
 | M1 Browse | W1, W10 | Navigate directories, sidebar, breadcrumbs, details view | Done: streaming listing, navigation, breadcrumbs/path bar, Details/List/Icons |
 | M2 Workspace | W2, W11, W14 | Tabs, split panes, history, selection, keymap, views | Done: tabs, split model with two-pane rendering, per-pane history, selection, global keys (the split opens/closes from the overflow menu; F3/Shift+F3 are not bound) |
-| M3 Operations | W3, W13 | Copy/move/trash/delete with conflict, progress, cancel, retry | Core engine done and tested; UI wired for copy, cut, paste, rename, trash, permanent delete and new folder/file (menu + keys), with progress/toasts and a real conflict dialog. Duplicate, undo/redo and Trash restore remain |
+| M3 Operations | W3, W13 | Copy/move/trash/delete with conflict, progress, cancel, retry | Core engine done and tested; UI wired for copy, cut, paste, rename, trash, permanent delete and new folder/file (menu + keys), with progress/toasts and a real conflict dialog. Duplicate, undo/redo with a history panel and Trash restore are wired |
 | M4 Live | W4, W5, W6 | Watcher updates, search, thumbnails | Core done (watcher, recursive search, thumbnail service); UI wired: watcher re-lists, search shows a results panel, thumbnails are drawn from a bounded cache |
 | M5 Complete v1 | W7, W8, W9, W12 | Config/session, Linux integration, i18n/theme, dialogs/preview | Partial: config/session, i18n and theme are integrated; Linux integration is written and tested; conflict, rename and properties dialogs are wired; Settings, Trash view and the preview pipeline are pending |
 | M6 Validated | W15, W16 | Tests green, benchmarks recorded, docs and packaging done | Partial: tests are green (563 Windows / 598 WSL2, see build.md), benchmarks are recorded in performance.md, and the docs pass is done; the Arch package builds locally (`makepkg --nodeps`, 27.5 MB, never installed) but is not publishable (placeholder source/url, `SKIP` checksum, no LICENSE, unsigned) and there is no release |

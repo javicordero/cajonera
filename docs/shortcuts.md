@@ -19,6 +19,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
 - File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file.
+- `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo file operations, `Ctrl+Alt+Z` Undo History (`Escape` closes it; the undo and redo keys also work inside).
 - `Ctrl+D` duplicate, `Ctrl+Shift+C` copy path, `Ctrl+Shift+1..4` views, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` opens Trash for review on Windows and Linux.
 - Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection in the Icons grid, mouse buttons 8/9 (Back/Forward) navigate the pane under the pointer, or the active pane outside any pane.
 - Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh.
@@ -27,7 +28,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 **Not wired yet**
 
 - `F6` region cycling, `Ctrl+N`, `Ctrl+Q`, `Alt+1`/`Alt+2`.
-- File operations: `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo, `Ctrl+O` open with, `Alt+Enter` properties.
+- File operations: `Ctrl+O` open with, `Alt+Enter` properties.
 - `[keymap.override]` is parsed and preserved by the config layer, but no keymap resolver applies it yet, and there is no in-app shortcut editor.
 
 ## 1. Configuration and policy
@@ -122,8 +123,9 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Zoom in icons | `Ctrl+=` | `Ctrl+wheel ↑` | `+` | v1 | Icons view only. |
 | Zoom out icons | `Ctrl+-` | `Ctrl+wheel ↓` | `-` | v1 | Icons view only. |
 | Reset icon size | `Ctrl+0` | — | — | v1 | Back to the Settings default. |
-| Undo | `Ctrl+Z` | toast "Undo" | `u` | v1 | 20-entry session journal. |
+| Undo | `Ctrl+Z` | toast "Undo" | `u` | v1 | 20-entry session history. In a text field it undoes typing. |
 | Redo | `Ctrl+Shift+Z` | — | `Ctrl+R` | v1 | |
+| Undo History | `Ctrl+Alt+Z` | toolbar overflow menu | — | v1 | Lists what undo and redo would do. |
 | Copy paths | `Ctrl+Shift+C` | context menu | `Y` | v1 | Newline-separated absolute paths; current folder when empty. |
 | View: Details | `Ctrl+Shift+1` | toolbar | — | v1 | |
 | View: List | `Ctrl+Shift+2` | toolbar | — | v1 | |

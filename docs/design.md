@@ -1082,7 +1082,8 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 | Move to Trash | Delete |
 | Permanent delete | Shift+Delete (confirm) |
 | Cut / copy / paste | Ctrl+X / Ctrl+C / Ctrl+V |
-| Undo file operation | Ctrl+Z |
+| Undo / redo file operation | Ctrl+Z / Ctrl+Shift+Z |
+| Undo History | Ctrl+Alt+Z |
 | Select all / deselect all | Ctrl+A / Ctrl+Shift+A |
 | Toggle hidden files | Ctrl+H |
 | Toggle preview | F11 |
