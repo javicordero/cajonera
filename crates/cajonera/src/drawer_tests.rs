@@ -588,7 +588,7 @@ fn the_handle_opens_closes_and_pulls_everything_out() {
         for (key, open) in [
             ("drawer/handle", true),
             ("drawer/handle", false),
-            ("drawer/peek", true),
+            ("drawer/viewport", true),
             ("drawer/handle", false),
         ] {
             let (x, y) = center(rt, key);
@@ -608,6 +608,37 @@ fn the_handle_opens_closes_and_pulls_everything_out() {
 }
 
 #[test]
+fn the_cross_on_a_card_takes_only_that_item_out() {
+    let tree = Tree::new();
+    let files: Vec<PathBuf> = (0..30)
+        .map(|n| tree.file(&format!("a/{n:02}.txt")))
+        .collect();
+    in_window(tree.0.join("here"), move |rt| {
+        put(rt, &files.iter().collect::<Vec<_>>());
+        let cross = format!("drawer/remove/{}", files[1].display());
+        let shown = |rt: &Window| {
+            let elements = rt.elements();
+            elements
+                .iter()
+                .any(|el| el.key.as_deref() == Some(cross.as_str()))
+        };
+        assert!(!shown(rt), "a closed drawer only opens");
+        rt.update(|s, tx| {
+            s.drawer.expanded = true;
+            tx.animated();
+        });
+        rest(rt);
+        let (x, y) = center(rt, &cross);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rest(rt);
+        assert_eq!(rt.state.drawer.len(), 29);
+        assert!(!shown(rt) && files[1].is_file());
+        assert!(rt.state.drawer.expanded);
+    });
+}
+
+#[test]
 fn images_from_other_folders_show_their_thumbnail() {
     let tree = Tree::new();
     let (picture, note) = (tree.path("a/picture.png"), tree.file("b/note.txt"));
@@ -623,7 +654,7 @@ fn images_from_other_folders_show_their_thumbnail() {
         assert!(!shows(&rt.state, &note));
         assert!(rt.state.drawer.thumbs.is_empty());
         let label = "picture.png";
-        rt.find_by_role("image", label).expect("a named card");
+        rt.find_by_role("listitem", label).expect("a named card");
     });
 }
 

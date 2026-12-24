@@ -10,7 +10,6 @@ use rune_kit::ScrollBar as _;
 
 use super::keys::focus_file_view;
 use super::layout::text_button;
-use super::path::folder_label;
 use super::*;
 use crate::files_drag::{self, FileDrag};
 use crate::views::icon_button;
@@ -19,10 +18,20 @@ use crate::views::icon_button;
 const FRONT: f32 = 54.0;
 /// The front of an empty drawer, seen only during a drag: just the handle.
 const EMPTY_FRONT: f32 = 26.0;
-/// What shows of the inside while the list is folded: the tops of the items.
-const PEEK: f32 = 50.0;
-/// Size of an item's card. The front hides its lower edge.
-const CARD: f32 = 52.0;
+/// What shows of the inside while the drawer is closed: the names and the tops of the
+/// cards. The front hides the rest.
+const PEEK: f32 = 64.0;
+/// Size of an item's card.
+const CARD: f32 = 60.0;
+/// One item: its name and, below it, its card.
+const TILE_W: f32 = 96.0;
+const TILE_H: f32 = NAME_H + NAME_GAP + CARD;
+const NAME_H: f32 = 16.0;
+const NAME_GAP: f32 = 6.0;
+/// Space between items, and between them and the edges of the drawer.
+const GAP: f32 = 8.0;
+/// Diameter of the button that takes an item out.
+const REMOVE: f32 = 20.0;
 /// The inside of an empty drawer, where a drag drops its files.
 const EMPTY_INSIDE: f32 = 46.0;
 /// How far the side walls lean in at the back and at the front.
@@ -30,13 +39,9 @@ const WALL_BACK: f32 = 30.0;
 const WALL_FRONT: f32 = 8.0;
 /// Thickness of the side walls.
 const WALL: f32 = 7.0;
-/// Cards drawn; more never fit.
-const MAX_CARDS: usize = 40;
-/// One row of the unfolded list.
-const ROW: f32 = 30.0;
-/// Rows on screen before the list scrolls.
-const MAX_ROWS: f32 = 5.0;
-/// Key of the bar's main control: it unfolds the list and drags everything out.
+/// Rows of items on screen before the open drawer scrolls.
+const MAX_ROWS: usize = 2;
+/// Key of the bar's main control: it opens the drawer and drags everything out.
 const ITEMS: &str = "drawer/items";
 
 pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
@@ -77,12 +82,13 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         );
     let (height, content) = if s.drawer.is_empty() {
         (EMPTY_INSIDE, drop_hint(&p, hovered))
-    } else if s.drawer.expanded {
-        (list_height(s) + 12.0, list(s, appearance))
     } else {
-        (PEEK, cards(s))
+        let open = s.drawer.expanded;
+        let height = if open { items_height(s) } else { PEEK };
+        (height, items(s, appearance))
     };
     drawer = drawer
+        .on_layout(|s: &mut AppState, [_, _, width, _]: [f32; 4]| s.drawer.width = width)
         .child(
             col()
                 .key("drawer/inside")
@@ -172,45 +178,168 @@ fn drop_hint(p: &theme::Palette, hovered: bool) -> El {
         )
 }
 
-/// The items as cards, standing in the drawer behind its front. They are the cards of
-/// the drag preview: what was dragged in keeps its look.
-fn cards(s: &AppState) -> El {
-    let mut cards = row()
-        .key("drawer/cards")
-        .grow(1.0)
-        .min_w(0.0)
-        .h(PEEK)
-        .pt(8.0)
-        .px(2.0)
-        .gap(8.0)
-        .clip_soft(0.0);
-    for item in s.drawer.items.iter().take(MAX_CARDS) {
-        let name = item.entry.name.to_string_lossy().into_owned();
-        cards = cards.child(
-            files::item_card(s, Some(&item.entry), CARD)
-                .key(format!("drawer/card/{}", item.entry.path.display()))
-                .opacity(if item.missing { 0.45 } else { 1.0 })
-                .role("image")
-                .label(name.clone())
-                .help(name)
-                // They rise from behind the front, like files in a drawer being opened.
-                .transition(Transition::move_edge(Edge::Bottom).fade_last(0.01)),
+/// Items side by side between the walls.
+fn columns(s: &AppState) -> usize {
+    // Before the first layout any sensible width will do.
+    let width = if s.drawer.width > 0.0 {
+        s.drawer.width
+    } else {
+        640.0
+    };
+    let free = width - 2.0 * (WALL_BACK + WALL);
+    (((free + GAP) / (TILE_W + GAP)).floor() as usize).max(1)
+}
+
+/// Height of the open drawer's inside. A short window keeps most of it for the files.
+fn items_height(s: &AppState) -> f32 {
+    let height = |rows: usize| GAP + rows as f32 * (TILE_H + GAP);
+    let rows = s.drawer.len().div_ceil(columns(s)).clamp(1, MAX_ROWS);
+    let window = s.window_height.get();
+    if window > 0.0 {
+        height(rows).min((window * 0.3).max(height(1)))
+    } else {
+        height(rows)
+    }
+}
+
+/// The items, standing in the drawer: the cards of the drag preview under their names.
+/// Closed, the front hides the lower part of the first row; open, nothing moves and
+/// the rest comes into view.
+fn items(s: &AppState, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let open = s.drawer.expanded;
+    let columns = columns(s);
+    let count = s.drawer.len();
+    let (shown, height) = if open {
+        (count, items_height(s))
+    } else {
+        (count.min(columns), GAP + TILE_H + GAP)
+    };
+    let grid = col()
+        .key("drawer/grid")
+        .w_full()
+        .gap(GAP)
+        .growth(GrowthSpec::default())
+        .virtual_grid(
+            shown,
+            (TILE_W, TILE_H),
+            |s: &AppState, index| {
+                s.drawer
+                    .items
+                    .get(index)
+                    .map(|item| item.entry.path.to_string_lossy())
+                    .unwrap_or_default()
+            },
+            move |s: &AppState, index| tile(s, index, appearance),
+        )
+        .virtual_grid_cols(columns);
+    let viewport = col()
+        .key("drawer/viewport")
+        .w_full()
+        .h(height)
+        .px(WALL_BACK + WALL)
+        .py(GAP)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(grid)
+        .scroll_bar_styled(p.scroll_bar_style())
+        // Named here, or a press on the closed drawer would make it a second button.
+        .role("list")
+        .label(crate::drawer::count_label(count));
+    if open {
+        viewport
+    } else {
+        viewport.on_press(toggle)
+    }
+}
+
+fn tile(s: &AppState, index: usize, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let Some(item) = s.drawer.items.get(index) else {
+        return el().size(TILE_W, TILE_H);
+    };
+    let path = &item.entry.path;
+    let name = item.entry.name.to_string_lossy().into_owned();
+    let ink = if item.missing {
+        p.text_muted
+    } else {
+        p.text_primary
+    };
+    let mut card = row().size(TILE_W, CARD).center().child(
+        files::item_card(s, Some(&item.entry), CARD).opacity(if item.missing { 0.45 } else { 1.0 }),
+    );
+    if item.missing {
+        card = card.child(
+            row()
+                .pin(Some(0.0), None, Some(0.0), Some(4.0))
+                .center()
+                .child(
+                    row()
+                        .px(5.0)
+                        .radius(theme::RADIUS_XS)
+                        .fill(p.surface_overlay.ink())
+                        .child(txt(t("drawer.missing"), TYPE_MICRO, p.warning.ink())),
+                ),
         );
     }
-    // The items that do not fit end at the wall, never over it.
-    row()
-        .key("drawer/peek")
-        .w_full()
-        .h(PEEK)
-        .px(WALL_BACK + WALL + 2.0)
-        // They are gone before the list below them can be read.
-        .transition(Transition::opacity())
-        .transition_motion(
-            Curve::tween(0.14, Easing::EASE_OUT),
-            Curve::tween(0.05, Easing::EASE_IN),
+    if s.drawer.expanded {
+        card = card.child(remove_button(path, name.clone(), appearance));
+    }
+    col()
+        .size(TILE_W, TILE_H)
+        .gap(NAME_GAP)
+        .role("listitem")
+        .label(name.clone())
+        .help(path.display().to_string())
+        // Over the files: below, it would cover the front.
+        .help_above()
+        .child(
+            // The end stays, so the extension can always be read.
+            row().w_full().h(NAME_H).center().child(
+                txt(name, TYPE_SMALL, ink.ink())
+                    .min_w(0.0)
+                    .shrink()
+                    .truncate_middle(),
+            ),
         )
-        .on_press(toggle)
-        .child(cards)
+        .child(card)
+}
+
+/// The `×` on the corner of a card.
+fn remove_button(path: &Path, name: String, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let label = t_args("drawer.remove", &[("name", name)]);
+    let on_press = path.to_path_buf();
+    let on_key = path.to_path_buf();
+    let side = (TILE_W - CARD - REMOVE) / 2.0 + 2.0;
+    row()
+        .key(remove_key(path))
+        .pin(None, Some(-5.0), Some(side), None)
+        .size(REMOVE, REMOVE)
+        .center()
+        .radius(theme::RADIUS_PILL)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border_strong.ink())
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .child(glyph(&icons::CLOSE, 12.0, p.text_primary.ink()))
+        .on_press(move |s: &mut AppState, tx: &mut Tx| take_out(s, &on_press, tx))
+        .press_on_return()
+        .on_key(move |s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+            // Delete here means this item, never the files selected above.
+            let mine = matches!(ev.key, Key::Delete) && !ev.mods.cmd;
+            if mine {
+                take_out(s, &on_key, tx);
+            }
+            mine
+        })
 }
 
 /// The front of the drawer. All of it is the handle: a press opens or closes the
@@ -294,7 +423,7 @@ fn bar(s: &AppState, appearance: theme::Appearance) -> El {
         )
 }
 
-/// Icon and count. A press unfolds the list; a drag takes everything out.
+/// Icon and count. A press opens the drawer; a drag takes everything out.
 fn items_button(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let items = &s.drawer.items;
@@ -373,134 +502,6 @@ fn drag_source(el: El) -> El {
         .on_drag_end(|s: &mut AppState, outcome: DragOutcome, _: &mut Tx| {
             crate::drawer::taken_out(s, matches!(outcome, DragOutcome::Moved));
         })
-}
-
-/// Height of the unfolded rows. A short window keeps most of its height for the files.
-fn list_height(s: &AppState) -> f32 {
-    let window = s.window_height.get();
-    let max = if window > 0.0 {
-        (window * 0.3).clamp(ROW, ROW * MAX_ROWS)
-    } else {
-        ROW * MAX_ROWS
-    };
-    (s.drawer.len() as f32 * ROW).min(max)
-}
-
-fn list(s: &AppState, appearance: theme::Appearance) -> El {
-    let p = appearance.palette();
-    let count = s.drawer.len();
-    let rows = col()
-        .key("drawer/rows")
-        .w_full()
-        .role("list")
-        .label(crate::drawer::count_label(count))
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            count,
-            ROW,
-            |s: &AppState, index| {
-                s.drawer
-                    .items
-                    .get(index)
-                    .map(|item| item.entry.path.to_string_lossy())
-                    .unwrap_or_default()
-            },
-            move |s: &AppState, index| item_row(s, index, appearance),
-        );
-    col()
-        .key("drawer/list")
-        .w_full()
-        .h(list_height(s) + 12.0)
-        .px(WALL_BACK + WALL)
-        .pt(8.0)
-        .pb(4.0)
-        .child(
-            col()
-                .key("drawer/viewport")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(rows)
-                .scroll_bar_styled(p.scroll_bar_style()),
-        )
-}
-
-fn item_row(s: &AppState, index: usize, appearance: theme::Appearance) -> El {
-    let p = appearance.palette();
-    let Some(item) = s.drawer.items.get(index) else {
-        return row().h(ROW);
-    };
-    let path = item.entry.path.clone();
-    let name = item.entry.name.to_string_lossy().into_owned();
-    let folder = path.parent().map(folder_label).unwrap_or_default();
-    let mut label = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .shrink()
-        .gap(8.0)
-        .center_y()
-        .help(path.display().to_string())
-        .child(files::entry_icon(s, &item.entry, 18.0))
-        .child(
-            txt(
-                name.clone(),
-                TYPE_BODY,
-                if item.missing {
-                    p.text_muted
-                } else {
-                    p.text_primary
-                }
-                .ink(),
-            )
-            .min_w(0.0)
-            .shrink()
-            .truncate(),
-        );
-    label = if item.missing {
-        label.child(txt(t("drawer.missing"), TYPE_SMALL, p.warning.ink()))
-    } else {
-        label.child(
-            txt(folder, TYPE_SMALL, p.text_muted.ink())
-                .min_w(0.0)
-                .shrink()
-                .truncate(),
-        )
-    };
-    let on_press = path.clone();
-    let on_key = path.clone();
-    row()
-        .w_full()
-        .h(ROW)
-        .px(8.0)
-        .gap(8.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .role("listitem")
-        .hover_fill(p.surface_hover.ink())
-        .child(label)
-        .child(
-            icon_button(
-                appearance,
-                &icons::CLOSE,
-                Some(t_args("drawer.remove", &[("name", name)])),
-                true,
-                false,
-                move |s: &mut AppState, tx: &mut Tx| take_out(s, &on_press, tx),
-            )
-            .key(remove_key(&path))
-            .press_on_return()
-            .on_key(move |s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
-                // Delete here means this row, never the files selected above.
-                let mine = matches!(ev.key, Key::Delete) && !ev.mods.cmd;
-                if mine {
-                    take_out(s, &on_key, tx);
-                }
-                mine
-            }),
-        )
 }
 
 fn remove_key(path: &Path) -> String {

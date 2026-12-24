@@ -26,8 +26,8 @@ use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::views::files;
 
-/// Items that get a thumbnail. More than fit on screen; the rest show their icon.
-const MAX_THUMBS: usize = 48;
+/// Items that get a thumbnail, to bound the memory; the rest show their icon.
+const MAX_THUMBS: usize = 200;
 
 /// One remembered file or folder.
 pub struct Item {
@@ -77,8 +77,10 @@ type Look = Vec<(PathBuf, Found)>;
 pub struct Drawer {
     /// The remembered items, oldest first.
     pub items: Vec<Item>,
-    /// The item list is unfolded.
+    /// The drawer is open and shows whole items.
     pub expanded: bool,
+    /// Width of the drawer on screen, which decides the items in a row.
+    pub width: f32,
     /// A file drag is over the drawer.
     pub hovered: bool,
     /// Sources of the moves still running, by operation id.
