@@ -1322,7 +1322,10 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 ## 10.4 Blur and transparency
 
 - Optional blur only behind transient overlays (menus, dialogs) when KWin blur is available and enabled; fallback is an opaque `surface.overlay`.
-- Never blur the main window content, never use full-window transparency, never rely on blur for contrast.
+- Never blur the main window content and never rely on blur for contrast.
+- Window transparency is opt-in (`appearance.opacity`, 40–100, default 100). At 100 the native window stays opaque.
+- Below 100 the root has no fill: each window region (tab strip, sidebar, toolbar, command bar, pane content, dividers, inspector, status bar) paints exactly one translucent fill, so the result is even. A background image and the fill over it add up to the same opacity.
+- Text, icons, thumbnails, controls, menus, dialogs, popovers, sheets and the Settings window stay solid. The contrast targets of §4.4 assume an opaque window: at low opacity, legibility depends on what is behind it.
 - No acrylic/vibrancy effects on the file area.
 
 ## 10.5 Scaling
