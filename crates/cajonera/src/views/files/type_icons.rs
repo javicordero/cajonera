@@ -333,6 +333,12 @@ fn pixels(art: Art, size: f32) -> Option<Pixels> {
     Some(pixels)
 }
 
+/// Straight-alpha RGBA raster of the bundled icon for `entry`, used when no
+/// thumbnail or theme icon is available to crumple.
+pub fn icon_rgba(entry: &FileEntry, size: u32) -> Option<(u32, u32, Vec<u8>)> {
+    rasterize_bundled_svg(TypeIcon::of(entry).svg(), size)
+}
+
 fn extension(entry: &FileEntry) -> Option<String> {
     Some(entry.path.extension()?.to_str()?.to_ascii_lowercase())
 }

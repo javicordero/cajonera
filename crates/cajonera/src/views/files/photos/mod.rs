@@ -854,7 +854,15 @@ fn photo_tile<S: FilesHost>(
     };
     let throwing = s.throw_fold(&path).filter(|_| focused);
     let picture = match throwing {
-        Some(progress) => crate::throw::fold_icon(art, cell.w.min(cell.h), progress),
+        Some(progress) => {
+            let visual = s.throw_art();
+            crate::throw::fold_icon(
+                art,
+                cell.w.min(cell.h),
+                progress,
+                visual.as_ref().map(|(sheet, ball)| (sheet, ball)),
+            )
+        }
         None => art(),
     };
     tile = tile

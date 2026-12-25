@@ -503,6 +503,10 @@ pub trait FilesHost: 'static {
     fn throw_fold(&self, _path: &Path) -> Option<f32> {
         None
     }
+    /// Shared crumpled-sheet and tinted-ball textures for the active throw intro.
+    fn throw_art(&self) -> Option<(Pixels, Pixels)> {
+        None
+    }
 
     /// Open the entry context menu after a secondary press on its row (the
     /// row handler has already fixed the selection). Rune dispatches a
@@ -1915,7 +1919,15 @@ pub(crate) fn throw_icon_key(path: &Path) -> String {
 fn listing_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
     let art = || entry_icon(s, entry, size);
     let icon = match s.throw_fold(&entry.path) {
-        Some(progress) => crate::throw::fold_icon(art, size, progress),
+        Some(progress) => {
+            let visual = s.throw_art();
+            crate::throw::fold_icon(
+                art,
+                size,
+                progress,
+                visual.as_ref().map(|(sheet, ball)| (sheet, ball)),
+            )
+        }
         None => art(),
     };
     icon.key(throw_icon_key(&entry.path))
@@ -1986,7 +1998,7 @@ pub fn has_plain_thumbnail(entry: &FileEntry, size: f32) -> bool {
         && !type_icons::is_shortcut(&entry.path)
 }
 
-fn thumbnail_reads_at(entry: &FileEntry, size: f32) -> bool {
+pub(crate) fn thumbnail_reads_at(entry: &FileEntry, size: f32) -> bool {
     size >= DOCUMENT_THUMB_MIN_SIZE || !is_document_thumbnail(entry)
 }
 

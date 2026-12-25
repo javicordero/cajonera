@@ -1258,7 +1258,15 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         };
         let art = || layered_folder_icon(&p, icon_size, &entry.path, flap_state, &highlights);
         let layered = match s.throw_fold(&entry.path) {
-            Some(progress) => crate::throw::fold_icon(art, icon_size, progress),
+            Some(progress) => {
+                let visual = s.throw_art();
+                crate::throw::fold_icon(
+                    art,
+                    icon_size,
+                    progress,
+                    visual.as_ref().map(|(sheet, ball)| (sheet, ball)),
+                )
+            }
             None => art(),
         };
         layered.key(throw_icon_key(&entry.path)).a11y_hidden()

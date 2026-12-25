@@ -1626,14 +1626,94 @@ impl AppState {
             press,
             size: w.min(h),
         });
+        let source_path = self
+            .throw
+            .source
+            .clone()
+            .or_else(|| sources.first().cloned());
+        let kind = self.throw_selection_kind(&sources);
+        let (icon_rgba, is_dir) = source_path
+            .as_deref()
+            .map(|path| self.throw_source_icon(path, launch.map_or(64.0, |l| l.size)))
+            .unwrap_or((None, false));
+        let sheet = crate::throw::Sheet::new(icon_rgba, is_dir, kind);
+        let ball_art = crate::throw::ball_artwork(kind);
         self.throw.fold = 0.;
+        self.throw.sheet_image = Some(sheet.image().clone());
+        self.throw.ball_art = Some(ball_art.clone());
         self.throw.pending = Some(crate::throw::PendingThrow { sources, directory });
         if let Some(files) = self.files.get_mut(&pane_id) {
             files.clear_omitted();
         }
-        overlay.update(move |game, _| game.begin(appearance, launch));
+        overlay.update(move |game, _| game.begin(appearance, launch, kind, Some(sheet), ball_art));
         overlay.show();
         overlay.request_keys();
+    }
+
+    fn throw_selection_kind(&self, sources: &[PathBuf]) -> crate::throw::PaperKind {
+        use crate::throw::PaperKind;
+        let entries = self.files_pane().map(|f| f.entries());
+        if let [single] = sources {
+            let is_dir = entries
+                .and_then(|list| list.iter().find(|e| e.path == *single))
+                .map_or_else(|| single.is_dir(), |e| e.kind.is_dir());
+            return if is_dir {
+                PaperKind::Folder
+            } else {
+                PaperKind::from_path(single)
+            };
+        }
+        let dirs: Option<HashSet<&Path>> = entries.map(|list| {
+            list.iter()
+                .filter(|e| e.kind.is_dir())
+                .map(|e| e.path.as_path())
+                .collect()
+        });
+        PaperKind::of_selection(sources.iter().map(|path| {
+            let is_dir = match &dirs {
+                Some(set) => set.contains(path.as_path()),
+                None => path.is_dir(),
+            };
+            if is_dir {
+                PaperKind::Folder
+            } else {
+                PaperKind::from_path(path)
+            }
+        }))
+    }
+
+    fn throw_source_icon(&self, path: &Path, size: f32) -> (Option<(u32, u32, Vec<u8>)>, bool) {
+        let Some(files) = self.files_pane() else {
+            return (None, path.is_dir());
+        };
+        let Some(entry) = files.entries().iter().find(|e| e.path == path) else {
+            return (None, path.is_dir());
+        };
+        if entry.kind.is_dir() {
+            let custom = self.folder_icons.get(&entry.path).and_then(Pixels::to_rgba);
+            if custom.is_some() {
+                return (custom, true);
+            }
+            let accent = self.appearance().palette().accent;
+            let hex = format!("#{:02x}{:02x}{:02x}", accent.r, accent.g, accent.b);
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#7964D4" d="M.8 3.6Q.8 2 2.4 2h3q.7 0 1.2.5l.8.8q.4.4 1 .4h4.4q1.6 0 1.6 1.6v6.8H.8Z"/><rect x="2" y="4.65" width="11.4" height="6" rx=".7" fill="#F0F1FB"/><path fill="{hex}" d="M.65 7.6q0-1.3 1.3-1.3h5.3q.6 0 1-.4l.5-.5q.4-.4 1-.4h4.3q1.3 0 1.3 1.3v6q0 1.7-1.7 1.7H2.35q-1.7 0-1.7-1.7Z"/><rect x="6" y="8.1" width="4" height=".85" rx=".425" fill="#211740" fill-opacity=".52"/></svg>"##
+            );
+            return (rune::image::svg_rgba(svg.as_bytes(), 256).ok(), true);
+        }
+        let in_photos = files.files().mode == ViewMode::Photos;
+        if (in_photos || crate::views::files::thumbnail_reads_at(entry, size))
+            && let Some(rgba) = self.thumbnail(entry).and_then(|t| t.0.to_rgba())
+        {
+            return (Some(rgba), false);
+        }
+        if let Some(rgba) = self.icon(entry, size).and_then(|p| p.to_rgba()) {
+            return (Some(rgba), false);
+        }
+        (
+            crate::views::files::type_icons::icon_rgba(entry, 256),
+            false,
+        )
     }
 
     /// Once the entry has folded into the paper ball, hide the captured sources
@@ -1658,6 +1738,8 @@ impl AppState {
             overlay.hide();
             overlay.release_keys();
         }
+        self.throw.sheet_image = None;
+        self.throw.ball_art = None;
         let Some(pending) = self.throw.pending.take() else {
             return;
         };
@@ -1676,6 +1758,8 @@ impl AppState {
     /// touching the selection and explain why nothing happened.
     pub fn throw_unavailable(&mut self) {
         let active = self.throw.pending.take().is_some();
+        self.throw.sheet_image = None;
+        self.throw.ball_art = None;
         if let Some(overlay) = self.throw.overlay.clone() {
             overlay.hide();
             overlay.release_keys();
@@ -2730,6 +2814,14 @@ impl FilesHost for AppState {
             .then_some(self.throw.fold)
     }
 
+    fn throw_art(&self) -> Option<(Pixels, Pixels)> {
+        self.throw.pending.as_ref()?;
+        self.throw
+            .sheet_image
+            .clone()
+            .zip(self.throw.ball_art.clone())
+    }
+
     fn entry_context_menu(&mut self, path: &Path, point: (f32, f32), tx: &mut Tx) {
         crate::views::shell::open_context_menu(self, Some(point), tx);
         self.throw.source = Some(path.to_owned());
@@ -3550,6 +3642,51 @@ mod tests {
         assert!(state.throw.pending.is_none());
         assert!(state.ops.is_empty());
         assert!(!state.toasts.is_empty());
+    }
+
+    #[test]
+    fn throw_kind_and_icon_follow_the_selection_and_view_entries() {
+        use crate::throw::PaperKind;
+        let dir = PathBuf::from("/work/throw-kind");
+        let (mut state, pane) = state_with_pane(&dir);
+        let pdf = dir.join("report.pdf");
+        let zip = dir.join("backup.zip");
+        let folder = dir.join("docs");
+        let mut folder_entry = file_entry(2, folder.clone());
+        folder_entry.kind = cajonera_core::EntryKind::Dir;
+        let mut files = FilesPane::new(crate::theme::Appearance::Dark);
+        files.change_directory(
+            dir,
+            vec![
+                file_entry(0, pdf.clone()),
+                file_entry(1, zip.clone()),
+                folder_entry,
+            ],
+        );
+        state.files.insert(pane, files);
+
+        assert_eq!(
+            state.throw_selection_kind(std::slice::from_ref(&pdf)),
+            PaperKind::Pdf
+        );
+        assert_eq!(state.throw_selection_kind(&[zip]), PaperKind::Archive);
+        assert_eq!(
+            state.throw_selection_kind(std::slice::from_ref(&folder)),
+            PaperKind::Folder
+        );
+        assert_eq!(
+            state.throw_selection_kind(&[pdf.clone(), folder.clone()]),
+            PaperKind::Other
+        );
+
+        let (pdf_icon, pdf_is_dir) = state.throw_source_icon(&pdf, 64.0);
+        assert!(!pdf_is_dir);
+        let (w, h, rgba) = pdf_icon.expect("bundled file-type icon rasterizes");
+        assert!(w > 0 && h > 0 && rgba.len() == (w as usize) * (h as usize) * 4);
+
+        let (dir_icon, dir_is_dir) = state.throw_source_icon(&folder, 64.0);
+        assert!(dir_is_dir);
+        assert!(dir_icon.is_some());
     }
 
     #[test]
