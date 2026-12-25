@@ -17,8 +17,8 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 1. **Rune is the only UI toolkit.** No GTK/Qt/egui/Iced/Electron/Tauri. Native Rust modules do filesystem and desktop work; Rune renders and handles input.
 2. **Linux first.** Arch Linux + KDE Plasma + Wayland is the primary target. Windows x64 also builds and has a per-user installer for packaging, kept behind small `cfg` modules; v1 does not design its native integration around Windows yet.
 3. **The UI thread never blocks.** All filesystem IO, decoding, watching and D-Bus work runs on worker threads; results reach the UI as events over bounded channels.
-4. **Two crates, one product.** `cajonera-core` holds all file-manager logic as plain Rust with no Rune dependency; `cajonera` is the thin Rune application. This keeps the hard logic testable without a window or a GPU.
-5. **No speculative abstraction.** Platform code is `cfg`-selected modules, not a trait hierarchy. A third crate is only justified when Windows support actually grows.
+4. **Strict core/UI split.** `cajonera-core` holds all file-manager logic as plain Rust with no Rune dependency; `cajonera` is the Rune application; `cajonera-winshare` isolates Windows shell bridges (Share UI and shell thumbnails). Shared UI utilities live in `vendor/rune-settings` and `vendor/rune-updater`. This keeps the core logic testable without a window or a GPU.
+5. **No speculative abstraction.** Platform code is `cfg`-selected modules rather than a trait hierarchy, with `cajonera-winshare` isolating Windows COM/WinRT shell dependencies from the rest of the workspace.
 6. **Never lose data.** No overwrite without an explicit conflict decision, copies go through a temporary file plus atomic rename, moves across devices copy-verify-then-delete, and every operation reports partial failures.
 7. **Performance is a feature.** Virtualize every list, stream listings incrementally, fill metadata in a second pass, bound every cache, and cancel stale work by generation.
 8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; the theme follows the system by default, with dark and light available.
@@ -30,7 +30,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 
 ## 2. Workspace and project layout
 
-### 2.1 Decision: a two-crate Cargo workspace
+### 2.1 Decision: Cargo workspace layout
 
 ```
 cajonera/                                  # repo root (workspace)
@@ -65,20 +65,26 @@ cajonera/                                  # repo root (workspace)
 │   │       ├── config/                    # schema, store, session, atomic, issue
 │   │       ├── mime/ · desktop/ · mounts/ · terminal/
 │   │       └── platform/                  # mod.rs, unix.rs, windows.rs
-│   └── cajonera/                         # binary: Rune UI
+│   ├── cajonera/                          # binary: Rune UI
+│   │   ├── Cargo.toml
+│   │   ├── rune.toml
+│   │   └── src/
+│   │       ├── main.rs                   # AppSpec + rune::run
+│   │       ├── app.rs                    # setup/poll hooks, Wake adapter, root view
+│   │       ├── state.rs                  # AppState, workspace projection, session saver
+│   │       ├── poll.rs                   # deferred startup, event drain, apply_event, settle
+│   │       ├── theme.rs · i18n.rs
+│   │       └── views/
+│   │           ├── shell/                # window shell, overlays, global key handling
+│   │           ├── sidebar.rs · toolbar.rs · breadcrumbs.rs · tabs.rs · status.rs
+│   │           ├── mod.rs                # layout metrics, glyphs, ShellActions
+│   │           └── files/                # details.rs, list.rs, grid.rs, selection.rs, empty.rs, mod.rs
+│   └── cajonera-winshare/                 # library: isolated Windows shell bridges (Share UI, shell thumbnails)
 │       ├── Cargo.toml
-│       ├── rune.toml
 │       └── src/
-│           ├── main.rs                   # AppSpec + rune::run
-│           ├── app.rs                    # setup/poll hooks, Wake adapter, root view
-│           ├── state.rs                  # AppState, workspace projection, session saver
-│           ├── poll.rs                   # deferred startup, event drain, apply_event, settle
-│           ├── theme.rs · i18n.rs
-│           └── views/
-│               ├── shell.rs              # window shell, overlays, global key handling
-│               ├── sidebar.rs · toolbar.rs · breadcrumbs.rs · tabs.rs · status.rs
-│               ├── mod.rs                # layout metrics, glyphs, ShellActions
-│               └── files/                # details.rs, list.rs, grid.rs, selection.rs, empty.rs, mod.rs
+├── vendor/
+│   ├── rune-settings/                     # vendored Rune settings window & widgets
+│   └── rune-updater/                      # vendored Rune update checker/helper
 ├── locales/
 │   ├── en.json
 │   └── es.json
@@ -96,28 +102,29 @@ cajonera/                                  # repo root (workspace)
     └── README.md
 ```
 
-### 2.2 Why exactly two crates
+### 2.2 Crate boundaries
 
 - **`cajonera-core` has no Rune, GPU or window dependency.** Its tests (`cargo test -p cajonera-core`) run on any machine, including this Windows host and WSL2, which is where the filesystem, conflict, cancellation, search, config and thumbnail bugs live.
-- **`cajonera` is the Rune shell.** It owns `AppState`, views, theme and key handling, and it is the only crate that links `rune`. UI behavior is tested with Rune's headless runtime (`Runtime::new`, `rt.frame`, `rt.pointer_down/up`, `rt.find`, `rt.accessibility_json`).
-- **A third crate is not justified.** Platform integration lives in `cajonera-core/src/platform/` behind `cfg` modules. If Windows grows real platform code later, `cajonera-platform` can be extracted then.
-- **Dependency direction is one-way:** `cajonera` → `cajonera-core`. Core never imports Rune, and UI code never performs raw filesystem IO (except reading assets it owns).
+- **`cajonera` is the Rune shell.** It owns `AppState`, views, theme and key handling, and links `rune` (plus the vendored `vendor/rune-settings` and `vendor/rune-updater` crates). UI behavior is tested with Rune's headless runtime (`Runtime::new`, `rt.frame`, `rt.pointer_down/up`, `rt.find`, `rt.accessibility_json`).
+- **`cajonera-winshare` isolates Windows shell bridges.** Windows-only COM/WinRT integrations (Share UI, shell thumbnails) live in this separate workspace crate so they stay out of `cajonera-core` and Linux builds. General OS-specific platform helpers still live in `cajonera-core/src/platform/` behind `cfg` modules.
+- **Dependency direction is one-way:** `cajonera` → `cajonera-core` (and on Windows, `cajonera` → `cajonera-winshare`). Core never imports Rune, and UI code never performs raw filesystem IO (except reading assets it owns).
 
 ### 2.3 Workspace Cargo.toml (shape)
 
 ```toml
 [workspace]
-members = ["crates/cajonera-core", "crates/cajonera"]
+members = ["crates/cajonera-core", "crates/cajonera", "crates/cajonera-winshare"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.5.4"
 edition = "2024"
 rust-version = "1.100"
 
 [workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
 cajonera-core = { path = "crates/cajonera-core" }
+cajonera-winshare = { path = "crates/cajonera-winshare" }
 
 # Third-party versions (serde, toml, crossbeam-channel, rayon, notify, trash, image,
 # zbus, ...) are declared here once.
@@ -131,7 +138,7 @@ sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
 ```
 
-As built, `crates/cajonera` also depends on `rune-kit` directly from the same Rune URL and rev (the Details view uses its `Table`/`TableState`); `cajonera-core` has no Rune dependency at all.
+As built, `crates/cajonera` also depends on `rune-kit` directly from the same Rune URL and rev (the Details view uses its `Table`/`TableState`), plus the local vendored crates `vendor/rune-settings` and `vendor/rune-updater`; `cajonera-core` has no Rune dependency at all.
 
 `rust-toolchain.toml` pins `1.100.1` (the toolchain v1 was planned on). This is above the MSRVs of the adopted dependencies (`notify` 9 needs 1.91, `zbus` 6 needs 1.89).
 

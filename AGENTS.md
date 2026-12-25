@@ -10,13 +10,16 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
 
 ## Arquitectura real
 
-- Workspace Cargo con dos crates: `crates/cajonera-core` (servicios y
+- Workspace Cargo con tres crates: `crates/cajonera-core` (servicios y
   contratos del núcleo: `fs`, `fsops`, `nav`, `search`, `thumb`, `watch`,
-  `config`, sesión y plataforma Linux; sin Rune, GPU ni ventana) y
-  `crates/cajonera` (aplicación Rune, vistas y binario `cajonera`).
+  `config`, sesión y plataforma Linux; sin Rune, GPU ni ventana),
+  `crates/cajonera` (aplicación Rune, vistas y binario `cajonera`) y
+  `crates/cajonera-winshare` (puentes aislados de shell en Windows: Share UI
+  y miniaturas), además de las crates locales vendored en
+  `vendor/rune-settings` y `vendor/rune-updater`.
 - Rust **1.100.1** fijado en `rust-toolchain.toml`; edición 2024,
-  `rust-version = "1.100"` y resolver 3. La versión del workspace es 0.1.0 y
-  v1 sigue en desarrollo, sin releases.
+  `rust-version = "1.100"` y resolver 3. La versión del workspace en
+  `Cargo.toml` es `0.5.4`.
 - Rune se fija con una sola revisión,
   `45c195d24a0bd86f388a9f17d3a4446b45262c8f`, en
   `[workspace.dependencies]` y en cada entrada de `[patch.crates-io]` de
