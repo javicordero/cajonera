@@ -271,7 +271,7 @@ Search replaces the breadcrumb in the active pane's toolbar. Results replace the
 
 Sections (the dialog edits `config.toml`; features §10 is the single schema):
 - **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), Terminal command (Auto-detect or an explicit command), Set as default file manager (button with confirmation).
-- **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Icon size (16–256, default 64), Folder sizes (Off / On demand / Smart), Show hidden files, Folders first.
+- **Appearance:** Theme (Dark / Light / System; System is the first-run default), Icon size (16–256, default 64), Folder sizes (Off / On demand / Smart), Show hidden files, Folders first.
 - **Views:** Default view (Details / List / Icons), Default sort (Name / Size / Type / Modified), Sort direction (Ascending / Descending).
 - **Search:** Include subfolders by default.
 - **Shortcuts:** Read-only list in v1 with a note that bindings are overridden through `[keymap.override]` in `config.toml`; the in-app editor is later.
@@ -441,7 +441,7 @@ Rules:
 - Hover only changes background/foreground tokens, never position, size or shadow.
 - Borders are always visible enough to define a region; shadows are never the only separation.
 
-## 4.2 Dark theme (default) — "Cajonera Dark"
+## 4.2 Dark theme — "Cajonera Dark"
 
 | Token | Hex | Role |
 |---|---|---|
@@ -1321,7 +1321,7 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 
 ## 10.3 Dark / light and accent
 
-- Default theme on first run: Dark (per the brief). The setting offers System / Dark / Light; System follows the freedesktop color-scheme preference and flips live without restart.
+- Default theme on first run: System. The setting offers System / Dark / Light; System follows the freedesktop color-scheme preference and flips live without restart.
 - Cajonera keeps its own lavender accent in v1 (identity). Following the KDE accent color is P2 and must never break contrast.
 - Theme switches re-resolve themed icons and thumbnails; no restart.
 

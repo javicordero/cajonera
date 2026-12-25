@@ -21,7 +21,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 5. **No speculative abstraction.** Platform code is `cfg`-selected modules, not a trait hierarchy. A third crate is only justified when Windows support actually grows.
 6. **Never lose data.** No overwrite without an explicit conflict decision, copies go through a temporary file plus atomic rename, moves across devices copy-verify-then-delete, and every operation reports partial failures.
 7. **Performance is a feature.** Virtualize every list, stream listings incrementally, fill metadata in a second pass, bound every cache, and cancel stale work by generation.
-8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; dark theme by default, light available.
+8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; the theme follows the system by default, with dark and light available.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
 **Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
@@ -526,7 +526,7 @@ AppState (workspace, histories, files, search, ops…)           ▼
 ### 5.6 Theming
 
 - One palette in `theme.rs`, expressed as `PaletteSeed { bg, fg, accent }` and derived tokens; `Kit::from_palette` for components and `tok::theme(dark)` for built-ins.
-- `ThemeMode::{Dark, Light, System}`. Default is **Dark** per the product spec; `System` uses `Cx::system_dark()` and `ColorScheme::System`.
+- `ThemeMode::{Dark, Light, System}`. Default is **System**, which uses `Cx::system_dark()` and `ColorScheme::System`.
 - No component hard-codes a color. Status colors (error, warning, success) come from the same token set.
 - Dark and light are both first-class from the first UI commit so no view is written against one theme only.
 
