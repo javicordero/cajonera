@@ -1,7 +1,7 @@
 //! One speculative directory read on selection rest. Only the Linux directory
 //! cache is warmed: navigation still performs its normal authoritative listing.
 use crate::state::AppState;
-use cajonera_core::{CancelToken, EntryKind, Generation, ListingState, mounts::mountinfo};
+use cajonera_core::{CancelToken, EntryKind, Generation, ListingState};
 use rustix::fs::{CWD, Dir, Mode, OFlags, ResolveFlags, openat2};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -74,23 +74,10 @@ pub fn poll(state: &mut AppState, tx: &mut rune::Tx) {
         .ok();
 }
 
-fn local_mount(path: &Path, mounts: &str) -> bool {
-    mountinfo::parse(mounts)
-        .into_iter()
-        .filter(|m| path.starts_with(&m.mount_point))
-        .max_by_key(|m| m.mount_point.as_os_str().len())
-        .is_some_and(|m| {
-            matches!(
-                m.fs_type.as_str(),
-                "ext4" | "xfs" | "btrfs" | "tmpfs" | "f2fs"
-            )
-        })
-}
-
 fn warm(path: &Path, cancel: &CancelToken) -> std::io::Result<usize> {
     if cancel.is_cancelled()
         || !path.is_absolute()
-        || !local_mount(path, &std::fs::read_to_string("/proc/self/mountinfo")?)
+        || !cajonera_core::mounts::is_local_filesystem(path)
     {
         return Ok(0);
     }
@@ -148,15 +135,6 @@ mod tests {
         assert_eq!(job.due, Some(now + REST + REST));
         job.select(None, now);
         assert!(job.due.is_none());
-    }
-
-    #[test]
-    fn nested_remote_mounts_and_unknown_filesystems_are_skipped() {
-        let mounts =
-            "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:7 / /mnt/share rw - nfs host:/share rw";
-        assert!(local_mount(Path::new("/mnt/shared"), mounts));
-        assert!(!local_mount(Path::new("/mnt/share/docs"), mounts));
-        assert!(!local_mount(Path::new("/home"), ""));
     }
 
     #[test]

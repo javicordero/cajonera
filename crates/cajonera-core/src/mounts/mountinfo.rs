@@ -209,6 +209,24 @@ pub fn is_user_facing(record: &MountRecord) -> bool {
     )
 }
 
+/// Whether `path` sits on a known local filesystem according to `mounts`
+/// (the raw contents of `/proc/self/mountinfo`).
+///
+/// Selects the longest matching mount point (last entry wins on ties) and
+/// accepts only local filesystems safe for speculative scanning/read-ahead.
+pub fn is_local_mount(path: &Path, mounts: &str) -> bool {
+    parse(mounts)
+        .into_iter()
+        .filter(|m| path.starts_with(&m.mount_point))
+        .max_by_key(|m| m.mount_point.as_os_str().len())
+        .is_some_and(|m| {
+            matches!(
+                m.fs_type.as_str(),
+                "ext4" | "xfs" | "btrfs" | "tmpfs" | "f2fs"
+            )
+        })
+}
+
 /// User-facing mounts, one per mount point (the last, topmost entry wins) and sorted.
 pub fn user_facing_mounts(mounts: &[MountRecord]) -> Vec<&MountRecord> {
     let mut seen: Vec<(&Path, &MountRecord)> = Vec::new();
@@ -382,5 +400,15 @@ mod tests {
         let mounts = parse("1 1 8:1 / /run/media/me/My\\040Disk rw - exfat /dev/sdc1 rw\n");
         assert_eq!(mounts[0].mount_point, Path::new("/run/media/me/My Disk"));
         assert!(is_user_facing(&mounts[0]));
+    }
+
+    #[test]
+    fn local_mount_skips_nested_remote_and_unknown_filesystems() {
+        let mounts =
+            "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:7 / /mnt/share rw - nfs host:/share rw";
+        assert!(is_local_mount(Path::new("/home/user/Pictures"), mounts));
+        assert!(is_local_mount(Path::new("/mnt/shared"), mounts));
+        assert!(!is_local_mount(Path::new("/mnt/share/docs"), mounts));
+        assert!(!is_local_mount(Path::new("/home"), ""));
     }
 }
