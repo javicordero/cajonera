@@ -2837,8 +2837,15 @@ mod tests {
     fn folder_size_click_is_lazy_in_both_views() {
         on_big_stack(|| {
             use crate::state::AppState;
+            use cajonera_core::config::ConfigFile;
+            let cfg_dir = tempfile::tempdir().unwrap();
+            let cfg_path = cfg_dir.path().join("config.toml");
+            std::fs::write(&cfg_path, "[appearance]\nfolder_sizes = \"manual\"\n").unwrap();
             for mode in [ViewMode::Details, ViewMode::List] {
-                let mut state = AppState::default();
+                let mut state = AppState {
+                    config: Some(ConfigFile::load(&cfg_path)),
+                    ..AppState::default()
+                };
                 state.workspace.open_tab(PathBuf::from("/tmp"), mode);
                 state.workspace.active_pane_mut().unwrap().dir.state =
                     cajonera_core::ListingState::Complete;

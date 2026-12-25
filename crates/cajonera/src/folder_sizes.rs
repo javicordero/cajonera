@@ -308,10 +308,12 @@ pub fn remember(s: &mut AppState, pane: PaneId, stats: cajonera_core::DirStats) 
 }
 
 pub fn mode(s: &AppState) -> FolderSizes {
+    // Before startup loads config (and in headless scenes with no config), stay
+    // on demand so automatic scans never touch the disk unconfigured.
     s.config
         .as_ref()
         .map(|file| file.config().appearance.folder_sizes)
-        .unwrap_or_default()
+        .unwrap_or(FolderSizes::Manual)
 }
 
 pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
