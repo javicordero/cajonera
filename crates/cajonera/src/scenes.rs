@@ -56,6 +56,9 @@ pub const ALL: &[Scene] = &[
     ("clean-light", clean_light),
     ("clean-confirm", clean_confirm),
     ("clean-heavy", clean_heavy),
+    ("clean-duplicates", clean_duplicates),
+    ("clean-duplicates-light", clean_duplicates_light),
+    ("clean-duplicates-start", clean_duplicates_start),
     ("bookmarks", bookmarks_dark),
     ("bookmarks-light", bookmarks_light),
     ("bookmarks-list", bookmarks_list),
@@ -711,6 +714,97 @@ fn clean_heavy(state: &mut AppState) {
         },
     ];
     state.clean.heavy_selected.clear();
+}
+
+fn clean_duplicates_with(state: &mut AppState, appearance: Appearance) {
+    use cajonera_core::clean::{DuplicateCopy, DuplicateSet, DuplicateSummary, KeepRule};
+    use std::time::{Duration, SystemTime};
+
+    files_with(state, appearance);
+    state.clean.open = true;
+    state.clean.tab = crate::views::shell::clean::CleanTab::Duplicates;
+    let root = PathBuf::from("/home/demo/Pictures");
+    let set = |seed: u8, size: u64, copies: &[(&str, u64, u64)]| {
+        let copies = copies
+            .iter()
+            .map(|&(path, day, other_names)| DuplicateCopy {
+                path: PathBuf::from(format!("/home/demo/Pictures/{path}")),
+                modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(day * 86_400)),
+                other_names,
+            })
+            .collect();
+        DuplicateSet::new(size, [seed; 32], copies)
+    };
+    let photo = set(
+        1,
+        24_800_000,
+        &[
+            ("2026/Lisbon/DSC_0412.jpg", 20_580, 0),
+            (
+                "Backup of the old laptop/Desktop/To sort some day/Lisbon trip originals/DSC_0412.jpg",
+                20_611,
+                0,
+            ),
+            ("Shared/DSC_0412 (1).jpg", 20_640, 0),
+        ],
+    );
+    let video = set(
+        2,
+        18_300_000,
+        &[
+            ("2026/Lisbon/tram.mp4", 20_581, 1),
+            ("Shared/tram.mp4", 20_640, 0),
+        ],
+    );
+    let invoice = set(
+        3,
+        412_000,
+        &[
+            ("Scans/invoice-2026-03.pdf", 20_530, 0),
+            ("Shared/invoice.pdf", 20_641, 0),
+        ],
+    );
+    let duplicates = &mut state.clean.duplicates;
+    let thumb = photo.id.clone();
+    let chosen = photo.choose(&KeepRule::Oldest);
+    duplicates.install(
+        root,
+        vec![photo, video, invoice],
+        DuplicateSummary {
+            files: 4_218,
+            cloud_only: 36,
+            unreadable: 1,
+            ..DuplicateSummary::default()
+        },
+    );
+    duplicates.install_choice(chosen);
+    let mut rgba = Vec::with_capacity(96 * 64 * 4);
+    for y in 0..64u8 {
+        for x in 0..96u8 {
+            rgba.extend_from_slice(&if y > 38 {
+                [40, 96 + x / 2, 150, 255]
+            } else {
+                [240 - y * 2, 170, 110 + x / 2, 255]
+            });
+        }
+    }
+    duplicates.install_thumb(&thumb, rune::Pixels::from_rgba(96, 64, rgba));
+}
+
+fn clean_duplicates(state: &mut AppState) {
+    clean_duplicates_with(state, Appearance::Dark);
+}
+
+fn clean_duplicates_light(state: &mut AppState) {
+    clean_duplicates_with(state, Appearance::Light);
+}
+
+/// The tab before any search: the folder is proposed and nothing has been read.
+fn clean_duplicates_start(state: &mut AppState) {
+    files_with(state, Appearance::Dark);
+    state.clean.open = true;
+    state.clean.tab = crate::views::shell::clean::CleanTab::Duplicates;
+    state.clean.duplicates.root = Some(PathBuf::from("/home/demo/Downloads"));
 }
 
 fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog: bool) {

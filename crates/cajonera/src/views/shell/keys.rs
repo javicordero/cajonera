@@ -70,6 +70,10 @@ pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx:
     s.shell.overlays.open_menu(menu, point, Some(trigger));
 }
 
+fn find_duplicates_entry() -> MenuItemView {
+    MenuItemView::new("find-duplicates", t("ops.find_duplicates")).action(MenuCmd::FindDuplicates)
+}
+
 fn properties_entry() -> MenuItemView {
     menu_entry(
         "properties",
@@ -156,6 +160,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     false,
                     MenuCmd::OpenTerminal,
                 ),
+                find_duplicates_entry(),
                 menu_entry(
                     "refresh",
                     t("nav.reload"),
@@ -336,6 +341,9 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         ),
         MenuItemView::separator(),
     ];
+    if single && cursor_dir {
+        items.push(find_duplicates_entry());
+    }
     if cursor_dir {
         if let Some(cursor_path) = cursor.as_deref() {
             for section in super::sidebar_sections::sections_of(s) {
@@ -666,6 +674,18 @@ pub(super) fn run_menu_cmd_on(
             open_terminal_at(s, dir.as_deref());
         }
         MenuCmd::Refresh => s.reload(),
+        MenuCmd::FindDuplicates => {
+            let folder = match target {
+                Some(path) => Some(path.to_path_buf()),
+                None => s.selection_in_order().into_iter().next().or_else(|| {
+                    let pane = s.workspace.active_pane()?;
+                    Some(pane.nav.current.clone())
+                }),
+            };
+            if let Some(folder) = folder {
+                super::clean::duplicates::open_in(s, folder);
+            }
+        }
         MenuCmd::ClearClipboard => s.clear_clipboard(),
         MenuCmd::NewSidebarSection => {
             super::sidebar_sections::open_new_section_dialog(s, tx);

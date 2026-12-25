@@ -961,7 +961,7 @@ fn parent_relative(root: &std::path::Path, hit: &cajonera_core::SearchHit) -> Op
 /// A hit seen as a listing entry, so result rows reuse the main view's
 /// themed/thumbnail/placeholder icon logic. The MIME type is guessed from
 /// the path extension, mirroring how core metadata builds it.
-fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
+pub(super) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
     let mime_text = match hit.kind {
         cajonera_core::EntryKind::Dir => Some("inode/directory".to_owned()),
         cajonera_core::EntryKind::Symlink => Some("inode/symlink".to_owned()),

@@ -187,8 +187,8 @@ mod tests {
         );
         assert_eq!(
             en.len(),
-            658,
-            "the catalogs include throw, folder size, drag count, group-by-kind, search category, clean, bookmark, custom sidebar, conflict option, multi-pane layout, command bar, photos view, color theme, drawer and updates keys"
+            704,
+            "the catalogs include throw, folder size, drag count, group-by-kind, search category, clean, duplicates, bookmark, custom sidebar, conflict option, multi-pane layout, command bar, photos view, color theme, drawer and updates keys"
         );
 
         for (key, english) in &en {

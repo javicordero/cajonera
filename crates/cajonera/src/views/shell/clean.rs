@@ -1,6 +1,6 @@
 //! Free Up Space (Smart Clean) view and state.
 //!
-//! Two clear tabs:
+//! Three clear tabs:
 //! 1. **Safe Caches**: scans a curated allowlist of regenerable cache/temp targets
 //!    off the UI thread via `Command::StartCleanScan` and cleans their contents
 //!    through `cajonera-core::fsops` (moving to Trash by default, or confirming
@@ -9,6 +9,7 @@
 //!    `node_modules/` untouched for 30+ days) and large files in Downloads (100 MiB+).
 //!    Nothing is ever pre-selected; each row can be revealed in its folder or
 //!    explicitly selected for cleanup via `fsops`.
+//! 3. **Duplicates**: files with identical content under one folder ([`duplicates`]).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -28,11 +29,14 @@ use rune_kit::ScrollBar as _;
 use super::layout::text_button;
 use super::*;
 
+pub(crate) mod duplicates;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CleanTab {
     #[default]
     Caches,
     Heavy,
+    Duplicates,
 }
 
 #[derive(Default)]
@@ -55,6 +59,8 @@ pub struct CleanUi {
     pub heavy_scan_generation: Option<Generation>,
     pub heavy_items: Vec<HeavyItem>,
     pub heavy_selected: HashSet<String>,
+
+    pub duplicates: duplicates::DuplicatesUi,
 
     // --- Shared policy & cleanup state ---
     pub mode: CleanMode,
@@ -79,6 +85,7 @@ impl CleanUi {
                 .heavy_items
                 .iter()
                 .fold(0u64, |acc, item| acc.saturating_add(item.bytes)),
+            CleanTab::Duplicates => self.duplicates.reclaimable(),
         }
     }
 
@@ -104,6 +111,7 @@ impl CleanUi {
                         count.saturating_add(item.item_count),
                     )
                 }),
+            CleanTab::Duplicates => self.duplicates.selected_totals(),
         }
     }
 
@@ -111,6 +119,7 @@ impl CleanUi {
         match self.tab {
             CleanTab::Caches => !self.selected.is_empty(),
             CleanTab::Heavy => !self.heavy_selected.is_empty(),
+            CleanTab::Duplicates => self.duplicates.has_selection(),
         }
     }
 
@@ -126,6 +135,7 @@ impl CleanUi {
                         || self.mode == CleanMode::PermanentDelete
                 }),
             CleanTab::Heavy => self.mode == CleanMode::PermanentDelete,
+            CleanTab::Duplicates => false,
         }
     }
 
@@ -133,6 +143,7 @@ impl CleanUi {
         match self.tab {
             CleanTab::Caches => self.scanning,
             CleanTab::Heavy => self.heavy_scanning,
+            CleanTab::Duplicates => self.duplicates.is_scanning(),
         }
     }
 
@@ -164,6 +175,7 @@ pub fn close(s: &mut AppState) {
     if let Some(id) = s.clean.heavy_scan_id.take() {
         s.send(Command::CancelHeavyScan { id });
     }
+    duplicates::cancel(s);
     s.clean.scanning = false;
     s.clean.heavy_scanning = false;
     s.clean.open = false;
@@ -179,6 +191,13 @@ pub fn set_tab(s: &mut AppState, tab: CleanTab) {
     s.clean.error = None;
     if tab == CleanTab::Heavy && !s.clean.heavy_scanned && !s.clean.heavy_scanning {
         start_heavy_scan(s);
+    }
+    // Opened straight on another tab, the caches have not been scanned yet.
+    if tab == CleanTab::Caches && s.clean.scan_id.is_none() && s.clean.items.is_empty() {
+        start_scan(s);
+    }
+    if tab == CleanTab::Duplicates {
+        duplicates::prepare(s);
     }
 }
 
@@ -222,6 +241,7 @@ pub fn rescan_active(s: &mut AppState) {
     match s.clean.tab {
         CleanTab::Caches => start_scan(s),
         CleanTab::Heavy => start_heavy_scan(s),
+        CleanTab::Duplicates => duplicates::start(s),
     }
 }
 
@@ -239,6 +259,7 @@ pub fn cancel_active_scan(s: &mut AppState) {
             }
             s.clean.heavy_scanning = false;
         }
+        CleanTab::Duplicates => duplicates::cancel(s),
     }
 }
 
@@ -275,6 +296,8 @@ pub fn toggle_select_all(s: &mut AppState) {
                     .collect();
             }
         }
+        // Choosing every copy is never offered.
+        CleanTab::Duplicates => {}
     }
 }
 
@@ -495,13 +518,17 @@ pub fn on_op_finished(s: &mut AppState, outcome: &OpOutcome) -> bool {
     }
     s.clean.active_op = None;
     s.clean.op_progress = None;
-    if s.clean.open {
+    if !duplicates::on_trashed(s, outcome) && s.clean.open {
         rescan_active(s);
     }
     true
 }
 
 pub fn poll(s: &mut AppState) -> bool {
+    duplicates::poll(s) | poll_trash(s)
+}
+
+fn poll_trash(s: &mut AppState) -> bool {
     #[cfg(any(windows, target_os = "linux"))]
     {
         let Some(reply) = s.clean.trash_job.as_mut().and_then(Reply::take) else {
@@ -549,6 +576,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     let subtitle = match clean.tab {
         CleanTab::Caches => t("clean.subtitle"),
         CleanTab::Heavy => t("clean.heavy.subtitle"),
+        CleanTab::Duplicates => t("clean.duplicates.subtitle"),
     };
 
     let mut card = col()
@@ -596,6 +624,13 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     clean.tab == CleanTab::Heavy,
                     a,
                     |s, _| set_tab(s, CleanTab::Heavy),
+                ))
+                .child(tab_button(
+                    "clean/tab/duplicates",
+                    t("clean.tab.duplicates"),
+                    clean.tab == CleanTab::Duplicates,
+                    a,
+                    |s, _| set_tab(s, CleanTab::Duplicates),
                 )),
         )
         .child(
@@ -604,7 +639,9 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 .wrap(),
         );
 
-    if clean.confirm_open {
+    if clean.tab == CleanTab::Duplicates {
+        card = duplicates::body(card, s, a);
+    } else if clean.confirm_open {
         let confirm_msg = t_args(
             &i18n::plural_key("clean.confirm.message", selected_items),
             &[
@@ -700,6 +737,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 !clean.heavy_items.is_empty(),
                 clean.heavy_selected.len() == clean.heavy_items.len(),
             ),
+            CleanTab::Duplicates => (false, false),
         };
         if has_items && !cleaning {
             controls = controls.child(
@@ -723,35 +761,12 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         }
 
         if cleaning {
-            let detail = clean
-                .op_progress
-                .as_ref()
-                .map(|prog| {
-                    if let Some(total) = prog.files_total {
-                        t_args(
-                            &i18n::plural_key("ops.progress.files", total),
-                            &[
-                                ("done", prog.files_done.to_string()),
-                                ("total", total.to_string()),
-                            ],
-                        )
-                    } else {
-                        t("clean.cleaning")
-                    }
-                })
-                .unwrap_or_else(|| t("clean.cleaning"));
-            card = card.child(
-                col()
-                    .key("clean/running")
-                    .w_full()
-                    .padding(16.0)
-                    .gap(8.0)
-                    .child(txt(detail, TYPE_BODY_MEDIUM, p.text_primary.ink())),
-            );
+            card = card.child(running(clean, a));
         } else {
             card = match clean.tab {
                 CleanTab::Caches => render_caches_body(card, clean, a),
                 CleanTab::Heavy => render_heavy_body(card, clean, a),
+                CleanTab::Duplicates => card,
             };
         }
 
@@ -774,7 +789,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             // when the list is empty the body already displays the scanning state.
             let scan_text = match clean.tab {
                 CleanTab::Caches => t("clean.scanning"),
-                CleanTab::Heavy => t("clean.heavy.scanning"),
+                CleanTab::Heavy | CleanTab::Duplicates => t("clean.heavy.scanning"),
             };
             footer = footer.child(txt(scan_text, TYPE_SMALL, p.text_muted.ink()));
         }
@@ -816,6 +831,37 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         .center()
         .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG))
         .child(card)
+}
+
+/// Progress of the running cleanup.
+fn running(clean: &CleanUi, a: theme::Appearance) -> El {
+    let detail = clean
+        .op_progress
+        .as_ref()
+        .map(|prog| {
+            if let Some(total) = prog.files_total {
+                t_args(
+                    &i18n::plural_key("ops.progress.files", total),
+                    &[
+                        ("done", prog.files_done.to_string()),
+                        ("total", total.to_string()),
+                    ],
+                )
+            } else {
+                t("clean.cleaning")
+            }
+        })
+        .unwrap_or_else(|| t("clean.cleaning"));
+    col()
+        .key("clean/running")
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .child(txt(
+            detail,
+            TYPE_BODY_MEDIUM,
+            a.palette().text_primary.ink(),
+        ))
 }
 
 fn tab_button(
