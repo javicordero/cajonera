@@ -100,8 +100,6 @@ enum OpsJob {
         step: UndoStepId,
     },
     ForgetUndo(UndoStepId),
-    /// Launch the desktop default application; blocking on Linux.
-    OpenPath(PathBuf),
 }
 
 /// Front-end of the operations worker.
@@ -164,12 +162,6 @@ impl OpsWorker {
         self.enqueue(shared, OpsJob::ForgetUndo(step));
     }
 
-    /// Queue one desktop launch. It runs on the operations worker, so a slow
-    /// xdg-open / portal round trip never touches the UI thread.
-    pub(crate) fn open(&self, shared: &Shared, path: PathBuf) {
-        self.enqueue(shared, OpsJob::OpenPath(path));
-    }
-
     fn enqueue(&self, shared: &Shared, mut job: OpsJob) {
         loop {
             match self.queue.send_timeout(job, QUEUE_POLL) {
@@ -184,6 +176,31 @@ impl OpsWorker {
             }
         }
     }
+}
+
+/// Open a file with the desktop default application, on a thread of its own: the desktop
+/// may ask the user to pick an application, and that wait must not hold the operations
+/// queue. The thread is detached, so closing Cajonera does not wait for it either.
+pub(crate) fn open_with_default(shared: &Arc<Shared>, path: PathBuf) {
+    let worker_shared = Arc::clone(shared);
+    let name = path.display().to_string();
+    let spawned = std::thread::Builder::new()
+        .name("cajonera-open".to_owned())
+        .spawn(move || {
+            if let Err(error) = crate::desktop::open_path(&path) {
+                open_failed(&worker_shared, &path.display().to_string(), &error);
+            }
+        });
+    if let Err(error) = spawned {
+        open_failed(shared, &name, &error);
+    }
+}
+
+fn open_failed(shared: &Shared, name: &str, error: &std::io::Error) {
+    shared.try_send(UiEvent::Toast(crate::events::Toast {
+        level: crate::events::ToastLevel::Error,
+        message: format!("could not open {name}: {error}"),
+    }));
 }
 
 /// The undo history and the Trash it restores from. They live as long as the worker.
@@ -243,14 +260,6 @@ fn ops_worker(
             OpsJob::ForgetUndo(step) => {
                 if undo.stack.forget(step) {
                     shared.send(UiEvent::UndoHistory(undo.stack.view()));
-                }
-            }
-            OpsJob::OpenPath(path) => {
-                if let Err(error) = crate::desktop::open_path(&path) {
-                    shared.try_send(UiEvent::Toast(crate::events::Toast {
-                        level: crate::events::ToastLevel::Error,
-                        message: format!("could not open {}: {error}", path.display()),
-                    }));
                 }
             }
         }

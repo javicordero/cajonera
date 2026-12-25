@@ -314,7 +314,7 @@ impl Dispatcher {
                 step,
             } => self.ops.undo(&self.shared, id, direction, step),
             Command::ForgetUndo { step } => self.ops.forget_undo(&self.shared, step),
-            Command::OpenPath { path } => self.ops.open(&self.shared, path),
+            Command::OpenPath { path } => ops::open_with_default(&self.shared, path),
             Command::RegisterOpRoots { id, roots } => {
                 if let Some(watcher) = &self.watcher {
                     // Best effort: a full watcher queue retries on the next progress

@@ -31,11 +31,12 @@ use std::path::Path;
 
 /// Open a file or directory with the desktop default application.
 ///
-/// On Linux the XDG portal is used when it is present on the session bus,
-/// otherwise the `open` (xdg-open) chain. The file is never executed by Cajonera.
+/// On Linux the XDG portal is used when it is present on the session bus, and the
+/// `open` (xdg-open) chain when it is missing or fails. The file is never executed by
+/// Cajonera.
 ///
-/// Blocking (D-Bus round trips and a child process on Linux): call it from a
-/// worker, not from the UI thread.
+/// Blocking, for as long as the desktop's application chooser stays open on Linux:
+/// give it a thread of its own, never the UI thread or a shared worker.
 pub fn open_path(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

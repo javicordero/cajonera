@@ -3,7 +3,7 @@
 //! Everything here spawns argv vectors directly - no `sh -c` with a filename - and
 //! prefers the XDG desktop portal for "open" when the portal is actually present on
 //! the session bus (checked with zbus, never assumed). `open` (the xdg-open chain)
-//! is the fallback.
+//! is the fallback, also when the portal is there but cannot open the file.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -61,67 +61,115 @@ fn zbus_name_has_owner(name: &str) -> bool {
 
 /// Open a file or folder with the desktop default.
 ///
-/// This performs blocking D-Bus/process work: call it from a worker, never from the
-/// UI thread.
+/// The portal is tried first. When it is missing or cannot open the file, the
+/// `open` (xdg-open) chain gets its turn.
+///
+/// This performs blocking D-Bus/process work and can last as long as the desktop's
+/// application chooser stays open: give it a thread of its own.
 pub fn open_path(path: &Path) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         if portal_available() {
-            return open_via_portal(path);
+            // A missing or unreadable file fails here, with the real reason.
+            let file = open_for_portal(path)?;
+            let writable = rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok();
+            let answer = zbus::block_on(async {
+                let connection = zbus::Connection::session().await?;
+                open_via_portal(&connection, &file, writable).await
+            });
+            match answer {
+                Ok(PortalAnswer::Opened | PortalAnswer::Cancelled) => return Ok(()),
+                Ok(PortalAnswer::Failed) => {
+                    tracing::warn!("the portal could not open the file; trying xdg-open");
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the portal call failed; trying xdg-open");
+                }
+            }
         }
     }
     open::that(path)
 }
 
-/// Ask the OpenURI portal to open a path (no fd passing: the path becomes a
-/// `file://` URI, percent-encoded byte by byte).
+/// Open the descriptor handed to the portal. `NONBLOCK` keeps a FIFO without a
+/// writer from blocking forever.
 #[cfg(target_os = "linux")]
-fn open_via_portal(path: &Path) -> io::Result<()> {
+fn open_for_portal(path: &Path) -> io::Result<std::os::fd::OwnedFd> {
+    use rustix::fs::{Mode, OFlags};
+
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    Ok(rustix::fs::open(path, flags, Mode::empty())?)
+}
+
+/// How the portal finished an open request.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PortalAnswer {
+    Opened,
+    /// The user closed the application chooser.
+    Cancelled,
+    Failed,
+}
+
+/// Ask the OpenURI portal to open a file and wait for its answer.
+///
+/// `OpenFile` takes a descriptor because `OpenURI` rejects `file://` URIs. The method
+/// reply only says that the request was accepted: the result arrives later in the
+/// `Response` signal, so the subscription has to exist before the call.
+#[cfg(target_os = "linux")]
+async fn open_via_portal(
+    connection: &zbus::Connection,
+    file: &std::os::fd::OwnedFd,
+    writable: bool,
+) -> zbus::Result<PortalAnswer> {
     use std::collections::HashMap;
+    use std::pin::Pin;
 
-    use zbus::wire::Variant;
+    use zbus::export::futures_core::Stream;
+    use zbus::wire::{Fd, OwnedObjectPath, OwnedVariant, Variant};
 
-    // The portal wants an absolute file URI; a relative path would produce
-    // `file://relative`, which no handler understands.
-    let path = std::path::absolute(path)?;
-    let uri = path_to_file_uri(&path);
-    let options: HashMap<String, Variant<'static>> = HashMap::new();
-    zbus::block_on(async {
-        let connection = zbus::Connection::session()
-            .await
-            .map_err(io::Error::other)?;
-        connection
-            .call_method(
-                Some("org.freedesktop.portal.Desktop"),
-                "/org/freedesktop/portal/desktop",
-                Some("org.freedesktop.portal.OpenURI"),
-                "OpenURI",
-                &("", uri.as_str(), options),
-            )
-            .await
-            .map(|_| ())
-            .map_err(io::Error::other)
-    })
-}
+    const PORTAL: &str = "org.freedesktop.portal.Desktop";
 
-/// Build a `file://` URI from an absolute Unix path, percent-encoding everything
-/// outside the URI unreserved set (and keeping `/`).
-#[cfg(target_os = "linux")]
-pub fn path_to_file_uri(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(PORTAL)
+        .interface("org.freedesktop.portal.Request")
+        .member("Response")
+        .build()?;
+    let mut responses = zbus::MessageStream::for_match_rule(rule, connection, None).await?;
 
-    let mut uri = String::from("file://");
-    uri.reserve(path.as_os_str().len());
-    for &byte in path.as_os_str().as_bytes() {
-        match byte {
-            b'/' | b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                uri.push(byte as char);
-            }
-            other => uri.push_str(&format!("%{other:02X}")),
+    // Lets a sandboxed application save the file; the portal opens it read-only otherwise.
+    let options = HashMap::from([("writable", Variant::from(writable))]);
+    let reply = connection
+        .call_method(
+            Some(PORTAL),
+            "/org/freedesktop/portal/desktop",
+            Some("org.freedesktop.portal.OpenURI"),
+            "OpenFile",
+            &("", Fd::from(file), options),
+        )
+        .await?;
+    let request: OwnedObjectPath = reply.body().deserialize()?;
+
+    while let Some(message) =
+        std::future::poll_fn(|cx| Pin::new(&mut responses).poll_next(cx)).await
+    {
+        let message = message?;
+        if message.header().path().map(|path| path.as_str()) != Some(request.as_str()) {
+            continue;
         }
+        let body = message.body();
+        let (code, _results): (u32, HashMap<String, OwnedVariant>) = body.deserialize()?;
+        return Ok(match code {
+            0 => PortalAnswer::Opened,
+            1 => PortalAnswer::Cancelled,
+            _ => PortalAnswer::Failed,
+        });
     }
-    uri
+    // The bus went away before answering.
+    Ok(PortalAnswer::Failed)
 }
+
 /// Spawn a desktop entry, expanding field codes into argv.
 ///
 /// `Terminal=true` entries are wrapped in the detected terminal. The child is
@@ -260,17 +308,128 @@ mod tests {
             other => panic!("unexpected error: {other}"),
         }
     }
+
+    /// Talks to a stand-in portal on a private bus, never to the user's session.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn file_uris_are_percent_encoded() {
-        assert_eq!(
-            path_to_file_uri(Path::new("/tmp/a b#c")),
-            "file:///tmp/a%20b%23c"
-        );
-        assert_eq!(
-            path_to_file_uri(Path::new("/home/me/ñandú")),
-            "file:///home/me/%C3%B1and%C3%BA"
-        );
-        assert_eq!(path_to_file_uri(Path::new("/")), "file:///");
+    mod portal {
+        use std::collections::HashMap;
+        use std::io::{BufRead, BufReader, Read};
+        use std::process::{Child, Command, Stdio};
+
+        use zbus::wire::{OwnedFd, OwnedObjectPath, OwnedVariant, Variant};
+
+        use super::super::*;
+
+        const REQUEST: &str = "/org/freedesktop/portal/desktop/request/1_1/t";
+
+        struct Bus {
+            daemon: Child,
+            address: String,
+        }
+
+        impl Bus {
+            /// `None` on machines without `dbus-daemon`.
+            fn start() -> Option<Self> {
+                let mut daemon = Command::new("dbus-daemon")
+                    .args(["--session", "--nofork", "--print-address"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()?;
+                let mut address = String::new();
+                BufReader::new(daemon.stdout.take()?)
+                    .read_line(&mut address)
+                    .ok()?;
+                Some(Self {
+                    daemon,
+                    address: address.trim().to_owned(),
+                })
+            }
+        }
+
+        impl Drop for Bus {
+            fn drop(&mut self) {
+                let _ = self.daemon.kill();
+                let _ = self.daemon.wait();
+            }
+        }
+
+        struct FakePortal {
+            code: u32,
+        }
+
+        #[zbus::interface(name = "org.freedesktop.portal.OpenURI")]
+        impl FakePortal {
+            async fn open_file(
+                &self,
+                _parent: &str,
+                file: OwnedFd,
+                options: HashMap<String, OwnedVariant>,
+                #[zbus(connection)] connection: &zbus::Connection,
+            ) -> zbus::fdo::Result<OwnedObjectPath> {
+                let mut content = String::new();
+                std::fs::File::from(std::os::fd::OwnedFd::from(file))
+                    .read_to_string(&mut content)
+                    .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
+                let writable = options
+                    .get("writable")
+                    .is_some_and(|value| **value == Variant::from(true));
+                if content != "drawer" || !writable {
+                    return Err(zbus::fdo::Error::InvalidArgs("unexpected call".to_owned()));
+                }
+                // Another request ends first, and ours before its method reply: both
+                // orders are allowed.
+                for (path, code) in [("/other/request", 0), (REQUEST, self.code)] {
+                    let results: HashMap<String, OwnedVariant> = HashMap::new();
+                    connection
+                        .emit_signal(
+                            None::<&str>,
+                            path,
+                            "org.freedesktop.portal.Request",
+                            "Response",
+                            &(code, results),
+                        )
+                        .await?;
+                }
+                Ok(OwnedObjectPath::try_from(REQUEST).unwrap())
+            }
+        }
+
+        #[test]
+        fn the_answer_comes_from_the_response_signal() {
+            let Some(bus) = Bus::start() else {
+                eprintln!("skipped: dbus-daemon is not installed");
+                return;
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a b#ñ.txt");
+            std::fs::write(&path, "drawer").unwrap();
+
+            for (code, expected) in [
+                (0, PortalAnswer::Opened),
+                (1, PortalAnswer::Cancelled),
+                (2, PortalAnswer::Failed),
+            ] {
+                let answer = zbus::block_on(async {
+                    let _portal = zbus::connection::Builder::address(bus.address.as_str())
+                        .serve_at("/org/freedesktop/portal/desktop", FakePortal { code })
+                        .name("org.freedesktop.portal.Desktop")
+                        .build()
+                        .await?;
+                    let client = zbus::connection::Builder::address(bus.address.as_str())
+                        .build()
+                        .await?;
+                    let file = open_for_portal(&path).unwrap();
+                    open_via_portal(&client, &file, true).await
+                });
+                assert_eq!(answer.unwrap(), expected, "response code {code}");
+            }
+        }
+
+        #[test]
+        fn a_missing_file_keeps_its_reason() {
+            let error = open_for_portal(Path::new("/definitely/not/here")).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        }
     }
 }
