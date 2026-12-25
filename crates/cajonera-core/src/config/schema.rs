@@ -131,7 +131,7 @@ setting_enum! {
 
 setting_enum! {
     /// Color scheme.
-    Theme { Dark => "dark", DarkGray => "dark_gray", Light => "light", System => "system" } default Dark
+    Theme { Dark => "dark", DarkGray => "dark_gray", Light => "light", System => "system" } default System
 }
 
 setting_enum! {
@@ -857,7 +857,7 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.general.language, Language::En);
         assert_eq!(config.general.session_restore, SessionRestore::Last);
-        assert_eq!(config.appearance.theme, Theme::Dark);
+        assert_eq!(config.appearance.theme, Theme::System);
         assert_eq!(config.appearance.icon_size, 48);
         assert!(!config.appearance.show_hidden);
         assert!(config.appearance.folders_first);
@@ -913,7 +913,7 @@ mod tests {
             "[general]\nlanguage = \"fr\"\n[appearance]\ntheme = \"neon\"\n[views]\ndefault_mode = 3\n",
         );
         assert_eq!(config.general.language, Language::En);
-        assert_eq!(config.appearance.theme, Theme::Dark);
+        assert_eq!(config.appearance.theme, Theme::System);
         assert_eq!(config.views.default_mode, DefaultView::Details);
         assert_eq!(issues.len(), 3);
     }

@@ -3,7 +3,7 @@
 **Project:** Cajonera, a native file manager written in Rust with the Rune UI framework (Anomaly).
 **Status:** v1 behavioral specification. This document is normative: **must** = v1 requirement, **later** = explicitly deferred (§13).
 **Targets:** Linux first (Arch Linux, KDE Plasma, Wayland), then Windows.
-**Companions:** `docs/shortcuts.md` (default keymap), `docs/i18n.md` (string catalog), `docs/research/*.md` (background).
+**Companions:** `docs/shortcuts.md` (default keymap), `docs/i18n.md` (string catalog).
 
 ## Implementation status (2026-12-12)
 
@@ -17,11 +17,11 @@ This is a status note, not part of the normative specification: the sections bel
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
 | Views and sorting (2.1, 2.2) | **Implemented** | Details (rune-kit Table), List and Icons grid, virtualized; header sorting; empty/loading/error states. Icon zoom keys work; column width persistence is pending. |
 | Hidden files (2.3) | **Partial** | Toggle in the toolbar overflow menu and Ctrl+H. |
-| Icons and thumbnails (2.4) | **Partial** | MIME-based type icons, plus image thumbnails drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
+| Icons and thumbnails (2.4) | **Partial** | Theme or bundled file-type icons, plus thumbnails of images, videos, PDF pages, audio and book covers and fonts, drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
 | Status bar (2.5) | **Partial** | The region renders item/selection/operation/queued/tasks fields; several figures (free space, trash count, read-only) are not fed yet. |
 | Large directories and watching (2.6) | **Partial** | Streaming listing in batches + metadata pass, generation checks, virtualized views, watcher with coalesced re-listing and rescan on overflow. Changes are applied by re-listing, not incrementally per event. |
-| Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in the Icons grid. |
-| File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate and restore from Trash are available; undo/redo is pending. |
+| Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in every view. |
+| File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate and restore from Trash are available; undo/redo is pending. The drawer (4.19) gathers items from several folders and copies or moves them together. |
 | Trash view (5) | **Partial** | On-demand listing, restore by native item, confirmed purge of a revalidated snapshot. |
 | Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into the pane's main file area in place of the listing, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
@@ -222,9 +222,11 @@ Each pane shows one of:
 
 ### 2.4 Icons and thumbnails
 
-- Type icons come from the active freedesktop icon theme (KDE `kdeglobals`, then GTK): exact MIME name (`application-pdf`, `text-plain`, `application-json`), then archive/family names (`package-x-generic`, `video-x-generic`, …), then the extension map, rasterized at the row/grid size and cached (design §6.2). Names the theme lacks fall back to the bundled glyphs (image, archive, generic document), so unknown types always show the neutral glyph. Folders use a dedicated Cajonera glyph at every size. The Type column shows localized labels for common formats and preserves unrecognized MIME names. Symlinks get a link badge; broken symlinks a warning badge.
+- Type icons come from the active freedesktop icon theme (KDE `kdeglobals`, then GTK): exact MIME name (`application-pdf`, `text-plain`, `application-json`), then archive/family names (`package-x-generic`, `video-x-generic`, …), then the extension map, rasterized at the row/grid size and cached (design §6.2). Names the theme lacks, and every file on Windows, use the bundled file-type icons: one sheet of paper per type, with a colored corner and drawing (document, spreadsheet, slides, text, PDF, book, code, archive, font, app, image, video, audio, 3D model, database, mail, subtitles, disk image, key, system file, shortcut, calendar, contact, partial download, design, unknown), with the extension as a tag from 64 px up. Folders use a dedicated Cajonera glyph at every size. The Type column shows localized labels for common formats and preserves unrecognized MIME names. Symlinks get a link badge; broken symlinks a warning badge.
 - Icon size: configurable in Settings (16–256 px; the −/+ buttons step through the presets 16/24/32/48/64/96/128/192/256 and the value pill cycles them) and with `Ctrl+wheel` / `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in Icons view. Details and List use 16 px icons.
-- **Thumbnails** (Icons view): images decodable by Rune (PNG, JPEG, WebP, GIF first frame, BMP, SVG) render as thumbnails when the entry is visible; files > 100 MiB or undecodable show the type icon. Video/PDF/office thumbnails are later.
+- **Thumbnails** (Icons view): images decodable by Rune (PNG, JPEG, WebP, GIF first frame, BMP, SVG) render as thumbnails when the entry is visible; images > 100 MiB or undecodable show the type icon. Videos show one frame with no size cap: the Explorer thumbnail on Windows, or a frame extracted by an optional `ffmpeg` on PATH elsewhere (without it, the type icon). From 64 px up the frame carries its extension, and where both fit a play mark. Folder hover highlights include them.
+- **Document thumbnails** (from 48 px; smaller icons and rows show the type icon): the first page of a PDF, the cover embedded in an audio file, the cover of an EPUB, the first page of a comic (CBZ, CBR, CBT, CB7), the preview stored in a Photoshop file, an Illustrator file saved with PDF content, and an "Aa" sample drawn with the font itself (TTF, OTF, TTC). CBR, CBT and CB7 need `bsdtar`, which Windows 10 and later and Arch include. From 64 px up, PDF, Illustrator, Photoshop, audio and font thumbnails carry their extension in a dark tag at the bottom right. Files without a cover, encrypted or damaged ones show the type icon. On Windows, HEIC, AVIF, JPEG XL, DDS and camera raw photos use the installed system codecs, programs show their own icon, shortcuts (`.lnk`, `.url`) show the icon of what they open with an arrow, and cloud files that are not downloaded are never fetched for any of these. Office thumbnails are later.
+- **Extensions with two meanings** are told apart by size, without reading the file: `.ts`, `.mts` and `.cts` are TypeScript below 4 MiB and video from there up; `.key` is a key below 32 KiB and a Keynote presentation from there up. Properties checks the content.
 - Thumbnails are deferred: only visible rows enqueue decode; scrolling cancels work for rows that left the viewport; the cache is a 256 MiB LRU shared by all panes; decode failures are remembered and fall back to icons.
 - Icons view cell size derives from icon size; grid reflows on resize.
 
@@ -269,8 +271,10 @@ One status bar per window, always reflecting the active pane:
 
 - Single selection by click; multi-selection with Ctrl+click (toggle), Shift+click (range from anchor), Shift+arrows (range), Ctrl+arrows (move focus without changing selection), Space (toggle focused), Ctrl+A (all), Ctrl+Shift+A (none), Ctrl+Space (toggle focused).
 - The anchor is the last item focused without Shift. Keyboard focus may differ from selected items (dotted focus outline vs accent selection).
-- Icons view supports rubber-band selection by dragging on empty space (Ctrl+drag adds to the existing selection).
+- Every view supports rubber-band selection by dragging on empty space (Ctrl+drag adds to the existing selection).
+- In List and Details, the part of an unselected row outside its icon and name counts as empty space for a drag. Dragging the icon or name moves the entry, and dragging any part of a selected row moves the selection.
 - Right-click on an unselected item selects it first; right-click on a selected item keeps the multi-selection.
+- Right-click on empty space in the listing clears the selection and opens the folder menu.
 - Selection clears on navigation; Back/Forward restore the stored selection when the location matches.
 - When a selected entry disappears (external delete), it is removed from the selection and focus moves to the nearest surviving neighbor.
 - Shift+click with no anchor selects from the first item.
@@ -389,7 +393,7 @@ One status bar per window, always reflecting the active pane:
 - External drop of a file from the desktop imports it into the current folder.
 - Drop of an unsupported payload shows a rejection indicator.
 
-**Spring-loaded folder expansion (implemented, inspired by [@iamdavidoti](https://x.com/iamdavidoti/status/2132438490533233081)):**
+**Spring-loaded folder expansion (implemented):**
 
 Holding the pointer over a folder row for ~450 ms opens an anchored panel listing that folder (folders first, listed off the UI thread); hovering a subfolder inside a panel cascades another panel from that row, up to 8 levels. Dropping on a folder row, anywhere in a cascade panel's listing (the open folder itself), or on a sidebar favorite moves (or copies with `Ctrl`/`Cmd`) the dragged items into that directory in the same continuous drag, without navigating folder by folder. Panels fade and slide in from their anchor row over ~280 ms, with listing rows settling in staggered. While the drag hovers a panel's listing, an insertion gap opens between the entries at the pointer position — entries below it shift down and the panel grows by one row — showing exactly where the items will land. Dropping a folder into itself or a descendant, or into its current parent, is refused with a message and no job is created.
 
@@ -551,6 +555,49 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 - Cancelling with `Esc`, right-click or the **X** button always closes the overlay without starting an operation.
 - No normal window is opened; only the transparent full-screen overlay is shown for the attempt.
 
+### 4.19 Drawer
+
+The drawer ("Cajón" in Spanish) gathers files and folders from different folders, tabs and panes, to copy or move them all together. It only remembers paths: putting something in or taking it out never touches a file. It lives in memory, shared by every tab, and is empty after closing the app.
+
+**Where it is:** at the bottom, between the panes and the status bar and beside the sidebar. It slides in when an internal file drag starts, stays open while it holds something, and closes when it is empty. It looks like an open drawer: a front with a handle, and behind it the inside between two side walls. An empty drawer shows the inside and the handle, where a drag drops its files. With items, they stand behind the front as the same cards the drag preview uses, the thumbnail of the files that have one, such as pictures, videos and PDFs, and an icon for the rest, each under its name and with a `×` on its corner. It always looks like this: there is nothing to open or close. When they do not all fit, the wheel moves the row from anywhere on the drawer, front included, and adding something moves it to the new items. A long name is cut in the middle, so its extension stays, and the tooltip gives the full path. It takes its own space instead of floating, so it covers no row, the sidebar does not move, and the zone where a drag scrolls a view ends above it. With the system's reduced motion setting it fades in place.
+
+**Add:** drop a file drag on it, choose **Add to Drawer** in the context menu, or press `Ctrl+Alt+B`. During a search, the shortcut adds the result under the cursor. Items already there are not repeated, and items in the Trash are refused with a message.
+
+**Use:**
+- **Copy Here** and **Move Here** act on the active pane's folder.
+- Dragging the front takes the whole set to any drop target: a folder row, a cascade panel, a favorite, another pane, the background of the active pane, or another app. Dropping moves; `Ctrl` copies.
+- The `×` on the corner of a card takes that item out, and the `×` on the front clears the drawer. Neither deletes files.
+
+**Rules:**
+- All items go in one operation, with the usual conflict dialog, progress and cancellation (4.11, 4.13).
+- Copied items stay. After a move only the items that are really gone from their folder leave; the skipped, failed and cancelled ones stay.
+- An item that no longer exists is marked "No longer there" and skipped, without stopping the others.
+- Items already in the destination folder are skipped. If they all are, a message says so. A folder never goes inside itself.
+- When a folder and something inside it are both in the drawer, a move takes the folder with its contents.
+
+**Keyboard:** with nothing selected, `Ctrl+Alt+B` moves the keyboard to the `×` of the first item. `Tab` goes to the next ones and to the buttons, `Enter` or `Delete` on a `×` takes that item out of the drawer, and `Escape` returns to the files.
+
+**Acceptance criteria**
+- Gather files from two folders, open a third and choose Move Here: all arrive in one operation and the drawer closes.
+- Skip one conflict during that move: only the skipped item stays in the drawer.
+- Delete a gathered file elsewhere, then choose Copy Here: the others are copied and a message counts the missing one.
+
+### 4.20 Find duplicates (Free Up Space)
+
+- **Duplicates** is the third tab of Free Up Space. **Find Duplicates Here…**, in the context menu of a single folder and of a folder's empty space, opens the same tab on that folder and starts the search. Opened from the sidebar, the tab proposes Downloads (the home folder if there is none) and waits for **Search**. The folder is always visible and can be changed; a whole drive is searched only if the user picks it.
+- Only identical content counts: files are grouped by size, then by SHA-256 of their first 64 KiB, then by SHA-256 of the whole content. Names and dates never decide. Sets are listed with the ones that free the most space first.
+- Skipped: empty files, symbolic links and junctions, other mounted drives, hidden entries, and system folders directly under a drive root. Files kept only in the cloud (OneDrive placeholders) are never opened, so nothing is downloaded; the result says how many were left out, and how many items could not be read.
+- Several names of one file (hard links) count as one copy. A copy that still has other names says that removing it frees nothing, and the helpers below never choose it. On Windows only the names inside the searched folder are recognised.
+- Nothing is pre-selected. Copies are chosen one by one, with **Keep Only This** in a set, or in every set at once: keep the oldest, the newest, or those in a folder. Each copy shows its full path and date, and **Show in Folder** reveals it. Images have a thumbnail.
+- **Move to Trash** first reads the chosen copies and one remaining copy of each set again, in full. A set whose files changed, disappeared or could not be read is left alone and reported. The rest goes to the Trash as one ordinary operation (§4.8); there is no permanent delete here.
+- The core enforces that one copy of every set stays: the request for the Trash can only come from that check, whatever the UI asks.
+- Search and check run off the UI thread, show progress and can be cancelled; a cancelled search keeps what it had found, marked as incomplete. One search covers up to 500,000 files and lists up to 500 sets, and says so when it reaches either limit.
+
+**Acceptance criteria**
+- Files of equal size, or with an equal first block, but different content never share a set.
+- The last copy of a set cannot be chosen, and a request that includes every copy is refused by the core.
+- A copy edited between the search and Move to Trash leaves its whole set untouched.
+
 ---
 
 ## 5. Trash (view)
@@ -605,8 +652,8 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 - Content by selection:
   - **Image** (decodable by Rune, ≤ 100 MiB): scaled preview preserving aspect ratio, EXIF orientation applied, plus dimensions and size.
   - **Text** (UTF-8, ≤ 1 MiB): read-only, selectable first 64 KiB in a monospace font with a "Preview truncated" notice when truncated; binary content → metadata card.
-  - **Video/audio:** metadata card (duration, dimensions when known) with the type icon; frame preview is later.
-  - **PDF / office / archives:** metadata card + type icon (rich previews are later).
+  - **Video/audio, PDF, books, fonts:** the thumbnail of §2.4 scaled to the panel, plus the metadata card.
+  - **Office / archives:** metadata card + type icon (rich previews are later).
   - **Folder:** type icon, item count (async), modified time.
   - **Symlink:** target path plus the target's metadata when readable; broken target warning.
   - **Multi-selection:** `N items selected` summary with total size.
@@ -679,6 +726,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `keymap.override` | table | `{}` | Action → chord overrides (docs/shortcuts.md). |
 
 - Changes apply immediately where safe; language changes apply after the dialog closes (no restart).
+- **Updates** shows the updater state, a button to check now (or to restart into a downloaded version, disabled while file operations run), and two options: download updates automatically and install when closing. They apply at once and are kept by the updater next to the executable, not in `config.toml`. A copy that does not update itself (system package, AppImage, portable executable or source build) says so instead.
 - "Reset to defaults" per section with confirmation.
 - "Set as default file manager" is a button, not a toggle, with a confirmation (§11).
 - Config parse errors are shown with file/line and the app falls back to defaults for the broken keys.
@@ -773,7 +821,7 @@ Explicitly **not** in v1:
 - More than two panes per tab, tab tear-out windows, restoring multiple windows.
 - Pause/resume of jobs and resuming interrupted copies.
 - In-app keymap editor (config-file overrides only) and Vim keymap preset.
-- Rich previews (PDF, office, video frames, archives).
+- Rich previews (paged PDF, office, archives).
 - Drag out of the Trash, drag tabs between windows.
 - Mobile and web targets.
 - Following the system UI language automatically (English is the default; Spanish is selectable).

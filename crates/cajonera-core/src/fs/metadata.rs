@@ -45,7 +45,7 @@ fn fill_metadata_inner(
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
             let kind = kind_of(metadata.file_type());
-            let mime = extension_mime(path, kind);
+            let mime = sized_mime(path, kind, metadata.len());
             let update = MetaUpdate {
                 id,
                 size: (kind == EntryKind::File).then_some(metadata.len()),
@@ -120,6 +120,31 @@ fn icon_name(_path: &Path, _mime: &Option<MimeInfo>) -> Option<String> {
     None
 }
 
+/// The extension MIME, except for extensions two formats share. Their sizes are so far
+/// apart that telling them needs no read, which would also download cloud files.
+fn sized_mime(path: &Path, kind: EntryKind, size: u64) -> Option<MimeInfo> {
+    /// Larger than any TypeScript source, smaller than seconds of recorded video.
+    const MIN_STREAM: u64 = 4 * 1024 * 1024;
+    /// Larger than any key, smaller than an empty Keynote presentation.
+    const MIN_KEYNOTE: u64 = 32 * 1024;
+
+    let ext = path.extension().and_then(|ext| ext.to_str());
+    let mime = match ext.map(str::to_ascii_lowercase).as_deref() {
+        Some("ts" | "mts" | "cts") if size >= MIN_STREAM => "video/mp2t",
+        Some("ts" | "mts" | "cts") => "text/typescript",
+        Some("key") if size >= MIN_KEYNOTE => "application/vnd.apple.keynote",
+        Some("key") => "application/x-pem-key",
+        _ => return extension_mime(path, kind),
+    };
+    if kind != EntryKind::File {
+        return extension_mime(path, kind);
+    }
+    Some(MimeInfo {
+        mime: mime.to_owned(),
+        source: MimeSource::Extension,
+    })
+}
+
 /// Extension-only MIME: instant and never reads file contents.
 pub fn extension_mime(path: &Path, kind: EntryKind) -> Option<MimeInfo> {
     let mime = match kind {
@@ -158,6 +183,24 @@ mod tests {
             "inode/directory"
         );
         assert!(extension_mime(Path::new("a/no-extension"), EntryKind::File).is_none());
+    }
+
+    #[test]
+    fn extensions_with_two_meanings_are_told_apart_by_size() {
+        let mime = |name: &str, kind, size| sized_mime(Path::new(name), kind, size).unwrap().mime;
+        assert_eq!(mime("main.ts", EntryKind::File, 9_000), "text/typescript");
+        assert_eq!(mime("tv.TS", EntryKind::File, 900_000_000), "video/mp2t");
+        assert_eq!(mime("00001.mts", EntryKind::File, 90_000_000), "video/mp2t");
+        assert_eq!(
+            mime("server.key", EntryKind::File, 1_704),
+            "application/x-pem-key"
+        );
+        assert_eq!(
+            mime("talk.key", EntryKind::File, 700_000),
+            "application/vnd.apple.keynote"
+        );
+        assert_eq!(mime("folder.ts", EntryKind::Dir, 0), "inode/directory");
+        assert_eq!(mime("notes.txt", EntryKind::File, 90_000_000), "text/plain");
     }
 
     #[test]

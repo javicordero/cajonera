@@ -83,8 +83,15 @@ impl BreadcrumbsView {
     }
 
     /// Split the trail into the root, the hidden middle and the tail that stays visible.
-    pub fn visible_parts(&self) -> (Option<&Segment>, Vec<&Segment>, Vec<&Segment>) {
+    /// `collapsed` keeps only the current folder.
+    pub fn visible_parts(
+        &self,
+        collapsed: bool,
+    ) -> (Option<&Segment>, Vec<&Segment>, Vec<&Segment>) {
         let n = self.segments.len();
+        if collapsed && let Some((current, ancestors)) = self.segments.split_last() {
+            return (None, ancestors.iter().collect(), vec![current]);
+        }
         let limit = self.limit();
         if n <= limit {
             return (None, Vec::new(), self.segments.iter().collect());
@@ -136,14 +143,15 @@ impl BreadcrumbsView {
     }
 }
 
-/// The path bar: breadcrumbs with an overflow menu, or the editable field.
-pub fn breadcrumbs(m: &BreadcrumbsView, appearance: theme::Appearance) -> El {
+/// The path bar: breadcrumbs with an overflow menu, or the editable field. `collapsed`
+/// moves every ancestor into the menu.
+pub fn breadcrumbs(m: &BreadcrumbsView, collapsed: bool, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     if let Some(edit) = &m.editing {
         return path_field(edit, appearance);
     }
 
-    let (root, hidden, tail) = m.visible_parts();
+    let (root, hidden, tail) = m.visible_parts(collapsed);
     // One Tab stop for the whole trail: Left/Right rove the segments, so a deep path
     // never floods the window's tab order.
     let mut trail = row()
@@ -161,13 +169,16 @@ pub fn breadcrumbs(m: &BreadcrumbsView, appearance: theme::Appearance) -> El {
         trail = trail.child(txt("/", TYPE_BODY, p.text_muted.ink()));
     }
 
-    if !hidden.is_empty() {
-        trail = trail.child(chevron(p.text_muted.ink()));
+    let folded = !hidden.is_empty();
+    if folded {
+        if root.is_some() {
+            trail = trail.child(chevron(p.text_muted.ink()));
+        }
         trail = trail.child(overflow(hidden, m.overflow_open, appearance));
     }
 
     for (i, s) in tail.iter().enumerate() {
-        if i > 0 || root.is_some() {
+        if i > 0 || folded || root.is_some() {
             trail = trail.child(chevron(p.text_muted.ink()));
         }
         trail = trail.child(segment(s, i + 1, m.active_pane, appearance));
@@ -179,25 +190,27 @@ pub fn breadcrumbs(m: &BreadcrumbsView, appearance: theme::Appearance) -> El {
             .child(virtual_kind_segment(kind_label, m.active_pane, appearance));
     }
 
+    // Sized by the trail: the row narrows only once the search field has.
     row()
         .key("breadcrumbs-row")
-        .grow(1.0)
-        .min_w(0.0)
+        .shrink()
+        .min_w(72.0)
         .h(metrics::BREADCRUMB)
-        .gap(2.0)
         .center_y()
         .child(trail)
-        .child(
-            el().key("breadcrumbs/edit-target")
-                .grow(1.0)
-                .h_full()
-                .role("button")
-                .label(t("nav.path.edit"))
-                .on_press(|s: &mut AppState, tx: &mut Tx| {
-                    s.toggle_path_edit();
-                    tx.focus("path-field", true);
-                }),
-        )
+}
+
+/// The empty space after the trail: a press there edits the path.
+pub fn edit_target() -> El {
+    el().key("breadcrumbs/edit-target")
+        .grow(1.0)
+        .h(metrics::BREADCRUMB)
+        .role("button")
+        .label(t("nav.path.edit"))
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.toggle_path_edit();
+            tx.focus("path-field", true);
+        })
 }
 
 fn chevron(color: rune::Color) -> El {
@@ -234,6 +247,8 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
     let mut seg = row()
         .key(format!("crumb/{index}/{}", s.id))
         .h(metrics::SEGMENT)
+        // Ancestors give way first: the current folder is the last to be cut.
+        .shrink_by(if s.current { 1.0 } else { 100.0 })
         .px(6.0)
         .gap(4.0)
         .center_y()
@@ -266,9 +281,9 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
                     ],
                 };
                 tx.focus_when_shown("menu/copy-path", true);
-                st.shell.overlays.menu = Some(menu);
-                st.shell.overlays.menu_point = Some((press.x, press.y));
-                st.shell.overlays.menu_trigger = Some(trigger.clone());
+                st.shell
+                    .overlays
+                    .open_menu(menu, Some((press.x, press.y)), Some(trigger.clone()));
             }
         });
     if s.home {

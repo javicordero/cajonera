@@ -238,7 +238,7 @@ macro_rules! palette {
             $( pub $field: Color, )+
         }
 
-        /// "Cajonera Dark" - the default palette.
+        /// "Cajonera Dark" - the base dark palette.
         pub const DARK: Palette = Palette { $( $field: Color::from_hex($dark), )+ };
 
         /// "Cajonera Dark Gray" - neutral charcoal gray dark palette.
@@ -561,17 +561,17 @@ pub const SCRIM_STRONG: f32 = 0.55;
 // Theme selection
 // ---------------------------------------------------------------------------
 
-/// The user's theme setting: Dark (default), Dark Gray, Light, or follow the system.
+/// The user's theme setting: follow the system (default), Dark, Dark Gray or Light.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeMode {
-    /// "Cajonera Dark" - the product default.
-    #[default]
+    /// "Cajonera Dark".
     Dark,
     /// "Cajonera Dark Gray" - neutral charcoal dark theme.
     DarkGray,
     /// "Cajonera Light".
     Light,
     /// Follow the OS appearance.
+    #[default]
     System,
 }
 
@@ -738,8 +738,8 @@ mod tests {
     }
 
     #[test]
-    fn theme_mode_resolves_with_dark_default() {
-        assert_eq!(ThemeMode::default(), ThemeMode::Dark);
+    fn theme_mode_follows_the_system_by_default() {
+        assert_eq!(ThemeMode::default(), ThemeMode::System);
         assert_eq!(ThemeMode::Dark.resolve(false), Appearance::Dark);
         assert_eq!(ThemeMode::Light.resolve(true), Appearance::Light);
         assert_eq!(ThemeMode::System.resolve(true), Appearance::Dark);

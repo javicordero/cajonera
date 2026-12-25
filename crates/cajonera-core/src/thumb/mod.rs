@@ -17,10 +17,13 @@
 //! reads environment variables.
 
 mod cache;
+mod child;
 mod decode;
+mod document;
 mod key;
 mod queue;
 mod service;
+mod video;
 
 pub use crate::events::{ThumbClass, ThumbKey};
 pub use cache::{
@@ -30,11 +33,21 @@ pub use cache::{
 pub use decode::{
     DEFAULT_MAX_DIMENSION, DEFAULT_MAX_PIXELS, DEFAULT_MAX_SOURCE_BYTES, DecodeLimits,
     RenderedThumb, ThumbError, probe_image_dimensions, probe_image_dimensions_batch,
-    render_backdrop, render_thumbnail,
+    rasterize_bundled_svg, render_backdrop, render_thumbnail,
 };
+pub use document::DocumentKind;
 pub use key::CODEC_VERSION;
 pub use queue::{PushOutcome, ThumbPriority, ThumbQueue, ThumbRequest};
 pub use service::{
     MAX_WORKERS, NegativeCache, Renderer, ThumbFallback, ThumbOutcome, ThumbResult, ThumbService,
     ThumbServiceConfig, png_dimensions,
 };
+pub use video::is_video_path;
+
+/// Whether the service can show the content of `path`: images by MIME type, videos and
+/// documents by extension.
+pub fn has_thumbnail(path: &std::path::Path, mime: Option<&str>) -> bool {
+    is_video_path(path)
+        || DocumentKind::of(path).is_some()
+        || mime.is_some_and(|mime| mime.starts_with("image/"))
+}

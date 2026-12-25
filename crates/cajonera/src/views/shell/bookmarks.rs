@@ -223,9 +223,9 @@ pub fn open_collection_menu(
         },
     ];
     tx.focus_when_shown("menu/rename-collection", true);
-    s.shell.overlays.menu = Some(MenuView { title: None, items });
-    s.shell.overlays.menu_point = Some(point);
-    s.shell.overlays.menu_trigger = Some(trigger);
+    s.shell
+        .overlays
+        .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
 }
 
 /// Open the Add Bookmark modal dialog, pre-filling the active collection if any.

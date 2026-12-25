@@ -961,7 +961,7 @@ fn parent_relative(root: &std::path::Path, hit: &cajonera_core::SearchHit) -> Op
 /// A hit seen as a listing entry, so result rows reuse the main view's
 /// themed/thumbnail/placeholder icon logic. The MIME type is guessed from
 /// the path extension, mirroring how core metadata builds it.
-fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
+pub(super) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
     let mime_text = match hit.kind {
         cajonera_core::EntryKind::Dir => Some("inode/directory".to_owned()),
         cajonera_core::EntryKind::Symlink => Some("inode/symlink".to_owned()),
@@ -1078,29 +1078,34 @@ pub(super) fn context_menu(
     window_height: f32,
     appearance: theme::Appearance,
 ) -> El {
-    let p = appearance.palette();
     let max_h = if window_height > 0.0 {
         (window_height - 24.0).max(200.0)
     } else {
         520.0
     };
-    let mut m = col()
-        .key("overlay/menu")
-        // Content-sized (at least the classic 240pt): the widest
-        // label+shortcut row decides, so no item clips its shortcut.
-        .min_w(240.0)
-        .padding(4.0)
-        .radius(theme::RADIUS_LG)
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .role("menu")
-        // A menu is a modal popup: Escape and outside presses dismiss it, focus is
-        // trapped inside, and it hands focus back to its trigger when it closes.
-        .modal(true, |s: &mut AppState| s.shell.overlays.menu = None);
+    let mut m = menu_surface(menu, appearance, Some(max_h), |index, item| {
+        let row = menu_item(item, appearance, index, menu.has_checks());
+        if item.separator {
+            return row;
+        }
+        let action = item.action;
+        let target = item.target.clone();
+        let arg = item.arg.clone();
+        row.on_press(move |s: &mut AppState, tx: &mut Tx| {
+            // Close first: an action may open a dialog in the same change, and
+            // that dialog (not the menu trigger) keeps focus. The anchor is
+            // kept for a follow-up submenu (Open with).
+            s.shell.overlays.menu = None;
+            run_menu_cmd_on(s, action, target.as_deref(), arg.as_deref(), tx);
+        })
+    })
+    // A menu is a modal popup: Escape and outside presses dismiss it, focus is
+    // trapped inside, and it hands focus back to its trigger when it closes.
+    .modal(true, |s: &mut AppState| s.shell.overlays.menu = None);
     if let Some(trigger) = trigger {
         m = m.focus_return(trigger);
     }
-    m = match point {
+    match point {
         // Anchored to the 1pt trigger the layout renders at the press
         // point: Rune flips and shift-clamps it inside the window.
         Some(_) => m.anchored("menu-anchor", rune::Side::Bottom, rune::Align::Start, 0.0),
@@ -1110,40 +1115,126 @@ pub(super) fn context_menu(
             Some(8.0),
             None,
         ),
-    };
+    }
+}
+
+/// Narrowest menu, in points.
+const MENU_MIN_W: f32 = 240.0;
+/// Padding between the menu surface and its items.
+const MENU_PAD: f32 = 4.0;
+/// Gap between items.
+const MENU_GAP: f32 = 1.0;
+/// Height of a separator row.
+const MENU_SEPARATOR_H: f32 = 9.0;
+/// Item padding at the start edge, and vertical padding of the title.
+const MENU_ITEM_PAD: f32 = 8.0;
+/// Item padding at the end edge: wider than the 10pt scroll bar strip, so the bar
+/// never covers a shortcut.
+const MENU_ITEM_PAD_END: f32 = 12.0;
+/// Leading slot for the check mark, only in menus with a checked item.
+const MENU_CHECK_W: f32 = 11.0;
+
+/// The menu's opaque surface with its title and scrolling items, shared by the
+/// in-window menu and the native popup. `max_h` caps the items; None lets them
+/// fill whatever height the surface gets.
+pub(super) fn menu_surface(
+    menu: &MenuView,
+    appearance: theme::Appearance,
+    max_h: Option<f32>,
+    item: impl Fn(usize, &MenuItemView) -> El,
+) -> El {
+    let p = appearance.palette();
+    let mut m = col()
+        .key("overlay/menu")
+        // Content-sized (at least the classic 240pt): the widest
+        // label+shortcut row decides, so no item clips its shortcut.
+        .min_w(MENU_MIN_W)
+        .padding(MENU_PAD)
+        .radius(theme::RADIUS_LG)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .role("menu");
     if let Some(title) = &menu.title {
         m = m.child(
             txt(title.clone(), TYPE_MICRO, p.text_muted.ink())
-                .px(8.0)
+                .px(MENU_ITEM_PAD)
                 .py(4.0),
         );
     }
     // Keep the scroll area strictly inside the opaque menu surface so the
     // scrollbar wrapper never makes the outer popup background transparent.
-    let items = col()
-        .key("overlay/menu/items")
-        .gap(1.0)
-        .max_h(max_h)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .children(
-            menu.items
-                .iter()
-                .enumerate()
-                .map(|(index, item)| menu_item(item, appearance, index)),
-        )
-        .scroll_bar_styled(p.scroll_bar_style());
-    m.child(items)
+    let mut items = col().key("overlay/menu/items").gap(MENU_GAP);
+    items = match max_h {
+        Some(max_h) => items.max_h(max_h),
+        None => items.w_full().grow(1.0).min_h(0.0),
+    };
+    m.child(
+        items
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .children(
+                menu.items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| item(index, entry)),
+            )
+            .scroll_bar_styled(p.scroll_bar_style()),
+    )
 }
 
-pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance, index: usize) -> El {
+/// Natural size of `menu` as [`menu_surface`] lays it out: a native popup needs it
+/// before its first frame.
+pub(super) fn menu_size(menu: &MenuView) -> (f32, f32) {
+    let width_of = |text: &str, style| rune::text::measure(text, &[], style, None).0;
+    let mut width = 0.0_f32;
+    let mut height = MENU_PAD * 2.0;
+    if let Some(title) = &menu.title {
+        width = width_of(title, TYPE_MICRO.rune()) + MENU_ITEM_PAD * 2.0;
+        height += TYPE_MICRO.line_height + 8.0;
+    }
+    height += menu.items.len().saturating_sub(1) as f32 * MENU_GAP;
+    for item in &menu.items {
+        if item.separator {
+            height += MENU_SEPARATOR_H;
+            continue;
+        }
+        height += metrics::SIDEBAR_ROW;
+        let mut row = MENU_ITEM_PAD
+            + if menu.has_checks() {
+                MENU_CHECK_W + MENU_ITEM_PAD
+            } else {
+                0.0
+            }
+            + width_of(&item.label, TYPE_BODY.rune())
+            + MENU_ITEM_PAD_END;
+        if let Some(shortcut) = &item.shortcut {
+            row += MENU_ITEM_PAD + width_of(shortcut, TYPE_MICRO.rune().mono());
+        }
+        width = width.max(row);
+    }
+    // Whole points: a fraction lost to rounding would ellipsize the widest label.
+    (
+        (width + MENU_PAD * 2.0).ceil().max(MENU_MIN_W),
+        height.ceil(),
+    )
+}
+
+/// One menu row, without its press handler: the in-window menu and the native
+/// popup run against different state types. `checks` keeps the labels aligned with
+/// the menu's checked items.
+pub(super) fn menu_item(
+    item: &MenuItemView,
+    appearance: theme::Appearance,
+    index: usize,
+    checks: bool,
+) -> El {
     let p = appearance.palette();
     if item.separator {
         return row()
             .key(format!("menu/separator-{index}"))
-            .h(9.0)
-            .px(8.0)
+            .h(MENU_SEPARATOR_H)
+            .px(MENU_ITEM_PAD)
             .center_y()
             .child(super::hairline(p.border_subtle.ink()));
     }
@@ -1157,8 +1248,9 @@ pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance, inde
     let mut row = row()
         .key(format!("menu/{}", item.key))
         .h(metrics::SIDEBAR_ROW)
-        .px(8.0)
-        .gap(8.0)
+        .pl(MENU_ITEM_PAD)
+        .pr(MENU_ITEM_PAD_END)
+        .gap(MENU_ITEM_PAD)
         .center_y()
         .radius(theme::RADIUS_SM)
         .focusable(item.enabled)
@@ -1167,27 +1259,17 @@ pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance, inde
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_fill(p.selection.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press({
-            let action = item.action;
-            let target = item.target.clone();
-            let arg = item.arg.clone();
-            move |s: &mut AppState, tx: &mut Tx| {
-                // Close first: an action may open a dialog in the same change, and
-                // that dialog (not the menu trigger) keeps focus. The anchor is
-                // kept for a follow-up submenu (Open with).
-                s.shell.overlays.menu = None;
-                run_menu_cmd_on(s, action, target.as_deref(), arg.as_deref(), tx);
-            }
-        });
+        .focus_ring(2.0, 1.0, p.focus_ring.ink());
     if !item.enabled {
         row = row.disabled(true);
     }
-    row = row.child(if item.checked {
-        txt("✓", TYPE_MICRO, p.accent.ink())
-    } else {
-        el().size(11.0, 14.0)
-    });
+    if checks {
+        row = row.child(if item.checked {
+            txt("✓", TYPE_MICRO, p.accent.ink())
+        } else {
+            el().size(MENU_CHECK_W, 14.0)
+        });
+    }
     row = row.child(
         txt(item.label.clone(), TYPE_BODY, fg.ink())
             .grow(1.0)

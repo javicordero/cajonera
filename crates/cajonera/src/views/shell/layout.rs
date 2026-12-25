@@ -8,6 +8,8 @@ use super::overlays::{
     name_dialog_overlay, search_results_body, task_center, toasts,
 };
 use super::*;
+use std::rc::Rc;
+
 use rune_kit::ScrollBar as _;
 
 /// The root shell view: tab strip, body and status bar, with every overlay rendered last
@@ -69,12 +71,29 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         body = body.child(sidebar::sidebar(s, &m.sidebar, appearance));
         body = body.child(split_divider(appearance, "sidebar"));
     }
-    body = body.child(main_area(s, m, appearance));
+    let mut work = row()
+        .key("shell/work")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(main_area(s, m, appearance));
     if m.inspector_open && !m.narrow {
-        body = body.child(split_divider(appearance, "inspector"));
-        body = body.child(inspector(s, m, appearance));
+        work = work.child(split_divider(appearance, "inspector"));
+        work = work.child(inspector(s, m, appearance));
     }
-    root = root.child(body);
+    // The drawer takes its own space beside the sidebar. It never covers a row, the
+    // edge where a drag scrolls a view ends above it, and the sidebar stays put.
+    let mut area = col()
+        .key("shell/area")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(work);
+    if crate::drawer::visible(s) {
+        area = area.child(drawer::view(s, appearance));
+    }
+    root = root.child(body.child(area));
 
     let mut status = m.status.clone();
     if let Some(files) = s.files_pane() {
@@ -101,7 +120,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if m.overlays.layouts_open {
         root = root.child(toolbar::layouts_popover(s, appearance));
     }
-    if let Some(menu) = &m.overlays.menu {
+    if let Some(menu) = &m.overlays.menu
+        && s.floating_menu.draws_in_window(m.overlays.menu_serial)
+    {
         if let Some((x, y)) = m.overlays.menu_point {
             root = root.child(el().key("menu-anchor").absolute(x, y).size(1.0, 1.0));
         }
@@ -109,7 +130,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             menu,
             m.overlays.menu_point,
             m.overlays.menu_trigger.as_deref(),
-            s.window_height.get(),
+            s.window_size.get().1,
             appearance,
         ));
     }
@@ -318,6 +339,9 @@ fn split_divider_horizontal(appearance: theme::Appearance, id: String) -> El {
         .child(el().w_full().h(1.0).fill(p.border_subtle.ink()))
 }
 
+/// Travel of a touchpad, in points, that zooms icons as much as one wheel notch.
+const TOUCHPAD_NOTCH: f32 = 40.0;
+
 pub(super) fn pane_view(
     s: &AppState,
     pane: &PaneView,
@@ -339,6 +363,12 @@ pub(super) fn pane_view(
         .clip_soft(0.0)
         .animate_layout()
         .frame_motion(rune::tok::motion::REFLOW)
+        .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
+            let room = toolbar::Room::for_width(rect[2]);
+            if s.pane_room.get(&id) != Some(&room) {
+                s.pane_room.insert(id, room);
+            }
+        })
         .transition(rune::Transition::opacity())
         .transition_motion(
             rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
@@ -409,6 +439,7 @@ pub(super) fn pane_view(
     view = view.child(toolbar::toolbar(
         &pane.toolbar,
         s.recursive_search,
+        s.pane_room.get(&id).copied().unwrap_or_default(),
         appearance,
     ));
     if !searching {
@@ -465,6 +496,11 @@ pub(super) fn pane_content(
             PaneLoadState::Ready => empty_state(appearance),
         }
     };
+    // The active pane takes no drag of its own rows, only what comes from the drawer.
+    let drawer_drop_dir = (pane.active && s.search.is_none())
+        .then(|| s.pane(cajonera_core::PaneId(pane.id)))
+        .flatten()
+        .map(|p| p.nav.current.clone());
     let inactive_drop_dir = if !pane.active {
         s.pane(cajonera_core::PaneId(pane.id))
             .map(|p| p.nav.current.clone())
@@ -479,6 +515,33 @@ pub(super) fn pane_content(
         .child(body);
     if !theme::custom().translucent() {
         content = content.fill(p.bg.ink());
+    }
+    // Rows and tiles handle their own right click, so this one only sees empty
+    // space: it deselects, as a left click there does, and opens the folder menu.
+    let pane_id = pane.id;
+    content = content.on_secondary_press(move |s: &mut AppState, press, tx| {
+        activate_pane(s, pane_id);
+        if let Some(files) = s.files.get_mut(&cajonera_core::PaneId(pane_id)) {
+            files.files_mut().selection.none();
+        }
+        open_context_menu(s, Some((press.x, press.y)), tx);
+    });
+    let icons = s
+        .files
+        .get(&cajonera_core::PaneId(pane_id))
+        .is_some_and(|files| files.mode() == cajonera_core::ViewMode::Grid);
+    if icons {
+        content = content.on_wheel(|s: &mut AppState, wheel: rune::WheelEvent, _tx| {
+            let mods = wheel.mods;
+            if !(mods.ctrl || mods.cmd) || mods.alt || mods.shift {
+                return false;
+            }
+            s.zoom_icons(wheel.ticks.unwrap_or(wheel.dy / TOUCHPAD_NOTCH));
+            true
+        });
+    }
+    if let Some(dir) = drawer_drop_dir {
+        content = drawer::pane_target(s, content, dir, &p);
     }
     if let Some(dir) = inactive_drop_dir {
         let accept_dir = dir.clone();
@@ -560,12 +623,12 @@ pub(super) fn inactive_files_view(
             return files::photos::render(s, files.files(), files.entries(), pane.id, false);
         }
         cajonera_core::ViewMode::List => {
-            return inactive_list_view(pane.id, count, version, appearance);
+            return inactive_list_view(files, pane.id, count, version, appearance);
         }
         cajonera_core::ViewMode::Details => {}
     }
 
-    let row_h = 28.0;
+    let row_h = INACTIVE_DETAILS_ROW;
     let mut rows = col()
         .key(format!("pane/{}/files/rows", pane.id))
         .w_full()
@@ -595,28 +658,26 @@ pub(super) fn inactive_files_view(
         .h_full()
         .min_h(0.0)
         .child(inactive_header(appearance, narrow))
-        .child(
-            col()
-                .key(format!("pane/{}/files/viewport", pane.id))
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(rows)
-                .scroll_bar_styled(appearance.palette().scroll_bar_style()),
-        )
+        .child(inactive_viewport(
+            files,
+            pane.id,
+            "files",
+            rows,
+            &DETAILS_BAND,
+            row_hits(row_h),
+            appearance,
+        ))
 }
 
 fn inactive_list_view(
+    files: &files::FilesPane,
     pane_id: u32,
     count: usize,
     version: u64,
     appearance: theme::Appearance,
 ) -> El {
     let id = cajonera_core::PaneId(pane_id);
-    let row_h = 26.0;
+    let row_h = INACTIVE_LIST_ROW;
     let mut rows = col()
         .key(format!("pane/{pane_id}/files/list/rows"))
         .w_full()
@@ -642,22 +703,18 @@ fn inactive_list_view(
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(
-            col()
-                .key(format!("pane/{pane_id}/files/list/viewport"))
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(rows)
-                .scroll_bar_styled(appearance.palette().scroll_bar_style()),
-        )
+        .child(inactive_viewport(
+            files,
+            pane_id,
+            "files/list",
+            rows,
+            &LIST_BAND,
+            row_hits(row_h),
+            appearance,
+        ))
 }
 
 fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme::Appearance) -> El {
-    use std::rc::Rc;
     let id = cajonera_core::PaneId(pane_id);
     let icon_size = files.files().grid.icon_size;
     let cell = icon_size.cell();
@@ -682,11 +739,16 @@ fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme:
     let offsets_key = Rc::clone(&data.offsets);
     let offsets_build = Rc::clone(&data.offsets);
     let labels_build = Rc::clone(&data.labels);
+    let groups = Rc::clone(&data.groups);
+    let hits: BandHits = Rc::new(move |rect, width, _count| {
+        let cols = files::grid_cols(width, cell);
+        files::grid::marquee_hits(rect, cols, (cell, cell), &groups)
+    });
 
     let mut grid = col()
         .key(format!("pane/{pane_id}/files/grid/rows"))
         .w_full()
-        .gap(4.0)
+        .gap(files::grid::TILE_GAP)
         .virtual_grid_sections(
             sections,
             (cell, cell),
@@ -730,18 +792,219 @@ fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme:
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(
-            col()
-                .key(format!("pane/{pane_id}/files/grid/viewport"))
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(grid)
-                .scroll_bar_styled(appearance.palette().scroll_bar_style()),
-        )
+        .child(inactive_viewport(
+            files,
+            pane_id,
+            "files/grid",
+            grid,
+            &GRID_BAND,
+            hits,
+            appearance,
+        ))
+}
+
+/// Where one view of an inactive pane keeps its rubber band and its viewport size. Both are
+/// the active view's own, so they carry over when the pane takes the keyboard.
+struct BandSlot {
+    marquee: fn(&files::FilesState) -> &files::grid::Marquee,
+    marquee_mut: fn(&mut files::FilesState) -> &mut files::grid::Marquee,
+    viewport_h: fn(&files::FilesState) -> f32,
+    note_viewport: fn(&mut files::FilesState, f32, f32),
+}
+
+const DETAILS_BAND: BandSlot = BandSlot {
+    marquee: |files| &files.details.marquee,
+    marquee_mut: |files| &mut files.details.marquee,
+    viewport_h: |files| files.details.viewport_h,
+    note_viewport: |files, w, h| {
+        files.details.update_layout(w, h);
+    },
+};
+
+const LIST_BAND: BandSlot = BandSlot {
+    marquee: |files| &files.list.marquee,
+    marquee_mut: |files| &mut files.list.marquee,
+    viewport_h: |files| files.list.viewport_h,
+    note_viewport: |files, _w, h| {
+        files.list.update_viewport(h);
+    },
+};
+
+const GRID_BAND: BandSlot = BandSlot {
+    marquee: |files| &files.grid.marquee,
+    marquee_mut: |files| &mut files.grid.marquee,
+    viewport_h: |files| files.grid.viewport.1,
+    note_viewport: |files, w, h| files.grid.viewport = (w, h),
+};
+
+/// The entries under a band, from its rectangle, the listing's width and the entry count.
+type BandHits = Rc<dyn Fn(files::grid::MarqueeRect, f32, usize) -> Vec<usize>>;
+
+fn row_hits(row_h: f32) -> BandHits {
+    Rc::new(move |mut rect, _width, count| {
+        // A level drag has no height but still crosses its row.
+        rect.h = rect.h.max(1.0);
+        files::grid::row_marquee_hits(rect, row_h, count)
+    })
+}
+
+/// Starts a rubber band from `el` in a pane without the keyboard. The pane is activated on
+/// release: doing it earlier would swap the view under the pointer. `top` is where a row
+/// sits in the listing, or None for the listing's own empty space.
+fn inactive_band(
+    el: El,
+    pane: u32,
+    slot: &'static BandSlot,
+    hits: BandHits,
+    top: Option<f32>,
+) -> El {
+    let id = cajonera_core::PaneId(pane);
+    // A vertical finger drag still scrolls the listing.
+    el.touch_drag_axis(true)
+        .on_drag(move |s: &mut AppState, d, tx| {
+            let Some(files) = s.files.get_mut(&id) else {
+                return;
+            };
+            let (state, entries) = files.split_mut();
+            let band = (slot.marquee_mut)(state);
+            let rect = match d.phase {
+                rune::Phase::Down => {
+                    let mods = d.press_mods();
+                    band.begin_on_entry(
+                        d.start_x,
+                        top.unwrap_or_default() + d.start_y,
+                        mods.ctrl || mods.cmd,
+                    );
+                    None
+                }
+                rune::Phase::Move => {
+                    band.drag_by(d.dx, d.dy);
+                    band.rect()
+                }
+                rune::Phase::Up => band.finish(),
+            };
+            let additive = band.is_additive();
+            if let Some(rect) = rect {
+                let paths: Vec<PathBuf> = hits(rect, d.w, entries.len())
+                    .into_iter()
+                    .filter_map(|i| entries.get(i).map(|entry| entry.path.clone()))
+                    .collect();
+                state.selection.set_paths(paths, additive);
+            }
+            // A click on a row runs the row's own press, which activates the pane.
+            if d.phase == rune::Phase::Up && (rect.is_some() || top.is_none()) {
+                activate_in_place(s, id, tx);
+            }
+        })
+}
+
+/// The scrolling listing of a pane without the keyboard, with its rubber band.
+fn inactive_viewport(
+    files: &files::FilesPane,
+    pane: u32,
+    key: &str,
+    rows: El,
+    slot: &'static BandSlot,
+    hits: BandHits,
+    appearance: theme::Appearance,
+) -> El {
+    let p = appearance.palette();
+    let id = cajonera_core::PaneId(pane);
+    let state = files.files();
+    let marquee = (slot.marquee)(state);
+    let mut content = col()
+        .key(format!("pane/{pane}/{key}/content"))
+        .w_full()
+        .min_h((slot.viewport_h)(state).max(0.0))
+        .frame_motion(rune::Anim::INSTANT)
+        .child(rows);
+    content = inactive_band(content, pane, slot, hits, None);
+    if let Some(rect) = marquee.rect() {
+        content = content.child(
+            el().key(format!("pane/{pane}/{key}/marquee"))
+                .pin(Some(rect.x), Some(rect.y), None, None)
+                .size(rect.w.max(1.0), rect.h.max(1.0))
+                .radius(2.0)
+                .fill(p.accent.ink().alpha(0.16))
+                .border(1.0, p.accent.ink())
+                .paint_order(10)
+                .a11y_hidden(),
+        );
+    }
+    let band_scroll = marquee.scroll();
+    col()
+        .key(format!("pane/{pane}/{key}/viewport"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .on_scroll_offset(move |at: rune::ScrollPos| band_scroll.set(at.offset[1]))
+        .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
+            if let Some(files) = s.files.get_mut(&id) {
+                (slot.note_viewport)(files.files_mut(), rect[2], rect[3]);
+            }
+        })
+        .child(content)
+        .scroll_bar_styled(p.scroll_bar_style())
+}
+
+/// Activates a pane from its own listing. The active view is another element, which would
+/// open at the top, so it is scrolled to where this one was.
+fn activate_in_place(s: &mut AppState, pane: cajonera_core::PaneId, tx: &mut Tx) {
+    use cajonera_core::ViewMode;
+    tx.animated();
+    let place = s.files.get(&pane).and_then(|pane| {
+        let files = pane.files();
+        // Rows follow the density setting only in the active view.
+        let (key, slot, scale) = match pane.mode() {
+            ViewMode::Details => (
+                "files/details/viewport",
+                &DETAILS_BAND,
+                files.density.details_row() / INACTIVE_DETAILS_ROW,
+            ),
+            ViewMode::List => (
+                "files/list/viewport",
+                &LIST_BAND,
+                files.density.list_row() / INACTIVE_LIST_ROW,
+            ),
+            ViewMode::Grid => ("files/grid/viewport", &GRID_BAND, 1.0),
+            ViewMode::Photos => return None,
+        };
+        Some((key, (slot.marquee)(files).scroll().get() * scale))
+    });
+    let was_active = s.active_pane_id() == Some(pane);
+    activate_pane(s, pane.0);
+    if let Some((key, y)) = place
+        && !was_active
+    {
+        tx.scroll_to_y(key, y);
+    }
+}
+
+/// Row heights of a pane without the keyboard.
+const INACTIVE_DETAILS_ROW: f32 = 28.0;
+const INACTIVE_LIST_ROW: f32 = 26.0;
+
+/// A click on a row of a pane without the keyboard: activates the pane and selects.
+fn press_inactive_entry(
+    s: &mut AppState,
+    pane: cajonera_core::PaneId,
+    path: &std::path::Path,
+    tx: &mut Tx,
+) {
+    activate_in_place(s, pane, tx);
+    if tx.mods() == rune::Mods::NONE {
+        s.inactive_click = Some((pane, path.to_path_buf(), std::time::Instant::now()));
+    }
+    if let Some(files) = s.files.get_mut(&pane) {
+        let mods = tx.mods();
+        let (state, entries) = files.split_mut();
+        if entries.iter().any(|entry| entry.path == path) {
+            state.selection.click(path, mods, entries);
+        }
+    }
 }
 
 fn inactive_entry_icon(
@@ -753,7 +1016,9 @@ fn inactive_entry_icon(
     if entry.kind.is_dir() {
         return files::entry_icon(s, entry, size);
     }
-    if let Some(files::Thumbnail(pixels)) = files.thumbnail(entry) {
+    if files::has_plain_thumbnail(entry, size)
+        && let Some(files::Thumbnail(pixels)) = files.thumbnail(entry)
+    {
         return el()
             .size(size, size)
             .radius(3.0)
@@ -836,21 +1101,10 @@ fn inactive_grid_tile(
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            tx.animated();
-            activate_pane(s, pane.0);
-            if tx.mods() == rune::Mods::NONE {
-                s.inactive_click = Some((pane, press_path.clone(), std::time::Instant::now()));
-            }
-            if let Some(files) = s.files.get_mut(&pane) {
-                let mods = tx.mods();
-                let (state, entries) = files.split_mut();
-                if entries.iter().any(|entry| entry.path == press_path) {
-                    state.selection.click(&press_path, mods, entries);
-                }
-            }
+            press_inactive_entry(s, pane, &press_path, tx);
         })
         .on_secondary_press(move |s: &mut AppState, press, tx| {
-            activate_pane(s, pane.0);
+            activate_in_place(s, pane, tx);
             if let Some(files) = s.files.get_mut(&pane)
                 && let (state, entries) = files.split_mut()
                 && entries.iter().any(|entry| entry.path == menu_path)
@@ -921,7 +1175,8 @@ fn inactive_grid_tile(
             txt(name, TYPE_SMALL, p.text_primary.ink())
                 .w(label_w)
                 .align(rune::Align::Center)
-                .max_lines(2),
+                .max_lines(2)
+                .wrap_anywhere(),
         )
 }
 
@@ -968,7 +1223,11 @@ pub(super) fn inactive_row(
     details: bool,
 ) -> El {
     let p = appearance.palette();
-    let row_h = if details { 28.0 } else { 26.0 };
+    let row_h = if details {
+        INACTIVE_DETAILS_ROW
+    } else {
+        INACTIVE_LIST_ROW
+    };
     let Some(files) = s.files.get(&pane) else {
         return row().h(row_h);
     };
@@ -1002,21 +1261,10 @@ pub(super) fn inactive_row(
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            tx.animated();
-            activate_pane(s, pane.0);
-            if tx.mods() == rune::Mods::NONE {
-                s.inactive_click = Some((pane, press_path.clone(), std::time::Instant::now()));
-            }
-            if let Some(files) = s.files.get_mut(&pane) {
-                let mods = tx.mods();
-                let (state, entries) = files.split_mut();
-                if entries.iter().any(|entry| entry.path == press_path) {
-                    state.selection.click(&press_path, mods, entries);
-                }
-            }
+            press_inactive_entry(s, pane, &press_path, tx);
         })
         .on_secondary_press(move |s: &mut AppState, press, tx| {
-            activate_pane(s, pane.0);
+            activate_in_place(s, pane, tx);
             if let Some(files) = s.files.get_mut(&pane)
                 && let (state, entries) = files.split_mut()
                 && entries.iter().any(|entry| entry.path == menu_path)
@@ -1036,7 +1284,15 @@ pub(super) fn inactive_row(
         };
         line = line.fill(fill.ink());
     }
-    line = pane_drag_source(line, pane, &entry.path);
+    // As in the active pane: a selected row carries the selection, the icon and name carry
+    // their entry, and the rest of an unselected row starts a rubber band.
+    let slot = if details { &DETAILS_BAND } else { &LIST_BAND };
+    line = if selected && !(slot.marquee)(files.files()).is_active() {
+        pane_drag_source(line, pane, &entry.path)
+    } else {
+        let top = index as f32 * row_h;
+        inactive_band(line, pane.0, slot, row_hits(row_h), Some(top))
+    };
     if is_drop_target {
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
@@ -1082,14 +1338,21 @@ pub(super) fn inactive_row(
     if cut {
         line = line.opacity(theme::OPACITY_MUTED);
     }
-    line = line
+    let handle_path = entry.path.clone();
+    let handle = row()
+        .key(format!("pane/{}/files/handle/{index}", pane.0))
+        .h_full()
+        .shrink()
+        .gap(8.0)
+        .center_y()
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            press_inactive_entry(s, pane, &handle_path, tx);
+        })
         .child(inactive_entry_icon(s, files, entry, 16.0).a11y_hidden())
-        .child(
-            txt(name, TYPE_BODY, p.text_primary.ink())
-                .grow(1.0)
-                .shrink()
-                .truncate(),
-        );
+        .child(txt(name, TYPE_BODY, p.text_primary.ink()).truncate());
+    line = line
+        .child(pane_drag_source(handle, pane, &entry.path))
+        .child(el().grow(1.0));
     if details {
         line = line.child(row().w(96.0).justify_end().child(mono(
             size,
@@ -1356,8 +1619,8 @@ mod tests {
     use crate::views::shell::ShellView;
     use rune::{El, Env, Runtime};
 
-    fn test_view(state: &(AppState, ShellView), _cx: &mut rune::Cx<(AppState, ShellView)>) -> El {
-        view(&state.0, &state.1)
+    fn test_view(state: &AppState, _cx: &mut rune::Cx<AppState>) -> El {
+        view(state, &state.shell)
     }
 
     #[test]
@@ -1372,15 +1635,25 @@ mod tests {
                 // 432pt wide, narrower than the toolbar fixed-width search
                 // field plus the view switcher and overflow button.
                 let mut rt = Runtime::new(
-                    (AppState::default(), ShellView::sample()),
+                    AppState {
+                        shell: ShellView::sample(),
+                        ..AppState::default()
+                    },
                     test_view,
                     (1000.0, 760.0),
                     Env::new(true, 1.0),
                 );
-                let _ = rt.frame(0.0);
+                // The first layout measures the pane; the toolbar then folds to fit.
+                for i in 0..6 {
+                    let _ = rt.frame(0.2 * f64::from(i));
+                }
+                assert!(
+                    rt.presented("toolbar/views").is_none(),
+                    "folded into the menu"
+                );
                 let pane = rt.presented("pane/0").expect("pane").0;
                 let pane_right = pane[0] + pane[2];
-                for key in ["toolbar/views", "toolbar/overflow"] {
+                for key in ["breadcrumbs-row", "toolbar/overflow"] {
                     let rect = rt.presented(key).expect(key).0;
                     assert!(
                         rect[0] + rect[2] <= pane_right + 0.5,

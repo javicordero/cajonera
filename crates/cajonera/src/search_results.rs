@@ -219,11 +219,13 @@ fn classify_extension(path: &Path) -> Option<SearchCategory> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "ico" | "tif" | "tiff"
-        | "avif" | "heic" | "heif" | "jxl" | "psd" | "raw" | "cr2" | "nef" | "arw" | "dng" => {
-            Some(SearchCategory::Images)
-        }
+        | "avif" | "heic" | "heif" | "jxl" | "psd" | "raw" | "cr2" | "cr3" | "crw" | "nef"
+        | "nrw" | "arw" | "sr2" | "srf" | "srw" | "orf" | "rw2" | "raf" | "pef" | "3fr" | "iiq"
+        | "rwl" | "x3f" | "erf" | "mrw" | "kdc" | "dcr" | "mos" | "hif" | "jxr" | "dds"
+        | "svgz" | "psb" | "dng" => Some(SearchCategory::Images),
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "wmv" | "flv" | "m4v" | "mpg" | "mpeg" | "3gp"
-        | "ogv" | "ts" | "m2ts" => Some(SearchCategory::Videos),
+        | "ogv" | "3g2" | "vob" | "asf" | "m2v" | "mts" | "m2ts" | "ogm" | "rm" | "rmvb"
+        | "mxf" => Some(SearchCategory::Videos),
         "mp3" | "flac" | "wav" | "ogg" | "oga" | "opus" | "m4a" | "aac" | "wma" | "aiff"
         | "aif" | "mid" | "midi" | "alac" => Some(SearchCategory::Audio),
         "zip" | "tar" | "gz" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst" | "tzst" | "7z"
@@ -233,7 +235,7 @@ fn classify_extension(path: &Path) -> Option<SearchCategory> {
         "pdf" | "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "markdown" | "rst" | "org"
         | "tex" | "csv" | "tsv" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" | "odp" | "epub"
         | "html" | "htm" | "xml" | "json" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "conf"
-        | "log" | "rs" | "py" | "js" | "jsx" | "tsx" | "c" | "h" | "cpp" | "hpp" | "cc"
+        | "log" | "rs" | "py" | "js" | "jsx" | "ts" | "tsx" | "c" | "h" | "cpp" | "hpp" | "cc"
         | "java" | "kt" | "go" | "rb" | "php" | "sh" | "bash" | "zsh" | "ps1" | "sql" | "css"
         | "scss" | "less" => Some(SearchCategory::Documents),
         _ => None,

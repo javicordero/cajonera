@@ -68,6 +68,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
     changed |= crate::files_drag::poll(state, tx);
+    changed |= crate::drawer::poll(state, tx);
     changed |= crate::folder_highlights::poll(state, tx);
     #[cfg(target_os = "linux")]
     crate::read_ahead::poll(state, tx);
@@ -81,6 +82,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= crate::folder_sizes::poll(state, tx);
+    changed |= crate::views::shell::floating_menu::poll(state, tx);
     // Queuing background thumbnail commands does not alter rendered UI state;
     // avoid forcing an extra layout+paint frame until `ThumbReady` actually arrives.
     if state.search.is_some() {
@@ -577,6 +579,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
         }
         UiEvent::OpFinished(outcome) => {
             crate::views::shell::clean::on_op_finished(state, &outcome);
+            crate::drawer::on_op_finished(state, &outcome);
             if let Some(roots) = state.op_roots.get(&outcome.id.0) {
                 for root in roots {
                     state.folder_sizes.changed(root);
@@ -670,6 +673,11 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             rgba,
             ..
         } => {
+            if crate::views::shell::clean::duplicates::wants_thumb(state, generation) {
+                return crate::views::shell::clean::duplicates::accept_thumb(
+                    state, generation, width, height, rgba,
+                );
+            }
             // The result carries the request generation, not the path: route it
             // back to the entry that asked for it (a path may be pending in more
             // than one pane, so deliver to every pane that wants it).
@@ -679,6 +687,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                         .files_mut()
                         .accept_thumb(generation, &path, key, width, height, rgba);
                 }
+            }
+            if state.drawer.expects_thumb(generation) {
+                return state.drawer.accept_thumb(generation, width, height, rgba);
             }
             state
                 .folder_highlights
@@ -726,6 +737,26 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             generation,
             outcome,
         } => crate::views::shell::clean::on_heavy_done(state, id, generation, outcome),
+        UiEvent::DuplicateProgress {
+            id,
+            generation,
+            progress,
+        } => crate::views::shell::clean::duplicates::on_progress(state, id, generation, progress),
+        UiEvent::DuplicateSetFound {
+            id,
+            generation,
+            set,
+        } => crate::views::shell::clean::duplicates::on_set(state, id, generation, set),
+        UiEvent::DuplicateScanDone {
+            id,
+            generation,
+            summary,
+        } => crate::views::shell::clean::duplicates::on_done(state, id, generation, summary),
+        UiEvent::DuplicatesChecked {
+            id,
+            generation,
+            check,
+        } => crate::views::shell::clean::duplicates::on_checked(state, id, generation, check),
         UiEvent::VolumesChanged(volumes) => {
             state.folder_sizes.invalidate();
             apply_volumes(state, &volumes);
@@ -798,6 +829,8 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         if cancel_stale {
             let floor = state.generations.next();
             state.send(Command::CancelThumbsBefore { generation: floor });
+            state.drawer.thumbs_cancelled();
+            state.clean.duplicates.thumbs_cancelled();
         }
         if wanted.is_empty() {
             continue;
@@ -922,12 +955,7 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(entry) = state.selected_entry() else {
         return false;
     };
-    if entry.kind != cajonera_core::EntryKind::File
-        || !entry
-            .mime
-            .as_ref()
-            .is_some_and(|m| m.mime.starts_with("image/"))
-    {
+    if entry.kind != cajonera_core::EntryKind::File || !crate::views::files::has_thumbnail(entry) {
         return false;
     }
     let scale = tx.scale();
@@ -937,7 +965,9 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(files) = state.files.get(&pane) else {
         return false;
     };
-    if need.long_edge() <= files.files().wanted_thumb_class(scale).long_edge() {
+    if files.files().requests_thumbnail(entry)
+        && need.long_edge() <= files.files().wanted_thumb_class(scale).long_edge()
+    {
         return false;
     }
     let path = entry.path.clone();

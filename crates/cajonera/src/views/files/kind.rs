@@ -118,7 +118,8 @@ pub fn classify_mime_and_path(mime: Option<&str>, path: &Path) -> FileKind {
         .map(|m| m.split(';').next().unwrap_or(m).trim().to_ascii_lowercase());
 
     if let Some(ref m) = normalized {
-        if m == "text/plain" && is_code_path(path) {
+        // `mime_guess` only knows `.ts` as video; a real stream is `video/mp2t`.
+        if matches!(m.as_str(), "text/plain" | "video/vnd.dlna.mpeg-tts") && is_code_path(path) {
             return FileKind::Code;
         }
         if m != "application/octet-stream"
@@ -368,12 +369,16 @@ fn classify_path(path: &Path) -> Option<FileKind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "tif" | "tiff"
-        | "avif" | "heic" | "heif" | "jxl" | "psd" | "xcf" | "raw" | "cr2" | "nef" | "arw"
-        | "dng" => Some(FileKind::Images),
+        | "avif" | "heic" | "heif" | "jxl" | "psd" | "xcf" | "raw" | "cr2" | "cr3" | "crw"
+        | "nef" | "nrw" | "arw" | "sr2" | "srf" | "srw" | "orf" | "rw2" | "raf" | "pef" | "3fr"
+        | "iiq" | "rwl" | "x3f" | "erf" | "mrw" | "kdc" | "dcr" | "mos" | "hif" | "jxr" | "dds"
+        | "svgz" | "psb" | "dng" => Some(FileKind::Images),
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "wmv" | "flv" | "m4v" | "mpg" | "mpeg" | "3gp"
-        | "ogv" => Some(FileKind::Videos),
+        | "ogv" | "3g2" | "vob" | "asf" | "m2v" | "m2ts" | "ogm" | "rm" | "rmvb" | "mxf" => {
+            Some(FileKind::Videos)
+        }
         "mp3" | "flac" | "wav" | "ogg" | "oga" | "opus" | "aac" | "m4a" | "wma" | "aiff"
-        | "aif" | "mid" | "midi" | "alac" => Some(FileKind::Audio),
+        | "aif" | "mid" | "midi" | "alac" | "ape" | "wv" | "m4b" => Some(FileKind::Audio),
         "zip" | "tar" | "gz" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst" | "tzst" | "7z"
         | "rar" | "cab" | "iso" | "dmg" | "deb" | "rpm" | "apk" | "jar" | "war" | "ear" | "lz"
         | "lzma" | "lz4" | "arj" | "lzh" | "pkg" => Some(FileKind::Archives),

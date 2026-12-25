@@ -8,6 +8,7 @@
 //! - Cleanup runs through [`crate::fsops`] with progress and cancellation; nothing is destroyed
 //!   without an explicit [`CleanPolicy`] / [`CleanMode`].
 
+pub mod duplicates;
 pub mod heavy;
 
 use std::collections::HashSet;
@@ -22,6 +23,11 @@ use crate::events::{Destination, FsOpRequest, OpKind, OpOptions, OpOutcome};
 use crate::fsops::{self, OpContext};
 use crate::ids::CancelToken;
 
+pub use duplicates::{
+    DuplicateCheck, DuplicateChoice, DuplicateCopy, DuplicateOptions, DuplicateOutcome,
+    DuplicateProgress, DuplicateRefusal, DuplicateSet, DuplicateSummary, KeepRule,
+    MAX_DUPLICATE_SETS, check_duplicates, scan_duplicates,
+};
 pub use heavy::{HeavyItem, HeavyItemKind, HeavyScanOptions, scan_heavy_items};
 
 /// Maximum directory recursion depth when scanning a cache tree.

@@ -13,7 +13,7 @@
 //! frame and O(hits) per drag move instead of O(entries).
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -139,13 +139,23 @@ impl MarqueeRect {
     }
 }
 
+/// Travel along either axis, in points, below which a press is still a click. Matches
+/// Rune's default, which decides whether the entry's own press runs.
+const CLICK_SLOP: f32 = 4.0;
+
 /// The rubber-band state machine.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Marquee {
     phase: MarqueePhase,
     start: (f32, f32),
     current: (f32, f32),
     additive: bool,
+    /// Started on an entry and still within click distance: no band yet.
+    pending: bool,
+    /// The listing's scroll offset now, and when the band started. The row a band started
+    /// on unmounts once it scrolls away, so its own coordinates can't follow the pointer.
+    scroll: Rc<Cell<f32>>,
+    scroll_start: f32,
 }
 
 impl Marquee {
@@ -155,6 +165,26 @@ impl Marquee {
         self.start = (x, y);
         self.current = (x, y);
         self.additive = additive;
+        self.pending = false;
+    }
+
+    /// Starts a band on top of an entry. It shows up, and selects, only once the pointer
+    /// leaves click distance, so clicking the entry keeps working.
+    pub fn begin_on_entry(&mut self, x: f32, y: f32, additive: bool) {
+        self.begin(x, y, additive);
+        self.pending = true;
+        self.scroll_start = self.scroll.get();
+    }
+
+    /// Moves the free corner to `(dx, dy)` points of pointer travel from the start.
+    pub fn drag_by(&mut self, dx: f32, dy: f32) -> bool {
+        let scrolled = self.scroll.get() - self.scroll_start;
+        self.update(self.start.0 + dx, self.start.1 + dy + scrolled)
+    }
+
+    /// Where the viewport reports its scroll offset.
+    pub fn scroll(&self) -> Rc<Cell<f32>> {
+        Rc::clone(&self.scroll)
     }
 
     /// Moves the free corner; returns whether anything changed.
@@ -162,6 +192,13 @@ impl Marquee {
         if self.phase != MarqueePhase::Dragging {
             return false;
         }
+        if self.pending
+            && (x - self.start.0).abs() <= CLICK_SLOP
+            && (y - self.start.1).abs() <= CLICK_SLOP
+        {
+            return false;
+        }
+        self.pending = false;
         let changed = self.current != (x, y);
         self.current = (x, y);
         changed
@@ -169,7 +206,7 @@ impl Marquee {
 
     /// The current rectangle, if a band is active.
     pub fn rect(&self) -> Option<MarqueeRect> {
-        (self.phase == MarqueePhase::Dragging)
+        (self.phase == MarqueePhase::Dragging && !self.pending)
             .then(|| MarqueeRect::from_points(self.start, self.current))
     }
 
@@ -266,6 +303,11 @@ pub fn section_label(group: &GridGroup) -> String {
 
 /// Height of a section header row.
 pub const SECTION_HEADER_H: f32 = 24.0;
+/// Space between neighbouring tiles, and between a header and its tiles.
+///
+/// Hit testing and column counts must include it: without it they drift one
+/// gap per column and row from what is on screen.
+pub const TILE_GAP: f32 = 4.0;
 
 /// The entry under `(x, y)` in a sectioned grid, if any.
 pub fn tile_at(
@@ -278,20 +320,24 @@ pub fn tile_at(
     if cols == 0 || cell.0 <= 0.0 || cell.1 <= 0.0 || x < 0.0 {
         return None;
     }
-    let col = (x / cell.0).floor() as usize;
-    if col >= cols {
+    let pitch = (cell.0 + TILE_GAP, cell.1 + TILE_GAP);
+    let col = (x / pitch.0).floor() as usize;
+    if col >= cols || x - col as f32 * pitch.0 >= cell.0 {
         return None;
     }
     let mut top = 0.0;
     for group in groups {
-        top += SECTION_HEADER_H;
+        top += SECTION_HEADER_H + TILE_GAP;
         if y < top {
             return None;
         }
         let rows = group.count.div_ceil(cols);
-        let height = rows as f32 * cell.1;
+        let height = rows as f32 * pitch.1;
         if y < top + height {
-            let row = ((y - top) / cell.1).floor() as usize;
+            let row = ((y - top) / pitch.1).floor() as usize;
+            if y - top - row as f32 * pitch.1 >= cell.1 {
+                return None;
+            }
             let index = row * cols + col;
             return (index < group.count).then_some(group.start + index);
         }
@@ -330,29 +376,30 @@ pub fn marquee_hits(
     if cols == 0 || !(cell.0.is_finite() && cell.1.is_finite()) || cell.0 <= 0.0 || cell.1 <= 0.0 {
         return hits;
     }
+    let pitch = (cell.0 + TILE_GAP, cell.1 + TILE_GAP);
     let mut top = 0.0;
     for group in groups {
-        top += SECTION_HEADER_H;
+        top += SECTION_HEADER_H + TILE_GAP;
         let rows = group.count.div_ceil(cols);
         if rows == 0 {
             continue;
         }
-        let height = rows as f32 * cell.1;
+        let height = rows as f32 * pitch.1;
         if rect.y < top + height && top < rect.y + rect.h {
             let band_top = rect.y.max(0.0);
             let band_bottom = (rect.y + rect.h).max(0.0);
             let band_left = rect.x.max(0.0);
             let band_right = (rect.x + rect.w).max(0.0);
-            let first_row = (((band_top - top) / cell.1).floor().max(0.0) as usize).min(rows - 1);
-            let last_row = (((band_bottom - top) / cell.1).ceil().max(0.0) as usize).min(rows);
-            let first_col = ((band_left / cell.0).floor().max(0.0) as usize).min(cols - 1);
-            let last_col = ((band_right / cell.0).ceil().max(0.0) as usize).min(cols);
+            let first_row = (((band_top - top) / pitch.1).floor().max(0.0) as usize).min(rows - 1);
+            let last_row = (((band_bottom - top) / pitch.1).ceil().max(0.0) as usize).min(rows);
+            let first_col = ((band_left / pitch.0).floor().max(0.0) as usize).min(cols - 1);
+            let last_col = ((band_right / pitch.0).ceil().max(0.0) as usize).min(cols);
             for row in first_row..last_row {
                 for col in first_col..last_col {
                     let index = row * cols + col;
                     if index < group.count {
-                        let x = col as f32 * cell.0;
-                        let y = top + row as f32 * cell.1;
+                        let x = col as f32 * pitch.0;
+                        let y = top + row as f32 * pitch.1;
                         if rect.intersects(x, y, cell.0, cell.1) {
                             hits.push(group.start + index);
                         }
@@ -707,7 +754,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     let mut grid = col()
         .key("files/grid/rows")
         .w_full()
-        .gap(4.0)
+        .gap(TILE_GAP)
         .virtual_grid_sections(
             sections,
             (cell, cell),
@@ -756,6 +803,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         false
     });
 
+    let scroll = s.files().grid.marquee.scroll();
     let mut content = col()
         .key("files/grid/content")
         .w_full()
@@ -829,6 +877,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .on_scroll_offset(move |at: rune::ScrollPos| scroll.set(at.offset[1]))
             .on_layout(|s: &mut S, r: [f32; 4]| {
                 s.note_cascade_viewport(r);
                 let grid = &mut s.files_mut().grid;
@@ -911,7 +960,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
     let mut grid = col()
         .key("files/grid/rows")
         .w_full()
-        .gap(4.0)
+        .gap(TILE_GAP)
         .virtual_grid_sections(
             sections,
             (cell, cell),
@@ -1174,6 +1223,7 @@ fn kind_folder_tile<S: FilesHost>(
                 .color(p.text_primary.to_rune())
                 .align(Align::Center)
                 .max_lines(2)
+                .wrap_anywhere()
                 .w(label_w),
         )
 }
@@ -1233,6 +1283,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
                 .color(name_color(&p, flags))
                 .align(Align::Center)
                 .max_lines(2)
+                .wrap_anywhere()
                 .w(label_w),
         );
     if flags.symlink {
@@ -1567,7 +1618,11 @@ mod tests {
             Some(2)
         );
         // Second section starts after header + two rows + its own header.
-        let second = SECTION_HEADER_H + 200.0 + SECTION_HEADER_H;
+        let second = 2.0 * (SECTION_HEADER_H + TILE_GAP) + 2.0 * (100.0 + TILE_GAP);
+        // The gaps between tiles belong to no tile.
+        let first_row = SECTION_HEADER_H + TILE_GAP + 10.0;
+        assert_eq!(tile_at(102.0, first_row, 2, cell, &groups), None);
+        assert_eq!(tile_at(105.0, first_row, 2, cell, &groups), Some(1));
         assert_eq!(tile_at(10.0, second + 10.0, 2, cell, &groups), Some(3));
         assert_eq!(tile_at(110.0, second + 10.0, 2, cell, &groups), Some(4));
     }
@@ -1585,18 +1640,18 @@ mod tests {
         }
         let mut top = 0.0;
         for group in groups {
-            top += SECTION_HEADER_H;
+            top += SECTION_HEADER_H + TILE_GAP;
             for index in 0..group.count {
                 let row = index / cols;
                 let col = index % cols;
-                let x = col as f32 * cell.0;
-                let y = top + row as f32 * cell.1;
+                let x = col as f32 * (cell.0 + TILE_GAP);
+                let y = top + row as f32 * (cell.1 + TILE_GAP);
                 if rect.intersects(x, y, cell.0, cell.1) {
                     hits.push(group.start + index);
                 }
             }
             let rows = group.count.div_ceil(cols);
-            top += rows as f32 * cell.1;
+            top += rows as f32 * (cell.1 + TILE_GAP);
         }
         hits
     }

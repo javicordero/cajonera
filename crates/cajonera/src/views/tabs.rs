@@ -183,9 +183,7 @@ fn open_tab_menu(
         ],
     };
     tx.focus_when_shown("menu/close", true);
-    s.shell.overlays.menu = Some(menu);
-    s.shell.overlays.menu_point = Some(point);
-    s.shell.overlays.menu_trigger = Some(trigger);
+    s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 
 fn tab_item(

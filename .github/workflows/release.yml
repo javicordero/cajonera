@@ -71,7 +71,8 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - os: ubuntu-24.04
+          # Oldest supported Ubuntu: it sets the glibc floor of the Linux artifacts.
+          - os: ubuntu-22.04
             platform: linux
             exe: cajonera
           - os: windows-latest
@@ -105,10 +106,11 @@ jobs:
         name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 zsync libwayland-dev desktop-file-utils rpm
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-v1
+          # Changing the build OS needs a new key: cached binaries carry its glibc.
+          shared-key: release-v2
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: false
       - run: cargo test --locked --workspace
@@ -131,10 +133,11 @@ jobs:
           echo "LINUXDEPLOY=$tools/squashfs-root/usr/bin/linuxdeploy" >> "$GITHUB_ENV"
           echo "APPIMAGETOOL=$tools/appimagetool" >> "$GITHUB_ENV"
       - if: runner.os == 'Linux'
-        name: Build Linux packages (tarball, .deb, AppImage)
+        name: Build Linux packages (tarball, .deb, .rpm, AppImage)
         run: |
           bash packaging/linux/build-tarball.sh --skip-build
           bash packaging/linux/build-deb.sh --skip-build
+          bash packaging/linux/build-rpm.sh --skip-build
           bash packaging/linux/build-appimage.sh --skip-build
       - if: runner.os == 'Windows'
         name: Show dependent DLLs (VC++ redistributable check)
@@ -167,7 +170,8 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             cp packaging/linux/out/*.tar.gz dist/
             cp packaging/linux/out/*.deb dist/
-            cp packaging/linux/out/*.AppImage dist/
+            cp packaging/linux/out/*.rpm dist/
+            cp packaging/linux/out/*.AppImage packaging/linux/out/*.AppImage.zsync dist/
           else
             cp packaging/out/*-setup.exe dist/
           fi

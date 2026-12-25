@@ -97,13 +97,9 @@ pub fn poll(state: &mut AppState, visible: bool) -> bool {
     if !visible {
         return false;
     }
-    let current = state.selected_entry().filter(|e| {
-        e.kind == EntryKind::File
-            && !e
-                .mime
-                .as_ref()
-                .is_some_and(|m| m.mime.starts_with("image/"))
-    });
+    let current = state
+        .selected_entry()
+        .filter(|e| e.kind == EntryKind::File && !crate::views::files::has_thumbnail(e));
     let generation = state.workspace.active_pane().map(|p| p.dir.generation);
     let same = match (current, &state.preview.target) {
         (Some(entry), Some((g, path))) => Some(*g) == generation && entry.path == *path,

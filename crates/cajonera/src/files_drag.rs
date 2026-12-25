@@ -38,6 +38,8 @@ pub struct FileDrag {
     pub sources: Vec<PathBuf>,
     /// The row the drag started from.
     pub lead: PathBuf,
+    /// The sources come out of the drawer, from any number of folders.
+    pub from_drawer: bool,
 }
 
 impl FileDrag {
@@ -203,9 +205,13 @@ pub fn can_drop_into(target: &Path, sources: &[PathBuf]) -> bool {
 
 /// Whether an in-app payload can be dropped on a target directory.
 pub fn accepts_payload(payload: &rune::DragPayload, target: &Path) -> bool {
-    payload
-        .downcast_ref::<FileDrag>()
-        .is_some_and(|drag| can_drop_into(target, &drag.sources))
+    payload.downcast_ref::<FileDrag>().is_some_and(|drag| {
+        if drag.from_drawer {
+            crate::drawer::can_drop_into(target, &drag.sources)
+        } else {
+            can_drop_into(target, &drag.sources)
+        }
+    })
 }
 
 /// Mirrors the current drop target and dragged source paths into every mounted file view.
@@ -385,6 +391,13 @@ pub fn hover_insert(state: &mut AppState, level: usize, y: f32, label: &str) {
 
 /// Applies a drop on `target`. Defaults to moving; Ctrl copies.
 pub fn drop_on_target(state: &mut AppState, payload: &FileDrag, target: &Path, copy: bool) {
+    if payload.from_drawer {
+        state.drag.clear();
+        sync_hover(state);
+        let kind = if copy { OpKind::Copy } else { OpKind::Move };
+        crate::drawer::transfer(state, target, kind);
+        return;
+    }
     let invalid = payload.sources.is_empty()
         || payload
             .sources
@@ -713,11 +726,13 @@ mod tests {
         let one = FileDrag {
             sources: vec![PathBuf::from("/tmp/Invoice.pdf")],
             lead: PathBuf::from("/tmp/Invoice.pdf"),
+            from_drawer: false,
         };
         assert_eq!(one.label(), "Invoice.pdf");
         let many = FileDrag {
             sources: vec![PathBuf::from("/tmp/a"), PathBuf::from("/tmp/b")],
             lead: PathBuf::from("/tmp/a"),
+            from_drawer: false,
         };
         assert_eq!(many.label(), "2 items");
     }

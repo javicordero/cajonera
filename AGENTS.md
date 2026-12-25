@@ -41,7 +41,7 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   (`docs/install.md`, `packaging/arch/PKGBUILD`).
 - Instalación local: `./packaging/install.sh` (`PREFIX=` y
   `CAJONERA_BINARY=`); paquete Arch: `makepkg --nodeps`, solo local.
-- Empaquetado Linux: `packaging/linux/build-{tarball,deb,appimage}.sh`
+- Empaquetado Linux: `packaging/linux/build-{tarball,deb,rpm,appimage}.sh`
   (salida en `packaging/linux/out/`); instalador Windows:
   `packaging/build-installer.ps1` (salida en `packaging/out/`). Ver
   `packaging/README.md`; los artefactos no se versionan.
@@ -64,9 +64,14 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
 - Los documentos técnicos de `docs/` están en inglés. El README público existe
   en inglés (`README.md`) y español (`README.es.md`): mantén ambos con los
   mismos comandos, alcance, límites y enlaces, y revisa las anclas.
-- Las animaciones de `docs/assets/features/` y los mapas `desktop-en.png` /
-  `desktop-es.png` se usan en ambos README; su procedencia está en
+- Las animaciones de `docs/assets/features/` y el banner común
+  `mypc-suite.webp` se usan en ambos README; su procedencia está en
   `docs/assets/README.md`. Usa solo datos de demostración.
+- Los estudios de otras aplicaciones, repositorios o publicaciones no se
+  guardan ni se citan aquí, tampoco en código o commits: este repositorio es
+  público. Van a `../mypc-platform/projects/cajonera/research/`. Describe solo
+  la decisión propia. Se conservan las dependencias, la compatibilidad con
+  otros programas y las licencias obligatorias.
 
 ## Commits
 
