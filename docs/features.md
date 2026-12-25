@@ -201,7 +201,7 @@ Each pane shows one of:
 
 **Folder sizes in Details and List**
 
-- In the active folder view, click the size dash to total a directory. The default On demand mode performs no recursive work until requested. Off disables the action.
+- In the active folder view, click the size dash to total a directory. On demand performs no recursive work until requested. Smart is the default. Off disables the action.
 - Smart waits for 400 ms of stable visible rows in a completed listing. A first pass shares 4,096 traversal steps or 25 ms among the visible folders. Two further passes can run after another 800 ms and 2 s of rest, with limits of 16,384 steps / 100 ms and 65,536 steps / 200 ms. Each pass stops at the first limit reached between operations. A single filesystem call may take longer. Scrolling restarts the delay. A manual click bypasses the time budget.
 - Folders take turns of up to 128 steps or 2 ms while siblings are waiting. Later passes can run two scans concurrently on a recognized NVMe device. On Linux, Smart skips recursive work while a battery is discharging at 20% or less. Manual requests remain available.
 - Automatic scans are limited to recognized local filesystems. On Linux these are ext4, XFS, Btrfs and F2FS mounted at `/` or `/home`. Other locations fall back to manual calculation.
@@ -720,7 +720,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `appearance.opacity` | integer 40–100 | 100 | Window background opacity setting, eased so that small steps stay subtle (see design §10.4). Below 100 the desktop shows through the backgrounds; text, icons, thumbnails, menus and dialogs stay solid. A slider in Settings → Appearance previews it at once. Out-of-range numbers are clamped; other types fall back to 100. |
 | `appearance.icon_size` | integer 16–256 | 48 | Icons view size. |
 | `appearance.show_hidden` | bool | false | Default hidden-file visibility. |
-| `appearance.folder_sizes` | `off` \| `manual` \| `smart` | `manual` | Folder size calculation in Details and List. |
+| `appearance.folder_sizes` | `off` \| `manual` \| `smart` | `smart` | Folder size calculation in Details and List. |
 | `appearance.folders_first` | bool | true | Group folders before files. |
 | `views.default_mode` | `details` \| `list` \| `icons` | `details` | View for new panes. |
 | `views.default_sort` | `name` \| `size` \| `type` \| `modified` | `name` | Sort key for new panes. |
