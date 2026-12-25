@@ -1,6 +1,6 @@
 # Installing Cajonera
 
-**Status:** v1 is in development. [GitHub Releases](https://github.com/javicordero/cajonera/releases) publish pre-1.0 versions with a Windows x64 installer and, for Linux, a `.deb`, an `.rpm`, a per-user tarball and an AppImage; see [Packaging](../packaging/README.md). The packages and the installer are not signed. There is no AUR package: the Arch `PKGBUILD` remains an unpublished template.
+**Status:** v1 is in development. [GitHub Releases](https://github.com/javicordero/cajonera/releases) publish pre-1.0 versions (0.5.4 is current) with a Windows x64 installer and, for Linux, a `.deb`, an `.rpm`, a per-user tarball and an AppImage; see [Packaging](../packaging/README.md). The packages and the installer are not signed. There is no AUR package: the Arch `PKGBUILD` remains an unpublished template.
 
 ## Requirements
 
