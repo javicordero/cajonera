@@ -1097,7 +1097,7 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 | Toggle preview | F11 |
 | Toggle selection (focused) | Space |
 | Toggle split view | F3 |
-| Views: details / list / icons / photos / columns | Ctrl+Shift+1 / 2 / 3 / 4 / 5 |
+| Views: details / list / icons / columns / photos | Ctrl+Shift+1 / 2 / 3 / 4 / 5 |
 | Focus first / second pane | Alt+1 / Alt+2 |
 | Icon size | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Cycle regions | F6 / Shift+F6 |
