@@ -21,5 +21,7 @@ pub use listing::{
     ENTRY_BATCH, ListingEvent, ListingOptions, ListingOutcome, META_BATCH, stream_directory,
 };
 pub use metadata::{MetaBatch, MetaRef, extension_mime, fill_batch, fill_entry, fill_metadata};
-pub use sort::{name_cmp, natural_cmp_ci, sort_order, sort_order_checked};
+pub use sort::{
+    SortEntry, name_cmp, natural_cmp_ci, sort_entries_checked, sort_order, sort_order_checked,
+};
 pub use stats::stats_of;
