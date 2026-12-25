@@ -3779,6 +3779,35 @@ mod tests {
     }
 
     #[test]
+    fn a_long_name_without_spaces_wraps_inside_its_tile() {
+        let font = theme::TYPE_SMALL.rune();
+        let name = "OpenWren_0.1.12_x64-setup.exe";
+        on_big_stack(move || {
+            assert!(rune::text::measure(name, &[], font, Some(96.0)).0 > 96.0);
+            let tree = TempTree::new("grid-long-name");
+            let dir = tree.path().join("files");
+            // One word that needs two lines only if it may break inside.
+            let long = "informe_final_version_2026";
+            let mut state = drag_state(&dir, vec![entry(0, dir.join(long))]);
+            let pane = state.active_pane_id().unwrap();
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .set_mode(cajonera_core::ViewMode::Grid);
+            state.pane_mut(pane).unwrap().view = cajonera_core::ViewMode::Grid;
+            state.sync_shell();
+            let mut rt = runtime_with(state);
+            let _ = rt.frame(0.1);
+            let label = text_rect(&rt, long);
+            assert!(
+                label[3] >= 2.0 * font.line_height - 1.0,
+                "two lines: {label:?}"
+            );
+        });
+    }
+
+    #[test]
     fn a_menu_reserves_the_check_column_only_when_it_has_a_check() {
         on_big_stack(|| {
             let label_x = |checked: bool| {

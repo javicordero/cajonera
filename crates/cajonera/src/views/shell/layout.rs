@@ -946,7 +946,8 @@ fn inactive_grid_tile(
             txt(name, TYPE_SMALL, p.text_primary.ink())
                 .w(label_w)
                 .align(rune::Align::Center)
-                .max_lines(2),
+                .max_lines(2)
+                .wrap_anywhere(),
         )
 }
 

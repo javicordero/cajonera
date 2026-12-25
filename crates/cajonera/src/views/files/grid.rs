@@ -1184,6 +1184,7 @@ fn kind_folder_tile<S: FilesHost>(
                 .color(p.text_primary.to_rune())
                 .align(Align::Center)
                 .max_lines(2)
+                .wrap_anywhere()
                 .w(label_w),
         )
 }
@@ -1243,6 +1244,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
                 .color(name_color(&p, flags))
                 .align(Align::Center)
                 .max_lines(2)
+                .wrap_anywhere()
                 .w(label_w),
         );
     if flags.symlink {
