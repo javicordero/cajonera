@@ -709,7 +709,7 @@ fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme:
     let mut grid = col()
         .key(format!("pane/{pane_id}/files/grid/rows"))
         .w_full()
-        .gap(4.0)
+        .gap(files::grid::TILE_GAP)
         .virtual_grid_sections(
             sections,
             (cell, cell),

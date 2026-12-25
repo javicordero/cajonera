@@ -2024,7 +2024,7 @@ pub fn grid_cols(width: f32, cell: f32) -> usize {
     if !(width.is_finite() && cell.is_finite()) || cell <= 0.0 {
         return 1;
     }
-    ((width / cell).floor() as usize).max(1)
+    (((width + grid::TILE_GAP) / (cell + grid::TILE_GAP)).floor() as usize).max(1)
 }
 
 /// Rows in a viewport.

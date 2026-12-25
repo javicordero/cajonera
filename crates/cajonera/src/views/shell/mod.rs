@@ -3720,6 +3720,58 @@ mod tests {
     }
 
     #[test]
+    fn icon_grid_marquee_selects_the_tiles_under_the_band() {
+        on_big_stack(|| {
+            let tree = TempTree::new("grid-marquee");
+            let dir = tree.path().join("files");
+            let path = |i: u32| dir.join(format!("f{i:03}.txt"));
+            let listing = (0..60).map(|i| entry(i, path(i))).collect::<Vec<_>>();
+            let mut state = drag_state(&dir, listing);
+            let pane = state.active_pane_id().unwrap();
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .set_mode(cajonera_core::ViewMode::Grid);
+            let pane = state.pane_mut(pane).unwrap();
+            pane.view = cajonera_core::ViewMode::Grid;
+            pane.dir.state = cajonera_core::ListingState::Complete;
+            state.sync_shell();
+            let mut rt = runtime_with(state);
+            for i in 1..4 {
+                let _ = rt.frame(0.1 * f64::from(i));
+            }
+            let rect = |rt: &Runtime<AppState>, i: u32| {
+                rt.presented(&path(i).to_string_lossy())
+                    .unwrap_or_else(|| panic!("tile {i} not presented"))
+                    .0
+            };
+            let cols = (1..60)
+                .find(|&i| rect(&rt, i)[1] > rect(&rt, 0)[1])
+                .expect("more than one row");
+            assert!(cols >= 4, "the band needs a few columns, got {cols}");
+
+            // Starts in the gap before the last column but two and ends inside the
+            // next one, two rows down: far enough right for any drift to show.
+            let (a, b) = (cols - 3, 2 * cols - 2);
+            let (from, to) = (rect(&rt, a), rect(&rt, b));
+            let start = (from[0] - 1.0, from[1] + 5.0);
+            let end = (to[0] + 5.0, to[1] + 5.0);
+            rt.pointer_move(start.0, start.1);
+            rt.pointer_down(start.0, start.1);
+            rt.pointer_move(end.0, end.1);
+            let _ = rt.frame(1.0);
+            rt.pointer_up(end.0, end.1);
+            let _ = rt.frame(1.1);
+            assert_eq!(
+                rt.state.selection_in_order(),
+                [a, a + 1, b - 1, b].map(path),
+                "{cols} columns"
+            );
+        });
+    }
+
+    #[test]
     fn photos_marquee_selects_in_either_pane() {
         on_big_stack(|| {
             let tree = TempTree::new("photos-marquee");

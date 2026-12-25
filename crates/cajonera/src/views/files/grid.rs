@@ -266,6 +266,11 @@ pub fn section_label(group: &GridGroup) -> String {
 
 /// Height of a section header row.
 pub const SECTION_HEADER_H: f32 = 24.0;
+/// Space between neighbouring tiles, and between a header and its tiles.
+///
+/// Hit testing and column counts must include it: without it they drift one
+/// gap per column and row from what is on screen.
+pub const TILE_GAP: f32 = 4.0;
 
 /// The entry under `(x, y)` in a sectioned grid, if any.
 pub fn tile_at(
@@ -278,20 +283,24 @@ pub fn tile_at(
     if cols == 0 || cell.0 <= 0.0 || cell.1 <= 0.0 || x < 0.0 {
         return None;
     }
-    let col = (x / cell.0).floor() as usize;
-    if col >= cols {
+    let pitch = (cell.0 + TILE_GAP, cell.1 + TILE_GAP);
+    let col = (x / pitch.0).floor() as usize;
+    if col >= cols || x - col as f32 * pitch.0 >= cell.0 {
         return None;
     }
     let mut top = 0.0;
     for group in groups {
-        top += SECTION_HEADER_H;
+        top += SECTION_HEADER_H + TILE_GAP;
         if y < top {
             return None;
         }
         let rows = group.count.div_ceil(cols);
-        let height = rows as f32 * cell.1;
+        let height = rows as f32 * pitch.1;
         if y < top + height {
-            let row = ((y - top) / cell.1).floor() as usize;
+            let row = ((y - top) / pitch.1).floor() as usize;
+            if y - top - row as f32 * pitch.1 >= cell.1 {
+                return None;
+            }
             let index = row * cols + col;
             return (index < group.count).then_some(group.start + index);
         }
@@ -330,29 +339,30 @@ pub fn marquee_hits(
     if cols == 0 || !(cell.0.is_finite() && cell.1.is_finite()) || cell.0 <= 0.0 || cell.1 <= 0.0 {
         return hits;
     }
+    let pitch = (cell.0 + TILE_GAP, cell.1 + TILE_GAP);
     let mut top = 0.0;
     for group in groups {
-        top += SECTION_HEADER_H;
+        top += SECTION_HEADER_H + TILE_GAP;
         let rows = group.count.div_ceil(cols);
         if rows == 0 {
             continue;
         }
-        let height = rows as f32 * cell.1;
+        let height = rows as f32 * pitch.1;
         if rect.y < top + height && top < rect.y + rect.h {
             let band_top = rect.y.max(0.0);
             let band_bottom = (rect.y + rect.h).max(0.0);
             let band_left = rect.x.max(0.0);
             let band_right = (rect.x + rect.w).max(0.0);
-            let first_row = (((band_top - top) / cell.1).floor().max(0.0) as usize).min(rows - 1);
-            let last_row = (((band_bottom - top) / cell.1).ceil().max(0.0) as usize).min(rows);
-            let first_col = ((band_left / cell.0).floor().max(0.0) as usize).min(cols - 1);
-            let last_col = ((band_right / cell.0).ceil().max(0.0) as usize).min(cols);
+            let first_row = (((band_top - top) / pitch.1).floor().max(0.0) as usize).min(rows - 1);
+            let last_row = (((band_bottom - top) / pitch.1).ceil().max(0.0) as usize).min(rows);
+            let first_col = ((band_left / pitch.0).floor().max(0.0) as usize).min(cols - 1);
+            let last_col = ((band_right / pitch.0).ceil().max(0.0) as usize).min(cols);
             for row in first_row..last_row {
                 for col in first_col..last_col {
                     let index = row * cols + col;
                     if index < group.count {
-                        let x = col as f32 * cell.0;
-                        let y = top + row as f32 * cell.1;
+                        let x = col as f32 * pitch.0;
+                        let y = top + row as f32 * pitch.1;
                         if rect.intersects(x, y, cell.0, cell.1) {
                             hits.push(group.start + index);
                         }
@@ -707,7 +717,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     let mut grid = col()
         .key("files/grid/rows")
         .w_full()
-        .gap(4.0)
+        .gap(TILE_GAP)
         .virtual_grid_sections(
             sections,
             (cell, cell),
@@ -911,7 +921,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
     let mut grid = col()
         .key("files/grid/rows")
         .w_full()
-        .gap(4.0)
+        .gap(TILE_GAP)
         .virtual_grid_sections(
             sections,
             (cell, cell),
@@ -1567,7 +1577,11 @@ mod tests {
             Some(2)
         );
         // Second section starts after header + two rows + its own header.
-        let second = SECTION_HEADER_H + 200.0 + SECTION_HEADER_H;
+        let second = 2.0 * (SECTION_HEADER_H + TILE_GAP) + 2.0 * (100.0 + TILE_GAP);
+        // The gaps between tiles belong to no tile.
+        let first_row = SECTION_HEADER_H + TILE_GAP + 10.0;
+        assert_eq!(tile_at(102.0, first_row, 2, cell, &groups), None);
+        assert_eq!(tile_at(105.0, first_row, 2, cell, &groups), Some(1));
         assert_eq!(tile_at(10.0, second + 10.0, 2, cell, &groups), Some(3));
         assert_eq!(tile_at(110.0, second + 10.0, 2, cell, &groups), Some(4));
     }
@@ -1585,18 +1599,18 @@ mod tests {
         }
         let mut top = 0.0;
         for group in groups {
-            top += SECTION_HEADER_H;
+            top += SECTION_HEADER_H + TILE_GAP;
             for index in 0..group.count {
                 let row = index / cols;
                 let col = index % cols;
-                let x = col as f32 * cell.0;
-                let y = top + row as f32 * cell.1;
+                let x = col as f32 * (cell.0 + TILE_GAP);
+                let y = top + row as f32 * (cell.1 + TILE_GAP);
                 if rect.intersects(x, y, cell.0, cell.1) {
                     hits.push(group.start + index);
                 }
             }
             let rows = group.count.div_ceil(cols);
-            top += rows as f32 * cell.1;
+            top += rows as f32 * (cell.1 + TILE_GAP);
         }
         hits
     }
