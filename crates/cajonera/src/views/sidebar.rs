@@ -511,7 +511,7 @@ fn section(
                 sidebar_sections::add_folders(st, &drop_raw, files);
                 st.shell.sidebar.drop_hover_section = None;
             })
-            .accepts_payload(|_: &AppState, payload: &rune::DragPayload| {
+            .accepts_payload(|st: &AppState, payload: &rune::DragPayload| {
                 payload
                     .downcast_ref::<sidebar_sections::SectionDrag>()
                     .is_some()
@@ -520,7 +520,11 @@ fn section(
                         .is_some()
                     || payload
                         .downcast_ref::<crate::files_drag::FileDrag>()
-                        .is_some_and(|d| d.sources.iter().any(|p| p.is_dir()))
+                        .is_some_and(|d| {
+                            d.sources
+                                .iter()
+                                .any(|p| st.entry_kind(p).is_some_and(|k| k.is_dir()))
+                        })
             })
             .on_payload_hover(
                 move |st: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
@@ -564,7 +568,7 @@ fn section(
                             None,
                             drag.sources
                                 .iter()
-                                .filter(|p| p.is_dir())
+                                .filter(|p| st.entry_kind(p).is_some_and(|k| k.is_dir()))
                                 .cloned()
                                 .collect(),
                         )
@@ -821,11 +825,15 @@ fn row_view(
             })
             .accepts_payload({
                 let target = path.clone();
-                move |_: &AppState, payload: &rune::DragPayload| {
+                move |st: &AppState, payload: &rune::DragPayload| {
                     !disabled
                         && payload
                             .downcast_ref::<crate::files_drag::FileDrag>()
-                            .is_some_and(|d| !d.sources.iter().any(|p| p.is_dir()))
+                            .is_some_and(|d| {
+                                !d.sources
+                                    .iter()
+                                    .any(|p| st.entry_kind(p).is_some_and(|k| k.is_dir()))
+                            })
                         && crate::files_drag::accepts_payload(payload, &target)
                 }
             })

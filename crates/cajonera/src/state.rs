@@ -308,6 +308,17 @@ type OpenWithJob = (
     rune::task::Reply<Vec<(String, String)>>,
 );
 
+/// Outcome of an off-thread terminal detection and launch request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminalOutcome {
+    /// A terminal was found and spawned.
+    Launched,
+    /// No supported terminal executable was found on `PATH`.
+    Missing,
+    /// Spawning the detected terminal failed.
+    Failed(String),
+}
+
 /// Decoded background image reply: `(path, Option<(width, height, rgba)>)`.
 pub type BackdropReply = rune::task::Reply<(PathBuf, Option<(u32, u32, Vec<u8>)>)>;
 /// Background header-probe reply for Photos view: `(pane, Vec<(path, width, height)>)`.
@@ -380,6 +391,8 @@ pub struct AppState {
     )>,
     /// Running "Open with" candidate load: (path, mime) + worker reply of (id, name).
     pub open_with_job: Option<OpenWithJob>,
+    /// Running off-thread terminal detection and spawn request.
+    pub terminal_job: Option<rune::task::Reply<TerminalOutcome>>,
     /// Last volume snapshot, kept so device rows can be rebuilt after an icon change.
     pub volumes: Vec<cajonera_core::Volume>,
     #[cfg(target_os = "linux")]
@@ -506,13 +519,40 @@ impl AppState {
         }
     }
 
-    /// Kind of an entry by path, from the mounted listings. Never touches the disk:
-    /// deciding whether Open navigates or launches must not block the UI thread.
+    /// Kind of an entry by path, from in-memory UI state (mounted listings,
+    /// drawer, search hits, and drag cascade panels). Never touches the disk:
+    /// deciding whether Open navigates, launches, or filters drags must not
+    /// block the UI thread.
     pub fn entry_kind(&self, path: &Path) -> Option<cajonera_core::EntryKind> {
         if let Some(files) = self.files_pane()
             && let Some(entry) = files.entries().iter().find(|entry| entry.path == path)
         {
             return Some(entry.kind);
+        }
+        for files in self.files.values() {
+            if let Some(entry) = files.entries().iter().find(|entry| entry.path == path) {
+                return Some(entry.kind);
+            }
+        }
+        if let Some(item) = self
+            .drawer
+            .items
+            .iter()
+            .find(|item| item.entry.path == path)
+        {
+            return Some(item.entry.kind);
+        }
+        if let Some(search) = &self.search
+            && let Some(hit) = search.hits.iter().find(|hit| hit.path == path)
+        {
+            return Some(hit.kind);
+        }
+        for level in &self.drag.levels {
+            if let crate::files_drag::CascadeEntries::Ready(entries) = &level.entries
+                && let Some(entry) = entries.iter().find(|entry| entry.path == path)
+            {
+                return Some(entry.kind);
+            }
         }
         None
     }

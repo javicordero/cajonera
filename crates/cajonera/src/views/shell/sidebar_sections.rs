@@ -455,17 +455,16 @@ pub(crate) fn update_folder_preview(
     };
     let mut current: Vec<PathBuf> = section_paths(s, raw);
 
-    // Normalize moving paths so deduplication matches core rules.
+    // Normalize moving paths so deduplication matches core rules without
+    // touching the filesystem on drag-hover events.
     let mut normalized_moving = Vec::new();
     for path in moving_paths {
+        if source_view_id.is_none() && s.entry_kind(&path).is_some_and(|k| !k.is_dir()) {
+            continue;
+        }
         let Some(norm) = cajonera_core::config::favorites::normalize_absolute(&path) else {
             continue;
         };
-        if let Ok(meta) = std::fs::metadata(&norm)
-            && !meta.is_dir()
-        {
-            continue;
-        }
         if !normalized_moving.contains(&norm) {
             normalized_moving.push(norm);
         }
