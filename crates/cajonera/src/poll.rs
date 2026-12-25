@@ -56,6 +56,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= state.poll_backdrop();
+    state.sync_window_transparency();
     changed |= poll_photo_dimensions(state);
     changed |= crate::views::shell::icon_overrides::poll_icon_job(state);
     changed |= crate::views::shell::icon_overrides::poll_folder_icons(state);

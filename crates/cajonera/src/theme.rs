@@ -7,6 +7,8 @@
 //! Only the tokens the views actually consume are kept, so a token that stops
 //! being used is a compile warning instead of silent dead weight.
 
+use cajonera_core::config::OPACITY_MIN;
+
 // ---------------------------------------------------------------------------
 // Color
 // ---------------------------------------------------------------------------
@@ -300,7 +302,7 @@ palette! {
 }
 
 /// User color customizations applied on top of the base theme palette.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemeCustom {
     /// Optional user-selected accent color.
     pub accent: Option<Color>,
@@ -308,12 +310,63 @@ pub struct ThemeCustom {
     pub background_tint: Option<Color>,
     /// Whether a background image is active behind the window shell.
     pub has_background_image: bool,
+    /// Window background opacity in percent; 100 is opaque.
+    pub opacity: u8,
+}
+
+impl Default for ThemeCustom {
+    fn default() -> Self {
+        Self {
+            accent: None,
+            background_tint: None,
+            has_background_image: false,
+            opacity: 100,
+        }
+    }
+}
+
+impl ThemeCustom {
+    /// Whether the window backgrounds let what is behind the window show through.
+    pub const fn translucent(self) -> bool {
+        self.opacity < 100
+    }
+
+    /// Alpha (0..=1) of the window backgrounds for the chosen setting.
+    ///
+    /// Anything bright behind a window stands out strongly, so the setting is eased:
+    /// the first steps below 100 barely show and the minimum lets half through.
+    pub fn background_alpha(self) -> f32 {
+        let span = f32::from(100 - OPACITY_MIN);
+        let step = f32::from(100 - self.opacity.clamp(OPACITY_MIN, 100)) / span;
+        1.0 - 0.5 * step * step.sqrt()
+    }
+
+    /// Fill for a window region (tab strip, sidebar, toolbar, pane, status bar).
+    ///
+    /// Each pixel of the window gets exactly one such fill. Menus, dialogs, popovers and
+    /// controls use the palette tokens directly and stay solid.
+    pub fn window_fill(self, color: Color) -> Color {
+        let alpha = (f32::from(color.a) * self.background_alpha()).round();
+        color.with_alpha(alpha as u8)
+    }
+
+    /// Opacity of the background image, so that image plus region fill add up to
+    /// [`Self::background_alpha`] and keep the mix they have in an opaque window. `fill` is the
+    /// alpha (0..=1) of the region fill drawn over the image at 100%.
+    pub fn image_opacity(self, fill: f32) -> f32 {
+        let opacity = self.background_alpha();
+        if opacity >= 1.0 {
+            return 1.0;
+        }
+        (1.0 - fill) * opacity / (1.0 - fill * opacity)
+    }
 }
 
 static ACTIVE_CUSTOM: std::sync::RwLock<ThemeCustom> = std::sync::RwLock::new(ThemeCustom {
     accent: None,
     background_tint: None,
     has_background_image: false,
+    opacity: 100,
 });
 
 /// Updates the active color customization read by [`Appearance::palette`].
@@ -326,6 +379,11 @@ pub fn set_custom(custom: ThemeCustom) {
 /// Current color customization.
 pub fn custom() -> ThemeCustom {
     ACTIVE_CUSTOM.read().map(|guard| *guard).unwrap_or_default()
+}
+
+/// [`ThemeCustom::window_fill`] with the active customization.
+pub fn window_fill(color: Color) -> Color {
+    custom().window_fill(color)
 }
 
 impl Palette {
@@ -594,6 +652,75 @@ mod tests {
         );
         let unique: BTreeSet<_> = dark_names.iter().collect();
         assert_eq!(unique.len(), dark_names.len(), "token names must be unique");
+    }
+
+    #[test]
+    fn full_opacity_leaves_window_fills_untouched() {
+        let custom = ThemeCustom::default();
+        assert!(!custom.translucent());
+        for palette in [DARK, DARK_GRAY, LIGHT] {
+            assert_eq!(custom.window_fill(palette.bg), palette.bg);
+            assert_eq!(custom.window_fill(palette.surface), palette.surface);
+        }
+        assert_eq!(custom.image_opacity(0.84), 1.0);
+    }
+
+    #[test]
+    fn opacity_is_eased_near_the_top_and_keeps_half_at_the_minimum() {
+        let alpha = |opacity| {
+            ThemeCustom {
+                opacity,
+                ..ThemeCustom::default()
+            }
+            .background_alpha()
+        };
+        assert_eq!(alpha(100), 1.0);
+        assert!(alpha(95) > 0.98);
+        assert!((alpha(OPACITY_MIN) - 0.5).abs() < 0.001);
+        assert!((OPACITY_MIN..100).all(|o| alpha(o) < alpha(o + 1)));
+    }
+
+    #[test]
+    fn opacity_only_fades_window_fills() {
+        let custom = ThemeCustom {
+            opacity: 60,
+            background_tint: Some(Color::from_hex("#1E3A8A")),
+            accent: Some(Color::from_hex("#FF8800")),
+            ..ThemeCustom::default()
+        };
+        assert!(custom.translucent());
+        for (palette, is_dark) in [(DARK, true), (DARK_GRAY, true), (LIGHT, false)] {
+            let solid = palette.with_custom(
+                ThemeCustom {
+                    opacity: 100,
+                    ..custom
+                },
+                is_dark,
+            );
+            // Tokens (text, menus, dialogs, controls) are the same as when opaque.
+            assert_eq!(palette.with_custom(custom, is_dark), solid);
+            assert_eq!(custom.window_fill(solid.bg).a, 186);
+            assert_eq!(custom.window_fill(solid.surface).a, 186);
+        }
+    }
+
+    #[test]
+    fn opacity_with_background_image_keeps_the_total_and_the_mix() {
+        let custom = ThemeCustom {
+            opacity: 60,
+            has_background_image: true,
+            ..ThemeCustom::default()
+        };
+        let palette = DARK.with_custom(custom, true);
+        let base = f32::from(palette.bg.a) / 255.0;
+        let fill = f32::from(custom.window_fill(palette.bg).a) / 255.0;
+        let image = custom.image_opacity(base);
+        let total = fill + image * (1.0 - fill);
+        assert!(
+            (total - custom.background_alpha()).abs() < 0.01,
+            "total {total}"
+        );
+        assert!((fill / total - base).abs() < 0.01);
     }
 
     #[test]

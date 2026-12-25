@@ -638,6 +638,7 @@ pub struct Window {
     pub visible: bool,
 }
 impl Window {
+    /// Opens the settings window and returns its handle, or focuses it when already open.
     pub fn open<S: 'static>(
         s: &mut S,
         tx: &mut rune::Tx,
@@ -645,15 +646,15 @@ impl Window {
         access: fn(&mut S) -> &mut Window,
         close: fn(&mut S, &mut rune::Tx),
         view: fn(&S, &mut rune::Cx<S>) -> El,
-    ) {
+    ) -> Option<rune::WindowHandle> {
         let state = access(s);
         if state.visible {
             tx.focus_window("settings");
-            return;
+            return None;
         }
         state.visible = true;
         state.choice.close();
-        tx.open_shared_window(window(title, view).on_close(close));
+        Some(tx.open_shared_window(window(title, view).on_close(close)))
     }
 }
 pub fn window<S: 'static>(
@@ -666,6 +667,7 @@ pub fn window<S: 'static>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     General,
+    Appearance,
     Shortcuts,
     Files,
     Connection,
@@ -678,6 +680,7 @@ impl Section {
     pub fn icon(self) -> &'static Icon {
         match self {
             Self::General => &SLIDERS,
+            Self::Appearance => &PALETTE,
             Self::Shortcuts => &KEYBOARD,
             Self::Files => &FOLDER,
             Self::Connection => &NETWORK,
@@ -691,6 +694,10 @@ impl Section {
 glyph!(
     SLIDERS,
     "M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0"
+);
+glyph!(
+    PALETTE,
+    "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.6-2.2c-.5-1.4 .3-2.8 2-2.8H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z M7.5 12.5h.1M9 8h.1M13.5 6.8h.1M17 10h.1"
 );
 glyph!(
     KEYBOARD,

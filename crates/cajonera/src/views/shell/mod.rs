@@ -927,6 +927,34 @@ mod tests {
     }
 
     #[test]
+    fn opacity_slider_previews_in_the_colors_tab() {
+        on_big_stack(|| {
+            let mut rt = app_runtime(ShellView::sample());
+            rt.update(|s, tx| preferences::launch(s, tx, true));
+            if let Some(preferences::Panel::Settings { tab, .. }) =
+                &mut rt.state.shell.overlays.preferences
+            {
+                *tab = preferences::SettingsTab::Colors;
+            }
+            rt.with_window("settings", |rt| {
+                let _ = rt.frame(0.0);
+                assert!(rt.find("settings.opacity").is_some());
+                rt.update(|_, tx| tx.focus("settings.opacity", true));
+                let _ = rt.frame(0.0);
+                press(rt, Key::Left, rune::Mods::default());
+                press(rt, Key::Left, rune::Mods::default());
+                assert_eq!(rt.state.active_theme_custom().opacity, 98);
+                press(rt, Key::Home, rune::Mods::default());
+                assert_eq!(rt.state.active_theme_custom().opacity, 40);
+                rt.click("preferences/close");
+            })
+            .expect("preferences window");
+            let _ = rt.frame(0.0);
+            assert_eq!(rt.state.active_theme_custom().opacity, 100);
+        });
+    }
+
+    #[test]
     fn keyboard_shortcuts_reach_the_shell_actions() {
         on_big_stack(|| {
             let mut rt = app_runtime(ShellView::sample());

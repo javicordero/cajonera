@@ -69,11 +69,13 @@ fn main() {
     let handle = app.handle();
     let menus = handle.clone();
     let app = app
+        // Runs again whenever a transparency change rebuilds the native window.
         .on_window(move |window| {
             let window = window.clone();
             let wake = menus.clone();
             menus.update(move |state, _| {
                 state.floating_menu.bind(window, move || wake.wake());
+                state.raise_settings();
             });
         })
         .on_focus(|state, focused, _| state.floating_menu.parent_focus_changed(focused))
@@ -83,11 +85,13 @@ fn main() {
     let updates = handle.clone();
     rune_updater::watch_boot!(app)
         .on_quit(|_, _| rune_updater::on_quit())
-        .on_ready(move |_window| {
+        .on_ready(move |window| {
+            let window = window.clone();
             let updates = updates.clone();
             rune_updater::start(move || updates.update(|_, _| {}));
             let throw_for_state = throw_overlay.clone();
             handle.update(move |state, tx| {
+                state.window = Some(window);
                 state.throw.overlay = Some(throw_for_state);
                 if state.startup == state::Startup::Pending {
                     startup::start(state);

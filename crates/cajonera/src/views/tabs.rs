@@ -140,7 +140,7 @@ pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance) -> El {
         .px(8.0)
         .gap(2.0)
         .center_y()
-        .fill(p.surface.ink())
+        .fill(crate::theme::window_fill(p.surface).ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .child(scroller)
         .child(plus)

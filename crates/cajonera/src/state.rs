@@ -316,6 +316,14 @@ pub type PhotoProbeReply = rune::task::Reply<(PaneId, Vec<(PathBuf, u32, u32)>)>
 /// One plain struct per window, as Rune requires.
 #[derive(Default)]
 pub struct AppState {
+    /// The main native window, set once it is up.
+    pub window: Option<rune::WindowHandle>,
+    /// The Settings window opened last; only live while `shell.overlays.window.visible`.
+    pub settings_window: Option<rune::WindowHandle>,
+    /// Whether the main window was last asked to be transparent.
+    pub window_transparent: bool,
+    /// The opacity slider is being dragged: the native window must not change under it.
+    pub opacity_dragging: bool,
     pub folder_highlights: crate::folder_highlights::FolderHighlights,
     pub folder_sizes: crate::folder_sizes::Sizes,
     #[cfg(any(windows, target_os = "linux"))]
@@ -880,6 +888,48 @@ impl AppState {
                 .as_deref()
                 .and_then(crate::theme::Color::parse_hex),
             has_background_image: self.backdrop_pixels.is_some(),
+            // An opaque window cannot show translucent fills: preview them on release.
+            opacity: if self.opacity_dragging && !self.window_transparent {
+                100
+            } else {
+                cfg.opacity
+            },
+        }
+    }
+
+    /// Whether the native window should be transparent. It stays opaque at 100%, and once
+    /// transparent it stays so while Settings is open, so dragging the slider back and
+    /// forth does not rebuild the native window (Windows and X11 recreate it).
+    fn wants_window_transparency(&self) -> bool {
+        self.active_theme_custom().translucent()
+            || (self.window_transparent && self.shell.overlays.preferences.is_some())
+    }
+
+    /// Switches the main window between opaque and transparent when the setting asks for it.
+    pub fn sync_window_transparency(&mut self) {
+        self.opacity_dragging &= self.shell.overlays.preferences.is_some();
+        if self.opacity_dragging {
+            return;
+        }
+        let wanted = self.wants_window_transparency();
+        if wanted == self.window_transparent {
+            return;
+        }
+        if let Some(window) = &self.window {
+            window.set_transparent(wanted);
+            self.window_transparent = wanted;
+        }
+    }
+
+    /// Puts Settings back in front of the main window. A rebuilt native window opens above
+    /// every other one, which would leave Settings covered and out of reach.
+    pub fn raise_settings(&self) {
+        if self.shell.overlays.window.visible
+            && let Some(settings) = &self.settings_window
+            && !settings.raise()
+        {
+            // Raising without activating only exists on Windows and macOS.
+            settings.focus();
         }
     }
 

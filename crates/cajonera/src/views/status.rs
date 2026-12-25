@@ -219,7 +219,7 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
         .gap(8.0)
         .center_y()
         .role("status")
-        .fill(p.surface.ink())
+        .fill(crate::theme::window_fill(p.surface).ink())
         .border_sides([1.0, 0.0, 0.0, 0.0], p.border_subtle.ink())
         .child(left)
         .child(center)

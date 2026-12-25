@@ -235,6 +235,19 @@ mod tests {
     }
 
     #[test]
+    fn window_opacity_survives_save_and_reload() {
+        let (_dir, mut file) = temp_config("[appearance]\nopacity = 5\n");
+        assert_eq!(file.config().appearance.opacity, crate::config::OPACITY_MIN);
+        let mut config = file.config().clone();
+        config.appearance.opacity = 75;
+        file.set(config);
+        file.save().unwrap();
+        let reloaded = ConfigFile::load(file.path());
+        assert_eq!(reloaded.config().appearance.opacity, 75);
+        assert!(reloaded.issues().is_empty());
+    }
+
+    #[test]
     fn unknown_keys_survive_save() {
         let source = "\
 [general]

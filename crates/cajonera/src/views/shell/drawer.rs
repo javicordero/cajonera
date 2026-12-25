@@ -46,7 +46,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     let mut drawer = col()
         .key("drawer")
         .w_full()
-        .fill(p.surface.ink())
+        .fill(theme::window_fill(p.surface).ink())
         .role("group")
         .label(t("drawer.title"))
         // It slides out from behind the status bar, like a drawer from its cabinet.

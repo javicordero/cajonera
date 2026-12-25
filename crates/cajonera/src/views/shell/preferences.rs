@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 use super::*;
 use cajonera_core::config::{
-    Appearance as AppearanceConfig, Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, Theme,
+    Appearance as AppearanceConfig, Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, OPACITY_MAX,
+    OPACITY_MIN, Theme,
 };
 use rune::{Phase, Pixels, SurfaceFit};
 
@@ -282,7 +283,7 @@ pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
     if s.shell.overlays.preferences.is_none() {
         return;
     }
-    rune_settings::Window::open(
+    let window = rune_settings::Window::open(
         s,
         tx,
         &t(if settings {
@@ -299,6 +300,9 @@ pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
         },
         |s, _| view(s, s.appearance()),
     );
+    if window.is_some() {
+        s.settings_window = window;
+    }
 }
 
 fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
@@ -648,7 +652,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             let active_tab = *tab;
             let section_title = match active_tab {
                 SettingsTab::General => t("settings.tab.general"),
-                SettingsTab::Colors => t("settings.tab.colors"),
+                SettingsTab::Colors => t("settings.tab.appearance"),
                 SettingsTab::Files => t("settings.tab.files"),
                 SettingsTab::Shortcuts => t("app.shortcuts"),
                 SettingsTab::Updates => t("settings.tab.updates"),
@@ -813,7 +817,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .unwrap_or_else(|| t("settings.colors.none"));
                     let has_backdrop = c.appearance.background_image.is_some();
                     let mut backdrop_controls = row()
-                        .gap(6.0)
+                        .gap(10.0)
                         .center_y()
                         .child(
                             txt(backdrop_label, TYPE_SMALL, p.text_secondary.ink())
@@ -822,12 +826,14 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         )
                         .child(
                             look.button(&t("settings.colors.choose_image"), false)
+                                .h(28.0)
                                 .key("settings.backdrop.choose")
                                 .on_press(pick_backdrop_image),
                         );
                     if has_backdrop {
                         backdrop_controls = backdrop_controls.child(
                             look.button(&t("settings.colors.clear"), false)
+                                .h(28.0)
                                 .key("settings.backdrop.clear")
                                 .on_press(|s: &mut AppState| {
                                     if let Some(Panel::Settings { config: d, .. }) =
@@ -839,6 +845,40 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         );
                     }
 
+                    let opacity = c.appearance.opacity;
+                    let opacity_title = t("settings.colors.opacity");
+                    let percent = format!("{opacity}%");
+                    let kit = rune_kit::Kit::from_palette(rune_kit::PaletteSeed {
+                        bg: p.surface_overlay.with_alpha(255).to_rune(),
+                        fg: p.text_primary.to_rune(),
+                        accent: p.accent.to_rune(),
+                    });
+                    let opacity_slider =
+                        rune_kit::Slider::new("settings.opacity", f32::from(opacity))
+                            .range(f32::from(OPACITY_MIN)..=f32::from(OPACITY_MAX))
+                            .step(1.0)
+                            .label(opacity_title.clone())
+                            .hide_label()
+                            .value_text(percent.clone())
+                            .on_change_tx(|s: &mut AppState, value, done, tx| {
+                                if let Some(Panel::Settings { config: d, .. }) =
+                                    &mut s.shell.overlays.preferences
+                                {
+                                    d.appearance.opacity = value.round() as u8;
+                                }
+                                // Windows rebuilds the window to change its transparency,
+                                // which would break a drag in progress.
+                                s.opacity_dragging = !done;
+                                s.sync_window_transparency();
+                                tx.request_poll();
+                            })
+                            .build(&kit);
+                    let opacity_controls = row()
+                        .gap(10.0)
+                        .center_y()
+                        .child(opacity_slider)
+                        .child(txt(percent, TYPE_SMALL, p.text_secondary.ink()).min_w(36.0));
+
                     col()
                         .key("preferences")
                         .w_full()
@@ -848,17 +888,23 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 .py(4.)
                                 .child(look.row(&theme_title, theme_select))
                                 .child(rune_settings::divider(look.border))
-                                .child(look.row(
-                                    &t("settings.colors.background_image"),
-                                    backdrop_controls,
-                                )),
+                                // Taller than a plain row: the buttons need air around them.
+                                .child(
+                                    look.row(
+                                        &t("settings.colors.background_image"),
+                                        backdrop_controls,
+                                    )
+                                    .py(8.0),
+                                ),
                         )
                         .child(
-                            look.group(&t("settings.tab.colors"))
+                            look.group(&t("settings.colors.title"))
                                 .py(4.)
                                 .child(accent_wheel)
                                 .child(rune_settings::divider(look.border))
-                                .child(tint_wheel),
+                                .child(tint_wheel)
+                                .child(rune_settings::divider(look.border))
+                                .child(look.row(&opacity_title, opacity_controls)),
                         )
                 }
                 SettingsTab::Files => {
@@ -996,8 +1042,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 )
                 .child(
                     look.nav_item(
-                        rune_settings::Section::ConfigFile,
-                        &t("settings.tab.colors"),
+                        rune_settings::Section::Appearance,
+                        &t("settings.tab.appearance"),
                         active_tab == SettingsTab::Colors,
                     )
                     .key("settings-tab/colors")
