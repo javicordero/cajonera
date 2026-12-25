@@ -443,6 +443,7 @@ pub(super) fn journal_section(s: &AppState, appearance: theme::Appearance) -> Op
         return None;
     }
     let p = appearance.palette();
+    let has_leftovers = s.journal_has_leftovers();
     let mut section = col().key("tasks/journal").w_full().gap(6.0).child(
         row()
             .gap(6.0)
@@ -450,18 +451,23 @@ pub(super) fn journal_section(s: &AppState, appearance: theme::Appearance) -> Op
             .child(super::glyph(&icons::WARNING, 14.0, p.warning.ink()))
             .child(txt(t("journal.title"), TYPE_SMALL_MEDIUM, p.text_primary.ink()).grow(1.0)),
     );
-    if let Some(paths) = &s.paths {
-        section = section.child(
-            txt(
-                t_args(
-                    "session.interrupted",
-                    &[("path", paths.journal_dir().display().to_string())],
-                ),
-                TYPE_MICRO,
-                p.text_muted.ink(),
-            )
-            .wrap(),
-        );
+    if has_leftovers {
+        if let Some(paths) = &s.paths {
+            section = section.child(
+                txt(
+                    t_args(
+                        "session.interrupted",
+                        &[("path", paths.journal_dir().display().to_string())],
+                    ),
+                    TYPE_MICRO,
+                    p.text_muted.ink(),
+                )
+                .wrap(),
+            );
+        }
+    } else {
+        section =
+            section.child(txt(t("journal.no_leftovers"), TYPE_MICRO, p.text_muted.ink()).wrap());
     }
     for op in ops.iter().take(6) {
         let source = op
@@ -515,21 +521,35 @@ pub(super) fn journal_section(s: &AppState, appearance: theme::Appearance) -> Op
                 ),
         );
     }
-    section = section.child(
-        row().justify_end().child(
-            text_button(
-                t("journal.review"),
-                appearance,
-                false,
-                |s: &mut AppState, tx: &mut Tx| {
-                    if s.request_journal_cleanup() {
-                        tx.focus_when_shown("journal/confirm/clean", true);
-                    }
-                },
-            )
-            .key("tasks/journal/clean"),
-        ),
-    );
+    let action = if has_leftovers {
+        text_button(
+            t("journal.review"),
+            appearance,
+            false,
+            |s: &mut AppState, tx: &mut Tx| {
+                if s.request_journal_cleanup() {
+                    tx.focus_when_shown("journal/confirm/clean", true);
+                }
+            },
+        )
+        .key("tasks/journal/clean")
+    } else {
+        text_button(
+            t("journal.dismiss"),
+            appearance,
+            false,
+            |s: &mut AppState, tx: &mut Tx| {
+                let cleared = s.dismiss_journal_recovery();
+                s.set_status(i18n::plural("journal.dismissed", cleared as u64));
+                if s.shell.status.operation.is_none() {
+                    s.shell.overlays.task_center = false;
+                }
+                focus_file_view(s, tx);
+            },
+        )
+        .key("tasks/journal/clean")
+    };
+    section = section.child(row().justify_end().child(action));
     Some(section)
 }
 
@@ -1677,6 +1697,21 @@ fn toast_card(index: usize, toast: &ToastView, appearance: theme::Appearance) ->
                 .wrap(),
         )
         .children(toast.undo.map(|step| undo::toast_button(step, appearance)))
+        .children(toast.action.map(|action| {
+            match action {
+                ToastAction::ReviewJournal => text_button(
+                    t("journal.open_tasks"),
+                    appearance,
+                    false,
+                    move |s: &mut AppState, tx: &mut Tx| {
+                        s.shell.overlays.task_center = true;
+                        s.dismiss_toast(index);
+                        tx.focus_when_shown("tasks/journal/clean", true);
+                    },
+                )
+                .key("toast/journal"),
+            }
+        }))
         .child(
             row()
                 .key(format!("toast/close/{index}"))

@@ -356,6 +356,13 @@ pub struct ConfirmDialog {
 
 pub use properties::PropertiesView;
 
+/// Secondary action button shown on a toast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastAction {
+    /// Open the task center to review interrupted operations.
+    ReviewJournal,
+}
+
 /// A toast.
 #[derive(Clone, Debug)]
 pub struct ToastView {
@@ -365,6 +372,8 @@ pub struct ToastView {
     pub message: String,
     /// The step its Undo button takes back.
     pub undo: Option<cajonera_core::UndoStepId>,
+    /// Optional non-undo action button.
+    pub action: Option<ToastAction>,
     /// When it closes by itself.
     pub until: Instant,
 }
@@ -384,6 +393,7 @@ impl ToastView {
             level,
             message,
             undo: None,
+            action: None,
             until: Instant::now() + stay,
         }
     }
@@ -391,6 +401,12 @@ impl ToastView {
     /// Offer to undo `step`, with the time to decide.
     pub fn offer_undo(&mut self, step: cajonera_core::UndoStepId) {
         self.undo = Some(step);
+        self.until = Instant::now() + TOAST_LONG;
+    }
+
+    /// Offer a secondary action on this toast, with the time to decide.
+    pub fn offer_action(&mut self, action: ToastAction) {
+        self.action = Some(action);
         self.until = Instant::now() + TOAST_LONG;
     }
 }
@@ -2156,6 +2172,63 @@ mod tests {
             assert!(!rt.state.journal_cleanup_pending);
             assert!(rt.state.journal_recovery.is_none());
             let _ = std::fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
+    fn journal_toast_opens_task_center_and_dismisses_clean_recovery() {
+        use cajonera_core::OpId;
+        use cajonera_core::fsops::{JournalRecovery, RecoveredOp};
+
+        on_big_stack(|| {
+            let mut state = AppState {
+                shell: ShellView::sample(),
+                ..AppState::default()
+            };
+            state.shell.status.operation = None;
+            state.shell.status.tasks = 0;
+            state.shell.overlays.toasts.clear();
+            state.install_journal_recovery(JournalRecovery {
+                ops: vec![RecoveredOp {
+                    id: OpId(11),
+                    finished: false,
+                    kind: "Rename".into(),
+                    sources: vec![PathBuf::from("C:/work/old")],
+                    destination: Some(PathBuf::from("C:/work/new")),
+                    files_total: Some(1),
+                    bytes_total: None,
+                    started_at_unix_ms: 0,
+                    leftover_temps: Vec::new(),
+                    pending_renames: Vec::new(),
+                }],
+                max_op_id: 11,
+            });
+            let mut rt = runtime_with(state);
+            assert!(
+                rt.find("toast/journal").is_some(),
+                "startup toast offers a Review action"
+            );
+            assert!(!rt.state.shell.overlays.task_center);
+
+            rt.update(|_, tx| tx.focus("toast/journal", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(
+                rt.state.shell.overlays.task_center,
+                "clicking Review opens the task center"
+            );
+            assert!(rt.find("tasks/journal/clean").is_some());
+
+            rt.update(|_, tx| tx.focus("tasks/journal/clean", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(
+                !rt.state.journal_cleanup_pending,
+                "no confirmation modal when there are no leftovers"
+            );
+            assert!(rt.find("overlay/journal").is_none());
+            assert!(rt.state.journal_recovery.is_none());
+            assert!(!rt.state.shell.overlays.task_center);
         });
     }
 
