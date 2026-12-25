@@ -320,9 +320,11 @@ fn split_divider_owned(appearance: theme::Appearance, id: String) -> El {
         .child(el().w(1.0).h_full().fill(p.border_subtle.ink()))
 }
 
-/// In a translucent window the divider strip is a region of its own.
+/// Over a background image or in a translucent window the divider strip is a region of its
+/// own. Without a fill the image would show there at full strength.
 fn divider_backing(appearance: theme::Appearance, strip: El) -> El {
-    if theme::custom().translucent() {
+    let custom = theme::custom();
+    if custom.translucent() || custom.has_background_image {
         strip.fill(theme::window_fill(appearance.palette().bg).ink())
     } else {
         strip
