@@ -46,7 +46,6 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     let mut drawer = col()
         .key("drawer")
         .w_full()
-        .fill(theme::window_fill(p.surface).ink())
         .role("group")
         .label(t("drawer.title"))
         // It slides out from behind the status bar, like a drawer from its cabinet.
@@ -78,6 +77,11 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
                 }
             },
         );
+    // In a translucent window the inside and the front paint their own fill, so that no
+    // two of them add up.
+    if !theme::custom().translucent() {
+        drawer = drawer.fill(p.surface.ink());
+    }
     let (height, content) = if s.drawer.is_empty() {
         (EMPTY_INSIDE, drop_hint(&p, hovered))
     } else {
@@ -112,6 +116,20 @@ fn cavity(appearance: theme::Appearance, hovered: bool) -> El {
         (shade(0.85), shade(0.50), shade(0.75))
     };
     let floor = if hovered { p.accent_muted.ink() } else { floor };
+    let translucent = theme::custom().translucent();
+    // The same colors as in an opaque window, each as a single translucent fill.
+    let region = |color: theme::Color| theme::window_fill(color).ink();
+    let shaded = |alpha: f32| region(p.surface.mix(p.shadow, alpha).with_alpha(p.surface.a));
+    let (wall, floor) = match (translucent, light) {
+        (false, _) => (wall, floor),
+        (true, _) if hovered => (
+            shaded(if light { 0.22 } else { 0.85 }),
+            region(p.accent_muted),
+        ),
+        (true, true) => (shaded(0.22), region(p.surface_active)),
+        (true, false) => (shaded(0.85), shaded(0.50)),
+    };
+    let outside = region(p.surface);
     let edge = p.border_strong.ink();
     canvas_with(move |[w, h], _| {
         // Outer top corner, outer bottom corner, inner bottom corner, inner top corner.
@@ -133,7 +151,12 @@ fn cavity(appearance: theme::Appearance, hovered: bool) -> El {
             [front_x + WALL, h],
         ];
         let depth = h.min(16.0);
-        Shape::new()
+        let mut shape = Shape::new();
+        if translucent {
+            let corner = vec![[0.0, 0.0], [back_x, 0.0], [front_x, h], [0.0, h]];
+            shape = shape.fill(mirror(&corner), outside).fill(corner, outside);
+        }
+        shape
             .fill(inside.clone(), floor)
             .fill(left.clone(), wall)
             .fill(right.clone(), wall)
@@ -304,28 +327,32 @@ fn remove_button(path: &Path, name: String, appearance: theme::Appearance) -> El
 fn front(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let empty = s.drawer.is_empty();
-    let front = col()
+    let mut front = col()
         .key("drawer/front")
         .w_full()
         .h(if empty { EMPTY_FRONT } else { FRONT })
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .radius(theme::RADIUS_SM)
-        .shadow(-1.0, 6.0, p.shadow.ink().alpha(0.22))
-        .child(
-            row()
-                .key("drawer/handle")
-                .pin(
-                    Some(0.0),
-                    Some(if empty { 10.0 } else { 5.0 }),
-                    Some(0.0),
-                    None,
-                )
-                .h(5.0)
-                .center()
-                .cursor(rune::Cursor::Grab)
-                .child(el().size(52.0, 5.0).radius(2.5).fill(p.accent.ink())),
-        );
+        .fill(theme::window_fill(p.surface_overlay).ink())
+        .border(1.0, p.border.ink());
+    // Through a translucent front its shadow would show, and round corners would be holes.
+    if !theme::custom().translucent() {
+        front = front
+            .radius(theme::RADIUS_SM)
+            .shadow(-1.0, 6.0, p.shadow.ink().alpha(0.22));
+    }
+    let front = front.child(
+        row()
+            .key("drawer/handle")
+            .pin(
+                Some(0.0),
+                Some(if empty { 10.0 } else { 5.0 }),
+                Some(0.0),
+                None,
+            )
+            .h(5.0)
+            .center()
+            .cursor(rune::Cursor::Grab)
+            .child(el().size(52.0, 5.0).radius(2.5).fill(p.accent.ink())),
+    );
     if empty {
         return front;
     }
