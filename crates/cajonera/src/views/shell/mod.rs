@@ -2924,7 +2924,11 @@ mod tests {
     /// panels can carry the bare path or a scoped key path, so scan mounted elements first.
     fn element_center(rt: &Runtime<AppState>, key: &str) -> Option<(f32, f32)> {
         let bare = key.split_once('/').map(|(_, rest)| rest).unwrap_or(key);
+        let handle = key.starts_with("handle/");
         if let Some(el) = rt.elements().into_iter().find(|el| {
+            if handle {
+                return el.key.as_deref() == Some(key);
+            }
             el.key.as_deref() == Some(key)
                 || el.key.as_deref() == Some(bare)
                 || el.path.ends_with(key)
@@ -2969,7 +2973,7 @@ mod tests {
                 vec![dir_entry(0, clients.clone()), entry(1, source.clone())],
             );
             let mut rt = runtime_with(state);
-            let source_key = format!("details/{}", source.display());
+            let source_key = format!("handle/{}", source.display());
             start_drag_from(&mut rt, &source_key);
 
             // Hover Clients: the row is the target and arms a level-0 spring.
@@ -3189,7 +3193,7 @@ mod tests {
                 vec![dir_entry(0, clients.clone()), entry(1, source.clone())],
             );
             let mut rt = runtime_with(state);
-            start_drag_from(&mut rt, &format!("details/{}", source.display()));
+            start_drag_from(&mut rt, &format!("handle/{}", source.display()));
 
             hover_row(&mut rt, &format!("details/{}", clients.display()));
             open_pending_spring(&mut rt);
@@ -3255,7 +3259,7 @@ mod tests {
             state.shell.sidebar.sections[0].rows =
                 sidebar_sections::folder_rows(std::slice::from_ref(&favorite));
             let mut rt = runtime_with(state);
-            let source_key = format!("details/{}", source.display());
+            let source_key = format!("handle/{}", source.display());
             start_drag_from(&mut rt, &source_key);
 
             let favorite_key = format!("sidebar/row/custom:favorites/{}", favorite.display());
@@ -3568,7 +3572,8 @@ mod tests {
                 let [x, y, w, h] = el.target;
                 (x + w * 0.5, y + h * 0.5)
             };
-            let (x, y) = row(&rt, "a.txt");
+            let (x, y) = element_center(&rt, &format!("pane/{}/files/handle/1", first.0))
+                .expect("the file's icon and name");
             rt.pointer_down(x, y);
             rt.pointer_move(x + 30.0, y);
             let _ = rt.frame(0.016);
@@ -3775,6 +3780,318 @@ mod tests {
                 [a, a + 1, b - 1, b].map(path),
                 "{cols} columns"
             );
+        });
+    }
+
+    #[test]
+    fn a_scrolled_pane_keeps_its_place_when_a_click_or_a_band_activates_it() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for mode in [ViewMode::Details, ViewMode::List, ViewMode::Grid] {
+                for band in [false, true] {
+                    let tree = TempTree::new("inactive-scroll");
+                    let dir = tree.path().join("files");
+                    let listing = (0..400)
+                        .map(|i| entry(i, dir.join(format!("f{i:03}.txt"))))
+                        .collect::<Vec<_>>();
+                    let mut state = drag_state(&dir, listing.clone());
+                    let first = state.active_pane_id().unwrap();
+                    let second = state
+                        .workspace
+                        .split_active(cajonera_core::SplitAxis::Horizontal, 0.5, &dir, mode)
+                        .expect("second pane");
+                    let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+                    files.change_directory(dir.clone(), listing);
+                    files.set_mode(mode);
+                    state.files.insert(second, files);
+                    state.pane_mut(second).unwrap().dir.state =
+                        cajonera_core::ListingState::Complete;
+                    keys::activate_pane(&mut state, first.0);
+                    state.sync_shell();
+                    let mut rt = runtime_with(state);
+                    let _ = rt.frame(0.1);
+                    let _ = rt.frame(0.2);
+                    let pane = rt.presented(&format!("pane/{}", second.0)).expect("pane").0;
+                    let (x, y) = (pane[0] + pane[2] * 0.5, pane[1] + pane[3] * 0.5);
+                    rt.pointer_move(x, y);
+                    rt.wheel(x, y, -900.0);
+                    for i in 0..20 {
+                        let _ = rt.frame(1.0 + 0.1 * f64::from(i));
+                    }
+                    let offset = |rt: &Runtime<AppState>| {
+                        let files = rt.state.files.get(&second).unwrap().files();
+                        match mode {
+                            ViewMode::Details => files.details.marquee.scroll().get(),
+                            ViewMode::List => files.list.marquee.scroll().get(),
+                            _ => files.grid.marquee.scroll().get(),
+                        }
+                    };
+                    let before = offset(&rt);
+                    assert!(before > 300.0, "{mode:?}: scrolled {before}");
+                    rt.pointer_down(x, y);
+                    let _ = rt.frame(4.0);
+                    let end = if band { (x + 12.0, y + 40.0) } else { (x, y) };
+                    rt.pointer_move(end.0, end.1);
+                    let _ = rt.frame(4.1);
+                    if rt.is_app_dragging() {
+                        // The point fell on a tile: only the click applies.
+                        assert_eq!(mode, ViewMode::Grid);
+                        continue;
+                    }
+                    rt.pointer_up(end.0, end.1);
+                    for i in 0..5 {
+                        let _ = rt.frame(4.2 + 0.1 * f64::from(i));
+                    }
+                    assert_eq!(rt.state.active_pane_id(), Some(second), "{mode:?} {band}");
+                    let after = offset(&rt);
+                    assert!(
+                        (after - before).abs() <= 1.0,
+                        "{mode:?} {band}: {before} -> {after}"
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_band_starts_in_a_pane_without_the_keyboard() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for (mode, kind) in [
+                (ViewMode::Details, "files"),
+                (ViewMode::List, "files/list"),
+                (ViewMode::Grid, "files/grid"),
+            ] {
+                let tree = TempTree::new("inactive-band");
+                let dir = tree.path().join("files");
+                let path = |i: u32| dir.join(format!("f{i:03}.txt"));
+                let listing = (0..200).map(|i| entry(i, path(i))).collect::<Vec<_>>();
+                let mut state = drag_state(&dir, listing.clone());
+                let first = state.active_pane_id().unwrap();
+                let second = state
+                    .workspace
+                    .split_active(cajonera_core::SplitAxis::Horizontal, 0.5, &dir, mode)
+                    .expect("second pane");
+                let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+                files.change_directory(dir.clone(), listing);
+                files.set_mode(mode);
+                state.files.insert(second, files);
+                state.pane_mut(second).unwrap().dir.state = cajonera_core::ListingState::Complete;
+                keys::activate_pane(&mut state, first.0);
+                state.sync_shell();
+                let mut rt = runtime_with(state);
+                for i in 1..4 {
+                    let _ = rt.frame(0.1 * f64::from(i));
+                }
+                let rect = |rt: &Runtime<AppState>, key: String| {
+                    rt.elements()
+                        .into_iter()
+                        .find(|el| el.key.as_deref() == Some(key.as_str()))
+                        .unwrap_or_else(|| panic!("missing {key}"))
+                        .target
+                };
+                let (from, to, expected) = if mode == ViewMode::Grid {
+                    let tile = |i: u32| {
+                        let key = format!("p{}:{}", second.0, path(i).to_string_lossy());
+                        rt.presented(&key).expect("tile").0
+                    };
+                    let (a, b) = (tile(0), tile(1));
+                    // The gap between the first two tiles, then into the second.
+                    let start = (a[0] + a[2] + 2.0, a[1] + 10.0);
+                    (start, (b[0] + 20.0, b[1] + 30.0), vec![path(1)])
+                } else {
+                    let handle = rect(&rt, format!("pane/{}/files/handle/2", second.0));
+                    let last = rect(&rt, format!("pane/{}/files/handle/4", second.0));
+                    let x = handle[0] + handle[2] + 15.0;
+                    (
+                        (x, handle[1] + 10.0),
+                        (x + 30.0, last[1] + 10.0),
+                        vec![path(2), path(3), path(4)],
+                    )
+                };
+                rt.pointer_move(from.0, from.1);
+                rt.pointer_down(from.0, from.1);
+                let _ = rt.frame(1.0);
+                rt.pointer_move(to.0, to.1);
+                let _ = rt.frame(1.1);
+                assert!(!rt.is_app_dragging(), "{mode:?}: a band, not a move");
+                assert_eq!(rt.state.active_pane_id(), Some(first), "not mid-gesture");
+                let _ = rect(&rt, format!("pane/{}/{kind}/marquee", second.0));
+                rt.pointer_up(to.0, to.1);
+                let _ = rt.frame(1.2);
+                assert_eq!(rt.state.active_pane_id(), Some(second), "{mode:?}");
+                assert_eq!(rt.state.selection_in_order(), expected, "{mode:?}");
+            }
+        });
+    }
+
+    /// A pane of `mode` filled past the window's bottom, so no row area is empty.
+    fn full_rows(tree: &TempTree, mode: cajonera_core::ViewMode) -> (Runtime<AppState>, PathBuf) {
+        let dir = tree.path().join("files");
+        let listing = (0..200)
+            .map(|i| entry(i, dir.join(format!("f{i:03}.txt"))))
+            .collect::<Vec<_>>();
+        let mut state = drag_state(&dir, listing);
+        let pane = state.active_pane_id().unwrap();
+        state.files.get_mut(&pane).unwrap().set_mode(mode);
+        state.pane_mut(pane).unwrap().view = mode;
+        state.sync_shell();
+        let mut rt = runtime_with(state);
+        for i in 1..4 {
+            let _ = rt.frame(0.1 * f64::from(i));
+        }
+        (rt, dir)
+    }
+
+    fn row_and_handle(rt: &Runtime<AppState>, path: &Path) -> ([f32; 4], [f32; 4]) {
+        let row = rt.presented(&path.to_string_lossy()).expect("row").0;
+        let key = format!("handle/{}", path.display());
+        let handle = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(key.as_str()))
+            .expect("handle")
+            .target;
+        (row, handle)
+    }
+
+    #[test]
+    fn a_drag_from_the_empty_part_of_a_row_selects_the_rows_under_the_band() {
+        on_big_stack(|| {
+            for mode in [
+                cajonera_core::ViewMode::List,
+                cajonera_core::ViewMode::Details,
+            ] {
+                let tree = TempTree::new("row-marquee");
+                let (mut rt, dir) = full_rows(&tree, mode);
+                let path = |i: u32| dir.join(format!("f{i:03}.txt"));
+                let (row, handle) = row_and_handle(&rt, &path(2));
+                assert!(
+                    handle[0] + handle[2] + 40.0 < row[0] + row[2],
+                    "the name leaves room: row={row:?} handle={handle:?}"
+                );
+                let x = handle[0] + handle[2] + 20.0;
+                let y = |i: f32| row[1] + row[3] * (i - 2.0) + row[3] * 0.5;
+                let drag = |rt: &mut Runtime<AppState>, from: f32, to: f32, dx: f32| {
+                    rt.pointer_move(x, y(from));
+                    rt.pointer_down(x, y(from));
+                    let _ = rt.frame(1.0);
+                    rt.pointer_move(x + dx, y(to));
+                    let _ = rt.frame(1.1);
+                    assert!(!rt.is_app_dragging(), "{mode:?}: a band, not a move");
+                    let band = rt.elements().into_iter().any(|el| {
+                        el.key
+                            .as_deref()
+                            .is_some_and(|key| key.ends_with("/marquee"))
+                    });
+                    assert!(band, "{mode:?}: the band is drawn");
+                    rt.pointer_up(x + dx, y(to));
+                    let _ = rt.frame(1.2);
+                };
+                drag(&mut rt, 2.0, 5.0, 30.0);
+                assert_eq!(
+                    rt.state.selection_in_order(),
+                    [2, 3, 4, 5].map(path),
+                    "{mode:?}"
+                );
+                // Upwards, and level along a single row.
+                drag(&mut rt, 9.0, 7.0, 10.0);
+                assert_eq!(rt.state.selection_in_order(), [7, 8, 9].map(path));
+                drag(&mut rt, 11.0, 11.0, 30.0);
+                assert_eq!(rt.state.selection_in_order(), [path(11)]);
+
+                // From a selected row, the same spot carries the selection.
+                rt.pointer_down(x, y(11.0));
+                rt.pointer_move(x + 30.0, y(11.0));
+                let _ = rt.frame(1.3);
+                assert!(rt.is_app_dragging(), "{mode:?}: a selected row moves");
+                rt.pointer_up(2.0, 2.0);
+                let _ = rt.frame(1.4);
+            }
+        });
+    }
+
+    #[test]
+    fn clicks_and_name_drags_still_work_on_the_whole_row() {
+        on_big_stack(|| {
+            for mode in [
+                cajonera_core::ViewMode::List,
+                cajonera_core::ViewMode::Details,
+            ] {
+                let tree = TempTree::new("row-clicks");
+                let (mut rt, dir) = full_rows(&tree, mode);
+                let path = |i: u32| dir.join(format!("f{i:03}.txt"));
+                let click = |rt: &mut Runtime<AppState>, (x, y): (f32, f32)| {
+                    rt.pointer_move(x, y);
+                    rt.pointer_down(x, y);
+                    let _ = rt.frame(1.0);
+                    // A little hand shake is still a click.
+                    rt.pointer_move(x + 2.0, y + 1.0);
+                    rt.pointer_up(x + 2.0, y + 1.0);
+                    let _ = rt.frame(1.1);
+                };
+                for (i, on_name) in [(1, true), (3, false), (4, true)] {
+                    let (row, handle) = row_and_handle(&rt, &path(i));
+                    let x = if on_name {
+                        handle[0] + handle[2] * 0.5
+                    } else {
+                        handle[0] + handle[2] + 20.0
+                    };
+                    let at = (x, row[1] + row[3] * 0.5);
+                    click(&mut rt, at);
+                    assert_eq!(rt.state.selection_in_order(), [path(i)], "{mode:?}");
+                    rt.secondary_down(at.0, at.1);
+                    rt.secondary_up(at.0, at.1);
+                    let _ = rt.frame(1.2);
+                    assert!(rt.state.shell.overlays.menu.is_some(), "{mode:?} {on_name}");
+                    rt.state.shell.overlays.menu = None;
+                    let _ = rt.frame(1.3);
+                }
+                // The name of an unselected row drags that file.
+                let (_, handle) = row_and_handle(&rt, &path(6));
+                let (x, y) = (handle[0] + 30.0, handle[1] + handle[3] * 0.5);
+                rt.pointer_down(x, y);
+                rt.pointer_move(x + 30.0, y);
+                let _ = rt.frame(1.4);
+                assert!(rt.is_app_dragging(), "{mode:?}");
+                assert!(rt.state.drag.dragging.contains(&path(6)));
+            }
+        });
+    }
+
+    #[test]
+    fn a_row_band_survives_scrolling_its_first_row_away() {
+        on_big_stack(|| {
+            let tree = TempTree::new("row-marquee-scroll");
+            let (mut rt, dir) = full_rows(&tree, cajonera_core::ViewMode::List);
+            let path = |i: u32| dir.join(format!("f{i:03}.txt"));
+            let (row, handle) = row_and_handle(&rt, &path(2));
+            let (x, y) = (handle[0] + handle[2] + 20.0, row[1] + row[3] * 0.5);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 10.0, y + row[3]);
+            let _ = rt.frame(1.0);
+            for i in 0..40 {
+                rt.wheel(x, y, -row[3] * 2.0);
+                let _ = rt.frame(1.1 + 0.1 * f64::from(i));
+            }
+            rt.pointer_move(x + 12.0, y + row[3]);
+            let _ = rt.frame(6.0);
+            rt.pointer_up(x + 12.0, y + row[3]);
+            let _ = rt.frame(6.1);
+            let picked = rt.state.selection_in_order();
+            let under = rt
+                .state
+                .files_pane()
+                .unwrap()
+                .entries()
+                .iter()
+                .position(|entry| {
+                    rt.presented(&entry.path.to_string_lossy())
+                        .is_some_and(|r| r.0[1] <= y + row[3] && y + row[3] < r.0[1] + r.0[3])
+                });
+            assert_eq!(picked.first(), Some(&path(2)));
+            assert_eq!(picked.last(), Some(&path(under.unwrap() as u32)));
         });
     }
 

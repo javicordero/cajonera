@@ -13,7 +13,7 @@
 //! frame and O(hits) per drag move instead of O(entries).
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -139,13 +139,23 @@ impl MarqueeRect {
     }
 }
 
+/// Travel along either axis, in points, below which a press is still a click. Matches
+/// Rune's default, which decides whether the entry's own press runs.
+const CLICK_SLOP: f32 = 4.0;
+
 /// The rubber-band state machine.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Marquee {
     phase: MarqueePhase,
     start: (f32, f32),
     current: (f32, f32),
     additive: bool,
+    /// Started on an entry and still within click distance: no band yet.
+    pending: bool,
+    /// The listing's scroll offset now, and when the band started. The row a band started
+    /// on unmounts once it scrolls away, so its own coordinates can't follow the pointer.
+    scroll: Rc<Cell<f32>>,
+    scroll_start: f32,
 }
 
 impl Marquee {
@@ -155,6 +165,26 @@ impl Marquee {
         self.start = (x, y);
         self.current = (x, y);
         self.additive = additive;
+        self.pending = false;
+    }
+
+    /// Starts a band on top of an entry. It shows up, and selects, only once the pointer
+    /// leaves click distance, so clicking the entry keeps working.
+    pub fn begin_on_entry(&mut self, x: f32, y: f32, additive: bool) {
+        self.begin(x, y, additive);
+        self.pending = true;
+        self.scroll_start = self.scroll.get();
+    }
+
+    /// Moves the free corner to `(dx, dy)` points of pointer travel from the start.
+    pub fn drag_by(&mut self, dx: f32, dy: f32) -> bool {
+        let scrolled = self.scroll.get() - self.scroll_start;
+        self.update(self.start.0 + dx, self.start.1 + dy + scrolled)
+    }
+
+    /// Where the viewport reports its scroll offset.
+    pub fn scroll(&self) -> Rc<Cell<f32>> {
+        Rc::clone(&self.scroll)
     }
 
     /// Moves the free corner; returns whether anything changed.
@@ -162,6 +192,13 @@ impl Marquee {
         if self.phase != MarqueePhase::Dragging {
             return false;
         }
+        if self.pending
+            && (x - self.start.0).abs() <= CLICK_SLOP
+            && (y - self.start.1).abs() <= CLICK_SLOP
+        {
+            return false;
+        }
+        self.pending = false;
         let changed = self.current != (x, y);
         self.current = (x, y);
         changed
@@ -169,7 +206,7 @@ impl Marquee {
 
     /// The current rectangle, if a band is active.
     pub fn rect(&self) -> Option<MarqueeRect> {
-        (self.phase == MarqueePhase::Dragging)
+        (self.phase == MarqueePhase::Dragging && !self.pending)
             .then(|| MarqueeRect::from_points(self.start, self.current))
     }
 
@@ -766,6 +803,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         false
     });
 
+    let scroll = s.files().grid.marquee.scroll();
     let mut content = col()
         .key("files/grid/content")
         .w_full()
@@ -839,6 +877,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .on_scroll_offset(move |at: rune::ScrollPos| scroll.set(at.offset[1]))
             .on_layout(|s: &mut S, r: [f32; 4]| {
                 s.note_cascade_viewport(r);
                 let grid = &mut s.files_mut().grid;

@@ -497,7 +497,7 @@ fn a_drag_opens_the_drawer_below_the_files_and_drops_into_it() {
     let (one, _two) = (tree.file("here/one.txt"), tree.file("here/two.txt"));
     in_window(tree.0.join("here"), move |rt| {
         let sidebar = rt.find("sidebar");
-        grab(rt, &row_key(&one));
+        grab(rt, &format!("handle/{}", one.display()));
         rest(rt);
         let rect = |key: &str| {
             let elements = rt.elements();
@@ -530,7 +530,7 @@ fn an_abandoned_drag_closes_the_empty_drawer() {
     let tree = Tree::new();
     let one = tree.file("here/one.txt");
     in_window(tree.0.join("here"), move |rt| {
-        grab(rt, &row_key(&one));
+        grab(rt, &format!("handle/{}", one.display()));
         assert!(shown(rt));
         release_at(rt, (2.0, 2.0));
         rest(rt);
@@ -812,7 +812,7 @@ fn the_entrance_slides_unless_the_system_reduces_motion() {
     in_window(tree.0.join("here"), move |rt| {
         // Distance between where the drawer is painted and where it will rest.
         let travel = |rt: &mut Window| {
-            grab(rt, &row_key(&one));
+            grab(rt, &format!("handle/{}", one.display()));
             let _ = rt.frame(0.03);
             let elements = rt.elements();
             let drawer = elements

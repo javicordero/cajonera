@@ -399,6 +399,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     rows = rows
         .on_visible_rows(|s: &mut S, range| s.files_mut().set_visible(range) && s.track_sizes());
 
+    let band_scroll = s.files().details.marquee.scroll();
     let mut content = col()
         .key("files/details/content")
         .w_full()
@@ -462,6 +463,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .on_scroll_offset(move |at: rune::ScrollPos| band_scroll.set(at.offset[1]))
             .child(content)
             .scroll_bar_styled(p.scroll_bar_style()),
     )
@@ -502,20 +504,19 @@ fn row_el<S: FilesHost>(
     }
 
     let press_path = entry.path.clone();
-    r = r.on_press(move |s: &mut S, tx: &mut Tx| {
-        let mods = tx.mods();
-        let (files, entries) = s.split_mut();
-        if entries.iter().any(|e| e.path == press_path) {
-            files.selection.click(&press_path, mods, entries);
-        }
-        s.clicked(&press_path, tx);
-    });
+    r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_entry(s, &press_path, tx));
     let open_path = entry.path.clone();
     r = r.on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx));
     let menu_path = entry.path.clone();
-    let row_path = entry.path.clone();
     let is_dir = entry.kind.is_dir();
-    r = super::attach_drag_source::<S>(r, &row_path);
+    r = super::attach_row_drag::<S>(
+        r,
+        &entry.path,
+        flags.selected,
+        (i, row_h),
+        |files| &mut files.details.marquee,
+        s.files().details.marquee.is_active(),
+    );
     if is_dir {
         r = super::attach_folder_drop::<S>(
             r,
@@ -557,8 +558,7 @@ fn cell_el<S: FilesHost>(
                 .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
                 .font(TYPE_BODY.rune())
                 .color(name_color(p, flags))
-                .max_lines(1)
-                .shrink();
+                .truncate();
             if entry.kind.is_dir() {
                 let anchor_key =
                     super::entry_anchor_key(cajonera_core::ViewMode::Details, &entry.path);
@@ -573,8 +573,12 @@ fn cell_el<S: FilesHost>(
                 .gap(8.0)
                 .center_y()
                 .w_full()
-                .child(listing_icon(s, entry, 20.0).a11y_hidden())
-                .child(label)
+                .h_full()
+                .child(super::row_handle::<S>(
+                    &entry.path,
+                    listing_icon(s, entry, 20.0).a11y_hidden(),
+                    label,
+                ))
                 .child(el().grow(1.0));
             if flags.symlink {
                 name = name.child(symlink_badge(p).a11y_hidden());
