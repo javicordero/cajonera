@@ -4724,12 +4724,21 @@ mod tests {
                 rt.state.selection_in_order() == [two.clone()] && sorted(rt)
             });
             // The text preview reads the selected file with the side panel closed.
+            // On Linux the app reads it in a copy of its own process, which in a unit
+            // test is the test binary: only the answer can be checked here, and
+            // `tests/preview_worker.rs` covers the text.
             press(&mut rt, Key::Down, rune::Mods::NONE);
             columns_until(&mut rt, "text preview", |rt| {
                 rt.state
                     .selected_entry()
                     .and_then(|entry| rt.state.preview.text_for(entry))
-                    .is_some_and(|text| text == "hello columns")
+                    .is_some_and(|text| {
+                        if cfg!(target_os = "linux") {
+                            text != crate::i18n::t("common.loading")
+                        } else {
+                            text == "hello columns"
+                        }
+                    })
             });
         });
     }
