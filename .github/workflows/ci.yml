@@ -114,7 +114,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libxkbcommon-dev libxkbcommon-x11-0 zsync libwayland-dev desktop-file-utils
+            pkg-config libxkbcommon-dev libxkbcommon-x11-0 zsync libwayland-dev desktop-file-utils rpm
       - name: Install pinned Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -143,6 +143,7 @@ jobs:
         run: |
           bash packaging/linux/build-tarball.sh --skip-build
           bash packaging/linux/build-deb.sh --skip-build
+          bash packaging/linux/build-rpm.sh --skip-build
           bash packaging/linux/build-appimage.sh --skip-build
       - uses: actions/upload-artifact@v4
         with:
@@ -150,6 +151,7 @@ jobs:
           path: |
             packaging/linux/out/*.tar.gz
             packaging/linux/out/*.deb
+            packaging/linux/out/*.rpm
             packaging/linux/out/*.AppImage
             packaging/linux/out/*.AppImage.zsync
           retention-days: 1
