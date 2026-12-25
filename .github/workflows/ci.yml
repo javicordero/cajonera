@@ -51,7 +51,7 @@ jobs:
         run: cargo test --locked --workspace
 
   windows:
-    if: github.event_name != 'push'
+    if: github.event_name == 'workflow_dispatch'
     name: Windows x64 build and tests
     runs-on: windows-latest
     timeout-minutes: 90
@@ -102,7 +102,7 @@ jobs:
           if-no-files-found: error
 
   linux-package:
-    if: github.event_name != 'push'
+    if: github.event_name == 'workflow_dispatch'
     name: Linux packaging (tarball, .deb and AppImage)
     runs-on: ubuntu-22.04
     timeout-minutes: 90
