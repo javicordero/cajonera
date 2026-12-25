@@ -43,6 +43,10 @@ and `appimagetool` in `PATH` (or `LINUXDEPLOY` / `APPIMAGETOOL`); with
 The AppImage embeds its update information and, when `zsyncmake` (package
 `zsync`) is installed, the script also writes `<AppImage>.zsync`. The release
 publishes that file so tools such as AppImageUpdate download only what changed.
+Its desktop entry also carries `X-AppImage-*` keys (homepage, name, version,
+architecture and update URL) for AppImage managers; the version comes from
+`Cargo.toml`. `check-appimage.sh` verifies all of this on the built file, and
+both workflows run it.
 
 ### RPM package
 

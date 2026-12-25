@@ -61,6 +61,7 @@ if [ "$APPDIR_ONLY" -eq 0 ] && [ "$(uname -s)" != Linux ]; then
 fi
 
 VERSION=$(app_version)
+ARCH=$(appimage_arch)
 TARGET_DIR=${CARGO_TARGET_DIR:-$REPO_ROOT/target}
 if [ -z "$BINARY" ]; then
     BINARY=$TARGET_DIR/release/$APP_NAME
@@ -79,9 +80,22 @@ rm -rf "$APPDIR"
 install_binary "$APPDIR" "$BINARY"
 install_metadata "$APPDIR"
 
+# AppImage managers read these keys to identify the app and find updates. Only
+# the AppDir copy gets them: the other packages share the source desktop file.
+# They go at the end, so [Desktop Entry] must stay its last group.
+DESKTOP_FILE=$APPDIR/usr/share/applications/$APP_DESKTOP
+cat >> "$DESKTOP_FILE" <<DESKTOP_EOF
+X-AppImage-Homepage=$(project_url)
+X-AppImage-Name=Cajonera
+X-AppImage-Version=$VERSION
+X-AppImage-Arch=$ARCH
+X-AppImage-UpdateURL=$(project_url)
+DESKTOP_EOF
+validate_metadata "$APPDIR"
+
 # The AppImage spec expects the desktop file and an icon named like Icon= at
 # the AppDir root, plus .DirIcon for file managers.
-cp "$REPO_ROOT/assets/linux/$APP_DESKTOP" "$APPDIR/$APP_DESKTOP"
+cp "$DESKTOP_FILE" "$APPDIR/$APP_DESKTOP"
 cp "$REPO_ROOT/assets/icons/png/$APP_NAME-512.png" "$APPDIR/$APP_NAME.png"
 cp "$REPO_ROOT/assets/icons/png/$APP_NAME-512.png" "$APPDIR/.DirIcon"
 
@@ -165,7 +179,6 @@ if [ -z "$APPIMAGETOOL" ]; then
     die "appimagetool not found; install it or use --appdir-only"
 fi
 
-ARCH=$(appimage_arch)
 APPIMAGE=$OUTPUT_DIR/Cajonera-${VERSION}-${ARCH}.AppImage
 rm -f "$APPIMAGE" "$APPIMAGE.sha256" "$APPIMAGE.zsync"
 # Lets AppImageUpdate and similar tools fetch only what changed.
