@@ -713,7 +713,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .unwrap_or_else(|| t("settings.colors.none"));
                     let has_backdrop = c.appearance.background_image.is_some();
                     let mut backdrop_controls = row()
-                        .gap(6.0)
+                        .gap(10.0)
                         .center_y()
                         .child(
                             txt(backdrop_label, TYPE_SMALL, p.text_secondary.ink())
@@ -722,12 +722,14 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         )
                         .child(
                             look.button(&t("settings.colors.choose_image"), false)
+                                .h(28.0)
                                 .key("settings.backdrop.choose")
                                 .on_press(pick_backdrop_image),
                         );
                     if has_backdrop {
                         backdrop_controls = backdrop_controls.child(
                             look.button(&t("settings.colors.clear"), false)
+                                .h(28.0)
                                 .key("settings.backdrop.clear")
                                 .on_press(|s: &mut AppState| {
                                     if let Some(Panel::Settings { config: d, .. }) =
@@ -782,10 +784,14 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 .py(4.)
                                 .child(look.row(&theme_title, theme_select))
                                 .child(rune_settings::divider(look.border))
-                                .child(look.row(
-                                    &t("settings.colors.background_image"),
-                                    backdrop_controls,
-                                )),
+                                // Taller than a plain row: the buttons need air around them.
+                                .child(
+                                    look.row(
+                                        &t("settings.colors.background_image"),
+                                        backdrop_controls,
+                                    )
+                                    .py(8.0),
+                                ),
                         )
                         .child(
                             look.group(&t("settings.colors.title"))
