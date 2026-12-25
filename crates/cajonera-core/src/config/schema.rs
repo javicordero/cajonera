@@ -165,7 +165,7 @@ pub struct General {
 }
 
 setting_enum! {
-    FolderSizes { Off => "off", Manual => "manual", Smart => "smart" } default Manual
+    FolderSizes { Off => "off", Manual => "manual", Smart => "smart" } default Smart
 }
 
 /// `[appearance]`
@@ -822,7 +822,7 @@ mod tests {
 
     #[test]
     fn folder_size_modes_roundtrip() {
-        assert_eq!(parse("").0.appearance.folder_sizes, FolderSizes::Manual);
+        assert_eq!(parse("").0.appearance.folder_sizes, FolderSizes::Smart);
         for mode in FolderSizes::ALL {
             let (config, issues) =
                 parse(&format!("[appearance]\nfolder_sizes = '{}'", mode.name()));
