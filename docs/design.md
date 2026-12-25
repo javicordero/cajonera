@@ -692,7 +692,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 | Pressed | `surface.active`. |
 | Focus | 2px ring. |
 | Drag-over | `accent.muted` + 1px accent border; accepts drops into that folder. |
-| Overflow | Leading `…` segment opens a menu of hidden ancestors; the current segment stays visible. |
+| Overflow | Leading `…` segment opens a menu of hidden ancestors; the current segment stays visible. As a pane narrows, the search field shrinks first, then the view switcher folds into `⋮` (below 800px), then settings, layouts and every ancestor fold too (below 560px). |
 | Editable | Clicking empty space after the last segment, or Ctrl+L, swaps the breadcrumb for the path field (5.4) in place. |
 
 ## 5.4 Path field
