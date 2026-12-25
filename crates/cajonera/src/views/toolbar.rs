@@ -23,10 +23,10 @@ pub enum ViewMode {
     List,
     /// Icon grid.
     Icons,
-    /// Pictures at their own proportions with a month and year timeline.
-    Photos,
     /// Parent folders, current folder and preview side by side.
     Columns,
+    /// Pictures at their own proportions with a month and year timeline.
+    Photos,
 }
 
 impl ViewMode {
@@ -68,8 +68,8 @@ impl ViewMode {
         Self::Details,
         Self::List,
         Self::Icons,
-        Self::Photos,
         Self::Columns,
+        Self::Photos,
     ];
 }
 

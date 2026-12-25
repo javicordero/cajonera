@@ -136,7 +136,7 @@ setting_enum! {
 
 setting_enum! {
     /// View for new panes (the config spelling: `icons`, not the model's `grid`).
-    DefaultView { Details => "details", List => "list", Icons => "icons", Photos => "photos", Columns => "columns" } default Details
+    DefaultView { Details => "details", List => "list", Icons => "icons", Columns => "columns", Photos => "photos" } default Details
 }
 
 setting_enum! {
