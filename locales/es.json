@@ -631,7 +631,8 @@
   "settings.colors.default": "Predeterminado",
   "settings.colors.none": "Ninguno",
   "settings.colors.opacity": "Opacidad de la ventana",
+  "settings.colors.title": "Tus colores",
   "settings.tab.general": "General",
-  "settings.tab.colors": "Tus colores",
+  "settings.tab.appearance": "Apariencia",
   "settings.tab.files": "Archivos y búsqueda"
 }

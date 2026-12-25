@@ -549,7 +549,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             let active_tab = *tab;
             let section_title = match active_tab {
                 SettingsTab::General => t("settings.tab.general"),
-                SettingsTab::Colors => t("settings.tab.colors"),
+                SettingsTab::Colors => t("settings.tab.appearance"),
                 SettingsTab::Files => t("settings.tab.files"),
                 SettingsTab::Shortcuts => t("app.shortcuts"),
             };
@@ -788,7 +788,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 )),
                         )
                         .child(
-                            look.group(&t("settings.tab.colors"))
+                            look.group(&t("settings.colors.title"))
                                 .py(4.)
                                 .child(accent_wheel)
                                 .child(rune_settings::divider(look.border))
@@ -925,8 +925,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 )
                 .child(
                     look.nav_item(
-                        rune_settings::Section::ConfigFile,
-                        &t("settings.tab.colors"),
+                        rune_settings::Section::Appearance,
+                        &t("settings.tab.appearance"),
                         active_tab == SettingsTab::Colors,
                     )
                     .key("settings-tab/colors")
