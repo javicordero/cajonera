@@ -1255,12 +1255,14 @@ pub(super) fn menu_item(
         .radius(theme::RADIUS_SM)
         .focusable(item.enabled)
         .role("menuitem")
-        .label(item.label.clone())
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_fill(p.selection.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink());
-    if !item.enabled {
+        .label(item.label.clone());
+    if item.enabled {
+        row = row
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_fill(p.selection.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink());
+    } else {
         row = row.disabled(true);
     }
     if checks {

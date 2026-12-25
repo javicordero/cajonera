@@ -7,7 +7,7 @@
 //! `xdg_popup`), the shell keeps drawing the same menu inside the window.
 
 use rune::{
-    Cx, El, PopupActionSender, PopupAnchorEdge, PopupAnchorRect, PopupConstraintAdjustment,
+    Anim, Cx, El, PopupActionSender, PopupAnchorEdge, PopupAnchorRect, PopupConstraintAdjustment,
     PopupDismissReason, PopupGrabPolicy, PopupGravity, PopupHost, PopupId, PopupNotification,
     PopupOutcome, PopupPlacement, PopupSpec, Tx, WindowHandle,
 };
@@ -80,15 +80,26 @@ struct MenuPopup {
 }
 
 fn popup_view(s: &MenuPopup, _: &mut Cx<MenuPopup>) -> El {
-    let first = s.menu.items.iter().position(selectable);
+    popup_tree(&s.menu, s.appearance, Some(&s.sender))
+}
+
+fn popup_tree(
+    menu: &MenuView,
+    appearance: theme::Appearance,
+    sender: Option<&PopupActionSender>,
+) -> El {
+    let first = menu.items.iter().position(selectable);
     // The surface already has the menu's size, or less when the monitor is short:
     // fill it and let the items scroll.
-    menu_surface(&s.menu, s.appearance, None, |index, item| {
-        let row = menu_item(item, s.appearance, index, s.menu.has_checks());
+    menu_surface(menu, appearance, None, |index, item| {
+        let row = menu_item(item, appearance, index, menu.has_checks());
         if !selectable(item) {
             return row;
         }
-        let row = row.on_press(s.sender.on_press_with_dismiss(PICK, index.to_string()));
+        let row = match sender {
+            Some(sender) => row.on_press(sender.on_press_with_dismiss(PICK, index.to_string())),
+            None => row,
+        };
         if first == Some(index) {
             row.autofocus()
         } else {
@@ -97,6 +108,9 @@ fn popup_view(s: &MenuPopup, _: &mut Cx<MenuPopup>) -> El {
     })
     // Up/Down, Home/End and type-ahead; in the window the menu's modal gives these.
     .focus_group()
+    // The native popup runs in its own Runtime outside app::view and steps with dt = 0.0,
+    // so the default hover fade-out never finishes and visited items stay highlighted.
+    .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
     .w_full()
     .h_full()
 }
@@ -321,5 +335,54 @@ mod tests {
         );
         assert_eq!(placement.get_anchor(), PopupAnchorEdge::TopRight);
         assert_eq!(placement.get_gravity(), PopupGravity::BottomLeft);
+    }
+
+    #[test]
+    fn popup_menu_item_hover_exit_is_instant() {
+        use super::super::MenuCmd;
+        use rune::{Env, Runtime};
+
+        fn item(key: &str, label: &str, enabled: bool) -> MenuItemView {
+            MenuItemView {
+                key: key.into(),
+                label: label.into(),
+                shortcut: None,
+                action: MenuCmd::None,
+                target: None,
+                arg: None,
+                enabled,
+                danger: false,
+                separator: false,
+                checked: false,
+            }
+        }
+
+        fn test_view(menu: &MenuView, _: &mut Cx<MenuView>) -> El {
+            popup_tree(menu, theme::Appearance::Light, None)
+        }
+
+        let menu = MenuView {
+            title: None,
+            items: vec![
+                item("open", "Open", true),
+                item("open-tab", "Open in new tab", true),
+                item("open-with", "Open with...", false),
+                item("copy", "Copy", true),
+            ],
+        };
+        let size = menu_size(&menu);
+        let mut rt = Runtime::new(menu, test_view, size, Env::new(false, 1.0));
+        let _ = rt.frame(0.0);
+        let _ = rt.frame(0.0);
+        let (x0, y0) = rt.find("menu/open").expect("open item mounted");
+        rt.pointer_move(x0, y0);
+        let _ = rt.frame(0.0);
+        let (x1, y1) = rt.find("menu/open-tab").expect("open-tab item mounted");
+        rt.pointer_move(x1, y1);
+        let animating = rt.frame(0.0);
+        assert!(
+            !animating,
+            "moving between popup menu items must not start a hover fade-out"
+        );
     }
 }
