@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::config::{
     ConfigFile, Paths, SESSION_DEBOUNCE, SessionRestore as ConfigSessionRestore, SessionStore,
 };
@@ -397,7 +398,6 @@ pub struct AppState {
     pub volumes: Vec<cajonera_core::Volume>,
     #[cfg(target_os = "linux")]
     pub read_ahead: crate::read_ahead::ReadAhead,
-    pub toast_until: Option<std::time::Instant>,
     /// The core handle, installed by app::setup.
     pub core: Option<CoreHandle>,
     /// Last human-readable status line.
@@ -561,7 +561,10 @@ impl AppState {
         if !self.send(Command::OpenPath {
             path: path.to_path_buf(),
         }) {
-            self.push_toast(format!("could not open {}", path.display()));
+            self.push_toast(
+                ToastLevel::Error,
+                format!("could not open {}", path.display()),
+            );
         }
     }
 
@@ -1201,23 +1204,28 @@ impl AppState {
     }
 
     /// Queue one toast, keeping the lists bounded.
-    pub fn push_toast(&mut self, message: impl Into<String>) {
+    pub fn push_toast(&mut self, level: ToastLevel, message: impl Into<String>) {
         let message = message.into();
         self.status = message.clone();
         self.toasts.push(message.clone());
         if self.toasts.len() > 32 {
             self.toasts.drain(..self.toasts.len() - 32);
         }
-        // An older toast may still be offering to undo.
-        let until = Some(std::time::Instant::now() + Duration::from_secs(5));
-        self.toast_until = self.toast_until.max(until);
-        self.shell.overlays.toasts.push(ToastView {
-            message,
-            undo: None,
-        });
+        self.shell
+            .overlays
+            .toasts
+            .push(ToastView::new(level, message));
         let overflow = self.shell.overlays.toasts.len().saturating_sub(3);
         if overflow > 0 {
             self.shell.overlays.toasts.drain(..overflow);
+        }
+    }
+
+    /// Close one visible toast before its time.
+    pub fn dismiss_toast(&mut self, index: usize) {
+        let toasts = &mut self.shell.overlays.toasts;
+        if index < toasts.len() {
+            toasts.remove(index);
         }
     }
 
@@ -1551,7 +1559,7 @@ impl AppState {
             // The core is gone (shutdown or a failed start): do not leave the
             // operation looking alive forever.
             if !quiet {
-                self.push_toast(t("ops.error.unknown"));
+                self.push_toast(ToastLevel::Error, t("ops.error.unknown"));
             }
             self.ops.remove(&id);
             self.op_multi.remove(&id);
@@ -1710,11 +1718,11 @@ impl AppState {
             return;
         };
         let Some(overlay) = self.throw.overlay.clone() else {
-            self.push_toast(t("throw.unavailable"));
+            self.push_toast(ToastLevel::Warning, t("throw.unavailable"));
             return;
         };
         if overlay.availability() == rune::Availability::Unavailable {
-            self.push_toast(t("throw.unavailable"));
+            self.push_toast(ToastLevel::Warning, t("throw.unavailable"));
             return;
         }
         let appearance = self.appearance();
@@ -1863,7 +1871,7 @@ impl AppState {
         }
         if active {
             self.restore_throw_sources();
-            self.push_toast(t("throw.unavailable"));
+            self.push_toast(ToastLevel::Warning, t("throw.unavailable"));
         }
     }
 
@@ -1874,7 +1882,7 @@ impl AppState {
 
     pub fn delete_targets(&mut self, sources: Vec<PathBuf>) -> Option<u64> {
         if self.selection_in_order() != sources {
-            self.push_toast(t("ops.selection_changed"));
+            self.push_toast(ToastLevel::Warning, t("ops.selection_changed"));
             return None;
         }
         let directory = self.workspace.active_pane()?.nav.current.clone();
@@ -1962,7 +1970,10 @@ impl AppState {
             .as_ref()
             .map(|paths| paths.journal_dir().display().to_string())
             .unwrap_or_default();
-        self.push_toast(t_args("session.interrupted", &[("path", path)]));
+        self.push_toast(
+            ToastLevel::Warning,
+            t_args("session.interrupted", &[("path", path)]),
+        );
         self.journal_recovery = Some(recovery);
     }
 
@@ -2342,7 +2353,7 @@ impl AppState {
             return false;
         };
         let Some(file) = self.config.as_mut() else {
-            self.push_toast(t("settings.unavailable"));
+            self.push_toast(ToastLevel::Error, t("settings.unavailable"));
             return false;
         };
         let previous = file.config().layouts.clone();
@@ -2358,13 +2369,16 @@ impl AppState {
         match file.save() {
             Ok(()) => {
                 self.shell.overlays.layouts_name = rune::TextEdit::default();
-                self.push_toast(t_args("layouts.saved", &[("name", layout.name)]));
+                self.push_toast(
+                    ToastLevel::Success,
+                    t_args("layouts.saved", &[("name", layout.name)]),
+                );
                 true
             }
             Err(error) => {
                 file.config_mut().layouts = previous;
                 let message = error.to_string();
-                self.push_toast(message);
+                self.push_toast(ToastLevel::Error, message);
                 false
             }
         }
@@ -2373,7 +2387,7 @@ impl AppState {
     /// Delete a saved layout by index and persist `config.toml`.
     pub fn delete_saved_layout(&mut self, index: usize) -> bool {
         let Some(file) = self.config.as_mut() else {
-            self.push_toast(t("settings.unavailable"));
+            self.push_toast(ToastLevel::Error, t("settings.unavailable"));
             return false;
         };
         if index >= file.config().layouts.len() {
@@ -2386,7 +2400,7 @@ impl AppState {
             Err(error) => {
                 file.config_mut().layouts = previous;
                 let message = error.to_string();
-                self.push_toast(message);
+                self.push_toast(ToastLevel::Error, message);
                 false
             }
         }
@@ -2659,7 +2673,7 @@ impl AppState {
             (id, text, path, error)
         }) {
             Ok(reply) => self.path_check = Some(reply),
-            Err(error) => self.push_toast(error.to_string()),
+            Err(error) => self.push_toast(ToastLevel::Error, error.to_string()),
         }
     }
 
@@ -2671,7 +2685,7 @@ impl AppState {
         let (pane, text, path, error) = match result {
             Ok(data) => data,
             Err(e) => {
-                self.push_toast(e.to_string());
+                self.push_toast(ToastLevel::Error, e.to_string());
                 return true;
             }
         };

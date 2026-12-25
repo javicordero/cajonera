@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::{Destination, EntryId, FileEntry, FsOpRequest, MetaState, OpKind};
 use rune::Tx;
 
@@ -422,7 +423,7 @@ pub fn drop_on_target(state: &mut AppState, payload: &FileDrag, target: &Path, c
         .iter()
         .any(|source| source == target || target.starts_with(source))
     {
-        state.push_toast(t("ops.error.inside_itself"));
+        state.push_toast(ToastLevel::Warning, t("ops.error.inside_itself"));
         return;
     }
     if payload
@@ -430,11 +431,11 @@ pub fn drop_on_target(state: &mut AppState, payload: &FileDrag, target: &Path, c
         .iter()
         .any(|source| source.parent() == Some(target))
     {
-        state.push_toast(t("ops.already_here"));
+        state.push_toast(ToastLevel::Info, t("ops.already_here"));
         return;
     }
     if !can_drop_into(target, &payload.sources) {
-        state.push_toast(t("ops.error.inside_itself"));
+        state.push_toast(ToastLevel::Warning, t("ops.error.inside_itself"));
         return;
     }
     let request = FsOpRequest {

@@ -542,7 +542,7 @@ fn poll_trash(s: &mut AppState) -> bool {
                 if !remaining.is_empty() {
                     dispatch_cache_clean(s, remaining);
                 } else {
-                    s.push_toast(t("clean.done"));
+                    s.push_toast(ToastLevel::Success, t("clean.done"));
                     if s.clean.open {
                         start_scan(s);
                     }
@@ -553,7 +553,7 @@ fn poll_trash(s: &mut AppState) -> bool {
                 if s.clean.open {
                     s.clean.error = Some(error);
                 } else {
-                    s.push_toast(error);
+                    s.push_toast(ToastLevel::Error, error);
                 }
             }
         }

@@ -86,7 +86,7 @@ pub fn poll(s: &mut AppState) -> bool {
             if s.trash.open {
                 s.trash.error = Some(error);
             } else {
-                s.push_toast(error);
+                s.push_toast(ToastLevel::Error, error);
             }
         }
     }

@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::bookmarks::{
     Bookmark, BookmarkDraft, BookmarkLibrary, BookmarkPreviewCache, BookmarkStore,
     DEFAULT_COLLECTION, PreviewOutcome, SystemPreviewFetcher,
@@ -316,7 +317,7 @@ fn persist(s: &mut AppState) {
     if let Some(paths) = &s.paths {
         let store = BookmarkStore::new(paths.bookmarks_file());
         if let Err(err) = store.save(&s.bookmarks.library) {
-            s.push_toast(err.to_string());
+            s.push_toast(ToastLevel::Error, err.to_string());
         }
     }
     rebuild_section(s);
@@ -345,7 +346,7 @@ fn commit_bookmark_dialog(s: &mut AppState) {
             s.bookmarks.attempted_fetch.remove(&saved.id);
             s.bookmarks.dialog = None;
             persist(s);
-            s.push_toast(t("bookmarks.saved"));
+            s.push_toast(ToastLevel::Success, t("bookmarks.saved"));
             schedule_next_preview(s);
         }
         Err(err) => {
@@ -369,7 +370,10 @@ fn commit_move_bookmark(s: &mut AppState, target_collection: String) {
         Ok(col) => {
             s.bookmarks.move_dialog = None;
             persist(s);
-            s.push_toast(t_args("bookmarks.moved", &[("collection", col)]));
+            s.push_toast(
+                ToastLevel::Success,
+                t_args("bookmarks.moved", &[("collection", col)]),
+            );
         }
         Err(err) => {
             if let Some(dialog) = s.bookmarks.move_dialog.as_mut() {
@@ -414,7 +418,7 @@ fn delete_bookmark(s: &mut AppState, id: &str) {
     if s.bookmarks.library.delete_bookmark(id) {
         s.bookmarks.attempted_fetch.remove(id);
         persist(s);
-        s.push_toast(t("bookmarks.deleted"));
+        s.push_toast(ToastLevel::Success, t("bookmarks.deleted"));
     }
 }
 
@@ -427,10 +431,10 @@ fn open_bookmark_url(s: &mut AppState, url: String) {
     }) {
         Ok(job) => s.bookmarks.open_url_job = Some(job),
         Err(err) => {
-            s.push_toast(t_args(
-                "bookmarks.open_failed",
-                &[("error", err.to_string())],
-            ));
+            s.push_toast(
+                ToastLevel::Error,
+                t_args("bookmarks.open_failed", &[("error", err.to_string())]),
+            );
         }
     }
 }
@@ -442,7 +446,10 @@ pub fn poll(s: &mut AppState) -> bool {
     if let Some(reply) = s.bookmarks.open_url_job.as_mut().and_then(Reply::take) {
         s.bookmarks.open_url_job = None;
         if let Err(err) = reply.unwrap_or_else(|e| Err(e.to_string())) {
-            s.push_toast(t_args("bookmarks.open_failed", &[("error", err)]));
+            s.push_toast(
+                ToastLevel::Error,
+                t_args("bookmarks.open_failed", &[("error", err)]),
+            );
             changed = true;
         }
     }
@@ -1150,7 +1157,7 @@ fn card_actions(item: &Bookmark, appearance: theme::Appearance) -> El {
             appearance,
             move |s, tx| {
                 tx.copy(url_copy.clone());
-                s.push_toast(t("bookmarks.copied"));
+                s.push_toast(ToastLevel::Success, t("bookmarks.copied"));
             },
         ))
         .child(action_chip(

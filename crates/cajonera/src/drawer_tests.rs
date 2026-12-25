@@ -290,6 +290,65 @@ fn copying_keeps_the_items_and_moving_empties_the_drawer() {
 }
 
 #[test]
+fn a_toast_never_covers_the_drawer_and_can_be_closed() {
+    let tree = Tree::new();
+    let here = tree.0.join("here");
+    let one = tree.file("a/one.txt");
+    in_window(here, move |rt| {
+        put(rt, &[&one]);
+        bring(rt, OpKind::Copy);
+        rt.update(|s, _| s.push_toast(ToastLevel::Info, "a long message ".repeat(20)));
+        rest(rt);
+        let click = |rt: &mut Window, key: &str| {
+            let (x, y) = center(rt, key);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+        };
+        let rect = |rt: &Window, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .expect("mounted")
+                .rect
+        };
+        let (toasts, drawer) = (rect(rt, "overlay/toasts"), rect(rt, "drawer"));
+        assert!(toasts[1] + toasts[3] <= drawer[1], "{toasts:?} {drawer:?}");
+
+        let before = rt.state.shell.overlays.toasts.len();
+        let long = rect(rt, &format!("toast/{}", before - 1));
+        assert!(long[2] <= 360.5 && long[3] > 60.0, "it wraps: {long:?}");
+        assert!(before >= 2, "the copy and the long message");
+        click(rt, "toast/close/0");
+        assert_eq!(rt.state.shell.overlays.toasts.len(), before - 1);
+
+        click(rt, "drawer/clear");
+        assert!(rt.state.drawer.is_empty() && one.is_file());
+        while !rt.state.shell.overlays.toasts.is_empty() {
+            click(rt, "toast/close/0");
+        }
+
+        // Each one leaves at its own time.
+        rt.update(|s, _| {
+            s.push_toast(ToastLevel::Success, "short");
+            s.push_toast(ToastLevel::Error, "long");
+            s.shell.overlays.toasts[0].until = Instant::now();
+        });
+        rt.update(|s, tx| {
+            crate::poll::poll(s, 0.0, tx);
+        });
+        let left = &rt.state.shell.overlays.toasts;
+        assert!(left.len() == 1 && left[0].message == "long");
+        rest(rt);
+        let short = rect(rt, "toast/0");
+        assert!(
+            short[2] < 200.0,
+            "it takes the width of its text: {short:?}"
+        );
+    });
+}
+
+#[test]
 fn a_second_press_does_not_repeat_the_transfer() {
     let tree = Tree::new();
     let here = tree.0.join("here");
