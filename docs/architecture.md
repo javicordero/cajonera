@@ -2,7 +2,7 @@
 
 Status: v1 architecture, implemented and integrated at the pipeline level (see §17.4 for what remains).
 Date: 2026-12-12 (as-built notes updated after the final wave).
-Inputs: [Rune research](research/rune.md), [Rust crates research](research/rust-crates.md), and the binding product specification.
+Input: the binding product specification.
 
 Cajonera is a native file manager written in Rust with the Rune UI framework, part of "My PC, My Software" (project #004, by Javier Cordero). This document decides how v1 is built. Where Rune's exact API is not yet verified, it says so instead of assuming.
 
@@ -21,10 +21,10 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 5. **No speculative abstraction.** Platform code is `cfg`-selected modules, not a trait hierarchy. A third crate is only justified when Windows support actually grows.
 6. **Never lose data.** No overwrite without an explicit conflict decision, copies go through a temporary file plus atomic rename, moves across devices copy-verify-then-delete, and every operation reports partial failures.
 7. **Performance is a feature.** Virtualize every list, stream listings incrementally, fill metadata in a second pass, bound every cache, and cancel stale work by generation.
-8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; dark theme by default, light available.
+8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; the theme follows the system by default, with dark and light available.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
-**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, PDF/video/office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
+**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
 
 ---
 
@@ -47,8 +47,7 @@ cajonera/                                  # repo root (workspace)
 │   ├── shortcuts.md                       # default keymap
 │   ├── i18n.md                            # string catalog contract
 │   ├── build.md · install.md · platform-linux.md
-│   ├── reviews/                           # historical QA reviews (context in reviews/README.md)
-│   └── research/                          # historical research inputs
+│   └── reviews/                           # historical QA reviews (context in reviews/README.md)
 ├── crates/
 │   ├── cajonera-core/                     # library: no Rune, no GPU, no window
 │   │   ├── Cargo.toml
@@ -100,7 +99,7 @@ cajonera/                                  # repo root (workspace)
 ### 2.2 Why exactly two crates
 
 - **`cajonera-core` has no Rune, GPU or window dependency.** Its tests (`cargo test -p cajonera-core`) run on any machine, including this Windows host and WSL2, which is where the filesystem, conflict, cancellation, search, config and thumbnail bugs live.
-- **`cajonera` is the Rune shell.** It owns `AppState`, views, theme and key handling, and it is the only crate that links `rune`. UI behavior is tested with Rune's headless runtime (`Runtime::new`, `rt.frame`, `rt.pointer_down/up`, `rt.find`, `rt.accessibility_json`), documented in [Rune research §5](research/rune.md).
+- **`cajonera` is the Rune shell.** It owns `AppState`, views, theme and key handling, and it is the only crate that links `rune`. UI behavior is tested with Rune's headless runtime (`Runtime::new`, `rt.frame`, `rt.pointer_down/up`, `rt.find`, `rt.accessibility_json`).
 - **A third crate is not justified.** Platform integration lives in `cajonera-core/src/platform/` behind `cfg` modules. If Windows grows real platform code later, `cajonera-platform` can be extracted then.
 - **Dependency direction is one-way:** `cajonera` → `cajonera-core`. Core never imports Rune, and UI code never performs raw filesystem IO (except reading assets it owns).
 
@@ -120,8 +119,8 @@ rust-version = "1.100"
 rune = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
 cajonera-core = { path = "crates/cajonera-core" }
 
-# Third-party versions follow docs/research/rust-crates.md (serde, toml, crossbeam-channel,
-# rayon, notify, trash, image, zbus, ...). They are declared here once.
+# Third-party versions (serde, toml, crossbeam-channel, rayon, notify, trash, image,
+# zbus, ...) are declared here once.
 
 # Required by Rune: every Rune line and every patch must share one URL and one rev.
 [patch.crates-io]
@@ -134,7 +133,7 @@ parley_engine = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0b
 
 As built, `crates/cajonera` also depends on `rune-kit` directly from the same Rune URL and rev (the Details view uses its `Table`/`TableState`); `cajonera-core` has no Rune dependency at all.
 
-`rust-toolchain.toml` pins `1.100.1` (the researched toolchain). This is above the MSRVs of the adopted dependencies (`notify` 9 needs 1.91, `zbus` 6 needs 1.89, as noted in [Rust crates research](research/rust-crates.md)).
+`rust-toolchain.toml` pins `1.100.1` (the toolchain v1 was planned on). This is above the MSRVs of the adopted dependencies (`notify` 9 needs 1.91, `zbus` 6 needs 1.89).
 
 `crates/cajonera/rune.toml`:
 
@@ -228,7 +227,7 @@ impl CancelToken {
 }
 ```
 
-No tokio in v1: `CancelToken` is an `Arc<AtomicBool>` checked between files, between directory entries and inside copy chunks. The research's `tokio-util` suggestion applies only if an async runtime is adopted for portals; zbus 6 is async-only, so the Linux integration drives it with `zbus::block_on` on dedicated threads (the udisks2 listener, mount/unmount/eject and portal calls) instead of adding a runtime.
+No tokio in v1: `CancelToken` is an `Arc<AtomicBool>` checked between files, between directory entries and inside copy chunks. `tokio-util` would only be worth adding if an async runtime is adopted for portals; zbus 6 is async-only, so the Linux integration drives it with `zbus::block_on` on dedicated threads (the udisks2 listener, mount/unmount/eject and portal calls) instead of adding a runtime.
 
 ### 4.2 Entries and directory model
 
@@ -479,7 +478,7 @@ fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
 ### 5.3 Mapping product needs to Rune primitives
 
-All primitives below are documented in [Rune research](research/rune.md); nothing else is assumed.
+All primitives below exist in the pinned Rune revision; nothing else is assumed.
 
 | Need | Rune primitive | Cajonera decision |
 |---|---|---|
@@ -491,7 +490,7 @@ All primitives below are documented in [Rune research](research/rune.md); nothin
 | Folder tree | `rune_kit::Tree` + `TreeModel` / `FileTree` | Available if a tree mode is added; v1 sidebar uses virtual rows |
 | Tabs | `rune_kit::shell::TabStrip` | Reorder + close; tear-out deferred (single window) |
 | Split panes | `rune_kit::SplitPane` | Recursive split of a tab; ratios persisted |
-| Context menu | `rune_kit::context_menu(key, trigger, point)` | Store the `on_secondary_press` point in state, clear in `on_close` |
+| Context menu | `rune::PopupHost` (`views/shell/floating_menu.rs`) | `OverlayView::open_menu` stores the menu and its point; `poll` mirrors it into a native popup, and the shell draws it in the window when there is none |
 | Drag and drop | `on_drag`, payload handlers, `accepts_drag`, `on_drop_*`, `El::drag_out` | Internal pane-to-pane drag; OS file drop in; drag out to other apps |
 | Clipboard | `Tx::copy_rich(ClipboardContent::with_files(...))`, `Tx::paste` | Internal copy/cut plus OS file clipboard |
 | Shortcuts | `Keybind`, `App::on_key_capture`, `AppSpec::on_key`, `El::on_key_preview` | One central keymap |
@@ -531,7 +530,7 @@ AppState (workspace, histories, files, search, ops…)           ▼
 ### 5.6 Theming
 
 - One palette in `theme.rs`, expressed as `PaletteSeed { bg, fg, accent }` and derived tokens; `Kit::from_palette` for components and `tok::theme(dark)` for built-ins.
-- `ThemeMode::{Dark, Light, System}`. Default is **Dark** per the product spec; `System` uses `Cx::system_dark()` and `ColorScheme::System`.
+- `ThemeMode::{Dark, Light, System}`. Default is **System**, which uses `Cx::system_dark()` and `ColorScheme::System`.
 - No component hard-codes a color. Status colors (error, warning, success) come from the same token set.
 - Dark and light are both first-class from the first UI commit so no view is written against one theme only.
 
@@ -549,7 +548,7 @@ AppState (workspace, histories, files, search, ops…)           ▼
 - **Task center:** running/queued operations with progress, cancel, errors and retry.
 - **Permanent delete:** explicit confirmation with item count; trash is the default action.
 - **Properties:** the shell owns the tab state and worker replies. `cajonera-core::properties` handles disk usage, permission writes, format probes and streaming SHA-256. Closing the modal drops pending replies and requests cancellation of long reads. An in-flight permission write finishes before the panel closes.
-- **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). PDF/video/office previews are out of v1.
+- **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). PDF pages, covers and font samples use the thumbnail; paged PDF and office previews are out of v1.
 
 ---
 
@@ -702,7 +701,7 @@ pub struct OpProgress {
 
 ### 8.3 Why no persistent index in v1
 
-An index must be maintained against external changes, permissions, removals and disk cost, and a stale index is worse than no index. The researched crates explicitly reject `tantivy` for v1. On-demand parallel walking with early streaming gives fast enough results for the directories a file manager is actually used in, with zero background service. Revisit only if "search my whole home instantly" becomes a product requirement.
+An index must be maintained against external changes, permissions, removals and disk cost, and a stale index is worse than no index. A full-text engine such as `tantivy` is rejected for v1. On-demand parallel walking with early streaming gives fast enough results for the directories a file manager is actually used in, with zero background service. Revisit only if "search my whole home instantly" becomes a product requirement.
 
 ---
 
@@ -730,10 +729,10 @@ visible row requests thumb
 ### 9.3 Safety and fallbacks
 
 - Source cap: 100 MiB (8 MiB for SVG). Raster limits: 16,384 px per side and 33,554,432 pixels. Check recognized headers early, apply decoder limits and check the decoded dimensions. Resize RGB8 before expanding to RGBA.
-- Linux uses up to two thumbnail workers by default. Cache misses and text previews run in child processes of the same executable before Rune startup. Each child has limits of 384 MiB virtual address space, 5 CPU seconds and 2 MiB file output. The parent kills and reaps on cancellation or an 8 s timeout. Filesystem access remains unrestricted by this mechanism.
+- Linux uses up to two thumbnail workers by default. Cache misses and text previews run in child processes of the same executable before Rune startup. Each child has limits of 384 MiB virtual address space, 5 CPU seconds and 2 MiB file output. The parent kills and reaps on cancellation or an 8 s timeout. Filesystem access remains unrestricted by this mechanism. Windows uses the same child only for PDF, with the 8 s timeout and the output cap but no memory or CPU limit; the other formats decode in process.
 - SVG via `resvg` with no external resource loading.
 - Treat every decoder as hostile; a failed decode falls back to the MIME icon and is cached as a negative result for the session.
-- Formats in v1: raster images (`image`: PNG/JPEG/GIF/WebP/BMP/ICO/TIFF) and SVG. PDF/HEIC/JPEG XL/video are optional features later.
+- Formats in v1: raster images (`image`: PNG/JPEG/GIF/WebP/BMP/ICO/TIFF) and SVG. Documents (`thumb::document`): PDF first page (`hayro`), audio cover (`lofty`), EPUB cover and first CBZ page (`zip`, at most 32 MiB for the image and 2 MiB per XML part), first page of RAR, tar and 7z comics (a `bsdtar` child with an 8 s deadline and bounded output), the JPEG preview of PSD/PSB files, and a font sample (`ttf-parser`). Embedded images go through the raster limits; parser panics become decode errors. Audio, books and photos are read partially, so the source cap does not apply to them. HEIC, AVIF, JPEG XL, DDS, camera raw, program and shortcut icons come from the Windows shell only. JPEG XL is an optional feature later. Video frames come from the Windows shell (`cajonera-winshare`) or, elsewhere, from an optional `ffmpeg` child with an 8 s deadline and bounded output, started outside the preview worker.
 - Fallback icon comes from `freedesktop-icons` via the MIME/icon mapping; icons are cached separately.
 
 ---
@@ -901,7 +900,7 @@ Navigation to an unreadable directory keeps the previous listing visible and rep
 | Copy/move | fixture trees (many small files, one large file); throughput, cancellation latency, UI responsiveness during the op |
 | Thumbnails | generated images; thumbnails/second, cache hit rate, memory ceiling |
 | Binary size | release binary size per target, with and without optional features |
-| Comparison | Dolphin/Thunar/Files via portable packages in a VM or installed temporarily and removed; never permanently installed on the experiment system |
+| Comparison | Other file managers via portable packages in a VM or installed temporarily and removed; never permanently installed on the experiment system |
 
 Core micro-benchmarks use `divan` (listing, sort, MIME, resize). Fixtures are generated by `scripts/gen-fixtures.*` so runs are reproducible.
 
@@ -934,11 +933,11 @@ Destructive tests only ever operate inside `tempfile`/`assert_fs` roots. A test 
 
 ## 16. Rune version pinning
 
-- **One pinned dev rev everywhere:** `45c195d24a0bd86f388a9f17d3a4446b45262c8f` (the rev read by the Rune research). It appears in `[workspace.dependencies]` for `rune` and in every `[patch.crates-io]` entry (same URL, same rev). `rune.toml` lives in `crates/cajonera`.
+- **One pinned dev rev everywhere:** `45c195d24a0bd86f388a9f17d3a4446b45262c8f` (the rev v1 was planned on). It appears in `[workspace.dependencies]` for `rune` and in every `[patch.crates-io]` entry (same URL, same rev). `rune.toml` lives in `crates/cajonera`.
 - **Why a pin:** Rune has no releases and no semver; only `dev` revs. `dev` is never rewritten per the Rune README, so a rev is reproducible. Upgrades are deliberate: read the changelog, bump all pins together, run `rune check`.
 - **`rune check`** verifies the pins and runs `cargo check`; it is part of the merge gate. `rune pins sync` is the intended way to align pins if a tool writes them.
 - **Local CLI caveat:** this machine's installed CLI is `rune 0.0.1 (a32440d3cf78)`, older than the pinned rev. It may scaffold with older pins; pins are kept in version control and reviewed, never blindly rewritten by the CLI. If the CLI cannot work against the newer pin, scaffold manually and use the CLI only for `rune check`/`rune dev` after syncing.
-- **Toolchain:** `rust-toolchain.toml` pins `1.100.1` (researched). Any CI must use the same file; there is no CI configuration in the repository yet.
+- **Toolchain:** `rust-toolchain.toml` pins `1.100.1`. Any CI must use the same file; there is no CI configuration in the repository yet.
 - **Hot reload:** on Linux `rune dev` can hot-patch when `dx` 0.7.10 is installed; on Windows it is watch-and-restart. Developer convenience only.
 
 ---
@@ -1013,5 +1012,5 @@ M0 (skeleton) is long done: the app integrates the full pipeline today, so the t
 
 Only two decisions could change the plan; both have a proposal:
 
-1. **Rune rev:** the plan pins `45c195d…` (the researched rev). If the orchestrator prefers a newer `dev` rev, it must be re-researched and all pins updated together.
-2. **Distribution targets:** Linux has local packaging scripts for a portable tarball, a `.deb` and an AppImage (plus an unpublished Arch PKGBUILD); Windows x64 has a per-user Inno Setup installer and the release workflow matrix covers both platforms. No release is published yet; licensing, a real upstream URL and native validation remain pending.
+1. **Rune rev:** the plan pins `45c195d…` (the rev v1 was planned on). A newer `dev` rev must be checked against the APIs used here and all pins updated together.
+2. **Distribution targets:** Linux has local packaging scripts for a portable tarball, a `.deb`, an `.rpm` and an AppImage (plus an unpublished Arch PKGBUILD); Windows x64 has a per-user Inno Setup installer and the release workflow matrix covers both platforms. No release is published yet; licensing, a real upstream URL and native validation remain pending.

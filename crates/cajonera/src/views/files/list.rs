@@ -110,6 +110,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     rows = rows
         .on_visible_rows(|s: &mut S, range| s.files_mut().set_visible(range) && s.track_sizes());
 
+    let band_scroll = s.files().list.marquee.scroll();
     let mut content = col()
         .key("files/list/content")
         .w_full()
@@ -172,6 +173,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .on_scroll_offset(move |at: rune::ScrollPos| band_scroll.set(at.offset[1]))
             .on_layout(|s: &mut S, r: [f32; 4]| {
                 s.note_cascade_viewport(r);
                 let _ = s.files_mut().list.update_viewport(r[3]);
@@ -194,8 +196,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
         .font(TYPE_BODY.rune())
         .color(name_color(&p, flags))
-        .max_lines(1)
-        .shrink();
+        .truncate();
     if entry.kind.is_dir() {
         let anchor_key = super::entry_anchor_key(cajonera_core::ViewMode::List, &entry.path);
         let layout_key = anchor_key.clone();
@@ -214,8 +215,11 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .px(10.0)
         .gap(8.0)
         .center_y()
-        .child(listing_icon(s, entry, 20.0).a11y_hidden())
-        .child(label)
+        .child(super::row_handle::<S>(
+            &entry.path,
+            listing_icon(s, entry, 20.0).a11y_hidden(),
+            label,
+        ))
         .child(el().grow(1.0));
     if flags.symlink {
         r = r.child(symlink_badge(&p).a11y_hidden());
@@ -232,19 +236,18 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         r = r.press_fill(p.surface_active.to_rune());
     }
     let press_path = entry.path.clone();
-    r = r.on_press(move |s: &mut S, tx: &mut Tx| {
-        let mods = tx.mods();
-        let (files, entries) = s.split_mut();
-        if entries.iter().any(|e| e.path == press_path) {
-            files.selection.click(&press_path, mods, entries);
-        }
-        s.clicked(&press_path, tx);
-    });
+    r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_entry(s, &press_path, tx));
     let open_path = entry.path.clone();
     let menu_path = entry.path.clone();
-    let row_path = entry.path.clone();
     let is_dir = entry.kind.is_dir();
-    r = super::attach_drag_source::<S>(r, &row_path);
+    r = super::attach_row_drag::<S>(
+        r,
+        &entry.path,
+        flags.selected,
+        (i, row_h),
+        |files| &mut files.list.marquee,
+        s.files().list.marquee.is_active(),
+    );
     if is_dir {
         r = super::attach_folder_drop::<S>(
             r,

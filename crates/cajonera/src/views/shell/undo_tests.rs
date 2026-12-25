@@ -101,6 +101,21 @@ impl Lab {
         self.settle();
     }
 
+    /// Let the drawer look at its only item until it is `missing` or not.
+    fn drawer_item_is_missing(&mut self, missing: bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.rt.update(|s, tx| {
+                crate::drawer::poll(s, tx);
+            });
+            if self.rt.state.drawer.items[0].missing == missing {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the drawer never noticed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn undo_offers(&self) -> usize {
         let toasts = &self.rt.state.shell.overlays.toasts;
         toasts.iter().filter(|toast| toast.undo.is_some()).count()
@@ -195,6 +210,29 @@ fn the_toast_offers_undo_for_ten_seconds() {
         assert!(lab.path("b.txt").exists() && !lab.path("c.txt").exists());
         assert_eq!(lab.undo_offers(), 0, "the offer was used");
         assert!(lab.rt.find("toast/undo").is_none());
+    });
+}
+
+#[test]
+fn the_drawer_notices_what_undo_brings_back() {
+    on_big_stack(|| {
+        let mut lab = Lab::new("drawer");
+        std::fs::write(lab.path("a.txt"), "a").unwrap();
+        let item = lab.path("a.txt");
+        lab.rt.update(|s, tx| {
+            crate::drawer::add(s, &[item], tx);
+        });
+        lab.rename("a.txt", "b.txt");
+        lab.drawer_item_is_missing(true);
+
+        lab.press(z(), Mods::CMD);
+        lab.settle();
+        assert!(lab.path("a.txt").exists());
+        lab.drawer_item_is_missing(false);
+
+        lab.press(z(), cmd_shift());
+        lab.settle();
+        lab.drawer_item_is_missing(true);
     });
 }
 

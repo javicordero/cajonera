@@ -1,6 +1,6 @@
 # Installing Cajonera
 
-**Status:** v1 is in development and there are no releases yet. Linux release packaging scripts build a portable tarball, a `.deb` and an AppImage, and `packaging/build-installer.ps1` builds a per-user Windows x64 installer with Inno Setup 6; see [Packaging](../packaging/README.md). Nothing is published (no AUR package, no release artifacts, no signature). The Arch `PKGBUILD` remains an unpublished template with a placeholder `source`, `url="https://example.invalid/cajonera"`, `sha256sums=('SKIP')` and `license=('custom')` with no LICENSE file. Windows x64 builds and packaging are experimental until validated on a physical Windows machine.
+**Status:** v1 is in development. [GitHub Releases](https://github.com/javicordero/cajonera/releases) publish pre-1.0 versions with a Windows x64 installer and, for Linux, a `.deb`, an `.rpm`, a per-user tarball and an AppImage; see [Packaging](../packaging/README.md). The packages and the installer are not signed. There is no AUR package: the Arch `PKGBUILD` remains an unpublished template.
 
 ## Requirements
 
@@ -14,7 +14,7 @@
 - Building and running from source (below).
 - Building the Arch package locally with `makepkg --nodeps` (below). It was never installed.
 - `packaging/install.sh` smoke-tested twice into a temporary prefix: idempotent. Not verified in a real desktop session.
-- Local Linux release packaging scripts for the tarball, `.deb` and AppDir; Windows installer execution and native Windows integration remain pending (see [Packaging](../packaging/README.md)).
+- Local Linux release packaging scripts for the tarball, `.deb`, `.rpm` and AppDir; Windows installer execution and native Windows integration remain pending (see [Packaging](../packaging/README.md)).
 
 ## Build from source
 
@@ -26,12 +26,13 @@ The binary is `target/release/cajonera` (`target\release\cajonera.exe` on Window
 
 ## Build release packages locally
 
-On Linux, the release scripts produce a per-user tarball, a Debian/Ubuntu `.deb` and a portable AppImage in `packaging/linux/out/`:
+On Linux, the release scripts produce a per-user tarball, a Debian/Ubuntu `.deb`, a Fedora/openSUSE `.rpm` and a portable AppImage in `packaging/linux/out/`:
 
 ```sh
 cargo build --release --locked -p cajonera
 bash packaging/linux/build-tarball.sh --skip-build
 bash packaging/linux/build-deb.sh --skip-build
+bash packaging/linux/build-rpm.sh --skip-build
 bash packaging/linux/build-appimage.sh --skip-build
 ```
 
@@ -42,7 +43,7 @@ cargo build --release --locked -p cajonera
 .\packaging\build-installer.ps1 -SkipBuild
 ```
 
-The `.deb` installs system-wide under `/usr` and updates with the package manager; the tarball, Windows installer and signed updater channel are per-user managed installs; the AppImage is portable and updated by downloading a new file. The Windows installer is unsigned (SmartScreen may warn). See [Packaging](../packaging/README.md) for details.
+The `.deb` and the `.rpm` install system-wide under `/usr` and update with the package manager; the tarball, Windows installer and signed updater channel are per-user managed installs; the AppImage is portable and updated by downloading a new file. The Windows installer is unsigned (SmartScreen may warn). See [Packaging](../packaging/README.md) for details.
 
 ## Install the binary, desktop entry and icons
 

@@ -12,10 +12,10 @@
 <p align="center">Native file manager for Linux and Windows · Pre-alpha · Project #004 in <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.4.0"><img alt="Linux · 0.4.0" src="https://img.shields.io/badge/Linux-0.4.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.4.0"><img alt="Windows x64 · 0.4.0" src="https://img.shields.io/badge/Windows_x64-0.4.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.5.3"><img alt="Linux · 0.5.3" src="https://img.shields.io/badge/Linux-0.5.3-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.5.3"><img alt="Windows x64 · 0.5.3" src="https://img.shields.io/badge/Windows_x64-0.5.3-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.4.0.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.5.3.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -23,15 +23,15 @@
 
 <p align="center">
   <a href="#highlights">Highlights</a> ·
-  <a href="#download-cajonera-030">Download</a> ·
-  <a href="#performance">Performance</a> ·
   <a href="#my-pc-my-software">The project</a> ·
+  <a href="#download-cajonera-051">Download</a> ·
+  <a href="#performance">Performance</a> ·
   <a href="#install-with-ai">Install with AI</a> ·
   <a href="#manual-installation">Manual installation</a> ·
   <a href="#shortcuts">Shortcuts</a>
 </p>
 
-**Status:** v0.4.0 is a pre-1.0 release, published so you can try it and tell me what breaks and what is missing. [Open an issue](https://github.com/javicordero/cajonera/issues/new) or reach me on [X](https://x.com/javicordero_dev).
+**Status:** v0.5.3 is a pre-1.0 release, published so you can try it and tell me what breaks and what is missing. [Open an issue](https://github.com/javicordero/cajonera/issues/new) or reach me on [X](https://x.com/javicordero_dev).
 
 [![Cajonera in action: folders that peek, a cascading drag, four panes and a paper ball in the bin](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4)
 
@@ -41,7 +41,10 @@
 
 <table>
   <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade.webp" width="560" alt="Dragging a photo through four levels of cascading folders in one gesture"><br><b>Move files between folders and their subfolders</b><br>Hold a file over a folder and its subfolders cascade open. Drop wherever you want in one gesture.</td>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade.webp" width="560" alt="Dragging a photo through four levels of cascading folders and dropping it inside the last open one in a single gesture"><br><b>Move files between folders and their subfolders</b><br>Hold a file over a folder and its subfolders cascade open. Drop wherever you want in one gesture.</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/drawer.webp" width="560" alt="Gathering posters, documents and media from three folders in the drawer, taking one out and moving the rest to a fourth folder"><br><b>The drawer</b><br>Gather files from several folders, then copy or move them all to one place.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/peek.webp" alt="Folders peeking their photos as the cursor passes over them"><br><b>Folders that show what they hold</b><br>Hover and their files peek out.</td>
@@ -59,6 +62,9 @@
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" alt="Cleaning safe caches and then picking a large download in Heavy Items"><br><b>Free Up Space</b><br>Clear safe caches and review the heaviest items before deleting anything.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" alt="A document crumpled into a paper ball and thrown into a bin"><br><b>Throw to Trash</b><br>Crumple the file and sink the shot, glorious nonsense.</td>
   </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews.webp" width="400" alt="A Downloads folder whose icons grow to show the page, cover or frame of each file"><br><b>Know each file at a glance</b><br>See the page, cover or frame it holds, or an icon for its type.</td>
+  </tr>
 </table>
 
 - **Search by category**: no index, with thumbnails and keyboard navigation; current folder or subfolders.
@@ -67,18 +73,39 @@
 - **Safe operations**: conflicts, progress, cancellation and a Trash you can restore from.
 - **Fits your desktop**: dark, light or system theme, in English and Spanish.
 
-## Download Cajonera 0.4.0
+## My PC, My Software
 
-Linux needs glibc 2.39 or later (Ubuntu 24.04 or newer). The Windows installer is per user and unsigned, so SmartScreen may warn.
+<p align="center"><a href="https://mypcmysoftware.com/en/"><img src="docs/assets/mypc-suite.webp" width="100%" alt="My PC My Software: a vintage computer typing 4 8 15 16 23 42 on its screen"></a></p>
+
+Cajonera is project **#004** in **My PC, My Software**.
+
+The other projects:
+
+- **#001** [Capturador](https://github.com/javicordero/capturador): Batch screenshots.
+- **#002** [Cacharrito](https://github.com/javicordero/cacharrito): Terminal that suggests commands as you type.
+- **#003** [Marco](https://github.com/javicordero/marco): Image viewer that lets you copy text from a photo.
+
+Here’s the story:
+
+I wanted to build something, but I couldn’t decide what. Then I thought: why not everything?
+
+I started with a bare Arch Linux install and began building every app I needed.
+
+[Explore My PC, My Software →](https://mypcmysoftware.com/en/)
+
+## Download Cajonera 0.5.3
+
+Linux needs glibc 2.35 or later (Ubuntu 22.04 or newer). The Windows installer is per user and unsigned, so SmartScreen may warn.
 
 | Platform | Direct download |
 | --- | --- |
-| Windows x64 | [Installer (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.4.0/Cajonera-0.4.0-x64-setup.exe) |
-| Debian / Ubuntu amd64 | [Package (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.4.0/cajonera_0.4.0-1_amd64.deb) |
-| Linux x86_64 | [Per-user install (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.4.0/Cajonera-0.4.0-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.4.0/Cajonera-0.4.0-x86_64.AppImage) |
+| Windows x64 | [Installer (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.5.3/Cajonera-0.5.3-x64-setup.exe) |
+| Debian / Ubuntu amd64 | [Package (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.5.3/cajonera_0.5.3-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [Package (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.5.3/cajonera-0.5.3-1.x86_64.rpm) |
+| Linux x86_64 | [Per-user install (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.5.3/Cajonera-0.5.3-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.5.3/Cajonera-0.5.3-x86_64.AppImage) |
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.4.0/SHA256SUMS) · [Release notes](docs/release-notes-0.4.0.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.5.3/SHA256SUMS) · [Release notes](docs/release-notes-0.5.3.md)
 
 It still needs testing on a real KDE Plasma desktop and on more Windows machines: any report helps.
 
@@ -97,32 +124,13 @@ Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with n
 
 These are demo scenes, not real folders, on a fast machine: the reference laptop (HP Pavilion 15) has not been measured yet. [Method and detail](docs/performance.md).
 
-## My PC, My Software
-
-I put Arch Linux and KDE Plasma on an old HP Pavilion and stopped just before installing my usual apps. What if I built the tools I needed myself, using Rust and [Rune](https://github.com/anomalyco/rune)?
-
-Cajonera is project **#004**. Its name is Spanish for a chest of drawers: many containers organized as one calm piece of furniture.
-
-![My PC, My Software: the project laptop and ten project cards, with #004 Cajonera highlighted in lavender](docs/assets/desktop-en.png)
-
-### How would I tidy a week of downloads?
-
-| Project | One step |
-| :--- | :--- |
-| `#001` Capturador | Capture the screenshots. |
-| `#004` **[Cajonera](#highlights)** | **Move them into folders and send the rest to the Trash.** |
-| `#005` Folio | Write the notes in Markdown. |
-| `#008` Chivato | Check which processes are using the CPU. |
-| `#002` Cacharrito | Run the cleanup in the terminal. |
-| `#000` My PC, My Software | Publish the entry in English and Spanish. |
-
 ## Install with AI
 
 To install from source on Linux, paste this block into an agent with terminal access.
 
 ```text
 Install Cajonera for my Linux user from the public repository
-https://github.com/javicordero/cajonera (v0.4.0).
+https://github.com/javicordero/cajonera (v0.5.3).
 Check the requirements in docs/install.md: rustup selects Rust 1.100.1
 from rust-toolchain.toml, and Linux needs libxkbcommon, wayland and a
 working Vulkan driver. Use a clean copy and do not use sudo.
@@ -136,6 +144,16 @@ Tell me how to open it or what is missing.
 ```
 
 ## Manual installation
+
+With a Linux package from the [downloads](#download-cajonera-053), run the command for your distribution. The `.rpm` is not signed:
+
+```sh
+sudo apt install ./cajonera_0.5.3-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.5.3-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.5.3-1.x86_64.rpm      # openSUSE
+```
+
+To build it yourself:
 
 You need [rustup](https://rustup.rs/) (the repository pins Rust **1.100.1**), Git and, on Linux, `libxkbcommon`, `wayland` and a working Vulkan driver. With `ffprobe` and `pdfinfo` on PATH, Properties shows extra media and PDF details.
 

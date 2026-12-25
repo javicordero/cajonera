@@ -18,6 +18,7 @@ pub enum SettingsTab {
     Colors,
     Files,
     Shortcuts,
+    Updates,
 }
 
 #[derive(Clone, Debug)]
@@ -265,7 +266,7 @@ fn pick_backdrop_image(s: &mut AppState, tx: &mut Tx) {
     });
 }
 
-fn switch_tab(s: &mut AppState, next: SettingsTab) {
+pub fn switch_tab(s: &mut AppState, next: SettingsTab) {
     s.shell.overlays.window.choice.close();
     if let Some(Panel::Settings { tab, .. }) = &mut s.shell.overlays.preferences {
         *tab = next;
@@ -325,6 +326,7 @@ fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
         ("undo.title", "Ctrl+Alt+Z"),
         ("ops.duplicate", "Ctrl+D"),
         ("ops.copy_path", "Ctrl+Shift+C"),
+        ("drawer.add", "Ctrl+Alt+B"),
         ("ops.trash", "Del"),
         ("ops.delete", "Shift+Del"),
         ("view.show_hidden", "Ctrl+H"),
@@ -338,6 +340,104 @@ fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
 }
 
 /// Interactive color wheel card (wheel + live preview swatch + vertically-centered hex input + reset).
+#[allow(clippy::too_many_arguments)]
+/// Updater state and options. Unlike the rest of the window these act at once:
+/// the updater keeps its own flags next to the executable, outside `config.toml`.
+/// `status` is `None` when this copy does not update itself.
+fn updates_group(
+    look: rune_settings::Look,
+    title: &str,
+    status: Option<rune_updater::Status>,
+    ready: Option<String>,
+    idle: bool,
+) -> El {
+    use rune_updater::{Action, Phase as Update};
+
+    let hint = |key: &str| {
+        rune_settings::field().py(8.).child(
+            txt(t(key), TYPE_SMALL, look.muted)
+                .key("settings-updates/hint")
+                .wrap()
+                .min_w(0.)
+                .grow(1.),
+        )
+    };
+    let group = look.group(title).key("preferences").py(4.);
+    let Some(status) = status else {
+        return group.child(hint("settings.updates.unmanaged"));
+    };
+
+    let message = match (&ready, status.phase) {
+        (_, Update::Checking) => t("settings.updates.checking"),
+        (_, Update::Error) => t("settings.updates.error"),
+        (Some(version), _) => t_args("settings.updates.ready", &[("version", version.clone())]),
+        (None, Update::Current) => t("settings.updates.current"),
+        (None, _) => t("settings.updates.idle"),
+    };
+    let button = |key: &'static str, label: &str, enabled: bool| {
+        let button = look.button(label, false).key(key);
+        if enabled {
+            button
+        } else {
+            button
+                .disabled(true)
+                .focusable(false)
+                .opacity(theme::OPACITY_MUTED)
+        }
+    };
+    let checking = status.phase == Update::Checking;
+    let action = if ready.is_some() && !checking {
+        button(
+            "settings-updates/restart",
+            &t("settings.updates.restart"),
+            idle,
+        )
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            // Checked again here: an operation may have started since the last frame.
+            if s.ops.is_empty() && rune_updater::restart() {
+                tx.quit();
+            }
+        })
+    } else {
+        button(
+            "settings-updates/check",
+            &t("settings.updates.check"),
+            !checking,
+        )
+        .on_press(move |_: &mut AppState| {
+            if !checking {
+                rune_updater::request(Action::Check);
+            }
+        })
+    };
+    let option = |key: &'static str, on: bool, change: Action| {
+        let title = t(key);
+        look.row(
+            &title,
+            rune_settings::toggle(&title, on, look)
+                .key(key)
+                .on_press(move |_: &mut AppState| rune_updater::request(change)),
+        )
+    };
+
+    group
+        .child(look.row(&message, action).py(6.))
+        .child(rune_settings::divider(look.border))
+        .child(option(
+            "settings.updates.automatic",
+            status.automatic,
+            Action::Automatic(!status.automatic),
+        ))
+        .child(rune_settings::divider(look.border))
+        .child(option(
+            "settings.updates.on_quit",
+            status.on_quit,
+            Action::OnQuit(!status.on_quit),
+        ))
+        .child(rune_settings::divider(look.border))
+        .child(hint("settings.updates.immediate"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn color_wheel_card(
     key_prefix: &'static str,
@@ -551,6 +651,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 SettingsTab::Colors => t("settings.tab.colors"),
                 SettingsTab::Files => t("settings.tab.files"),
                 SettingsTab::Shortcuts => t("app.shortcuts"),
+                SettingsTab::Updates => t("settings.tab.updates"),
             };
 
             let body = match active_tab {
@@ -854,6 +955,13 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         ))
                 }
                 SettingsTab::Shortcuts => shortcuts_group(look, &section_title),
+                SettingsTab::Updates => updates_group(
+                    look,
+                    &section_title,
+                    rune_updater::status(),
+                    rune_updater::ready().map(|version| version.to_string()),
+                    s.ops.is_empty(),
+                ),
             };
 
             let scroll_body = col()
@@ -912,6 +1020,15 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     )
                     .key("settings-tab/shortcuts")
                     .on_press(|s: &mut AppState| switch_tab(s, SettingsTab::Shortcuts)),
+                )
+                .child(
+                    look.nav_item(
+                        rune_settings::Section::Updates,
+                        &t("settings.tab.updates"),
+                        active_tab == SettingsTab::Updates,
+                    )
+                    .key("settings-tab/updates")
+                    .on_press(|s: &mut AppState| switch_tab(s, SettingsTab::Updates)),
                 );
 
             let side = look
@@ -941,6 +1058,111 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::Env;
+
+    type Shown = (Option<rune_updater::Status>, Option<&'static str>, bool);
+
+    thread_local! {
+        // Rune takes the view as a plain function, so the arguments travel here.
+        static SHOWN: std::cell::Cell<Shown> = const { std::cell::Cell::new((None, None, true)) };
+    }
+
+    fn updates(
+        phase: rune_updater::Phase,
+        ready: Option<&'static str>,
+        idle: bool,
+    ) -> rune::Runtime<AppState> {
+        let status = rune_updater::Status {
+            automatic: true,
+            on_quit: false,
+            phase,
+        };
+        updates_runtime(Some(status), ready, idle)
+    }
+
+    fn updates_runtime(
+        status: Option<rune_updater::Status>,
+        ready: Option<&'static str>,
+        idle: bool,
+    ) -> rune::Runtime<AppState> {
+        SHOWN.set((status, ready, idle));
+        let size = (580., 420.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "Cajonera",
+            size,
+            AppState::default,
+            |_, _| {
+                let look = rune_settings::Look {
+                    family: rune::Family::Sans,
+                    background: rune::Color::BLACK,
+                    surface: rune::Color::BLACK,
+                    text: rune::Color::WHITE,
+                    muted: rune::Color::WHITE,
+                    accent: rune::Color::WHITE,
+                    border: rune::Color::WHITE,
+                };
+                let (status, ready, idle) = SHOWN.get();
+                updates_group(look, "Updates", status, ready.map(str::to_owned), idle)
+            },
+        ))
+        .headless_runtime(size, Env::new(true, 1.));
+        let _ = rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn a_copy_that_cannot_update_itself_explains_it_and_offers_no_actions() {
+        let rt = updates_runtime(None, None, true);
+        assert!(rt.find("settings-updates/hint").is_some());
+        for key in [
+            "settings-updates/check",
+            "settings-updates/restart",
+            "settings.updates.automatic",
+            "settings.updates.on_quit",
+        ] {
+            assert!(rt.find(key).is_none(), "{key} must not show");
+        }
+    }
+
+    #[test]
+    fn a_managed_copy_can_check_and_change_both_options() {
+        use rune_updater::Phase as Update;
+        for phase in [
+            Update::Idle,
+            Update::Checking,
+            Update::Current,
+            Update::Error,
+        ] {
+            let rt = updates(phase, None, true);
+            assert!(rt.find("settings-updates/check").is_some(), "{phase:?}");
+            assert!(rt.find("settings-updates/restart").is_none(), "{phase:?}");
+            assert!(rt.find("settings.updates.automatic").is_some());
+            assert!(rt.find("settings.updates.on_quit").is_some());
+        }
+    }
+
+    #[test]
+    fn a_ready_version_offers_the_restart_instead_of_the_check() {
+        use rune_updater::Phase as Update;
+        // A failed attempt keeps the downloaded version available.
+        for phase in [Update::Ready, Update::Error] {
+            let rt = updates(phase, Some("9.9.9"), true);
+            assert!(rt.find("settings-updates/restart").is_some(), "{phase:?}");
+            assert!(rt.find("settings-updates/check").is_none(), "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn running_operations_disable_the_restart() {
+        let mut rt = updates(rune_updater::Phase::Ready, Some("9.9.9"), false);
+        rt.update(|_, tx| tx.focus("settings-updates/restart", true));
+        let _ = rt.frame(0.0);
+        assert_ne!(rt.presented_focus_key(), Some("settings-updates/restart"));
+        let mut rt = updates(rune_updater::Phase::Ready, Some("9.9.9"), true);
+        rt.update(|_, tx| tx.focus("settings-updates/restart", true));
+        let _ = rt.frame(0.0);
+        assert_eq!(rt.presented_focus_key(), Some("settings-updates/restart"));
+    }
 
     #[test]
     fn icon_size_steppers_walk_the_presets() {

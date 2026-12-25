@@ -8,7 +8,7 @@
 //! sort/filter and [`FilesState`], and records view requests as [`FilesAction`]s. A shell
 //! that already has its own pane state can implement [`FilesHost`] directly instead.
 //!
-//! Performance notes (from `docs/research/strata-deep-dive.md` §4.2):
+//! Performance notes:
 //! - Applied: stable path row keys plus an explicit identity version counter
 //!   ([`FilesState::rows_version`], passed to `virtual_rows_version` and
 //!   `virtual_rows_append_only`) so a pure append avoids Rune #203's O(k) key scan while a
@@ -28,6 +28,7 @@ pub mod kind;
 pub mod list;
 pub mod photos;
 pub mod selection;
+pub mod type_icons;
 
 pub use details::DetailsState;
 pub use grid::GridState;
@@ -165,6 +166,8 @@ pub struct FilesState {
     thumb_requested: HashSet<PathBuf>,
     /// Class of the last request round (a zoom or DPI change re-requests).
     thumb_class: Option<ThumbClass>,
+    /// Whether icons were large enough for document thumbnails at the last scan.
+    thumb_documents: bool,
     /// Queued worker requests older than the next generation should be cancelled
     /// (directory switch, icon-size change or fast scroll past the previous viewport).
     thumb_cancel_needed: bool,
@@ -197,6 +200,7 @@ impl FilesState {
             thumb_pending: HashMap::new(),
             thumb_requested: HashSet::new(),
             thumb_class: None,
+            thumb_documents: false,
             thumb_cancel_needed: false,
         }
     }
@@ -235,7 +239,22 @@ impl FilesState {
         match self.mode {
             ViewMode::Photos => ThumbClass::Px256,
             ViewMode::Grid => thumb_class(self.grid.icon_size.px() * scale),
-            _ => thumb_class(20.0 * scale),
+            _ => thumb_class(ROW_ICON * scale),
+        }
+    }
+
+    /// Whether the current view asks for `entry`'s thumbnail: it has one and its icon is
+    /// drawn large enough to show it.
+    pub fn requests_thumbnail(&self, entry: &FileEntry) -> bool {
+        has_thumbnail(entry) && thumbnail_reads_at(entry, self.thumb_slot())
+    }
+
+    /// Logical size entries are drawn at in the current view.
+    fn thumb_slot(&self) -> f32 {
+        match self.mode {
+            ViewMode::Photos => f32::INFINITY,
+            ViewMode::Grid => self.grid.icon_size.px(),
+            _ => ROW_ICON,
         }
     }
 
@@ -254,6 +273,13 @@ impl FilesState {
             self.thumb_requested.clear();
             self.thumb_pending.clear();
             self.thumb_keys.clear();
+            self.visible_dirty = true;
+        }
+        // Rows and small icons skip documents, so growing past the limit within the same
+        // class still leaves some to ask for.
+        let documents = self.thumb_slot() >= DOCUMENT_THUMB_MIN_SIZE;
+        if self.thumb_documents != documents {
+            self.thumb_documents = documents;
             self.visible_dirty = true;
         }
         self.take_visible_dirty()
@@ -528,6 +554,7 @@ pub trait FilesHost: 'static {
         (!sources.is_empty()).then(|| crate::files_drag::FileDrag {
             sources,
             lead: path.to_path_buf(),
+            from_drawer: false,
         })
     }
 
@@ -1312,7 +1339,7 @@ impl FilesPane {
         {
             let thumbs = self.files.thumbs.borrow();
             for entry in &self.entries()[range] {
-                if entry.kind != EntryKind::File || !is_thumbnail_candidate(entry) {
+                if entry.kind != EntryKind::File || !self.files.requests_thumbnail(entry) {
                     continue;
                 }
                 // A key whose pixels were evicted from the bounded LRU cache is
@@ -1526,26 +1553,117 @@ pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
     })
 }
 
+/// A click on the row of `path`: moves the selection, then tells the host.
+pub(crate) fn press_entry<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
+    let mods = tx.mods();
+    let (files, entries) = s.split_mut();
+    if entries.iter().any(|entry| entry.path == path) {
+        files.selection.click(path, mods, entries);
+    }
+    s.clicked(path, tx);
+}
+
+/// The icon and name of a List or Details row: the part that drags the entry away while
+/// the rest of an unselected row starts a rubber band.
+pub(crate) fn row_handle<S: FilesHost>(path: &Path, icon: El, label: El) -> El {
+    let press_path = path.to_path_buf();
+    let open_path = path.to_path_buf();
+    let handle = rune::row()
+        .key(format!("handle/{}", path.display()))
+        .h_full()
+        .shrink()
+        .gap(8.0)
+        .center_y()
+        .on_press(move |s: &mut S, tx: &mut Tx| press_entry(s, &press_path, tx))
+        .on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
+        .child(icon)
+        .child(label);
+    attach_drag_source::<S>(handle, path)
+}
+
+/// What a drag from a row outside its [`row_handle`] does: a selected row carries the whole
+/// selection, any other starts a rubber band. `index` and `row_h` place the row in the
+/// listing, and `marquee` picks the view's band.
+pub(crate) fn attach_row_drag<S: FilesHost>(
+    el: El,
+    path: &Path,
+    selected: bool,
+    (index, row_h): (usize, f32),
+    marquee: fn(&mut FilesState) -> &mut grid::Marquee,
+    band_active: bool,
+) -> El {
+    // The band selects the row it started on; that row must keep the drag it is in.
+    if selected && !band_active {
+        return attach_drag_source::<S>(el, path);
+    }
+    let top = index as f32 * row_h;
+    // A vertical finger drag still scrolls the listing.
+    el.touch_drag_axis(true)
+        .on_drag(move |s: &mut S, d, _tx| match d.phase {
+            rune::Phase::Down => {
+                let mods = d.press_mods();
+                marquee(s.files_mut()).begin_on_entry(
+                    d.start_x,
+                    top + d.start_y,
+                    mods.ctrl || mods.cmd,
+                );
+            }
+            rune::Phase::Move => {
+                let band = marquee(s.files_mut());
+                band.drag_by(d.dx, d.dy);
+                let (rect, additive) = (band.rect(), band.is_additive());
+                select_row_band(s, rect, additive, row_h);
+            }
+            rune::Phase::Up => {
+                let band = marquee(s.files_mut());
+                let (additive, rect) = (band.is_additive(), band.finish());
+                select_row_band(s, rect, additive, row_h);
+            }
+        })
+}
+
+/// Selects the rows under a band that started on a row.
+fn select_row_band<S: FilesHost>(
+    s: &mut S,
+    rect: Option<grid::MarqueeRect>,
+    additive: bool,
+    row_h: f32,
+) {
+    let Some(mut rect) = rect else { return };
+    // A level drag has no height but still crosses its row.
+    rect.h = rect.h.max(1.0);
+    let paths: Vec<PathBuf> = grid::row_marquee_hits(rect, row_h, s.entries().len())
+        .into_iter()
+        .filter_map(|i| s.entries().get(i).map(|entry| entry.path.clone()))
+        .collect();
+    s.files_mut().selection.set_paths(paths, additive);
+}
+
 pub(crate) fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
     let drag = s
         .file_drag_payload(path)
         .unwrap_or_else(|| crate::files_drag::FileDrag {
             sources: vec![path.to_path_buf()],
             lead: path.to_path_buf(),
+            from_drawer: false,
         });
-    stacked_drag_preview(s, &drag)
+    let entries: Vec<&FileEntry> = s.source_entries().iter().collect();
+    stacked_drag_preview(s, &drag, &entries)
 }
 
 /// Framed card preview for 1 item, or a compact fanned stack with a circular count
-/// badge (`N`) for multi-item drags.
-fn stacked_drag_preview<S: FilesHost>(s: &S, drag: &crate::files_drag::FileDrag) -> El {
+/// badge (`N`) for multi-item drags. `entries` holds the dragged ones among others.
+pub(crate) fn stacked_drag_preview<S: FilesHost>(
+    s: &S,
+    drag: &crate::files_drag::FileDrag,
+    entries: &[&FileEntry],
+) -> El {
     let p = s.palette();
     let count = drag.sources.len().max(1);
-    let entries = s.source_entries();
 
     // Pick up to 3 entries for the visible card / fanned stack, keeping the lead item frontmost.
     let mut stack_entries: Vec<&FileEntry> = Vec::with_capacity(3);
-    if let Some(lead) = entries.iter().find(|e| e.path == drag.lead) {
+    if let Some(&lead) = entries.iter().find(|e| e.path == drag.lead) {
         stack_entries.push(lead);
     }
     for source in &drag.sources {
@@ -1555,7 +1673,7 @@ fn stacked_drag_preview<S: FilesHost>(s: &S, drag: &crate::files_drag::FileDrag)
         if stack_entries.iter().any(|e| e.path == *source) {
             continue;
         }
-        if let Some(entry) = entries.iter().find(|e| e.path == *source) {
+        if let Some(&entry) = entries.iter().find(|e| e.path == *source) {
             stack_entries.push(entry);
         }
     }
@@ -1575,31 +1693,12 @@ fn stacked_drag_preview<S: FilesHost>(s: &S, drag: &crate::files_drag::FileDrag)
             (2, 1) => (5.0, 1.0, 7.0_f32, 1i16),
             _ => (0.0, 0.0, 0.0_f32, 2i16),
         };
-        let content = match stack_entries.get(layer) {
-            Some(entry) => {
-                if let Some(Thumbnail(pixels)) = s.thumbnail(entry) {
-                    el().size(36.0, 36.0)
-                        .radius(crate::theme::RADIUS_XS)
-                        .pixels_fit(&pixels, SurfaceFit::Fill)
-                } else {
-                    entry_icon(s, entry, 28.0)
-                }
-            }
-            None => super::glyph(&super::icons::DOCUMENT, 24.0, p.text_secondary.to_rune()),
-        };
-        let card = el()
+        let card = item_card(s, stack_entries.get(layer).copied(), 44.0)
             .key(format!("drag-preview/card/{layer}"))
             .pin(Some(8.0), Some(10.0), None, None)
-            .size(44.0, 44.0)
-            .center()
-            .radius(crate::theme::RADIUS_MD)
-            .fill(p.surface_overlay.to_rune())
-            .border(1.0, p.border.to_rune())
-            .shadow(2.0, 8.0, p.shadow.to_rune().alpha(0.30))
             .offset(dx, dy)
             .rotate(deg.to_radians())
-            .paint_order(z)
-            .child(content);
+            .paint_order(z);
         container = container.child(card);
     }
 
@@ -1626,6 +1725,36 @@ fn stacked_drag_preview<S: FilesHost>(s: &S, drag: &crate::files_drag::FileDrag)
     }
 
     container
+}
+
+/// Framed square card of one item: its thumbnail, or its icon while there is none.
+/// The drag preview and the drawer share it, so an item looks the same in both.
+pub(crate) fn item_card<S: FilesHost>(s: &S, entry: Option<&FileEntry>, size: f32) -> El {
+    let p = s.palette();
+    let content = match entry {
+        Some(entry) => {
+            if let Some(Thumbnail(pixels)) = s.thumbnail(entry) {
+                if is_framed(entry, size - 8.0) {
+                    // A page or a video whole, as in the folder, not a crop of it.
+                    type_icons::framed_thumbnail(entry, &pixels, size - 8.0, &p)
+                } else {
+                    el().size(size - 8.0, size - 8.0)
+                        .radius(crate::theme::RADIUS_XS)
+                        .pixels_fit(&pixels, SurfaceFit::Fill)
+                }
+            } else {
+                entry_icon(s, entry, 28.0)
+            }
+        }
+        None => super::glyph(&super::icons::DOCUMENT, 24.0, p.text_secondary.to_rune()),
+    };
+    el().size(size, size)
+        .center()
+        .radius(crate::theme::RADIUS_MD)
+        .fill(p.surface_overlay.to_rune())
+        .border(1.0, p.border.to_rune())
+        .shadow(2.0, 8.0, p.shadow.to_rune().alpha(0.30))
+        .child(content)
 }
 
 /// Makes a folder row a payload drop target: hovering it starts the spring timer
@@ -1804,27 +1933,61 @@ pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
             s.palette().accent.to_rune(),
         );
     }
-    if let Some(thumb) = s.thumbnail(entry) {
-        return match thumb {
-            Thumbnail(pixels) => el()
+    if thumbnail_reads_at(entry, size)
+        && let Some(Thumbnail(pixels)) = s.thumbnail(entry)
+    {
+        return if is_framed(entry, size) {
+            type_icons::framed_thumbnail(entry, &pixels, size, &s.palette())
+        } else {
+            let art = el()
                 .size(size, size)
                 .radius(3.0)
-                .pixels_fit(&pixels, SurfaceFit::Fit),
+                .pixels_fit(&pixels, SurfaceFit::Fit);
+            type_icons::with_shortcut_mark(entry, art, size)
         };
     }
     if let Some(pixels) = s.icon(entry, size) {
         return el().size(size, size).pixels_fit(&pixels, SurfaceFit::Fit);
     }
-    placeholder_icon(entry, size, &s.palette())
+    type_icons::view(entry, size)
 }
 
-/// Whether an entry is worth requesting a thumbnail for: an image the
-/// thumbnail service can decode, never a folder.
-fn is_thumbnail_candidate(entry: &FileEntry) -> bool {
-    entry
-        .mime
-        .as_ref()
-        .is_some_and(|mime| mime.mime.starts_with("image/"))
+/// Icon size of the Details and List rows.
+const ROW_ICON: f32 = 20.0;
+
+/// Below this logical size a page, a cover or a font sample is a smudge, so the type icon
+/// stands in for it. Pictures and videos stay recognisable at any size.
+const DOCUMENT_THUMB_MIN_SIZE: f32 = 48.0;
+
+/// Whether the thumbnail service can show the content of `entry`.
+pub fn has_thumbnail(entry: &FileEntry) -> bool {
+    let mime = entry.mime.as_ref().map(|info| info.mime.as_str());
+    cajonera_core::thumb::has_thumbnail(&entry.path, mime)
+}
+
+/// A page, a cover or a font sample, as opposed to a picture, a video or a program icon.
+fn is_document_thumbnail(entry: &FileEntry) -> bool {
+    use cajonera_core::thumb::DocumentKind;
+    DocumentKind::of(&entry.path)
+        .is_some_and(|kind| !matches!(kind, DocumentKind::Photo | DocumentKind::Program))
+}
+
+/// Whether a thumbnail of `entry` at `size` gets the frame, and the tag or play mark, that
+/// tell it apart from a photo.
+fn is_framed(entry: &FileEntry, size: f32) -> bool {
+    size >= DOCUMENT_THUMB_MIN_SIZE
+        && (is_document_thumbnail(entry) || cajonera_core::thumb::is_video_path(&entry.path))
+}
+
+/// Whether `entry` shows its thumbnail bare, like a photo, at `size`.
+pub fn has_plain_thumbnail(entry: &FileEntry, size: f32) -> bool {
+    thumbnail_reads_at(entry, size)
+        && !is_framed(entry, size)
+        && !type_icons::is_shortcut(&entry.path)
+}
+
+fn thumbnail_reads_at(entry: &FileEntry, size: f32) -> bool {
+    size >= DOCUMENT_THUMB_MIN_SIZE || !is_document_thumbnail(entry)
 }
 
 /// Smallest thumbnail class whose long edge covers `need` physical pixels.
@@ -1834,26 +1997,6 @@ pub fn thumb_class(need: f32) -> ThumbClass {
         .into_iter()
         .find(|class| class.long_edge() as f32 >= need)
         .unwrap_or(ThumbClass::Px512)
-}
-
-fn placeholder_icon(entry: &FileEntry, size: f32, p: &Palette) -> El {
-    use super::icons;
-    let mime = entry
-        .mime
-        .as_ref()
-        .map(|m| m.mime.as_str())
-        .unwrap_or_default();
-    let (icon, color) = match mime {
-        m if m.starts_with("image/") => (&icons::PHOTO, p.info),
-        "application/zip"
-        | "application/x-tar"
-        | "application/gzip"
-        | "application/x-7z-compressed" => (&icons::ARCHIVE, p.warning),
-        _ => (&icons::DOCUMENT, p.text_secondary),
-    };
-    el().size(size, size)
-        .center()
-        .child(super::glyph(icon, (size * 0.9).round(), color.to_rune()))
 }
 
 /// Badge shown next to a symlink's name.
@@ -1967,7 +2110,7 @@ pub fn grid_cols(width: f32, cell: f32) -> usize {
     if !(width.is_finite() && cell.is_finite()) || cell <= 0.0 {
         return 1;
     }
-    ((width / cell).floor() as usize).max(1)
+    (((width + grid::TILE_GAP) / (cell + grid::TILE_GAP)).floor() as usize).max(1)
 }
 
 /// Rows in a viewport.
@@ -2381,6 +2524,41 @@ mod tests {
             source: cajonera_core::MimeSource::Extension,
         });
         entry
+    }
+
+    #[test]
+    fn documents_ask_for_thumbnails_only_when_large_enough_to_read() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Details);
+        pane.set_entries(vec![
+            image_entry(0, "a.png"),
+            entry(1, "b.pdf"),
+            entry(2, "c.mp3"),
+            entry(3, "d.epub"),
+            entry(4, "e.ttf"),
+            entry(5, "f.docx"),
+        ]);
+        pane.files_mut().set_visible(0..6);
+        assert!(pane.files_mut().thumb_scan_due(1.0));
+        assert_eq!(pane.plan_thumb_requests(THUMB_REQUEST_LIMIT).len(), 1);
+        assert!(!pane.files_mut().thumb_scan_due(1.0));
+
+        // The class is the same, but pages and covers are legible now.
+        pane.files_mut().set_mode(ViewMode::Grid);
+        pane.files_mut().grid.set_icon_size(96);
+        assert_eq!(
+            pane.files().wanted_thumb_class(1.0),
+            thumb_class(ROW_ICON),
+            "same class"
+        );
+        assert!(pane.files_mut().thumb_scan_due(1.0));
+        let mut wanted: Vec<_> = pane
+            .plan_thumb_requests(THUMB_REQUEST_LIMIT)
+            .into_iter()
+            .map(|path| path.extension().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        wanted.sort();
+        assert_eq!(wanted, ["epub", "mp3", "pdf", "ttf"]);
     }
 
     #[test]

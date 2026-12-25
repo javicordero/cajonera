@@ -100,9 +100,37 @@ if [ -d "$APPDIR/usr/lib" ]; then
     LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export LD_LIBRARY_PATH
 fi
+# Hosts without libxkbcommon-x11 cannot open an X11 window: use the bundled
+# copy there, and only there. Hosts that have it keep their own.
+if [ -d "$APPDIR/usr/lib/xkb-fallback" ]; then
+    XKB_LIBS=$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null || true)
+    case $XKB_LIBS in
+        '' | *libxkbcommon-x11.so.0*) ;;
+        *)
+            LD_LIBRARY_PATH="$APPDIR/usr/lib/xkb-fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            export LD_LIBRARY_PATH
+            ;;
+    esac
+    unset XKB_LIBS
+fi
 exec "$APPDIR/usr/bin/cajonera" "$@"
 APP_RUN_EOF
     chmod +x "$APPDIR/AppRun"
+}
+
+# winit loads libxkbcommon-x11 with dlopen, so linuxdeploy cannot see it, and
+# minimal X11 systems lack it. Bundle it apart from usr/lib, together with the
+# libxkbcommon it was built with (they share internals and must match). AppRun
+# uses this directory only when the host has no libxkbcommon-x11.
+install_xkb_fallback() {
+    dest=$APPDIR/usr/lib/xkb-fallback
+    mkdir -p "$dest"
+    for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+        src=$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p |
+            awk -v lib="$lib" '$1 == lib && /x86-64|AArch64/ { print $NF; exit }')
+        [ -n "$src" ] || die "$lib not found: install libxkbcommon-x11 (libxkbcommon-x11-0 on Debian/Ubuntu)"
+        cp -L "$src" "$dest/$lib"
+    done
 }
 
 if [ "$APPDIR_ONLY" -eq 1 ]; then
@@ -130,14 +158,23 @@ fi
 
 install_app_run_wrapper
 
+# After linuxdeploy, so it does not move these into usr/lib.
+install_xkb_fallback
+
 if [ -z "$APPIMAGETOOL" ]; then
     die "appimagetool not found; install it or use --appdir-only"
 fi
 
 ARCH=$(appimage_arch)
 APPIMAGE=$OUTPUT_DIR/Cajonera-${VERSION}-${ARCH}.AppImage
-rm -f "$APPIMAGE" "$APPIMAGE.sha256"
-ARCH=$ARCH "$APPIMAGETOOL" "$APPDIR" "$APPIMAGE"
+rm -f "$APPIMAGE" "$APPIMAGE.sha256" "$APPIMAGE.zsync"
+# Lets AppImageUpdate and similar tools fetch only what changed.
+UPDATE_INFO="gh-releases-zsync|javicordero|cajonera|latest|Cajonera-*-$ARCH.AppImage.zsync"
+command -v zsyncmake >/dev/null 2>&1 ||
+    warn "zsyncmake not found: no .zsync file, so this AppImage cannot be a delta update"
+# appimagetool writes the .zsync file in the current directory.
+( cd "$OUTPUT_DIR" &&
+    ARCH=$ARCH "$APPIMAGETOOL" -u "$UPDATE_INFO" "$(basename "$APPDIR")" "$(basename "$APPIMAGE")" )
 chmod +x "$APPIMAGE"
 ( cd "$OUTPUT_DIR" && sha256sum "$(basename "$APPIMAGE")" > "$(basename "$APPIMAGE").sha256" )
 

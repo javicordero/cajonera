@@ -198,6 +198,8 @@ pub(crate) fn on_finished(s: &mut AppState, outcome: &UndoOutcome) {
         files.clear_omitted();
     }
     s.dirty_panes.extend(s.visible_panes());
+    // Items in the drawer may be back, or gone again.
+    crate::drawer::refresh(s);
 
     s.undo.report = report(outcome, LISTED);
     let mut message = summary(outcome);

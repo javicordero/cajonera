@@ -24,7 +24,7 @@ env:
 jobs:
   linux:
     name: Linux tests and checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +41,7 @@ jobs:
           rustup component add rustfmt clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ubuntu-22.04
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -103,7 +104,7 @@ jobs:
   linux-package:
     if: github.event_name != 'push'
     name: Linux packaging (tarball, .deb and AppImage)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -113,11 +114,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
+            pkg-config libxkbcommon-dev libxkbcommon-x11-0 zsync libwayland-dev desktop-file-utils rpm
       - name: Install pinned Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ubuntu-22.04
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: false
       - run: cargo build --release --locked -p cajonera
@@ -141,6 +143,7 @@ jobs:
         run: |
           bash packaging/linux/build-tarball.sh --skip-build
           bash packaging/linux/build-deb.sh --skip-build
+          bash packaging/linux/build-rpm.sh --skip-build
           bash packaging/linux/build-appimage.sh --skip-build
       - uses: actions/upload-artifact@v4
         with:
@@ -148,6 +151,8 @@ jobs:
           path: |
             packaging/linux/out/*.tar.gz
             packaging/linux/out/*.deb
+            packaging/linux/out/*.rpm
             packaging/linux/out/*.AppImage
+            packaging/linux/out/*.AppImage.zsync
           retention-days: 1
           if-no-files-found: error

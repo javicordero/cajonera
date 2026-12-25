@@ -25,37 +25,31 @@ contrast against any background is 2.87:1, so it cannot reach 3:1. The body,
 paper and border colors pass on the dark backgrounds. The light-theme plate is
 the documented exception allowed by the icon procedure.
 
-## `desktop-en.png` and `desktop-es.png`
+## `mypc-suite.webp`
 
-Project map for the "My PC, My Software" section of the English (`README.md`)
-and Spanish (`README.es.md`) READMEs. These are generated images, not
-screenshots: the project laptop (workbench) and the ten project cards, each
-with its number, official name, role and, when published, pixel-art icon. The
-Cajonera card (#004) is highlighted with the lavender accent `#B9A5FF`.
+Animated banner for the "My PC, My Software" section of both READMEs: the opening
+of the project videos, with the vintage computer typing `4 8 15 16 23 42`. It
+names no application, so it does not change when new projects are published. The
+same file is used, byte for byte, by Capturador, Cacharrito and Marco.
 
-Regenerate from the repository root with Node.js (v24.22.3 used):
+Regenerate from the repository root with Python and Pillow (11.3.0 used):
 
 ```sh
-node ../mypc-platform/mapa-readme.mjs cajonera docs/assets
+python ../mypc-platform/banner-readme.py docs/assets/mypc-suite.webp
 ```
 
-The script reads `projects/cajonera/identity/palette.md` and the web assets from the
-`my-pc-my-software` repository, and resolves `sharp` (0.35.6) from that
-repository's `node_modules`. Guide revision: `0e44f99`
-(`git -C ../mypc-platform rev-parse --short HEAD`).
-
-Both files are 1200 × 1486 px, RGBA. SHA-256:
-
-- `desktop-en.png` (153273 bytes):
-  `05e5c9eaa1046cd9882aab2900ade304aeeb84aa40df236b6eecd7147db8c6b8`
-- `desktop-es.png` (161677 bytes):
-  `441e561066f56d3d7a39db364a0a4e7c7438ee41d1ef5ff780290710b0e6f606`
+1040 × 380 px, 15 fps, 10.9 s loop, 154616 bytes. SHA-256:
+`cdaffed5e69965c6dbb122b1c179efd8652ab7a0489839a0e34e7af9273ce970`.
 
 ## `features/`
 
 Animations for the "Highlights" section of both READMEs: `<name>.webp` in
 English and `<name>-es.webp` in Spanish, 800 × 510 px at 12–15 fps, all with demo
 data. They are not screen recordings: the interface is redrawn from the app's
-own measurements, colors and strings on a sample desktop. `Cajonera-004.mp4`
+own measurements, colors and strings on a sample desktop. The exception is
+`drawer`: its window shows frames rendered by the app itself with sample files,
+placed on that same desktop with a redrawn title bar and cursor. Its sample
+files use NASA images and posters (NASA/JPL-Caltech) and public-domain paintings
+by Hokusai, Van Gogh and Vermeer. `Cajonera-004.mp4`
 and `Cajonera-004-es.mp4` in the repository root are the trailer linked from
 the top of each README, and the `.webp` next to each one is its silent preview.

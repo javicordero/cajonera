@@ -22,7 +22,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 8. App icon
 9. Accessibility
 10. KDE Plasma / Wayland notes
-11. Do / avoid synthesis of the inspirations
+11. Do / avoid
 12. Rune implementation map
 13. v1 scope and open decisions
 
@@ -42,12 +42,14 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 
 **What the metaphor does not mean:** no wood textures, no brass gradients, no fake handles, no skeuomorphism. Cajonera is furniture-grade software, not a furniture replica.
 
+**One exception: the drawer** (features 4.19). It is drawn as an open drawer, with side walls, a shaded back and a front with a handle, because it is where things are put in and taken out. It stays flat and uses only theme colors, and its handle is real: a drag takes everything out. No other region copies this look.
+
 ## 1.2 Personality
 
 Cajonera is **calm, precise and quietly warm**: the tool of someone who keeps their desk in order without making a display of it.
 
 - **Confident, not loud.** Generous alignment, restrained color, no decoration that does not carry meaning.
-- **Native, not generic.** It feels at home on KDE without looking like Dolphin.
+- **Native, not generic.** It feels at home on KDE and still has its own look.
 - **Fast and honest.** Progress is visible, errors are specific, nothing pretends to have happened.
 - **Warm through language, not costume.** The Spanish name and careful microcopy carry the personality; the pixels stay disciplined.
 
@@ -269,10 +271,11 @@ Search replaces the breadcrumb in the active pane's toolbar. Results replace the
 
 Sections (the dialog edits `config.toml`; features §10 is the single schema):
 - **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), Terminal command (Auto-detect or an explicit command), Set as default file manager (button with confirmation).
-- **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Icon size (16–256, default 64), Folder sizes (Off / On demand / Smart), Show hidden files, Folders first.
+- **Appearance:** Theme (Dark / Light / System; System is the first-run default), Icon size (16–256, default 64), Folder sizes (Off / On demand / Smart), Show hidden files, Folders first.
 - **Views:** Default view (Details / List / Icons), Default sort (Name / Size / Type / Modified), Sort direction (Ascending / Descending).
 - **Search:** Include subfolders by default.
 - **Shortcuts:** Read-only list in v1 with a note that bindings are overridden through `[keymap.override]` in `config.toml`; the in-app editor is later.
+- **Updates:** Updater state with one action (Check for updates, or Restart and update once a version is ready), Download updates automatically, Install when closing. A copy that does not update itself shows a single explanatory line.
 - **Advanced:** Configuration file path, Reset to defaults (per section, with confirmation). Hand-written unknown keys are preserved.
 
 Layout: nav column 168px, content padding 20px, rows 36px with 12px gaps, labels 13/18 `text.primary`, control column right or below depending on width. Footer 56px with a 1px top border.
@@ -438,7 +441,7 @@ Rules:
 - Hover only changes background/foreground tokens, never position, size or shadow.
 - Borders are always visible enough to define a region; shadows are never the only separation.
 
-## 4.2 Dark theme (default) — "Cajonera Dark"
+## 4.2 Dark theme — "Cajonera Dark"
 
 | Token | Hex | Role |
 |---|---|---|
@@ -689,7 +692,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 | Pressed | `surface.active`. |
 | Focus | 2px ring. |
 | Drag-over | `accent.muted` + 1px accent border; accepts drops into that folder. |
-| Overflow | Leading `…` segment opens a menu of hidden ancestors; the current segment stays visible. |
+| Overflow | Leading `…` segment opens a menu of hidden ancestors; the current segment stays visible. As a pane narrows, the search field shrinks first, then the view switcher folds into `⋮` (below 800px), then settings, layouts and every ancestor fold too (below 560px). |
 | Editable | Clicking empty space after the last segment, or Ctrl+L, swaps the breadcrumb for the path field (5.4) in place. |
 
 ## 5.4 Path field
@@ -822,7 +825,8 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 ## 5.12 Context menu
 
 - Surface `surface.overlay`, 1px `border`, radius 8, padding 4, shadow.1, width 240–320.
-- Item 28px, padding 0 8, radius 4, gap 8, icon 16, label 13/18, shortcut 12/16 `text.muted` right.
+- Floats in its own native popup, so it may extend past the window; it is drawn inside the window only when the platform offers no popup.
+- Item 28px, padding 0 12 0 8 (the end side clears the scrollbar), radius 4, gap 8, icon 16, label 13/18, shortcut 12/16 `text.muted` right.
 - Separator 1px `border.subtle`, margin 4 0.
 - Submenu arrow 12 right; submenu opens after 120ms hover, offset 2px, clamped to viewport.
 
@@ -834,7 +838,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 | Checked | Check icon `accent` in the leading slot; label unchanged. |
 | Disabled | Label and icon `text.disabled`; no hover. |
 | Danger | Label and icon `danger`; hover `danger.muted`. |
-| Scrolling | Viewport-clamped with a 6px scrollbar when taller than 60vh. |
+| Scrolling | Clamped to the monitor work area (to the window when it falls back) with a 6px scrollbar when taller. |
 
 ## 5.13 Buttons and form controls
 
@@ -994,13 +998,15 @@ Strategy: **theme first, bundled fallback, always normalized**.
 1. Resolve the exact MIME name in the active icon theme (freedesktop naming): `application/pdf`, `image-x-generic`, `video-x-generic`, `audio-x-generic`, `text-x-generic`, `x-office-document`, `x-office-spreadsheet`, `x-office-presentation`, `application-x-executable`, `package-x-generic`, `font-x-generic`, `text-html`, `application-json`, `inode-directory`.
 2. If missing, try the MIME family icon (`image-*` → `image-x-generic`, `video-*` → `video-x-generic`, `text-*` → `text-x-generic`).
 3. If missing, use the extension map (for example `.rs` → `text-x-generic`, `.pdf` → `application-pdf`, `.zip`/`.tar`/`.7z` → `package-x-generic`).
-4. Final fallback: a bundled neutral file glyph.
+4. Final fallback: a bundled file-type icon (`assets/file-types`). All share one silhouette, a portrait sheet with a folded corner, so files never read as folders; color and drawing identify the type. From 64 px up a tag in the bottom-right corner shows the extension (up to 5 characters, 6 from 96 px). Windows always uses this set.
+
+Thumbnails replace the icon for pictures and videos at any size, and for documents from 48 px up. Document thumbnails keep their own aspect ratio, with a 1 px `border.strong` hairline at 50% so white pages stand out on a light background. Video frames get the same hairline and a centered play mark (28% of the icon size) from 48 px up, except from 64 to 95 px, where it would collide with the tag. PDF, Illustrator, Photoshop, audio, font and video thumbnails show the extension in a dark tag at the bottom right from 64 px up; book covers and photos have no tag. Program icons are drawn as they are; shortcuts add a white arrow mark at the bottom right (30% of the icon size, from 32 px).
 
 Rules:
 - Icons are rendered into a 20x20 box at 90% fit for list/details, and into the configured grid size (48–128) with the same optical fit.
 - Never recolor theme icons. They adapt through the theme's own dark/light variants.
 - Overlay badges (10px, bottom-right, 2px `surface` cutout): symlink arrow, lock (no permission), danger dot (broken link), and a hidden-file dot when hidden files are shown.
-- Unknown types always get the neutral file glyph, never a broken-image placeholder.
+- Unknown types always get the blank sheet with a gray corner, never a broken-image placeholder.
 - Executable files use the theme's executable icon; scripts fall back to `text-x-script` when available.
 
 ## 6.3 Folder and special icons
@@ -1316,7 +1322,7 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 
 ## 10.3 Dark / light and accent
 
-- Default theme on first run: Dark (per the brief). The setting offers System / Dark / Light; System follows the freedesktop color-scheme preference and flips live without restart.
+- Default theme on first run: System. The setting offers System / Dark / Light; System follows the freedesktop color-scheme preference and flips live without restart.
 - Cajonera keeps its own lavender accent in v1 (identity). Following the KDE accent color is P2 and must never break contrast.
 - Theme switches re-resolve themed icons and thumbnails; no restart.
 
@@ -1351,30 +1357,17 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 
 ---
 
-# 11. Do / avoid: what to take from each inspiration
+# 11. Do / avoid
 
-| Source | Take | Avoid |
-|---|---|---|
-| **File Pilot** | Command-palette level speed, inspector preview, panels + tabs, "small and fast, no daemon" positioning. | Undiscoverable minimalism; hiding core actions behind shortcuts only. |
-| **Files (Windows)** | Organized sidebar, tabs, modern settings, tags presentation. | Heavy chrome, feature sprawl, oversized padding, shell-extension dependence. |
-| **COSMIC Files** | Tab + split state model, operation controller UX (conflict dialogs, progress), clear dialogs. | Sparse utilitarian feel, oversized controls, inconsistent spacing. |
-| **Spacedrive** | Confident brand, polished preview/inspector presentation, metadata hierarchy. | Catalog-first mental model, gradient-heavy marketing look, architecture weight. |
-| **Finder** | Quick Look-style preview, tags in the sidebar, calm typography, per-folder view memory. | `.DS_Store`-style hidden metadata files, one-button heritage, hidden path bar. |
-| **Dolphin** | Per-tab split view, Places panel, Information panel, service actions. | Config overload, KIO weight assumptions, dated toolbar density. |
-| **Nautilus** | Simple default path, search UX, async responsiveness, clean empty states. | No-split rigidity, headerbar/GNOME look, missing power features. |
-| **Yazi** | Priority/cancellation task model, preview breadth, keyboard-first power, chunked loading. | Mandatory modal/vi interaction, TUI-only density, config-file-first settings. |
-| **Strata** | Rune-native patterns: bounded loading, virtualized lists, sandboxed preview, footer clipboard status, theme tokens. | 95-theme sprawl, clone aesthetics, configuration sprawl. |
-| **Windows Explorer** | Familiar structure (sidebar + breadcrumb + details + status), file associations. | Command-bar churn, ads/cloud noise, inconsistent context menus. |
+**Do:** compact rhythm, one accent, 1px discipline, clear active pane, keyboard parity, honest progress, calm empty states.
 
-**General do:** compact rhythm, one accent, 1px discipline, clear active pane, keyboard parity, honest progress, calm empty states.
-
-**General avoid:** glassmorphism, card-on-card layouts, gradients in chrome, neon or multiple accents, zebra stripes, hover movement, staggered file animations, modal dialogs for routine actions, hidden scrollbars that never appear, text below 11px.
+**Avoid:** glassmorphism, card-on-card layouts, gradients in chrome, neon or multiple accents, zebra stripes, hover movement, staggered file animations, modal dialogs for routine actions, hidden scrollbars that never appear, text below 11px.
 
 ---
 
 # 12. Rune implementation map
 
-This table grounds each design area in Rune capabilities documented in `docs/research/rune.md`.
+This table grounds each design area in the capabilities of the pinned Rune revision.
 
 | Design area | Rune building blocks |
 |---|---|
@@ -1399,7 +1392,7 @@ This table grounds each design area in Rune capabilities documented in `docs/res
 | i18n | `rust-i18n` catalogs (English, Spanish), CLDR plural categories |
 | Accessibility | `El::role`, `label`, `focusable`, `on_a11y_action`, focus routing |
 
-Known implementation risks (from research): the icon grid is app-assembled, not a kit widget; file-manager-grade DnD between panes is app plumbing on top of Rune's primitives; Rune is pre-release and pinned to a `dev` revision.
+Known implementation risks: the icon grid is app-assembled, not a kit widget; file-manager-grade DnD between panes is app plumbing on top of Rune's primitives; Rune is pre-release and pinned to a `dev` revision.
 
 ---
 

@@ -2,7 +2,7 @@
 
 Packaging for Cajonera on Linux and Windows x64, following the common
 desktop pattern used by Capturador, Marco and Cacharrito. Releases are
-published from tags matching the workspace version (0.4.0 is current; v1 is
+published from tags matching the workspace version (0.5.3 is current; v1 is
 still in development). The product target remains Arch Linux + KDE Plasma +
 Wayland.
 
@@ -12,8 +12,10 @@ Wayland.
 | --- | --- | --- |
 | `Cajonera-<version>-x64-setup.exe` | Windows x64 per-user installer (Inno Setup 6) | Signed in-app updates |
 | `cajonera_<version>-1_amd64.deb` | Debian/Ubuntu system package | Package manager |
+| `cajonera-<version>-1.x86_64.rpm` | Fedora/openSUSE system package | Package manager |
 | `Cajonera-<version>-x86_64.tar.gz` | Linux per-user install under `~/.local` | Signed in-app updates |
-| `Cajonera-<version>-x86_64.AppImage` | Linux portable AppImage | Download the new file |
+| `Cajonera-<version>-x86_64.AppImage` | Linux portable AppImage | `AppImageUpdate`, or download the new file |
+| `Cajonera-<version>-x86_64.AppImage.zsync` | Delta updates for the AppImage | Consumed by AppImageUpdate, not a user download |
 | `cajonera-<platform>-x86_64.bin` + `.update` | Signed updater channel (stable only) | Consumed by the app, not a user download |
 | `SHA256SUMS` | Checksums for the user artifacts above | Verify with `sha256sum -c` |
 
@@ -27,15 +29,35 @@ Linux (needs the release binary first: `cargo build --release --locked -p cajone
 ```sh
 bash packaging/linux/build-tarball.sh --skip-build
 bash packaging/linux/build-deb.sh --skip-build
+bash packaging/linux/build-rpm.sh --skip-build
 bash packaging/linux/build-appimage.sh --skip-build   # needs linuxdeploy + appimagetool
 ```
 
 Outputs land in `packaging/linux/out/` with a `.sha256` sidecar each; the
 release workflow consolidates them into one `SHA256SUMS`. `.deb` packages
 built on Arch pick up that host's glibc floor; release artifacts are built on
-Ubuntu 24.04 (glibc 2.39) in the workflow. The AppImage needs `linuxdeploy`
+Ubuntu 22.04 (glibc 2.35) in the workflow. The AppImage needs `linuxdeploy`
 and `appimagetool` in `PATH` (or `LINUXDEPLOY` / `APPIMAGETOOL`); with
 `--appdir-only` the script stops after staging `Cajonera.AppDir`.
+
+The AppImage embeds its update information and, when `zsyncmake` (package
+`zsync`) is installed, the script also writes `<AppImage>.zsync`. The release
+publishes that file so tools such as AppImageUpdate download only what changed.
+
+### RPM package
+
+`build-rpm.sh` packages the same files as the `.deb` for Fedora, openSUSE and
+relatives. It needs `rpmbuild` (package `rpm` on Debian/Ubuntu, `rpm-build` on
+Fedora and openSUSE, `rpm-tools` on Arch). Dependencies are library names, so
+one package serves every distribution; those loaded with `dlopen` are declared
+by hand in the script. The package is not signed:
+
+```sh
+sudo dnf install ./cajonera-<version>-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-<version>-1.x86_64.rpm      # openSUSE
+```
+
+### Windows
 
 Windows (needs Inno Setup 6 and the MSVC x64 toolchain):
 
@@ -60,7 +82,7 @@ without an embedded icon but the installer keeps its own.
 
 Pushing a `v<version>` tag that matches the workspace version in
 `Cargo.toml` and `AppVersion` in `packaging/cajonera.iss` runs
-`.github/workflows/release.yml`. It tests and builds on Ubuntu 24.04 and
+`.github/workflows/release.yml`. It tests and builds on Ubuntu 22.04 and
 Windows, packages every artifact above, signs the updater manifests for both
 platforms on stable tags and publishes them together with
 `docs/release-notes-<version>.md` when present. Versions with a suffix such as

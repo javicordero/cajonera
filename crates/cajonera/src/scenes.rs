@@ -11,9 +11,13 @@
 //! - `large`       10.000 synthetic entries (virtualized views);
 //! - `error`       one pane whose listing failed;
 //! - `files-light` the `files` scene in the light theme.
+//! - `preferences-updates` the Updates section of a copy that does not update itself;
+//! - `file-types`  every bundled file-type icon in Icons view (also `-light`);
 //! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
 //!   root) with a live core, so a scripted headless drag can spring-load the
 //!   cascade panels and drop the file three levels deep.
+//! - `drawer` (and `-light`) the `files` scene with seven items in the
+//!   drawer, one of them missing, folded and unfolded.
 
 use std::path::{Path, PathBuf};
 
@@ -38,7 +42,10 @@ pub const ALL: &[Scene] = &[
     ("search-categorized", search_categorized),
     ("search-categorized-light", search_categorized_light),
     ("preferences", preferences),
+    ("preferences-updates", preferences_updates),
     ("drag-cascade", drag_cascade),
+    ("drawer", drawer),
+    ("drawer-light", drawer_light),
     ("multipane-quad", multipane_quad),
     ("multipane-popover", multipane_popover),
     ("multipane-light", multipane_light),
@@ -60,6 +67,8 @@ pub const ALL: &[Scene] = &[
     ("custom-sidebar-dialog-light", custom_sidebar_dialog_light),
     ("folder-highlights", folder_highlights),
     ("folder-highlights-light", folder_highlights_light),
+    ("file-types", file_types),
+    ("file-types-light", file_types_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -249,6 +258,12 @@ fn error(state: &mut AppState) {
 fn preferences(state: &mut AppState) {
     files(state);
     crate::views::shell::preferences::open(state, true);
+}
+
+fn preferences_updates(state: &mut AppState) {
+    use crate::views::shell::preferences::{SettingsTab, switch_tab};
+    preferences(state);
+    switch_tab(state, SettingsTab::Updates);
 }
 
 fn files_light(state: &mut AppState) {
@@ -465,6 +480,42 @@ fn kind_scene(
     if let Some(kind) = drill {
         state.enter_kind(kind);
     }
+}
+
+fn file_types(state: &mut AppState) {
+    file_types_with(state, Appearance::Dark);
+}
+
+fn file_types_light(state: &mut AppState) {
+    file_types_with(state, Appearance::Light);
+}
+
+/// Every bundled file-type icon next to a folder, in Icons view.
+fn file_types_with(state: &mut AppState, appearance: Appearance) {
+    let root = fixture("file-types");
+    let mut entries = vec![entry(0, root.join("Work"), EntryKind::Dir, None)];
+    for (id, name) in (1u32..).zip([
+        "Letter.docx",
+        "Budget.xlsx",
+        "Proposal.pptx",
+        "Notes.txt",
+        "main.rs",
+        "Delivery.zip",
+        "Reading.ttf",
+        "Editor.exe",
+        "Contract.pdf",
+        "Tide.mp3",
+        "Trip.mp4",
+        "Lighthouse.epub",
+        "Beach.heic",
+        "Data.xyz",
+        "LICENSE",
+    ]) {
+        entries.push(entry(id, root.join(name), EntryKind::File, Some(2048)));
+    }
+    reset(state, &root, appearance);
+    mount(state, entries, ListingState::Complete, None);
+    state.set_view_mode(crate::views::toolbar::ViewMode::Icons);
 }
 
 fn search_categorized(state: &mut AppState) {
@@ -963,6 +1014,46 @@ fn drag_cascade(state: &mut AppState) {
         std::sync::Arc::new(NoopWake),
     )
     .ok();
+}
+
+/// The file scene with items from other folders waiting in the drawer. One of them
+/// no longer exists.
+fn drawer_with(state: &mut AppState, appearance: Appearance) {
+    files_with(state, appearance);
+    let root = fixture("drawer");
+    let items = [
+        ("Clients", EntryKind::Dir),
+        ("Invoice December.pdf", EntryKind::File),
+        ("Old draft.docx", EntryKind::File),
+        (
+            "Beach at sunset, first day of the holidays.jpg",
+            EntryKind::File,
+        ),
+        ("Budget.xlsx", EntryKind::File),
+        ("Contract.pdf", EntryKind::File),
+        ("Mountain hike.jpg", EntryKind::File),
+    ];
+    let mut entries = Vec::new();
+    for (id, (name, kind)) in items.into_iter().enumerate() {
+        let path = root.join(name);
+        let _ = match kind {
+            EntryKind::Dir => std::fs::create_dir_all(&path),
+            _ => std::fs::write(&path, b"demo"),
+        };
+        entries.push(entry(id as u32, path, kind, Some(4)));
+    }
+    state.drawer.add(entries);
+    state.drawer.items[2].missing = true;
+    state.drawer.set_thumb(3, scene_photo_pixels(0));
+    state.drawer.set_thumb(6, scene_photo_pixels(2));
+}
+
+fn drawer(state: &mut AppState) {
+    drawer_with(state, Appearance::Dark);
+}
+
+fn drawer_light(state: &mut AppState) {
+    drawer_with(state, Appearance::Light);
 }
 
 fn populate_bookmarks(state: &mut AppState, appearance: Appearance) {

@@ -109,7 +109,10 @@ impl MimeClassifier {
         }
 
         let extension = mime_guess::from_path(path).first_raw().map(str::to_owned);
-        let magic = read_magic(path);
+        let head = read_head(path).unwrap_or_default();
+        let magic = shared_extension(path, &head)
+            .or_else(|| infer::get(&head).map(|kind| kind.mime_type()))
+            .map(str::to_owned);
         let shared = self.shared_lookup(path);
 
         let info = resolve(extension.as_deref(), magic.as_deref(), shared.as_deref());
@@ -153,11 +156,31 @@ impl MimeClassifier {
     }
 }
 
-fn read_magic(path: &Path) -> Option<String> {
+/// Extensions two unrelated formats use, told apart by content.
+fn shared_extension(path: &Path, head: &[u8]) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        // TypeScript, or an MPEG transport stream: packets of 188 bytes that start with a
+        // sync byte, or of 192 with a 4-byte prefix on camera cards.
+        "ts" | "mts" | "cts" => {
+            let sync = |at: usize| head.get(at) == Some(&0x47);
+            Some(if (sync(0) && sync(188)) || (sync(4) && sync(196)) {
+                "video/mp2t"
+            } else {
+                "text/typescript"
+            })
+        }
+        // A Keynote presentation (zip) or a private key.
+        "key" if head.starts_with(b"PK") => Some("application/vnd.apple.keynote"),
+        "key" if head.starts_with(b"-----BEGIN") => Some("application/x-pem-key"),
+        _ => None,
+    }
+}
+
+fn read_head(path: &Path) -> Option<Vec<u8>> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut buf = [0u8; SNIFF_LEN];
     let read = file.read(&mut buf).ok()?;
-    infer::get(&buf[..read]).map(|kind| kind.mime_type().to_owned())
+    Some(buf[..read].to_vec())
 }
 
 /// Types that only say "some container" and are worth refining with shared-mime-info.
@@ -238,6 +261,39 @@ mod tests {
         let info = resolve(None, Some("application/zip"), None);
         assert_eq!(info.mime, "application/zip");
         assert_eq!(info.source, MimeSource::Magic);
+    }
+
+    #[test]
+    fn shared_extensions_are_told_apart_by_content() {
+        let mut stream = vec![0; 400];
+        stream[0] = 0x47;
+        stream[188] = 0x47;
+        let mut camera = vec![0; 400];
+        camera[4] = 0x47;
+        camera[196] = 0x47;
+        let dir = tempfile::tempdir().unwrap();
+        // The desktop database only knows one meaning per extension.
+        let classifier = classifier_with("50:video/mp2t:*.ts\n50:application/pgp-keys:*.key\n");
+        for (name, bytes, mime) in [
+            ("main.ts", &b"const a = 1;"[..], "text/typescript"),
+            ("empty.ts", b"", "text/typescript"),
+            ("tv.ts", &stream, "video/mp2t"),
+            ("card.MTS", &camera, "video/mp2t"),
+            (
+                "slides.key",
+                b"PK\x03\x04rest",
+                "application/vnd.apple.keynote",
+            ),
+            (
+                "server.key",
+                b"-----BEGIN PRIVATE KEY-----",
+                "application/x-pem-key",
+            ),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(classifier.classify(&path).mime, mime, "{name}");
+        }
     }
 
     #[test]

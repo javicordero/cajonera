@@ -1,7 +1,7 @@
 # QA review - core fs listing/sort and search
 
 **Scope:** `crates/cajonera-core/src/fs/**` (W1) and `crates/cajonera-core/src/search/**` (W5).
-**Checked against:** `docs/architecture.md` §3.1, §4.2, §6.2, §8, §14; `docs/features.md` §2.2, §2.3, §2.6, §6; `docs/research/rust-crates.md` §4, §8.
+**Checked against:** `docs/architecture.md` §3.1, §4.2, §6.2, §8, §14; `docs/features.md` §2.2, §2.3, §2.6, §6.
 **Mode:** read-only review. No source file was modified.
 
 ## Verdict

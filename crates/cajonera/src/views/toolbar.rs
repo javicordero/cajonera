@@ -157,8 +157,34 @@ impl ToolbarView {
     }
 }
 
+/// How much of the toolbar fits a pane. The path keeps its place, so the controls the
+/// overflow menu repeats go first.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Room {
+    /// Everything fits.
+    #[default]
+    Full,
+    /// The view switcher folds into the overflow menu.
+    Tight,
+    /// Settings and layouts fold there too, and the ancestors into the path's `…` menu.
+    Minimal,
+}
+
+impl Room {
+    /// The controls take about 290pt, and the view switcher 140pt more.
+    pub fn for_width(width: f32) -> Self {
+        if width < 560.0 {
+            Self::Minimal
+        } else if width < 800.0 {
+            Self::Tight
+        } else {
+            Self::Full
+        }
+    }
+}
+
 /// One pane's toolbar, 44px tall (design §3.3).
-pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) -> El {
+pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let bar_key = if !m.split_active {
         "toolbar".to_owned()
@@ -235,7 +261,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
         );
     }
 
-    if m.first_pane && !searching && !m.narrow {
+    if m.first_pane && !searching && !m.narrow && room != Room::Minimal {
         bar = bar.child(
             super::icon_button(
                 appearance,
@@ -267,7 +293,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
                 )
                 .key("toolbar/search/exit"),
             )
-            .child(search_field(&m.search, true, recursive, appearance));
+            .child(search_field(&m.search, true, recursive, room, appearance));
         return if m.active {
             bar
         } else {
@@ -321,16 +347,23 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
             .key("toolbar/reload"),
         )
         .child(el().w(metrics::CLUSTER_GAP))
-        .child(breadcrumbs::breadcrumbs(&m.path, appearance))
-        .child(el().w(metrics::CLUSTER_GAP))
-        .child(search_field(
-            &m.search,
-            m.narrow || m.split_active,
-            recursive,
+        .child(breadcrumbs::breadcrumbs(
+            &m.path,
+            room == Room::Minimal,
             appearance,
         ));
+    if m.path.editing.is_none() {
+        bar = bar.child(breadcrumbs::edit_target());
+    }
+    bar = bar.child(el().w(metrics::CLUSTER_GAP)).child(search_field(
+        &m.search,
+        m.narrow || m.split_active,
+        recursive,
+        room,
+        appearance,
+    ));
 
-    if !m.narrow && !m.split_active {
+    if !m.narrow && !m.split_active && room == Room::Full {
         bar = bar.child(view_switcher(m, appearance));
         if m.view == ViewMode::Icons {
             bar = bar.child(
@@ -358,7 +391,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, appearance: theme::Appearance) 
         format!("pane/{}/toolbar/overflow", m.pane_id)
     };
 
-    if m.show_split && !m.narrow {
+    if m.show_split && !m.narrow && (m.split_active || room != Room::Minimal) {
         bar = bar.child(
             super::icon_button(
                 appearance,
@@ -411,6 +444,7 @@ fn search_field(
     m: &SearchField,
     narrow: bool,
     recursive: bool,
+    room: Room,
     appearance: theme::Appearance,
 ) -> El {
     let p = appearance.palette();
@@ -425,11 +459,13 @@ fn search_field(
         .fill(p.surface_inset.ink())
         .border(1.0, p.border.ink());
     field = if narrow {
-        field.grow(1.0).min_w(96.0)
+        field
+            .grow(1.0)
+            .min_w(if room == Room::Minimal { 52.0 } else { 96.0 })
     } else {
-        // Preferred 280pt, but yield down when the inspector narrows the pane
-        // so the 4-mode view switcher, layouts button and overflow button stay inside.
-        field.w(280.0).min_w(52.0).shrink()
+        // Preferred 280pt, but it gives way before the path does, so the
+        // buttons after it stay inside the pane.
+        field.w(280.0).min_w(52.0).shrink_by(100.0)
     };
 
     field = field.child(super::glyph(&icons::SEARCH, 12.0, p.text_muted.ink()));
@@ -1225,11 +1261,15 @@ mod tests {
                 state.shell = ShellView::sample();
                 let mut rt =
                     Runtime::new(state, capturing_view, (1180.0, 760.0), Env::new(true, 1.25));
+                // The first layout settles how much of the toolbar the pane fits.
+                for frame in 0..3 {
+                    let _ = rt.frame(f64::from(frame) / 60.0);
+                }
                 rt.update(|_, tx| {
                     tx.focus("toolbar/search", true);
                 });
-                let _ = rt.frame(0.0);
-                let _ = rt.frame(1.0 / 60.0);
+                let _ = rt.frame(0.1);
+                let _ = rt.frame(0.2);
                 let container = rt
                     .presented("toolbar/search/container")
                     .expect("search container")
