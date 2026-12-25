@@ -582,6 +582,22 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Skip one conflict during that move: only the skipped item stays in the drawer.
 - Delete a gathered file elsewhere, then choose Copy Here: the others are copied and a message counts the missing one.
 
+### 4.20 Find duplicates (Free Up Space)
+
+- **Duplicates** is the third tab of Free Up Space. **Find Duplicates Here…**, in the context menu of a single folder and of a folder's empty space, opens the same tab on that folder and starts the search. Opened from the sidebar, the tab proposes Downloads (the home folder if there is none) and waits for **Search**. The folder is always visible and can be changed; a whole drive is searched only if the user picks it.
+- Only identical content counts: files are grouped by size, then by SHA-256 of their first 64 KiB, then by SHA-256 of the whole content. Names and dates never decide. Sets are listed with the ones that free the most space first.
+- Skipped: empty files, symbolic links and junctions, other mounted drives, hidden entries, and system folders directly under a drive root. Files kept only in the cloud (OneDrive placeholders) are never opened, so nothing is downloaded; the result says how many were left out, and how many items could not be read.
+- Several names of one file (hard links) count as one copy. A copy that still has other names says that removing it frees nothing, and the helpers below never choose it. On Windows only the names inside the searched folder are recognised.
+- Nothing is pre-selected. Copies are chosen one by one, with **Keep Only This** in a set, or in every set at once: keep the oldest, the newest, or those in a folder. Each copy shows its full path and date, and **Show in Folder** reveals it. Images have a thumbnail.
+- **Move to Trash** first reads the chosen copies and one remaining copy of each set again, in full. A set whose files changed, disappeared or could not be read is left alone and reported. The rest goes to the Trash as one ordinary operation (§4.8); there is no permanent delete here.
+- The core enforces that one copy of every set stays: the request for the Trash can only come from that check, whatever the UI asks.
+- Search and check run off the UI thread, show progress and can be cancelled; a cancelled search keeps what it had found, marked as incomplete. One search covers up to 500,000 files and lists up to 500 sets, and says so when it reaches either limit.
+
+**Acceptance criteria**
+- Files of equal size, or with an equal first block, but different content never share a set.
+- The last copy of a set cannot be chosen, and a request that includes every copy is refused by the core.
+- A copy edited between the search and Move to Trash leaves its whole set untouched.
+
 ---
 
 ## 5. Trash (view)
