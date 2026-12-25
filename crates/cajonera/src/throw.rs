@@ -7,7 +7,11 @@
 //! normal application window: it has no decorations, no taskbar entry and
 //! lets the desktop show through everywhere it does not draw.
 
-use std::cell::Cell;
+mod crumple;
+pub(crate) use crumple::{PaperKind, Sheet};
+
+use std::cell::{Cell, RefCell};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use rune::{
@@ -25,9 +29,19 @@ use crate::views::{Ink, glyph, txt};
 // Only the finished ball and basket layers are assets. The source stays in its file view.
 thread_local! {
     static BALL: Pixels = artwork(include_bytes!("../../../assets/throw/paper.png"));
+    static BALL_BY_KIND: RefCell<[Option<Pixels>; PaperKind::COUNT]> =
+        const { RefCell::new([const { None }; PaperKind::COUNT]) };
     static INTERIOR: Pixels = artwork(include_bytes!("../../../assets/throw/interior.png"));
     static BIN: Pixels = artwork(include_bytes!("../../../assets/throw/basket.png"));
     static BIN_PAPERS: [Pixels; BIN_PAPER_COLORS.len()] = decorative_papers();
+}
+
+fn base_paper_rgba() -> &'static (u32, u32, Vec<u8>) {
+    static BASE: OnceLock<(u32, u32, Vec<u8>)> = OnceLock::new();
+    BASE.get_or_init(|| {
+        rune::image::png_rgba_bytes(include_bytes!("../../../assets/throw/paper.png"))
+            .expect("bundled throw artwork")
+    })
 }
 
 /// Tints for the crumpled paper balls already lying at the bottom of the bin.
@@ -69,6 +83,25 @@ fn tinted_paper(width: u32, height: u32, rgba: &[u8], color: [f32; 3]) -> Pixels
     Pixels::from_rgba(width, height, tinted)
 }
 
+/// The paper ball artwork tinted for the file family being thrown away (cached per kind).
+pub(crate) fn ball_artwork(kind: PaperKind) -> Pixels {
+    BALL_BY_KIND.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(pixels) = &cache[kind.index()] {
+            return pixels.clone();
+        }
+        let pixels = match crumple::paper_tint(kind) {
+            Some(tint) => {
+                let (w, h, rgba) = base_paper_rgba();
+                tinted_paper(*w, *h, rgba, tint)
+            }
+            None => BALL.with(Pixels::clone),
+        };
+        cache[kind.index()] = Some(pixels.clone());
+        pixels
+    })
+}
+
 fn decorative_papers() -> [Pixels; BIN_PAPER_COLORS.len()] {
     let textures = [
         &include_bytes!("../../../assets/throw/fold.png")[..],
@@ -91,6 +124,13 @@ const BOUNCE_CUE_MIN_SPEED: f32 = 110.0;
 pub const INTRO_DURATION: f32 = 1.32;
 /// Rotation the ball starts with after the crumple animation.
 const INTRO_BALL_SPIN: f32 = 1.15;
+/// Diameter of the crumpled sphere relative to the flat icon sheet.
+pub(crate) const CRUMPLE_BALL_RATIO: f32 = 0.77;
+/// Visible ball diameter relative to the bundled `paper.png` canvas.
+const BALL_ART_COVERAGE: f32 = 0.96;
+/// Seconds into the intro when the textured ball fades in and the sheet clears.
+const BALL_FADE: (f32, f32) = (0.72, 0.82);
+const SHEET_FADE: (f32, f32) = (0.80, 0.92);
 
 /// Reference layout for previews and physics tests.
 pub const BALL_START: [f32; 2] = [0.5, 0.84];
@@ -742,6 +782,10 @@ pub struct PendingThrow {
 pub struct ThrowUi {
     pub source: Option<std::path::PathBuf>,
     pub fold: f32,
+    /// Shared crumpled-sheet pixels updated by the overlay during the intro.
+    pub sheet_image: Option<Pixels>,
+    /// Tinted paper ball artwork for the active throw.
+    pub ball_art: Option<Pixels>,
     /// Long-lived overlay handle, created alongside the main window.
     pub overlay: Option<OverlayHandle<ThrowGame>>,
     /// Selection waiting for the throw outcome.
@@ -765,8 +809,67 @@ fn load_sound_player(bytes: &[u8]) -> Option<AudioClipPlayer> {
     }
 }
 
+fn base_crumple_clip() -> Option<&'static AudioClip> {
+    static CLIP: OnceLock<Option<AudioClip>> = OnceLock::new();
+    CLIP.get_or_init(|| {
+        let bytes = &include_bytes!("../../../assets/throw/crumple.wav")[..];
+        match AudioClip::from_wav_bytes(bytes) {
+            Ok(clip) => Some(clip),
+            Err(error) => {
+                tracing::debug!("throw sound decode failed: {error}");
+                None
+            }
+        }
+    })
+    .as_ref()
+}
+
+/// The crumple sound, played `rate` times faster and therefore higher.
+fn load_crumple(rate: f32) -> Option<AudioClipPlayer> {
+    let clip = base_crumple_clip()?;
+    let pitched = pitched(clip, rate)?;
+    match AudioClipPlayer::open(pitched) {
+        Ok(player) => Some(player),
+        Err(error) => {
+            tracing::debug!("throw audio unavailable: {error}");
+            None
+        }
+    }
+}
+
+fn pitched(clip: &AudioClip, rate: f32) -> Option<AudioClip> {
+    if (rate - 1.0).abs() < 1e-6 {
+        return AudioClip::from_pcm_f32(
+            clip.sample_rate(),
+            clip.channels(),
+            clip.samples().to_vec(),
+        )
+        .ok();
+    }
+    let channels = usize::from(clip.channels());
+    let samples = clip.samples();
+    let last = (samples.len() / channels).checked_sub(1)?;
+    let frames = (last as f32 / rate) as usize + 1;
+    let mut out = Vec::with_capacity(frames * channels);
+    for frame in 0..frames {
+        let at = frame as f64 * f64::from(rate);
+        let from = (at as usize).min(last);
+        let to = (from + 1).min(last);
+        let part = at.fract() as f32;
+        for channel in 0..channels {
+            let (a, b) = (
+                samples[from * channels + channel],
+                samples[to * channels + channel],
+            );
+            out.push(a + (b - a) * part);
+        }
+    }
+    AudioClip::from_pcm_f32(clip.sample_rate(), clip.channels(), out).ok()
+}
+
 /// One-shot players for the paper throw sound effects.
 struct SfxPlayers {
+    crumple_kind: PaperKind,
     crumple: Option<AudioClipPlayer>,
     whoosh: Option<AudioClipPlayer>,
     bounce: Option<AudioClipPlayer>,
@@ -776,9 +879,10 @@ struct SfxPlayers {
 }
 
 impl SfxPlayers {
-    fn open() -> Self {
+    fn open(kind: PaperKind) -> Self {
         Self {
-            crumple: load_sound_player(&include_bytes!("../../../assets/throw/crumple.wav")[..]),
+            crumple_kind: kind,
+            crumple: load_crumple(crumple::crumple_pitch(kind)),
             whoosh: load_sound_player(&include_bytes!("../../../assets/throw/whoosh.wav")[..]),
             bounce: load_sound_player(&include_bytes!("../../../assets/throw/bounce.wav")[..]),
             rim: load_sound_player(&include_bytes!("../../../assets/throw/rim.wav")[..]),
@@ -843,8 +947,12 @@ struct ThrowSfx {
 }
 
 impl ThrowSfx {
-    fn start_intro(&mut self) {
-        let players = self.players.get_or_insert_with(SfxPlayers::open);
+    fn start_intro(&mut self, kind: PaperKind) {
+        let players = self.players.get_or_insert_with(|| SfxPlayers::open(kind));
+        if players.crumple_kind != kind {
+            players.crumple = load_crumple(crumple::crumple_pitch(kind));
+            players.crumple_kind = kind;
+        }
         players.stop_all();
         SfxPlayers::replay(&players.crumple, 1.0);
     }
@@ -882,6 +990,8 @@ pub struct ThrowGame {
     appearance: Appearance,
     launch: Option<Launch>,
     origin: Option<[f32; 2]>,
+    sheet: Option<Sheet>,
+    ball_art: Pixels,
     app: Option<AppHandle<AppState>>,
     clock: Option<f64>,
     result_since: Option<f64>,
@@ -899,6 +1009,8 @@ impl ThrowGame {
             appearance: Appearance::Dark,
             launch: None,
             origin: None,
+            sheet: None,
+            ball_art: ball_artwork(PaperKind::Other),
             app: Some(app),
             clock: None,
             result_since: None,
@@ -910,19 +1022,39 @@ impl ThrowGame {
         }
     }
 
-    pub(crate) fn begin(&mut self, appearance: Appearance, launch: Option<Launch>) {
+    pub(crate) fn begin(
+        &mut self,
+        appearance: Appearance,
+        launch: Option<Launch>,
+        kind: PaperKind,
+        sheet: Option<Sheet>,
+        ball_art: Pixels,
+    ) {
         self.engine.next_layout();
         self.engine.start_intro();
         self.appearance = appearance;
         self.launch = launch;
         self.origin = None;
+        self.sheet = sheet;
+        self.ball_art = ball_art;
         self.clock = None;
         self.result_since = None;
         self.result_age = 0.0;
         self.reported = false;
         self.last_outcome = None;
         if let Some(sfx) = &mut self.sfx {
-            sfx.start_intro();
+            sfx.start_intro(kind);
+        }
+    }
+
+    /// Redraw the shared crumpled sheet for the current moment of the intro.
+    fn crumple_sheet(&mut self) {
+        let t = self.engine.intro_t;
+        if t > SHEET_FADE.1 {
+            return;
+        }
+        if let Some(sheet) = &mut self.sheet {
+            sheet.draw(crumple::progress(t), CRUMPLE_BALL_RATIO);
         }
     }
 
@@ -955,6 +1087,8 @@ impl ThrowGame {
             appearance,
             launch: None,
             origin: None,
+            sheet: None,
+            ball_art: ball_artwork(PaperKind::Other),
             app: None,
             clock: None,
             result_since: None,
@@ -1061,6 +1195,7 @@ fn poll(game: &mut ThrowGame, now: f64, tx: &mut Tx) -> bool {
             if dt > 0.0 {
                 let previous = game.engine.intro_t / INTRO_DURATION;
                 game.engine.advance_intro(dt);
+                game.crumple_sheet();
                 if previous < 0.45
                     && let Some(app) = &game.app
                 {
@@ -1253,6 +1388,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
         ThrowPhase::Ready | ThrowPhase::Aiming | ThrowPhase::Flying | ThrowPhase::Scored
     ) {
         root = root.child(ball_shape(
+            &game.ball_art,
             game.engine.ball,
             (width, height),
             ball_d,
@@ -1297,15 +1433,31 @@ fn locate_source(game: &mut ThrowGame, p: PointerPress) {
     }
 }
 
-/// Accordion folds use clipped portions of the very same thumbnail/theme
-/// icon/glyph the row paints normally, including customized folders.
-pub(crate) fn fold_icon(art: impl Fn() -> El, size: f32, f: f32) -> El {
+/// Fold the clicked entry in place: when the throw started with a crumpled
+/// sheet, paint that shared image so the creases stay synced with `crumple.wav`;
+/// otherwise fall back to accordion-folded slices of the row artwork.
+pub(crate) fn fold_icon(
+    art: impl Fn() -> El,
+    size: f32,
+    f: f32,
+    visual: Option<(&Pixels, &Pixels)>,
+) -> El {
     if f <= 0. {
         return art();
     }
     let mut slot = el().size(size, size);
     if f >= 1. {
         return slot;
+    }
+    if let Some((sheet_img, _)) = visual {
+        let side = size * crumple::CANVAS;
+        let offset = (size - side) * 0.5;
+        return slot.child(
+            el().key("throw/folds")
+                .pin(Some(offset), Some(offset), None, None)
+                .size(side, side)
+                .pixels_fit(sheet_img, SurfaceFit::Fit),
+        );
     }
     let mut folds = el().key("throw/folds").size(size, size);
     let strip = size / 6.;
@@ -1334,13 +1486,16 @@ pub(crate) fn fold_icon(art: impl Fn() -> El, size: f32, f: f32) -> El {
     );
     // Form the ball inside the original slot, even without a pointer anchor.
     if f > 0.52 {
-        slot = slot.child(ball_shape(
-            [0.5, 0.5],
-            (size, size),
-            size,
-            0.,
-            0.77 * smoothstep(0.52, 0.92, f),
-        ));
+        slot = slot.child(BALL.with(|img| {
+            ball_shape(
+                img,
+                [0.5, 0.5],
+                (size, size),
+                size,
+                0.,
+                CRUMPLE_BALL_RATIO * smoothstep(0.52, 0.92, f),
+            )
+        }));
     }
     slot
 }
@@ -1365,15 +1520,47 @@ fn intro_scene(game: &ThrowGame, width: f32, height: f32, d: f32) -> El {
         y / height * (1. - travel) + game.engine.ball[1] * travel
             - arc * (y / height * 0.45).clamp(0., 0.12),
     ];
-    let seed = game.launch.map_or(0.4, |l| l.size / d * 0.77);
+    let seed = game.launch.map_or(0.4, |l| {
+        l.size / d * (CRUMPLE_BALL_RATIO / BALL_ART_COVERAGE)
+    });
     let scale = seed + (1. - seed) * smoothstep(0.46, 0.74, t) + 0.08 * arc;
-    scene = scene.child(ball_shape(
-        center,
-        (width, height),
-        d,
-        INTRO_BALL_SPIN * travel,
-        scale,
-    ));
+    let ball_alpha = if game.sheet.is_some() {
+        smoothstep(BALL_FADE.0, BALL_FADE.1, game.engine.intro_t)
+    } else {
+        1.0
+    };
+    scene = scene.child(
+        ball_shape(
+            &game.ball_art,
+            center,
+            (width, height),
+            d,
+            INTRO_BALL_SPIN * travel,
+            scale,
+        )
+        .opacity(ball_alpha),
+    );
+    if let Some(sheet) = &game.sheet {
+        let sheet_alpha = 1.0 - smoothstep(SHEET_FADE.0, SHEET_FADE.1, game.engine.intro_t);
+        if sheet_alpha > 0.01 {
+            let icon_d = d * scale * (BALL_ART_COVERAGE / CRUMPLE_BALL_RATIO);
+            let side = icon_d * crumple::CANVAS;
+            scene = scene.child(
+                el().size(side, side)
+                    .pixels_fit(sheet.image(), SurfaceFit::Fit)
+                    .key("throw/source-icon")
+                    .pin(
+                        Some(center[0] * width - side / 2.0),
+                        Some(center[1] * height - side / 2.0),
+                        None,
+                        None,
+                    )
+                    .rotate(INTRO_BALL_SPIN * travel)
+                    .origin(0.5, 0.5)
+                    .opacity(sheet_alpha),
+            );
+        }
+    }
     scene
 }
 
@@ -1496,11 +1683,19 @@ fn bin_papers_view(game: &ThrowGame, width: f32, height: f32) -> El {
     stack
 }
 
-fn ball_shape(center: [f32; 2], viewport: (f32, f32), ball_d: f32, spin: f32, scale: f32) -> El {
+fn ball_shape(
+    art: &Pixels,
+    center: [f32; 2],
+    viewport: (f32, f32),
+    ball_d: f32,
+    spin: f32,
+    scale: f32,
+) -> El {
     let (width, height) = viewport;
     let left = center[0] * width - ball_d / 2.0;
     let top = center[1] * height - ball_d / 2.0;
-    BALL.with(|img| el().size(ball_d, ball_d).pixels_fit(img, SurfaceFit::Fit))
+    el().size(ball_d, ball_d)
+        .pixels_fit(art, SurfaceFit::Fit)
         .key("throw/ball")
         .pin(Some(left), Some(top), None, None)
         .rotate(spin)
@@ -1884,6 +2079,9 @@ mod tests {
                 press: Some([309., 410.]),
                 size: 20.,
             }),
+            PaperKind::Text,
+            Some(Sheet::new(None, false, PaperKind::Text)),
+            ball_artwork(PaperKind::Text),
         );
         let mut rt = Runtime::new(game, view, (1200., 800.), Env::new(false, 1.));
         let _ = rt.frame(0.);
@@ -2166,6 +2364,51 @@ mod tests {
         assert!(depth("throw/interior") < depth("throw/bin-paper-0"));
         assert!(depth("throw/bin-paper-0") < depth("throw/ball"));
         assert!(depth("throw/ball") < depth("throw/bin"));
+    }
+
+    #[test]
+    fn pitching_the_crumple_changes_its_length_but_not_its_format() {
+        let bytes = &include_bytes!("../../../assets/throw/crumple.wav")[..];
+        let clip = AudioClip::from_wav_bytes(bytes).unwrap();
+        assert_eq!(pitched(&clip, 1.0).unwrap().samples(), clip.samples());
+        let low = pitched(&clip, 0.8).unwrap();
+        assert_eq!(low.sample_rate(), clip.sample_rate());
+        let ratio = low.total_frames() as f32 / clip.total_frames() as f32;
+        assert!((ratio - 1.25).abs() < 0.001, "{ratio}");
+    }
+
+    #[test]
+    fn intro_hands_off_the_crumpled_sheet_and_crossfades_to_the_tinted_ball() {
+        let mut game = ThrowGame::preview(Appearance::Dark, BIN_X);
+        game.origin = Some([260.0, 220.0]);
+        game.launch = Some(Launch {
+            center: [260.0, 220.0],
+            press: None,
+            size: 64.0,
+        });
+        game.sheet = Some(Sheet::new(None, false, PaperKind::Pdf));
+        game.ball_art = ball_artwork(PaperKind::Pdf);
+        game.engine.start_intro();
+        game.engine.intro_t = 0.65;
+        game.crumple_sheet();
+        let mut rt = Runtime::new(game, view, VIEWPORT, Env::new(true, 1.0));
+        let _ = rt.frame(0.0);
+        assert!(
+            rt.find("throw/source-icon").is_some(),
+            "crumpled sheet stays visible after handoff"
+        );
+        assert!(rt.find("throw/ball").is_some());
+        rt.update(|g, tx| {
+            g.engine.intro_t = 1.0;
+            g.crumple_sheet();
+            tx.instant();
+        });
+        let _ = rt.frame(0.35);
+        assert!(
+            rt.find("throw/source-icon").is_none(),
+            "sheet clears after fading into the tinted ball"
+        );
+        assert!(rt.find("throw/ball").is_some());
     }
 
     #[test]
