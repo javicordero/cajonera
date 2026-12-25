@@ -7,7 +7,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use crate::clean::{CleanItem, CleanMode, CleanScanOutcome, CleanScanProgress, HeavyItem};
+use crate::clean::{
+    CleanItem, CleanMode, CleanScanOutcome, CleanScanProgress, DuplicateCheck, DuplicateChoice,
+    DuplicateProgress, DuplicateSet, DuplicateSummary, HeavyItem,
+};
 use crate::ids::{CleanScanId, Generation, OpId, PaneId, SearchId};
 use crate::model::{DirStats, EntryId, EntryKind, FileEntry, MetaState, MimeInfo, SortSpec};
 use crate::undo::{UndoDirection, UndoHistory, UndoOutcome, UndoStepId};
@@ -377,6 +380,23 @@ pub enum Command {
     CancelHeavyScan {
         id: CleanScanId,
     },
+    /// Look for files with identical content under `root`.
+    StartDuplicateScan {
+        id: CleanScanId,
+        generation: Generation,
+        root: PathBuf,
+    },
+    /// Read the chosen copies and one remaining copy per set again. The answer carries the
+    /// Trash request; nothing is moved here.
+    CheckDuplicates {
+        id: CleanScanId,
+        generation: Generation,
+        choices: Vec<DuplicateChoice>,
+    },
+    /// Stop a duplicate search or check.
+    CancelDuplicates {
+        id: CleanScanId,
+    },
     /// Clean the contents of the selected cache/temp directories through `fsops`,
     /// collecting children off the UI thread with progress and cancellation.
     CleanTargets {
@@ -497,6 +517,26 @@ pub enum UiEvent {
         id: CleanScanId,
         generation: Generation,
         outcome: CleanScanOutcome,
+    },
+    DuplicateProgress {
+        id: CleanScanId,
+        generation: Generation,
+        progress: DuplicateProgress,
+    },
+    DuplicateSetFound {
+        id: CleanScanId,
+        generation: Generation,
+        set: DuplicateSet,
+    },
+    DuplicateScanDone {
+        id: CleanScanId,
+        generation: Generation,
+        summary: DuplicateSummary,
+    },
+    DuplicatesChecked {
+        id: CleanScanId,
+        generation: Generation,
+        check: DuplicateCheck,
     },
     VolumesChanged(Vec<Volume>),
     Toast(Toast),

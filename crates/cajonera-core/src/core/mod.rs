@@ -15,6 +15,7 @@
 //! bounded and cancellation-aware so shutdown always completes.
 
 mod clean;
+mod duplicates;
 mod event;
 mod listing;
 mod ops;
@@ -38,6 +39,7 @@ use crate::nav::normalize_path;
 use crate::watch::{WatchConfig, WatchError, WatchEvent, WatcherService};
 
 use clean::CleanController;
+use duplicates::DuplicateController;
 use listing::ListingPool;
 use ops::OpsWorker;
 use search::SearchController;
@@ -157,6 +159,7 @@ impl CoreHandle {
         let search_gate = search.gate();
         let clean = CleanController::new(Arc::clone(&shared));
         let clean_gate = clean.gate();
+        let duplicates = DuplicateController::new(Arc::clone(&shared));
         let thumb = ThumbHost::start(&config, Arc::clone(&shared))?;
         let (watch_tx, watch_rx) = bounded(64);
 
@@ -170,6 +173,7 @@ impl CoreHandle {
                     ops,
                     search,
                     clean,
+                    duplicates,
                     thumb,
                     watcher: None,
                     watch_tx,
@@ -239,6 +243,7 @@ struct Dispatcher {
     ops: OpsWorker,
     search: SearchController,
     clean: CleanController,
+    duplicates: DuplicateController,
     thumb: ThumbHost,
     watcher: Option<WatcherService>,
     watch_tx: Sender<WatchEvent>,
@@ -348,6 +353,17 @@ impl Dispatcher {
             Command::CancelCleanScan { id } => self.clean.cancel_id(id),
             Command::StartHeavyScan { id, generation } => self.clean.start_heavy(id, generation),
             Command::CancelHeavyScan { id } => self.clean.cancel_heavy_id(id),
+            Command::StartDuplicateScan {
+                id,
+                generation,
+                root,
+            } => self.duplicates.scan(id, generation, root),
+            Command::CheckDuplicates {
+                id,
+                generation,
+                choices,
+            } => self.duplicates.check(id, generation, choices),
+            Command::CancelDuplicates { id } => self.duplicates.cancel_id(id),
             Command::CleanTargets { id, targets, mode } => {
                 self.ops.clean(&self.shared, id, targets, mode)
             }
@@ -483,6 +499,7 @@ impl Dispatcher {
         self.thumb.shutdown();
         self.search.shutdown();
         self.clean.shutdown();
+        self.duplicates.shutdown();
     }
 }
 

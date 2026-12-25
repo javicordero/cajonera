@@ -114,6 +114,8 @@ pub enum MenuCmd {
     OpenTerminal,
     /// Reload the active pane.
     Refresh,
+    /// Search the selected folder, or the open one, for duplicate files.
+    FindDuplicates,
     /// Empty the internal clipboard.
     ClearClipboard,
     /// Open the dialog to create a new custom sidebar section.
@@ -2323,6 +2325,7 @@ mod tests {
                     "new-file",
                     "",
                     "terminal",
+                    "find-duplicates",
                     "refresh",
                     "hidden",
                     "select-all",

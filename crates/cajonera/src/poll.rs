@@ -681,6 +681,11 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             rgba,
             ..
         } => {
+            if crate::views::shell::clean::duplicates::wants_thumb(state, generation) {
+                return crate::views::shell::clean::duplicates::accept_thumb(
+                    state, generation, width, height, rgba,
+                );
+            }
             // The result carries the request generation, not the path: route it
             // back to the entry that asked for it (a path may be pending in more
             // than one pane, so deliver to every pane that wants it).
@@ -740,6 +745,26 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             generation,
             outcome,
         } => crate::views::shell::clean::on_heavy_done(state, id, generation, outcome),
+        UiEvent::DuplicateProgress {
+            id,
+            generation,
+            progress,
+        } => crate::views::shell::clean::duplicates::on_progress(state, id, generation, progress),
+        UiEvent::DuplicateSetFound {
+            id,
+            generation,
+            set,
+        } => crate::views::shell::clean::duplicates::on_set(state, id, generation, set),
+        UiEvent::DuplicateScanDone {
+            id,
+            generation,
+            summary,
+        } => crate::views::shell::clean::duplicates::on_done(state, id, generation, summary),
+        UiEvent::DuplicatesChecked {
+            id,
+            generation,
+            check,
+        } => crate::views::shell::clean::duplicates::on_checked(state, id, generation, check),
         UiEvent::VolumesChanged(volumes) => {
             state.folder_sizes.invalidate();
             apply_volumes(state, &volumes);
@@ -813,6 +838,7 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
             let floor = state.generations.next();
             state.send(Command::CancelThumbsBefore { generation: floor });
             state.drawer.thumbs_cancelled();
+            state.clean.duplicates.thumbs_cancelled();
         }
         if wanted.is_empty() {
             continue;
