@@ -1,6 +1,6 @@
-//! File views for one pane: Details (table), List and the icon Grid.
+//! File views for one pane: Details (table), List, the icon Grid, Photos and Columns.
 //!
-//! All three views share one [`SelectionModel`] keyed by path, so switching view mode or
+//! All views share one [`SelectionModel`] keyed by path, so switching view mode or
 //! refreshing a directory keeps the selection. These views are pure Rune elements: they never
 //! touch the filesystem; opening an entry goes back through [`FilesHost::open_path`].
 //!
@@ -21,6 +21,7 @@
 //! - Deferred: staged publication (first 128 rows, adaptive 128-2048 chunks, 8 ms slices) owns
 //!   the core listing/poll loop, not these views; they render whatever prefix has arrived.
 
+pub mod columns;
 pub mod details;
 pub mod empty;
 pub mod grid;
@@ -30,6 +31,7 @@ pub mod photos;
 pub mod selection;
 pub mod type_icons;
 
+pub use columns::ColumnsState;
 pub use details::DetailsState;
 pub use grid::GridState;
 pub use kind::FileKind;
@@ -139,6 +141,8 @@ pub struct FilesState {
     pub grid: GridState,
     /// Photos-only state (wall layout, picture shapes, timeline).
     pub photos: PhotosState,
+    /// Columns-only state (listings beside the current folder).
+    pub columns: ColumnsState,
     /// Listing status for the empty/loading/error states.
     pub listing: ListingUi,
     /// Drag hover/source state.
@@ -191,6 +195,7 @@ impl FilesState {
             list: ListState::new(),
             grid: GridState::new(),
             photos: PhotosState::new(),
+            columns: ColumnsState::default(),
             listing: ListingUi::Ready,
             drag: DragState::default(),
             rows_version: None,
@@ -418,6 +423,9 @@ impl FilesState {
 
     /// Switches view mode; the shared selection is untouched.
     pub fn set_mode(&mut self, mode: ViewMode) {
+        if self.mode == ViewMode::Columns && mode != ViewMode::Columns {
+            self.columns.clear();
+        }
         self.mode = mode;
     }
 }
@@ -488,6 +496,29 @@ pub trait FilesHost: 'static {
         Self: Sized,
     {
         attach_drag_source::<Self>(el, path)
+    }
+    /// Selects `path`, an entry of another column of `pane`, in its own folder, and opens
+    /// its context menu at `menu`.
+    fn reveal_entry(
+        &mut self,
+        _pane: u32,
+        _path: &Path,
+        _is_dir: bool,
+        _menu: Option<(f32, f32)>,
+        _tx: &mut Tx,
+    ) {
+    }
+    /// Opens an entry whose kind is known, listed or not.
+    fn open_entry(&mut self, path: &Path, _is_dir: bool, tx: &mut Tx) {
+        self.open_path(path, tx);
+    }
+    /// Columns view: go to the parent folder.
+    fn leave_folder(&mut self, _tx: &mut Tx) {}
+    /// Columns view: go into the selected folder.
+    fn enter_selected(&mut self, _tx: &mut Tx) {}
+    /// First lines of a text file, or why there are none, once they were read.
+    fn preview_text(&self, _entry: &FileEntry) -> Option<String> {
+        None
     }
     /// The active palette.
     fn palette(&self) -> Palette;
@@ -772,6 +803,7 @@ impl FilesPane {
         self.entries = Vec::new();
         self.omitted.clear();
         self.stream_generation = None;
+        self.files.columns.clear();
         self.files.selection.invalidate();
         *self.files.thumbs.get_mut() = ThumbCacheUi::default();
         self.files.thumb_keys.clear();
@@ -928,7 +960,13 @@ impl FilesPane {
     /// listing must never leak into the new one.
     pub fn change_directory(&mut self, path: impl Into<PathBuf>, entries: Vec<FileEntry>) {
         self.files.entries_changed();
-        self.location = Some(path.into());
+        let path = path.into();
+        let left = std::mem::take(&mut self.listing);
+        self.files.columns.navigate(
+            &path,
+            (self.files.mode == ViewMode::Columns).then_some(left),
+        );
+        self.location = Some(path);
         self.files.selection.clear();
         self.files.grid.exit_kind();
         self.files.photos.reset_for_directory();
@@ -1175,6 +1213,11 @@ impl FilesPane {
         }
     }
 
+    /// The only selected entry, when it is a folder.
+    pub fn selected_dir(&self) -> Option<PathBuf> {
+        columns::selected_dir(&self.files, self.entries())
+    }
+
     /// Whether Icons view groups loose files into virtual category folders.
     pub fn group_by_kind(&self) -> bool {
         self.files.grid.group_by_kind
@@ -1284,7 +1327,7 @@ impl FilesPane {
                     self.files.photos.viewport.0 > 0.0 && self.files.photos.viewport.1 > 0.0
                 }
                 ViewMode::Details => self.files.details.viewport_h > 0.0,
-                ViewMode::List => self.files.list.viewport_h > 0.0,
+                ViewMode::List | ViewMode::Columns => self.files.list.viewport_h > 0.0,
             };
             if !measured {
                 return 0..UNMEASURED_THUMB_WINDOW.min(len);
@@ -1299,7 +1342,7 @@ impl FilesPane {
                     self.files.details.viewport_h,
                     self.files.density.details_row(),
                 ),
-                ViewMode::List => {
+                ViewMode::List | ViewMode::Columns => {
                     page_rows(self.files.list.viewport_h, self.files.density.list_row())
                 }
             };
@@ -1524,6 +1567,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         ViewMode::List => (list::view(s), "list"),
         ViewMode::Grid => (grid::view(s), "grid"),
         ViewMode::Photos => (photos::view(s), "grid"),
+        ViewMode::Columns => (columns::view(s), "group"),
     };
     root = root.role(role);
     if let Some(name) = s.accessible_name() {
@@ -1541,7 +1585,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
 pub(crate) fn entry_anchor_key(mode: ViewMode, path: &Path) -> String {
     match mode {
         ViewMode::Details => format!("details/anchor/{}", path.display()),
-        ViewMode::List => format!("list/anchor/{}", path.display()),
+        ViewMode::List | ViewMode::Columns => format!("list/anchor/{}", path.display()),
         ViewMode::Grid => format!("grid/anchor/{}", path.display()),
         ViewMode::Photos => format!("photo/{}", path.display()),
     }
@@ -1549,32 +1593,52 @@ pub(crate) fn entry_anchor_key(mode: ViewMode, path: &Path) -> String {
 
 /// Attaches the in-app drag payload, preview pill, drag-end hook and OS drag-out to a row.
 pub(crate) fn attach_drag_source<S: FilesHost>(el: El, path: &Path) -> El {
-    let payload_path = path.to_path_buf();
+    let source = path.to_path_buf();
+    attach_drag::<S>(el, path, move |s: &S| s.file_drag_payload(&source))
+}
+
+/// [`attach_drag_source`] for an entry that is not in the pane's own listing: it drags alone.
+pub(crate) fn attach_entry_drag<S: FilesHost>(el: El, path: &Path) -> El {
+    let lead = path.to_path_buf();
+    attach_drag::<S>(el, path, move |_: &S| {
+        Some(crate::files_drag::FileDrag {
+            sources: vec![lead.clone()],
+            lead: lead.clone(),
+            from_drawer: false,
+        })
+    })
+}
+
+fn attach_drag<S: FilesHost>(
+    el: El,
+    path: &Path,
+    payload: impl Fn(&S) -> Option<crate::files_drag::FileDrag> + Clone + 'static,
+) -> El {
     let preview_path = path.to_path_buf();
-    let out_path = path.to_path_buf();
-    el.on_drag_payload(move |s: &S| {
-        s.file_drag_payload(&payload_path)
-            .map(rune::DragPayload::new)
-    })
-    .drag_preview(move |s: &S| drag_preview_pill(s, &preview_path))
-    .on_payload_drag_start(|s: &mut S, payload, tx| {
-        if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
-            s.drag_session_started(drag, tx);
-        }
-    })
-    .on_payload_drag_end(|s: &mut S, outcome, tx| s.drag_session_ended(outcome, tx))
-    .drag_out(move |s: &S| {
-        let drag = s.file_drag_payload(&out_path)?;
-        let mut item = rune::DragItem::new();
-        for source in drag.sources {
-            item = item.file(source);
-        }
-        Some(item.within_app())
-    })
+    let out = payload.clone();
+    el.on_drag_payload(move |s: &S| payload(s).map(rune::DragPayload::new))
+        .drag_preview(move |s: &S| drag_preview_pill(s, &preview_path))
+        .on_payload_drag_start(|s: &mut S, payload, tx| {
+            if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
+                s.drag_session_started(drag, tx);
+            }
+        })
+        .on_payload_drag_end(|s: &mut S, outcome, tx| s.drag_session_ended(outcome, tx))
+        .drag_out(move |s: &S| {
+            let drag = out(s)?;
+            let mut item = rune::DragItem::new();
+            for source in drag.sources {
+                item = item.file(source);
+            }
+            Some(item.within_app())
+        })
 }
 
 /// A click on the row of `path`: moves the selection, then tells the host.
 pub(crate) fn press_entry<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
+    if columns::press_twice(s, s.pane_id(), tx) {
+        return;
+    }
     let mods = tx.mods();
     let (files, entries) = s.split_mut();
     if entries.iter().any(|entry| entry.path == path) {
@@ -1799,6 +1863,17 @@ pub(crate) fn attach_folder_drop<S: FilesHost>(
     anchor: String,
     parent_level: Option<usize>,
 ) -> El {
+    attach_dir_drop::<S>(el, path, anchor, parent_level, true)
+}
+
+/// Makes `el` a drop target for the folder at `path`; `spring` opens its contents on hover.
+pub(crate) fn attach_dir_drop<S: FilesHost>(
+    el: El,
+    path: &Path,
+    anchor: String,
+    parent_level: Option<usize>,
+    spring: bool,
+) -> El {
     let accept_target = path.to_path_buf();
     let hover_target = path.to_path_buf();
     let drop_target = path.to_path_buf();
@@ -1806,7 +1881,14 @@ pub(crate) fn attach_folder_drop<S: FilesHost>(
         crate::files_drag::accepts_payload(payload, &accept_target)
     })
     .on_payload_hover(move |s: &mut S, hover: &rune::PayloadHover, tx: &mut Tx| {
-        s.drag_hover_target(&hover_target, &anchor, parent_level, true, hover.over(), tx);
+        s.drag_hover_target(
+            &hover_target,
+            &anchor,
+            parent_level,
+            spring,
+            hover.over(),
+            tx,
+        );
     })
     .on_payload_drop(
         move |s: &mut S, payload: &rune::DragPayload, _point: rune::PointerEvent, tx: &mut Tx| {

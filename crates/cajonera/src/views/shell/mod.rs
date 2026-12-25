@@ -4566,6 +4566,7 @@ mod tests {
             for (mode, view) in [
                 (ViewMode::Details, "files/details"),
                 (ViewMode::List, "files/list"),
+                (ViewMode::Columns, "files/list"),
                 (ViewMode::Grid, "files/grid"),
             ] {
                 let (mut state, pane, root) = state_with_files();
@@ -4597,6 +4598,228 @@ mod tests {
                     );
                 }
             }
+        });
+    }
+
+    // ---- Columns view ---------------------------------------------------------------
+
+    /// `one/{two/{deep/, x.txt}, a.txt}` beside `other/`, open at `one` in Columns.
+    fn columns_runtime(tree: &TempTree) -> (Runtime<AppState>, PathBuf) {
+        let one = tree.path().join("one");
+        std::fs::create_dir_all(one.join("two").join("deep")).unwrap();
+        std::fs::create_dir_all(tree.path().join("other")).unwrap();
+        std::fs::write(one.join("two").join("x.txt"), b"x").unwrap();
+        std::fs::write(one.join("a.txt"), b"hello columns").unwrap();
+        let mut state = drag_state(&one, Vec::new());
+        state.startup = crate::state::Startup::Ready;
+        state.set_view_mode(toolbar::ViewMode::Columns);
+        let pane = state.active_pane_id().unwrap();
+        state.start_listing(pane, one.clone());
+        let mut rt = runtime_with(state);
+        columns_until(&mut rt, "first listing", |rt| {
+            rt.state.files_pane().unwrap().entries().len() == 2
+                && sorted(rt)
+                && side_ready(rt, tree.path())
+        });
+        (rt, one)
+    }
+
+    /// The order arrives after the entries: folders come first once it has.
+    fn sorted(rt: &Runtime<AppState>) -> bool {
+        let entries = rt.state.files_pane().unwrap().entries();
+        entries.first().is_some_and(|entry| entry.kind.is_dir())
+    }
+
+    fn side_ready(rt: &Runtime<AppState>, dir: &Path) -> bool {
+        rt.state
+            .files_pane()
+            .and_then(|files| files.files().columns.column(dir))
+            .is_some_and(|column| column.listing == files::columns::SideListing::Ready)
+    }
+
+    fn columns_until(
+        rt: &mut Runtime<AppState>,
+        label: &str,
+        mut done: impl FnMut(&Runtime<AppState>) -> bool,
+    ) {
+        wait_for(label, Duration::from_secs(10), || {
+            rt.update(|s, tx| {
+                crate::poll::poll(s, 0.0, tx);
+            });
+            let _ = rt.frame(0.1);
+            done(rt)
+        });
+        let _ = rt.frame(1.0);
+    }
+
+    fn location(rt: &Runtime<AppState>) -> PathBuf {
+        rt.state
+            .workspace
+            .active_pane()
+            .unwrap()
+            .nav
+            .current
+            .clone()
+    }
+
+    fn side_key(rt: &Runtime<AppState>, path: &Path) -> String {
+        let pane = rt.state.active_pane_id().unwrap().0;
+        format!(
+            "{}/rows/{}",
+            files::columns::column_key(pane, path.parent().unwrap()),
+            files::row_key(path)
+        )
+    }
+
+    /// Centre of the row of `path` in the side column that lists it.
+    fn side_point(rt: &Runtime<AppState>, path: &Path) -> (f32, f32) {
+        let key = side_key(rt, path);
+        let row = files::row_key(path);
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(&*row) && el.path.contains("columns%2F"))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .target;
+        (x + w / 2.0, y + h / 2.0)
+    }
+
+    fn click_at(rt: &mut Runtime<AppState>, (x, y): (f32, f32)) {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        let _ = rt.frame(0.0);
+    }
+
+    #[test]
+    fn columns_walk_in_and_out_with_the_keyboard() {
+        on_big_stack(|| {
+            let tree = TempTree::new("columns-keys");
+            let (mut rt, one) = columns_runtime(&tree);
+            let two = one.join("two");
+            rt.update(|s, tx| focus_file_view(s, tx));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Down, rune::Mods::NONE);
+            assert_eq!(rt.state.selection_in_order(), std::slice::from_ref(&two));
+            columns_until(&mut rt, "contents of two", |rt| side_ready(rt, &two));
+            side_point(&rt, &two.join("x.txt"));
+
+            press(&mut rt, Key::Right, rune::Mods::NONE);
+            assert_eq!(location(&rt), two);
+            assert!(
+                side_ready(&rt, &one),
+                "the folder left is not read again to show it"
+            );
+            columns_until(&mut rt, "two is listed", |rt| {
+                rt.state.selection_in_order() == [two.join("deep")] && sorted(rt)
+            });
+            press(&mut rt, Key::Down, rune::Mods::NONE);
+            assert_eq!(rt.state.selection_in_order(), [two.join("x.txt")]);
+            press(&mut rt, Key::Right, rune::Mods::NONE);
+            assert_eq!(location(&rt), two, "a file has nothing to go into");
+
+            press(&mut rt, Key::Left, rune::Mods::NONE);
+            assert_eq!(location(&rt), one);
+            columns_until(&mut rt, "one is listed", |rt| {
+                rt.state.selection_in_order() == [two.clone()] && sorted(rt)
+            });
+            // The text preview reads the selected file with the side panel closed.
+            press(&mut rt, Key::Down, rune::Mods::NONE);
+            columns_until(&mut rt, "text preview", |rt| {
+                rt.state
+                    .selected_entry()
+                    .and_then(|entry| rt.state.preview.text_for(entry))
+                    .is_some_and(|text| text == "hello columns")
+            });
+        });
+    }
+
+    #[test]
+    fn clicks_in_the_other_columns_select_there_and_a_double_click_opens() {
+        on_big_stack(|| {
+            let tree = TempTree::new("columns-clicks");
+            let (mut rt, one) = columns_runtime(&tree);
+            let two = one.join("two");
+            let other = tree.path().join("other");
+            click_with(&mut rt, &files::row_key(&two), rune::Mods::NONE);
+            columns_until(&mut rt, "contents of two", |rt| side_ready(rt, &two));
+
+            let point = side_point(&rt, &two.join("deep"));
+            click_at(&mut rt, point);
+            assert_eq!(location(&rt), two);
+            columns_until(&mut rt, "deep is selected", |rt| {
+                rt.state.selection_in_order() == [two.join("deep")]
+            });
+            // The columns may have moved: the second press still belongs to `deep`.
+            click_at(&mut rt, point);
+            assert_eq!(location(&rt), two.join("deep"));
+
+            rt.update(|s, _| s.navigate(two.display().to_string()));
+            columns_until(&mut rt, "back to two", |rt| side_ready(rt, &one));
+            std::thread::sleep(Duration::from_millis(550));
+            let point = side_point(&rt, &one.join("a.txt"));
+            rt.pointer_move(point.0, point.1);
+            rt.secondary_down(point.0, point.1);
+            rt.secondary_up(point.0, point.1);
+            let _ = rt.frame(0.0);
+            assert_eq!(location(&rt), one);
+            columns_until(&mut rt, "the entry menu", |rt| {
+                rt.state.shell.overlays.menu.is_some()
+            });
+            assert_eq!(rt.state.selection_in_order(), [one.join("a.txt")]);
+            assert!(menu_item(rt.state.shell.overlays.menu.as_ref().unwrap(), "rename").enabled);
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+
+            // A folder above takes a drop.
+            columns_until(&mut rt, "the parent column", |rt| {
+                side_ready(rt, tree.path())
+            });
+            let from = rt
+                .find(&format!("handle/{}", one.join("a.txt").display()))
+                .unwrap();
+            let to = side_point(&rt, &other);
+            rt.pointer_move(from.0, from.1);
+            rt.pointer_down(from.0, from.1);
+            rt.pointer_move(from.0 - 20.0, from.1);
+            let _ = rt.frame(0.1);
+            assert!(rt.is_app_dragging());
+            rt.pointer_move(to.0, to.1);
+            let _ = rt.frame(0.1);
+            assert_eq!(rt.state.drag.target.as_deref(), Some(&*other));
+            rt.pointer_up(to.0, to.1);
+            let _ = rt.frame(0.1);
+            columns_until(&mut rt, "the move", |_| other.join("a.txt").exists());
+        });
+    }
+
+    #[test]
+    fn columns_draw_in_a_pane_without_the_keyboard_and_take_it_on_click() {
+        on_big_stack(|| {
+            let tree = TempTree::new("columns-inactive");
+            let (mut rt, one) = columns_runtime(&tree);
+            let columns = rt.state.active_pane_id().unwrap();
+            rt.update(|s, tx| {
+                s.split_pane(cajonera_core::SplitAxis::Vertical);
+                s.set_view_mode(toolbar::ViewMode::Details);
+                tx.instant();
+            });
+            columns_until(&mut rt, "both panes", |rt| {
+                rt.state.visible_panes().len() == 2
+            });
+            assert_ne!(rt.state.active_pane_id(), Some(columns));
+            let row = files::row_key(&one).into_owned();
+            let [x, y, w, h] = rt
+                .elements()
+                .into_iter()
+                .find(|el| {
+                    el.key.as_deref() == Some(&row)
+                        && el.path.contains(&format!("columns%2F{}", columns.0))
+                })
+                .expect("the parent column of the inactive pane")
+                .target;
+            click_at(&mut rt, (x + w / 2.0, y + h / 2.0));
+            assert_eq!(rt.state.active_pane_id(), Some(columns));
+            assert_eq!(location(&rt), tree.path());
         });
     }
 }

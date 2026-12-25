@@ -25,6 +25,8 @@ pub enum ViewMode {
     Icons,
     /// Pictures at their own proportions with a month and year timeline.
     Photos,
+    /// Parent folders, current folder and preview side by side.
+    Columns,
 }
 
 impl ViewMode {
@@ -35,6 +37,7 @@ impl ViewMode {
             Self::List => "view.mode.list",
             Self::Icons => "view.mode.icons",
             Self::Photos => "view.mode.photos",
+            Self::Columns => "view.mode.columns",
         }
     }
 
@@ -45,6 +48,7 @@ impl ViewMode {
             Self::List => "list",
             Self::Icons => "icons",
             Self::Photos => "photos",
+            Self::Columns => "columns",
         }
     }
 
@@ -55,11 +59,18 @@ impl ViewMode {
             Self::List => &icons::LIST,
             Self::Icons => &icons::GRID,
             Self::Photos => &icons::PHOTOS,
+            Self::Columns => &icons::COLUMNS,
         }
     }
 
     /// All modes in switcher order.
-    pub const ALL: [Self; 4] = [Self::Details, Self::List, Self::Icons, Self::Photos];
+    pub const ALL: [Self; 5] = [
+        Self::Details,
+        Self::List,
+        Self::Icons,
+        Self::Photos,
+        Self::Columns,
+    ];
 }
 
 /// Search entry state for one pane.
@@ -630,7 +641,7 @@ fn view_switcher(m: &ToolbarView, appearance: theme::Appearance) -> El {
         .radius(theme::RADIUS_MD)
         .fill(p.surface_inset.ink())
         .border(1.0, p.border.ink())
-        // One Tab stop: Left/Right rove the three modes, Space or Return picks one.
+        // One Tab stop: Left/Right rove the modes, Space or Return picks one.
         .focus_group()
         .role("group")
         .label(t("view.mode.menu"))

@@ -2609,6 +2609,7 @@ impl AppState {
             ToolbarViewMode::List => ViewMode::List,
             ToolbarViewMode::Icons => ViewMode::Grid,
             ToolbarViewMode::Photos => ViewMode::Photos,
+            ToolbarViewMode::Columns => ViewMode::Columns,
         };
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.view = view;
@@ -2820,6 +2821,41 @@ impl FilesHost for AppState {
         {
             FilesHost::open_path(self, path, tx);
         }
+    }
+
+    fn reveal_entry(
+        &mut self,
+        pane: u32,
+        path: &Path,
+        is_dir: bool,
+        menu: Option<(f32, f32)>,
+        tx: &mut Tx,
+    ) {
+        self.reveal_in_columns(PaneId(pane), path, is_dir, menu, tx);
+        if menu.is_none()
+            && let Some(files) = self.pane_files_mut(pane)
+        {
+            files.columns.note_press(path, is_dir, tx.press_point());
+        }
+    }
+
+    fn open_entry(&mut self, path: &Path, is_dir: bool, _tx: &mut Tx) {
+        match self.active_pane_id() {
+            Some(pane) if is_dir => self.open_path(pane, path.to_path_buf(), true),
+            _ => self.open_external(path),
+        }
+    }
+
+    fn leave_folder(&mut self, tx: &mut Tx) {
+        self.leave_column(tx);
+    }
+
+    fn enter_selected(&mut self, tx: &mut Tx) {
+        self.enter_column(tx);
+    }
+
+    fn preview_text(&self, entry: &FileEntry) -> Option<String> {
+        self.preview.text_for(entry)
     }
 
     fn drag_session_started(&mut self, payload: &crate::files_drag::FileDrag, tx: &mut Tx) {
@@ -3180,6 +3216,7 @@ fn toolbar_view(mode: ViewMode) -> ToolbarViewMode {
         ViewMode::List => ToolbarViewMode::List,
         ViewMode::Grid => ToolbarViewMode::Icons,
         ViewMode::Photos => ToolbarViewMode::Photos,
+        ViewMode::Columns => ToolbarViewMode::Columns,
     }
 }
 

@@ -13,6 +13,8 @@
 //! - `files-light` the `files` scene in the light theme.
 //! - `preferences-updates` the Updates section of a copy that does not update itself;
 //! - `file-types`  every bundled file-type icon in Icons view (also `-light`);
+//! - `columns` (and `-light`) the Columns view on a real temp tree with a text
+//!   file selected; `columns-folder` with a folder selected;
 //! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
 //!   root) with a live core, so a scripted headless drag can spring-load the
 //!   cascade panels and drop the file three levels deep.
@@ -74,6 +76,9 @@ pub const ALL: &[Scene] = &[
     ("custom-sidebar-dialog-light", custom_sidebar_dialog_light),
     ("folder-highlights", folder_highlights),
     ("folder-highlights-light", folder_highlights_light),
+    ("columns", columns_file),
+    ("columns-folder", columns_folder),
+    ("columns-light", columns_light),
     ("file-types", file_types),
     ("file-types-light", file_types_light),
 ];
@@ -487,6 +492,65 @@ fn kind_scene(
     if let Some(kind) = drill {
         state.enter_kind(kind);
     }
+}
+
+fn columns_file(state: &mut AppState) {
+    columns_with(state, Appearance::Dark, "Proposal.md");
+}
+
+fn columns_folder(state: &mut AppState) {
+    columns_with(state, Appearance::Dark, "Invoices");
+}
+
+fn columns_light(state: &mut AppState) {
+    columns_with(state, Appearance::Light, "Proposal.md");
+}
+
+/// The Columns view three folders deep. The folders beside the current one are read from
+/// disk by the view's own worker.
+fn columns_with(state: &mut AppState, appearance: Appearance, selected: &str) {
+    let root = fixture("columns");
+    let year = root.join("Clients").join("2025");
+    for dir in [
+        root.join("Archive"),
+        root.join("Pictures"),
+        root.join("Clients").join("2024"),
+        year.join("Contracts"),
+        year.join("Invoices"),
+    ] {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    for (path, text) in [
+        (root.join("Read me.txt"), "Demo files"),
+        (year.join("Invoices").join("January.pdf"), "demo"),
+        (year.join("Invoices").join("February.pdf"), "demo"),
+        (year.join("Budget.xlsx"), "demo"),
+        (
+            year.join("Proposal.md"),
+            "# Proposal\n\nThree columns: where you come from,\nwhere you are and what you picked.\n",
+        ),
+    ] {
+        let _ = std::fs::write(path, text);
+    }
+    reset(state, &year, appearance);
+    state.home = Some(root);
+    let entries = [
+        ("Contracts", EntryKind::Dir, None),
+        ("Invoices", EntryKind::Dir, None),
+        ("Budget.xlsx", EntryKind::File, Some(18_432)),
+        ("Proposal.md", EntryKind::File, Some(83)),
+    ];
+    let entries = (0u32..)
+        .zip(entries)
+        .map(|(id, (name, kind, size))| entry(id, year.join(name), kind, size))
+        .collect();
+    mount(state, entries, ListingState::Complete, None);
+    state.set_view_mode(crate::views::toolbar::ViewMode::Columns);
+    state
+        .files_pane_mut()
+        .files_mut()
+        .selection
+        .select_only(&year.join(selected));
 }
 
 fn file_types(state: &mut AppState) {

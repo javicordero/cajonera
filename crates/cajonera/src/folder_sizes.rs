@@ -331,7 +331,7 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
                 && tx.window_visible()
                 && s.search.is_none()
                 && p.dir.state == ListingState::Complete
-                && p.view != ViewMode::Grid
+                && !matches!(p.view, ViewMode::Grid | ViewMode::Columns)
         })
         .map(|p| Window {
             pane: p.id,

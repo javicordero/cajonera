@@ -9,6 +9,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod columns;
 mod drawer;
 mod files_drag;
 mod folder_highlights;

@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
+use cajonera_core::ViewMode;
 use rune::{Align, El, GrowthSpec, Phase, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::ScrollBar as _;
 
@@ -175,7 +176,10 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             })
             .on_scroll_offset(move |at: rune::ScrollPos| band_scroll.set(at.offset[1]))
             .on_layout(|s: &mut S, r: [f32; 4]| {
-                s.note_cascade_viewport(r);
+                // In Columns this is one column; the whole row of them reports instead.
+                if s.files().mode != ViewMode::Columns {
+                    s.note_cascade_viewport(r);
+                }
                 let _ = s.files_mut().list.update_viewport(r[3]);
             })
             .child(content)
@@ -198,7 +202,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .color(name_color(&p, flags))
         .truncate();
     if entry.kind.is_dir() {
-        let anchor_key = super::entry_anchor_key(cajonera_core::ViewMode::List, &entry.path);
+        let anchor_key = super::entry_anchor_key(ViewMode::List, &entry.path);
         let layout_key = anchor_key.clone();
         label = label
             .key(anchor_key)
@@ -224,13 +228,17 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     if flags.symlink {
         r = r.child(symlink_badge(&p).a11y_hidden());
     }
-    r = r.child(
-        super::size_cell(s, entry, || text(format_size(entry.size)))
-            .font(mono_style())
-            .color(p.text_muted.to_rune())
-            .align(Align::End)
-            .max_lines(1),
-    );
+    if s.files().mode != ViewMode::Columns {
+        r = r.child(
+            super::size_cell(s, entry, || text(format_size(entry.size)))
+                .font(mono_style())
+                .color(p.text_muted.to_rune())
+                .align(Align::End)
+                .max_lines(1),
+        );
+    } else if entry.kind.is_dir() {
+        r = r.child(super::columns::chevron(&p));
+    }
     r = style_row(r, &p, flags);
     if !flags.selected && !flags.drag_over {
         r = r.press_fill(p.surface_active.to_rune());
@@ -252,7 +260,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         r = super::attach_folder_drop::<S>(
             r,
             &entry.path,
-            super::entry_anchor_key(cajonera_core::ViewMode::List, &entry.path),
+            super::entry_anchor_key(ViewMode::List, &entry.path),
             None,
         );
     }
