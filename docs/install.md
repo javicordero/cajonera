@@ -1,6 +1,6 @@
 # Installing Cajonera
 
-**Status:** v1 is in development and there are no releases yet. Linux release packaging scripts build a portable tarball, a `.deb`, an `.rpm` and an AppImage, and `packaging/build-installer.ps1` builds a per-user Windows x64 installer with Inno Setup 6; see [Packaging](../packaging/README.md). Nothing is published (no AUR package, no release artifacts, no signature). The Arch `PKGBUILD` remains an unpublished template with a placeholder `source`, `url="https://example.invalid/cajonera"`, `sha256sums=('SKIP')` and `license=('custom')` with no LICENSE file. Windows x64 builds and packaging are experimental until validated on a physical Windows machine.
+**Status:** v1 is in development. [GitHub Releases](https://github.com/javicordero/cajonera/releases) publish pre-1.0 versions with a Windows x64 installer and, for Linux, a `.deb`, an `.rpm`, a per-user tarball and an AppImage; see [Packaging](../packaging/README.md). The packages and the installer are not signed. There is no AUR package: the Arch `PKGBUILD` remains an unpublished template.
 
 ## Requirements
 
