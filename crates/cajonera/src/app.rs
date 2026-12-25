@@ -173,8 +173,8 @@ mod tests {
                 !settled,
                 "the mounted shell must be at rest before hovering"
             );
-            let row0 = root.join("f0").display().to_string();
-            let row1 = root.join("f1").display().to_string();
+            let row0 = crate::views::files::row_key(&root.join("f0")).into_owned();
+            let row1 = crate::views::files::row_key(&root.join("f1")).into_owned();
             let (x0, y0) = rt.find(&row0).expect("list row 0 mounted");
             rt.pointer_move(x0, y0);
             let _ = rt.frame(1.0 / 60.0);
@@ -225,7 +225,7 @@ mod tests {
             let mut rt = Runtime::new(state, view, (1180.0, 760.0), Env::new(true, 1.0));
             let _ = rt.frame(0.0);
             let _ = rt.frame(1.0 / 60.0);
-            let tile = root.join("song.mp3").display().to_string();
+            let tile = crate::views::files::row_key(&root.join("song.mp3")).into_owned();
             let (x, y) = rt.find(&tile).expect("tile mounted");
             rt.pointer_move(x, y);
 

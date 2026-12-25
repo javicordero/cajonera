@@ -2394,11 +2394,12 @@ mod tests {
     /// Secondary-click the element whose key ends with `key` (down+up at its center).
     fn secondary_click(rt: &mut Runtime<AppState>, key: &str) {
         // Row keys are "<view>/<absolute path>"; the mounted element key is
-        // the path itself, so match on the stripped remainder too.
+        // the path's `row_key`, so match on the stripped remainder too.
         let _ = rt.frame(1.0 / 60.0);
         let bare = key.split_once('/').map(|(_, rest)| rest).unwrap_or(key);
+        let bare = crate::views::files::row_key(Path::new(bare));
         let found = rt.elements().into_iter().find(|element| {
-            element.key.as_deref() == Some(bare)
+            element.key.as_deref() == Some(&*bare)
                 || element.key.as_deref() == Some(key)
                 || element.path.ends_with(key)
         });
@@ -2962,13 +2963,14 @@ mod tests {
     /// panels can carry the bare path or a scoped key path, so scan mounted elements first.
     fn element_center(rt: &Runtime<AppState>, key: &str) -> Option<(f32, f32)> {
         let bare = key.split_once('/').map(|(_, rest)| rest).unwrap_or(key);
+        let bare = crate::views::files::row_key(Path::new(bare));
         let handle = key.starts_with("handle/");
         if let Some(el) = rt.elements().into_iter().find(|el| {
             if handle {
                 return el.key.as_deref() == Some(key);
             }
             el.key.as_deref() == Some(key)
-                || el.key.as_deref() == Some(bare)
+                || el.key.as_deref() == Some(&*bare)
                 || el.path.ends_with(key)
         }) {
             let [x, y, w, h] = el.target;
@@ -3792,7 +3794,7 @@ mod tests {
                 let _ = rt.frame(0.1 * f64::from(i));
             }
             let rect = |rt: &Runtime<AppState>, i: u32| {
-                rt.presented(&path(i).to_string_lossy())
+                rt.presented(&crate::views::files::row_key(&path(i)))
                     .unwrap_or_else(|| panic!("tile {i} not presented"))
                     .0
             };
@@ -3966,10 +3968,14 @@ mod tests {
     /// A pane of `mode` filled past the window's bottom, so no row area is empty.
     fn full_rows(tree: &TempTree, mode: cajonera_core::ViewMode) -> (Runtime<AppState>, PathBuf) {
         let dir = tree.path().join("files");
+        (full_rows_in(&dir, mode), dir)
+    }
+
+    fn full_rows_in(dir: &Path, mode: cajonera_core::ViewMode) -> Runtime<AppState> {
         let listing = (0..200)
             .map(|i| entry(i, dir.join(format!("f{i:03}.txt"))))
             .collect::<Vec<_>>();
-        let mut state = drag_state(&dir, listing);
+        let mut state = drag_state(dir, listing);
         let pane = state.active_pane_id().unwrap();
         state.files.get_mut(&pane).unwrap().set_mode(mode);
         state.pane_mut(pane).unwrap().view = mode;
@@ -3978,11 +3984,43 @@ mod tests {
         for i in 1..4 {
             let _ = rt.frame(0.1 * f64::from(i));
         }
-        (rt, dir)
+        rt
+    }
+
+    /// The same listing in a pane without the keyboard, beside an empty active one on `other`.
+    fn full_rows_beside(
+        other: &Path,
+        dir: &Path,
+        mode: cajonera_core::ViewMode,
+    ) -> (Runtime<AppState>, cajonera_core::PaneId) {
+        let listing = (0..200)
+            .map(|i| entry(i, dir.join(format!("f{i:03}.txt"))))
+            .collect::<Vec<_>>();
+        let mut state = drag_state(other, Vec::new());
+        let first = state.active_pane_id().unwrap();
+        let second = state
+            .workspace
+            .split_active(cajonera_core::SplitAxis::Horizontal, 0.5, dir, mode)
+            .expect("second pane");
+        let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+        files.change_directory(dir.to_path_buf(), listing);
+        files.set_mode(mode);
+        state.files.insert(second, files);
+        state.pane_mut(second).unwrap().dir.state = cajonera_core::ListingState::Complete;
+        keys::activate_pane(&mut state, first.0);
+        state.sync_shell();
+        let mut rt = runtime_with(state);
+        for i in 1..4 {
+            let _ = rt.frame(0.1 * f64::from(i));
+        }
+        (rt, second)
     }
 
     fn row_and_handle(rt: &Runtime<AppState>, path: &Path) -> ([f32; 4], [f32; 4]) {
-        let row = rt.presented(&path.to_string_lossy()).expect("row").0;
+        let row = rt
+            .presented(&crate::views::files::row_key(path))
+            .expect("row")
+            .0;
         let key = format!("handle/{}", path.display());
         let handle = rt
             .elements()
@@ -4125,11 +4163,86 @@ mod tests {
                 .entries()
                 .iter()
                 .position(|entry| {
-                    rt.presented(&entry.path.to_string_lossy())
+                    rt.presented(&crate::views::files::row_key(&entry.path))
                         .is_some_and(|r| r.0[1] <= y + row[3] && y + row[3] < r.0[1] + r.0[3])
                 });
             assert_eq!(picked.first(), Some(&path(2)));
             assert_eq!(picked.last(), Some(&path(under.unwrap() as u32)));
+        });
+    }
+
+    /// The key of entry `path` in the listing of `mode`; `inactive` is the pane it is in when
+    /// that pane is not the active one.
+    fn listing_key(
+        mode: cajonera_core::ViewMode,
+        inactive: Option<cajonera_core::PaneId>,
+        path: &Path,
+    ) -> String {
+        match inactive {
+            Some(pane) if mode == cajonera_core::ViewMode::Grid => {
+                format!("p{}:{}", pane.0, path.display())
+            }
+            _ => crate::views::files::row_key(path).into_owned(),
+        }
+    }
+
+    #[test]
+    fn a_band_follows_the_wheel_in_every_view() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for mode in [ViewMode::Details, ViewMode::List, ViewMode::Grid] {
+                for active in [true, false] {
+                    let tree = TempTree::new("band-wheel");
+                    // Paths with `/` on every system; the files need not exist.
+                    let dir = PathBuf::from("/cajonera-band-wheel/100% files");
+                    let path = |i: u32| dir.join(format!("f{i:03}.txt"));
+                    let (mut rt, pane) = if active {
+                        (full_rows_in(&dir, mode), None)
+                    } else {
+                        let (rt, pane) = full_rows_beside(tree.path(), &dir, mode);
+                        (rt, Some(pane))
+                    };
+                    let rect = |rt: &Runtime<AppState>, i: u32| {
+                        rt.presented(&listing_key(mode, pane, &path(i)))
+                            .map(|r| r.0)
+                    };
+                    let first = rect(&rt, 2).expect("mounted");
+                    // A row's empty part, or the gap before a tile.
+                    let (x, y) = if mode == ViewMode::Grid {
+                        (first[0] - 1.0, first[1] + 5.0)
+                    } else {
+                        (first[0] + first[2] * 0.6, first[1] + first[3] * 0.5)
+                    };
+                    let end = (x + 30.0, y + 40.0);
+                    rt.pointer_move(x, y);
+                    rt.pointer_down(x, y);
+                    rt.pointer_move(x + 10.0, y + 30.0);
+                    let _ = rt.frame(1.0);
+                    for i in 0..40 {
+                        rt.wheel(x, y, -50.0);
+                        let _ = rt.frame(1.1 + 0.1 * f64::from(i));
+                    }
+                    assert!(
+                        rect(&rt, 2).is_none_or(|r| r[1] + r[3] < 0.0),
+                        "{mode:?} {active}: the first entry is far off screen"
+                    );
+                    rt.pointer_move(end.0, end.1);
+                    let _ = rt.frame(6.0);
+                    let under = (0..200)
+                        .find(|&i| {
+                            rect(&rt, i).is_some_and(|r| {
+                                (r[0]..r[0] + r[2]).contains(&end.0)
+                                    && (r[1]..r[1] + r[3]).contains(&end.1)
+                            })
+                        })
+                        .expect("an entry under the pointer");
+                    rt.pointer_up(end.0, end.1);
+                    let _ = rt.frame(6.1);
+                    let picked = rt.state.selection_in_order();
+                    assert_eq!(picked.first(), Some(&path(2)), "{mode:?} {active}");
+                    assert_eq!(picked.last(), Some(&path(under)), "{mode:?} {active}");
+                }
+            }
         });
     }
 
@@ -4376,7 +4489,7 @@ mod tests {
                     press(&mut rt, key, rune::Mods::NONE);
                     settle(&mut rt);
                     let [_, y, _, h] = rt
-                        .presented(&path(i).to_string_lossy())
+                        .presented(&crate::views::files::row_key(&path(i)))
                         .unwrap_or_else(|| panic!("{mode:?}: entry {i} is mounted"))
                         .0;
                     let [_, top, _, height] = rt.presented(&format!("{view}/viewport")).unwrap().0;

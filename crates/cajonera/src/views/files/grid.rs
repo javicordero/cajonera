@@ -764,7 +764,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                     let i = offsets_key.get(section).copied().unwrap_or(0) + index;
                     s.entries()
                         .get(i)
-                        .map(|e| e.path.to_string_lossy())
+                        .map(|e| super::row_key(&e.path))
                         .unwrap_or(Cow::Borrowed(""))
                 }
             },
@@ -971,7 +971,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
                         folders_key
                             .get(index)
                             .and_then(|&entry_i| s.entries().get(entry_i))
-                            .map(|e| e.path.to_string_lossy())
+                            .map(|e| super::row_key(&e.path))
                             .unwrap_or(Cow::Borrowed(""))
                     } else {
                         buckets_key
@@ -2007,7 +2007,7 @@ mod tests {
                 );
 
                 // Clicking a layered folder tile selects it cleanly.
-                let tile_key = photos.display().to_string();
+                let tile_key = crate::views::files::row_key(&photos).into_owned();
                 assert!(rt.find(&tile_key).is_some(), "Photos tile mounted");
                 rt.click(&tile_key);
                 let _ = rt.frame(1.0 / 60.0);

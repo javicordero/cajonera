@@ -643,7 +643,7 @@ pub(super) fn inactive_files_view(
                 s.files
                     .get(&id)
                     .and_then(|files| files.entries().get(i))
-                    .map(|entry| entry.path.to_string_lossy())
+                    .map(|entry| files::row_key(&entry.path))
                     .unwrap_or_default()
             },
             move |s: &AppState, i| inactive_row(s, id, i, appearance, narrow, true),
@@ -692,7 +692,7 @@ fn inactive_list_view(
                 s.files
                     .get(&id)
                     .and_then(|files| files.entries().get(i))
-                    .map(|entry| entry.path.to_string_lossy())
+                    .map(|entry| files::row_key(&entry.path))
                     .unwrap_or_default()
             },
             move |s: &AppState, i| inactive_row(s, id, i, appearance, true, false),

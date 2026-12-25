@@ -37,6 +37,7 @@ pub use list::ListState;
 pub use photos::PhotosState;
 pub use selection::{NavOutcome, SelectionModel};
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -1563,6 +1564,20 @@ pub(crate) fn press_entry<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
     s.clicked(path, tx);
 }
 
+/// The key of an entry's row or tile in a virtualized listing: its path without `/`.
+///
+/// Rune drops a drag whose row scrolls out of the mounted window unless it finds the row's key
+/// in the element path, where it writes a `/` inside a key as `%2F` but looks it up unescaped.
+/// Unix paths would never match, so they are escaped here first.
+pub(crate) fn row_key(path: &Path) -> Cow<'_, str> {
+    let key = path.to_string_lossy();
+    if key.contains('/') {
+        Cow::Owned(key.replace('%', "%25").replace('/', "%2F"))
+    } else {
+        key
+    }
+}
+
 /// The icon and name of a List or Details row: the part that drags the entry away while
 /// the rest of an unselected row starts a rubber band.
 pub(crate) fn row_handle<S: FilesHost>(path: &Path, icon: El, label: El) -> El {
@@ -1806,12 +1821,9 @@ pub fn nav_key<S: FilesHost>(
         let (files, entries) = s.split_mut();
         match files.selection.handle_key(entries, ev, page.max(1)) {
             NavOutcome::Ignored => Effect::Ignored,
-            NavOutcome::Handled => Effect::Reveal(
-                files
-                    .selection
-                    .cursor()
-                    .map(|p| p.to_string_lossy().into_owned()),
-            ),
+            NavOutcome::Handled => {
+                Effect::Reveal(files.selection.cursor().map(|p| row_key(p).into_owned()))
+            }
             NavOutcome::Open(i) => entries
                 .get(i)
                 .map(|e| Effect::Open(e.path.clone()))
@@ -2840,6 +2852,14 @@ mod tests {
     }
 
     #[test]
+    fn row_keys_have_no_slash_and_stay_distinct() {
+        let key = |path: &str| row_key(Path::new(path)).into_owned();
+        assert_eq!(key("/home/ana/100%.txt"), "%2Fhome%2Fana%2F100%25.txt");
+        assert_ne!(key("/a/b"), key("/a%2Fb"));
+        assert_eq!(key(r"C:\Users\100%.txt"), r"C:\Users\100%.txt");
+    }
+
+    #[test]
     fn every_mode_mounts_only_the_visible_window() {
         on_big_stack(|| {
             let entries: Vec<FileEntry> = (0..10_000)
@@ -2852,8 +2872,8 @@ mod tests {
                 let mut rt = Runtime::new(pane, host_view, (900.0, 600.0), Env::new(true, 1.0));
                 let _ = rt.frame(0.0);
                 // virtual_rows uses the key closure's path as the mounted row key.
-                let first = entries[0].path.to_string_lossy().into_owned();
-                let last = entries[9_999].path.to_string_lossy().into_owned();
+                let first = row_key(&entries[0].path).into_owned();
+                let last = row_key(&entries[9_999].path).into_owned();
                 assert!(rt.find(&first).is_some(), "{mode:?}: first row mounts");
                 assert!(
                     rt.find(&last).is_none(),
@@ -2909,8 +2929,8 @@ mod tests {
             let _ = rt.frame(0.0);
             let _ = rt.frame(1.0 / 60.0);
             assert!(!rt.frame(1.0 / 60.0), "at rest before hovering");
-            let first = entries[0].path.to_string_lossy().into_owned();
-            let second = entries[1].path.to_string_lossy().into_owned();
+            let first = row_key(&entries[0].path).into_owned();
+            let second = row_key(&entries[1].path).into_owned();
             let (x0, y0) = rt.find(&first).expect("first row mounted");
             rt.pointer_move(x0, y0);
             let _ = rt.frame(1.0 / 60.0);

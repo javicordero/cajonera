@@ -386,7 +386,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             move |s: &S, i| {
                 s.entries()
                     .get(i)
-                    .map(|e| e.path.to_string_lossy())
+                    .map(|e| super::row_key(&e.path))
                     .unwrap_or(Cow::Borrowed(""))
             },
             move |s: &S, i| row_el::<S>(s, i, row_h, &columns, locale, today),

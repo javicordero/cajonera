@@ -181,7 +181,7 @@ fn center(rt: &Window, key: &str) -> (f32, f32) {
 }
 
 fn row_key(path: &Path) -> String {
-    path.display().to_string()
+    crate::views::files::row_key(path).into_owned()
 }
 
 fn grab(rt: &mut Window, key: &str) {
