@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::clean::{
     DuplicateCheck, DuplicateChoice, DuplicateOutcome, DuplicateProgress, DuplicateSet,
     DuplicateSummary, KeepRule, MAX_DUPLICATE_SETS,
@@ -240,7 +241,7 @@ pub(super) fn poll(s: &mut AppState) -> bool {
 /// Free Up Space on this tab, already searching `folder`: the context-menu entry.
 pub(crate) fn open_in(s: &mut AppState, folder: PathBuf) {
     if s.clean.is_cleaning() {
-        s.push_toast(t("clean.duplicates.busy"));
+        s.push_toast(ToastLevel::Info, t("clean.duplicates.busy"));
         return;
     }
     s.clean.open = true;
@@ -275,7 +276,7 @@ fn pick_folder(
     tx.open_folder(options, move |s: &mut AppState, answer, _| match answer {
         Ok(Some(folder)) => then(s, folder),
         Ok(None) => {}
-        Err(error) => s.push_toast(error.to_string()),
+        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
     });
 }
 

@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::config::icon_overrides::{device_key, favorite_key};
 use cajonera_core::thumb::{DecodeLimits, ThumbClass, render_thumbnail};
 use rune::{FileDialogOptions, Pixels, Tx};
@@ -111,7 +112,7 @@ pub(crate) fn open_change_icon(s: &mut AppState, key: String, tx: &mut Tx) {
         Ok(None) => {}
         Err(error) => {
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
         }
     });
 }
@@ -119,7 +120,7 @@ pub(crate) fn open_change_icon(s: &mut AppState, key: String, tx: &mut Tx) {
 /// Start rendering/copying the chosen image on a worker.
 fn start_icon_job(s: &mut AppState, key: String, source: PathBuf) {
     let Some(dir) = icons_dir(s) else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
     match rune::task::spawn_reply("icon-normalize", s.wake.clone(), move || {
@@ -128,7 +129,7 @@ fn start_icon_job(s: &mut AppState, key: String, source: PathBuf) {
         Ok(task) => s.icon_job = Some((key, task)),
         Err(error) => {
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
         }
     }
 }
@@ -170,14 +171,17 @@ pub(crate) fn poll_icon_job(s: &mut AppState) -> bool {
     };
     match result.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(file_name) => apply_icon(s, &key, file_name),
-        Err(error) => s.push_toast(format!("{}: {error}", t("ops.icon_invalid"))),
+        Err(error) => s.push_toast(
+            ToastLevel::Error,
+            format!("{}: {error}", t("ops.icon_invalid")),
+        ),
     }
     true
 }
 
 fn apply_icon(s: &mut AppState, key: &str, file_name: String) {
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
     let previous = file.config().icon_overrides.clone();
@@ -187,7 +191,7 @@ fn apply_icon(s: &mut AppState, key: &str, file_name: String) {
         Err(error) => {
             file.config_mut().icon_overrides = previous;
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
         }
     }
 }
@@ -196,7 +200,7 @@ fn apply_icon(s: &mut AppState, key: &str, file_name: String) {
 /// key references it. Returns whether an override existed.
 pub(crate) fn reset_icon(s: &mut AppState, key: &str) -> bool {
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return false;
     };
     let previous = file.config().icon_overrides.clone();
@@ -219,7 +223,7 @@ pub(crate) fn reset_icon(s: &mut AppState, key: &str) -> bool {
         Err(error) => {
             file.config_mut().icon_overrides = previous;
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
             false
         }
     }

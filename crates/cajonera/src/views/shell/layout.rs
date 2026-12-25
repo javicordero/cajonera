@@ -176,7 +176,13 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         root = root.child(conflict_overlay(s, appearance));
     }
     if !m.overlays.toasts.is_empty() {
-        root = root.child(toasts(&m.overlays.toasts, appearance));
+        // Over the drawer they would cover the button that clears it.
+        let bottom = if crate::drawer::visible(s) {
+            metrics::STATUS + drawer::height(s) + 16.0
+        } else {
+            16.0
+        };
+        root = root.child(toasts(&m.overlays.toasts, bottom, appearance));
     }
 
     root

@@ -629,12 +629,15 @@ pub(super) fn run_menu_cmd_on(
                 if !paths.is_empty()
                     && let Err(error) = cajonera_winshare::share_paths(&paths)
                 {
-                    s.push_toast(t_args("ops.share_failed", &[("error", error.to_string())]));
+                    s.push_toast(
+                        ToastLevel::Error,
+                        t_args("ops.share_failed", &[("error", error.to_string())]),
+                    );
                 }
             }
             #[cfg(not(windows))]
             {
-                s.push_toast(t("ops.share_unavailable"));
+                s.push_toast(ToastLevel::Warning, t("ops.share_unavailable"));
             }
         }
         MenuCmd::Trash => {
@@ -893,7 +896,7 @@ fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
         Ok(task) => s.open_with_job = Some((path, mime, task)),
         Err(error) => {
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
         }
     }
 }
@@ -1153,7 +1156,10 @@ pub(super) fn open_terminal_at(s: &mut AppState, target: Option<&Path>) {
         }
     }) {
         Ok(task) => s.terminal_job = Some(task),
-        Err(error) => s.push_toast(format!("{}: {error}", t("ops.open_terminal"))),
+        Err(error) => s.push_toast(
+            ToastLevel::Error,
+            format!("{}: {error}", t("ops.open_terminal")),
+        ),
     }
 }
 
@@ -1172,10 +1178,16 @@ pub(crate) fn poll_terminal_job(s: &mut AppState) -> bool {
             s.set_status(t("integration.terminal_missing"));
         }
         Ok(crate::state::TerminalOutcome::Failed(error)) => {
-            s.push_toast(format!("{}: {error}", t("ops.open_terminal")));
+            s.push_toast(
+                ToastLevel::Error,
+                format!("{}: {error}", t("ops.open_terminal")),
+            );
         }
         Err(error) => {
-            s.push_toast(format!("{}: {error}", t("ops.open_terminal")));
+            s.push_toast(
+                ToastLevel::Error,
+                format!("{}: {error}", t("ops.open_terminal")),
+            );
         }
     }
     true

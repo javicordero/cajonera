@@ -188,17 +188,22 @@ fn text_fields_keep_their_own_undo() {
 }
 
 #[test]
-fn the_toast_offers_undo_for_ten_seconds() {
+fn the_toast_offers_undo_for_seven_seconds() {
     on_big_stack(|| {
         let mut lab = Lab::new("toast");
         std::fs::write(lab.path("a.txt"), "A").unwrap();
         lab.rename("a.txt", "b.txt");
         assert_eq!(lab.undo_offers(), 1);
-        let left = lab.rt.state.toast_until.unwrap() - Instant::now();
-        assert!(left > Duration::from_secs(8) && left <= OFFER, "{left:?}");
-        // Another message does not shorten the offer.
-        lab.rt.update(|s, _| s.push_toast("hello"));
-        assert!(lab.rt.state.toast_until.unwrap() - Instant::now() > Duration::from_secs(8));
+        let left = |lab: &Lab, index: usize| {
+            lab.rt.state.shell.overlays.toasts[index].until - Instant::now()
+        };
+        let offer = left(&lab, 0);
+        assert!(offer > Duration::from_secs(5) && offer <= Duration::from_secs(7));
+        // Another message keeps its own, shorter time.
+        lab.rt
+            .update(|s, _| s.push_toast(ToastLevel::Info, "hello"));
+        assert!(left(&lab, 0) > Duration::from_secs(4));
+        assert!(left(&lab, 1) <= Duration::from_millis(3500));
         lab.frame();
 
         // A newer operation takes the offer from the older toast.

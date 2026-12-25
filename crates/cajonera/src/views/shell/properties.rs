@@ -11,6 +11,7 @@ use super::layout::text_button;
 use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::views::files::format_size;
+use cajonera_core::ToastLevel;
 use cajonera_core::{EntryKind, Volume, properties as core};
 use rune::task::{Reply, spawn_reply};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -100,7 +101,7 @@ pub(crate) fn open_properties(s: &mut AppState, targets: Vec<PathBuf>) {
 
 pub(super) fn open_volume(s: &mut AppState, path: &Path) {
     let Some(volume) = s.volumes.iter().find(|v| v.mount_point == path).cloned() else {
-        s.push_toast(label("unavailable"));
+        s.push_toast(ToastLevel::Error, label("unavailable"));
         return;
     };
     open(s, vec![path.to_owned()], Some(volume))

@@ -40,6 +40,15 @@ const WALL_FRONT: f32 = 8.0;
 /// Thickness of the side walls.
 const WALL: f32 = 7.0;
 
+/// Height of the whole drawer, inside and front.
+pub(super) fn height(s: &AppState) -> f32 {
+    if s.drawer.is_empty() {
+        EMPTY_INSIDE + EMPTY_FRONT
+    } else {
+        PEEK + FRONT
+    }
+}
+
 pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let hovered = s.drawer.hovered;

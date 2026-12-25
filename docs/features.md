@@ -503,7 +503,7 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 - A replaced item cannot be recovered. Undoing a move or rename that replaced something puts the moved item back and says what was lost. A copy that replaced something stays in place, because removing it would leave neither version.
 - Redo repeats the same step; items that undo sent to the Trash come back from there, so emptying the Trash prevents it.
 - A step with more than 50,000 changes is listed but cannot be undone.
-- The undo action is also offered as a toast with an "Undo" button for 10 s after the operation, while that step is still the next one. An item thrown to the Trash shows no toast on success; `Ctrl+Z` still brings it back.
+- The undo action is also offered as a toast with an "Undo" button for 7 s after the operation, while that step is still the next one. An item thrown to the Trash shows no toast on success; `Ctrl+Z` still brings it back.
 - **Undo History** (`Ctrl+Alt+Z` or the toolbar overflow menu) lists what redo and undo would do, newest first. Only the next step of each can run. `×` removes that step from the history without changing files, so one that can no longer be undone does not block older ones.
 - Undo waits for its turn: while another operation runs it asks to wait instead of queueing.
 
@@ -572,7 +572,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 **Use:**
 - **Copy Here** and **Move Here** act on the active pane's folder.
 - Dragging the front takes the whole set to any drop target: a folder row, a cascade panel, a favorite, another pane, the background of the active pane, or another app. Dropping moves; `Ctrl` copies.
-- The `×` on the corner of a card takes that item out, and the `×` on the front clears the drawer. Neither deletes files.
+- The `×` on the corner of a card takes that item out, and the `×` on the front clears the drawer, which closes it. Neither deletes files. Toasts appear above the drawer, so they never cover its buttons.
 
 **Rules:**
 - All items go in one operation, with the usual conflict dialog, progress and cancellation (4.11, 4.13).

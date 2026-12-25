@@ -16,11 +16,13 @@
 //! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
 //!   root) with a live core, so a scripted headless drag can spring-load the
 //!   cascade panels and drop the file three levels deep.
+//! - `toasts` (and `-light`) a long warning, an error and a success with Undo;
 //! - `drawer` (and `-light`) the `files` scene with seven items in the
 //!   drawer, one of them missing, folded and unfolded.
 
 use std::path::{Path, PathBuf};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::session::Workspace;
 use cajonera_core::{EntryKind, FileEntry, FsError, ListingState, MetaState, ViewMode};
 
@@ -59,6 +61,8 @@ pub const ALL: &[Scene] = &[
     ("clean-duplicates", clean_duplicates),
     ("clean-duplicates-light", clean_duplicates_light),
     ("clean-duplicates-start", clean_duplicates_start),
+    ("toasts", toasts),
+    ("toasts-light", toasts_light),
     ("undo-history", undo_history),
     ("undo-history-light", undo_history_light),
     ("bookmarks", bookmarks_dark),
@@ -654,13 +658,37 @@ fn undo_with(state: &mut AppState, appearance: Appearance) {
         )],
     };
     state.undo.open = true;
-    state.push_toast(crate::i18n::t_args(
-        "ops.progress.done",
-        &[("completed", "1".into()), ("failed", "0".into())],
-    ));
+    state.push_toast(
+        ToastLevel::Success,
+        crate::i18n::t_args(
+            "ops.progress.done",
+            &[("completed", "1".into()), ("failed", "0".into())],
+        ),
+    );
     if let Some(toast) = state.shell.overlays.toasts.last_mut() {
-        toast.undo = Some(UndoStepId(4));
+        toast.offer_undo(UndoStepId(4));
     }
+}
+
+fn toasts_with(state: &mut AppState, appearance: Appearance) {
+    use crate::i18n::{t, t_args};
+
+    files_with(state, appearance);
+    let path = [("path", "/home/demo/.local/state/cajonera/journal".into())];
+    state.push_toast(ToastLevel::Warning, t_args("session.interrupted", &path));
+    state.push_toast(ToastLevel::Error, t("settings.unavailable"));
+    state.push_toast(ToastLevel::Success, t("settings.saved"));
+    if let Some(toast) = state.shell.overlays.toasts.last_mut() {
+        toast.offer_undo(cajonera_core::UndoStepId(4));
+    }
+}
+
+fn toasts(state: &mut AppState) {
+    toasts_with(state, Appearance::Dark);
+}
+
+fn toasts_light(state: &mut AppState) {
+    toasts_with(state, Appearance::Light);
 }
 
 fn undo_history(state: &mut AppState) {

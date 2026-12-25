@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::{
     Command, Destination, EntryKind, FileEntry, FsOpRequest, Generation, MetaState, OpKind,
     OpOutcome, ThumbClass,
@@ -337,9 +338,9 @@ pub fn add(state: &mut AppState, paths: &[PathBuf], tx: &mut Tx) -> usize {
     let refused = paths.len() - entries.len();
     let added = state.drawer.add(entries);
     if refused > 0 {
-        state.push_toast(t("drawer.no_trash"));
+        state.push_toast(ToastLevel::Warning, t("drawer.no_trash"));
     } else if added == 0 && !paths.is_empty() {
-        state.push_toast(t("drawer.already"));
+        state.push_toast(ToastLevel::Info, t("drawer.already"));
     }
     if added > 0 {
         tx.animated();
@@ -373,7 +374,7 @@ pub fn add_selection(state: &mut AppState, tx: &mut Tx) {
     if !paths.is_empty() {
         add(state, &paths, tx);
     } else if state.drawer.is_empty() {
-        state.push_toast(t("drawer.nothing_selected"));
+        state.push_toast(ToastLevel::Info, t("drawer.nothing_selected"));
     } else {
         tx.focus(remove_key(&state.drawer.items[0].entry.path), true);
     }
@@ -398,12 +399,12 @@ pub fn transfer(state: &mut AppState, target: &Path, kind: OpKind) {
         return;
     }
     if inside_itself(target, &sources) {
-        state.push_toast(t("ops.error.inside_itself"));
+        state.push_toast(ToastLevel::Warning, t("ops.error.inside_itself"));
         return;
     }
     sources.retain(|source| source.parent() != Some(target));
     if sources.is_empty() {
-        state.push_toast(t("ops.already_here"));
+        state.push_toast(ToastLevel::Info, t("ops.already_here"));
         return;
     }
     if kind == OpKind::Move {
@@ -518,7 +519,7 @@ fn start_next(state: &mut AppState) {
     }
     match rune::task::spawn_reply("drawer", state.wake.clone(), move || look(paths)) {
         Ok(reply) => state.drawer.job = Some((task, reply)),
-        Err(error) => state.push_toast(error.to_string()),
+        Err(error) => state.push_toast(ToastLevel::Error, error.to_string()),
     }
 }
 
@@ -595,7 +596,7 @@ fn poll_job(state: &mut AppState, tx: &mut Tx) -> bool {
     };
     let before = state.drawer.len();
     match reply {
-        Err(error) => state.push_toast(error.to_string()),
+        Err(error) => state.push_toast(ToastLevel::Error, error.to_string()),
         Ok(look) => match task {
             Task::Look => state.drawer.apply(look, &[]),
             Task::Settle { sources } => state.drawer.apply(look, &sources),
@@ -617,7 +618,10 @@ fn poll_job(state: &mut AppState, tx: &mut Tx) -> bool {
                 let skipped = asked - sources.len();
                 state.drawer.apply(look, &[]);
                 if skipped > 0 {
-                    state.push_toast(i18n::plural("drawer.skipped", skipped as u64));
+                    state.push_toast(
+                        ToastLevel::Warning,
+                        i18n::plural("drawer.skipped", skipped as u64),
+                    );
                 }
                 if !sources.is_empty() {
                     start_op(state, sources, target, kind);

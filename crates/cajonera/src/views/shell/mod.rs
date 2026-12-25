@@ -2,13 +2,14 @@
 //! layer, composed from the region views (design §2, architecture §5.2).
 
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::files::FilesHost;
 use super::{
     Ink, badge, breadcrumbs, files, glyph, hairline, icons, metrics, mono, sidebar, status, tabs,
     toolbar, txt,
 };
-use cajonera_core::{Command, ConflictDecision};
+use cajonera_core::{Command, ConflictDecision, ToastLevel};
 
 use crate::i18n::{self, t, t_args};
 use crate::state::AppState;
@@ -356,12 +357,42 @@ pub struct ConfirmDialog {
 pub use properties::PropertiesView;
 
 /// A toast.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ToastView {
+    /// Picks the status icon.
+    pub level: ToastLevel,
     /// Message.
     pub message: String,
     /// The step its Undo button takes back.
     pub undo: Option<cajonera_core::UndoStepId>,
+    /// When it closes by itself.
+    pub until: Instant,
+}
+
+/// How long a toast that only confirms something stays.
+const TOAST_SHORT: Duration = Duration::from_millis(3500);
+/// How long a toast stays when there is something to read or to press.
+const TOAST_LONG: Duration = Duration::from_secs(7);
+
+impl ToastView {
+    pub fn new(level: ToastLevel, message: String) -> Self {
+        let stay = match level {
+            ToastLevel::Info | ToastLevel::Success => TOAST_SHORT,
+            ToastLevel::Warning | ToastLevel::Error => TOAST_LONG,
+        };
+        Self {
+            level,
+            message,
+            undo: None,
+            until: Instant::now() + stay,
+        }
+    }
+
+    /// Offer to undo `step`, with the time to decide.
+    pub fn offer_undo(&mut self, step: cajonera_core::UndoStepId) {
+        self.undo = Some(step);
+        self.until = Instant::now() + TOAST_LONG;
+    }
 }
 
 /// Everything that floats above the shell.
@@ -510,10 +541,7 @@ impl ShellView {
             .toasts
             .iter()
             .cloned()
-            .map(|message| ToastView {
-                message,
-                undo: None,
-            })
+            .map(|message| ToastView::new(ToastLevel::Info, message))
             .collect();
         v
     }
@@ -642,10 +670,7 @@ impl ShellView {
                 cancel: Some(t("common.cancel")),
                 danger: true,
             }),
-            toasts: vec![ToastView {
-                message: t("settings.saved"),
-                undo: None,
-            }],
+            toasts: vec![ToastView::new(ToastLevel::Success, t("settings.saved"))],
             ..OverlayView::default()
         };
         v

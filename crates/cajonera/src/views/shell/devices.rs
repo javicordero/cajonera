@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use cajonera_core::Command;
+use cajonera_core::ToastLevel;
 use rune::Tx;
 
 use super::{BlockingKind, ConfirmCmd, ConfirmDialog, MenuCmd, MenuItemView, MenuView};
@@ -129,7 +130,7 @@ pub(crate) fn start_blocking_job(
         Ok(task) => s.blocking_job = Some((kind, task)),
         Err(error) => {
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
         }
     }
 }
@@ -149,7 +150,7 @@ pub(crate) fn poll_blocking_job(s: &mut AppState) -> bool {
                 s.send(Command::RefreshVolumes);
             }
         }
-        Err(error) => s.push_toast(error),
+        Err(error) => s.push_toast(ToastLevel::Error, error),
     }
     true
 }
@@ -180,7 +181,7 @@ pub(crate) fn poll_open_with(s: &mut AppState, tx: &mut Tx) -> bool {
         .take()
         .unwrap_or((s.shell.overlays.menu_point, None));
     if candidates.is_empty() {
-        s.push_toast(t("ops.open_with_none"));
+        s.push_toast(ToastLevel::Warning, t("ops.open_with_none"));
         return true;
     }
     let set_default = s.open_with_set_default;

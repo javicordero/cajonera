@@ -9,6 +9,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::config::{ConfigFile, SessionStore};
 use cajonera_core::nav::History;
 use cajonera_core::{Command, Generation, ListingState, OpStatus, PaneId, UiEvent, ViewMode};
@@ -73,13 +74,13 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::folder_highlights::poll(state, tx);
     #[cfg(target_os = "linux")]
     crate::read_ahead::poll(state, tx);
-    if let Some(deadline) = state.toast_until {
-        if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
-            tx.wake_after(delay);
-        } else {
-            state.toast_until = None;
-            state.shell.overlays.toasts.clear();
-            changed = true;
+    let toasts = &mut state.shell.overlays.toasts;
+    if !toasts.is_empty() {
+        let (now, before) = (Instant::now(), toasts.len());
+        toasts.retain(|toast| toast.until > now);
+        changed |= toasts.len() != before;
+        if let Some(next) = toasts.iter().map(|toast| toast.until).min() {
+            tx.wake_after(next - now);
         }
     }
     changed |= crate::folder_sizes::poll(state, tx);
@@ -180,7 +181,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     state.home = Some(home.clone());
     state.paths = paths;
     for notice in notices {
-        state.push_toast(notice);
+        state.push_toast(ToastLevel::Warning, notice);
     }
     if let Some(file) = &config {
         apply_language(file);
@@ -192,7 +193,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         state.install_journal_recovery(recovery);
     }
     for issue in outcome.report {
-        state.push_toast(issue.to_string());
+        state.push_toast(ToastLevel::Warning, issue.to_string());
     }
     state.workspace = outcome.workspace;
     state.shell.sidebar = places;
@@ -489,7 +490,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 files.finish_stream();
             }
             state.refresh_pane_content(pane);
-            state.push_toast(error.to_string());
+            state.push_toast(ToastLevel::Error, error.to_string());
             true
         }
         UiEvent::DirChanged { pane, path, event } => {
@@ -630,6 +631,12 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 state.shell.status.operation = None;
                 state.shell.status.tasks = state.visible_tasks();
             }
+            let level = match outcome.status {
+                OpStatus::Completed if outcome.errors.is_empty() => ToastLevel::Success,
+                OpStatus::Completed => ToastLevel::Warning,
+                OpStatus::Cancelled => ToastLevel::Info,
+                OpStatus::Failed => ToastLevel::Error,
+            };
             let message = match outcome.status {
                 OpStatus::Completed => i18n::t_args(
                     "ops.progress.done",
@@ -662,7 +669,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             let silent =
                 quiet && !matches!(outcome.status, OpStatus::Failed) && outcome.errors.is_empty();
             if !silent {
-                state.push_toast(message);
+                state.push_toast(level, message);
                 crate::views::shell::undo::offer(state, outcome.id);
             }
             true
@@ -773,7 +780,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             true
         }
         UiEvent::Toast(toast) => {
-            state.push_toast(toast.message);
+            state.push_toast(toast.level, toast.message);
             true
         }
     }

@@ -165,7 +165,7 @@ fn save(s: &mut AppState, tx: &mut Tx) {
         return;
     };
     let Some(mut file) = s.config.clone() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
     let appearance = Box::new(draft.appearance.clone());
@@ -181,7 +181,7 @@ fn save(s: &mut AppState, tx: &mut Tx) {
             }
             s.shell.overlays.preferences = Some(Panel::Saving(appearance));
         }
-        Err(error) => s.push_toast(error.to_string()),
+        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
     }
 }
 
@@ -194,7 +194,7 @@ pub fn settle(s: &mut AppState) -> bool {
         s.shell.overlays.preferences = None;
     }
     match result.unwrap_or_else(|e| Err(e.to_string())) {
-        Err(error) => s.push_toast(error),
+        Err(error) => s.push_toast(ToastLevel::Error, error),
         Ok(file) => {
             let config = file.config();
             i18n::init(Some(config.general.language.name()));
@@ -213,7 +213,7 @@ pub fn settle(s: &mut AppState) -> bool {
             } else {
                 s.sync_shell();
             }
-            s.push_toast(t("settings.saved"));
+            s.push_toast(ToastLevel::Success, t("settings.saved"));
         }
     }
     true
@@ -263,7 +263,7 @@ fn pick_backdrop_image(s: &mut AppState, tx: &mut Tx) {
             }
         }
         Ok(None) => {}
-        Err(error) => s.push_toast(error.to_string()),
+        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
     });
 }
 

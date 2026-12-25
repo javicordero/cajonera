@@ -1622,31 +1622,77 @@ pub(super) fn apply_all_toggle(s: &AppState, appearance: theme::Appearance) -> E
         ))
 }
 
-pub(super) fn toasts(list: &[ToastView], appearance: theme::Appearance) -> El {
-    let p = appearance.palette();
+pub(super) fn toasts(list: &[ToastView], bottom: f32, appearance: theme::Appearance) -> El {
     col()
         .key("overlay/toasts")
-        .pin(None, None, Some(16.0), Some(16.0))
-        .w(360.0)
+        .pin(None, None, Some(16.0), Some(bottom))
+        .w(TOAST_MAX)
+        .items_end()
         .gap(8.0)
-        .children(list.iter().take(3).map(|toast| {
+        .children(
+            list.iter()
+                .take(3)
+                .enumerate()
+                .map(|(index, toast)| toast_card(index, toast, appearance)),
+        )
+}
+
+/// Widest toast. Shorter messages take only their own width.
+const TOAST_MAX: f32 = 360.0;
+
+fn toast_card(index: usize, toast: &ToastView, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let (icon, ink) = match toast.level {
+        ToastLevel::Info => (&icons::STATUS_INFO, p.info),
+        ToastLevel::Success => (&icons::STATUS_SUCCESS, p.success),
+        ToastLevel::Warning => (&icons::STATUS_WARNING, p.warning),
+        ToastLevel::Error => (&icons::WARNING, p.danger),
+    };
+    let shadow = if appearance == theme::Appearance::Light {
+        0.15
+    } else {
+        0.6
+    };
+    let close = t("common.close");
+    row()
+        .key(format!("toast/{index}"))
+        .max_w(TOAST_MAX)
+        .gap(10.0)
+        .center_y()
+        .px(12.0)
+        .py(8.0)
+        .radius(theme::RADIUS_LG)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .shadow(8.0, 24.0, p.shadow.ink().alpha(shadow))
+        // A click on a toast must not reach what it covers.
+        .hit()
+        .role("status")
+        .label(toast.message.clone())
+        .child(glyph(icon, 16.0, ink.ink()))
+        .child(
+            txt(toast.message.clone(), TYPE_BODY, p.text_primary.ink())
+                .min_w(0.0)
+                .shrink()
+                .wrap(),
+        )
+        .children(toast.undo.map(|step| undo::toast_button(step, appearance)))
+        .child(
             row()
-                .w_full()
-                .gap(12.0)
-                .center_y()
-                .padding(14.0)
-                .radius(theme::RADIUS_LG)
-                .fill(p.surface_overlay.ink())
-                .border(1.0, p.border.ink())
-                .clip_soft(0.0)
-                .role("status")
-                .label(toast.message.clone())
-                .child(
-                    txt(toast.message.clone(), TYPE_BODY, p.text_primary.ink())
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap(),
-                )
-                .children(toast.undo.map(|step| undo::toast_button(step, appearance)))
-        }))
+                .key(format!("toast/close/{index}"))
+                .size(18.0, 18.0)
+                .center()
+                .radius(theme::RADIUS_XS)
+                .focusable(true)
+                .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                .hover_fill(p.surface_hover.ink())
+                .press_fill(p.surface_active.ink())
+                .cursor(rune::Cursor::Pointer)
+                .role("button")
+                .label(close.clone())
+                .help(close)
+                .child(glyph(&icons::CLOSE, 14.0, p.text_muted.ink()))
+                .on_press(move |s: &mut AppState, _: &mut Tx| s.dismiss_toast(index))
+                .press_on_return(),
+        )
 }

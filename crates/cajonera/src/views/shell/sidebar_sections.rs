@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use cajonera_core::ToastLevel;
 use cajonera_core::config::sidebar::{
     CUSTOM_SECTION_PREFIX, FAVORITES_SECTION_ID, SidebarSectionConfig,
 };
@@ -248,7 +249,7 @@ pub(crate) fn create_section_with_icon(
         Err(error) => {
             file.config_mut().sidebar = previous;
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
             None
         }
     }
@@ -258,7 +259,7 @@ pub(crate) fn create_section_with_icon(
 #[cfg(test)]
 pub(crate) fn rename_section(s: &mut AppState, raw: &str, name: &str) -> bool {
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return false;
     };
     let previous = file.config().sidebar.clone();
@@ -271,7 +272,7 @@ pub(crate) fn rename_section(s: &mut AppState, raw: &str, name: &str) -> bool {
 /// Update custom section `raw`'s name and optional icon id atomically.
 pub(crate) fn update_section(s: &mut AppState, raw: &str, name: &str, icon: Option<&str>) -> bool {
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return false;
     };
     let previous = file.config().sidebar.clone();
@@ -284,7 +285,7 @@ pub(crate) fn update_section(s: &mut AppState, raw: &str, name: &str, icon: Opti
 /// Delete custom section `raw` (never touches folders on disk).
 pub(crate) fn delete_section(s: &mut AppState, raw: &str) -> bool {
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return false;
     };
     let previous = file.config().sidebar.clone();
@@ -334,14 +335,14 @@ pub(crate) fn set_collapsed(s: &mut AppState, raw: &str, collapsed: bool) {
     if let Err(error) = file.save() {
         file.config_mut().sidebar = previous;
         let message = error.to_string();
-        s.push_toast(message);
+        s.push_toast(ToastLevel::Error, message);
     }
 }
 
 /// Pin every folder in `paths` into custom section `raw` (external OS drop).
 pub(crate) fn add_folders(s: &mut AppState, raw: &str, paths: &[PathBuf]) {
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
     let previous = file.config().sidebar.clone();
@@ -358,7 +359,7 @@ pub(crate) fn add_folders(s: &mut AppState, raw: &str, paths: &[PathBuf]) {
 /// Unpin `path` from custom section `raw`.
 pub(crate) fn remove_folder(s: &mut AppState, raw: &str, path: &Path) {
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
     let previous = file.config().sidebar.clone();
@@ -371,7 +372,7 @@ pub(crate) fn remove_folder(s: &mut AppState, raw: &str, path: &Path) {
 /// Pin or unpin `path` in custom section `raw`.
 pub(crate) fn toggle_folder(s: &mut AppState, raw: &str, path: &Path) {
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
     let previous = file.config().sidebar.clone();
@@ -394,7 +395,7 @@ pub(crate) fn ensure_defaults_and_rebuild(s: &mut AppState) {
         {
             file.config_mut().sidebar = previous;
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
         }
     }
     rebuild_sections(s);
@@ -407,7 +408,7 @@ pub(crate) fn persist_folder_preview(s: &mut AppState) {
     };
     s.shell.sidebar.drop_hover_section = None;
     let Some(file) = s.config.as_mut() else {
-        s.push_toast(t("settings.unavailable"));
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
     let prev_sidebar = file.config().sidebar.clone();
@@ -590,7 +591,7 @@ fn save_sidebar_or_rollback(
         Err(error) => {
             file.config_mut().sidebar = previous;
             let message = error.to_string();
-            s.push_toast(message);
+            s.push_toast(ToastLevel::Error, message);
             false
         }
     }

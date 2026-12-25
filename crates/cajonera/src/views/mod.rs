@@ -394,6 +394,21 @@ pub mod icons {
         r#"<path d="M8 3.5L12 8H4l4-4.5Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/><path d="M4 10.5h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>"#
     );
     icon!(
+        STATUS_INFO,
+        "status-info",
+        r#"<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M8 7.5V11M8 5v.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>"#
+    );
+    icon!(
+        STATUS_SUCCESS,
+        "status-success",
+        r#"<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M5.5 8.2L7.2 10l3.3-3.8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        STATUS_WARNING,
+        "status-warning",
+        r#"<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3" fill="none"/><path d="M8 5v3.5M8 11v.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>"#
+    );
+    icon!(
         WARNING,
         "warning",
         r#"<path d="M8 2.8l5.7 10.4H2.3L8 2.8Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/><path d="M8 6v3.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="8" cy="11.3" r=".7" fill="currentColor"/>"#

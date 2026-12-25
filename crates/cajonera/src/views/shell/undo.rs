@@ -4,7 +4,6 @@
 //! what an undo does. A request names the step the user saw, so it never acts on another.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use cajonera_core::{
     Command, OpId, OpKind, OpStatus, UndoDirection, UndoHistory, UndoOutcome, UndoProblem,
@@ -17,8 +16,6 @@ use super::keys::ops_allowed;
 use super::layout::text_button;
 use super::*;
 
-/// How long a toast offers to undo the operation it reports (features §4.14).
-const OFFER: Duration = Duration::from_secs(10);
 /// Refused entries named in the panel; the rest are counted.
 const LISTED: usize = 3;
 /// Focus target: the button that undoes the next step.
@@ -182,8 +179,7 @@ pub(crate) fn offer(s: &mut AppState, op: OpId) {
         return;
     };
     if let Some(toast) = s.shell.overlays.toasts.last_mut() {
-        toast.undo = Some(step.id);
-        s.toast_until = Some(Instant::now() + OFFER);
+        toast.offer_undo(step.id);
     }
 }
 
@@ -206,10 +202,7 @@ pub(crate) fn on_finished(s: &mut AppState, outcome: &UndoOutcome) {
     if let Some(reason) = report(outcome, 1) {
         message = format!("{message}\n{reason}");
     }
-    s.push_toast(message);
-    if outcome.refused > 0 {
-        s.toast_until = Some(Instant::now() + OFFER);
-    }
+    s.push_toast(level(outcome), message);
 }
 
 // ---- texts --------------------------------------------------------------------------
@@ -259,6 +252,16 @@ fn place(step: &UndoStepView) -> String {
     match step.target.as_deref().map(folder) {
         Some(to) if to != from => format!("{} → {}", from.display(), to.display()),
         _ => from.display().to_string(),
+    }
+}
+
+/// Status icon of the toast that reports `outcome`.
+fn level(outcome: &UndoOutcome) -> ToastLevel {
+    match (outcome.status, outcome.done, outcome.refused) {
+        (OpStatus::Cancelled, ..) => ToastLevel::Info,
+        (_, 0, _) => ToastLevel::Error,
+        (_, _, 0) => ToastLevel::Success,
+        _ => ToastLevel::Warning,
     }
 }
 
@@ -330,12 +333,27 @@ fn reason(problem: &UndoProblem) -> String {
 
 /// The button of a toast that offers to undo `step`.
 pub(super) fn toast_button(step: UndoStepId, a: theme::Appearance) -> El {
-    text_button(t("ops.undo"), a, false, move |s, _| {
-        if s.undo.next(UndoDirection::Undo).map(|next| next.id) == Some(step) {
-            run(s, UndoDirection::Undo);
-        }
-    })
-    .key("toast/undo")
+    let p = a.palette();
+    let label = t("ops.undo");
+    row()
+        .key("toast/undo")
+        .h(18.0)
+        .center_y()
+        .radius(theme::RADIUS_XS)
+        .focusable(true)
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .cursor(rune::Cursor::Pointer)
+        .role("button")
+        .label(label.clone())
+        .child(txt(label, TYPE_BODY_MEDIUM, p.accent.ink()))
+        .on_press(move |s: &mut AppState, _: &mut Tx| {
+            if s.undo.next(UndoDirection::Undo).map(|next| next.id) == Some(step) {
+                run(s, UndoDirection::Undo);
+            }
+        })
+        .press_on_return()
 }
 
 pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {

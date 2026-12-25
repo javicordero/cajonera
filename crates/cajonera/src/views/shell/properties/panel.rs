@@ -286,7 +286,7 @@ fn general(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                 body = body.child(
                     text_button(name.clone(), a, false, move |s, _| {
                         let Some(config) = config.clone() else {
-                            s.push_toast(t("settings.unavailable"));
+                            s.push_toast(ToastLevel::Error, t("settings.unavailable"));
                             return;
                         };
                         let (mime, id) = (mime.clone(), id.clone());
