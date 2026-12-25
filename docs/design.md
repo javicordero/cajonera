@@ -1324,6 +1324,7 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 
 - Default theme on first run: System. The setting offers System / Dark / Light; System follows the freedesktop color-scheme preference and flips live without restart.
 - Cajonera keeps its own lavender accent in v1 (identity). Following the KDE accent color is P2 and must never break contrast.
+- A custom accent also rebuilds `color.surface.hover` and `color.surface.active`: `color.surface` mixed with the accent, 12% and 18% in the dark themes, 5% and 10% in light. Without a custom accent the values of §4.2 and §4.3 apply.
 - Theme switches re-resolve themed icons and thumbnails; no restart.
 
 ## 10.4 Blur and transparency
