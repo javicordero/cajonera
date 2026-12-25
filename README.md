@@ -69,7 +69,7 @@
 
 - **Search by category**: no index, with thumbnails and keyboard navigation; current folder or subfolders.
 - **Web bookmarks**: keep links in collections next to your folders.
-- **Views**: details, list and icons, group by kind, folder sizes, tabs and preview (`F11`).
+- **Views**: details, list, icons and columns, group by kind, folder sizes, tabs and preview (`F11`).
 - **Safe operations**: conflicts, progress, cancellation and a Trash you can restore from.
 - **Fits your desktop**: dark, light or system theme, in English and Spanish.
 

@@ -73,12 +73,13 @@ cajonera/                                  # repo root (workspace)
 │   │       ├── app.rs                    # setup/poll hooks, Wake adapter, root view
 │   │       ├── state.rs                  # AppState, workspace projection, session saver
 │   │       ├── poll.rs                   # deferred startup, event drain, apply_event, settle
+│   │       ├── columns.rs                # Columns view: side listings read off the UI thread
 │   │       ├── theme.rs · i18n.rs
 │   │       └── views/
 │   │           ├── shell/                # window shell, overlays, global key handling
 │   │           ├── sidebar.rs · toolbar.rs · breadcrumbs.rs · tabs.rs · status.rs
 │   │           ├── mod.rs                # layout metrics, glyphs, ShellActions
-│   │           └── files/                # details.rs, list.rs, grid.rs, selection.rs, empty.rs, mod.rs
+│   │           └── files/                # details.rs, list.rs, grid.rs, columns.rs, selection.rs, empty.rs, mod.rs
 │   └── cajonera-winshare/                 # library: isolated Windows shell bridges (Share UI, shell thumbnails)
 │       ├── Cargo.toml
 │       └── src/
