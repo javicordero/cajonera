@@ -664,7 +664,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `general.language` | `en` \| `es` | `en` | UI language (docs/i18n.md). |
 | `general.session_restore` | `last` \| `home` | `last` | Session restore mode. |
 | `appearance.theme` | `dark` \| `light` \| `system` | `dark` | Color scheme. |
-| `appearance.opacity` | integer 40–100 | 100 | Window background opacity setting, eased so that small steps stay subtle (see design §10.4). Below 100 the desktop shows through the backgrounds; text, icons, thumbnails, menus and dialogs stay solid. A slider in Settings → Your colors previews it at once. Out-of-range numbers are clamped; other types fall back to 100. |
+| `appearance.opacity` | integer 40–100 | 100 | Window background opacity setting, eased so that small steps stay subtle (see design §10.4). Below 100 the desktop shows through the backgrounds; text, icons, thumbnails, menus and dialogs stay solid. A slider in Settings → Appearance previews it at once. Out-of-range numbers are clamped; other types fall back to 100. |
 | `appearance.icon_size` | integer 16–256 | 48 | Icons view size. |
 | `appearance.show_hidden` | bool | false | Default hidden-file visibility. |
 | `appearance.folder_sizes` | `off` \| `manual` \| `smart` | `manual` | Folder size calculation in Details and List. |
