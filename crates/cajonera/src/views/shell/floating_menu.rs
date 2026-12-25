@@ -105,15 +105,43 @@ fn selectable(item: &MenuItemView) -> bool {
     item.enabled && !item.separator
 }
 
+/// One coordinate of the anchor rect: kept inside the window so the platform's wire
+/// clamping cannot shrink the rect to zero at the right or bottom edge.
+fn anchor_coord(value: f32, window_len: f32) -> f32 {
+    let value = value.max(0.0);
+    if window_len > 1.0 {
+        value.min(window_len - 1.0)
+    } else {
+        value
+    }
+}
+
 /// Placement of a menu of `size` in a `window`, in window points. `None` anchors it
 /// under the toolbar at the right edge, like the in-window menu.
+///
+/// The anchor rect is 1x1, never a zero-size point: Hyprland rejects an
+/// `xdg_positioner.set_anchor_rect` with a zero width or height ("Invalid box",
+/// error 0), and that protocol error poisons the display connection instead of
+/// letting the menu fall back to the window.
 fn placement(point: Option<(f32, f32)>, size: (f32, f32), window: (f32, f32)) -> PopupPlacement {
     let placement = match point {
-        Some((x, y)) => PopupPlacement::at_point(x.max(0.0), y.max(0.0), size),
+        Some((x, y)) => PopupPlacement::new(
+            PopupAnchorRect::new(
+                anchor_coord(x, window.0),
+                anchor_coord(y, window.1),
+                1.0,
+                1.0,
+            ),
+            size,
+        )
+        .anchor(PopupAnchorEdge::TopLeft)
+        .gravity(PopupGravity::BottomRight),
         None => PopupPlacement::new(
-            PopupAnchorRect::from_point(
+            PopupAnchorRect::new(
                 (window.0 - 8.0).max(0.0),
                 metrics::TAB_STRIP + metrics::TOOLBAR,
+                1.0,
+                1.0,
             ),
             size,
         )
@@ -243,4 +271,52 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
         }
     };
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn point_menu_anchors_a_1x1_rect_at_the_press() {
+        let placement = placement(Some((10.0, 20.0)), (200.0, 300.0), (1100.0, 720.0));
+        assert_eq!(placement.anchor_rect().to_array(), [10.0, 20.0, 1.0, 1.0]);
+        assert_eq!(placement.get_anchor(), PopupAnchorEdge::TopLeft);
+        assert_eq!(placement.get_gravity(), PopupGravity::BottomRight);
+        assert_eq!(placement.get_parent_size(), Some((1100.0, 720.0)));
+    }
+
+    #[test]
+    fn point_menu_anchor_stays_1x1_at_the_window_edges() {
+        // At (or past) the right/bottom edge the platform clamps the rect inside
+        // the parent geometry; starting one point in keeps its size positive.
+        let at_edge = placement(Some((1100.0, 720.0)), (200.0, 300.0), (1100.0, 720.0));
+        assert_eq!(at_edge.anchor_rect().to_array(), [1099.0, 719.0, 1.0, 1.0]);
+
+        let negative = placement(Some((-5.0, -1.0)), (200.0, 300.0), (1100.0, 720.0));
+        assert_eq!(negative.anchor_rect().to_array(), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn point_menu_without_a_known_window_size_keeps_the_press_point() {
+        let placement = placement(Some((10.0, 20.0)), (200.0, 300.0), (0.0, 0.0));
+        assert_eq!(placement.anchor_rect().to_array(), [10.0, 20.0, 1.0, 1.0]);
+        assert_eq!(placement.get_parent_size(), None);
+    }
+
+    #[test]
+    fn toolbar_menu_anchors_a_1x1_rect_under_the_toolbar() {
+        let placement = placement(None, (200.0, 300.0), (1100.0, 720.0));
+        assert_eq!(
+            placement.anchor_rect().to_array(),
+            [
+                1100.0 - 8.0,
+                metrics::TAB_STRIP + metrics::TOOLBAR,
+                1.0,
+                1.0
+            ]
+        );
+        assert_eq!(placement.get_anchor(), PopupAnchorEdge::TopRight);
+        assert_eq!(placement.get_gravity(), PopupGravity::BottomLeft);
+    }
 }
