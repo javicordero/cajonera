@@ -20,7 +20,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Icons and thumbnails (2.4) | **Partial** | Theme or bundled file-type icons, plus thumbnails of images, videos, PDF pages, audio and book covers and fonts, drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
 | Status bar (2.5) | **Partial** | The region renders item/selection/operation/queued/tasks fields; several figures (free space, trash count, read-only) are not fed yet. |
 | Large directories and watching (2.6) | **Partial** | Streaming listing in batches + metadata pass, generation checks, virtualized views, watcher with coalesced re-listing and rescan on overflow. Changes are applied by re-listing, not incrementally per event. |
-| Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in the Icons grid. |
+| Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in every view. |
 | File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate and restore from Trash are available; undo/redo is pending. The drawer (4.19) gathers items from several folders and copies or moves them together. |
 | Trash view (5) | **Partial** | On-demand listing, restore by native item, confirmed purge of a revalidated snapshot. |
 | Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into the pane's main file area in place of the listing, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
@@ -271,7 +271,8 @@ One status bar per window, always reflecting the active pane:
 
 - Single selection by click; multi-selection with Ctrl+click (toggle), Shift+click (range from anchor), Shift+arrows (range), Ctrl+arrows (move focus without changing selection), Space (toggle focused), Ctrl+A (all), Ctrl+Shift+A (none), Ctrl+Space (toggle focused).
 - The anchor is the last item focused without Shift. Keyboard focus may differ from selected items (dotted focus outline vs accent selection).
-- Icons view supports rubber-band selection by dragging on empty space (Ctrl+drag adds to the existing selection).
+- Every view supports rubber-band selection by dragging on empty space (Ctrl+drag adds to the existing selection).
+- In List and Details, the part of an unselected row outside its icon and name counts as empty space for a drag. Dragging the icon or name moves the entry, and dragging any part of a selected row moves the selection.
 - Right-click on an unselected item selects it first; right-click on a selected item keeps the multi-selection.
 - Right-click on empty space in the listing clears the selection and opens the folder menu.
 - Selection clears on navigation; Back/Forward restore the stored selection when the location matches.
