@@ -12,6 +12,7 @@ Wayland.
 | --- | --- | --- |
 | `Cajonera-<version>-x64-setup.exe` | Windows x64 per-user installer (Inno Setup 6) | Signed in-app updates |
 | `cajonera_<version>-1_amd64.deb` | Debian/Ubuntu system package | Package manager |
+| `cajonera-<version>-1.x86_64.rpm` | Fedora/openSUSE system package | Package manager |
 | `Cajonera-<version>-x86_64.tar.gz` | Linux per-user install under `~/.local` | Signed in-app updates |
 | `Cajonera-<version>-x86_64.AppImage` | Linux portable AppImage | `AppImageUpdate`, or download the new file |
 | `Cajonera-<version>-x86_64.AppImage.zsync` | Delta updates for the AppImage | Consumed by AppImageUpdate, not a user download |
@@ -28,6 +29,7 @@ Linux (needs the release binary first: `cargo build --release --locked -p cajone
 ```sh
 bash packaging/linux/build-tarball.sh --skip-build
 bash packaging/linux/build-deb.sh --skip-build
+bash packaging/linux/build-rpm.sh --skip-build
 bash packaging/linux/build-appimage.sh --skip-build   # needs linuxdeploy + appimagetool
 ```
 
@@ -41,6 +43,21 @@ and `appimagetool` in `PATH` (or `LINUXDEPLOY` / `APPIMAGETOOL`); with
 The AppImage embeds its update information and, when `zsyncmake` (package
 `zsync`) is installed, the script also writes `<AppImage>.zsync`. The release
 publishes that file so tools such as AppImageUpdate download only what changed.
+
+### RPM package
+
+`build-rpm.sh` packages the same files as the `.deb` for Fedora, openSUSE and
+relatives. It needs `rpmbuild` (package `rpm` on Debian/Ubuntu, `rpm-build` on
+Fedora and openSUSE, `rpm-tools` on Arch). Dependencies are library names, so
+one package serves every distribution; those loaded with `dlopen` are declared
+by hand in the script. The package is not signed:
+
+```sh
+sudo dnf install ./cajonera-<version>-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-<version>-1.x86_64.rpm      # openSUSE
+```
+
+### Windows
 
 Windows (needs Inno Setup 6 and the MSVC x64 toolchain):
 

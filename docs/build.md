@@ -50,6 +50,7 @@ Release packaging for both platforms follows the suite pattern (see [packaging/R
 # Linux, after cargo build --release --locked -p cajonera
 bash packaging/linux/build-tarball.sh --skip-build
 bash packaging/linux/build-deb.sh --skip-build
+bash packaging/linux/build-rpm.sh --skip-build
 bash packaging/linux/build-appimage.sh --skip-build   # needs linuxdeploy + appimagetool
 ```
 

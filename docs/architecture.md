@@ -1009,4 +1009,4 @@ M0 (skeleton) is long done: the app integrates the full pipeline today, so the t
 Only two decisions could change the plan; both have a proposal:
 
 1. **Rune rev:** the plan pins `45c195d…` (the rev v1 was planned on). A newer `dev` rev must be checked against the APIs used here and all pins updated together.
-2. **Distribution targets:** Linux has local packaging scripts for a portable tarball, a `.deb` and an AppImage (plus an unpublished Arch PKGBUILD); Windows x64 has a per-user Inno Setup installer and the release workflow matrix covers both platforms. No release is published yet; licensing, a real upstream URL and native validation remain pending.
+2. **Distribution targets:** Linux has local packaging scripts for a portable tarball, a `.deb`, an `.rpm` and an AppImage (plus an unpublished Arch PKGBUILD); Windows x64 has a per-user Inno Setup installer and the release workflow matrix covers both platforms. No release is published yet; licensing, a real upstream URL and native validation remain pending.
