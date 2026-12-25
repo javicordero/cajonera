@@ -638,6 +638,7 @@ pub struct Window {
     pub visible: bool,
 }
 impl Window {
+    /// Opens the settings window and returns its handle, or focuses it when already open.
     pub fn open<S: 'static>(
         s: &mut S,
         tx: &mut rune::Tx,
@@ -645,15 +646,15 @@ impl Window {
         access: fn(&mut S) -> &mut Window,
         close: fn(&mut S, &mut rune::Tx),
         view: fn(&S, &mut rune::Cx<S>) -> El,
-    ) {
+    ) -> Option<rune::WindowHandle> {
         let state = access(s);
         if state.visible {
             tx.focus_window("settings");
-            return;
+            return None;
         }
         state.visible = true;
         state.choice.close();
-        tx.open_shared_window(window(title, view).on_close(close));
+        Some(tx.open_shared_window(window(title, view).on_close(close)))
     }
 }
 pub fn window<S: 'static>(

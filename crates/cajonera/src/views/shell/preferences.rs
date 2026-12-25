@@ -282,7 +282,7 @@ pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
     if s.shell.overlays.preferences.is_none() {
         return;
     }
-    rune_settings::Window::open(
+    let window = rune_settings::Window::open(
         s,
         tx,
         &t(if settings {
@@ -299,6 +299,9 @@ pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
         },
         |s, _| view(s, s.appearance()),
     );
+    if window.is_some() {
+        s.settings_window = window;
+    }
 }
 
 fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {

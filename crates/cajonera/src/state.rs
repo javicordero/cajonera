@@ -317,7 +317,9 @@ pub type PhotoProbeReply = rune::task::Reply<(PaneId, Vec<(PathBuf, u32, u32)>)>
 pub struct AppState {
     /// The main native window, set once it is up.
     pub window: Option<rune::WindowHandle>,
-    /// Whether that window was last asked to be transparent.
+    /// The Settings window opened last; only live while `shell.overlays.window.visible`.
+    pub settings_window: Option<rune::WindowHandle>,
+    /// Whether the main window was last asked to be transparent.
     pub window_transparent: bool,
     /// The opacity slider is being dragged: the native window must not change under it.
     pub opacity_dragging: bool,
@@ -867,6 +869,18 @@ impl AppState {
         if let Some(window) = &self.window {
             window.set_transparent(wanted);
             self.window_transparent = wanted;
+        }
+    }
+
+    /// Puts Settings back in front of the main window. A rebuilt native window opens above
+    /// every other one, which would leave Settings covered and out of reach.
+    pub fn raise_settings(&self) {
+        if self.shell.overlays.window.visible
+            && let Some(settings) = &self.settings_window
+            && !settings.raise()
+        {
+            // Raising without activating only exists on Windows and macOS.
+            settings.focus();
         }
     }
 

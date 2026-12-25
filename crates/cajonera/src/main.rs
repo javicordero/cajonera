@@ -69,8 +69,11 @@ fn main() {
     // Runs once after the first frame: config, session and the thumbnail pool
     // never gate the window opening.
     let updates = handle.clone();
+    let recreated = handle.clone();
     rune_updater::watch_boot!(app)
         .on_quit(|_, _| rune_updater::on_quit())
+        // Runs again whenever a transparency change rebuilds the native window.
+        .on_window(move |_| recreated.update(|state, _| state.raise_settings()))
         .on_ready(move |window| {
             let window = window.clone();
             let updates = updates.clone();
