@@ -106,11 +106,13 @@ fn selectable(item: &MenuItemView) -> bool {
 }
 
 /// One coordinate of the anchor rect: kept inside the window so the platform's wire
-/// clamping cannot shrink the rect to zero at the right or bottom edge.
+/// clamping cannot shrink the rect to zero at the right or bottom edge. The margin is
+/// two points, not one: at scales below 1 the window size in points can round up past
+/// the real window geometry.
 fn anchor_coord(value: f32, window_len: f32) -> f32 {
     let value = value.max(0.0);
-    if window_len > 1.0 {
-        value.min(window_len - 1.0)
+    if window_len > 2.0 {
+        value.min(window_len - 2.0)
     } else {
         value
     }
@@ -138,7 +140,8 @@ fn placement(point: Option<(f32, f32)>, size: (f32, f32), window: (f32, f32)) ->
         .gravity(PopupGravity::BottomRight),
         None => PopupPlacement::new(
             PopupAnchorRect::new(
-                (window.0 - 8.0).max(0.0),
+                // The rect's right edge, 1pt further, keeps the 8pt margin.
+                (window.0 - 9.0).max(0.0),
                 metrics::TAB_STRIP + metrics::TOOLBAR,
                 1.0,
                 1.0,
@@ -289,9 +292,9 @@ mod tests {
     #[test]
     fn point_menu_anchor_stays_1x1_at_the_window_edges() {
         // At (or past) the right/bottom edge the platform clamps the rect inside
-        // the parent geometry; starting one point in keeps its size positive.
+        // the parent geometry; starting two points in keeps its size positive.
         let at_edge = placement(Some((1100.0, 720.0)), (200.0, 300.0), (1100.0, 720.0));
-        assert_eq!(at_edge.anchor_rect().to_array(), [1099.0, 719.0, 1.0, 1.0]);
+        assert_eq!(at_edge.anchor_rect().to_array(), [1098.0, 718.0, 1.0, 1.0]);
 
         let negative = placement(Some((-5.0, -1.0)), (200.0, 300.0), (1100.0, 720.0));
         assert_eq!(negative.anchor_rect().to_array(), [0.0, 0.0, 1.0, 1.0]);
@@ -310,7 +313,7 @@ mod tests {
         assert_eq!(
             placement.anchor_rect().to_array(),
             [
-                1100.0 - 8.0,
+                1100.0 - 9.0,
                 metrics::TAB_STRIP + metrics::TOOLBAR,
                 1.0,
                 1.0
