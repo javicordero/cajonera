@@ -4,6 +4,9 @@
 //! builder because AppSpec has no `on_ready` field at the pinned Rune rev.
 
 #![forbid(unsafe_code)]
+// Release builds are GUI programs on Windows: no console window behind the app.
+// Debug builds keep the console for logs.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod drawer;
