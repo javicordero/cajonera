@@ -69,7 +69,7 @@
 
 - **Búsqueda por categorías**: sin índice, con miniaturas y teclado; busca en la carpeta o en sus subcarpetas.
 - **Marcadores web**: guarda enlaces en colecciones junto a tus carpetas.
-- **Vistas**: detalles, lista e iconos, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`).
+- **Vistas**: detalles, lista, iconos y columnas, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`).
 - **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
 - **A tu escritorio**: tema oscuro, claro o del sistema, en español e inglés.
 

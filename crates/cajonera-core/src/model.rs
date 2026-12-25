@@ -90,7 +90,7 @@ pub enum SortBy {
     Modified,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SortSpec {
     pub by: SortBy,
     pub dirs_first: bool,
@@ -157,6 +157,7 @@ pub enum ViewMode {
     List,
     Grid,
     Photos,
+    Columns,
 }
 
 #[derive(Clone, Debug)]

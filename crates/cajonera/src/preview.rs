@@ -90,7 +90,7 @@ impl Preview {
 }
 
 pub fn poll(state: &mut AppState, visible: bool) -> bool {
-    if !state.shell.inspector_open {
+    if !state.shell.inspector_open && crate::columns::preview_width(state).is_none() {
         state.preview = Preview::default();
         return false;
     }

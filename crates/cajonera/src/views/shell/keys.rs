@@ -7,7 +7,8 @@ use rune::PointerButton;
 /// to the listing instead of nowhere.
 pub(super) fn file_view_key(s: &AppState) -> String {
     let key = match s.files_pane().map(|files| files.mode()) {
-        Some(cajonera_core::ViewMode::List) => "files/list",
+        // The current column is the List view.
+        Some(cajonera_core::ViewMode::List | cajonera_core::ViewMode::Columns) => "files/list",
         Some(cajonera_core::ViewMode::Grid) => "files/grid",
         // Every visible pane mounts this view, so its key names the pane.
         Some(cajonera_core::ViewMode::Photos) => {
@@ -1378,7 +1379,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             }
             true
         }
-        Key::Command(c @ '1'..='4') if mods.cmd && mods.shift => {
+        Key::Command(c @ '1'..='5') if mods.cmd && mods.shift => {
             state.set_view_mode(toolbar::ViewMode::ALL[*c as usize - '1' as usize]);
             focus_file_view(state, tx);
             true

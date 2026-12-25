@@ -614,6 +614,21 @@ pub(super) fn inactive_files_view(
     appearance: theme::Appearance,
     narrow: bool,
 ) -> El {
+    let listing = inactive_listing(s, pane, appearance, narrow);
+    match s.files.get(&cajonera_core::PaneId(pane.id)) {
+        Some(files) if files.mode() == cajonera_core::ViewMode::Columns => {
+            files::columns::render(s, files.files(), files.entries(), pane.id, listing)
+        }
+        _ => listing,
+    }
+}
+
+fn inactive_listing(
+    s: &AppState,
+    pane: &PaneView,
+    appearance: theme::Appearance,
+    narrow: bool,
+) -> El {
     let p = appearance.palette();
     let id = cajonera_core::PaneId(pane.id);
     let Some(files) = s.files.get(&id) else {
@@ -643,7 +658,7 @@ pub(super) fn inactive_files_view(
         cajonera_core::ViewMode::Photos => {
             return files::photos::render(s, files.files(), files.entries(), pane.id, false);
         }
-        cajonera_core::ViewMode::List => {
+        cajonera_core::ViewMode::List | cajonera_core::ViewMode::Columns => {
             return inactive_list_view(files, pane.id, count, version, appearance);
         }
         cajonera_core::ViewMode::Details => {}
@@ -985,7 +1000,7 @@ fn activate_in_place(s: &mut AppState, pane: cajonera_core::PaneId, tx: &mut Tx)
                 &DETAILS_BAND,
                 files.density.details_row() / INACTIVE_DETAILS_ROW,
             ),
-            ViewMode::List => (
+            ViewMode::List | ViewMode::Columns => (
                 "files/list/viewport",
                 &LIST_BAND,
                 files.density.list_row() / INACTIVE_LIST_ROW,
@@ -1374,6 +1389,9 @@ pub(super) fn inactive_row(
     line = line
         .child(pane_drag_source(handle, pane, &entry.path))
         .child(el().grow(1.0));
+    if entry.kind.is_dir() && files.mode() == cajonera_core::ViewMode::Columns {
+        line = line.child(files::columns::chevron(&p));
+    }
     if details {
         line = line.child(row().w(96.0).justify_end().child(mono(
             size,

@@ -171,9 +171,15 @@ Each pane shows one of:
 | **Details** (default) | Virtualized table | Name (+ icon), Size, Type, Modified |
 | **List** | Virtualized single column | Icon, Name, right-aligned size |
 | **Icons** | Virtualized grid | Icon/thumbnail above a 2-line label |
+| **Columns** | Parent folders, the current folder and a preview side by side | Icon, Name, a chevron on folders |
 
-- Switch from the toolbar, the view menu, or `Ctrl+Shift+1`/`Ctrl+Shift+2`/`Ctrl+Shift+3`/`Ctrl+Shift+4` (Details/List/Icons/Photos) — shortcuts configurable.
+- Switch from the toolbar, the view menu, or `Ctrl+Shift+1`/`Ctrl+Shift+2`/`Ctrl+Shift+3`/`Ctrl+Shift+4`/`Ctrl+Shift+5` (Details/List/Icons/Columns/Photos) — shortcuts configurable.
 - View mode is per pane; the default for new panes comes from Settings.
+- **Columns**: the current folder is a normal list, with the same selection, keyboard, menus and drag and drop as List. Its parent folders sit on its left. On its right, a selected folder shows its contents, and a selected file shows its picture or icon, type, size, date and the start of its text.
+  - Columns are 232 px wide and the preview takes the rest. A narrow pane drops the farthest parents first, then the preview.
+  - Clicking an entry in another column makes that column's folder current with the entry selected. Double-click opens it; right-click selects it and opens its menu.
+  - `Left` goes to the parent folder, with the folder just left selected; `Right` enters the selected folder.
+  - Side columns are read off the UI thread. They are not watched for changes: they are checked again when the current folder is listed again.
 - Column widths (Details) are resizable by dragging the header edge and persist globally. Sorting by clicking a column header; the active column shows an arrow.
 - Rows/cells truncate with an ellipsis; tooltips show the full name. Long names in Icons view wrap to two lines then ellipsize.
 - Empty folder: centered "This folder is empty" with a "New folder" action.
@@ -182,6 +188,7 @@ Each pane shows one of:
 
 **Acceptance criteria**
 - Switching Details → Icons → List keeps the selection and the sorted order.
+- In Columns, `Left` then `Right` returns to the same folder.
 - A resized Details column keeps its width after restart.
 - An empty folder shows the empty state with a working "New folder" action.
 - A folder that cannot be read shows the error panel and Retry re-attempts the read.
@@ -722,7 +729,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `appearance.show_hidden` | bool | false | Default hidden-file visibility. |
 | `appearance.folder_sizes` | `off` \| `manual` \| `smart` | `manual` | Folder size calculation in Details and List. |
 | `appearance.folders_first` | bool | true | Group folders before files. |
-| `views.default_mode` | `details` \| `list` \| `icons` | `details` | View for new panes. |
+| `views.default_mode` | `details` \| `list` \| `icons` \| `columns` | `details` | View for new panes. |
 | `views.default_sort` | `name` \| `size` \| `type` \| `modified` | `name` | Sort key for new panes. |
 | `views.default_sort_direction` | `asc` \| `desc` | `asc` | Sort direction. |
 | `search.recursive_default` | bool | false | Start searches recursively. |
@@ -818,7 +825,7 @@ Explicitly **not** in v1:
 - Archive browsing/extraction (zip, tar, 7z) and virtual folders.
 - Content search (grep) and indexed search services.
 - Tags, labels, ratings, comments, color labels.
-- Miller/column view and tree view in the file pane.
+- Tree view in the file pane.
 - Batch rename.
 - Custom actions, plugins, scripting.
 - Built-in text editor or document viewer beyond the preview panel.
@@ -844,7 +851,6 @@ User-requested follow-ups, outside the normative specification above:
 - [x] Validate Cajonera on native Windows.
 - [ ] Network shares (deferred from v1, §13 Later list): browse and mount remote shares (e.g. SMB/SFTP) as first-class sidebar/pane locations.
 - [ ] Custom themes: support user-defined color palettes/theme files and a developer/terminal-style theme preset alongside Dark, Light and System.
-- [ ] Miller columns view (deferred from v1, §13): add an optional column-based view mode alongside Details, List, and Icons inside the file pane, displaying parent and current directory levels side by side with a preview/info column on the right.
 
 ---
 

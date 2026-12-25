@@ -354,7 +354,7 @@ Toolbar (one per pane):
 
 ## 3.4 File views
 
-View modes: **List**, **Details** (default), **Icons**.
+View modes: **List**, **Details** (default), **Icons**, **Columns**.
 
 | Metric | List | Details | Icons |
 |---|---:|---:|---:|
@@ -373,6 +373,8 @@ Details columns (default widths, resizable):
 - Modified: 160 (hidden below 760px).
 - Column header: 12/16 500 `text.secondary`; hover `text.primary`; sorted column `text.primary` + 12px arrow `color.accent`.
 - Row separators: none. Hover and selection only.
+
+Columns uses the List row metrics in 232px columns separated by 1px `border.subtle` lines. Folder rows end in a chevron. The folder that leads to the next column keeps a neutral fill; the accent selection appears only in the current column. The preview column takes the remaining width.
 
 Icon grid cell size = `icon + 44` in both dimensions (two-line label included):
 
@@ -1095,7 +1097,7 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 | Toggle preview | F11 |
 | Toggle selection (focused) | Space |
 | Toggle split view | F3 |
-| Views: details / list / icons | Ctrl+Shift+1 / Ctrl+Shift+2 / Ctrl+Shift+3 |
+| Views: details / list / icons / columns / photos | Ctrl+Shift+1 / 2 / 3 / 4 / 5 |
 | Focus first / second pane | Alt+1 / Alt+2 |
 | Icon size | Ctrl+= / Ctrl+- / Ctrl+0 |
 | Cycle regions | F6 / Shift+F6 |
@@ -1404,7 +1406,7 @@ Known implementation risks: the icon grid is app-assembled, not a kit widget; fi
 
 **In v1:** List / Details / Icons views with configurable icon size; tabs; split view (side-by-side default, stacked allowed); sidebar with places, bookmarks, devices, trash; breadcrumbs + editable path; on-demand search (this folder, optionally subfolders); context menus; preview/info panel; status bar + task center + toasts; trash; settings; properties; English and Spanish; dark and light themes.
 
-**Out of v1 (P1/P2):** Miller columns, gallery view, archive browsing, tags, command palette, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, multi-window.
+**Out of v1 (P1/P2):** gallery view, archive browsing, tags, command palette, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, multi-window.
 
 **Open decisions to validate with prototypes:**
 1. Preview panel on by default for the first run, or off? (Current spec: off, remembered.)

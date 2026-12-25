@@ -727,6 +727,7 @@
   "bookmarks.open_failed": "Could not open link: {{error}}",
   "bookmarks.back_to_files": "Back to Files",
   "view.mode.photos": "Photos",
+  "view.mode.columns": "Columns",
   "photos.jump_dates": "Jump to month or year",
   "photos.sort_hint": "Sort by modified date to show the months and years timeline",
   "photos.sort_by_date": "Sort by date",

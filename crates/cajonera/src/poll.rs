@@ -68,6 +68,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::devices::poll_blocking_job(state);
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::views::shell::keys::poll_terminal_job(state);
+    changed |= crate::columns::poll(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
     changed |= crate::files_drag::poll(state, tx);
     changed |= crate::drawer::poll(state, tx);
@@ -263,6 +264,7 @@ fn apply_config_defaults(state: &mut AppState) {
         cajonera_core::config::DefaultView::List => ViewMode::List,
         cajonera_core::config::DefaultView::Icons => ViewMode::Grid,
         cajonera_core::config::DefaultView::Photos => ViewMode::Photos,
+        cajonera_core::config::DefaultView::Columns => ViewMode::Columns,
     };
     let sort = sort_from_config(config);
     let hidden = config.appearance.show_hidden;
@@ -967,7 +969,7 @@ fn inspector_need_class(width: f32, scale: f32) -> Option<cajonera_core::ThumbCl
 }
 
 /// Queues a panel-sized thumbnail rendition for the selected image while the
-/// inspector is open.
+/// inspector is open or the Columns view shows its details.
 ///
 /// The file view requests the class covering its icon slot (20pt rows, or the
 /// grid icon), but the inspector draws the same pixels across the panel width
@@ -980,9 +982,17 @@ fn inspector_need_class(width: f32, scale: f32) -> Option<cajonera_core::ThumbCl
 /// (or was evicted, or whose key a class change cleared) is told apart
 /// through the pane pending map and thumbnail cache.
 fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
-    if !state.shell.inspector_open || !tx.window_visible() {
+    if !tx.window_visible() {
         return false;
     }
+    let panel = state
+        .shell
+        .inspector_open
+        .then_some(state.shell.inspector_width);
+    let column = crate::columns::preview_width(state);
+    let Some(width) = panel.into_iter().chain(column).reduce(f32::max) else {
+        return false;
+    };
     let Some(pane) = state.active_pane_id() else {
         return false;
     };
@@ -993,7 +1003,7 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
         return false;
     }
     let scale = tx.scale();
-    let Some(need) = inspector_need_class(state.shell.inspector_width, scale) else {
+    let Some(need) = inspector_need_class(width, scale) else {
         return false;
     };
     let Some(files) = state.files.get(&pane) else {
