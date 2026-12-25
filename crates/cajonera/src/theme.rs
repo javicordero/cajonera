@@ -448,6 +448,11 @@ impl Palette {
             self.accent_hover = accent_hover;
             self.accent_active = accent_active;
             self.text_on_accent = text_on_accent;
+            // The base hover and pressed fills carry the default lavender. Rebuild them from
+            // the chosen accent, below `accent_muted` so drop targets still stand out.
+            let (hover_t, active_t) = if is_dark { (0.12, 0.18) } else { (0.05, 0.10) };
+            self.surface_hover = self.surface.mix(accent, hover_t);
+            self.surface_active = self.surface.mix(accent, active_t);
             self.accent_muted = self.surface.mix(accent, if is_dark { 0.22 } else { 0.14 });
             self.selection = self.bg.mix(accent, if is_dark { 0.28 } else { 0.18 });
             self.focus_ring = accent_hover;
@@ -822,6 +827,62 @@ mod tests {
                 on_selection >= 4.5,
                 "{name}: text.primary on selection is {on_selection:.2}, needs 4.5"
             );
+        }
+    }
+
+    #[test]
+    fn hover_and_pressed_fills_follow_the_custom_accent() {
+        let blue = ThemeCustom {
+            accent: Some(Color::from_hex("#1489FF")),
+            ..ThemeCustom::default()
+        };
+        let light = LIGHT.with_custom(blue, false);
+        for fill in [light.surface_hover, light.surface_active] {
+            // The default lavender has less green than red; a blue accent has more.
+            assert!(fill.g > fill.r, "{fill} is not blue");
+        }
+        // Without an accent the design values stay.
+        let plain = LIGHT.with_custom(ThemeCustom::default(), false);
+        assert_eq!(plain.surface_hover, LIGHT.surface_hover);
+        assert_eq!(plain.surface_active, LIGHT.surface_active);
+    }
+
+    #[test]
+    fn custom_accents_keep_text_legible_on_hover_and_pressed_fills() {
+        for (name, base, is_dark) in [
+            ("dark", DARK, true),
+            ("dark_gray", DARK_GRAY, true),
+            ("light", LIGHT, false),
+        ] {
+            for hue in (0..360).step_by(15) {
+                for (s, l) in [(1.0, 0.5), (1.0, 0.1), (1.0, 0.9), (0.4, 0.5), (0.0, 0.5)] {
+                    let accent = hsl_to_rgb(hue as f32, s, l);
+                    let custom = ThemeCustom {
+                        accent: Some(accent),
+                        ..ThemeCustom::default()
+                    };
+                    let p = base.with_custom(custom, is_dark);
+                    for (what, a, b, floor) in [
+                        ("secondary on hover", p.text_secondary, p.surface_hover, 4.5),
+                        (
+                            "secondary on active",
+                            p.text_secondary,
+                            p.surface_active,
+                            4.5,
+                        ),
+                        ("muted on hover", p.text_muted, p.surface_hover, 4.0),
+                        ("muted on active", p.text_muted, p.surface_active, 3.5),
+                        ("hover vs surface", p.surface_hover, p.surface, 1.05),
+                        ("active vs hover", p.surface_active, p.surface_hover, 1.05),
+                    ] {
+                        let ratio = a.contrast_ratio(b);
+                        assert!(
+                            ratio >= floor,
+                            "{name}, accent {accent}: {what} is {ratio:.2}, needs {floor}"
+                        );
+                    }
+                }
+            }
         }
     }
 
