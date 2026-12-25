@@ -786,7 +786,9 @@ pub struct ThrowUi {
     pub sheet_image: Option<Pixels>,
     /// Tinted paper ball artwork for the active throw.
     pub ball_art: Option<Pixels>,
-    /// Long-lived overlay handle, created alongside the main window.
+    /// App handle used to lazily attach the overlay on first use.
+    pub app: Option<AppHandle<AppState>>,
+    /// Long-lived overlay handle, created lazily the first time Throw to Trash runs.
     pub overlay: Option<OverlayHandle<ThrowGame>>,
     /// Selection waiting for the throw outcome.
     pub pending: Option<PendingThrow>,
@@ -1101,10 +1103,10 @@ impl ThrowGame {
     }
 }
 
-/// Create the overlay before App::run and return its handle.
-pub fn create(app: &mut rune::App<AppState>) -> OverlayHandle<ThrowGame> {
-    let state = ThrowGame::new(app.handle());
-    app.overlay(overlay_spec(), state)
+/// Attach the overlay lazily on demand through the running app handle.
+pub fn create(app: &AppHandle<AppState>) -> OverlayHandle<ThrowGame> {
+    let app_for_game = app.clone();
+    app.overlay(move || (overlay_spec(), ThrowGame::new(app_for_game)))
 }
 
 fn overlay_spec() -> OverlaySpec<ThrowGame> {

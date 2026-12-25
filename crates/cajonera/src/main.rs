@@ -57,7 +57,7 @@ fn main() {
     {
         eprintln!("cajonera: could not apply the application icon: {error}");
     }
-    let mut app = rune::App::new(spec)
+    let app = rune::App::new(spec)
         .on_frame_presented(|_| {
             // Windowed runs exit through the platform quit path, so the marks printed
             // after `run()` never appear there: print them once on the first frame.
@@ -68,7 +68,6 @@ fn main() {
             }
         })
         .app_id("cajonera");
-    let throw_overlay = crate::throw::create(&mut app);
     let handle = app.handle();
     let menus = handle.clone();
     let app = app
@@ -92,10 +91,10 @@ fn main() {
             let window = window.clone();
             let updates = updates.clone();
             rune_updater::start(move || updates.update(|_, _| {}));
-            let throw_for_state = throw_overlay.clone();
+            let app_for_throw = handle.clone();
             handle.update(move |state, tx| {
                 state.window = Some(window);
-                state.throw.overlay = Some(throw_for_state);
+                state.throw.app = Some(app_for_throw);
                 if state.startup == state::Startup::Pending {
                     startup::start(state);
                     tx.request_poll();
@@ -134,8 +133,12 @@ fn report_launch_marks() {
     let Some(age) = rune::process_age() else {
         return;
     };
+    let now = std::time::Instant::now();
     for (name, at) in rune::marks::marks() {
-        let ms = age.saturating_sub(at.elapsed()).as_secs_f64() * 1000.0;
+        let ms = age
+            .saturating_sub(now.saturating_duration_since(at))
+            .as_secs_f64()
+            * 1000.0;
         println!("cajonera-mark {name} {ms:.3}");
     }
     for span in rune::marks::spans() {
