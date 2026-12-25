@@ -348,6 +348,12 @@ pub(super) fn pane_view(
         .clip_soft(0.0)
         .animate_layout()
         .frame_motion(rune::tok::motion::REFLOW)
+        .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
+            let room = toolbar::Room::for_width(rect[2]);
+            if s.pane_room.get(&id) != Some(&room) {
+                s.pane_room.insert(id, room);
+            }
+        })
         .transition(rune::Transition::opacity())
         .transition_motion(
             rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
@@ -414,6 +420,7 @@ pub(super) fn pane_view(
     view = view.child(toolbar::toolbar(
         &pane.toolbar,
         s.recursive_search,
+        s.pane_room.get(&id).copied().unwrap_or_default(),
         appearance,
     ));
     if !searching {
@@ -1380,8 +1387,8 @@ mod tests {
     use crate::views::shell::ShellView;
     use rune::{El, Env, Runtime};
 
-    fn test_view(state: &(AppState, ShellView), _cx: &mut rune::Cx<(AppState, ShellView)>) -> El {
-        view(&state.0, &state.1)
+    fn test_view(state: &AppState, _cx: &mut rune::Cx<AppState>) -> El {
+        view(state, &state.shell)
     }
 
     #[test]
@@ -1396,15 +1403,25 @@ mod tests {
                 // 432pt wide, narrower than the toolbar fixed-width search
                 // field plus the view switcher and overflow button.
                 let mut rt = Runtime::new(
-                    (AppState::default(), ShellView::sample()),
+                    AppState {
+                        shell: ShellView::sample(),
+                        ..AppState::default()
+                    },
                     test_view,
                     (1000.0, 760.0),
                     Env::new(true, 1.0),
                 );
-                let _ = rt.frame(0.0);
+                // The first layout measures the pane; the toolbar then folds to fit.
+                for i in 0..6 {
+                    let _ = rt.frame(0.2 * f64::from(i));
+                }
+                assert!(
+                    rt.presented("toolbar/views").is_none(),
+                    "folded into the menu"
+                );
                 let pane = rt.presented("pane/0").expect("pane").0;
                 let pane_right = pane[0] + pane[2];
-                for key in ["toolbar/views", "toolbar/overflow"] {
+                for key in ["breadcrumbs-row", "toolbar/overflow"] {
                     let rect = rt.presented(key).expect(key).0;
                     assert!(
                         rect[0] + rect[2] <= pane_right + 0.5,

@@ -344,6 +344,8 @@ pub struct AppState {
     pub drawer: crate::drawer::Drawer,
     /// Target pane currently hovered while dragging another pane to swap.
     pub drag_pane_hover: Option<PaneId>,
+    /// How much of its toolbar each pane has room for, from its last layout.
+    pub pane_room: HashMap<u32, crate::views::toolbar::Room>,
     /// Row clicked in a pane that then took the keyboard: a second click on it
     /// completes the double click the view swap would otherwise split.
     pub inactive_click: Option<(PaneId, PathBuf, std::time::Instant)>,

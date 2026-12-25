@@ -779,8 +779,8 @@ mod tests {
         on_big_stack(|| {
             let mut m = ShellView::sample();
             m.panes = vec![PaneView::sample(0, true), PaneView::sample(1, false)];
-            let mut rt = runtime(m, 1180.0);
-            rt.state.0.theme_mode = theme::ThemeMode::Light;
+            let mut rt = app_runtime(m);
+            rt.state.theme_mode = theme::ThemeMode::Light;
             let _ = rt.frame(0.0);
             assert!(rt.find("pane/0").is_some(), "first pane");
             assert!(rt.find("pane/1").is_some(), "second pane");
@@ -3775,6 +3775,78 @@ mod tests {
                 [a, a + 1, b - 1, b].map(path),
                 "{cols} columns"
             );
+        });
+    }
+
+    #[test]
+    fn the_path_never_slides_under_the_search_field() {
+        on_big_stack(|| {
+            let tree = TempTree::new("toolbar-room");
+            let dir = tree.path().join("Downloads").join("Programs");
+            for width in [1600.0_f32, 1180.0, 1050.0, 1000.0, 900.0, 860.0] {
+                for inspector in [false, true] {
+                    let mut state = drag_state(&dir, vec![entry(0, dir.join("a.txt"))]);
+                    state.shell.inspector_open = inspector;
+                    state.sync_shell();
+                    let mut rt = Runtime::new(state, app_view, (width, 760.0), Env::new(true, 1.0));
+                    for i in 0..6 {
+                        let _ = rt.frame(0.2 * f64::from(i));
+                    }
+                    let at = |key: &str| rt.presented(key).map(|r| r.0);
+                    let elements = rt.elements();
+                    let right = elements
+                        .iter()
+                        .filter(|el| {
+                            el.key
+                                .as_deref()
+                                .is_some_and(|key| key.starts_with("crumb/"))
+                        })
+                        .map(|el| el.target[0] + el.target[2])
+                        .fold(0.0, f32::max);
+                    let current = elements
+                        .iter()
+                        .find(|el| {
+                            el.key.as_deref().is_some_and(|key| {
+                                key.starts_with("crumb/") && key.ends_with("Programs")
+                            })
+                        })
+                        .expect("the current folder")
+                        .target;
+                    let search = at("toolbar/search/container").expect("search");
+                    at("toolbar/overflow").expect("overflow");
+                    assert!(
+                        right <= search[0],
+                        "{width}/{inspector}: {right} {search:?}"
+                    );
+                    assert!(current[2] >= 30.0, "{width}/{inspector}: {current:?}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn folding_the_toolbar_keeps_the_search_field_focused() {
+        on_big_stack(|| {
+            let tree = TempTree::new("toolbar-focus");
+            let mut rt = runtime_with(drag_state(tree.path(), Vec::new()));
+            let _ = rt.frame(0.1);
+            rt.update(|_, tx| tx.focus("toolbar/search", true));
+            let _ = rt.frame(0.2);
+            assert!(rt.find("toolbar/views").is_some());
+            rt.update(|s, _| {
+                s.shell.inspector_open = true;
+                s.sync_shell();
+            });
+            for i in 0..6 {
+                let _ = rt.frame(0.3 + 0.2 * f64::from(i));
+            }
+            assert!(rt.find("toolbar/views").is_none(), "the switcher folded");
+            let search = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("toolbar/search"))
+                .expect("search");
+            assert!(search.focused);
         });
     }
 
