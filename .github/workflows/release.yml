@@ -139,6 +139,7 @@ jobs:
           bash packaging/linux/build-deb.sh --skip-build
           bash packaging/linux/build-rpm.sh --skip-build
           bash packaging/linux/build-appimage.sh --skip-build
+          bash packaging/linux/check-appimage.sh
       - if: runner.os == 'Windows'
         name: Show dependent DLLs (VC++ redistributable check)
         continue-on-error: true

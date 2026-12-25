@@ -43,7 +43,7 @@ cargo build --release --locked -p cajonera
 .\packaging\build-installer.ps1 -SkipBuild
 ```
 
-The `.deb` and the `.rpm` install system-wide under `/usr` and update with the package manager; the tarball, Windows installer and signed updater channel are per-user managed installs; the AppImage is portable and updated by downloading a new file. The Windows installer is unsigned (SmartScreen may warn). See [Packaging](../packaging/README.md) for details.
+The `.deb` and the `.rpm` install system-wide under `/usr` and update with the package manager; the tarball, Windows installer and signed updater channel are per-user managed installs; the AppImage is portable and updates with AppImageUpdate or a compatible AppImage manager, or by downloading the new file. The Windows installer is unsigned (SmartScreen may warn). See [Packaging](../packaging/README.md) for details.
 
 ## Install the binary, desktop entry and icons
 

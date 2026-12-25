@@ -145,6 +145,7 @@ jobs:
           bash packaging/linux/build-deb.sh --skip-build
           bash packaging/linux/build-rpm.sh --skip-build
           bash packaging/linux/build-appimage.sh --skip-build
+          bash packaging/linux/check-appimage.sh
       - uses: actions/upload-artifact@v4
         with:
           name: cajonera-linux-packages
