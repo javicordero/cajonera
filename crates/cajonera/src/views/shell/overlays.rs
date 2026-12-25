@@ -1084,7 +1084,7 @@ pub(super) fn context_menu(
         520.0
     };
     let mut m = menu_surface(menu, appearance, Some(max_h), |index, item| {
-        let row = menu_item(item, appearance, index);
+        let row = menu_item(item, appearance, index, menu.has_checks());
         if item.separator {
             return row;
         }
@@ -1131,7 +1131,7 @@ const MENU_ITEM_PAD: f32 = 8.0;
 /// Item padding at the end edge: wider than the 10pt scroll bar strip, so the bar
 /// never covers a shortcut.
 const MENU_ITEM_PAD_END: f32 = 12.0;
-/// Leading slot for the check mark.
+/// Leading slot for the check mark, only in menus with a checked item.
 const MENU_CHECK_W: f32 = 11.0;
 
 /// The menu's opaque surface with its title and scrolling items, shared by the
@@ -1201,8 +1201,11 @@ pub(super) fn menu_size(menu: &MenuView) -> (f32, f32) {
         }
         height += metrics::SIDEBAR_ROW;
         let mut row = MENU_ITEM_PAD
-            + MENU_CHECK_W
-            + MENU_ITEM_PAD
+            + if menu.has_checks() {
+                MENU_CHECK_W + MENU_ITEM_PAD
+            } else {
+                0.0
+            }
             + width_of(&item.label, TYPE_BODY.rune())
             + MENU_ITEM_PAD_END;
         if let Some(shortcut) = &item.shortcut {
@@ -1218,8 +1221,14 @@ pub(super) fn menu_size(menu: &MenuView) -> (f32, f32) {
 }
 
 /// One menu row, without its press handler: the in-window menu and the native
-/// popup run against different state types.
-pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance, index: usize) -> El {
+/// popup run against different state types. `checks` keeps the labels aligned with
+/// the menu's checked items.
+pub(super) fn menu_item(
+    item: &MenuItemView,
+    appearance: theme::Appearance,
+    index: usize,
+    checks: bool,
+) -> El {
     let p = appearance.palette();
     if item.separator {
         return row()
@@ -1254,11 +1263,13 @@ pub(super) fn menu_item(item: &MenuItemView, appearance: theme::Appearance, inde
     if !item.enabled {
         row = row.disabled(true);
     }
-    row = row.child(if item.checked {
-        txt("✓", TYPE_MICRO, p.accent.ink())
-    } else {
-        el().size(MENU_CHECK_W, 14.0)
-    });
+    if checks {
+        row = row.child(if item.checked {
+            txt("✓", TYPE_MICRO, p.accent.ink())
+        } else {
+            el().size(MENU_CHECK_W, 14.0)
+        });
+    }
     row = row.child(
         txt(item.label.clone(), TYPE_BODY, fg.ink())
             .grow(1.0)

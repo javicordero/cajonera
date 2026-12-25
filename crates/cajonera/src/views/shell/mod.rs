@@ -209,6 +209,13 @@ pub struct MenuItemView {
     pub arg: Option<String>,
 }
 
+impl MenuView {
+    /// Whether the rows need room for a check mark.
+    pub(super) fn has_checks(&self) -> bool {
+        self.items.iter().any(|item| item.checked)
+    }
+}
+
 impl MenuItemView {
     /// An enabled, unchecked item.
     pub fn new(key: &str, label: impl Into<String>) -> Self {
@@ -3768,6 +3775,29 @@ mod tests {
                 [a, a + 1, b - 1, b].map(path),
                 "{cols} columns"
             );
+        });
+    }
+
+    #[test]
+    fn a_menu_reserves_the_check_column_only_when_it_has_a_check() {
+        on_big_stack(|| {
+            let label_x = |checked: bool| {
+                let (mut state, _, _) = state_with_files();
+                let mut menu = super::keys::context_menu_model(&state);
+                menu.items[0].checked = checked;
+                let label = menu.items[0].label.clone();
+                state
+                    .shell
+                    .overlays
+                    .open_menu(menu.clone(), Some((20.0, 20.0)), None);
+                let mut rt = runtime_with(state);
+                let _ = rt.frame(1.0);
+                let rect = menu_rect(&rt);
+                text_rect(&rt, &label)[0] - rect[0]
+            };
+            // 1pt border at most, 4pt menu padding, 8pt item padding.
+            assert!(label_x(false) <= 13.5, "{}", label_x(false));
+            assert!((label_x(true) - label_x(false) - 19.0).abs() < 8.0);
         });
     }
 

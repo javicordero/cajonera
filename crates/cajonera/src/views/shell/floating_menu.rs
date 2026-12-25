@@ -84,7 +84,7 @@ fn popup_view(s: &MenuPopup, _: &mut Cx<MenuPopup>) -> El {
     // The surface already has the menu's size, or less when the monitor is short:
     // fill it and let the items scroll.
     menu_surface(&s.menu, s.appearance, None, |index, item| {
-        let row = menu_item(item, s.appearance, index);
+        let row = menu_item(item, s.appearance, index, s.menu.has_checks());
         if !selectable(item) {
             return row;
         }
