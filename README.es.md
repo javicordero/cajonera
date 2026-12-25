@@ -12,10 +12,10 @@
 <p align="center">Gestor de archivos nativo para Linux y Windows · Pre-alfa · Proyecto #004 de <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.5.4"><img alt="Linux · 0.5.4" src="https://img.shields.io/badge/Linux-0.5.4-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.5.4"><img alt="Windows x64 · 0.5.4" src="https://img.shields.io/badge/Windows_x64-0.5.4-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.5.5"><img alt="Linux · 0.5.5" src="https://img.shields.io/badge/Linux-0.5.5-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.5.5"><img alt="Windows x64 · 0.5.5" src="https://img.shields.io/badge/Windows_x64-0.5.5-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.5.4.md"><img alt="Pre-alfa" src="https://img.shields.io/badge/Pre--alfa-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.5.5.md"><img alt="Pre-alfa" src="https://img.shields.io/badge/Pre--alfa-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -24,14 +24,14 @@
 <p align="center">
   <a href="#funciones-destacadas">Funciones</a> ·
   <a href="#my-pc-my-software">El proyecto</a> ·
-  <a href="#descargar-cajonera-054">Descargar</a> ·
+  <a href="#descargar-cajonera-055">Descargar</a> ·
   <a href="#rendimiento">Rendimiento</a> ·
   <a href="#instalar-con-ia">Instalar con IA</a> ·
   <a href="#instalación-manual">Instalación manual</a> ·
   <a href="#atajos">Atajos</a>
 </p>
 
-**Estado:** v0.5.4 es una versión previa a la 1.0, publicada para que la pruebes y me cuentes qué falla y qué echas en falta. [Abre una incidencia](https://github.com/javicordero/cajonera/issues/new) o escríbeme en [X](https://x.com/javicordero_dev).
+**Estado:** v0.5.5 es una versión previa a la 1.0, publicada para que la pruebes y me cuentes qué falla y qué echas en falta. [Abre una incidencia](https://github.com/javicordero/cajonera/issues/new) o escríbeme en [X](https://x.com/javicordero_dev).
 
 [![Cajonera en acción: carpetas que se asoman, un arrastre en cascada, cuatro paneles y una bola de papel a la papelera](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4)
 
@@ -93,19 +93,19 @@ Instalé un Arch Linux vacío y empecé a desarrollar cada aplicación que neces
 
 [Descubre My PC, My Software →](https://mypcmysoftware.com/)
 
-## Descargar Cajonera 0.5.4
+## Descargar Cajonera 0.5.5
 
 Linux requiere glibc 2.35 o posterior (Ubuntu 22.04 o más reciente). El instalador de Windows es por usuario y no está firmado, así que SmartScreen puede avisar.
 
 | Plataforma | Descarga directa |
 | --- | --- |
-| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.5.4/Cajonera-0.5.4-x64-setup.exe) |
-| Debian / Ubuntu amd64 | [Paquete (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.5.4/cajonera_0.5.4-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [Paquete (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.5.4/cajonera-0.5.4-1.x86_64.rpm) |
-| Linux x86_64 | [Instalación por usuario (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.5.4/Cajonera-0.5.4-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.5.4/Cajonera-0.5.4-x86_64.AppImage) |
+| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.5.5/Cajonera-0.5.5-x64-setup.exe) |
+| Debian / Ubuntu amd64 | [Paquete (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.5.5/cajonera_0.5.5-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [Paquete (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.5.5/cajonera-0.5.5-1.x86_64.rpm) |
+| Linux x86_64 | [Instalación por usuario (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.5.5/Cajonera-0.5.5-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.5.5/Cajonera-0.5.5-x86_64.AppImage) |
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.5.4/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.5.4.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.5.5/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.5.5.md)
 
 Todavía falta probarlo en un escritorio KDE Plasma real y en más equipos Windows: cualquier informe ayuda.
 
@@ -130,7 +130,7 @@ Para instalar desde el código en Linux, copia este bloque en un agente con acce
 
 ```text
 Instala Cajonera para mi usuario de Linux desde el repositorio público
-https://github.com/javicordero/cajonera (v0.5.4).
+https://github.com/javicordero/cajonera (v0.5.5).
 Comprueba los requisitos de docs/install.md: rustup selecciona Rust 1.100.1
 desde rust-toolchain.toml, y Linux necesita libxkbcommon, wayland y un
 controlador Vulkan que funcione. Usa una copia limpia y no uses sudo.
@@ -145,12 +145,12 @@ Dime cómo abrirlo o qué falta.
 
 ## Instalación manual
 
-Con los paquetes de Linux ya [descargados](#descargar-cajonera-054), ejecuta la orden de tu distribución. El `.rpm` no va firmado:
+Con los paquetes de Linux ya [descargados](#descargar-cajonera-055), ejecuta la orden de tu distribución. El `.rpm` no va firmado:
 
 ```sh
-sudo apt install ./cajonera_0.5.4-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.5.4-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.5.4-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.5.5-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.5.5-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.5.5-1.x86_64.rpm      # openSUSE
 ```
 
 Para compilarlo tú:
