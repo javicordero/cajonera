@@ -74,8 +74,8 @@ impl ThumbHost {
         }
     }
 
-    /// Request a thumbnail by path: the host stats the file off the UI thread and
-    /// derives the cache key from its metadata.
+    /// Request a thumbnail by path: the worker pool stats the file off both the UI
+    /// thread and the host forwarding loop, then derives the cache key from metadata.
     pub(crate) fn request_path(&self, source: PathBuf, class: ThumbClass, generation: Generation) {
         if let Some(intake) = &self.intake {
             let _ = intake.try_send(ThumbIntake::Path {
@@ -194,13 +194,9 @@ fn thumb_host(
                         class,
                         generation,
                     } => {
-                        // The stat happens here, never on the UI thread.
-                        if let Ok(metadata) = std::fs::metadata(&source)
-                            && metadata.is_file()
-                        {
-                            let key = ThumbKey::of(&source, &metadata, class);
-                            service.request(ThumbRequest::visible(key, source, class, generation));
-                        }
+                        // Metadata stat + key derivation run on the worker pool so slow
+                        // FUSE/network paths never stall result forwarding in this loop.
+                        service.request(ThumbRequest::visible_path(source, class, generation));
                     }
                     ThumbIntake::CancelBefore(_) => unreachable!(),
                 }
