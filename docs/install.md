@@ -7,14 +7,14 @@
 - **Rust toolchain 1.100.1.** It is pinned in `rust-toolchain.toml`; [rustup](https://rustup.rs/) installs and selects it automatically.
 - **Rune UI framework.** Fetched from git at the pinned rev by Cargo during the build (see [build.md](build.md)); no manual step.
 - **Linux:** `libxkbcommon` and `wayland` (the two `depends` declared by the Arch package, verified by real library load), plus a working Vulkan graphics driver.
-- **Windows x64:** MSVC toolchain and Windows SDK to build; Inno Setup 6 to make the installer. Native Windows validation is pending (see [build.md](build.md)).
+- **Windows x64:** MSVC toolchain and Windows SDK to build; Inno Setup 6 to make the installer. Native Windows validation is done (see [build.md](build.md)).
 
 ## What is verified today
 
 - Building and running from source (below).
 - Building the Arch package locally with `makepkg --nodeps` (below). It was never installed.
 - `packaging/install.sh` smoke-tested twice into a temporary prefix: idempotent. Not verified in a real desktop session.
-- Local Linux release packaging scripts for the tarball, `.deb`, `.rpm` and AppDir; Windows installer execution and native Windows integration remain pending (see [Packaging](../packaging/README.md)).
+- Local Linux release packaging scripts for the tarball, `.deb`, `.rpm` and AppDir; native Windows validation is done (see [Packaging](../packaging/README.md)).
 
 ## Build from source
 
