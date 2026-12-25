@@ -12,7 +12,7 @@ use rune::{El, Tx, el, row};
 /// ones it tracks today (`None`, `Busy`); attention and unread arrive with their
 /// producers.
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TabStatus {
     /// Nothing to report.
     #[default]
@@ -28,7 +28,7 @@ pub enum TabStatus {
 }
 
 /// One tab in the strip.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Hash)]
 pub struct TabView {
     /// Stable tab id; the element key is tab/<id>.
     pub id: String,
@@ -43,7 +43,7 @@ pub struct TabView {
 }
 
 /// The strip's state.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Hash)]
 pub struct TabStripView {
     /// Tabs in strip order.
     pub tabs: Vec<TabView>,

@@ -824,11 +824,25 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         return false;
     }
     let scale = tx.scale();
+    let active_pane = state.active_pane_id();
+    let inspector_pending = state
+        .shell
+        .inspector_open
+        .then(|| {
+            state
+                .preview
+                .image_request()
+                .map(|(generation, _, _)| generation)
+        })
+        .flatten();
     let panes = state.visible_panes();
     let mut queued = false;
     for pane in panes {
+        let pinned = (Some(pane) == active_pane)
+            .then_some(inspector_pending)
+            .flatten();
         let due = match state.files.get_mut(&pane) {
-            Some(files) => files.files_mut().thumb_scan_due(scale),
+            Some(files) => files.files_mut().thumb_scan_due_preserving(scale, pinned),
             None => continue,
         };
         if !due {
@@ -837,7 +851,10 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         let (class, wanted, cancel_stale) = match state.files.get_mut(&pane) {
             Some(files) => {
                 let class = files.files().wanted_thumb_class(scale);
-                let wanted = files.plan_thumb_requests(crate::views::files::THUMB_REQUEST_LIMIT);
+                let wanted = files.plan_thumb_requests_preserving(
+                    crate::views::files::THUMB_REQUEST_LIMIT,
+                    pinned,
+                );
                 let cancel_stale = files.files_mut().take_thumb_cancel_needed();
                 (class, wanted, cancel_stale)
             }
@@ -1784,6 +1801,52 @@ mod tests {
         // Maximum panel at 1x is capped by the largest class.
         assert_eq!(inspector_need_class(520.0, 1.0), Some(ThumbClass::Px512));
         assert_eq!(inspector_need_class(f32::NAN, 1.0), None);
+    }
+
+    #[test]
+    fn scrolling_away_preserves_pending_inspector_thumbnail() {
+        let mut state = state_with_pane();
+        state.shell.inspector_open = true;
+        state.shell.inspector_width = 320.0;
+        let entries: Vec<FileEntry> = (0..120)
+            .map(|i| image_entry(i, &format!("photo-{i}.png")))
+            .collect();
+        let selected_path = entries[0].path.clone();
+        {
+            let files = state.files_pane_mut();
+            files.set_entries(entries);
+            let (fs, entries) = files.split_mut();
+            fs.selection
+                .click(&selected_path, Default::default(), entries);
+            fs.set_visible(0..10);
+        }
+
+        let mut tx = Tx::default();
+        assert!(request_inspector_thumbnail(&mut state, &mut tx));
+        let (inspector_gen, inspector_path, _) =
+            state.preview.image_request().expect("inspector request");
+        assert_eq!(inspector_path, selected_path);
+        assert_eq!(
+            state
+                .files_pane()
+                .unwrap()
+                .files()
+                .pending_path(inspector_gen),
+            Some(selected_path.clone())
+        );
+
+        // Scroll far beyond the overscan margin of row 0.
+        state.files_pane_mut().files_mut().set_visible(100..110);
+        assert!(request_visible_thumbnails(&mut state, &mut tx));
+        assert_eq!(
+            state
+                .files_pane()
+                .unwrap()
+                .files()
+                .pending_path(inspector_gen),
+            Some(selected_path),
+            "inspector's pending 512px request must survive scrolling away"
+        );
     }
 
     #[test]

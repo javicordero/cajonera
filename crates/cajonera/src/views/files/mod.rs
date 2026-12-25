@@ -262,7 +262,14 @@ impl FilesState {
     /// Opens a scan when the visible window or the needed class changed.
     ///
     /// Returns whether a scan is due; `false` keeps the per-frame path empty.
+    #[cfg(test)]
     pub fn thumb_scan_due(&mut self, scale: f32) -> bool {
+        self.thumb_scan_due_preserving(scale, None)
+    }
+
+    /// Like [`Self::thumb_scan_due`], keeping `pinned` (such as an in-flight
+    /// inspector rendition) in `thumb_pending` when the view's icon class changes.
+    pub fn thumb_scan_due_preserving(&mut self, scale: f32, pinned: Option<Generation>) -> bool {
         let class = self.wanted_thumb_class(scale);
         if self.thumb_class != Some(class) {
             // A sharper bucket needs new decodes: forget the round's bookkeeping
@@ -272,7 +279,8 @@ impl FilesState {
             }
             self.thumb_class = Some(class);
             self.thumb_requested.clear();
-            self.thumb_pending.clear();
+            self.thumb_pending
+                .retain(|generation, _| Some(*generation) == pinned);
             self.thumb_keys.clear();
             self.visible_dirty = true;
         }
@@ -1303,12 +1311,19 @@ impl FilesPane {
     }
 
     /// Paths in the visible window that still need a thumbnail, at most `limit`.
-    ///
-    /// Prunes off-screen pending requests when the user scrolls away so workers
-    /// never waste time decoding scrolled-past tiles and re-visiting them later
-    /// re-requests cleanly. If more than `limit` visible tiles still need
-    /// thumbnails, `visible_dirty` stays set so the next poll queues the rest.
+    #[cfg(test)]
     pub fn plan_thumb_requests(&mut self, limit: usize) -> Vec<PathBuf> {
+        self.plan_thumb_requests_preserving(limit, None)
+    }
+
+    /// Like [`Self::plan_thumb_requests`], keeping `pinned` (such as an in-flight
+    /// inspector rendition registered in `thumb_pending`) from being pruned or
+    /// cancelled when the user scrolls away from the selected entry.
+    pub fn plan_thumb_requests_preserving(
+        &mut self,
+        limit: usize,
+        pinned: Option<Generation>,
+    ) -> Vec<PathBuf> {
         let range = self.visible_entries();
         let len = self.entries().len();
 
@@ -1328,9 +1343,9 @@ impl FilesPane {
                 .map(|entry| entry.path.as_path())
                 .collect();
             let had_pending = !self.files.thumb_pending.is_empty();
-            self.files
-                .thumb_pending
-                .retain(|_, path| keep_paths.contains(path.as_path()));
+            self.files.thumb_pending.retain(|generation, path| {
+                Some(*generation) == pinned || keep_paths.contains(path.as_path())
+            });
             self.files
                 .thumb_requested
                 .retain(|path| keep_paths.contains(path.as_path()));

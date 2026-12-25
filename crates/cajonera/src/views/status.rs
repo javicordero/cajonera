@@ -8,7 +8,7 @@ use crate::theme::{self, TYPE_MICRO, TYPE_MONO_SMALL, TYPE_SMALL};
 use rune::{El, Tx, el, row};
 
 /// A running operation, compacted for the status bar.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Hash)]
 pub struct OpProgressView {
     /// Operation id, for cancel.
     pub id: u64,
@@ -38,7 +38,7 @@ impl OpProgressView {
 }
 
 /// The status bar's state.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Hash)]
 pub struct StatusView {
     /// Entries in the active pane.
     pub items: u64,
