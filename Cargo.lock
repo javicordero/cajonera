@@ -650,7 +650,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cajonera"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "cajonera-core",
  "cajonera-winshare",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "cajonera-core"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "bstr",
  "cajonera-winshare",
@@ -728,7 +728,7 @@ dependencies = [
 
 [[package]]
 name = "cajonera-winshare"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "dunce",
  "windows",
