@@ -32,12 +32,20 @@ pub enum FsError {
     Busy { path: PathBuf },
     #[error("name too long: {path}")]
     NameTooLong { path: PathBuf },
-    #[error("I/O error at {path}")]
+    #[error("{}", format_io_error(path, source))]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
+}
+
+fn format_io_error(path: &std::path::Path, source: &std::io::Error) -> String {
+    if path.as_os_str().is_empty() {
+        format!("I/O error: {source}")
+    } else {
+        format!("I/O error at {}: {source}", path.display())
+    }
 }
 
 impl Clone for FsError {
@@ -540,4 +548,37 @@ pub enum UiEvent {
     },
     VolumesChanged(Vec<Volume>),
     Toast(Toast),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fs_error_io_display_includes_source() {
+        let with_path = FsError::Io {
+            path: PathBuf::from("/tmp/data"),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a folder cannot be copied or moved into itself",
+            ),
+        };
+        assert_eq!(
+            with_path.to_string(),
+            "I/O error at /tmp/data: a folder cannot be copied or moved into itself"
+        );
+        assert_eq!(with_path.clone().to_string(), with_path.to_string());
+
+        let without_path = FsError::Io {
+            path: PathBuf::new(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "restore from trash is not available",
+            ),
+        };
+        assert_eq!(
+            without_path.to_string(),
+            "I/O error: restore from trash is not available"
+        );
+    }
 }

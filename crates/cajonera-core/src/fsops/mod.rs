@@ -90,7 +90,7 @@ pub enum FsOpsError {
     RestoreUnavailable,
     #[error("no trash item for {0}")]
     TrashItemNotFound(PathBuf),
-    #[error("i/o error at {path}")]
+    #[error("i/o error at {path}: {source}")]
     Io {
         path: PathBuf,
         #[source]
