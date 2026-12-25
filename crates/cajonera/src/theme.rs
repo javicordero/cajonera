@@ -14,7 +14,7 @@ use cajonera_core::config::OPACITY_MIN;
 // ---------------------------------------------------------------------------
 
 /// An sRGB color with straight alpha, exactly as written in `docs/design.md`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Color {
     /// Red channel (sRGB, 0-255).
     pub r: u8,
@@ -302,7 +302,7 @@ palette! {
 }
 
 /// User color customizations applied on top of the base theme palette.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ThemeCustom {
     /// Optional user-selected accent color.
     pub accent: Option<Color>,
@@ -581,7 +581,7 @@ pub enum ThemeMode {
 }
 
 /// The resolved appearance after applying the system preference.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Appearance {
     /// Dark palette (ink).
     Dark,

@@ -21,10 +21,22 @@ pub enum ThumbPriority {
     Background,
 }
 
+/// Internal deduplication identity for queued and in-flight requests.
+///
+/// Keyed requests deduplicate by their precomputed [`ThumbKey`]; path-only
+/// requests (whose metadata is resolved on a worker) deduplicate by `(source, class)`.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum QueueKey {
+    Key(ThumbKey),
+    Path(PathBuf, ThumbClass),
+}
+
 /// One unit of thumbnail work.
 #[derive(Clone, Debug)]
 pub struct ThumbRequest {
-    pub key: ThumbKey,
+    /// Precomputed cache key, or `None` when a worker should stat `source` and
+    /// derive the key off the host thread.
+    pub key: Option<ThumbKey>,
     pub source: PathBuf,
     pub class: ThumbClass,
     pub generation: Generation,
@@ -32,7 +44,7 @@ pub struct ThumbRequest {
 }
 
 impl ThumbRequest {
-    /// A request for a row the user can see.
+    /// A request for a row the user can see, with a precomputed key.
     pub fn visible(
         key: ThumbKey,
         source: PathBuf,
@@ -40,7 +52,19 @@ impl ThumbRequest {
         generation: Generation,
     ) -> Self {
         Self {
-            key,
+            key: Some(key),
+            source,
+            class,
+            generation,
+            priority: ThumbPriority::Visible,
+        }
+    }
+
+    /// A visible request identified only by path; a worker resolves metadata and
+    /// derives [`ThumbKey`] without blocking the thumbnail host thread.
+    pub fn visible_path(source: PathBuf, class: ThumbClass, generation: Generation) -> Self {
+        Self {
+            key: None,
             source,
             class,
             generation,
@@ -56,11 +80,18 @@ impl ThumbRequest {
         generation: Generation,
     ) -> Self {
         Self {
-            key,
+            key: Some(key),
             source,
             class,
             generation,
             priority: ThumbPriority::Background,
+        }
+    }
+
+    pub(crate) fn queue_key(&self) -> QueueKey {
+        match self.key {
+            Some(key) => QueueKey::Key(key),
+            None => QueueKey::Path(self.source.clone(), self.class),
         }
     }
 }
@@ -80,11 +111,11 @@ pub enum PushOutcome {
 struct QueueState {
     visible: VecDeque<ThumbRequest>,
     background: VecDeque<ThumbRequest>,
-    queued: HashSet<ThumbKey>,
+    queued: HashSet<QueueKey>,
     /// Keys a worker has popped and is decoding right now.
-    in_flight: HashMap<ThumbKey, Generation>,
+    in_flight: HashMap<QueueKey, Generation>,
     /// Latest request that arrived while its key was in flight, replayed when needed.
-    waiters: HashMap<ThumbKey, ThumbRequest>,
+    waiters: HashMap<QueueKey, ThumbRequest>,
     cancelled: BTreeSet<Generation>,
     /// Every generation strictly below this one is stale (set on navigation).
     cancel_before: Option<Generation>,
@@ -107,7 +138,7 @@ impl QueueState {
             queue.retain(|request| {
                 let keep = !is_stale(request.generation);
                 if !keep {
-                    self.queued.remove(&request.key);
+                    self.queued.remove(&request.queue_key());
                 }
                 keep
             });
@@ -149,16 +180,14 @@ impl ThumbQueue {
         if state.closed || state.is_stale(request.generation) {
             return PushOutcome::DroppedStale;
         }
-        if state.queued.contains(&request.key) {
+        let qkey = request.queue_key();
+        if state.queued.contains(&qkey) {
             return PushOutcome::DroppedDuplicate;
         }
-        if state.in_flight.contains_key(&request.key) {
+        if state.in_flight.contains_key(&qkey) {
             // Same key is being decoded: keep the newest request as a waiter so the
             // result can be delivered to it (or replayed if the decode is cancelled).
-            let waiter = state
-                .waiters
-                .entry(request.key)
-                .or_insert_with(|| request.clone());
+            let waiter = state.waiters.entry(qkey).or_insert_with(|| request.clone());
             if request.generation >= waiter.generation {
                 *waiter = request;
             }
@@ -177,13 +206,13 @@ impl ThumbQueue {
                         .pop_front()
                         .or_else(|| state.visible.pop_front());
                     if let Some(evicted) = evicted {
-                        state.queued.remove(&evicted.key);
+                        state.queued.remove(&evicted.queue_key());
                     }
                 }
             }
         }
 
-        state.queued.insert(request.key);
+        state.queued.insert(qkey);
         match request.priority {
             ThumbPriority::Visible => state.visible.push_back(request),
             ThumbPriority::Background => state.background.push_back(request),
@@ -205,11 +234,12 @@ impl ThumbQueue {
                 .pop_back()
                 .or_else(|| state.background.pop_front())
             {
-                state.queued.remove(&request.key);
+                let qkey = request.queue_key();
+                state.queued.remove(&qkey);
                 if state.is_stale(request.generation) {
                     continue;
                 }
-                state.in_flight.insert(request.key, request.generation);
+                state.in_flight.insert(qkey, request.generation);
                 return Some(request);
             }
             if state.closed {
@@ -226,16 +256,20 @@ impl ThumbQueue {
     /// was cancelled) and a newer request is waiting for the same key, that request is
     /// re-queued so the work is not lost.
     pub fn finish(&self, key: ThumbKey, delivered: bool) -> Option<Generation> {
+        self.finish_key(&QueueKey::Key(key), delivered)
+    }
+
+    pub(crate) fn finish_key(&self, key: &QueueKey, delivered: bool) -> Option<Generation> {
         let mut state = self.state.lock();
-        let original = state.in_flight.remove(&key);
-        let waiter = state.waiters.remove(&key);
+        let original = state.in_flight.remove(key);
+        let waiter = state.waiters.remove(key);
         if !delivered {
             if let Some(waiter) = waiter
                 && !state.closed
                 && !state.is_stale(waiter.generation)
-                && !state.queued.contains(&key)
+                && !state.queued.contains(key)
             {
-                state.queued.insert(key);
+                state.queued.insert(key.clone());
                 match waiter.priority {
                     ThumbPriority::Visible => state.visible.push_back(waiter),
                     ThumbPriority::Background => state.background.push_back(waiter),
@@ -310,7 +344,7 @@ impl ThumbQueue {
     }
 
     pub fn contains(&self, key: ThumbKey) -> bool {
-        self.state.lock().queued.contains(&key)
+        self.state.lock().queued.contains(&QueueKey::Key(key))
     }
 }
 
@@ -334,9 +368,9 @@ mod tests {
         assert_eq!(queue.push(request(1, 1)), PushOutcome::Queued);
         assert_eq!(queue.push(request(2, 2)), PushOutcome::Queued);
         assert_eq!(queue.push(request(3, 3)), PushOutcome::Queued);
-        assert_eq!(queue.pop().unwrap().key, ThumbKey(3));
-        assert_eq!(queue.pop().unwrap().key, ThumbKey(2));
-        assert_eq!(queue.pop().unwrap().key, ThumbKey(1));
+        assert_eq!(queue.pop().unwrap().key, Some(ThumbKey(3)));
+        assert_eq!(queue.pop().unwrap().key, Some(ThumbKey(2)));
+        assert_eq!(queue.pop().unwrap().key, Some(ThumbKey(1)));
     }
 
     #[test]
@@ -346,8 +380,8 @@ mod tests {
         background.priority = ThumbPriority::Background;
         assert_eq!(queue.push(background), PushOutcome::Queued);
         assert_eq!(queue.push(request(1, 1)), PushOutcome::Queued);
-        assert_eq!(queue.pop().unwrap().key, ThumbKey(1));
-        assert_eq!(queue.pop().unwrap().key, ThumbKey(2));
+        assert_eq!(queue.pop().unwrap().key, Some(ThumbKey(1)));
+        assert_eq!(queue.pop().unwrap().key, Some(ThumbKey(2)));
     }
 
     #[test]
@@ -382,7 +416,7 @@ mod tests {
         queue.cancel_before(Generation(2));
         assert_eq!(queue.len(), 1);
         assert_eq!(queue.push(request(3, 1)), PushOutcome::DroppedStale);
-        assert_eq!(queue.pop().unwrap().key, ThumbKey(2));
+        assert_eq!(queue.pop().unwrap().key, Some(ThumbKey(2)));
     }
 
     #[test]
@@ -409,7 +443,7 @@ mod tests {
     fn in_flight_requests_are_deduplicated() {
         let queue = ThumbQueue::new(8);
         assert_eq!(queue.push(request(1, 1)), PushOutcome::Queued);
-        assert_eq!(queue.pop().unwrap().key, ThumbKey(1));
+        assert_eq!(queue.pop().unwrap().key, Some(ThumbKey(1)));
         assert_eq!(queue.in_flight_len(), 1);
         assert_eq!(queue.push(request(1, 1)), PushOutcome::DroppedDuplicate);
         assert_eq!(queue.len(), 0);

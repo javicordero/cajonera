@@ -1717,9 +1717,17 @@ impl AppState {
         let Some(directory) = self.pane(pane_id).map(|pane| pane.nav.current.clone()) else {
             return;
         };
-        let Some(overlay) = self.throw.overlay.clone() else {
-            self.push_toast(ToastLevel::Warning, t("throw.unavailable"));
-            return;
+        let overlay = match self.throw.overlay.clone() {
+            Some(overlay) => overlay,
+            None => {
+                let Some(app) = self.throw.app.clone() else {
+                    self.push_toast(ToastLevel::Warning, t("throw.unavailable"));
+                    return;
+                };
+                let overlay = crate::throw::create(&app);
+                self.throw.overlay = Some(overlay.clone());
+                overlay
+            }
         };
         if overlay.availability() == rune::Availability::Unavailable {
             self.push_toast(ToastLevel::Warning, t("throw.unavailable"));

@@ -200,14 +200,15 @@ impl ThumbService {
                 .name(format!("cajonera-thumb-{index}"))
                 .spawn(move || {
                     while let Some(request) = queue.pop() {
-                        let outcome =
+                        let qkey = request.queue_key();
+                        let resolved =
                             process_request(&request, &cache, &negative, &queue, &limits, render);
-                        let generation = queue.finish(request.key, outcome.is_some());
-                        if let (Some(outcome), Some(generation)) = (outcome, generation) {
+                        let generation = queue.finish_key(&qkey, resolved.is_some());
+                        if let (Some((key, outcome)), Some(generation)) = (resolved, generation) {
                             // Bounded result channel: a slow consumer loses results that
                             // will be re-requested when the row is visible again.
                             let _ = results.try_send(ThumbResult {
-                                key: request.key,
+                                key,
                                 class: request.class,
                                 generation,
                                 outcome,
@@ -270,7 +271,8 @@ impl Drop for ThumbService {
 }
 
 /// Decodes one request off the UI thread. Returns `None` when the work was
-/// cancelled and no result should be sent.
+/// cancelled (or a path-only request could not be stat'd as a regular file) and
+/// no result should be sent.
 fn process_request(
     request: &ThumbRequest,
     cache: &ThumbCache,
@@ -278,8 +280,7 @@ fn process_request(
     queue: &ThumbQueue,
     limits: &DecodeLimits,
     render: Renderer,
-) -> Option<ThumbOutcome> {
-    let key = request.key;
+) -> Option<(ThumbKey, ThumbOutcome)> {
     let class = request.class;
     let generation = request.generation;
 
@@ -287,10 +288,11 @@ fn process_request(
         return None;
     }
 
-    // stat/validate: the key embeds mtime+size, so a mismatch means the row is stale.
+    // stat/validate on the worker so slow FUSE/network mounts never stall the host thread.
     let metadata = match fs::metadata(&request.source) {
         Ok(metadata) => metadata,
         Err(error) => {
+            let key = request.key?;
             // A missing/unreadable source is remembered for the session so a visible
             // row does not retry it every frame; if the file changes it gets a new key.
             if matches!(
@@ -299,37 +301,46 @@ fn process_request(
             ) {
                 negative.insert(key);
             }
-            return Some(ThumbOutcome::Fallback(ThumbFallback::Failed));
+            return Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)));
         }
     };
     if !metadata.is_file() {
+        let key = request.key?;
         negative.insert(key);
-        return Some(ThumbOutcome::Fallback(ThumbFallback::Unsupported));
+        return Some((key, ThumbOutcome::Fallback(ThumbFallback::Unsupported)));
     }
+    let resolved_key = ThumbKey::of(&request.source, &metadata, class);
+    let key = match request.key {
+        Some(expected) if expected != resolved_key => {
+            return Some((expected, ThumbOutcome::Fallback(ThumbFallback::Stale)));
+        }
+        Some(expected) => expected,
+        None => resolved_key,
+    };
     let reads_partially = is_video_path(&request.source)
         || DocumentKind::of(&request.source).is_some_and(DocumentKind::reads_partially);
     if metadata.len() > limits.max_source_bytes && !reads_partially {
-        return Some(ThumbOutcome::Fallback(ThumbFallback::TooLarge));
-    }
-    if ThumbKey::of(&request.source, &metadata, class) != key {
-        return Some(ThumbOutcome::Fallback(ThumbFallback::Stale));
+        return Some((key, ThumbOutcome::Fallback(ThumbFallback::TooLarge)));
     }
 
     if negative.contains(key) {
-        return Some(ThumbOutcome::Fallback(ThumbFallback::Failed));
+        return Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)));
     }
 
     if let Some(bytes) = cache.get(key)
         && let Some((width, height, rgba)) = decode_png_rgba(&bytes, class)
     {
         let size = width.max(height);
-        return Some(ThumbOutcome::Ready {
-            bytes,
-            width,
-            height,
-            rgba,
-            size,
-        });
+        return Some((
+            key,
+            ThumbOutcome::Ready {
+                bytes,
+                width,
+                height,
+                rgba,
+                size,
+            },
+        ));
     }
 
     if queue.is_cancelled(generation) {
@@ -347,7 +358,7 @@ fn process_request(
             if !fs::metadata(&request.source).is_ok_and(|metadata| {
                 metadata.is_file() && ThumbKey::of(&request.source, &metadata, class) == key
             }) {
-                return Some(ThumbOutcome::Fallback(ThumbFallback::Stale));
+                return Some((key, ThumbOutcome::Fallback(ThumbFallback::Stale)));
             }
             if let Err(error) = cache.put(key, &thumb.bytes) {
                 tracing::debug!(%error, "could not write thumbnail cache");
@@ -360,27 +371,30 @@ fn process_request(
             } else if let Some(decoded) = decode_png_rgba(&thumb.bytes, class) {
                 decoded
             } else {
-                return Some(ThumbOutcome::Fallback(ThumbFallback::Failed));
+                return Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)));
             };
             let size = width.max(height);
-            Some(ThumbOutcome::Ready {
-                bytes: thumb.bytes,
-                width,
-                height,
-                rgba,
-                size,
-            })
+            Some((
+                key,
+                ThumbOutcome::Ready {
+                    bytes: thumb.bytes,
+                    width,
+                    height,
+                    rgba,
+                    size,
+                },
+            ))
         }
         Err(error) => match error {
             ThumbError::Cancelled => None,
-            ThumbError::Stale => Some(ThumbOutcome::Fallback(ThumbFallback::Stale)),
+            ThumbError::Stale => Some((key, ThumbOutcome::Fallback(ThumbFallback::Stale))),
             ThumbError::Unsupported => {
                 negative.insert(key);
-                Some(ThumbOutcome::Fallback(ThumbFallback::Unsupported))
+                Some((key, ThumbOutcome::Fallback(ThumbFallback::Unsupported)))
             }
             ThumbError::DimensionsTooLarge | ThumbError::SourceTooLarge => {
                 negative.insert(key);
-                Some(ThumbOutcome::Fallback(ThumbFallback::TooLarge))
+                Some((key, ThumbOutcome::Fallback(ThumbFallback::TooLarge)))
             }
             other => {
                 negative.insert(key);
@@ -389,7 +403,7 @@ fn process_request(
                     error = %other,
                     "thumbnail failed"
                 );
-                Some(ThumbOutcome::Fallback(ThumbFallback::Failed))
+                Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)))
             }
         },
     }
@@ -478,14 +492,15 @@ mod tests {
             }
             other => panic!("expected a thumbnail, got {other:?}"),
         }
-        assert!(super::super::cache::cache_path(&cache_root, request.key).exists());
+        let key = request.key.unwrap();
+        assert!(super::super::cache::cache_path(&cache_root, key).exists());
 
         // Second request hits the disk cache and produces the same ready event.
         assert_eq!(service.request(request.clone()), PushOutcome::Queued);
         let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(result.outcome, ThumbOutcome::Ready { .. }));
 
-        let cached = super::super::cache::cache_path(&cache_root, request.key);
+        let cached = super::super::cache::cache_path(&cache_root, key);
         let original = fs::read(&cached).unwrap();
         fs::write(&cached, &original[..original.len() - 1]).unwrap();
         assert_eq!(service.request(request), PushOutcome::Queued);
@@ -516,7 +531,7 @@ mod tests {
         )
         .unwrap();
         let request = request_for(&source, 1);
-        let key = request.key;
+        let key = request.key.unwrap();
         assert_eq!(service.request(request), PushOutcome::Queued);
         let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(
@@ -552,7 +567,43 @@ mod tests {
             ThumbOutcome::Fallback(ThumbFallback::Unsupported)
                 | ThumbOutcome::Fallback(ThumbFallback::Failed)
         ));
-        assert!(service.negative().contains(request.key));
+        assert!(service.negative().contains(request.key.unwrap()));
+        service.shutdown();
+    }
+
+    #[test]
+    fn path_request_resolves_key_on_worker() {
+        let dir = tempdir().unwrap();
+        let cache_root = dir.path().join("cache");
+        let source = dir.path().join("photo.png");
+        write_png(&source, 32, 16);
+        let expected_key =
+            ThumbKey::of(&source, &fs::metadata(&source).unwrap(), ThumbClass::Px128);
+
+        let (tx, rx) = crossbeam_channel::bounded(8);
+        let mut service = ThumbService::start(
+            &cache_root,
+            ThumbServiceConfig {
+                workers: 1,
+                ..ThumbServiceConfig::default()
+            },
+            tx,
+        )
+        .unwrap();
+
+        let request = ThumbRequest::visible_path(source, ThumbClass::Px128, Generation(5));
+        assert_eq!(service.request(request), PushOutcome::Queued);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(result.key, expected_key);
+        assert_eq!(result.generation, Generation(5));
+        assert!(matches!(
+            result.outcome,
+            ThumbOutcome::Ready {
+                width: 32,
+                height: 16,
+                ..
+            }
+        ));
         service.shutdown();
     }
 
@@ -617,7 +668,7 @@ mod tests {
             result.outcome,
             ThumbOutcome::Fallback(ThumbFallback::Failed)
         ));
-        assert!(service.negative().contains(request.key));
+        assert!(service.negative().contains(request.key.unwrap()));
         service.shutdown();
     }
 }

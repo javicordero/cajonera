@@ -5,13 +5,100 @@
 //! order. The comparator is a single pass, not a name sort followed by a key sort.
 
 use std::cmp::Ordering;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::time::SystemTime;
 
 use bstr::BStr;
 
-use crate::model::{EntryId, FileEntry, SortBy, SortSpec};
+use crate::events::MetaUpdate;
+use crate::model::{EntryId, EntryKind, FileEntry, SortBy, SortSpec};
 
 use super::cancel::Task;
+
+/// Compact sorting projection of a [`FileEntry`].
+///
+/// Keeps only the fields read during sorting (`id`, `name`, `kind`, `size`,
+/// `modified`, `mime`) so [`crate::core`] does not duplicate full `PathBuf`s,
+/// icon names or UI-only metadata in its per-pane listing slot.
+#[derive(Clone, Debug)]
+pub struct SortEntry {
+    pub id: EntryId,
+    pub name: OsString,
+    pub kind: EntryKind,
+    pub size: Option<u64>,
+    pub modified: Option<SystemTime>,
+    pub mime: Option<String>,
+}
+
+impl SortEntry {
+    pub fn from_entry(entry: &FileEntry) -> Self {
+        Self {
+            id: entry.id,
+            name: entry.name.clone(),
+            kind: entry.kind,
+            size: entry.size,
+            modified: entry.modified,
+            mime: entry.mime.as_ref().map(|m| m.mime.clone()),
+        }
+    }
+
+    pub fn apply_meta(&mut self, update: &MetaUpdate) {
+        self.size = update.size;
+        self.modified = update.modified;
+        self.mime = update.mime.as_ref().map(|m| m.mime.clone());
+    }
+}
+
+trait SortKey {
+    fn id(&self) -> EntryId;
+    fn name(&self) -> &OsStr;
+    fn kind(&self) -> EntryKind;
+    fn size(&self) -> Option<u64>;
+    fn modified(&self) -> Option<SystemTime>;
+    fn mime(&self) -> Option<&str>;
+}
+
+impl SortKey for FileEntry {
+    fn id(&self) -> EntryId {
+        self.id
+    }
+    fn name(&self) -> &OsStr {
+        &self.name
+    }
+    fn kind(&self) -> EntryKind {
+        self.kind
+    }
+    fn size(&self) -> Option<u64> {
+        self.size
+    }
+    fn modified(&self) -> Option<SystemTime> {
+        self.modified
+    }
+    fn mime(&self) -> Option<&str> {
+        self.mime.as_ref().map(|mime| mime.mime.as_str())
+    }
+}
+
+impl SortKey for SortEntry {
+    fn id(&self) -> EntryId {
+        self.id
+    }
+    fn name(&self) -> &OsStr {
+        &self.name
+    }
+    fn kind(&self) -> EntryKind {
+        self.kind
+    }
+    fn size(&self) -> Option<u64> {
+        self.size
+    }
+    fn modified(&self) -> Option<SystemTime> {
+        self.modified
+    }
+    fn mime(&self) -> Option<&str> {
+        self.mime.as_deref()
+    }
+}
 
 /// Natural, case-insensitive comparison of two names with a case-sensitive tiebreak.
 pub fn name_cmp(a: &OsStr, b: &OsStr) -> Ordering {
@@ -68,11 +155,11 @@ fn cmp_ignore_ascii_case(a: &[u8], b: &[u8]) -> Ordering {
 }
 
 /// Name order used for `SortBy::Name` and as the stable tiebreak of every key.
-fn name_key_cmp(a: &FileEntry, b: &FileEntry, natural: bool) -> Ordering {
+fn name_key_cmp<E: SortKey>(a: &E, b: &E, natural: bool) -> Ordering {
     if natural {
-        name_cmp(&a.name, &b.name)
+        name_cmp(a.name(), b.name())
     } else {
-        plain_name_cmp(&a.name, &b.name)
+        plain_name_cmp(a.name(), b.name())
     }
 }
 
@@ -105,6 +192,23 @@ pub fn sort_order_checked(
     spec: SortSpec,
     task: &Task,
 ) -> Option<Vec<EntryId>> {
+    sort_keys_checked(entries, spec, task)
+}
+
+/// Like [`sort_order_checked`], but operates on compact [`SortEntry`] keys.
+pub fn sort_entries_checked(
+    entries: &[SortEntry],
+    spec: SortSpec,
+    task: &Task,
+) -> Option<Vec<EntryId>> {
+    sort_keys_checked(entries, spec, task)
+}
+
+fn sort_keys_checked<E: SortKey>(
+    entries: &[E],
+    spec: SortSpec,
+    task: &Task,
+) -> Option<Vec<EntryId>> {
     if !task.is_current() {
         return None;
     }
@@ -112,7 +216,7 @@ pub fn sort_order_checked(
     if !task.is_current() {
         return None;
     }
-    Some(order.into_iter().map(|index| entries[index].id).collect())
+    Some(order.into_iter().map(|index| entries[index].id()).collect())
 }
 
 /// Stable sorted indices for `spec`.
@@ -120,7 +224,7 @@ pub fn sort_order_checked(
 /// One pass instead of "sort by name, then stable-sort by key": the key comparator falls
 /// back to name order, which is exactly the result of the two-pass stable sort, with half
 /// the comparisons. Entries with pending metadata sort last in both directions.
-fn sort_indices(entries: &[FileEntry], spec: SortSpec) -> Vec<usize> {
+fn sort_indices<E: SortKey>(entries: &[E], spec: SortSpec) -> Vec<usize> {
     let mut indices: Vec<usize> = (0..entries.len()).collect();
     indices.sort_by(|&a, &b| {
         compare(&entries[a], &entries[b], spec)
@@ -129,10 +233,10 @@ fn sort_indices(entries: &[FileEntry], spec: SortSpec) -> Vec<usize> {
     indices
 }
 
-fn compare(a: &FileEntry, b: &FileEntry, spec: SortSpec) -> Ordering {
+fn compare<E: SortKey>(a: &E, b: &E, spec: SortSpec) -> Ordering {
     if spec.dirs_first {
         // Directories first, regardless of direction.
-        let ordering = b.kind.is_dir().cmp(&a.kind.is_dir());
+        let ordering = b.kind().is_dir().cmp(&a.kind().is_dir());
         if ordering != Ordering::Equal {
             return ordering;
         }
@@ -146,14 +250,10 @@ fn compare(a: &FileEntry, b: &FileEntry, spec: SortSpec) -> Ordering {
                 ordering
             }
         }
-        SortBy::Size => compare_optional(a.size, b.size, spec.reverse),
-        SortBy::Modified => compare_optional(a.modified, b.modified, spec.reverse),
-        SortBy::Type => compare_optional(mime_key(a), mime_key(b), spec.reverse),
+        SortBy::Size => compare_optional(a.size(), b.size(), spec.reverse),
+        SortBy::Modified => compare_optional(a.modified(), b.modified(), spec.reverse),
+        SortBy::Type => compare_optional(a.mime(), b.mime(), spec.reverse),
     }
-}
-
-fn mime_key(entry: &FileEntry) -> Option<&str> {
-    entry.mime.as_ref().map(|mime| mime.mime.as_str())
 }
 
 /// `None` (pending metadata) always sorts last, in both directions; the stable name

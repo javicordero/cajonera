@@ -23,6 +23,48 @@ sixth launch. Not the target machine.
 The first frame is much slower than the 32-42 ms of the 2026-12-11 baseline
 below and exceeds its 100 ms budget. The cause has not been investigated.
 
+## 0.5.4 startup investigation and core pool check (2026-12-25)
+
+Same Windows development machine (Ryzen 7 7800X3D, RTX 4080 SUPER, Windows 11),
+release build with `rune/tooling`, `CAJONERA_LAUNCH_MARKS=1` +
+`RUNE_STARTUP_SPANS=1`, 6 warm windowed launches per scene via direct
+`Process.Start` (`UseShellExecute = false`) after one warm-up launch. Not the
+target HP Pavilion machine.
+
+### First-frame regression root cause
+
+Instrumenting `main()` before `app.run()` showed that launching a freshly built
+58 MiB binary through PowerShell `Start-Process` spent **213-340 ms before the
+first line of `main()` ran** (Windows AV/loader overhead on a new executable),
+which accounted for the 228-235 ms numbers recorded on 2026-12-24. Once warm
+and launched directly, `main()` enters at 8-9 ms and the first frame lands well
+within the 100 ms budget.
+
+Inside Cajonera's own pre-`run()` path, `crate::throw::create(&mut app)` took
+3.1-3.8 ms warm (6-21 ms cold), >80% of pre-`run()` app code, because it
+eagerly constructed an `OverlayHost` on every launch. Deferring it to lazy
+creation via `AppHandle::overlay(...)` on first use reduced `loop.built` from
+~16.2 ms to 12.0-12.1 ms warm. `report_launch_marks()` was also fixed to
+snapshot `Instant::now()` once instead of calling `at.elapsed()` inside the
+`println!` loop, eliminating backwards timestamp drift between printed marks.
+
+### Warm windowed startup (before vs after lazy throw overlay + shell `memo()`)
+
+| scene | `loop.built` p50 (range) | `frame.first.presented` p50 (range) | `input.ready` p50 (range) |
+|---|---|---|---|
+| `files` (before) | ~16.2 ms (15.6-16.4) | 46.4 ms (42.4-50.4) | 49.5 ms (46.7-54.3) |
+| `files` (after) | 12.1 ms (11.4-13.9) | 50.8 ms (50.2-52.2) | 53.3 ms (52.6-54.5) |
+| `large` (before) | ~16.2 ms | 44.9 ms (42.8-51.2) | 48.2 ms (45.8-54.9) |
+| `large` (after) | 12.0 ms (11.4-13.9) | 56.0 ms (53.5-70.3) | 58.7 ms (55.9-72.6) |
+
+### Real session thread count (bounded metadata Rayon pool)
+
+Replacing Rayon's global `available_parallelism()` pool in
+`crates/cajonera-core/src/fs/metadata.rs` (`fill_batch`) with a lazy bounded
+pool (2-4 threads, `cajonera-meta-*`) reduced idle real-session threads on this
+16-thread CPU from **49** (baseline) to **41** (RSS 129.0 MiB, private 123.6 MiB
+after 5 s settle).
+
 ## What was measured
 
 | Question | Measurement | Unit |

@@ -14,12 +14,12 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use parking_lot::Mutex;
 
-use crate::events::{MetaUpdate, UiEvent};
+use crate::events::UiEvent;
 use crate::fs::cancel::TaskGuard;
 use crate::fs::listing::{ListingEvent, ListingOptions, stream_directory};
-use crate::fs::sort::sort_order_checked;
+use crate::fs::sort::{SortEntry, sort_entries_checked};
 use crate::ids::{Generation, PaneId};
-use crate::model::{FileEntry, SortSpec};
+use crate::model::SortSpec;
 
 use super::{Config, CoreError, Shared};
 
@@ -30,8 +30,8 @@ const QUEUE_POLL: Duration = Duration::from_millis(50);
 struct ListingSlot {
     guard: TaskGuard,
     generation: Generation,
-    /// Entries of the current generation, indexed by `EntryId`.
-    entries: Arc<Vec<FileEntry>>,
+    /// Compact sort keys of the current generation, indexed by `EntryId`.
+    entries: Arc<Vec<SortEntry>>,
 }
 
 enum ListingJob {
@@ -206,7 +206,8 @@ fn run_listing(
                     if slot.generation != generation {
                         return false;
                     }
-                    Arc::make_mut(&mut slot.entries).extend(batch.iter().cloned());
+                    Arc::make_mut(&mut slot.entries)
+                        .extend(batch.iter().map(SortEntry::from_entry));
                 }
                 shared.send(UiEvent::ListingBatch {
                     pane,
@@ -223,12 +224,12 @@ fn run_listing(
                     if slot.generation != generation {
                         return false;
                     }
+                    let entries = Arc::make_mut(&mut slot.entries);
                     for update in &updates {
-                        if let Some(entry) =
-                            Arc::make_mut(&mut slot.entries).get_mut(update.id as usize)
+                        if let Some(entry) = entries.get_mut(update.id as usize)
                             && entry.id == update.id
                         {
-                            apply_meta(entry, update);
+                            entry.apply_meta(update);
                         }
                     }
                 }
@@ -296,7 +297,7 @@ fn run_sort(
     if !task.is_current() {
         return;
     }
-    if let Some(order) = sort_order_checked(&entries, sort, &task)
+    if let Some(order) = sort_entries_checked(&entries, sort, &task)
         && !shared.cancelled()
     {
         shared.send(UiEvent::Sorted {
@@ -305,14 +306,4 @@ fn run_sort(
             order,
         });
     }
-}
-
-fn apply_meta(entry: &mut FileEntry, update: &MetaUpdate) {
-    entry.size = update.size;
-    entry.modified = update.modified;
-    entry.mime = update.mime.clone();
-    if let Some(icon) = &update.icon {
-        entry.icon = icon.clone();
-    }
-    entry.meta = update.meta;
 }

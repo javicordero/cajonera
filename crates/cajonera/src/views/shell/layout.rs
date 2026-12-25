@@ -52,10 +52,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     }
 
     // The tab strip is always visible in v1, even with one tab (design §2.1).
+    let locale = crate::i18n::current();
     root = rune_updater::pill!(
         on_press,
         root,
-        crate::i18n::current() == crate::i18n::Locale::Es,
+        locale == crate::i18n::Locale::Es,
         p.accent.ink(),
         s.ops.is_empty(),
         |s: &mut AppState, tx: &mut rune::Tx| {
@@ -64,7 +65,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             }
         }
     );
-    root = root.child(tabs::tab_strip(&m.tabs, appearance));
+    root = root.child(rune::memo(
+        "tab-strip",
+        (&m.tabs, appearance, custom, locale),
+        || tabs::tab_strip(&m.tabs, appearance),
+    ));
 
     let mut body = row().key("shell/body").w_full().grow(1.0).min_h(0.0);
     if !m.sidebar_collapsed && !m.narrow {
@@ -102,7 +107,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         status.selected = summary.count;
         status.selected_size = summary.size;
     }
-    root = root.child(status::status_bar(&status, appearance));
+    root = root.child(rune::memo(
+        "status-bar",
+        (&status, appearance, custom, locale),
+        || status::status_bar(&status, appearance),
+    ));
 
     // Overlays, bottom to top.
     if m.narrow && m.sidebar_collapsed && m.sidebar_peek {

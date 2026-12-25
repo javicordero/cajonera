@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rayon::prelude::*;
 
@@ -80,16 +81,55 @@ pub fn fill_entry(entry: &FileEntry) -> MetaUpdate {
     fill_metadata(entry.id, &entry.path, entry.kind)
 }
 
-/// Fill one batch in parallel on the current rayon pool; `None` when the task went stale.
+/// Bounded worker pool for parallel `symlink_metadata` batches.
+///
+/// Avoids spinning up Rayon's global pool (`available_parallelism()` permanent threads)
+/// while keeping enough concurrency to saturate fast local NVMe/SSD stat queues.
+fn metadata_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = std::thread::available_parallelism()
+            .map_or(2, |n| n.get() / 2)
+            .clamp(2, 4);
+        match rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|index| format!("cajonera-meta-{index}"))
+            .build()
+        {
+            Ok(pool) => Some(pool),
+            Err(error) => {
+                tracing::warn!(%error, "could not start the metadata thread pool");
+                None
+            }
+        }
+    })
+    .as_ref()
+}
+
+/// Fill one batch in parallel on the bounded metadata pool; `None` when the task went stale.
 /// Failures are returned in [`MetaBatch::errors`], never dropped.
 pub fn fill_batch(items: &[MetaRef], task: &Task) -> Option<MetaBatch> {
     if !task.is_current() {
         return None;
     }
-    let results: Vec<(MetaUpdate, Option<EntryError>)> = items
-        .par_iter()
-        .map(|item| fill_metadata_inner(item.id, &item.path, item.kind))
-        .collect();
+    let results: Vec<(MetaUpdate, Option<EntryError>)> = if items.len() <= 1 {
+        items
+            .iter()
+            .map(|item| fill_metadata_inner(item.id, &item.path, item.kind))
+            .collect()
+    } else if let Some(pool) = metadata_pool() {
+        pool.install(|| {
+            items
+                .par_iter()
+                .map(|item| fill_metadata_inner(item.id, &item.path, item.kind))
+                .collect()
+        })
+    } else {
+        items
+            .iter()
+            .map(|item| fill_metadata_inner(item.id, &item.path, item.kind))
+            .collect()
+    };
     if !task.is_current() {
         return None;
     }
