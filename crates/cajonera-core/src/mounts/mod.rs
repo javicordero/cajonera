@@ -40,6 +40,43 @@ pub struct DiskSpace {
     pub removable: bool,
 }
 
+/// Whether `path` resides on a local filesystem safe for speculative scanning
+/// or read-ahead (rejects network mounts on Linux and UNC shares on Windows).
+///
+/// Blocking on Linux (reads `/proc/self/mountinfo`): call from a worker thread.
+#[cfg(target_os = "linux")]
+pub fn is_local_filesystem(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return false;
+    }
+    let Ok(mounts) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return false;
+    };
+    mountinfo::is_local_mount(path, &mounts)
+}
+
+/// Whether `path` resides on a local filesystem safe for speculative scanning
+/// or read-ahead (rejects network mounts on Linux and UNC shares on Windows).
+#[cfg(windows)]
+pub fn is_local_filesystem(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    if !path.is_absolute() {
+        return false;
+    }
+    !matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+    )
+}
+
+/// Whether `path` resides on a local filesystem safe for speculative scanning
+/// or read-ahead (rejects network mounts on Linux and UNC shares on Windows).
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn is_local_filesystem(path: &Path) -> bool {
+    path.is_absolute()
+}
+
 /// Snapshot of the user-facing mounted volumes, ready for `UiEvent::VolumesChanged`.
 ///
 /// Blocking (reads the mount table and stats every disk): call it from a worker
@@ -370,5 +407,13 @@ mod tests {
         assert_eq!(volumes[0].mount_point, Path::new("C:\\"));
         assert_eq!(volumes[1].total_bytes, Some(2000));
         assert!(volumes[1].removable);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unc_network_paths_are_rejected_on_windows() {
+        assert!(!is_local_filesystem(Path::new(r"\\server\share\photos")));
+        assert!(!is_local_filesystem(Path::new("relative\\path")));
+        assert!(is_local_filesystem(Path::new(r"C:\Users\test\Pictures")));
     }
 }

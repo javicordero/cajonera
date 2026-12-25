@@ -526,7 +526,10 @@ pub fn is_supported_image_ext(path: &Path) -> bool {
 /// Never follows symlinks (neither `dir` itself nor its entries), respects `show_hidden`,
 /// enforces the local-filesystem guard, and caps work at [`MAX_SCAN_ENTRIES`].
 pub fn sample_folder_images(dir: &Path, show_hidden: bool, cancel: &CancelToken) -> Vec<PathBuf> {
-    if cancel.is_cancelled() || !dir.is_absolute() || !is_local_filesystem(dir) {
+    if cancel.is_cancelled()
+        || !dir.is_absolute()
+        || !cajonera_core::mounts::is_local_filesystem(dir)
+    {
         return Vec::new();
     }
     let Ok(meta) = std::fs::symlink_metadata(dir) else {
@@ -587,44 +590,6 @@ pub fn sample_folder_images(dir: &Path, show_hidden: bool, cancel: &CancelToken)
         .take(MAX_HIGHLIGHTS)
         .map(|(_, path)| path)
         .collect()
-}
-
-/// Guards against scanning network/remote mounts on hover.
-#[cfg(target_os = "linux")]
-fn is_local_filesystem(path: &Path) -> bool {
-    let Ok(mounts) = std::fs::read_to_string("/proc/self/mountinfo") else {
-        return false;
-    };
-    local_mount(path, &mounts)
-}
-
-#[cfg(target_os = "linux")]
-fn local_mount(path: &Path, mounts: &str) -> bool {
-    cajonera_core::mounts::mountinfo::parse(mounts)
-        .into_iter()
-        .filter(|m| path.starts_with(&m.mount_point))
-        .max_by_key(|m| m.mount_point.as_os_str().len())
-        .is_some_and(|m| {
-            matches!(
-                m.fs_type.as_str(),
-                "ext4" | "xfs" | "btrfs" | "tmpfs" | "f2fs"
-            )
-        })
-}
-
-#[cfg(windows)]
-fn is_local_filesystem(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    !matches!(
-        path.components().next(),
-        Some(Component::Prefix(prefix))
-            if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
-    )
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-fn is_local_filesystem(path: &Path) -> bool {
-    path.is_absolute()
 }
 
 #[cfg(test)]
@@ -808,20 +773,5 @@ mod tests {
         hl.invalidate_path(pane, &img);
         assert!(hl.pixels_for(pane, &dir, None, false).is_empty());
         assert!(hl.caches.get(&pane).unwrap().get(&other_key).is_some());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn unc_network_paths_are_rejected_on_windows() {
-        assert!(!is_local_filesystem(Path::new(r"\\server\share\photos")));
-        assert!(is_local_filesystem(Path::new(r"C:\Users\test\Pictures")));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn remote_mounts_are_rejected_on_linux() {
-        let mounts = "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:7 / /mnt/nas rw - nfs host:/nas rw";
-        assert!(local_mount(Path::new("/home/user/Pictures"), mounts));
-        assert!(!local_mount(Path::new("/mnt/nas/photos"), mounts));
     }
 }

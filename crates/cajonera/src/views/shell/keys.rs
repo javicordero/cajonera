@@ -1097,23 +1097,30 @@ pub(super) fn open_terminal(s: &mut AppState) {
 
 /// Open a terminal in `dir` (a folder itself, or a file's parent), falling
 /// back to the active pane's directory when `target` is `None`.
+///
+/// Detection (scanning `PATH`), optional target stat, and process spawning run
+/// off the UI thread so the Rune thread never blocks on filesystem I/O.
 pub(super) fn open_terminal_at(s: &mut AppState, target: Option<&Path>) {
     let pane_dir = s
         .active_pane_id()
         .and_then(|pane| s.pane(pane))
         .map(|pane| pane.nav.current.clone());
-    let dir = target
-        .map(|path| {
-            if path.is_dir() {
-                path.to_path_buf()
-            } else {
+    let resolved = match target {
+        Some(path) => match s.entry_kind(path) {
+            Some(kind) if kind.is_dir() => Some((path.to_path_buf(), false)),
+            Some(_) => Some((
                 path.parent()
                     .map(Path::to_path_buf)
-                    .unwrap_or_else(|| path.to_path_buf())
-            }
-        })
-        .or(pane_dir);
-    let Some(dir) = dir else {
+                    .unwrap_or_else(|| path.to_path_buf()),
+                false,
+            )),
+            // Not in an in-memory listing (e.g. a sidebar entry): let the worker
+            // check whether the target is a directory before spawning.
+            None => Some((path.to_path_buf(), true)),
+        },
+        None => pane_dir.map(|dir| (dir, false)),
+    };
+    let Some((target_path, check_dir)) = resolved else {
         return;
     };
     let configured = s
@@ -1123,16 +1130,55 @@ pub(super) fn open_terminal_at(s: &mut AppState, target: Option<&Path>) {
         .map(str::to_owned);
     let terminal_env = std::env::var("TERMINAL").ok();
     let path_env = std::env::var("PATH").unwrap_or_default();
-    let Some(terminal) =
-        cajonera_core::terminal::detect(configured.as_deref(), terminal_env.as_deref(), &path_env)
-    else {
-        s.set_status(t("integration.terminal_missing"));
-        return;
-    };
-    let argv = terminal.argv(&dir);
-    if let Err(error) = cajonera_core::terminal::spawn(&argv, &dir) {
-        s.push_toast(format!("{}: {error}", t("ops.open_terminal")));
+    match rune::task::spawn_reply("open-terminal", s.wake.clone(), move || {
+        let dir = if check_dir && !target_path.is_dir() {
+            target_path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or(target_path)
+        } else {
+            target_path
+        };
+        let Some(terminal) = cajonera_core::terminal::detect(
+            configured.as_deref(),
+            terminal_env.as_deref(),
+            &path_env,
+        ) else {
+            return crate::state::TerminalOutcome::Missing;
+        };
+        let argv = terminal.argv(&dir);
+        match cajonera_core::terminal::spawn(&argv, &dir) {
+            Ok(_) => crate::state::TerminalOutcome::Launched,
+            Err(error) => crate::state::TerminalOutcome::Failed(error.to_string()),
+        }
+    }) {
+        Ok(task) => s.terminal_job = Some(task),
+        Err(error) => s.push_toast(format!("{}: {error}", t("ops.open_terminal"))),
     }
+}
+
+/// Poll the off-thread terminal launch worker and surface missing/failed feedback.
+pub(crate) fn poll_terminal_job(s: &mut AppState) -> bool {
+    let Some(mut task) = s.terminal_job.take() else {
+        return false;
+    };
+    let Some(result) = task.take() else {
+        s.terminal_job = Some(task);
+        return false;
+    };
+    match result {
+        Ok(crate::state::TerminalOutcome::Launched) => {}
+        Ok(crate::state::TerminalOutcome::Missing) => {
+            s.set_status(t("integration.terminal_missing"));
+        }
+        Ok(crate::state::TerminalOutcome::Failed(error)) => {
+            s.push_toast(format!("{}: {error}", t("ops.open_terminal")));
+        }
+        Err(error) => {
+            s.push_toast(format!("{}: {error}", t("ops.open_terminal")));
+        }
+    }
+    true
 }
 
 /// Whether a modal or transient owns input, so window-level navigation
