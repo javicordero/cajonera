@@ -396,7 +396,7 @@ Grid container padding 12, gap 4, cell padding 5. Grid names use two 12/16 lines
 | Conflict dialog | 560 wide | Side-by-side file comparison. |
 | Context menu | 240–320 wide | Padding 4, item 28. |
 | Task center popover | 360 wide, max 420 high | Anchored above the status bar, right. |
-| Toast | 320 wide | Bottom-right, 16 margin, gap 8, max 3. |
+| Toast | Fits its text, max 360 wide | Bottom-right, 16 margin, gap 8, max 3. |
 | Tooltip | max 320 wide | 12/16, padding 6 8. |
 | Sidebar peek | 280 wide | Overlay with scrim at 40%. |
 
@@ -881,11 +881,11 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 
 ## 5.15 Toast
 
-- 320px wide, padding 10 12, radius 8, `surface.overlay`, 1px border, shadow.3, bottom-right 16px margin, stack gap 8, max 3 visible.
-- Layout: status icon 16, title 13/18 500, message 12/16 `text.secondary`, optional action link right, close 16.
-- Enter: slide up 8px + fade, 140ms; exit: fade 90ms.
-- Duration: success/info 4s; warning 8s; error persists until dismissed. Hover pauses the timer.
-- Status icon color: success/warning/danger/info tokens.
+- As wide as its text, up to 360px; longer messages wrap. Padding 8 12, radius 8, `surface.overlay`, 1px border, soft shadow (0 8px 24px `color.shadow`, 15% in light and 60% in dark).
+- Bottom-right, 16px margin, right-aligned stack, gap 8, max 3 visible. With the drawer open the stack sits above it, so it never covers its buttons.
+- One row, centered, gap 10: status icon 16, message 13/18, optional Undo as 13/18 500 text in `accent`, close 14 in `text.muted`.
+- Status icon: info (circle, i), success (circle, check), warning (circle, exclamation mark) and error (triangle), in the info/success/warning/danger tokens.
+- Duration, each toast on its own: info and success 3.5s; warnings, errors and toasts with Undo 7s. The close button ends it sooner.
 
 ## 5.16 Task center and progress
 
