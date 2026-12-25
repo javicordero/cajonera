@@ -17,7 +17,7 @@
 
 - rustup with the MSVC toolchain, the Visual Studio C++ build tools and the Windows SDK (its `rc.exe` embeds the executable icon when present).
 - Inno Setup 6 for the per-user installer (`packaging/build-installer.ps1`).
-- Windows x64 build/package support exists alongside the Linux target; native validation of Windows integration remains pending, and the product target is Linux.
+- Windows x64 build/package support exists alongside the Linux target, and native Windows validation is done; the primary product target remains Linux.
 
 ## Clone
 

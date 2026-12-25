@@ -23,8 +23,7 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   `Cargo.toml`. No mezcles URLs ni revisiones.
 - Objetivo principal: Arch Linux + KDE Plasma + Wayland. Windows x64 también
   es objetivo de compilación y empaquetado (instalador Inno por usuario); la
-  integración nativa de Windows sigue pendiente de validar en una máquina
-  física y v1 no diseña aún esa capa.
+  validación nativa en Windows ya está realizada.
 - Hay workflows de CI y release en `.github/workflows/`; las puertas locales se
   ejecutan a mano. No afirmes que CI esté en verde sin una ejecución real.
 

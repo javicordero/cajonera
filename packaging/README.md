@@ -227,8 +227,7 @@ On WSL2 Arch Linux (x86_64), using the files in this repo:
   validation with the MSVC target and Inno Setup remains pending.
 
 Not verified: runtime behavior on a real Plasma/Wayland session, visual
-icon/desktop appearance, the Windows installer/executable on a real Windows
-machine, and publishing (AUR or repo).
+icon/desktop appearance, and publishing (AUR or repo).
 
 ## Pending
 
@@ -236,5 +235,3 @@ machine, and publishing (AUR or repo).
 - Real upstream URL and a source tarball (or switch to `-git`).
 - Real checksum via `makepkg -g`.
 - Visual check on Plasma: icon resolution, window class/app_id, menu entry.
-- Native Windows validation of the installer, icon, permissions, attributes,
-  associations and drives.
