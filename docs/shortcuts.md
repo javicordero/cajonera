@@ -131,8 +131,8 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | View: Details | `Ctrl+Shift+1` | toolbar | — | v1 | |
 | View: List | `Ctrl+Shift+2` | toolbar | — | v1 | |
 | View: Icons | `Ctrl+Shift+3` | toolbar | — | v1 | |
-| View: Photos | `Ctrl+Shift+4` | toolbar | — | v1 | |
-| View: Columns | `Ctrl+Shift+5` | toolbar | — | v1 | `←` goes to the parent folder and `→` enters the selected folder. |
+| View: Columns | `Ctrl+Shift+4` | toolbar | — | v1 | `←` goes to the parent folder and `→` enters the selected folder. |
+| View: Photos | `Ctrl+Shift+5` | toolbar | — | v1 | |
 | Sort by column | not bound | header click | — | later | Clicking a column header sorts in v1; a keyboard sort menu is later. |
 
 > Notes for the Vim preset column: it is a **proposal for a later preset**, not part of v1. The final preset will be specified when it is scheduled.

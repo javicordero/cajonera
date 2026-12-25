@@ -173,7 +173,7 @@ Each pane shows one of:
 | **Icons** | Virtualized grid | Icon/thumbnail above a 2-line label |
 | **Columns** | Parent folders, the current folder and a preview side by side | Icon, Name, a chevron on folders |
 
-- Switch from the toolbar, the view menu, or `Ctrl+Shift+1`/`Ctrl+Shift+2`/`Ctrl+Shift+3`/`Ctrl+Shift+4`/`Ctrl+Shift+5` (Details/List/Icons/Photos/Columns) — shortcuts configurable.
+- Switch from the toolbar, the view menu, or `Ctrl+Shift+1`/`Ctrl+Shift+2`/`Ctrl+Shift+3`/`Ctrl+Shift+4`/`Ctrl+Shift+5` (Details/List/Icons/Columns/Photos) — shortcuts configurable.
 - View mode is per pane; the default for new panes comes from Settings.
 - **Columns**: the current folder is a normal list, with the same selection, keyboard, menus and drag and drop as List. Its parent folders sit on its left. On its right, a selected folder shows its contents, and a selected file shows its picture or icon, type, size, date and the start of its text.
   - Columns are 232 px wide and the preview takes the rest. A narrow pane drops the farthest parents first, then the preview.
