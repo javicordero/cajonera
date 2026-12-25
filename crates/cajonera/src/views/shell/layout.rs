@@ -107,6 +107,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         status.selected = summary.count;
         status.selected_size = summary.size;
     }
+    status.recovered_tasks = s.recovered_operations().len() as u32;
     root = root.child(rune::memo(
         "status-bar",
         (&status, appearance, custom, locale),

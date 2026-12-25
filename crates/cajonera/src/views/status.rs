@@ -62,6 +62,8 @@ pub struct StatusView {
     pub zoom_percent: Option<u32>,
     /// Running and queued tasks.
     pub tasks: u32,
+    /// Interrupted operations recovered from a previous run.
+    pub recovered_tasks: u32,
     /// Items in the trash, while the trash is shown.
     pub trash_count: Option<u64>,
     /// Transient inline message (an error keeps the listing visible).
@@ -94,6 +96,7 @@ impl StatusView {
             read_only: false,
             zoom_percent: Some(100),
             tasks: 3,
+            recovered_tasks: 0,
             trash_count: None,
             message: None,
             narrow: false,
@@ -180,6 +183,8 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
                 .label(t("nav.sidebar.trash")),
         );
     }
+    let has_recovered = m.recovered_tasks > 0;
+    let total_tasks = m.tasks.saturating_add(m.recovered_tasks);
     right = right.child(
         row()
             .key("status/tasks")
@@ -200,15 +205,29 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
                 s.shell.overlays.task_center = !s.shell.overlays.task_center;
             })
             .child(super::glyph(
-                &icons::TASK,
+                if has_recovered && m.tasks == 0 {
+                    &icons::WARNING
+                } else {
+                    &icons::TASK
+                },
                 12.0,
                 if m.tasks > 0 {
                     p.accent.ink()
+                } else if has_recovered {
+                    p.warning.ink()
                 } else {
                     p.text_muted.ink()
                 },
             ))
-            .child(txt(m.tasks.to_string(), TYPE_MICRO, p.text_secondary.ink())),
+            .child(txt(
+                total_tasks.to_string(),
+                TYPE_MICRO,
+                if has_recovered && m.tasks == 0 {
+                    p.warning.ink()
+                } else {
+                    p.text_secondary.ink()
+                },
+            )),
     );
 
     row()

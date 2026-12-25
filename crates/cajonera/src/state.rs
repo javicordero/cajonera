@@ -32,7 +32,9 @@ use crate::theme::ThemeMode;
 use crate::views::breadcrumbs::{BreadcrumbsView, PathEdit, Segment};
 use crate::views::files::grid::IconSize;
 use crate::views::files::{FilesHost, FilesPane, FilesState, ListingUi};
-use crate::views::shell::{PaneContent, PaneLoadState, PaneView, ShellView, ToastView};
+use crate::views::shell::{
+    PaneContent, PaneLoadState, PaneView, ShellView, ToastAction, ToastView,
+};
 use crate::views::tabs::{TabStatus, TabView};
 use crate::views::toolbar::{SearchField, SearchState, ToolbarView, ViewMode as ToolbarViewMode};
 
@@ -1973,16 +1975,15 @@ impl AppState {
         if recovery.is_empty() {
             return;
         }
-        let path = self
-            .paths
-            .as_ref()
-            .map(|paths| paths.journal_dir().display().to_string())
-            .unwrap_or_default();
+        let count = recovery.ops.len() as u64;
+        self.journal_recovery = Some(recovery);
         self.push_toast(
             ToastLevel::Warning,
-            t_args("session.interrupted", &[("path", path)]),
+            crate::i18n::plural("journal.recovered_toast", count),
         );
-        self.journal_recovery = Some(recovery);
+        if let Some(toast) = self.shell.overlays.toasts.last_mut() {
+            toast.offer_action(ToastAction::ReviewJournal);
+        }
     }
 
     /// Operations recovered from the previous run, for the task panel.
@@ -2007,6 +2008,33 @@ impl AppState {
             .as_ref()
             .map(|recovery| recovery.ops.iter().map(|op| op.pending_renames.len()).sum())
             .unwrap_or(0)
+    }
+
+    /// Whether any recovered operation has leftover temp files or pending renames
+    /// that require explicit confirmation before clearing.
+    pub fn journal_has_leftovers(&self) -> bool {
+        !self.journal_cleanup_candidates().is_empty() || self.journal_pending_renames() > 0
+    }
+
+    /// Clear recovered journals directly when there are no leftover temporary files
+    /// or pending renames to review. Returns how many journals were cleared.
+    pub fn dismiss_journal_recovery(&mut self) -> usize {
+        if self.journal_has_leftovers() {
+            return 0;
+        }
+        self.journal_cleanup_pending = false;
+        let Some(recovery) = self.journal_recovery.take() else {
+            return 0;
+        };
+        let mut cleared = 0;
+        if let Some(paths) = &self.paths {
+            for op in &recovery.ops {
+                if Journal::clear(paths.state_dir(), op.id).is_ok() {
+                    cleared += 1;
+                }
+            }
+        }
+        cleared
     }
 
     /// Ask to clean the recovered leftovers; the UI must confirm first.
@@ -3857,6 +3885,99 @@ mod tests {
         assert_eq!(cleared, 0, "no state directory is wired in this state");
         assert!(!leftover.exists());
         assert!(state.recovered_operations().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn dismiss_journal_recovery_clears_clean_records_only() {
+        let root = std::env::temp_dir().join(format!(
+            "cajonera-dismiss-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        let paths = cajonera_core::config::Paths::with_roots(
+            root.join("config"),
+            root.join("state"),
+            root.join("cache"),
+        );
+        let op_id = cajonera_core::OpId(9);
+        {
+            let mut journal =
+                cajonera_core::fsops::Journal::open(paths.state_dir(), op_id).expect("journal");
+            let request = cajonera_core::FsOpRequest {
+                sources: vec![root.join("a.txt")],
+                destination: cajonera_core::Destination::IntoDir(root.clone()),
+                kind: cajonera_core::OpKind::Copy,
+                options: Default::default(),
+            };
+            journal.record(&cajonera_core::fsops::JournalRecord::start(
+                op_id,
+                &request.kind,
+                &request,
+                None,
+                None,
+            ));
+        }
+
+        // With leftovers present, direct dismiss refuses to act.
+        let leftover = root.join(".cajonera-9.tmp");
+        std::fs::write(&leftover, b"partial").unwrap();
+        let mut with_leftover = AppState {
+            paths: Some(paths.clone()),
+            ..AppState::default()
+        };
+        with_leftover.install_journal_recovery(cajonera_core::fsops::JournalRecovery {
+            ops: vec![cajonera_core::fsops::RecoveredOp {
+                id: op_id,
+                finished: false,
+                kind: "Copy".to_owned(),
+                sources: Vec::new(),
+                destination: None,
+                files_total: None,
+                bytes_total: None,
+                started_at_unix_ms: 0,
+                leftover_temps: vec![leftover.clone()],
+                pending_renames: Vec::new(),
+            }],
+            max_op_id: 9,
+        });
+        assert!(with_leftover.journal_has_leftovers());
+        assert_eq!(with_leftover.dismiss_journal_recovery(), 0);
+        assert_eq!(with_leftover.recovered_operations().len(), 1);
+        assert!(leftover.exists());
+
+        // Without leftovers or pending renames, direct dismiss clears the journal file.
+        let mut clean = AppState {
+            paths: Some(paths.clone()),
+            ..AppState::default()
+        };
+        clean.install_journal_recovery(cajonera_core::fsops::JournalRecovery {
+            ops: vec![cajonera_core::fsops::RecoveredOp {
+                id: op_id,
+                finished: false,
+                kind: "Copy".to_owned(),
+                sources: Vec::new(),
+                destination: None,
+                files_total: None,
+                bytes_total: None,
+                started_at_unix_ms: 0,
+                leftover_temps: Vec::new(),
+                pending_renames: Vec::new(),
+            }],
+            max_op_id: 9,
+        });
+        assert!(!clean.journal_has_leftovers());
+        assert_eq!(clean.dismiss_journal_recovery(), 1);
+        assert!(clean.recovered_operations().is_empty());
+        assert!(
+            cajonera_core::fsops::Journal::recover(paths.state_dir())
+                .expect("recover")
+                .is_empty(),
+            "journal file was removed from disk"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

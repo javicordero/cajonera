@@ -1749,9 +1749,14 @@ mod tests {
         assert_eq!(state.next_op, 8, "the recovered id is never reused");
         assert_eq!(state.recovered_operations().len(), 1);
         assert!(
-            state.toasts.iter().any(|toast| toast.contains("journal")),
+            state
+                .shell
+                .overlays
+                .toasts
+                .iter()
+                .any(|toast| toast.action == Some(crate::views::shell::ToastAction::ReviewJournal)),
             "toasts: {:?}",
-            state.toasts
+            state.shell.overlays.toasts
         );
     }
 

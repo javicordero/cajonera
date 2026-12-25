@@ -86,7 +86,12 @@ fn main() {
     // never gate the window opening.
     let updates = handle.clone();
     rune_updater::watch_boot!(app)
-        .on_quit(|_, _| rune_updater::on_quit())
+        .on_quit(|state, _| {
+            if let Some(mut core) = state.core.take() {
+                core.shutdown();
+            }
+            rune_updater::on_quit();
+        })
         .on_ready(move |window| {
             let window = window.clone();
             let updates = updates.clone();
