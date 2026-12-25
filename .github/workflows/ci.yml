@@ -114,7 +114,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev desktop-file-utils
+            pkg-config libxkbcommon-dev libxkbcommon-x11-0 zsync libwayland-dev desktop-file-utils
       - name: Install pinned Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -151,5 +151,6 @@ jobs:
             packaging/linux/out/*.tar.gz
             packaging/linux/out/*.deb
             packaging/linux/out/*.AppImage
+            packaging/linux/out/*.AppImage.zsync
           retention-days: 1
           if-no-files-found: error

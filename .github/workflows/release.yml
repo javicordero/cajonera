@@ -106,7 +106,7 @@ jobs:
         name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev desktop-file-utils
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 zsync libwayland-dev desktop-file-utils
       - uses: Swatinem/rust-cache@v2
         with:
           # Changing the build OS needs a new key: cached binaries carry its glibc.
@@ -169,7 +169,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             cp packaging/linux/out/*.tar.gz dist/
             cp packaging/linux/out/*.deb dist/
-            cp packaging/linux/out/*.AppImage dist/
+            cp packaging/linux/out/*.AppImage packaging/linux/out/*.AppImage.zsync dist/
           else
             cp packaging/out/*-setup.exe dist/
           fi

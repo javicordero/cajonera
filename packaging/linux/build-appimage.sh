@@ -167,8 +167,14 @@ fi
 
 ARCH=$(appimage_arch)
 APPIMAGE=$OUTPUT_DIR/Cajonera-${VERSION}-${ARCH}.AppImage
-rm -f "$APPIMAGE" "$APPIMAGE.sha256"
-ARCH=$ARCH "$APPIMAGETOOL" "$APPDIR" "$APPIMAGE"
+rm -f "$APPIMAGE" "$APPIMAGE.sha256" "$APPIMAGE.zsync"
+# Lets AppImageUpdate and similar tools fetch only what changed.
+UPDATE_INFO="gh-releases-zsync|javicordero|cajonera|latest|Cajonera-*-$ARCH.AppImage.zsync"
+command -v zsyncmake >/dev/null 2>&1 ||
+    warn "zsyncmake not found: no .zsync file, so this AppImage cannot be a delta update"
+# appimagetool writes the .zsync file in the current directory.
+( cd "$OUTPUT_DIR" &&
+    ARCH=$ARCH "$APPIMAGETOOL" -u "$UPDATE_INFO" "$(basename "$APPDIR")" "$(basename "$APPIMAGE")" )
 chmod +x "$APPIMAGE"
 ( cd "$OUTPUT_DIR" && sha256sum "$(basename "$APPIMAGE")" > "$(basename "$APPIMAGE").sha256" )
 
