@@ -35,7 +35,7 @@
 
 [![Cajonera en acción: carpetas que se asoman, un arrastre en cascada, cuatro paneles y una bola de papel a la papelera](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4)
 
-[Descargar el vídeo con sonido](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4) · 0:39 · MP4 · 1080p60 · 13 MB
+[Descargar el vídeo con sonido](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4) · 0:39 · MP4 · 1080p60 · 15 MB
 
 ## Funciones destacadas
 
