@@ -59,6 +59,11 @@ fn main() {
         eprintln!("cajonera: could not apply the application icon: {error}");
     }
     let app = rune::App::new(spec)
+        // Open immediately on the CPU renderer for first-frame speed, then always
+        // hand over to the GPU in the background (including WARP / lavapipe on
+        // software-only systems) so Rune's shared GPU is live for native out-of-window
+        // PopupHost menus instead of staying in SoftwareDeferred indefinitely.
+        .cpu_first(rune::CpuFirst::Gpu)
         .on_frame_presented(|_| {
             // Windowed runs exit through the platform quit path, so the marks printed
             // after `run()` never appear there: print them once on the first frame.
@@ -71,14 +76,21 @@ fn main() {
         .app_id("cajonera");
     let handle = app.handle();
     let menus = handle.clone();
+    let menus_released = handle.clone();
     let app = app
         // Runs again whenever a transparency change rebuilds the native window.
         .on_window(move |window| {
             let window = window.clone();
             let wake = menus.clone();
             menus.update(move |state, _| {
+                state.window = Some(window.clone());
                 state.floating_menu.bind(window, move || wake.wake());
                 state.raise_settings();
+            });
+        })
+        .on_window_released(move |_| {
+            menus_released.update(|state, _| {
+                state.floating_menu.parent_closed();
             });
         })
         .on_focus(|state, focused, _| state.floating_menu.parent_focus_changed(focused))

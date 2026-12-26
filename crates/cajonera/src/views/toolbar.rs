@@ -6,7 +6,8 @@ use super::{Ink, breadcrumbs, icons, metrics, txt};
 use crate::i18n::t;
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_MICRO};
-use rune::{El, Tx, el, row};
+use rune::{El, ScrollSpec, Tx, el, row};
+use rune_kit::ScrollBar as _;
 
 /// Drag payload for swapping two split panes by dragging one pane's toolbar
 /// onto another pane.
@@ -678,11 +679,160 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
     seg
 }
 
-/// The overflow menu (view modes, split, settings, shortcuts, hidden files).
-///
-/// Rendered by the shell's overlay layer, not inside the toolbar, so it paints above
-/// the file views.
-pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
+/// Width of the toolbar overflow menu, in points.
+const OVERFLOW_MENU_W: f32 = 220.0;
+/// Inner padding of the toolbar overflow menu surface.
+const OVERFLOW_MENU_PAD: f32 = 4.0;
+/// Vertical gap between rows in the toolbar overflow menu.
+const OVERFLOW_MENU_GAP: f32 = 1.0;
+/// Height of the separator hairline in the toolbar overflow menu.
+const OVERFLOW_MENU_SEP_H: f32 = 1.0;
+
+/// One row in the toolbar overflow menu.
+#[derive(Clone)]
+pub(crate) enum OverflowItem {
+    Action {
+        key: &'static str,
+        icon: &'static rune::Icon,
+        label: String,
+        checked: bool,
+        action: OverflowAction,
+    },
+    Separator,
+}
+
+/// Items of the toolbar overflow menu, shared by the in-window fallback and the
+/// native floating popup.
+pub(crate) fn overflow_menu_items(m: &ToolbarView) -> Vec<OverflowItem> {
+    let mut items = Vec::with_capacity(14);
+    for mode in ViewMode::ALL {
+        items.push(OverflowItem::Action {
+            key: mode.key(),
+            icon: mode.icon(),
+            label: t(mode.label_key()),
+            checked: m.view == mode,
+            action: OverflowAction::View(mode),
+        });
+    }
+    if m.view == ViewMode::Icons {
+        items.push(OverflowItem::Action {
+            key: "group-by-kind",
+            icon: &icons::GROUP_BY_KIND,
+            label: t("view.group_by_kind"),
+            checked: m.group_by_kind,
+            action: OverflowAction::GroupByKind,
+        });
+    }
+    items.push(OverflowItem::Separator);
+    if m.show_split {
+        let label = if m.split_active {
+            t("panes.close_split")
+        } else {
+            t("panes.split")
+        };
+        items.push(OverflowItem::Action {
+            key: "split",
+            icon: &icons::LAYOUT_DUAL_V,
+            label,
+            checked: m.split_active,
+            action: OverflowAction::Split,
+        });
+        items.push(OverflowItem::Action {
+            key: "layouts",
+            icon: &icons::LAYOUT_QUAD,
+            label: t("layouts.title"),
+            checked: m.layouts_open,
+            action: OverflowAction::Layouts,
+        });
+    }
+    items.push(OverflowItem::Action {
+        key: "preview",
+        icon: &icons::GRID,
+        label: t("preview.title"),
+        checked: false,
+        action: OverflowAction::Preview,
+    });
+    items.push(OverflowItem::Action {
+        key: "history",
+        icon: &icons::RELOAD,
+        label: t("undo.title"),
+        checked: false,
+        action: OverflowAction::History,
+    });
+    items.push(OverflowItem::Action {
+        key: "settings",
+        icon: &rune_settings::GEAR,
+        label: t("app.settings"),
+        checked: false,
+        action: OverflowAction::Settings,
+    });
+    items.push(OverflowItem::Action {
+        key: "shortcuts",
+        icon: &icons::DETAILS,
+        label: t("app.shortcuts"),
+        checked: false,
+        action: OverflowAction::Shortcuts,
+    });
+    let hidden = if m.show_hidden {
+        t("view.hide_hidden")
+    } else {
+        t("view.show_hidden")
+    };
+    items.push(OverflowItem::Action {
+        key: "hidden",
+        icon: &icons::FOLDER,
+        label: hidden,
+        checked: m.show_hidden,
+        action: OverflowAction::Hidden,
+    });
+    items
+}
+
+/// Natural size of the toolbar overflow menu for native popup placement.
+pub(crate) fn overflow_menu_size(items: &[OverflowItem]) -> (f32, f32) {
+    let mut height = OVERFLOW_MENU_PAD * 2.0 + 2.0; // padding + 1pt border top/bottom
+    height += items.len().saturating_sub(1) as f32 * OVERFLOW_MENU_GAP;
+    for item in items {
+        height += match item {
+            OverflowItem::Action { .. } => metrics::SIDEBAR_ROW,
+            OverflowItem::Separator => OVERFLOW_MENU_SEP_H,
+        };
+    }
+    (OVERFLOW_MENU_W, height.ceil())
+}
+
+/// Dispatches one toolbar overflow menu action and closes the menu.
+pub(crate) fn run_overflow_action(s: &mut AppState, action: OverflowAction, tx: &mut Tx) {
+    match action {
+        OverflowAction::View(mode) => s.set_view_mode(mode),
+        OverflowAction::GroupByKind => s.toggle_group_by_kind(),
+        OverflowAction::Split => {
+            tx.animated();
+            s.toggle_split();
+        }
+        OverflowAction::Layouts => {
+            tx.animated();
+            s.shell.overlays.layouts_open = true;
+            tx.focus_when_shown("layouts/preset/single", true);
+        }
+        // The authoritative path: flips the global flag, re-lists every
+        // visible pane and reprojects the shell (toolbar checkbox included).
+        OverflowAction::Hidden => s.toggle_show_hidden(),
+        OverflowAction::History => super::shell::undo::open(s, tx),
+        OverflowAction::Settings => super::shell::preferences::launch(s, tx, true),
+        OverflowAction::Shortcuts => super::shell::preferences::launch(s, tx, false),
+        OverflowAction::Preview => s.shell.inspector_open = !s.shell.inspector_open,
+    }
+    close_overflow(s);
+}
+
+/// Shared surface for the toolbar overflow menu (in-window fallback and native popup).
+pub(crate) fn overflow_menu_surface(
+    items: &[OverflowItem],
+    appearance: theme::Appearance,
+    max_h: Option<f32>,
+    row_handler: impl Fn(usize, OverflowAction, El) -> El,
+) -> El {
     let p = appearance.palette();
     let check = |on: bool| {
         if on {
@@ -691,156 +841,97 @@ pub fn overflow_menu(m: &ToolbarView, appearance: theme::Appearance) -> El {
             el().size(11.0, 14.0)
         }
     };
-    let item = |key: &'static str,
-                icon: &'static rune::Icon,
-                label: String,
-                on: bool,
-                action: MenuAction| {
-        row()
-            .key(format!("overflow/{key}"))
-            .h(metrics::SIDEBAR_ROW)
-            .px(8.0)
-            .gap(8.0)
-            .center_y()
-            .radius(theme::RADIUS_SM)
-            .hover_fill(p.surface_hover.ink())
-            .press_fill(p.surface_active.ink())
-            .focus_fill(p.surface_active.ink())
-            .focus_ring(2.0, 1.0, p.focus_ring.ink())
-            .focusable(true)
-            .role("menuitem")
-            .label(label.clone())
-            .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                match action {
-                    MenuAction::View(mode) => s.set_view_mode(mode),
-                    MenuAction::GroupByKind => s.toggle_group_by_kind(),
-                    MenuAction::Split => {
-                        tx.animated();
-                        s.toggle_split();
-                    }
-                    MenuAction::Layouts => {
-                        tx.animated();
-                        s.shell.overlays.layouts_open = true;
-                        tx.focus_when_shown("layouts/preset/single", true);
-                    }
-                    // The authoritative path: flips the global flag, re-lists every
-                    // visible pane and reprojects the shell (toolbar checkbox included).
-                    MenuAction::Hidden => s.toggle_show_hidden(),
-                    MenuAction::History => super::shell::undo::open(s, tx),
-                    MenuAction::Settings => super::shell::preferences::launch(s, tx, true),
-                    MenuAction::Shortcuts => super::shell::preferences::launch(s, tx, false),
-                    MenuAction::Preview => s.shell.inspector_open = !s.shell.inspector_open,
-                }
-                close_overflow(s);
-            })
-            .child(check(on))
-            .child(super::glyph(icon, 14.0, p.text_secondary.ink()))
-            .child(txt(label, TYPE_BODY, p.text_primary.ink()).truncate())
+    let mut rows = rune::col()
+        .key("overflow-menu/items")
+        .gap(OVERFLOW_MENU_GAP);
+    rows = match max_h {
+        Some(max_h) => rows.max_h(max_h).shrink().min_h(0.0),
+        None => rows.w_full().grow(1.0).min_h(0.0),
     };
-
-    let overflow_anchor = if !m.split_active {
-        "toolbar/overflow".to_owned()
-    } else {
-        format!("pane/{}/toolbar/overflow", m.pane_id)
-    };
-
-    let mut menu = rune::col()
+    for (index, entry) in items.iter().enumerate() {
+        match entry {
+            OverflowItem::Separator => {
+                rows = rows.child(super::hairline(p.border_subtle.ink()));
+            }
+            OverflowItem::Action {
+                key,
+                icon,
+                label,
+                checked,
+                action,
+            } => {
+                let r = row()
+                    .key(format!("overflow/{key}"))
+                    .h(metrics::SIDEBAR_ROW)
+                    .px(8.0)
+                    .gap(8.0)
+                    .center_y()
+                    .radius(theme::RADIUS_SM)
+                    .hover_fill(p.surface_hover.ink())
+                    .press_fill(p.surface_active.ink())
+                    .focus_fill(p.surface_active.ink())
+                    .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                    .focusable(true)
+                    .role("menuitem")
+                    .label(label.clone())
+                    .child(check(*checked))
+                    .child(super::glyph(icon, 14.0, p.text_secondary.ink()))
+                    .child(txt(label.clone(), TYPE_BODY, p.text_primary.ink()).truncate());
+                rows = rows.child(row_handler(index, *action, r));
+            }
+        }
+    }
+    rune::col()
         .key("overflow-menu")
-        .w(220.0)
-        .padding(4.0)
-        .gap(1.0)
+        .w(OVERFLOW_MENU_W)
+        .padding(OVERFLOW_MENU_PAD)
         .radius(theme::RADIUS_LG)
         .fill(p.surface_overlay.ink())
         .border(1.0, p.border.ink())
         .role("menu")
         .label(t("view.mode.menu"))
-        // Closing hands focus back to the overflow button that opened it.
-        .focus_return(overflow_anchor.clone())
-        .modal(true, |s: &mut AppState| close_overflow(s))
-        .anchored(overflow_anchor, rune::Side::Bottom, rune::Align::End, 4.0);
+        .child(
+            rows.scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .scroll_bar_styled(p.scroll_bar_style()),
+        )
+}
 
-    for mode in ViewMode::ALL {
-        menu = menu.child(item(
-            mode.key(),
-            mode.icon(),
-            t(mode.label_key()),
-            m.view == mode,
-            MenuAction::View(mode),
-        ));
-    }
-    if m.view == ViewMode::Icons {
-        menu = menu.child(item(
-            "group-by-kind",
-            &icons::GROUP_BY_KIND,
-            t("view.group_by_kind"),
-            m.group_by_kind,
-            MenuAction::GroupByKind,
-        ));
-    }
-    menu = menu.child(super::hairline(p.border_subtle.ink()));
-    if m.show_split {
-        let label = if m.split_active {
-            t("panes.close_split")
-        } else {
-            t("panes.split")
-        };
-        menu = menu
-            .child(item(
-                "split",
-                &icons::LAYOUT_DUAL_V,
-                label,
-                m.split_active,
-                MenuAction::Split,
-            ))
-            .child(item(
-                "layouts",
-                &icons::LAYOUT_QUAD,
-                t("layouts.title"),
-                m.layouts_open,
-                MenuAction::Layouts,
-            ));
-    }
-    menu = menu
-        .child(item(
-            "preview",
-            &icons::GRID,
-            t("preview.title"),
-            false,
-            MenuAction::Preview,
-        ))
-        .child(item(
-            "history",
-            &icons::RELOAD,
-            t("undo.title"),
-            false,
-            MenuAction::History,
-        ))
-        .child(item(
-            "settings",
-            &rune_settings::GEAR,
-            t("app.settings"),
-            false,
-            MenuAction::Settings,
-        ))
-        .child(item(
-            "shortcuts",
-            &icons::DETAILS,
-            t("app.shortcuts"),
-            false,
-            MenuAction::Shortcuts,
-        ));
-    let hidden = if m.show_hidden {
-        t("view.hide_hidden")
+fn overflow_items_max_h(window_height: f32) -> f32 {
+    let chrome = OVERFLOW_MENU_PAD * 2.0 + 2.0;
+    let margin = 16.0;
+    if window_height > 0.0 {
+        (window_height - metrics::TAB_STRIP - metrics::TOOLBAR - chrome - margin).max(120.0)
     } else {
-        t("view.show_hidden")
+        480.0
+    }
+}
+
+/// The overflow menu (view modes, split, settings, shortcuts, hidden files).
+///
+/// Rendered by the shell's overlay layer when not hosted in a native popup.
+pub fn overflow_menu(m: &ToolbarView, window_height: f32, appearance: theme::Appearance) -> El {
+    let items = overflow_menu_items(m);
+    let overflow_anchor = if !m.split_active {
+        "toolbar/overflow".to_owned()
+    } else {
+        format!("pane/{}/toolbar/overflow", m.pane_id)
     };
-    menu.child(item(
-        "hidden",
-        &icons::FOLDER,
-        hidden,
-        m.show_hidden,
-        MenuAction::Hidden,
-    ))
+    overflow_menu_surface(
+        &items,
+        appearance,
+        Some(overflow_items_max_h(window_height)),
+        |_, action, r| {
+            r.on_press(move |s: &mut AppState, tx: &mut Tx| {
+                run_overflow_action(s, action, tx);
+            })
+        },
+    )
+    // Closing hands focus back to the overflow button that opened it.
+    .focus_return(overflow_anchor.clone())
+    .modal(true, |s: &mut AppState| close_overflow(s))
+    .anchored_fit(overflow_anchor, rune::Side::Bottom, rune::Align::End, 4.0)
 }
 
 fn preset_meta(
@@ -910,7 +1001,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
         .modal(true, |s: &mut AppState| {
             s.shell.overlays.layouts_open = false;
         })
-        .anchored(anchor, rune::Side::Bottom, rune::Align::End, 4.0)
+        .anchored_fit(anchor, rune::Side::Bottom, rune::Align::End, 4.0)
         .on_key(|s: &mut AppState, ev, tx| super::shell::keys::layout_chord(s, ev, tx));
     let hint = |chord: super::shell::keys::LayoutChord| {
         super::mono(chord.hint().to_owned(), TYPE_MICRO, p.text_muted.ink())
@@ -1307,8 +1398,8 @@ mod tests {
     }
 }
 
-#[derive(Clone, Copy)]
-enum MenuAction {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverflowAction {
     View(ViewMode),
     GroupByKind,
     Split,
