@@ -77,7 +77,6 @@ pub fn poll(s: &mut AppState) -> bool {
     }
     match reply.unwrap_or_else(|e| Err(e.to_string())) {
         Ok(items) => {
-            s.shell.sidebar.trash_count = items.len() as u32;
             if s.trash.open {
                 s.trash.items = items;
             }

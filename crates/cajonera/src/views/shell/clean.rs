@@ -537,7 +537,6 @@ fn poll_trash(s: &mut AppState) -> bool {
         s.clean.trash_job = None;
         match reply.unwrap_or_else(|e| Err(e.to_string())) {
             Ok(()) => {
-                s.shell.sidebar.trash_count = 0;
                 let remaining = std::mem::take(&mut s.clean.pending_targets);
                 if !remaining.is_empty() {
                     dispatch_cache_clean(s, remaining);
