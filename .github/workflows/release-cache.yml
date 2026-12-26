@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         name: Free disk space on Linux runner
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+        run: sudo rm -rf /usr/share/dotnet
       - if: runner.os == 'Linux'
         name: Install Linux build dependencies
         run: |
@@ -48,4 +48,5 @@ jobs:
           shared-key: release-v2
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: true
+      - run: cargo test --release --locked --workspace --no-run
       - run: cargo build --release --locked -p cajonera

@@ -104,7 +104,7 @@ jobs:
           fi
       - if: runner.os == 'Linux'
         name: Free disk space on Linux runner
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+        run: sudo rm -rf /usr/share/dotnet
       - if: runner.os == 'Linux'
         name: Install Linux build dependencies
         run: |
