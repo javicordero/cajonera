@@ -131,20 +131,17 @@ pub fn install(s: &mut AppState, library: BookmarkLibrary) {
 /// preserving its collapsed state.
 pub fn rebuild_section(s: &mut AppState) {
     let mut rows = Vec::new();
-    let total = s.bookmarks.library.total_count() as u32;
     rows.push(SidebarRowView {
         id: ROW_ALL.into(),
         label: t("bookmarks.all"),
         glyph: SidebarGlyph::Bookmark,
-        badge: (total > 0).then_some(total),
         ..SidebarRowView::default()
     });
-    for (name, count) in s.bookmarks.library.collections_with_counts() {
+    for (name, _) in s.bookmarks.library.collections_with_counts() {
         rows.push(SidebarRowView {
             id: format!("{ROW_COL_PREFIX}{name}"),
             label: name,
             glyph: SidebarGlyph::BookmarkCollection,
-            badge: (count > 0).then_some(count as u32),
             ..SidebarRowView::default()
         });
     }

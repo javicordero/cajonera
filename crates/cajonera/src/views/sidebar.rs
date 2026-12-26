@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::{Ink, badge, icons, metrics, txt};
+use super::{Ink, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_CAPTION, TYPE_MICRO};
@@ -69,8 +69,6 @@ pub struct SidebarRowView {
     pub detail: Option<String>,
     /// Full-path tooltip (Favorites and custom section rows).
     pub tooltip: Option<String>,
-    /// Trailing count badge.
-    pub badge: Option<u32>,
     /// Highlighted as a drop target (visual only).
     pub drop_target: bool,
     /// Show the eject affordance (removable device).
@@ -133,8 +131,6 @@ pub struct SidebarView {
     pub active: Option<String>,
     /// Capacity of the selected device, if known.
     pub capacity: Option<CapacityHint>,
-    /// Items in the trash (badge on the Trash row).
-    pub trash_count: u32,
     /// Section view id currently highlighted for an external OS folder drop.
     pub drop_hover_section: Option<String>,
     /// Temporary order shown while dragging pinned folders.
@@ -162,8 +158,7 @@ impl SidebarView {
             glyph,
             ..SidebarRowView::default()
         };
-        let mut trash = place("trash", t("nav.sidebar.trash"), SidebarGlyph::Trash);
-        trash.badge = Some(3);
+        let trash = place("trash", t("nav.sidebar.trash"), SidebarGlyph::Trash);
         let mut unmounted = place("device-2", "2 TB HDD".into(), SidebarGlyph::Drive);
         unmounted.disabled = true;
         Self {
@@ -210,7 +205,6 @@ impl SidebarView {
                 free: 128 * 1024 * 1024 * 1024,
                 total: 512 * 1024 * 1024 * 1024,
             }),
-            trash_count: 3,
             drop_hover_section: None,
             pinned_drag_preview: None,
             custom_sections_preview: None,
@@ -353,7 +347,6 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
             id: "trash".into(),
             label: t("nav.sidebar.trash"),
             glyph: SidebarGlyph::Trash,
-            badge: (m.trash_count > 0).then_some(m.trash_count),
             ..Default::default()
         };
         root = root.child(row_view(s, &trash, false, appearance, "trash"));
@@ -761,9 +754,6 @@ fn row_view(
 
     if let Some(detail) = &r.detail {
         line = line.child(txt(detail.clone(), TYPE_MICRO, p.text_muted.ink()));
-    }
-    if let Some(n) = r.badge {
-        line = line.child(badge(appearance, n, true));
     }
     if r.ejectable {
         let eject_mount = PathBuf::from(&r.id);
