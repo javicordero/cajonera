@@ -551,6 +551,116 @@ fn color_wheel_card(
         .child(controls)
 }
 
+/// Interactive HSV color wheel card for overlays whose `TextEdit` lives inside an `Option`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn color_wheel_card_opt(
+    key_prefix: &'static str,
+    title: String,
+    current: Option<theme::Color>,
+    fallback: theme::Color,
+    edit_value: &rune::TextEdit,
+    placeholder: &'static str,
+    dark_tint: bool,
+    p: &theme::Palette,
+    on_pick: impl Fn(&mut AppState, theme::Color) + Copy + 'static,
+    on_reset: impl Fn(&mut AppState) + 'static,
+    edit_accessor: fn(&mut AppState) -> Option<&mut rune::TextEdit>,
+    on_submit_hex: fn(&mut AppState, &mut Tx),
+) -> El {
+    const WHEEL_PX: f32 = 128.0;
+    let shown = current.unwrap_or(fallback);
+    let (rx, ry) = wheel_point_for_color(shown, WHEEL_PX);
+
+    let wheel = el()
+        .key(format!("{key_prefix}/wheel"))
+        .size(WHEEL_PX, WHEEL_PX)
+        .radius(theme::RADIUS_PILL)
+        .pixels_fit(color_wheel_pixels(), SurfaceFit::Fit)
+        .on_drag(move |s: &mut AppState, d, _tx| {
+            if matches!(d.phase, Phase::Down | Phase::Move) {
+                let picked = color_from_wheel_point(d.x, d.y, WHEEL_PX, dark_tint);
+                on_pick(s, picked);
+            }
+        })
+        .child(
+            el().key(format!("{key_prefix}/reticle"))
+                .pin(Some(rx - 7.0), Some(ry - 7.0), None, None)
+                .size(14.0, 14.0)
+                .radius(theme::RADIUS_PILL)
+                .fill(shown.ink())
+                .border(2.0, rune::Color::WHITE)
+                .a11y_hidden(),
+        );
+
+    let hex_field = row()
+        .w(98.0)
+        .h(28.0)
+        .px(8.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .fill(p.surface_inset.ink())
+        .border(1.0, p.border.ink())
+        .child(
+            rune::text_input(edit_value, TYPE_MONO.rune())
+                .key(format!("{key_prefix}/hex"))
+                .label(title.clone())
+                .single_line()
+                .w_full()
+                .h(18.0)
+                .pt(1.0)
+                .color(p.text_primary.ink())
+                .placeholder(placeholder, p.text_muted.ink())
+                .on_edit_opt(edit_accessor)
+                .on_submit(on_submit_hex),
+        );
+
+    let preview_dot = el()
+        .size(22.0, 22.0)
+        .radius(theme::RADIUS_PILL)
+        .fill(shown.ink())
+        .border(1.5, p.border_strong.ink())
+        .a11y_hidden();
+
+    let mut input_row = row()
+        .gap(8.0)
+        .center_y()
+        .child(preview_dot)
+        .child(hex_field);
+
+    if current.is_some() {
+        input_row = input_row.child(
+            row()
+                .key(format!("{key_prefix}/clear"))
+                .size(28.0, 28.0)
+                .center()
+                .radius(theme::RADIUS_SM)
+                .fill(p.surface_hover.ink())
+                .hover_fill(p.surface_active.ink())
+                .border(1.0, p.border_subtle.ink())
+                .focusable(true)
+                .role("button")
+                .label(t("settings.colors.clear"))
+                .help(t("settings.colors.clear"))
+                .on_press(on_reset)
+                .child(super::glyph(&icons::CLOSE, 12.0, p.text_secondary.ink())),
+        );
+    }
+
+    let controls = col()
+        .gap(8.0)
+        .grow(1.0)
+        .child(txt(title, TYPE_BODY_MEDIUM, p.text_primary.ink()))
+        .child(input_row);
+
+    row()
+        .w_full()
+        .padding(14.0)
+        .gap(16.0)
+        .center_y()
+        .child(wheel)
+        .child(controls)
+}
+
 pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     let p = a.palette();
     let look = rune_settings::Look {

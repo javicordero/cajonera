@@ -27,6 +27,7 @@ pub mod platform;
 pub mod properties;
 pub mod search;
 pub mod session;
+pub mod tags;
 pub mod terminal;
 pub mod thumb;
 pub mod undo;

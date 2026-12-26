@@ -37,8 +37,14 @@ pub mod metrics {
     pub const SIDEBAR_PADDING: f32 = 8.0;
     /// Sidebar row height (default density).
     pub const SIDEBAR_ROW: f32 = 28.0;
+    /// Sidebar row height (compact density).
+    pub const SIDEBAR_ROW_COMPACT: f32 = 22.0;
     /// Sidebar section header height.
     pub const SECTION_HEADER: f32 = 24.0;
+    /// Sidebar section header height (compact density).
+    pub const SECTION_HEADER_COMPACT: f32 = 20.0;
+    /// Sidebar width in icons-only rail mode.
+    pub const SIDEBAR_ICON_RAIL: f32 = 52.0;
     /// Tab strip height.
     pub const TAB_STRIP: f32 = 36.0;
     /// Tab height.
@@ -271,6 +277,21 @@ pub mod icons {
         CHEVRON_DOWN,
         "chevron-down",
         r#"<path d="M3.5 6L8 10.5L12.5 6" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        CHEVRON_UP,
+        "chevron-up",
+        r#"<path d="M3.5 10L8 5.5L12.5 10" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        EYE,
+        "eye",
+        r#"<path d="M1.8 8s2.4-4 6.2-4 6.2 4 6.2 4-2.4 4-6.2 4-6.2-4-6.2-4Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+    );
+    icon!(
+        EYE_OFF,
+        "eye-off",
+        r#"<path d="M2.2 2.2l11.6 11.6M6.7 6.7a1.8 1.8 0 0 0 2.6 2.6M4.4 4.8C2.8 5.9 1.8 8 1.8 8s2.4 4 6.2 4c1.3 0 2.5-.4 3.5-1M6.4 4.2A7 7 0 0 1 8 4c3.8 0 6.2 4 6.2 4a11 11 0 0 1-1.5 1.9" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         ARROW_LEFT,
@@ -537,6 +558,11 @@ pub mod icons {
         PACKAGE,
         "package",
         r#"<path d="M8 2l5.5 3v6L8 14l-5.5-3V5ZM2.5 5L8 8l5.5-3M8 8v6M5.2 3.5l5.6 3" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        CLOCK,
+        "clock",
+        r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M8 4.8v3.5l2.4 1.4" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         BAN,

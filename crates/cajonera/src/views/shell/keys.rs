@@ -33,7 +33,10 @@ pub(super) fn cursor_path(s: &AppState) -> Option<PathBuf> {
 /// no dialog is open. (Modals already stop key layers; this also covers the search
 /// field and the path field, which are plain rows with on_key handlers.)
 pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
-    if s.shell.overlays.name_dialog.is_some() || s.shell.overlays.confirm.is_some() {
+    if s.shell.overlays.name_dialog.is_some()
+        || s.shell.overlays.confirm.is_some()
+        || s.shell.overlays.sidebar_properties.is_some()
+    {
         return false;
     }
     if tx.focus_within("toolbar/search") || tx.focus_within("path-field") {
@@ -392,6 +395,33 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             ));
         }
     }
+    let tags_enabled = !s.config.as_ref().is_some_and(|c| {
+        c.config()
+            .sidebar
+            .is_hidden(cajonera_core::config::sidebar::TAGS_SECTION_ID)
+    });
+    if tags_enabled && !s.tags.library.tags().is_empty() {
+        let selected_paths = s.selection_in_order();
+        items.push(MenuItemView::separator());
+        for tag in s.tags.library.tags() {
+            let all_selected_have_tag = !selected_paths.is_empty()
+                && selected_paths
+                    .iter()
+                    .all(|path| s.tags.library.has_tag(path, &tag.id));
+            items.push(
+                menu_entry(
+                    &format!("tag-toggle-{}", tag.id),
+                    t_args("tags.toggle_menu", &[("name", tag.name.clone())]),
+                    None,
+                    true,
+                    all_selected_have_tag,
+                    false,
+                    MenuCmd::ToggleTag,
+                )
+                .arg(tag.id.clone()),
+            );
+        }
+    }
     items.extend([
         MenuItemView::separator(),
         menu_entry(
@@ -705,14 +735,35 @@ pub(super) fn run_menu_cmd_on(
             }
         }
         MenuCmd::MoveSidebarSectionUp => {
-            if let Some(raw) = arg {
-                super::sidebar_sections::move_section_by(s, raw, -1);
+            if let Some(view_id) = arg {
+                super::sidebar_sections::move_in_zone(s, view_id, -1);
             }
         }
         MenuCmd::MoveSidebarSectionDown => {
-            if let Some(raw) = arg {
-                super::sidebar_sections::move_section_by(s, raw, 1);
+            if let Some(view_id) = arg {
+                super::sidebar_sections::move_in_zone(s, view_id, 1);
             }
+        }
+        MenuCmd::MoveSectionToBottom => {
+            if let Some(view_id) = arg {
+                super::sidebar_sections::move_to_bottom(s, view_id);
+            }
+        }
+        MenuCmd::MoveSectionToTop => {
+            if let Some(view_id) = arg {
+                super::sidebar_sections::move_to_top(s, view_id);
+            }
+        }
+        MenuCmd::HideSidebarSection => {
+            if let Some(view_id) = arg {
+                super::sidebar_sections::set_view_hidden(s, view_id, true);
+            }
+        }
+        MenuCmd::HideCapacityBar => {
+            super::sidebar_sections::set_show_capacity(s, false);
+        }
+        MenuCmd::SidebarProperties => {
+            super::sidebar_sections::open_sidebar_properties(s, arg.map(str::to_owned), tx);
         }
         MenuCmd::ToggleSectionFolder => {
             if let (Some(raw), Some(path)) = (
@@ -725,6 +776,21 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::RemoveSectionFolder => {
             if let (Some(raw), Some(path)) = (arg, target) {
                 super::sidebar_sections::remove_folder(s, raw, path);
+            }
+        }
+        MenuCmd::RenameSidebarAlias => {
+            if let Some(path) = target {
+                super::sidebar_sections::open_rename_alias_dialog(s, path.to_path_buf(), tx);
+            }
+        }
+        MenuCmd::HideDevice => {
+            if let Some(key) = arg {
+                super::sidebar_sections::hide_device(s, key);
+            }
+        }
+        MenuCmd::UnhideDevice => {
+            if let Some(key) = arg {
+                super::sidebar_sections::unhide_device(s, key);
             }
         }
         MenuCmd::OpenTarget => {
@@ -851,6 +917,15 @@ pub(super) fn run_menu_cmd_on(
                 super::devices::request_eject(s, mount, PathBuf::from(source));
             }
         }
+        MenuCmd::AddBookmark => {
+            if let Some(col) = arg {
+                s.bookmarks.selected_collection = Some(col.to_owned());
+            }
+            super::bookmarks::open_add_dialog(s);
+        }
+        MenuCmd::NewBookmarkCollection => {
+            super::bookmarks::open_new_collection_dialog(s);
+        }
         MenuCmd::RenameBookmarkCollection => {
             if let Some(name) = arg {
                 super::bookmarks::open_rename_collection_dialog(s, name.to_owned());
@@ -859,6 +934,27 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::DeleteBookmarkCollection => {
             if let Some(name) = arg {
                 super::bookmarks::delete_collection(s, name);
+            }
+        }
+        MenuCmd::ToggleTag => {
+            if let Some(tag_id) = arg {
+                let paths = match target {
+                    Some(path) => vec![path.to_path_buf()],
+                    None => {
+                        let selected = s.selection_in_order();
+                        if selected.is_empty() {
+                            cursor_path(s).into_iter().collect()
+                        } else {
+                            selected
+                        }
+                    }
+                };
+                super::tags::toggle_tag_on_paths(s, &paths, tag_id);
+            }
+        }
+        MenuCmd::RemoveRecent => {
+            if let Some(path) = target {
+                super::tags::remove_recent(s, path);
             }
         }
     }
@@ -1010,6 +1106,7 @@ pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mu
         kind: NameKind::Rename(path),
         text: edit,
         icon: None,
+        color: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -1019,6 +1116,7 @@ pub(super) fn open_name_dialog(s: &mut AppState, kind: NameKind, tx: &mut Tx) {
         kind,
         text: rune::TextEdit::default(),
         icon: None,
+        color: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
@@ -1028,6 +1126,12 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         return;
     };
     let name = dialog.text.text.trim().to_owned();
+    if let NameKind::RenameSidebarAlias(path) = dialog.kind {
+        super::sidebar_sections::set_alias(s, &path, (!name.is_empty()).then_some(name.as_str()));
+        s.shell.overlays.name_dialog = None;
+        focus_file_view(s, tx);
+        return;
+    }
     if matches!(
         dialog.kind,
         NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_)
@@ -1038,10 +1142,21 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         }
         match dialog.kind {
             NameKind::NewSidebarSection => {
-                super::sidebar_sections::create_section_with_icon(s, &name, dialog.icon.as_deref());
+                super::sidebar_sections::create_section_with_style(
+                    s,
+                    &name,
+                    dialog.icon.as_deref(),
+                    dialog.color.as_deref(),
+                );
             }
             NameKind::RenameSidebarSection(id) => {
-                super::sidebar_sections::update_section(s, &id, &name, dialog.icon.as_deref());
+                super::sidebar_sections::update_section_with_color(
+                    s,
+                    &id,
+                    &name,
+                    dialog.icon.as_deref(),
+                    dialog.color.as_deref(),
+                );
             }
             _ => unreachable!(),
         }
@@ -1069,7 +1184,9 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         NameKind::NewFile => {
             s.create_file(&name);
         }
-        NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_) => unreachable!(),
+        NameKind::NewSidebarSection
+        | NameKind::RenameSidebarSection(_)
+        | NameKind::RenameSidebarAlias(_) => unreachable!(),
     }
     s.shell.overlays.name_dialog = None;
     focus_file_view(s, tx);

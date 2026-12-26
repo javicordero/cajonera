@@ -1,11 +1,11 @@
-//! User-defined sidebar folder sections (`[sidebar]` / `[[sidebar.sections]]` in `config.toml`).
+//! User-defined sidebar folder sections and sidebar customization (`[sidebar]` in `config.toml`).
 //!
-//! Each section has a stable id, a display name, a collapsed flag, and an ordered list
-//! of absolute folder paths following the same normalization and deduplication rules as
-//! [`Favorites`](super::Favorites). Built-in sections (Favorites, Devices, Trash) are
-//! not stored here and keep their fixed positions.
+//! Each custom section has a stable id, a display name, optional icon and color,
+//! visibility/collapsed flags, and an ordered list of absolute folder paths.
+//! Built-in sections (`bookmarks`, `devices`) share unified ordering, visibility,
+//! icon, and color customization.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,12 +14,173 @@ use serde::{Deserialize, Serialize};
 use super::favorites::{normalize_absolute, same_path};
 
 /// Prefix added to custom section ids inside the sidebar view model so they
-/// can never collide with built-in ids (`"devices"`, `"trash"`).
+/// can never collide with built-in ids (`"bookmarks"`, `"devices"`, `"trash"`).
 pub const CUSTOM_SECTION_PREFIX: &str = "custom:";
 
 /// Default section id seeded for Favorites on first launch. It behaves like
-/// every other section: movable, editable (name & icon), collapsible, and deletable.
+/// every other section: movable, editable (name, icon & color), collapsible, hideable, and deletable.
 pub const FAVORITES_SECTION_ID: &str = "favorites";
+
+/// Built-in sidebar section view id for Bookmarks.
+pub const BOOKMARKS_SECTION_ID: &str = "bookmarks";
+
+/// Built-in sidebar section view id for Devices.
+pub const DEVICES_SECTION_ID: &str = "devices";
+
+/// Built-in sidebar section view id for Tags.
+pub const TAGS_SECTION_ID: &str = "tags";
+
+/// Built-in sidebar section view id for Recents.
+pub const RECENTS_SECTION_ID: &str = "recents";
+
+/// Built-in sidebar utility id for Free Up Space (Clean).
+pub const CLEAN_SECTION_ID: &str = "clean";
+
+/// Built-in sidebar utility id for Trash.
+pub const TRASH_SECTION_ID: &str = "trash";
+
+/// Default icon identifier for the Bookmarks section.
+pub const DEFAULT_BOOKMARKS_ICON: &str = "bookmark";
+
+/// Default icon identifier for the Devices section.
+pub const DEFAULT_DEVICES_ICON: &str = "drive";
+
+/// Default icon identifier for the Tags section.
+pub const DEFAULT_TAGS_ICON: &str = "tag";
+
+/// Default icon identifier for the Recents section.
+pub const DEFAULT_RECENTS_ICON: &str = "clock";
+
+/// Sentinel stored in [`BuiltinSectionConfig::icon`] when a built-in section's
+/// default icon is explicitly disabled.
+pub const ICON_NONE_SENTINEL: &str = "none";
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Visual density / display mode for the sidebar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarDensity {
+    /// Standard spacing with icons and labels.
+    #[default]
+    Normal,
+    /// Tighter vertical padding for more visible rows.
+    Compact,
+    /// Narrow icon-only sidebar rail.
+    IconsOnly,
+}
+
+impl SidebarDensity {
+    /// Whether this density is the default (`Normal`).
+    pub fn is_default(&self) -> bool {
+        *self == Self::Normal
+    }
+
+    /// The TOML spelling of this density mode.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Compact => "compact",
+            Self::IconsOnly => "icons_only",
+        }
+    }
+
+    /// Case-insensitive parse from a TOML string.
+    pub fn from_name(value: &str) -> Option<Self> {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("normal") {
+            Some(Self::Normal)
+        } else if value.eq_ignore_ascii_case("compact") {
+            Some(Self::Compact)
+        } else if value.eq_ignore_ascii_case("icons_only") {
+            Some(Self::IconsOnly)
+        } else {
+            None
+        }
+    }
+}
+
+/// Normalize a hex color string (`#RGB`, `RGB`, `#RRGGBB`, or `RRGGBB`) to `#RRGGBB`.
+pub fn normalize_hex_color(raw: Option<&str>) -> Option<String> {
+    let text = raw?.trim().trim_start_matches('#');
+    match text.len() {
+        3 if text.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            let bytes = text.as_bytes();
+            let mut out = String::with_capacity(7);
+            out.push('#');
+            for &b in bytes {
+                let c = (b as char).to_ascii_uppercase();
+                out.push(c);
+                out.push(c);
+            }
+            Some(out)
+        }
+        6 if text.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            Some(format!("#{}", text.to_ascii_uppercase()))
+        }
+        _ => None,
+    }
+}
+
+/// Configuration overrides for a built-in sidebar section (`bookmarks` or `devices`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BuiltinSectionConfig {
+    /// Whether the built-in section is hidden from the sidebar.
+    #[serde(default)]
+    pub hidden: bool,
+    /// Whether the built-in section is collapsed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsed: bool,
+    /// Optional icon override: `None` uses the built-in default, `"none"` hides the icon,
+    /// and any other non-empty identifier selects that built-in icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Optional hex color (`#RRGGBB`) for the section header icon/accent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+impl BuiltinSectionConfig {
+    /// Default configuration for an opt-in built-in section that starts hidden.
+    pub fn default_hidden() -> Self {
+        Self {
+            hidden: true,
+            collapsed: false,
+            icon: None,
+            color: None,
+        }
+    }
+
+    /// Whether all fields hold their defaults (omitted from TOML when true).
+    pub fn is_default(&self) -> bool {
+        !self.hidden && !self.collapsed && self.icon.is_none() && self.color.is_none()
+    }
+
+    /// Whether all fields hold the opt-in hidden default (omitted from TOML when true).
+    pub fn is_default_hidden(&self) -> bool {
+        self.hidden && !self.collapsed && self.icon.is_none() && self.color.is_none()
+    }
+
+    /// Resolve the icon identifier to render, falling back to `default_id`.
+    pub fn resolved_icon<'a>(&'a self, default_id: &'a str) -> Option<&'a str> {
+        match self.icon.as_deref().map(str::trim) {
+            None => Some(default_id),
+            Some("") | Some(ICON_NONE_SENTINEL) => None,
+            Some(custom) => Some(custom),
+        }
+    }
+}
 
 /// One user-defined collapsible folder section in the sidebar.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +193,12 @@ pub struct SidebarSectionConfig {
     /// Optional built-in icon identifier displayed in the section header.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Optional hex color (`#RRGGBB`) for the section header icon/accent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Whether the section is hidden from the sidebar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
     /// Whether the section's rows are collapsed.
     pub collapsed: bool,
     /// Absolute folder paths in display order; duplicates are not stored.
@@ -101,15 +268,99 @@ impl SidebarSectionConfig {
     }
 }
 
-/// `[sidebar]`: user-defined sidebar sections in display order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `[sidebar]`: sidebar sections, unified order, built-in visibility/icons, and colors.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SidebarConfig {
     /// Whether the default Favorites section has already been seeded once.
     /// Once `true`, deleting Favorites keeps it deleted across restarts.
     pub initialized: bool,
-    /// Custom sections displayed above Devices (Favorites lives here too).
+    /// Custom sections (Favorites lives here too).
     pub sections: Vec<SidebarSectionConfig>,
+    /// Unified display order of sidebar section view ids
+    /// (e.g. `["custom:favorites", "bookmarks", "devices", "tags", "recents"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
+    /// Ordered view ids docked in the bottom fixed panel (`None` uses default `["clean", "trash"]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom_order: Option<Vec<String>>,
+    /// Visibility, collapsed state, icon, and color overrides for Bookmarks.
+    #[serde(default, skip_serializing_if = "BuiltinSectionConfig::is_default")]
+    pub bookmarks: BuiltinSectionConfig,
+    /// Visibility, collapsed state, icon, and color overrides for Devices.
+    #[serde(default, skip_serializing_if = "BuiltinSectionConfig::is_default")]
+    pub devices: BuiltinSectionConfig,
+    /// Visibility, collapsed state, icon, and color overrides for Tags (hidden by default).
+    #[serde(
+        default = "BuiltinSectionConfig::default_hidden",
+        skip_serializing_if = "BuiltinSectionConfig::is_default_hidden"
+    )]
+    pub tags: BuiltinSectionConfig,
+    /// Visibility, collapsed state, icon, and color overrides for Recents (hidden by default).
+    #[serde(
+        default = "BuiltinSectionConfig::default_hidden",
+        skip_serializing_if = "BuiltinSectionConfig::is_default_hidden"
+    )]
+    pub recents: BuiltinSectionConfig,
+    /// Optional sidebar background tint hex color (`#RRGGBB`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<String>,
+    /// Optional default accent/icon hex color (`#RRGGBB`) for sidebar headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
+    /// Whether the fixed Clean item is visible at the bottom of the sidebar.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub show_clean: bool,
+    /// Whether the fixed Trash item is visible at the bottom of the sidebar.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub show_trash: bool,
+    /// Whether the disk capacity bar is visible at the bottom of the sidebar.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub show_capacity: bool,
+    /// Whether mini free-space bars are shown inside device rows.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub show_device_bars: bool,
+    /// Custom display aliases keyed by normalized absolute folder path string.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aliases: BTreeMap<String, String>,
+    /// Device keys (UUID or mount point string) hidden from the Devices section.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_devices: Vec<String>,
+    /// Whether hidden devices are temporarily revealed in the sidebar.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_hidden_devices: bool,
+    /// Sidebar density / display mode.
+    #[serde(default, skip_serializing_if = "SidebarDensity::is_default")]
+    pub density: SidebarDensity,
+    /// Whether visual dividers are rendered between sidebar sections.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_dividers: bool,
+}
+
+impl Default for SidebarConfig {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            sections: Vec::new(),
+            order: Vec::new(),
+            bottom_order: None,
+            bookmarks: BuiltinSectionConfig::default(),
+            devices: BuiltinSectionConfig::default(),
+            tags: BuiltinSectionConfig::default_hidden(),
+            recents: BuiltinSectionConfig::default_hidden(),
+            background_color: None,
+            accent_color: None,
+            show_clean: true,
+            show_trash: true,
+            show_capacity: true,
+            show_device_bars: true,
+            aliases: BTreeMap::new(),
+            hidden_devices: Vec::new(),
+            show_hidden_devices: false,
+            density: SidebarDensity::default(),
+            show_dividers: false,
+        }
+    }
 }
 
 impl SidebarConfig {
@@ -129,6 +380,8 @@ impl SidebarConfig {
                     id: FAVORITES_SECTION_ID.to_owned(),
                     name: name.to_owned(),
                     icon: Some("star".to_owned()),
+                    color: None,
+                    hidden: false,
                     collapsed: false,
                     paths: Vec::new(),
                 },
@@ -156,6 +409,7 @@ impl SidebarConfig {
             section.id = id;
             section.name = name;
             section.icon = normalize_icon_id(section.icon.as_deref());
+            section.color = normalize_hex_color(section.color.as_deref());
             section.paths = SidebarSectionConfig::normalize_paths(section.paths);
             config.sections.push(section);
         }
@@ -196,9 +450,27 @@ impl SidebarConfig {
             id: id.clone(),
             name: name.to_owned(),
             icon: normalize_icon_id(icon),
+            color: None,
+            hidden: false,
             collapsed: false,
             paths: Vec::new(),
         });
+        if !self.order.is_empty() {
+            let view_id = format!("{CUSTOM_SECTION_PREFIX}{id}");
+            if !self.order.contains(&view_id) {
+                let pos = self
+                    .order
+                    .iter()
+                    .position(|entry| {
+                        entry == BOOKMARKS_SECTION_ID
+                            || entry == DEVICES_SECTION_ID
+                            || entry == TAGS_SECTION_ID
+                            || entry == RECENTS_SECTION_ID
+                    })
+                    .unwrap_or(self.order.len());
+                self.order.insert(pos, view_id);
+            }
+        }
         Some(id)
     }
 
@@ -253,7 +525,15 @@ impl SidebarConfig {
     pub fn remove_section(&mut self, id: &str) -> bool {
         let before = self.sections.len();
         self.sections.retain(|section| section.id != id);
-        self.sections.len() != before
+        let removed = self.sections.len() != before;
+        if removed {
+            let vid = format!("{CUSTOM_SECTION_PREFIX}{id}");
+            self.order.retain(|entry| entry != &vid);
+            if let Some(bottom) = &mut self.bottom_order {
+                bottom.retain(|entry| entry != &vid);
+            }
+        }
+        removed
     }
 
     /// Update the collapsed flag of section `id`; returns whether it changed.
@@ -317,6 +597,666 @@ impl SidebarConfig {
         }
         section.paths = normalized;
         true
+    }
+
+    /// Unified display order of all known sidebar section view ids
+    /// (custom sections as `"custom:<id>"`, plus `"bookmarks"`, `"devices"`, `"tags"`, and `"recents"`).
+    pub fn effective_order(&self) -> Vec<String> {
+        let mut known: Vec<String> = self
+            .sections
+            .iter()
+            .map(|sec| format!("{CUSTOM_SECTION_PREFIX}{}", sec.id))
+            .collect();
+        known.push(BOOKMARKS_SECTION_ID.to_owned());
+        known.push(DEVICES_SECTION_ID.to_owned());
+        known.push(TAGS_SECTION_ID.to_owned());
+        known.push(RECENTS_SECTION_ID.to_owned());
+
+        let mut out = Vec::with_capacity(known.len());
+        for entry in &self.order {
+            if known.contains(entry) && !out.contains(entry) {
+                out.push(entry.clone());
+            }
+        }
+        for entry in known {
+            if !out.contains(&entry) {
+                out.push(entry);
+            }
+        }
+        out
+    }
+
+    /// Persist a new unified section order (filtering unknown or duplicate ids).
+    pub fn set_order(&mut self, order: Vec<String>) -> bool {
+        let mut known: Vec<String> = self
+            .sections
+            .iter()
+            .map(|sec| format!("{CUSTOM_SECTION_PREFIX}{}", sec.id))
+            .collect();
+        known.push(BOOKMARKS_SECTION_ID.to_owned());
+        known.push(DEVICES_SECTION_ID.to_owned());
+        known.push(TAGS_SECTION_ID.to_owned());
+        known.push(RECENTS_SECTION_ID.to_owned());
+
+        let mut next = Vec::with_capacity(known.len());
+        for entry in order {
+            if known.contains(&entry) && !next.contains(&entry) {
+                next.push(entry);
+            }
+        }
+        for entry in known {
+            if !next.contains(&entry) {
+                next.push(entry);
+            }
+        }
+        if self.effective_order() == next && !self.order.is_empty() {
+            return false;
+        }
+        // Keep `self.sections` aligned with the relative custom order as well.
+        let mut reordered_custom = Vec::with_capacity(self.sections.len());
+        for vid in &next {
+            if let Some(raw) = vid.strip_prefix(CUSTOM_SECTION_PREFIX)
+                && let Some(sec) = self.sections.iter().find(|s| s.id == raw)
+            {
+                reordered_custom.push(sec.clone());
+            }
+        }
+        if reordered_custom.len() == self.sections.len() {
+            self.sections = reordered_custom;
+        }
+        self.order = next;
+        true
+    }
+
+    /// Move any section (custom or built-in) by `delta` (`-1` up, `+1` down) in the unified order.
+    pub fn move_view_section(&mut self, view_id: &str, delta: isize) -> bool {
+        let mut order = self.effective_order();
+        let Some(from) = order.iter().position(|id| id == view_id) else {
+            return false;
+        };
+        let target = (from as isize + delta)
+            .max(0)
+            .min(order.len().saturating_sub(1) as isize) as usize;
+        if from == target {
+            return false;
+        }
+        let item = order.remove(from);
+        order.insert(target, item);
+        self.set_order(order)
+    }
+
+    /// Ordered view ids docked in the bottom fixed panel.
+    /// Defaults to `["clean", "trash"]` when `bottom_order` has not been customized.
+    pub fn effective_bottom_order(&self) -> Vec<String> {
+        let mut known = self.effective_order();
+        known.push(CLEAN_SECTION_ID.to_owned());
+        known.push(TRASH_SECTION_ID.to_owned());
+
+        let Some(custom) = &self.bottom_order else {
+            return vec![CLEAN_SECTION_ID.to_owned(), TRASH_SECTION_ID.to_owned()];
+        };
+        let mut out = Vec::with_capacity(custom.len());
+        for entry in custom {
+            if known.contains(entry) && !out.contains(entry) {
+                out.push(entry.clone());
+            }
+        }
+        out
+    }
+
+    /// Ordered view ids shown in the top scrollable area (all known sections & utilities
+    /// that are not docked in the bottom panel).
+    pub fn effective_top_order(&self) -> Vec<String> {
+        let bottom = self.effective_bottom_order();
+        let mut known = self.effective_order();
+        known.push(CLEAN_SECTION_ID.to_owned());
+        known.push(TRASH_SECTION_ID.to_owned());
+
+        let mut out = Vec::new();
+        for entry in &self.order {
+            if known.contains(entry) && !bottom.contains(entry) && !out.contains(entry) {
+                out.push(entry.clone());
+            }
+        }
+        for entry in known {
+            if !bottom.contains(&entry) && !out.contains(&entry) {
+                out.push(entry);
+            }
+        }
+        out
+    }
+
+    /// Whether `view_id` is currently docked in the bottom fixed panel.
+    pub fn is_bottom_docked(&self, view_id: &str) -> bool {
+        self.effective_bottom_order()
+            .iter()
+            .any(|entry| entry == view_id)
+    }
+
+    /// Dock `view_id` into the bottom fixed panel; returns whether anything changed.
+    pub fn move_to_bottom(&mut self, view_id: &str) -> bool {
+        let mut bottom = self.effective_bottom_order();
+        if bottom.iter().any(|entry| entry == view_id) {
+            return false;
+        }
+        let mut known = self.effective_order();
+        known.push(CLEAN_SECTION_ID.to_owned());
+        known.push(TRASH_SECTION_ID.to_owned());
+        if !known.iter().any(|entry| entry == view_id) {
+            return false;
+        }
+        bottom.push(view_id.to_owned());
+        self.bottom_order = Some(bottom);
+        true
+    }
+
+    /// Move `view_id` from the bottom fixed panel to the top scrollable area.
+    pub fn move_to_top(&mut self, view_id: &str) -> bool {
+        let mut bottom = self.effective_bottom_order();
+        let before = bottom.len();
+        bottom.retain(|entry| entry != view_id);
+        if bottom.len() == before {
+            return false;
+        }
+        self.bottom_order = Some(bottom);
+        let mut top = self.effective_top_order();
+        if !top.iter().any(|entry| entry == view_id) {
+            top.push(view_id.to_owned());
+        }
+        self.order = top;
+        true
+    }
+
+    /// Move `view_id` by `delta` (`-1` up, `+1` down) within its current zone (top or bottom).
+    pub fn move_in_zone(&mut self, view_id: &str, delta: isize) -> bool {
+        if self.is_bottom_docked(view_id) {
+            let mut bottom = self.effective_bottom_order();
+            let Some(from) = bottom.iter().position(|id| id == view_id) else {
+                return false;
+            };
+            let target = (from as isize + delta)
+                .max(0)
+                .min(bottom.len().saturating_sub(1) as isize) as usize;
+            if from == target {
+                return false;
+            }
+            let item = bottom.remove(from);
+            bottom.insert(target, item);
+            self.bottom_order = Some(bottom);
+            true
+        } else {
+            let mut top = self.effective_top_order();
+            let Some(from) = top.iter().position(|id| id == view_id) else {
+                return false;
+            };
+            let target = (from as isize + delta)
+                .max(0)
+                .min(top.len().saturating_sub(1) as isize) as usize;
+            if from == target {
+                return false;
+            }
+            let item = top.remove(from);
+            top.insert(target, item);
+            self.order = top;
+            true
+        }
+    }
+
+    /// Reorder `view_id` within its current zone or move it to the other zone
+    /// (`target_bottom`: `true` for the bottom panel, `false` for the top panel).
+    /// When `target_index` is `None`, the item is appended to the end of the target zone.
+    pub fn reorder_or_move_to_zone(
+        &mut self,
+        view_id: &str,
+        target_bottom: bool,
+        target_index: Option<usize>,
+    ) -> bool {
+        let mut known = self.effective_order();
+        known.push(CLEAN_SECTION_ID.to_owned());
+        known.push(TRASH_SECTION_ID.to_owned());
+        if !known.iter().any(|entry| entry == view_id) {
+            return false;
+        }
+
+        let from_bottom = self.is_bottom_docked(view_id);
+        if target_bottom {
+            let before = self.effective_bottom_order();
+            let mut bottom = before.clone();
+            if let Some(pos) = bottom.iter().position(|id| id == view_id) {
+                bottom.remove(pos);
+            }
+            let insert_at = target_index.unwrap_or(bottom.len()).min(bottom.len());
+            bottom.insert(insert_at, view_id.to_owned());
+            if from_bottom && bottom == before {
+                return false;
+            }
+            self.bottom_order = Some(bottom);
+            true
+        } else {
+            let before_top = self.effective_top_order();
+            let mut top = before_top.clone();
+            if from_bottom {
+                let mut bottom = self.effective_bottom_order();
+                bottom.retain(|entry| entry != view_id);
+                self.bottom_order = Some(bottom);
+            } else if let Some(pos) = top.iter().position(|id| id == view_id) {
+                top.remove(pos);
+            }
+            let insert_at = target_index.unwrap_or(top.len()).min(top.len());
+            top.insert(insert_at, view_id.to_owned());
+            if !from_bottom && top == before_top {
+                return false;
+            }
+            self.order = top;
+            true
+        }
+    }
+
+    /// Whether the section or utility identified by `view_id` is hidden.
+    pub fn is_hidden(&self, view_id: &str) -> bool {
+        match view_id {
+            BOOKMARKS_SECTION_ID => self.bookmarks.hidden,
+            DEVICES_SECTION_ID => self.devices.hidden,
+            TAGS_SECTION_ID => self.tags.hidden,
+            RECENTS_SECTION_ID => self.recents.hidden,
+            CLEAN_SECTION_ID => !self.show_clean,
+            TRASH_SECTION_ID => !self.show_trash,
+            other => other
+                .strip_prefix(CUSTOM_SECTION_PREFIX)
+                .and_then(|raw| self.section(raw))
+                .is_some_and(|sec| sec.hidden),
+        }
+    }
+
+    /// Show or hide any section or utility by `view_id`; returns whether it changed.
+    pub fn set_hidden(&mut self, view_id: &str, hidden: bool) -> bool {
+        match view_id {
+            BOOKMARKS_SECTION_ID => {
+                if self.bookmarks.hidden == hidden {
+                    return false;
+                }
+                self.bookmarks.hidden = hidden;
+                true
+            }
+            DEVICES_SECTION_ID => {
+                if self.devices.hidden == hidden {
+                    return false;
+                }
+                self.devices.hidden = hidden;
+                true
+            }
+            TAGS_SECTION_ID => {
+                if self.tags.hidden == hidden {
+                    return false;
+                }
+                self.tags.hidden = hidden;
+                true
+            }
+            RECENTS_SECTION_ID => {
+                if self.recents.hidden == hidden {
+                    return false;
+                }
+                self.recents.hidden = hidden;
+                true
+            }
+            CLEAN_SECTION_ID => {
+                let show = !hidden;
+                if self.show_clean == show {
+                    return false;
+                }
+                self.show_clean = show;
+                true
+            }
+            TRASH_SECTION_ID => {
+                let show = !hidden;
+                if self.show_trash == show {
+                    return false;
+                }
+                self.show_trash = show;
+                true
+            }
+            other => {
+                let Some(raw) = other.strip_prefix(CUSTOM_SECTION_PREFIX) else {
+                    return false;
+                };
+                let Some(sec) = self.section_mut(raw) else {
+                    return false;
+                };
+                if sec.hidden == hidden {
+                    return false;
+                }
+                sec.hidden = hidden;
+                true
+            }
+        }
+    }
+
+    /// Whether the section identified by `view_id` is collapsed.
+    pub fn is_collapsed(&self, view_id: &str) -> bool {
+        match view_id {
+            BOOKMARKS_SECTION_ID => self.bookmarks.collapsed,
+            DEVICES_SECTION_ID => self.devices.collapsed,
+            TAGS_SECTION_ID => self.tags.collapsed,
+            RECENTS_SECTION_ID => self.recents.collapsed,
+            other => other
+                .strip_prefix(CUSTOM_SECTION_PREFIX)
+                .and_then(|raw| self.section(raw))
+                .is_some_and(|sec| sec.collapsed),
+        }
+    }
+
+    /// Persist the collapsed flag of any section (custom or built-in).
+    pub fn set_view_collapsed(&mut self, view_id: &str, collapsed: bool) -> bool {
+        match view_id {
+            BOOKMARKS_SECTION_ID => {
+                if self.bookmarks.collapsed == collapsed {
+                    return false;
+                }
+                self.bookmarks.collapsed = collapsed;
+                true
+            }
+            DEVICES_SECTION_ID => {
+                if self.devices.collapsed == collapsed {
+                    return false;
+                }
+                self.devices.collapsed = collapsed;
+                true
+            }
+            TAGS_SECTION_ID => {
+                if self.tags.collapsed == collapsed {
+                    return false;
+                }
+                self.tags.collapsed = collapsed;
+                true
+            }
+            RECENTS_SECTION_ID => {
+                if self.recents.collapsed == collapsed {
+                    return false;
+                }
+                self.recents.collapsed = collapsed;
+                true
+            }
+            other => other
+                .strip_prefix(CUSTOM_SECTION_PREFIX)
+                .is_some_and(|raw| self.set_collapsed(raw, collapsed)),
+        }
+    }
+
+    /// Resolved icon identifier to display for any section (built-in or custom).
+    pub fn resolved_icon(&self, view_id: &str) -> Option<String> {
+        match view_id {
+            BOOKMARKS_SECTION_ID => self
+                .bookmarks
+                .resolved_icon(DEFAULT_BOOKMARKS_ICON)
+                .map(str::to_owned),
+            DEVICES_SECTION_ID => self
+                .devices
+                .resolved_icon(DEFAULT_DEVICES_ICON)
+                .map(str::to_owned),
+            TAGS_SECTION_ID => self
+                .tags
+                .resolved_icon(DEFAULT_TAGS_ICON)
+                .map(str::to_owned),
+            RECENTS_SECTION_ID => self
+                .recents
+                .resolved_icon(DEFAULT_RECENTS_ICON)
+                .map(str::to_owned),
+            other => other
+                .strip_prefix(CUSTOM_SECTION_PREFIX)
+                .and_then(|raw| self.section(raw))
+                .and_then(|sec| sec.icon.clone()),
+        }
+    }
+
+    /// Set the icon of any section (`None` disables the icon, even for built-in sections).
+    pub fn set_view_icon(&mut self, view_id: &str, icon: Option<&str>) -> bool {
+        let normalized = normalize_icon_id(icon);
+        match view_id {
+            BOOKMARKS_SECTION_ID => {
+                let stored = match normalized.as_deref() {
+                    None => Some(ICON_NONE_SENTINEL.to_owned()),
+                    Some(id) if id == DEFAULT_BOOKMARKS_ICON => None,
+                    Some(id) => Some(id.to_owned()),
+                };
+                if self.bookmarks.icon == stored {
+                    return false;
+                }
+                self.bookmarks.icon = stored;
+                true
+            }
+            DEVICES_SECTION_ID => {
+                let stored = match normalized.as_deref() {
+                    None => Some(ICON_NONE_SENTINEL.to_owned()),
+                    Some(id) if id == DEFAULT_DEVICES_ICON => None,
+                    Some(id) => Some(id.to_owned()),
+                };
+                if self.devices.icon == stored {
+                    return false;
+                }
+                self.devices.icon = stored;
+                true
+            }
+            TAGS_SECTION_ID => {
+                let stored = match normalized.as_deref() {
+                    None => Some(ICON_NONE_SENTINEL.to_owned()),
+                    Some(id) if id == DEFAULT_TAGS_ICON => None,
+                    Some(id) => Some(id.to_owned()),
+                };
+                if self.tags.icon == stored {
+                    return false;
+                }
+                self.tags.icon = stored;
+                true
+            }
+            RECENTS_SECTION_ID => {
+                let stored = match normalized.as_deref() {
+                    None => Some(ICON_NONE_SENTINEL.to_owned()),
+                    Some(id) if id == DEFAULT_RECENTS_ICON => None,
+                    Some(id) => Some(id.to_owned()),
+                };
+                if self.recents.icon == stored {
+                    return false;
+                }
+                self.recents.icon = stored;
+                true
+            }
+            other => other
+                .strip_prefix(CUSTOM_SECTION_PREFIX)
+                .is_some_and(|raw| self.set_icon(raw, normalized.as_deref())),
+        }
+    }
+
+    /// Optional hex color (`#RRGGBB`) for a specific section header.
+    pub fn section_color(&self, view_id: &str) -> Option<&str> {
+        match view_id {
+            BOOKMARKS_SECTION_ID => self.bookmarks.color.as_deref(),
+            DEVICES_SECTION_ID => self.devices.color.as_deref(),
+            TAGS_SECTION_ID => self.tags.color.as_deref(),
+            RECENTS_SECTION_ID => self.recents.color.as_deref(),
+            other => other
+                .strip_prefix(CUSTOM_SECTION_PREFIX)
+                .and_then(|raw| self.section(raw))
+                .and_then(|sec| sec.color.as_deref()),
+        }
+    }
+
+    /// Set or clear the optional hex color (`#RRGGBB`) of any section header.
+    pub fn set_section_color(&mut self, view_id: &str, color: Option<&str>) -> bool {
+        let normalized = normalize_hex_color(color);
+        match view_id {
+            BOOKMARKS_SECTION_ID => {
+                if self.bookmarks.color == normalized {
+                    return false;
+                }
+                self.bookmarks.color = normalized;
+                true
+            }
+            DEVICES_SECTION_ID => {
+                if self.devices.color == normalized {
+                    return false;
+                }
+                self.devices.color = normalized;
+                true
+            }
+            TAGS_SECTION_ID => {
+                if self.tags.color == normalized {
+                    return false;
+                }
+                self.tags.color = normalized;
+                true
+            }
+            RECENTS_SECTION_ID => {
+                if self.recents.color == normalized {
+                    return false;
+                }
+                self.recents.color = normalized;
+                true
+            }
+            other => {
+                let Some(raw) = other.strip_prefix(CUSTOM_SECTION_PREFIX) else {
+                    return false;
+                };
+                let Some(sec) = self.section_mut(raw) else {
+                    return false;
+                };
+                if sec.color == normalized {
+                    return false;
+                }
+                sec.color = normalized;
+                true
+            }
+        }
+    }
+
+    /// Return the custom display alias configured for `path`, if any.
+    pub fn alias_for(&self, path: &Path) -> Option<&str> {
+        let key = normalize_absolute(path)?.to_string_lossy().into_owned();
+        self.aliases.get(&key).map(String::as_str)
+    }
+
+    /// Set or clear the custom display alias for `path`; returns whether it changed.
+    ///
+    /// Trims whitespace from `alias`; `None` or an empty string removes the alias.
+    pub fn set_alias(&mut self, path: &Path, alias: Option<&str>) -> bool {
+        let Some(normalized) = normalize_absolute(path) else {
+            return false;
+        };
+        let key = normalized.to_string_lossy().into_owned();
+        let cleaned = alias
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        match cleaned {
+            Some(label) => {
+                if self.aliases.get(&key).map(String::as_str) == Some(label.as_str()) {
+                    return false;
+                }
+                self.aliases.insert(key, label);
+                true
+            }
+            None => self.aliases.remove(&key).is_some(),
+        }
+    }
+
+    /// Whether the device identified by `key` (UUID or mount point) is hidden.
+    pub fn is_device_hidden(&self, key: &str) -> bool {
+        let key = key.trim();
+        !key.is_empty() && self.hidden_devices.iter().any(|entry| entry == key)
+    }
+
+    /// Hide the device identified by `key`; returns whether the list changed.
+    pub fn hide_device(&mut self, key: &str) -> bool {
+        let key = key.trim();
+        if key.is_empty() || self.hidden_devices.iter().any(|entry| entry == key) {
+            return false;
+        }
+        self.hidden_devices.push(key.to_owned());
+        true
+    }
+
+    /// Unhide the device identified by `key`; returns whether the list changed.
+    pub fn unhide_device(&mut self, key: &str) -> bool {
+        let key = key.trim();
+        let before = self.hidden_devices.len();
+        self.hidden_devices.retain(|entry| entry != key);
+        self.hidden_devices.len() != before
+    }
+
+    /// Show or hide hidden devices in the sidebar; returns whether it changed.
+    pub fn set_show_hidden_devices(&mut self, show: bool) -> bool {
+        if self.show_hidden_devices == show {
+            return false;
+        }
+        self.show_hidden_devices = show;
+        true
+    }
+
+    /// Set the sidebar density / display mode; returns whether it changed.
+    pub fn set_density(&mut self, density: SidebarDensity) -> bool {
+        if self.density == density {
+            return false;
+        }
+        self.density = density;
+        true
+    }
+
+    /// Toggle visual dividers between sidebar sections; returns whether it changed.
+    pub fn set_show_dividers(&mut self, show: bool) -> bool {
+        if self.show_dividers == show {
+            return false;
+        }
+        self.show_dividers = show;
+        true
+    }
+
+    /// Set or clear the sidebar background tint hex color.
+    pub fn set_background_color(&mut self, color: Option<&str>) -> bool {
+        let normalized = normalize_hex_color(color);
+        if self.background_color == normalized {
+            return false;
+        }
+        self.background_color = normalized;
+        true
+    }
+
+    /// Set or clear the default sidebar header icon/accent hex color.
+    pub fn set_accent_color(&mut self, color: Option<&str>) -> bool {
+        let normalized = normalize_hex_color(color);
+        if self.accent_color == normalized {
+            return false;
+        }
+        self.accent_color = normalized;
+        true
+    }
+
+    /// Restore sidebar visibility, default icons, colors, and order without deleting
+    /// user-defined sections, pinned folders, or aliases.
+    pub fn reset_appearance_defaults(&mut self) -> bool {
+        let before = self.clone();
+        self.order.clear();
+        self.bottom_order = None;
+        self.bookmarks = BuiltinSectionConfig::default();
+        self.devices = BuiltinSectionConfig::default();
+        self.tags = BuiltinSectionConfig::default_hidden();
+        self.recents = BuiltinSectionConfig::default_hidden();
+        self.background_color = None;
+        self.accent_color = None;
+        self.show_clean = true;
+        self.show_trash = true;
+        self.show_capacity = true;
+        self.show_device_bars = true;
+        self.hidden_devices.clear();
+        self.show_hidden_devices = false;
+        self.density = SidebarDensity::Normal;
+        self.show_dividers = false;
+        for sec in &mut self.sections {
+            sec.hidden = false;
+            sec.color = None;
+            if sec.id == FAVORITES_SECTION_ID {
+                sec.icon = Some("star".to_owned());
+            }
+        }
+        *self != before
     }
 }
 
@@ -415,6 +1355,8 @@ mod tests {
                 id: "dup".into(),
                 name: "First".into(),
                 icon: Some("  star  ".into()),
+                color: None,
+                hidden: false,
                 collapsed: false,
                 paths: vec![a.clone(), PathBuf::from("rel"), a.clone()],
             },
@@ -422,6 +1364,8 @@ mod tests {
                 id: "x".into(),
                 name: "   ".into(),
                 icon: None,
+                color: None,
+                hidden: false,
                 collapsed: false,
                 paths: vec![],
             },
@@ -429,6 +1373,8 @@ mod tests {
                 id: "dup".into(),
                 name: "Second".into(),
                 icon: Some("   ".into()),
+                color: None,
+                hidden: false,
                 collapsed: true,
                 paths: vec![b.clone()],
             },
@@ -460,5 +1406,189 @@ mod tests {
         assert!(cfg.remove_section(FAVORITES_SECTION_ID));
         assert!(!cfg.ensure_default_sections("Favoritos"));
         assert!(cfg.sections().is_empty());
+    }
+
+    #[test]
+    fn unified_order_visibility_icons_and_colors() {
+        let mut cfg = SidebarConfig::default();
+        cfg.ensure_default_sections("Favorites");
+        assert_eq!(
+            cfg.effective_order(),
+            [
+                "custom:favorites",
+                "bookmarks",
+                "devices",
+                "tags",
+                "recents"
+            ]
+        );
+        assert!(cfg.is_hidden(TAGS_SECTION_ID));
+        assert!(cfg.is_hidden(RECENTS_SECTION_ID));
+        assert_eq!(
+            cfg.resolved_icon(BOOKMARKS_SECTION_ID).as_deref(),
+            Some(DEFAULT_BOOKMARKS_ICON)
+        );
+        assert_eq!(
+            cfg.resolved_icon(DEVICES_SECTION_ID).as_deref(),
+            Some(DEFAULT_DEVICES_ICON)
+        );
+        assert_eq!(
+            cfg.resolved_icon(TAGS_SECTION_ID).as_deref(),
+            Some(DEFAULT_TAGS_ICON)
+        );
+        assert_eq!(
+            cfg.resolved_icon(RECENTS_SECTION_ID).as_deref(),
+            Some(DEFAULT_RECENTS_ICON)
+        );
+
+        assert!(cfg.move_view_section(DEVICES_SECTION_ID, -1));
+        assert_eq!(
+            cfg.effective_order(),
+            [
+                "custom:favorites",
+                "devices",
+                "bookmarks",
+                "tags",
+                "recents"
+            ]
+        );
+
+        assert!(cfg.set_hidden(BOOKMARKS_SECTION_ID, true));
+        assert!(cfg.is_hidden(BOOKMARKS_SECTION_ID));
+        assert!(cfg.set_hidden(TAGS_SECTION_ID, false));
+        assert!(!cfg.is_hidden(TAGS_SECTION_ID));
+        assert!(cfg.set_view_collapsed(RECENTS_SECTION_ID, true));
+        assert!(cfg.is_collapsed(RECENTS_SECTION_ID));
+
+        assert!(cfg.set_view_icon(BOOKMARKS_SECTION_ID, None));
+        assert_eq!(cfg.resolved_icon(BOOKMARKS_SECTION_ID), None);
+
+        assert!(cfg.set_section_color(DEVICES_SECTION_ID, Some("#f59e0b")));
+        assert_eq!(cfg.section_color(DEVICES_SECTION_ID), Some("#F59E0B"));
+        assert!(!cfg.set_background_color(Some("not-a-color")));
+        assert!(cfg.set_background_color(Some("3b82f6")));
+        assert_eq!(cfg.background_color.as_deref(), Some("#3B82F6"));
+
+        let folder = absolute_base().join("projects");
+        assert!(cfg.set_alias(&folder, Some("  My Projects  ")));
+        assert_eq!(cfg.alias_for(&folder), Some("My Projects"));
+        assert!(cfg.hide_device("UUID-1"));
+        assert!(cfg.is_device_hidden("UUID-1"));
+        assert!(cfg.set_show_hidden_devices(true));
+        assert!(cfg.set_density(SidebarDensity::Compact));
+        assert!(cfg.set_show_dividers(true));
+        cfg.show_clean = false;
+        cfg.show_trash = false;
+        cfg.show_capacity = false;
+        cfg.show_device_bars = false;
+
+        assert!(cfg.reset_appearance_defaults());
+        assert!(!cfg.is_hidden(BOOKMARKS_SECTION_ID));
+        assert!(cfg.is_hidden(TAGS_SECTION_ID));
+        assert!(cfg.is_hidden(RECENTS_SECTION_ID));
+        assert!(!cfg.is_collapsed(RECENTS_SECTION_ID));
+        assert_eq!(
+            cfg.resolved_icon(BOOKMARKS_SECTION_ID).as_deref(),
+            Some(DEFAULT_BOOKMARKS_ICON)
+        );
+        assert_eq!(cfg.section_color(DEVICES_SECTION_ID), None);
+        assert_eq!(cfg.background_color, None);
+        assert!(cfg.show_clean);
+        assert!(cfg.show_trash);
+        assert!(cfg.show_capacity);
+        assert!(cfg.show_device_bars);
+        assert!(cfg.hidden_devices.is_empty());
+        assert!(!cfg.show_hidden_devices);
+        assert_eq!(cfg.density, SidebarDensity::Normal);
+        assert!(!cfg.show_dividers);
+        // Aliases are preserved on appearance reset.
+        assert_eq!(cfg.alias_for(&folder), Some("My Projects"));
+    }
+
+    #[test]
+    fn reorder_or_move_to_zone_handles_same_and_cross_zone_drops() {
+        let mut cfg = SidebarConfig::default();
+        cfg.ensure_default_sections("Favorites");
+
+        // Unknown id is ignored.
+        assert!(!cfg.reorder_or_move_to_zone("unknown", false, Some(0)));
+        assert!(!cfg.reorder_or_move_to_zone("unknown", true, None));
+
+        // Initial top: ["custom:favorites", "bookmarks", "devices", "tags", "recents"]
+        // Initial bottom: ["clean", "trash"]
+        assert_eq!(
+            cfg.effective_top_order(),
+            [
+                "custom:favorites",
+                "bookmarks",
+                "devices",
+                "tags",
+                "recents"
+            ]
+        );
+        assert_eq!(cfg.effective_bottom_order(), ["clean", "trash"]);
+
+        // Reorder within top: drop devices onto index 0.
+        assert!(cfg.reorder_or_move_to_zone(DEVICES_SECTION_ID, false, Some(0)));
+        assert_eq!(
+            cfg.effective_top_order(),
+            [
+                "devices",
+                "custom:favorites",
+                "bookmarks",
+                "tags",
+                "recents"
+            ]
+        );
+        // Dropping onto same index is a no-op.
+        assert!(!cfg.reorder_or_move_to_zone(DEVICES_SECTION_ID, false, Some(0)));
+
+        // Reorder within top: drop devices onto index 2.
+        assert!(cfg.reorder_or_move_to_zone(DEVICES_SECTION_ID, false, Some(2)));
+        assert_eq!(
+            cfg.effective_top_order(),
+            [
+                "custom:favorites",
+                "bookmarks",
+                "devices",
+                "tags",
+                "recents"
+            ]
+        );
+
+        // Move from top to bottom at a specific index (before trash -> index 1).
+        assert!(cfg.reorder_or_move_to_zone(TAGS_SECTION_ID, true, Some(1)));
+        assert_eq!(cfg.effective_bottom_order(), ["clean", "tags", "trash"]);
+        assert!(!cfg.effective_top_order().contains(&TAGS_SECTION_ID.into()));
+
+        // Move from top to bottom at end (None).
+        assert!(cfg.reorder_or_move_to_zone(RECENTS_SECTION_ID, true, None));
+        assert_eq!(
+            cfg.effective_bottom_order(),
+            ["clean", "tags", "trash", "recents"]
+        );
+
+        // Reorder within bottom: drop recents onto index 0.
+        assert!(cfg.reorder_or_move_to_zone(RECENTS_SECTION_ID, true, Some(0)));
+        assert_eq!(
+            cfg.effective_bottom_order(),
+            ["recents", "clean", "tags", "trash"]
+        );
+
+        // Move from bottom back to top at index 1.
+        assert!(cfg.reorder_or_move_to_zone(CLEAN_SECTION_ID, false, Some(1)));
+        assert_eq!(
+            cfg.effective_top_order(),
+            ["custom:favorites", "clean", "bookmarks", "devices"]
+        );
+        assert_eq!(cfg.effective_bottom_order(), ["recents", "tags", "trash"]);
+
+        // Move from bottom to top end (None).
+        assert!(cfg.reorder_or_move_to_zone(TAGS_SECTION_ID, false, None));
+        assert_eq!(
+            cfg.effective_top_order(),
+            ["custom:favorites", "clean", "bookmarks", "devices", "tags"]
+        );
+        assert_eq!(cfg.effective_bottom_order(), ["recents", "trash"]);
     }
 }

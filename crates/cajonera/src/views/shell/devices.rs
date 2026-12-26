@@ -82,6 +82,23 @@ pub(crate) fn open_device_menu(
                 .arg(source.display().to_string()),
         );
     }
+    let is_hidden = s
+        .config
+        .as_ref()
+        .is_some_and(|file| file.config().sidebar.is_device_hidden(&data.icon_key));
+    if is_hidden {
+        items.push(
+            MenuItemView::new("unhide-device", t("sidebar.show_device"))
+                .action(MenuCmd::UnhideDevice)
+                .arg(data.icon_key.clone()),
+        );
+    } else {
+        items.push(
+            MenuItemView::new("hide-device", t("sidebar.hide_device"))
+                .action(MenuCmd::HideDevice)
+                .arg(data.icon_key.clone()),
+        );
+    }
     items.push(MenuItemView::separator());
     items.push(
         MenuItemView::new("properties", t("ops.properties"))

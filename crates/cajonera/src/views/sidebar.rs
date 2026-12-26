@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use cajonera_core::config::sidebar::SidebarDensity;
+
 use super::{Ink, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
@@ -79,6 +81,12 @@ pub struct SidebarRowView {
     pub icon_key: Option<String>,
     /// Backing device path (device rows), for mount actions.
     pub device_source: Option<PathBuf>,
+    /// Optional hex color (`#RRGGBB`) rendered as a small color dot on tag rows.
+    pub color_dot: Option<String>,
+    /// Optional 0.0..=1.0 used capacity ratio for device rows to render a mini progress bar.
+    pub capacity_ratio: Option<f32>,
+    /// When `show_hidden_devices` is enabled and a device is hidden, render slightly dimmed.
+    pub hidden_dimmed: bool,
 }
 
 /// A collapsible group of rows.
@@ -90,6 +98,10 @@ pub struct SidebarSectionView {
     pub title: String,
     /// Optional built-in icon identifier displayed before the title.
     pub icon: Option<String>,
+    /// Optional hex color (`#RRGGBB`) for the section header icon/accent.
+    pub color: Option<String>,
+    /// Whether the section is hidden from the sidebar.
+    pub hidden: bool,
     /// Whether the rows are hidden.
     pub collapsed: bool,
     /// Rows in order.
@@ -119,7 +131,7 @@ pub struct PinnedDragPreview {
 }
 
 /// The sidebar's state.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct SidebarView {
     /// Sections top to bottom; the section with id "trash" is pinned at the bottom.
     pub sections: Vec<SidebarSectionView>,
@@ -135,13 +147,61 @@ pub struct SidebarView {
     pub drop_hover_section: Option<String>,
     /// Temporary order shown while dragging pinned folders.
     pub pinned_drag_preview: Option<PinnedDragPreview>,
-    /// Temporary order of raw custom section ids while dragging a section header.
-    pub custom_sections_preview: Option<Vec<String>>,
+    /// Temporary order of section view ids while dragging any section header.
+    pub section_order_preview: Option<Vec<String>>,
+    /// Optional sidebar background tint hex color (`#RRGGBB`).
+    pub background_color: Option<String>,
+    /// Optional default sidebar header icon/accent hex color (`#RRGGBB`).
+    pub accent_color: Option<String>,
+    /// Whether the fixed Clean (Free Up Space) item is visible at the bottom.
+    pub show_clean: bool,
+    /// Whether the fixed Trash item is visible at the bottom.
+    pub show_trash: bool,
+    /// Whether the disk capacity bar is visible at the bottom.
+    pub show_capacity: bool,
+    /// Whether mini capacity bars are shown inside device rows.
+    pub show_device_bars: bool,
+    /// Sidebar density / display mode.
+    pub density: SidebarDensity,
+    /// Whether hairline dividers are rendered between visible sections.
+    pub show_dividers: bool,
+    /// Ordered view ids shown in the top scrollable area.
+    pub top_order: Vec<String>,
+    /// Ordered view ids docked in the bottom fixed panel.
+    pub bottom_order: Vec<String>,
+}
+
+impl Default for SidebarView {
+    fn default() -> Self {
+        Self {
+            sections: Vec::new(),
+            width: 0.0,
+            collapsed: false,
+            active: None,
+            capacity: None,
+            drop_hover_section: None,
+            pinned_drag_preview: None,
+            section_order_preview: None,
+            background_color: None,
+            accent_color: None,
+            show_clean: true,
+            show_trash: true,
+            show_capacity: true,
+            show_device_bars: true,
+            density: SidebarDensity::Normal,
+            show_dividers: false,
+            top_order: Vec::new(),
+            bottom_order: vec!["clean".into(), "trash".into()],
+        }
+    }
 }
 
 impl SidebarView {
-    /// Width clamped to the design range.
+    /// Width clamped to the design range (or fixed rail width in IconsOnly mode).
     pub fn resolved_width(&self) -> f32 {
+        if self.density == SidebarDensity::IconsOnly {
+            return metrics::SIDEBAR_ICON_RAIL;
+        }
         if self.width > 0.0 {
             self.width.clamp(metrics::SIDEBAR_MIN, metrics::SIDEBAR_MAX)
         } else {
@@ -167,6 +227,8 @@ impl SidebarView {
                     id: "custom:favorites".into(),
                     title: t("nav.sidebar.favorites"),
                     icon: Some("star".into()),
+                    color: None,
+                    hidden: false,
                     collapsed: false,
                     rows: vec![place(
                         "favorite-proyectos",
@@ -177,7 +239,9 @@ impl SidebarView {
                 SidebarSectionView {
                     id: "devices".into(),
                     title: t("nav.sidebar.devices"),
-                    icon: None,
+                    icon: Some("drive".into()),
+                    color: None,
+                    hidden: false,
                     collapsed: false,
                     rows: vec![
                         SidebarRowView {
@@ -194,6 +258,8 @@ impl SidebarView {
                     id: "trash".into(),
                     title: t("nav.sidebar.trash"),
                     icon: None,
+                    color: None,
+                    hidden: false,
                     collapsed: true,
                     rows: vec![trash],
                 },
@@ -207,36 +273,35 @@ impl SidebarView {
             }),
             drop_hover_section: None,
             pinned_drag_preview: None,
-            custom_sections_preview: None,
+            section_order_preview: None,
+            background_color: None,
+            accent_color: None,
+            ..Self::default()
         }
     }
 }
 
-/// Ordered list of sections to render, applying any active section header drag preview.
+/// Ordered list of visible sections to render, applying any active section header drag preview.
 fn ordered_sections(m: &SidebarView) -> Vec<&SidebarSectionView> {
-    let base: Vec<&SidebarSectionView> = m.sections.iter().filter(|s| s.id != "trash").collect();
-    let Some(preview) = &m.custom_sections_preview else {
+    let base: Vec<&SidebarSectionView> = m
+        .sections
+        .iter()
+        .filter(|s| s.id != "trash" && !s.hidden)
+        .collect();
+    let Some(preview) = &m.section_order_preview else {
         return base;
     };
     let mut out = Vec::with_capacity(base.len());
-    // All user-defined sections (including Favorites) follow the preview order.
-    for raw in preview {
-        let vid = sidebar_sections::view_id(raw);
-        if let Some(sec) = base.iter().copied().find(|s| s.id == vid) {
+    for vid in preview {
+        if let Some(sec) = base.iter().copied().find(|s| &s.id == vid) {
             out.push(sec);
         }
     }
     for sec in &base {
-        if sidebar_sections::is_custom_id(&sec.id) && !out.iter().any(|e| e.id == sec.id) {
+        if !out.iter().any(|e| e.id == sec.id) {
             out.push(sec);
         }
     }
-    // Any built-in section (Devices) stays at the bottom of the scroll area.
-    out.extend(
-        base.iter()
-            .copied()
-            .filter(|s| !sidebar_sections::is_custom_id(&s.id)),
-    );
     out
 }
 
@@ -246,57 +311,235 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         return el().w(0.0);
     }
     let p = appearance.palette();
+    let base_surface = match m
+        .background_color
+        .as_deref()
+        .and_then(theme::Color::parse_hex)
+    {
+        Some(tint) => p.surface.mix(tint, 0.14),
+        None => p.surface,
+    };
+    let sidebar_accent = m.accent_color.as_deref().and_then(theme::Color::parse_hex);
+
+    let density = m.density;
+    let icons_only = density == SidebarDensity::IconsOnly;
+    let cluster_gap = match density {
+        SidebarDensity::Normal => metrics::CLUSTER_GAP,
+        SidebarDensity::Compact => 4.0,
+        SidebarDensity::IconsOnly => 4.0,
+    };
+    let header_h = match density {
+        SidebarDensity::Normal => metrics::SECTION_HEADER,
+        SidebarDensity::Compact => metrics::SECTION_HEADER_COMPACT,
+        SidebarDensity::IconsOnly => 16.0,
+    };
+    let row_h = match density {
+        SidebarDensity::Normal => metrics::SIDEBAR_ROW,
+        SidebarDensity::Compact => metrics::SIDEBAR_ROW_COMPACT,
+        SidebarDensity::IconsOnly => metrics::SIDEBAR_ROW,
+    };
+    let pad_x = if icons_only {
+        4.0
+    } else {
+        metrics::SIDEBAR_PADDING
+    };
+
     let mut root = col()
         .key("sidebar")
         .w(m.resolved_width())
         .h_full()
         .min_h(0.0)
         .py(metrics::SIDEBAR_PADDING)
-        .px(metrics::SIDEBAR_PADDING)
-        .gap(metrics::CLUSTER_GAP)
-        .fill(crate::theme::window_fill(p.surface).ink())
+        .px(pad_x)
+        .gap(cluster_gap)
+        .fill(crate::theme::window_fill(base_surface).ink())
         .border_sides([0.0, 1.0, 0.0, 0.0], p.border_subtle.ink())
         .role("navigation")
         .label(t("nav.sidebar.label"));
 
     let ordered = ordered_sections(m);
+    let bottom_ids: &[String] = &m.bottom_order;
+    let is_bottom = |id: &str| bottom_ids.iter().any(|b| b == id);
+
+    // Build top items: respect `top_order` when populated, falling back to `ordered` sections.
+    let mut top_ids: Vec<String> = if m.top_order.is_empty() {
+        ordered
+            .iter()
+            .filter(|sec| !is_bottom(&sec.id))
+            .map(|sec| sec.id.clone())
+            .collect()
+    } else {
+        m.top_order
+            .iter()
+            .filter(|id| !is_bottom(id))
+            .cloned()
+            .collect()
+    };
+    for sec in &ordered {
+        if !is_bottom(&sec.id) && !top_ids.iter().any(|id| id == &sec.id) {
+            top_ids.push(sec.id.clone());
+        }
+    }
+    if let Some(preview) = &m.section_order_preview {
+        let mut reordered = Vec::with_capacity(top_ids.len());
+        for vid in preview {
+            if top_ids.iter().any(|id| id == vid) && !reordered.contains(vid) {
+                reordered.push(vid.clone());
+            }
+        }
+        for vid in top_ids {
+            if !reordered.contains(&vid) {
+                reordered.push(vid);
+            }
+        }
+        top_ids = reordered;
+    }
+
     let has_custom = ordered
         .iter()
         .any(|sec| sidebar_sections::is_custom_id(&sec.id));
+
+    let make_utility_row = |vid: &str| -> Option<El> {
+        match vid {
+            "clean" if m.show_clean => {
+                let clean = SidebarRowView {
+                    id: "clean".into(),
+                    label: t("nav.sidebar.clean"),
+                    glyph: SidebarGlyph::Clean,
+                    active: s.clean.open,
+                    ..Default::default()
+                };
+                Some(
+                    row_view(
+                        s,
+                        &clean,
+                        s.clean.open,
+                        appearance,
+                        "tools",
+                        density,
+                        m.show_device_bars,
+                        row_h,
+                    )
+                    .on_drag_payload(|_: &AppState| {
+                        Some(rune::DragPayload::new(sidebar_sections::SectionDrag(
+                            "clean".into(),
+                        )))
+                    })
+                    .on_secondary_press(|st: &mut AppState, press, tx| {
+                        sidebar_sections::open_utility_menu(
+                            st,
+                            "clean".into(),
+                            (press.x, press.y),
+                            "sidebar/row/clean".into(),
+                            tx,
+                        );
+                    }),
+                )
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            "trash" if m.show_trash => {
+                let trash = SidebarRowView {
+                    id: "trash".into(),
+                    label: t("nav.sidebar.trash"),
+                    glyph: SidebarGlyph::Trash,
+                    ..Default::default()
+                };
+                Some(
+                    row_view(
+                        s,
+                        &trash,
+                        false,
+                        appearance,
+                        "trash",
+                        density,
+                        m.show_device_bars,
+                        row_h,
+                    )
+                    .on_drag_payload(|_: &AppState| {
+                        Some(rune::DragPayload::new(sidebar_sections::SectionDrag(
+                            "trash".into(),
+                        )))
+                    })
+                    .on_secondary_press(|st: &mut AppState, press, tx| {
+                        sidebar_sections::open_utility_menu(
+                            st,
+                            "trash".into(),
+                            (press.x, press.y),
+                            "sidebar/row/trash".into(),
+                            tx,
+                        );
+                    }),
+                )
+            }
+            _ => None,
+        }
+    };
+
     let mut list = col()
         .key("sidebar/sections")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(metrics::CLUSTER_GAP)
+        .gap(cluster_gap)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .on_secondary_press(|st: &mut AppState, press, tx| {
             sidebar_sections::open_new_section_menu(st, (press.x, press.y), "sidebar".into(), tx);
-        });
+        })
+        .accepts_payload(|_st: &AppState, payload: &rune::DragPayload| {
+            payload
+                .downcast_ref::<sidebar_sections::SectionDrag>()
+                .is_some()
+        })
+        .on_payload_drop(
+            |st: &mut AppState, payload: &rune::DragPayload, _: rune::PointerEvent, tx: &mut Tx| {
+                if let Some(drag) = payload.downcast_ref::<sidebar_sections::SectionDrag>() {
+                    if st
+                        .config
+                        .as_ref()
+                        .is_some_and(|f| f.config().sidebar.is_bottom_docked(&drag.0))
+                    {
+                        sidebar_sections::move_to_top(st, &drag.0);
+                    } else {
+                        sidebar_sections::persist_section_order_preview(st);
+                    }
+                    tx.animated();
+                }
+            },
+        );
     if !has_custom {
-        list = list.child(
-            row()
-                .key("sidebar/new-section")
-                .w_full()
-                .h(metrics::SECTION_HEADER)
-                .px(metrics::SIDEBAR_PADDING)
-                .gap(5.0)
-                .center_y()
-                .radius(theme::RADIUS_SM)
-                .hover_group()
-                .focusable(true)
-                .role("button")
-                .label(t("sidebar.new_section"))
-                .help(t("sidebar.new_section"))
-                .hover_fill(p.surface_hover.ink())
-                .press_fill(p.surface_active.ink())
-                .focus_ring(2.0, 1.0, p.focus_ring.ink())
-                .cursor(rune::Cursor::Pointer)
-                .on_press(|st: &mut AppState, tx: &mut Tx| {
-                    sidebar_sections::open_new_section_dialog(st, tx);
-                })
+        let mut new_btn = row()
+            .key("sidebar/new-section")
+            .w_full()
+            .h(header_h)
+            .px(if icons_only {
+                0.0
+            } else {
+                metrics::SIDEBAR_PADDING
+            })
+            .gap(5.0)
+            .center_y()
+            .radius(theme::RADIUS_SM)
+            .hover_group()
+            .focusable(true)
+            .role("button")
+            .label(t("sidebar.new_section"))
+            .help(t("sidebar.new_section"))
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .cursor(rune::Cursor::Pointer)
+            .on_press(|st: &mut AppState, tx: &mut Tx| {
+                sidebar_sections::open_new_section_dialog(st, tx);
+            });
+        if icons_only {
+            new_btn = new_btn.center().child(
+                super::glyph(&icons::PLUS, 12.0, p.text_muted.ink())
+                    .group_color(p.text_primary.ink()),
+            );
+        } else {
+            new_btn = new_btn
                 .child(
                     super::glyph(&icons::PLUS, 11.0, p.text_muted.ink())
                         .group_color(p.text_primary.ink()),
@@ -308,74 +551,173 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                         p.text_muted.ink(),
                     )
                     .group_color(p.text_primary.ink()),
-                ),
-        );
+                );
+        }
+        list = list.child(new_btn);
     }
-    for (idx, sec) in ordered.into_iter().enumerate() {
-        let drop_hover = m.drop_hover_section.as_deref() == Some(sec.id.as_str());
-        let show_add = has_custom && idx == 0;
-        list = list.child(section(
-            s,
-            sec,
-            m.active.as_deref(),
-            appearance,
-            drop_hover,
-            show_add,
-        ));
+
+    let mut rendered_top = 0usize;
+    for vid in &top_ids {
+        let item_el = if let Some(util) = make_utility_row(vid) {
+            Some(util)
+        } else {
+            ordered
+                .iter()
+                .copied()
+                .find(|sec| &sec.id == vid)
+                .map(|sec| {
+                    let drop_hover = m.drop_hover_section.as_deref() == Some(sec.id.as_str());
+                    let show_add = has_custom && rendered_top == 0;
+                    section(
+                        s,
+                        sec,
+                        m.active.as_deref(),
+                        appearance,
+                        sidebar_accent,
+                        drop_hover,
+                        show_add,
+                        density,
+                        m.show_device_bars,
+                        header_h,
+                        row_h,
+                    )
+                })
+        };
+        if let Some(child) = item_el {
+            if m.show_dividers && rendered_top > 0 {
+                list = list.child(
+                    row()
+                        .w_full()
+                        .px(if icons_only {
+                            4.0
+                        } else {
+                            metrics::SIDEBAR_PADDING
+                        })
+                        .py(2.0)
+                        .child(el().w_full().h(1.0).fill(p.border_strong.ink().alpha(0.65))),
+                );
+            }
+            list = list.child(child);
+            rendered_top += 1;
+        }
     }
 
     root = root.child(list.scroll_bar_styled(p.scroll_bar_style()));
 
-    if let Some(capacity) = &m.capacity {
-        root = root.child(capacity_hint(capacity, appearance));
-    }
-
+    // Bottom fixed panel: capacity bar + any bottom-docked sections or utilities.
+    let mut bottom_children: Vec<El> = Vec::new();
+    if m.show_capacity
+        && !icons_only
+        && let Some(capacity) = &m.capacity
     {
-        let clean = SidebarRowView {
-            id: "clean".into(),
-            label: t("nav.sidebar.clean"),
-            glyph: SidebarGlyph::Clean,
-            active: s.clean.open,
-            ..Default::default()
-        };
-        root = root.child(row_view(s, &clean, s.clean.open, appearance, "tools"));
+        bottom_children.push(capacity_hint(capacity, appearance));
     }
-
-    #[cfg(any(windows, target_os = "linux"))]
-    {
-        let trash = SidebarRowView {
-            id: "trash".into(),
-            label: t("nav.sidebar.trash"),
-            glyph: SidebarGlyph::Trash,
-            ..Default::default()
-        };
-        root = root.child(row_view(s, &trash, false, appearance, "trash"));
+    for vid in bottom_ids {
+        if let Some(util) = make_utility_row(vid) {
+            bottom_children.push(util);
+        } else if let Some(sec) = ordered.iter().copied().find(|sec| &sec.id == vid) {
+            let drop_hover = m.drop_hover_section.as_deref() == Some(sec.id.as_str());
+            bottom_children.push(section(
+                s,
+                sec,
+                m.active.as_deref(),
+                appearance,
+                sidebar_accent,
+                drop_hover,
+                false,
+                density,
+                m.show_device_bars,
+                header_h,
+                row_h,
+            ));
+        }
+    }
+    if !bottom_children.is_empty() {
+        let mut bottom_panel = col()
+            .key("sidebar/bottom")
+            .w_full()
+            .gap(2.0)
+            .accepts_payload(|_st: &AppState, payload: &rune::DragPayload| {
+                payload
+                    .downcast_ref::<sidebar_sections::SectionDrag>()
+                    .is_some()
+            })
+            .on_payload_drop(
+                |st: &mut AppState,
+                 payload: &rune::DragPayload,
+                 _: rune::PointerEvent,
+                 tx: &mut Tx| {
+                    if let Some(drag) = payload.downcast_ref::<sidebar_sections::SectionDrag>() {
+                        sidebar_sections::move_to_bottom(st, &drag.0);
+                        tx.animated();
+                    }
+                },
+            );
+        if m.show_dividers {
+            bottom_panel = bottom_panel.child(
+                row()
+                    .w_full()
+                    .px(if icons_only {
+                        4.0
+                    } else {
+                        metrics::SIDEBAR_PADDING
+                    })
+                    .py(2.0)
+                    .child(el().w_full().h(1.0).fill(p.border_strong.ink().alpha(0.65))),
+            );
+        }
+        bottom_panel = bottom_panel.children(bottom_children);
+        root = root.child(bottom_panel);
     }
     root
 }
 
+#[allow(clippy::too_many_arguments)]
 fn section(
     s: &AppState,
     sec: &SidebarSectionView,
     current: Option<&str>,
     appearance: theme::Appearance,
+    sidebar_accent: Option<theme::Color>,
     drop_hover: bool,
     show_add: bool,
+    density: SidebarDensity,
+    show_device_bars: bool,
+    header_h: f32,
+    row_h: f32,
 ) -> El {
+    let icons_only = density == SidebarDensity::IconsOnly;
     let p = appearance.palette();
     let custom_raw = sidebar_sections::raw_id(&sec.id).map(str::to_owned);
     let in_custom = custom_raw.is_some();
+    let icon_color = sec
+        .color
+        .as_deref()
+        .and_then(theme::Color::parse_hex)
+        .or(sidebar_accent)
+        .unwrap_or(p.text_muted);
+
+    let drag_view_id = sec.id.clone();
+    let menu_view_id = sec.id.clone();
+    let trigger = format!("sidebar/section/{}/header", sec.id);
+    let label = sec.title.clone();
+    let preview_icon = sidebar_sections::resolve_icon(sec.icon.as_deref());
 
     let mut header = row()
-        .key(format!("sidebar/section/{}/header", sec.id))
-        .h(metrics::SECTION_HEADER)
-        .px(metrics::SIDEBAR_PADDING)
+        .key(trigger.clone())
+        .h(header_h)
+        .px(if icons_only {
+            0.0
+        } else {
+            metrics::SIDEBAR_PADDING
+        })
         .gap(5.0)
         .center_y()
         .radius(theme::RADIUS_SM)
         .focusable(true)
         .role("button")
         .label(sec.title.clone())
+        .help(sec.title.clone())
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_fill(p.surface_active.ink())
@@ -383,92 +725,92 @@ fn section(
         .on_press({
             let id = sec.id.clone();
             move |st: &mut AppState, _: &mut Tx| st.toggle_section(&id)
+        })
+        .on_drag_payload(move |_s: &AppState| {
+            Some(rune::DragPayload::new(sidebar_sections::SectionDrag(
+                drag_view_id.clone(),
+            )))
+        })
+        .drag_preview(move |_s: &AppState| {
+            let mut pill = row()
+                .px(10.0)
+                .py(5.0)
+                .gap(6.0)
+                .center_y()
+                .radius(theme::RADIUS_MD)
+                .fill(p.surface_active.ink());
+            if let Some(icon) = preview_icon {
+                pill = pill.child(super::glyph(icon, 12.0, icon_color.ink()));
+            }
+            pill.child(txt(label.clone(), TYPE_MICRO, p.text_primary.ink()))
+        })
+        .on_payload_drag_end(|st: &mut AppState, _outcome, tx: &mut Tx| {
+            st.shell.sidebar.section_order_preview = None;
+            tx.animated();
+        })
+        .on_secondary_press(move |st: &mut AppState, press, tx| {
+            sidebar_sections::open_section_header_menu(
+                st,
+                menu_view_id.clone(),
+                (press.x, press.y),
+                trigger.clone(),
+                tx,
+            );
         });
-    if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
-        header = header.child(super::glyph(icon, 12.0, p.text_muted.ink()));
-    }
-    header = header
-        .child(txt(
-            sec.title.to_uppercase(),
-            TYPE_MICRO,
-            p.text_muted.ink(),
-        ))
-        .child(el().grow(1.0));
-
-    if let Some(raw) = custom_raw.clone() {
-        let drag_raw = raw.clone();
-        let menu_raw = raw.clone();
-        let trigger = format!("sidebar/section/{}/header", sec.id);
-        let label = sec.title.clone();
-        let preview_icon = sidebar_sections::resolve_icon(sec.icon.as_deref());
-        header = header
-            .on_drag_payload(move |_s: &AppState| {
-                Some(rune::DragPayload::new(sidebar_sections::SectionDrag(
-                    drag_raw.clone(),
-                )))
-            })
-            .drag_preview(move |_s: &AppState| {
-                let mut pill = row()
-                    .px(10.0)
-                    .py(5.0)
-                    .gap(6.0)
-                    .center_y()
-                    .radius(theme::RADIUS_MD)
-                    .fill(p.surface_active.ink());
-                if let Some(icon) = preview_icon {
-                    pill = pill.child(super::glyph(icon, 12.0, p.text_primary.ink()));
-                }
-                pill.child(txt(label.clone(), TYPE_MICRO, p.text_primary.ink()))
-            })
-            .on_payload_drag_end(|st: &mut AppState, _outcome, tx: &mut Tx| {
-                st.shell.sidebar.custom_sections_preview = None;
-                tx.animated();
-            })
-            .on_secondary_press(move |st: &mut AppState, press, tx| {
-                sidebar_sections::open_section_header_menu(
-                    st,
-                    menu_raw.clone(),
-                    (press.x, press.y),
-                    trigger.clone(),
-                    tx,
-                );
-            });
-    }
-
-    if show_add {
-        header = header.child(
-            row()
-                .key("sidebar/new-section")
-                .size(16.0, 16.0)
-                .center()
-                .radius(theme::RADIUS_XS)
-                .hover_group()
-                .focusable(true)
-                .role("button")
-                .label(t("sidebar.new_section"))
-                .help(t("sidebar.new_section"))
-                .hover_fill(p.surface_active.ink())
-                .focus_ring(2.0, 1.0, p.focus_ring.ink())
-                .cursor(rune::Cursor::Pointer)
-                .on_press(|st: &mut AppState, tx: &mut Tx| {
-                    sidebar_sections::open_new_section_dialog(st, tx);
-                })
-                .child(
-                    super::glyph(&icons::PLUS, 10.0, p.text_muted.ink())
-                        .group_color(p.text_primary.ink()),
-                ),
-        );
-    }
-
-    header = header.child(super::glyph(
-        if sec.collapsed {
-            &icons::CHEVRON_RIGHT
+    if icons_only {
+        header = header.center();
+        if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
+            header = header.child(super::glyph(icon, 12.0, icon_color.ink()));
         } else {
-            &icons::CHEVRON_DOWN
-        },
-        10.0,
-        p.text_muted.ink(),
-    ));
+            header = header.child(el().w(14.0).h(1.0).fill(p.border_subtle.ink()));
+        }
+    } else {
+        if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
+            header = header.child(super::glyph(icon, 12.0, icon_color.ink()));
+        }
+        header = header
+            .child(txt(
+                sec.title.to_uppercase(),
+                TYPE_MICRO,
+                p.text_muted.ink(),
+            ))
+            .child(el().grow(1.0));
+
+        if show_add {
+            header = header.child(
+                row()
+                    .key("sidebar/new-section")
+                    .size(16.0, 16.0)
+                    .center()
+                    .radius(theme::RADIUS_XS)
+                    .hover_group()
+                    .focusable(true)
+                    .role("button")
+                    .label(t("sidebar.new_section"))
+                    .help(t("sidebar.new_section"))
+                    .hover_fill(p.surface_active.ink())
+                    .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                    .cursor(rune::Cursor::Pointer)
+                    .on_press(|st: &mut AppState, tx: &mut Tx| {
+                        sidebar_sections::open_new_section_dialog(st, tx);
+                    })
+                    .child(
+                        super::glyph(&icons::PLUS, 10.0, p.text_muted.ink())
+                            .group_color(p.text_primary.ink()),
+                    ),
+            );
+        }
+
+        header = header.child(super::glyph(
+            if sec.collapsed {
+                &icons::CHEVRON_RIGHT
+            } else {
+                &icons::CHEVRON_DOWN
+            },
+            10.0,
+            p.text_muted.ink(),
+        ));
+    }
 
     let mut group = col()
         .key(format!("sidebar/section/{}", sec.id))
@@ -485,7 +827,6 @@ fn section(
         let drop_raw = raw.clone();
         let hover_sec_id = sec.id.clone();
         let payload_target_id = sec.id.clone();
-        let payload_custom_raw = raw.clone();
         group = group
             // External OS drops (from another app) and in-app payload drags
             // (a folder row dragged within Cajonera) both pin folders here;
@@ -543,7 +884,7 @@ fn section(
                         if sidebar_sections::update_section_order_preview(
                             st,
                             &drag.0,
-                            &payload_custom_raw,
+                            &payload_target_id,
                         ) {
                             tx.animated();
                         }
@@ -597,6 +938,44 @@ fn section(
                     tx.animated();
                 },
             );
+    } else {
+        let payload_target_id = sec.id.clone();
+        group = group
+            .accepts_payload(|_st: &AppState, payload: &rune::DragPayload| {
+                payload
+                    .downcast_ref::<sidebar_sections::SectionDrag>()
+                    .is_some()
+            })
+            .on_payload_hover(
+                move |st: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                    if hover.left() {
+                        return;
+                    }
+                    if let Some(drag) = hover.downcast_ref::<sidebar_sections::SectionDrag>()
+                        && sidebar_sections::update_section_order_preview(
+                            st,
+                            &drag.0,
+                            &payload_target_id,
+                        )
+                    {
+                        tx.animated();
+                    }
+                },
+            )
+            .on_payload_drop(
+                move |st: &mut AppState,
+                      payload: &rune::DragPayload,
+                      _: rune::PointerEvent,
+                      tx: &mut Tx| {
+                    if payload
+                        .downcast_ref::<sidebar_sections::SectionDrag>()
+                        .is_some()
+                    {
+                        sidebar_sections::persist_section_order_preview(st);
+                        tx.animated();
+                    }
+                },
+            );
     }
 
     if !sec.collapsed {
@@ -613,9 +992,12 @@ fn section(
                 current.map_or(r.active, |path| path == r.id),
                 appearance,
                 &sec.id,
+                density,
+                show_device_bars,
+                row_h,
             )
         }));
-        if in_custom && is_empty {
+        if in_custom && is_empty && !icons_only {
             let empty_key = if sec.id == "custom:favorites" {
                 "nav.sidebar.favorites_empty"
             } else {
@@ -624,7 +1006,7 @@ fn section(
             group = group.child(
                 row()
                     .key(format!("sidebar/section/{}/empty", sec.id))
-                    .h(metrics::SIDEBAR_ROW)
+                    .h(row_h)
                     .px(metrics::SIDEBAR_PADDING)
                     .center_y()
                     .radius(theme::RADIUS_MD)
@@ -636,14 +1018,21 @@ fn section(
     group
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row_view(
     s: &AppState,
     r: &SidebarRowView,
     active: bool,
     appearance: theme::Appearance,
     section_id: &str,
+    density: SidebarDensity,
+    show_device_bars: bool,
+    row_h: f32,
 ) -> El {
+    let icons_only = density == SidebarDensity::IconsOnly;
     let in_bookmarks = section_id == crate::views::shell::bookmarks::SECTION_ID;
+    let in_tags = section_id == cajonera_core::config::sidebar::TAGS_SECTION_ID;
+    let in_recents = section_id == cajonera_core::config::sidebar::RECENTS_SECTION_ID;
     let custom_raw = sidebar_sections::raw_id(section_id).map(str::to_owned);
     let pinnable = custom_raw.is_some();
     let pinned_path = pinnable.then(|| PathBuf::from(&r.id));
@@ -678,9 +1067,19 @@ fn row_view(
 
     let mut line = row()
         .key(row_key.clone())
-        .h(metrics::SIDEBAR_ROW)
-        .px(metrics::SIDEBAR_PADDING)
-        .gap(metrics::SIDEBAR_PADDING)
+        .h(row_h)
+        .px(if icons_only {
+            0.0
+        } else {
+            metrics::SIDEBAR_PADDING
+        })
+        .gap(if icons_only {
+            0.0
+        } else if density == SidebarDensity::Compact {
+            6.0
+        } else {
+            metrics::SIDEBAR_PADDING
+        })
         .center_y()
         .radius(theme::RADIUS_MD)
         .focusable(!disabled)
@@ -710,14 +1109,30 @@ fn row_view(
                 super::shell::bookmarks::activate_sidebar_row(s, &id);
                 return;
             }
+            if in_tags {
+                super::shell::tags::activate_tag_row(s, &id);
+                return;
+            }
+            if in_recents {
+                let raw = id
+                    .strip_prefix(super::shell::tags::ROW_RECENT_PREFIX)
+                    .unwrap_or(&id);
+                super::shell::bookmarks::exit(s);
+                super::shell::tags::exit(s);
+                s.navigate(raw.to_owned());
+                return;
+            }
             if !disabled {
                 super::shell::bookmarks::exit(s);
+                super::shell::tags::exit(s);
                 s.navigate(id.clone());
             }
         });
 
     if disabled {
         line = line.disabled(true).opacity(theme::OPACITY_MUTED);
+    } else if r.hidden_dimmed {
+        line = line.opacity(0.52);
     }
     if active {
         line = line.fill(p.selection.ink());
@@ -726,61 +1141,101 @@ fn row_view(
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
 
-    line = line.child(el().w(2.0).h(16.0).radius(1.0).fill(if active {
-        p.accent.ink()
+    if icons_only {
+        line = line.center();
     } else {
-        rune::Color {
-            a: 0.0,
-            ..p.surface.ink()
-        }
-    }));
+        line = line.child(el().w(2.0).h(16.0).radius(1.0).fill(if active {
+            p.accent.ink()
+        } else {
+            rune::Color {
+                a: 0.0,
+                ..p.surface.ink()
+            }
+        }));
+    }
     line = if let Some(RowIcon(pixels)) = &r.custom_icon {
         line.child(
             el().size(16.0, 16.0)
                 .radius(3.0)
                 .pixels_fit(pixels, rune::SurfaceFit::Fit),
         )
+    } else if let Some(hex) = &r.color_dot
+        && let Some(dot_color) = theme::Color::parse_hex(hex)
+    {
+        line.child(
+            row()
+                .size(16.0, 16.0)
+                .center()
+                .child(el().size(8.0, 8.0).radius(4.0).fill(dot_color.ink())),
+        )
     } else if active && r.glyph == SidebarGlyph::Folder {
         line.child(super::glyph(&icons::FOLDER_SOLID, 16.0, icon_fg.ink()))
     } else {
         line.child(super::glyph(r.glyph.icon(), 16.0, icon_fg.ink()))
     };
-    line = line.child(
-        txt(r.label.clone(), TYPE_BODY, fg.ink())
-            .shrink()
-            .truncate(),
-    );
-    line = line.child(el().grow(1.0));
 
-    if let Some(detail) = &r.detail {
-        line = line.child(txt(detail.clone(), TYPE_MICRO, p.text_muted.ink()));
-    }
-    if r.ejectable {
-        let eject_mount = PathBuf::from(&r.id);
-        let eject_source = r.device_source.clone();
+    if icons_only {
+        line = line.help(r.label.clone());
+    } else {
         line = line.child(
-            row()
-                .size(16.0, 16.0)
-                .center()
-                .radius(theme::RADIUS_XS)
-                .role("button")
-                .label(t("nav.device.eject"))
-                .help(t("nav.device.eject"))
-                .hover_fill(p.surface_active.ink())
-                .on_press(move |s: &mut AppState, _: &mut Tx| {
-                    if let Some(source) = &eject_source {
-                        super::shell::devices::request_eject(s, &eject_mount, source.clone());
-                    }
-                })
-                .child(
-                    super::glyph(&icons::EJECT, 12.0, p.text_muted.ink())
-                        .group_color(p.text_primary.ink()),
-                ),
+            txt(r.label.clone(), TYPE_BODY, fg.ink())
+                .shrink()
+                .truncate(),
         );
-    }
+        line = line.child(el().grow(1.0));
 
-    if let Some(tooltip) = &r.tooltip {
-        line = line.help(tooltip.clone());
+        if show_device_bars && let Some(used_ratio) = r.capacity_ratio {
+            let used = used_ratio.clamp(0.0, 1.0);
+            let fill_color = if used > 0.9 {
+                p.danger.ink()
+            } else {
+                p.accent.ink()
+            };
+            line = line.child(
+                row()
+                    .w(40.0)
+                    .h(4.0)
+                    .radius(2.0)
+                    .fill(p.surface_active.ink())
+                    .child(
+                        el().h_full()
+                            .grow(used * 100.0)
+                            .radius(2.0)
+                            .fill(fill_color),
+                    )
+                    .child(el().h_full().grow((1.0 - used) * 100.0)),
+            );
+        }
+        if let Some(detail) = &r.detail {
+            line = line.child(txt(detail.clone(), TYPE_MICRO, p.text_muted.ink()));
+        }
+        if r.ejectable {
+            let eject_mount = PathBuf::from(&r.id);
+            let eject_source = r.device_source.clone();
+            line = line.child(
+                row()
+                    .size(16.0, 16.0)
+                    .center()
+                    .radius(theme::RADIUS_XS)
+                    .role("button")
+                    .label(t("nav.device.eject"))
+                    .help(t("nav.device.eject"))
+                    .hover_fill(p.surface_active.ink())
+                    .on_press(move |s: &mut AppState, _: &mut Tx| {
+                        if let Some(source) = &eject_source {
+                            super::shell::devices::request_eject(s, &eject_mount, source.clone());
+                        }
+                    })
+                    .child(
+                        super::glyph(&icons::EJECT, 12.0, p.text_muted.ink())
+                            .group_color(p.text_primary.ink()),
+                    ),
+            );
+        }
+
+        if let Some(tooltip) = &r.tooltip {
+            line = line.help(tooltip.clone());
+        }
     }
     if let Some(raw) = custom_raw {
         // Rows glide into their new slots on the same reflow spring the
@@ -861,16 +1316,41 @@ fn row_view(
                 tx,
             );
         });
-    } else if in_bookmarks
-        && let Some(collection) =
-            r.id.strip_prefix(crate::views::shell::bookmarks::ROW_COL_PREFIX)
-    {
-        let col_name = collection.to_owned();
+    } else if in_bookmarks {
         let trigger = format!("sidebar/row/{}", r.id);
+        if let Some(collection) =
+            r.id.strip_prefix(crate::views::shell::bookmarks::ROW_COL_PREFIX)
+        {
+            let col_name = collection.to_owned();
+            line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+                crate::views::shell::bookmarks::open_collection_menu(
+                    s,
+                    col_name.clone(),
+                    (press.x, press.y),
+                    trigger.clone(),
+                    tx,
+                );
+            });
+        } else {
+            line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+                crate::views::shell::bookmarks::open_all_bookmarks_menu(
+                    s,
+                    (press.x, press.y),
+                    trigger.clone(),
+                    tx,
+                );
+            });
+        }
+    } else if in_recents
+        && let Some(raw) =
+            r.id.strip_prefix(crate::views::shell::tags::ROW_RECENT_PREFIX)
+    {
+        let path = PathBuf::from(raw);
+        let trigger = row_key;
         line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
-            crate::views::shell::bookmarks::open_collection_menu(
+            crate::views::shell::tags::open_recent_row_menu(
                 s,
-                col_name.clone(),
+                path.clone(),
                 (press.x, press.y),
                 trigger.clone(),
                 tx,
@@ -911,6 +1391,16 @@ fn capacity_hint(cap: &CapacityHint, appearance: theme::Appearance) -> El {
         .px(metrics::SIDEBAR_PADDING)
         .py(4.0)
         .gap(4.0)
+        .radius(theme::RADIUS_SM)
+        .hover_fill(p.surface_hover.ink())
+        .on_secondary_press(|st: &mut AppState, press, tx| {
+            sidebar_sections::open_capacity_menu(
+                st,
+                (press.x, press.y),
+                "sidebar/capacity".into(),
+                tx,
+            );
+        })
         .child(
             row()
                 .w_full()

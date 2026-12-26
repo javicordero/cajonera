@@ -174,6 +174,8 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         notices,
         places,
         bookmarks,
+        tags,
+        recents,
     } = launch;
     if let Some(core) = core {
         state.core = Some(core);
@@ -199,6 +201,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     state.workspace = outcome.workspace;
     state.shell.sidebar = places;
     crate::views::shell::bookmarks::install(state, bookmarks);
+    crate::views::shell::tags::install(state, tags, recents);
     crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
     state.shell.localize_sidebar();
     state.shell.sidebar.width = outcome.sidebar.width;
@@ -1042,17 +1045,30 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
 
 pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volume]) {
     state.volumes = volumes.to_vec();
+    let sidebar_cfg = state.config.as_ref().map(|file| &file.config().sidebar);
+    let show_hidden_devices = sidebar_cfg.is_some_and(|cfg| cfg.show_hidden_devices);
     let rows: Vec<SidebarRowView> = volumes
         .iter()
-        .map(|volume| {
+        .filter_map(|volume| {
             let icon_key = crate::views::shell::icon_overrides::device_icon_key(
                 volume.uuid.as_deref(),
                 &volume.mount_point,
             );
+            let is_hidden = sidebar_cfg.is_some_and(|cfg| cfg.is_device_hidden(&icon_key));
+            if is_hidden && !show_hidden_devices {
+                return None;
+            }
+            let capacity_ratio = match (volume.free_bytes, volume.total_bytes) {
+                (Some(free), Some(total)) if total > 0 => {
+                    let used = total.saturating_sub(free) as f32 / total as f32;
+                    Some(used.clamp(0.0, 1.0))
+                }
+                _ => None,
+            };
             let custom_icon =
                 crate::views::shell::icon_overrides::load_override_pixels(state, &icon_key)
                     .map(crate::views::sidebar::RowIcon);
-            SidebarRowView {
+            Some(SidebarRowView {
                 id: volume.mount_point.display().to_string(),
                 label: if volume.label.trim().is_empty() {
                     volume.mount_point.display().to_string()
@@ -1065,8 +1081,10 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
                 custom_icon,
                 icon_key: Some(icon_key),
                 device_source: volume.source.clone(),
+                capacity_ratio,
+                hidden_dimmed: is_hidden,
                 ..SidebarRowView::default()
-            }
+            })
         })
         .collect();
     state
@@ -1075,13 +1093,20 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
         .sections
         .retain(|section| section.id != "devices");
     if !rows.is_empty() {
+        let icon = crate::views::shell::sidebar_sections::resolved_view_icon(state, "devices");
+        let color = crate::views::shell::sidebar_sections::section_color(state, "devices");
+        let hidden = crate::views::shell::sidebar_sections::is_view_hidden(state, "devices");
+        let collapsed = crate::views::shell::sidebar_sections::is_view_collapsed(state, "devices");
         state.shell.sidebar.sections.push(SidebarSectionView {
             id: "devices".to_owned(),
             title: i18n::t("nav.sidebar.devices"),
-            icon: None,
-            collapsed: false,
+            icon,
+            color,
+            hidden,
+            collapsed,
             rows,
         });
+        crate::views::shell::sidebar_sections::apply_section_order(state);
     }
     if let Some(volume) = volumes.iter().find(|volume| volume.total_bytes.is_some())
         && let (Some(free), Some(total)) = (volume.free_bytes, volume.total_bytes)

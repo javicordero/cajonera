@@ -146,9 +146,18 @@ pub fn rebuild_section(s: &mut AppState) {
         });
     }
 
+    let icon = super::sidebar_sections::resolved_view_icon(s, SECTION_ID);
+    let color = super::sidebar_sections::section_color(s, SECTION_ID);
+    let hidden = super::sidebar_sections::is_view_hidden(s, SECTION_ID);
+    let collapsed = super::sidebar_sections::is_view_collapsed(s, SECTION_ID);
+
     let sections = &mut s.shell.sidebar.sections;
     if let Some(section) = sections.iter_mut().find(|sec| sec.id == SECTION_ID) {
         section.title = t("nav.sidebar.bookmarks");
+        section.icon = icon;
+        section.color = color;
+        section.hidden = hidden;
+        section.collapsed = collapsed;
         section.rows = rows;
     } else {
         let insert_at = sections
@@ -160,12 +169,15 @@ pub fn rebuild_section(s: &mut AppState) {
             SidebarSectionView {
                 id: SECTION_ID.into(),
                 title: t("nav.sidebar.bookmarks"),
-                icon: None,
-                collapsed: false,
+                icon,
+                color,
+                hidden,
+                collapsed,
                 rows,
             },
         );
     }
+    super::sidebar_sections::apply_section_order(s);
 
     if s.bookmarks.active {
         s.shell.sidebar.active = Some(s.bookmarks.active_sidebar_row_id());
@@ -174,6 +186,7 @@ pub fn rebuild_section(s: &mut AppState) {
 
 /// Activate the Bookmarks view when a sidebar row in the Bookmarks section is pressed.
 pub fn activate_sidebar_row(s: &mut AppState, row_id: &str) {
+    super::tags::exit(s);
     s.bookmarks.active = true;
     if let Some(col) = row_id.strip_prefix(ROW_COL_PREFIX) {
         s.bookmarks.selected_collection = Some(col.to_owned());
@@ -200,6 +213,23 @@ pub fn exit(s: &mut AppState) {
     }
 }
 
+/// Open the context menu for the "All Bookmarks" row in the sidebar.
+pub fn open_all_bookmarks_menu(s: &mut AppState, point: (f32, f32), trigger: String, tx: &mut Tx) {
+    let items = vec![
+        MenuItemView::new("add-bookmark", t("bookmarks.add")).action(MenuCmd::AddBookmark),
+        MenuItemView::new("new-collection", t("bookmarks.new_collection"))
+            .action(MenuCmd::NewBookmarkCollection),
+        MenuItemView::separator(),
+        MenuItemView::new("customize-bookmarks", t("sidebar.customize_section"))
+            .action(MenuCmd::SidebarProperties)
+            .arg(SECTION_ID),
+    ];
+    tx.focus_when_shown("menu/add-bookmark", true);
+    s.shell
+        .overlays
+        .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
+}
+
 /// Open the context menu for a bookmark collection row in the sidebar.
 pub fn open_collection_menu(
     s: &mut AppState,
@@ -209,6 +239,12 @@ pub fn open_collection_menu(
     tx: &mut Tx,
 ) {
     let items = vec![
+        MenuItemView::new("add-bookmark", t("bookmarks.add"))
+            .action(MenuCmd::AddBookmark)
+            .arg(collection.clone()),
+        MenuItemView::new("new-collection", t("bookmarks.new_collection"))
+            .action(MenuCmd::NewBookmarkCollection),
+        MenuItemView::separator(),
         MenuItemView::new("rename-collection", t("bookmarks.rename_collection"))
             .action(MenuCmd::RenameBookmarkCollection)
             .arg(collection.clone()),
@@ -220,7 +256,7 @@ pub fn open_collection_menu(
                 .arg(collection)
         },
     ];
-    tx.focus_when_shown("menu/rename-collection", true);
+    tx.focus_when_shown("menu/add-bookmark", true);
     s.shell
         .overlays
         .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));

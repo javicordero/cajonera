@@ -982,6 +982,8 @@ fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog
             id: "custom:favorites".into(),
             title: "Favorites".into(),
             icon: Some("star".into()),
+            color: None,
+            hidden: false,
             collapsed: false,
             rows: vec![],
         },
@@ -989,6 +991,8 @@ fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog
             id: "custom:s1".into(),
             title: "Work".into(),
             icon: Some("briefcase".into()),
+            color: None,
+            hidden: false,
             collapsed: false,
             rows: vec![row("Clients"), row("Invoices")],
         },
@@ -996,6 +1000,8 @@ fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog
             id: "custom:s2".into(),
             title: "Code".into(),
             icon: Some("code".into()),
+            color: None,
+            hidden: false,
             collapsed: false,
             rows: vec![row("cajonera"), row("rune")],
         },
@@ -1003,6 +1009,8 @@ fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog
             id: "custom:s3".into(),
             title: "Media".into(),
             icon: Some("photo".into()),
+            color: None,
+            hidden: false,
             collapsed: true,
             rows: vec![row("Photos")],
         },
@@ -1022,6 +1030,7 @@ fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog
             kind: NameKind::NewSidebarSection,
             text: rune::TextEdit::new("Projects"),
             icon: Some("star".into()),
+            color: None,
         });
     }
 }

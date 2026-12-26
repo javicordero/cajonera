@@ -334,6 +334,8 @@ pub struct AppState {
     pub window: Option<rune::WindowHandle>,
     /// The Settings window opened last; only live while `shell.overlays.window.visible`.
     pub settings_window: Option<rune::WindowHandle>,
+    /// The Sidebar Properties window opened last; only live while `shell.overlays.sidebar_props_window`.
+    pub sidebar_props_window: Option<rune::WindowHandle>,
     /// Whether the main window was last asked to be transparent.
     pub window_transparent: bool,
     /// The opacity slider is being dragged: the native window must not change under it.
@@ -348,6 +350,8 @@ pub struct AppState {
     pub clean: crate::views::shell::clean::CleanUi,
     /// Saved web bookmarks state, dialogs, and non-blocking preview cache.
     pub bookmarks: crate::views::shell::bookmarks::BookmarksUi,
+    /// Color tags library, active tag view, and recent folders state.
+    pub tags: crate::views::shell::tags::TagsUi,
     /// "Throw to Trash" desktop overlay handle and pending selection.
     pub throw: crate::throw::ThrowUi,
     pub path_check: Option<
@@ -794,6 +798,7 @@ impl AppState {
     /// Navigate one pane, pushing history when \`record\` is set.
     pub fn open_path(&mut self, pane: PaneId, path: PathBuf, record: bool) {
         self.bookmarks.active = false;
+        self.tags.active_tag = None;
         let path = nav::normalize_path(&match &self.home {
             Some(home) => nav::expand_home(&path, home),
             None => path,
@@ -1078,6 +1083,8 @@ impl AppState {
         self.shell.sidebar.width = self.shell.sidebar.resolved_width();
         if self.bookmarks.active {
             self.shell.sidebar.active = Some(self.bookmarks.active_sidebar_row_id());
+        } else if let Some(tag_row) = self.tags.active_sidebar_row_id() {
+            self.shell.sidebar.active = Some(tag_row);
         } else if let Some(path) = self
             .active_pane_id()
             .and_then(|id| self.pane(id))
@@ -2117,11 +2124,8 @@ impl AppState {
             found.collapsed = !found.collapsed;
             next = Some(found.collapsed);
         }
-        if let (Some(collapsed), Some(raw)) = (
-            next,
-            crate::views::shell::sidebar_sections::raw_id(section).map(str::to_owned),
-        ) {
-            crate::views::shell::sidebar_sections::set_collapsed(self, &raw, collapsed);
+        if let Some(collapsed) = next {
+            crate::views::shell::sidebar_sections::set_view_collapsed(self, section, collapsed);
         }
     }
 
@@ -2169,8 +2173,13 @@ impl AppState {
     }
 
     pub fn navigate(&mut self, path: String) {
+        crate::views::shell::tags::exit(self);
+        let dir = PathBuf::from(&path);
         if let Some(pane) = self.active_pane_id() {
-            self.open_path(pane, PathBuf::from(path), true);
+            self.open_path(pane, dir.clone(), true);
+        }
+        if dir.is_dir() {
+            crate::views::shell::tags::record_recent(self, &dir);
         }
     }
 

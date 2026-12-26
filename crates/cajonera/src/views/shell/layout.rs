@@ -174,6 +174,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if let Some(properties) = &m.overlays.properties {
         root = root.child(properties::view(s, properties, appearance));
     }
+    if let Some(dialog) = &m.overlays.sidebar_properties
+        && !m.overlays.sidebar_props_window
+    {
+        root = root.child(sidebar_properties::view(s, dialog, appearance));
+    }
     if let Some(bm_overlay) = bookmarks::overlays(s, appearance) {
         root = root.child(bm_overlay);
     }
@@ -202,6 +207,9 @@ pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearan
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
     if s.bookmarks.active {
         return main.child(bookmarks::view(s, appearance));
+    }
+    if s.tags.active_tag.is_some() {
+        return main.child(tags::view(s, appearance));
     }
     if let Some(tab) = s.workspace.active_tab()
         && pane_tree_matches(&tab.root, &m.panes)
