@@ -23,6 +23,7 @@
 
 <p align="center">
   <a href="#funciones-destacadas">Funciones</a> ·
+  <a href="#personalización">Personalización</a> ·
   <a href="#my-pc-my-software">El proyecto</a> ·
   <a href="#descargar-cajonera-056">Descargar</a> ·
   <a href="#rendimiento">Rendimiento</a> ·
@@ -55,10 +56,6 @@
     <td width="50%" valign="top"><img src="docs/assets/features/photos-es.webp" alt="Una carpeta que pasa a la vista Fotos, recorre tres años y salta de vuelta a un mes"><br><b>Vista Fotos</b><br>Tus imágenes sin recortar, con una línea de tiempo para saltar a cualquier mes o año.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/colors-es.webp" alt="Cambiando el color de acento y el tinte de fondo con ruedas de color y poniendo una imagen de fondo"><br><b>Tus colores</b><br>Elige el color de acento y de fondo o pon tu propia imagen de fondo.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/sidebar-es.webp" alt="Creando la sección Viajes con su icono, soltando en ella una carpeta y subiéndola arriba del todo"><br><b>Barra lateral a tu gusto</b><br>Crea secciones propias con su icono y ordena carpetas y secciones arrastrando.</td>
-  </tr>
-  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/space-es.webp" alt="Limpiando cachés seguras y eligiendo después una descarga grande en Archivos pesados"><br><b>Liberar espacio</b><br>Limpia cachés seguras y revisa lo que más pesa antes de borrar nada.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo, gran pamplina.</td>
   </tr>
@@ -72,6 +69,15 @@
 - **Vistas**: detalles, lista, iconos y columnas, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`).
 - **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
 - **A tu escritorio**: tema oscuro, claro o del sistema, en español e inglés.
+
+## Personalización
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/colors-es.webp" alt="Cambiando Cajonera de oscuro a claro y a gris oscuro en Configuración, eligiendo el color de acento y el tinte de fondo en ruedas de color, poniendo una imagen de fondo y bajando la opacidad de la ventana"><br><b>Personalízala a tu gusto</b><br>Elige tema claro, oscuro o gris oscuro, el color de acento y el tinte de fondo, pon una imagen de fondo y ajusta la opacidad de la ventana, todo con vista previa en vivo.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/sidebar-es.webp" alt="Personalizando la barra lateral en su ventana de propiedades: mostrando Etiquetas, arrastrando Dispositivos al panel inferior, eligiendo iconos y colores en ruedas de color y activando los divisores de sección"><br><b>Barra lateral a tu gusto</b><br>Coloca las secciones en el panel superior o inferior, elige sus iconos y colores, muestra etiquetas y recientes y ajusta la densidad.</td>
+  </tr>
+</table>
 
 ## My PC, My Software
 

@@ -23,6 +23,7 @@
 
 <p align="center">
   <a href="#highlights">Highlights</a> ·
+  <a href="#customization">Customization</a> ·
   <a href="#my-pc-my-software">The project</a> ·
   <a href="#download-cajonera-056">Download</a> ·
   <a href="#performance">Performance</a> ·
@@ -55,10 +56,6 @@
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" alt="A folder switching to the Photos view, scrolling through three years and jumping back to a month"><br><b>Photos view</b><br>Your pictures uncropped, with a timeline to jump to any month or year.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/colors.webp" alt="Changing the accent color and background tint on color wheels and adding a background image"><br><b>Your colors</b><br>Pick the accent and background colors or add your own background image.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/sidebar.webp" alt="Creating a Trips section with an icon, dropping a folder in it and moving it to the top"><br><b>A sidebar your way</b><br>Create your own sections with icons and reorder folders and sections by dragging.</td>
-  </tr>
-  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" alt="Cleaning safe caches and then picking a large download in Heavy Items"><br><b>Free Up Space</b><br>Clear safe caches and review the heaviest items before deleting anything.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" alt="A document crumpled into a paper ball and thrown into a bin"><br><b>Throw to Trash</b><br>Crumple the file and sink the shot, glorious nonsense.</td>
   </tr>
@@ -72,6 +69,15 @@
 - **Views**: details, list, icons and columns, group by kind, folder sizes, tabs and preview (`F11`).
 - **Safe operations**: conflicts, progress, cancellation and a Trash you can restore from.
 - **Fits your desktop**: dark, light or system theme, in English and Spanish.
+
+## Customization
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/colors.webp" alt="Switching Cajonera from dark to light to dark gray in Settings, then picking an accent color and background tint on color wheels, adding a background image and lowering the window opacity"><br><b>Make it yours</b><br>Choose a light, dark or dark gray theme, pick your accent and background tint, add a background image and adjust the window opacity, all with a live preview.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/sidebar.webp" alt="Customizing the sidebar in its properties window: showing Tags, dragging Devices to the bottom panel, picking icons and colors on color wheels and turning on section dividers"><br><b>A sidebar your way</b><br>Arrange sections in the top and bottom panels, pick their icons and colors, show tags and recents, and set the density.</td>
+  </tr>
+</table>
 
 ## My PC, My Software
 
