@@ -333,7 +333,7 @@ From bottom to top: window content → sidebar peek overlay → menus and popove
 - Container: width from the table, padding 8px, background `color.surface`, right border 1px `color.border.subtle`.
 - Section header: 24px, padding 0 8px, margin-top 8px, uppercase 11/14 600, letter-spacing 0.4px, `text.muted`; chevron 10px on hover; sections collapsible (state persisted).
 - Row: height 28px (density), padding 0 8px, radius 6px, gap 8px, icon 16px, label 13/18.
-- Row trailing slot: 16px (eject button for devices on hover, count badge for Trash).
+- Row trailing slot: 16px (eject button for devices on hover, no counts).
 - Row gap: 1px; section gap: 8px.
 - Bookmark drag-over: row shows `color.accent.muted` background + 1px `color.accent` inner border.
 - Favorites is the first section and is always present, even when empty (a muted hint row keeps it discoverable as a drop target; its highlight on file-drag hover is the same accent-muted fill). Favorite rows show the full path as a tooltip and a context menu (Open, Change/Reset icon, Remove from Favorites, Properties). Device rows carry the same icon entries plus Unmount/Eject (with confirmation) and Properties; the eject glyph asks for the same confirmation. A custom icon replaces the row's 16px glyph with its raster image (fitted, same slot); the tinted glyph remains the fallback. There is no fixed Places section: Home/Desktop/etc. appear only when pinned.
@@ -680,7 +680,7 @@ Each component lists its anatomy and a state table. "Global recipes" apply unles
 | Drag-over | `accent.muted` + 1px accent inner border. |
 | Drop accepted | Flash `accent.muted` for 140ms after drop. |
 
-**Bookmark row** uses the same states; the trailing slot is a remove `×` on hover. **Device row** trailing slot is eject on hover. **Trash row** is pinned at the bottom with a count badge.
+**Bookmark row** uses the same states; the trailing slot is a remove `×` on hover. **Device row** trailing slot is eject on hover. **Trash row** is pinned at the bottom.
 
 ## 5.3 Breadcrumb
 
