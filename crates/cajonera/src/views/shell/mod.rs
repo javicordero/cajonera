@@ -4218,7 +4218,8 @@ mod tests {
                     rt.secondary_up(at.0, at.1);
                     let _ = rt.frame(1.2);
                     assert!(rt.state.shell.overlays.menu.is_some(), "{mode:?} {on_name}");
-                    rt.state.shell.overlays.menu = None;
+                    // Through the runtime, so the view is rebuilt and the menu leaves the tree.
+                    rt.update(|s, _| s.shell.overlays.menu = None);
                     let _ = rt.frame(1.3);
                 }
                 // The name of an unselected row drags that file.
