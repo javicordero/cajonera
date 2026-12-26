@@ -412,9 +412,9 @@ fn copy_row(
             }),
         )
         .child(text.child(facts));
-    if last {
-        line = line.disabled(true);
-    } else {
+    // Leave the parent row enabled when `last` is true so child buttons (e.g. Reveal) remain clickable.
+    // Selection is already blocked by omitting `on_press`, `focusable`, and hover/pointer styling.
+    if !last {
         line = line
             .cursor(rune::Cursor::Pointer)
             .hover_fill(p.surface_hover.ink())

@@ -349,15 +349,16 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
     // expired values when the user changes the viewport or requests a size.
     if (sizes.window != window || sizes.manual.is_some()) && sizes.expires.is_some_and(|t| t <= now)
     {
+        changed |= !sizes.values.is_empty();
         sizes.values.clear();
         sizes.expires = None;
-        changed = true;
     }
     if sizes.window != window {
         sizes.cancel();
         if sizes.window.as_ref().map(|w| (w.pane, w.generation))
             != window.as_ref().map(|w| (w.pane, w.generation))
         {
+            changed |= !sizes.values.is_empty();
             sizes.values.clear();
             sizes.expires = None;
             if sizes.window.is_some() {
@@ -372,7 +373,6 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
             .then_some(now + Duration::from_millis(70));
         sizes.phase = 0;
         sizes.due = (mode == FolderSizes::Smart).then_some(now + REST);
-        changed = true;
     }
     let Some(window) = &sizes.window else {
         sizes.manual = None;
@@ -589,5 +589,50 @@ mod tests {
         sizes.invalidate();
         assert!(sizes.collect());
         assert!(sizes.values.is_empty());
+    }
+
+    #[test]
+    fn scrolling_same_pane_does_not_mark_poll_changed() {
+        use cajonera_core::config::ConfigFile;
+        use cajonera_core::session::Workspace;
+        use cajonera_core::{ListingState, ViewMode};
+
+        let cfg_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            cfg_dir.path().join("config.toml"),
+            "[appearance]\nfolder_sizes = \"smart\"\n",
+        )
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::new();
+        workspace.open_tab(root.path(), ViewMode::Details);
+        let pane = workspace.active_pane().unwrap().id;
+        let mut state = crate::state::AppState {
+            workspace,
+            config: Some(ConfigFile::load(cfg_dir.path().join("config.toml"))),
+            ..crate::state::AppState::default()
+        };
+        state.sync_shell();
+        if let Some(p) = state.pane_mut(pane) {
+            p.dir.state = ListingState::Complete;
+        }
+        let mut files = crate::views::files::FilesPane::new(crate::theme::Appearance::Dark);
+        files.change_directory(root.path().to_path_buf(), Vec::new());
+        files.files_mut().set_visible(0..10);
+        state.files.insert(pane, files);
+
+        let mut tx = rune::Tx::default();
+        assert!(!poll(&mut state, &mut tx));
+        // Simulate scrolling within the same pane and generation.
+        state
+            .files
+            .get_mut(&pane)
+            .unwrap()
+            .files_mut()
+            .set_visible(5..15);
+        assert!(
+            !poll(&mut state, &mut tx),
+            "scroll-only visible window update must not trigger a view commit"
+        );
     }
 }

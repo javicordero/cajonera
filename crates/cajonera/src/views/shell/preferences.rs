@@ -306,7 +306,7 @@ pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
 }
 
 fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
-    let mut body = look.group(title).key("preferences").py(4.);
+    let mut body = look.group(title).key("preferences/shortcuts").py(4.);
     for (key, chord) in [
         ("app.settings", "Ctrl+,"),
         ("panes.split", "F3"),
@@ -366,7 +366,7 @@ fn updates_group(
                 .grow(1.),
         )
     };
-    let group = look.group(title).key("preferences").py(4.);
+    let group = look.group(title).key("preferences/updates").py(4.);
     let Some(status) = status else {
         return group.child(hint("settings.updates.unmanaged"));
     };
@@ -727,11 +727,11 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         }
         Panel::Saving(_) => {
             let section = t("settings.tab.general");
-            let body = look.group(&section).key("preferences").py(4.).child(txt(
-                t("common.loading"),
-                TYPE_BODY,
-                p.text_primary.ink(),
-            ));
+            let body = look
+                .group(&section)
+                .key("preferences/saving")
+                .py(4.)
+                .child(txt(t("common.loading"), TYPE_BODY, p.text_primary.ink()));
             let content = col()
                 .min_h(0.)
                 .grow(1.)
@@ -793,7 +793,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         pick_theme_choice,
                     );
                     look.group(&section_title)
-                        .key("preferences")
+                        .key("preferences/general")
                         .py(4.)
                         .child(look.row(lang_label, lang_select))
                         .child(rune_settings::divider(look.border))
@@ -990,7 +990,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .child(txt(percent, TYPE_SMALL, p.text_secondary.ink()).min_w(36.0));
 
                     col()
-                        .key("preferences")
+                        .key("preferences/colors")
                         .w_full()
                         .gap(12.0)
                         .child(
@@ -1092,7 +1092,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .child(increase);
 
                     look.group(&section_title)
-                        .key("preferences")
+                        .key("preferences/files")
                         .py(4.)
                         .child(icon_size_row)
                         .child(rune_settings::divider(look.border))
