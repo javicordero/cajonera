@@ -124,8 +124,14 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if m.overlays.task_center {
         root = root.child(task_center(s, appearance));
     }
-    if let Some(pane) = m.panes.iter().find(|pane| pane.toolbar.overflow_open) {
-        root = root.child(toolbar::overflow_menu(&pane.toolbar, appearance));
+    if let Some(pane) = m.panes.iter().find(|pane| pane.toolbar.overflow_open)
+        && s.floating_menu.draws_overflow_in_window(pane.id)
+    {
+        root = root.child(toolbar::overflow_menu(
+            &pane.toolbar,
+            s.window_size.get().1,
+            appearance,
+        ));
     }
     if m.overlays.layouts_open {
         root = root.child(toolbar::layouts_popover(s, appearance));

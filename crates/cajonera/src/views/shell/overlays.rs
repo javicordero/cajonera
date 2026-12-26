@@ -1201,6 +1201,23 @@ pub(super) fn search_hit_row(
     hit_row
 }
 
+fn menu_items_max_h(menu: &MenuView, window_height: f32) -> f32 {
+    let title_h = if menu.title.is_some() {
+        TYPE_MICRO.line_height + 8.0
+    } else {
+        0.0
+    };
+    // Subtract outer padding, 1pt border on top/bottom, optional title, and
+    // Rune's 8pt anchor margin on both vertical edges so the menu never clips
+    // when it falls back to drawing inside a short window.
+    let chrome = MENU_PAD * 2.0 + 2.0 + title_h + 16.0;
+    if window_height > 0.0 {
+        (window_height - chrome).max(120.0)
+    } else {
+        520.0
+    }
+}
+
 pub(super) fn context_menu(
     menu: &MenuView,
     point: Option<(f32, f32)>,
@@ -1208,11 +1225,7 @@ pub(super) fn context_menu(
     window_height: f32,
     appearance: theme::Appearance,
 ) -> El {
-    let max_h = if window_height > 0.0 {
-        (window_height - 24.0).max(200.0)
-    } else {
-        520.0
-    };
+    let max_h = menu_items_max_h(menu, window_height);
     let mut m = menu_surface(menu, appearance, Some(max_h), |index, item| {
         let row = menu_item(item, appearance, index, menu.has_checks());
         if item.separator {
@@ -1237,8 +1250,8 @@ pub(super) fn context_menu(
     }
     match point {
         // Anchored to the 1pt trigger the layout renders at the press
-        // point: Rune flips and shift-clamps it inside the window.
-        Some(_) => m.anchored("menu-anchor", rune::Side::Bottom, rune::Align::Start, 0.0),
+        // point: Rune flips, shifts, and constrains it inside the window.
+        Some(_) => m.anchored_fit("menu-anchor", rune::Side::Bottom, rune::Align::Start, 0.0),
         None => m.pin(
             None,
             Some(metrics::TAB_STRIP + metrics::TOOLBAR),
@@ -1295,7 +1308,7 @@ pub(super) fn menu_surface(
     // scrollbar wrapper never makes the outer popup background transparent.
     let mut items = col().key("overlay/menu/items").gap(MENU_GAP);
     items = match max_h {
-        Some(max_h) => items.max_h(max_h),
+        Some(max_h) => items.max_h(max_h).shrink().min_h(0.0),
         None => items.w_full().grow(1.0).min_h(0.0),
     };
     m.child(
