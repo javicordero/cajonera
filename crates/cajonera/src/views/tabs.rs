@@ -127,7 +127,7 @@ pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance) -> El {
         |s, tx| {
             s.new_tab();
             if let Some(id) = s.shell.active_tab().map(|tab| tab.id.clone()) {
-                tx.focus(format!("tab/{id}"), true);
+                tx.focus(format!("tab/{id}"), false);
             }
         },
     )
@@ -303,7 +303,7 @@ fn tab_item(
                     move |s: &mut AppState, tx: &mut Tx| {
                         s.close_tab(id.clone());
                         if let Some(next) = s.shell.active_tab().map(|tab| tab.id.clone()) {
-                            tx.focus(format!("tab/{next}"), true);
+                            tx.focus(format!("tab/{next}"), false);
                         }
                     }
                 })
