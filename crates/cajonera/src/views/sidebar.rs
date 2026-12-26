@@ -179,7 +179,6 @@ impl Default for SidebarView {
             collapsed: false,
             active: None,
             capacity: None,
-            trash_count: 0,
             drop_hover_section: None,
             pinned_drag_preview: None,
             section_order_preview: None,
@@ -443,7 +442,6 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                     id: "trash".into(),
                     label: t("nav.sidebar.trash"),
                     glyph: SidebarGlyph::Trash,
-                    badge: (m.trash_count > 0).then_some(m.trash_count),
                     ..Default::default()
                 };
                 Some(

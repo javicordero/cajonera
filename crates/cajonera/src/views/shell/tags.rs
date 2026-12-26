@@ -57,15 +57,11 @@ pub fn rebuild_sections(s: &mut AppState) {
         .library
         .tags()
         .iter()
-        .map(|tag| {
-            let count = s.tags.library.count_for_tag(&tag.id);
-            SidebarRowView {
-                id: format!("{ROW_TAG_PREFIX}{}", tag.id),
-                label: tag.name.clone(),
-                color_dot: Some(tag.color.clone()),
-                badge: (count > 0).then_some(count as u32),
-                ..SidebarRowView::default()
-            }
+        .map(|tag| SidebarRowView {
+            id: format!("{ROW_TAG_PREFIX}{}", tag.id),
+            label: tag.name.clone(),
+            color_dot: Some(tag.color.clone()),
+            ..SidebarRowView::default()
         })
         .collect();
 
@@ -458,7 +454,6 @@ mod tests {
             .iter()
             .find(|row| row.id == "tags:blue")
             .expect("blue row present");
-        assert_eq!(blue.badge, Some(1));
         assert_eq!(blue.color_dot.as_deref(), Some("#3B82F6"));
 
         let recents_sec = s
@@ -489,15 +484,6 @@ mod tests {
 
         toggle_tag_on_paths(&mut s, &[a.clone(), b], "red");
         assert_eq!(s.tags.library.count_for_tag("red"), 2);
-        let red_badge = s
-            .shell
-            .sidebar
-            .sections
-            .iter()
-            .find(|sec| sec.id == TAGS_SECTION_ID)
-            .and_then(|sec| sec.rows.iter().find(|r| r.id == "tags:red"))
-            .and_then(|r| r.badge);
-        assert_eq!(red_badge, Some(2));
 
         toggle_tag_on_paths(&mut s, &[a], "red");
         assert_eq!(s.tags.library.count_for_tag("red"), 1);
