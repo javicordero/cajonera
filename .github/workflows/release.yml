@@ -103,6 +103,9 @@ jobs:
             echo "RUNE_UPDATE_FEED=https://github.com/$GITHUB_REPOSITORY/releases/latest/download" >> "$GITHUB_ENV"
           fi
       - if: runner.os == 'Linux'
+        name: Free disk space on Linux runner
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+      - if: runner.os == 'Linux'
         name: Install Linux build dependencies
         run: |
           sudo apt-get update
@@ -115,7 +118,7 @@ jobs:
           # Changing the build OS needs a new key: cached binaries carry its glibc.
           shared-key: release-v2
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-targets: false
+          cache-targets: ${{ vars.SCCACHE_R2_BUCKET == '' }}
       - name: Install sccache
         if: vars.SCCACHE_R2_BUCKET != '' && vars.SCCACHE_R2_ENDPOINT != ''
         uses: mozilla-actions/sccache-action@v0.0.9
