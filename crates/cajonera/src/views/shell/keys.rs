@@ -1586,7 +1586,7 @@ pub(super) fn activate_tab_index(state: &mut AppState, index: usize, tx: &mut Tx
         state.activate_visible_panes();
         state.sync_shell();
         if let Some(id) = state.shell.tabs.tabs.get(index).map(|tab| tab.id.clone()) {
-            tx.focus(format!("tab/{id}"), true);
+            tx.focus(format!("tab/{id}"), false);
         }
     }
 }
@@ -1594,7 +1594,7 @@ pub(super) fn activate_tab_index(state: &mut AppState, index: usize, tx: &mut Tx
 /// Focus the tab that is active now.
 pub(super) fn focus_active_tab(state: &AppState, tx: &mut Tx) {
     if let Some(id) = state.shell.active_tab().map(|tab| tab.id.clone()) {
-        tx.focus(format!("tab/{id}"), true);
+        tx.focus(format!("tab/{id}"), false);
     }
 }
 
