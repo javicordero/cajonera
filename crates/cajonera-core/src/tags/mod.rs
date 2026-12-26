@@ -400,17 +400,16 @@ fn normalize_path_string(path: &Path) -> String {
 }
 
 fn same_recent_path(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
     #[cfg(windows)]
     {
-        left.to_string_lossy()
-            .eq_ignore_ascii_case(&right.to_string_lossy())
+        left == right
+            || left
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&right.to_string_lossy())
     }
     #[cfg(not(windows))]
     {
-        false
+        left == right
     }
 }
 
