@@ -19,11 +19,12 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   `vendor/rune-settings` y `vendor/rune-updater`.
 - Rust **1.100.1** fijado en `rust-toolchain.toml`; edición 2024,
   `rust-version = "1.100"` y resolver 3. La versión del workspace en
-  `Cargo.toml` es `0.6.1`.
+  `Cargo.toml` es `0.6.2`.
 - Rune se fija con una sola revisión,
-  `45c195d24a0bd86f388a9f17d3a4446b45262c8f`, en
-  `[workspace.dependencies]` y en cada entrada de `[patch.crates-io]` de
-  `Cargo.toml`. No mezcles URLs ni revisiones.
+  `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`, en `[workspace.dependencies]`
+  de `Cargo.toml`, en `crates/cajonera/Cargo.toml` (`rune-kit`) y en
+  `vendor/rune-settings/Cargo.toml` (sin `[patch.crates-io]` en esta
+  revisión). No mezcles URLs ni revisiones.
 - Objetivo principal: Arch Linux + KDE Plasma + Wayland. Windows x64 también
   es objetivo de compilación y empaquetado (instalador Inno por usuario); la
   validación nativa en Windows ya está realizada.
