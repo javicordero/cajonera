@@ -604,6 +604,7 @@ fn cell_el<S: FilesHost>(
         _ => text(""),
     };
     row()
+        .key(column)
         .role("gridcell")
         .column_index(col_index)
         .h_full()
