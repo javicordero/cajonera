@@ -158,11 +158,40 @@ impl ConfigFile {
     }
 }
 
+/// Optional `[sidebar]` keys omitted when equal to their defaults; remove stale values
+/// on save while still preserving unknown hand-written keys.
+const SIDEBAR_OPTIONAL_KEYS: &[&str] = &[
+    "order",
+    "bottom_order",
+    "bookmarks",
+    "devices",
+    "tags",
+    "recents",
+    "background_color",
+    "accent_color",
+    "show_clean",
+    "show_trash",
+    "show_capacity",
+    "show_device_bars",
+    "aliases",
+    "hidden_devices",
+    "show_hidden_devices",
+    "density",
+    "show_dividers",
+];
+
 /// Overlay the known sections/keys on the loaded document, keeping everything else.
 fn merge_known(document: &mut Table, known: Table) {
     for (section, value) in known {
         match (document.get_mut(&section), value) {
             (Some(Value::Table(existing)), Value::Table(fresh)) => {
+                if section == "sidebar" {
+                    for &opt in SIDEBAR_OPTIONAL_KEYS {
+                        if !fresh.contains_key(opt) {
+                            existing.remove(opt);
+                        }
+                    }
+                }
                 for (key, value) in fresh {
                     if section == "keymap" && key == "override" {
                         merge_override(existing, value);

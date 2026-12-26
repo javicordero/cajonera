@@ -123,6 +123,16 @@ impl Paths {
         self.state_dir.join("bookmarks.json")
     }
 
+    /// `$XDG_STATE_HOME/cajonera/tags.json`: color tags and path-to-tag assignments.
+    pub fn tags_file(&self) -> PathBuf {
+        self.state_dir.join("tags.json")
+    }
+
+    /// `$XDG_STATE_HOME/cajonera/recents.json`: recently visited folders.
+    pub fn recents_file(&self) -> PathBuf {
+        self.state_dir.join("recents.json")
+    }
+
     /// `$XDG_CACHE_HOME/cajonera/bookmarks/`: bounded local cache of bookmark preview PNGs.
     pub fn bookmarks_cache_dir(&self) -> PathBuf {
         self.cache_dir.join("bookmarks")

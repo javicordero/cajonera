@@ -53,6 +53,8 @@ pub(super) fn default_sidebar() -> sidebar::SidebarView {
             id: "custom:favorites".into(),
             title: t("nav.sidebar.favorites"),
             icon: Some("star".into()),
+            color: None,
+            hidden: false,
             collapsed: false,
             rows: Vec::new(),
         }],

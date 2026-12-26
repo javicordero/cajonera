@@ -19,6 +19,8 @@ pub struct Launch {
     pub notices: Vec<String>,
     pub places: crate::views::sidebar::SidebarView,
     pub bookmarks: cajonera_core::bookmarks::BookmarkLibrary,
+    pub tags: cajonera_core::tags::TagLibrary,
+    pub recents: cajonera_core::tags::RecentFolders,
 }
 
 fn load(
@@ -42,6 +44,8 @@ fn load(
     let mut recovery = None;
     let mut snapshot = None;
     let mut bookmarks = cajonera_core::bookmarks::BookmarkLibrary::default();
+    let mut tags = cajonera_core::tags::TagLibrary::with_defaults();
+    let mut recents = cajonera_core::tags::RecentFolders::default();
     if let Some(paths) = &paths {
         options.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
@@ -54,6 +58,8 @@ fn load(
         } else {
             cajonera_core::bookmarks::BookmarkLibrary::starter()
         };
+        tags = cajonera_core::tags::TagStore::new(paths.tags_file()).load();
+        recents = cajonera_core::tags::RecentsStore::new(paths.recents_file()).load();
         match Journal::recover(paths.state_dir()) {
             Ok(journal) => recovery = Some(journal),
             Err(error) => notices.push(format!("Could not read the operation journal: {error}")),
@@ -88,6 +94,8 @@ fn load(
         notices,
         places,
         bookmarks,
+        tags,
+        recents,
     })
 }
 

@@ -255,6 +255,110 @@ fn section_icon_picker(look: rune_settings::Look, selected: Option<&str>) -> El 
         .child(grid)
 }
 
+fn section_color_picker(look: rune_settings::Look, selected: Option<&str>) -> El {
+    let selected_label = selected
+        .and_then(|hex| {
+            super::sidebar_sections::COLOR_SWATCHES
+                .iter()
+                .find(|(code, _)| code.eq_ignore_ascii_case(hex))
+        })
+        .map(|(_, key)| t(key))
+        .unwrap_or_else(|| t("sidebar.color_default"));
+
+    let mut swatches = row().w_full().px(12.0).py(10.0).gap(6.0).center_y();
+    let default_selected = selected.is_none();
+    swatches = swatches.child(
+        row()
+            .key("name-dialog/color/default")
+            .size(24.0, 24.0)
+            .center()
+            .radius(12.0)
+            .fill(look.background)
+            .border(
+                if default_selected { 2.0 } else { 1.0 },
+                if default_selected {
+                    look.accent
+                } else {
+                    look.border
+                },
+            )
+            .focusable(true)
+            .role("radio")
+            .label(t("sidebar.color_default"))
+            .help(t("sidebar.color_default"))
+            .a11y_selected(default_selected)
+            .cursor(rune::Cursor::Pointer)
+            .on_press(|s: &mut AppState, tx: &mut Tx| {
+                if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
+                    dialog.color = None;
+                }
+                tx.focus("name-dialog/field", false);
+            })
+            .child(super::glyph(&icons::BAN, 12.0, look.muted)),
+    );
+
+    for (hex, label_key) in super::sidebar_sections::COLOR_SWATCHES {
+        let is_selected = selected.is_some_and(|c| c.eq_ignore_ascii_case(hex));
+        let swatch_color = theme::Color::parse_hex(hex)
+            .map(theme::Color::to_rune)
+            .unwrap_or(look.accent);
+        let hex_owned = (*hex).to_owned();
+        let label = t(label_key);
+        swatches = swatches.child(
+            row()
+                .key(format!("name-dialog/color/{hex}"))
+                .size(24.0, 24.0)
+                .center()
+                .radius(12.0)
+                .fill(swatch_color)
+                .border(
+                    if is_selected { 2.5 } else { 1.0 },
+                    if is_selected {
+                        look.text
+                    } else {
+                        look.border.alpha(0.5)
+                    },
+                )
+                .focusable(true)
+                .role("radio")
+                .label(label.clone())
+                .help(label)
+                .a11y_selected(is_selected)
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    if let Some(dialog) = s.shell.overlays.name_dialog.as_mut() {
+                        dialog.color = Some(hex_owned.clone());
+                    }
+                    tx.focus("name-dialog/field", false);
+                }),
+        );
+    }
+
+    rune_settings::card(look.background.mix(look.surface, 0.45), look.border, 1.0)
+        .key("name-dialog/color-picker")
+        .child(
+            row()
+                .w_full()
+                .px(14.0)
+                .py(7.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    rune::text(t("sidebar.color"))
+                        .font(rune_settings::CAPTION.family(look.family))
+                        .color(look.muted)
+                        .grow(1.0),
+                )
+                .child(
+                    rune::text(selected_label)
+                        .font(rune_settings::LABEL.family(look.family))
+                        .color(look.text),
+                ),
+        )
+        .child(rune_settings::divider(look.border.alpha(0.6)))
+        .child(swatches)
+}
+
 pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let look = settings_look(appearance);
@@ -264,6 +368,11 @@ pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appear
         NameKind::NewSidebarSection | NameKind::RenameSidebarSection(_)
     );
     let selected_icon = dialog.icon.as_deref();
+    let selected_color = dialog.color.as_deref();
+    let preview_icon_color = selected_color
+        .and_then(theme::Color::parse_hex)
+        .map(theme::Color::to_rune)
+        .unwrap_or(look.accent);
 
     let mut input = rune::text_input(&dialog.text, rune_settings::BODY.family(look.family))
         .key("name-dialog/field")
@@ -294,7 +403,7 @@ pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appear
         .fill(look.background)
         .border(1.0, look.border);
     if is_section && let Some(icon_ref) = super::sidebar_sections::resolve_icon(selected_icon) {
-        input_box = input_box.child(super::glyph(icon_ref, 14.0, look.accent));
+        input_box = input_box.child(super::glyph(icon_ref, 14.0, preview_icon_color));
     }
     let input_box = input_box.child(input);
 
@@ -326,7 +435,8 @@ pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appear
                 .child(col().w_full().px(12.0).py(10.0).child(input_box));
         body = body
             .child(name_group)
-            .child(section_icon_picker(look, selected_icon));
+            .child(section_icon_picker(look, selected_icon))
+            .child(section_color_picker(look, selected_color));
     } else {
         body = body.child(input_box);
     }
@@ -1281,7 +1391,7 @@ pub(super) fn menu_item(
             .hover_fill(p.surface_hover.ink())
             .press_fill(p.surface_active.ink())
             .focus_fill(p.selection.ink())
-            .focus_ring(2.0, 1.0, p.focus_ring.ink());
+            .focus_ring(1.5, -1.5, p.focus_ring.ink());
     } else {
         row = row.disabled(true);
     }

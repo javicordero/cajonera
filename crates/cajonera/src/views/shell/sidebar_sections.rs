@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use cajonera_core::ToastLevel;
 use cajonera_core::config::sidebar::{
-    CUSTOM_SECTION_PREFIX, FAVORITES_SECTION_ID, SidebarSectionConfig,
+    BOOKMARKS_SECTION_ID, CUSTOM_SECTION_PREFIX, DEFAULT_BOOKMARKS_ICON, DEFAULT_DEVICES_ICON,
+    DEFAULT_RECENTS_ICON, DEFAULT_TAGS_ICON, DEVICES_SECTION_ID, FAVORITES_SECTION_ID,
+    RECENTS_SECTION_ID, SidebarDensity, SidebarSectionConfig, TAGS_SECTION_ID,
 };
 use rune::Tx;
 
@@ -145,6 +147,24 @@ pub(crate) const SECTION_ICONS: &[SectionIcon] = &[
         icon: &crate::views::icons::CLIPBOARD,
         label_key: "sidebar.icon.clipboard",
     },
+    SectionIcon {
+        id: "clock",
+        icon: &crate::views::icons::CLOCK,
+        label_key: "sidebar.icon.clock",
+    },
+];
+
+/// Curated color swatches offered for sidebar sections and sidebar customization.
+pub(crate) const COLOR_SWATCHES: &[(&str, &str)] = &[
+    ("#6366F1", "sidebar.color.indigo"),
+    ("#3B82F6", "sidebar.color.blue"),
+    ("#14B8A6", "sidebar.color.teal"),
+    ("#10B981", "sidebar.color.emerald"),
+    ("#F59E0B", "sidebar.color.amber"),
+    ("#F97316", "sidebar.color.orange"),
+    ("#F43F5E", "sidebar.color.rose"),
+    ("#A855F7", "sidebar.color.purple"),
+    ("#64748B", "sidebar.color.slate"),
 ];
 
 /// Resolve a stored section icon id to its built-in Rune icon, if known.
@@ -166,7 +186,8 @@ pub(crate) struct SectionFolderDrag {
     pub path: PathBuf,
 }
 
-/// Payload for dragging a custom section header to reorder custom sections.
+/// Payload for dragging any sidebar section header (custom or built-in) to reorder sections.
+/// Carries the section's view id (`"custom:favorites"`, `"bookmarks"`, `"devices"`, etc.).
 #[derive(Clone, Debug)]
 pub(crate) struct SectionDrag(pub String);
 
@@ -223,17 +244,54 @@ pub(crate) fn section_icon(s: &AppState, raw: &str) -> Option<String> {
         .and_then(|sec| sec.icon.clone())
 }
 
+/// Optional color hex of custom section `raw`.
+pub(crate) fn section_color(s: &AppState, view_id: &str) -> Option<String> {
+    s.config
+        .as_ref()
+        .and_then(|file| file.config().sidebar.section_color(view_id))
+        .map(str::to_owned)
+}
+
+/// Resolved icon id for any section (custom or built-in, with built-in defaults).
+pub(crate) fn resolved_view_icon(s: &AppState, view_id: &str) -> Option<String> {
+    if let Some(file) = s.config.as_ref() {
+        return file.config().sidebar.resolved_icon(view_id);
+    }
+    match view_id {
+        BOOKMARKS_SECTION_ID => Some(DEFAULT_BOOKMARKS_ICON.to_owned()),
+        DEVICES_SECTION_ID => Some(DEFAULT_DEVICES_ICON.to_owned()),
+        TAGS_SECTION_ID => Some(DEFAULT_TAGS_ICON.to_owned()),
+        RECENTS_SECTION_ID => Some(DEFAULT_RECENTS_ICON.to_owned()),
+        _ => None,
+    }
+}
+
+/// Whether a section (custom or built-in) is currently hidden.
+pub(crate) fn is_view_hidden(s: &AppState, view_id: &str) -> bool {
+    s.config
+        .as_ref()
+        .is_some_and(|file| file.config().sidebar.is_hidden(view_id))
+}
+
+/// Whether a section (custom or built-in) is currently collapsed.
+pub(crate) fn is_view_collapsed(s: &AppState, view_id: &str) -> bool {
+    s.config
+        .as_ref()
+        .is_some_and(|file| file.config().sidebar.is_collapsed(view_id))
+}
+
 /// Create a new custom section with `name` and no icon, saving atomically.
 #[cfg(test)]
 pub(crate) fn create_section(s: &mut AppState, name: &str) -> Option<String> {
     create_section_with_icon(s, name, None)
 }
 
-/// Create a new custom section with `name` and an optional icon id, saving atomically.
-pub(crate) fn create_section_with_icon(
+/// Create a new custom section with `name`, optional icon id, and optional hex color, saving atomically.
+pub(crate) fn create_section_with_style(
     s: &mut AppState,
     name: &str,
     icon: Option<&str>,
+    color: Option<&str>,
 ) -> Option<String> {
     let file = s.config.as_mut()?;
     let previous = file.config().sidebar.clone();
@@ -241,6 +299,10 @@ pub(crate) fn create_section_with_icon(
         .config_mut()
         .sidebar
         .add_section_with_icon(name, icon)?;
+    if color.is_some() {
+        let vid = view_id(&id);
+        file.config_mut().sidebar.set_section_color(&vid, color);
+    }
     match file.save() {
         Ok(()) => {
             rebuild_sections(s);
@@ -253,6 +315,16 @@ pub(crate) fn create_section_with_icon(
             None
         }
     }
+}
+
+/// Create a new custom section with `name` and an optional icon id, saving atomically.
+#[cfg(test)]
+pub(crate) fn create_section_with_icon(
+    s: &mut AppState,
+    name: &str,
+    icon: Option<&str>,
+) -> Option<String> {
+    create_section_with_style(s, name, icon, None)
 }
 
 /// Rename custom section `raw` to `name` and save atomically.
@@ -270,13 +342,29 @@ pub(crate) fn rename_section(s: &mut AppState, raw: &str, name: &str) -> bool {
 }
 
 /// Update custom section `raw`'s name and optional icon id atomically.
+#[cfg(test)]
 pub(crate) fn update_section(s: &mut AppState, raw: &str, name: &str, icon: Option<&str>) -> bool {
+    let color = section_color(s, &view_id(raw));
+    update_section_with_color(s, raw, name, icon, color.as_deref())
+}
+
+/// Update custom section `raw`'s name, optional icon id, and optional hex color atomically.
+pub(crate) fn update_section_with_color(
+    s: &mut AppState,
+    raw: &str,
+    name: &str,
+    icon: Option<&str>,
+    color: Option<&str>,
+) -> bool {
     let Some(file) = s.config.as_mut() else {
         s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return false;
     };
     let previous = file.config().sidebar.clone();
-    if !file.config_mut().sidebar.update_section(raw, name, icon) {
+    let vid = view_id(raw);
+    let mut changed = file.config_mut().sidebar.update_section(raw, name, icon);
+    changed |= file.config_mut().sidebar.set_section_color(&vid, color);
+    if !changed {
         return false;
     }
     save_sidebar_or_rollback(s, previous)
@@ -296,6 +384,7 @@ pub(crate) fn delete_section(s: &mut AppState, raw: &str) -> bool {
 }
 
 /// Move custom section `raw` by `delta` (`-1` up, `+1` down).
+#[cfg(test)]
 pub(crate) fn move_section_by(s: &mut AppState, raw: &str, delta: isize) -> bool {
     let Some(file) = s.config.as_mut() else {
         return false;
@@ -323,19 +412,275 @@ pub(crate) fn move_section_by(s: &mut AppState, raw: &str, delta: isize) -> bool
     save_sidebar_or_rollback(s, previous)
 }
 
-/// Persist the collapsed state of custom section `raw` (when a config is loaded).
-pub(crate) fn set_collapsed(s: &mut AppState, raw: &str, collapsed: bool) {
+/// Move any section (custom or built-in) by `delta` (`-1` up, `+1` down) in the unified order.
+#[cfg(test)]
+pub(crate) fn move_view_section_by(s: &mut AppState, target_view_id: &str, delta: isize) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file
+        .config_mut()
+        .sidebar
+        .move_view_section(target_view_id, delta)
+    {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Show or hide any section (custom or built-in) and persist atomically.
+pub(crate) fn set_view_hidden(s: &mut AppState, target_view_id: &str, hidden: bool) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.set_hidden(target_view_id, hidden) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Persist the collapsed state of any section (custom or built-in).
+pub(crate) fn set_view_collapsed(s: &mut AppState, target_view_id: &str, collapsed: bool) {
     let Some(file) = s.config.as_mut() else {
         return;
     };
     let previous = file.config().sidebar.clone();
-    if !file.config_mut().sidebar.set_collapsed(raw, collapsed) {
+    if !file
+        .config_mut()
+        .sidebar
+        .set_view_collapsed(target_view_id, collapsed)
+    {
         return;
     }
     if let Err(error) = file.save() {
         file.config_mut().sidebar = previous;
         let message = error.to_string();
         s.push_toast(ToastLevel::Error, message);
+    }
+}
+
+/// Update the icon of any section (custom or built-in) and save atomically.
+pub(crate) fn set_view_icon(s: &mut AppState, target_view_id: &str, icon: Option<&str>) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file
+        .config_mut()
+        .sidebar
+        .set_view_icon(target_view_id, icon)
+    {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Update the header color of any section (custom or built-in) and save atomically.
+pub(crate) fn set_section_color(
+    s: &mut AppState,
+    target_view_id: &str,
+    color: Option<&str>,
+) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file
+        .config_mut()
+        .sidebar
+        .set_section_color(target_view_id, color)
+    {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Update the sidebar background tint color and save atomically.
+pub(crate) fn set_background_color(s: &mut AppState, color: Option<&str>) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.set_background_color(color) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Update the default sidebar header accent/icon color and save atomically.
+pub(crate) fn set_accent_color(s: &mut AppState, color: Option<&str>) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.set_accent_color(color) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Restore sidebar visibility, default icons, colors, and order (preserving custom sections).
+pub(crate) fn reset_sidebar_defaults(s: &mut AppState) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.reset_appearance_defaults() {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Set or clear a custom display alias for a pinned folder path.
+/// Clears the alias when `alias` is blank or matches the folder's real name.
+pub(crate) fn set_alias(s: &mut AppState, path: &Path, alias: Option<&str>) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let real_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let cleaned = alias
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && Some(*value) != real_name.as_deref());
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.set_alias(path, cleaned) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Set the sidebar density / display mode and save atomically.
+pub(crate) fn set_density(s: &mut AppState, density: SidebarDensity) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.set_density(density) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Toggle hairline dividers between sidebar sections and save atomically.
+pub(crate) fn set_show_dividers(s: &mut AppState, show: bool) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.set_show_dividers(show) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Toggle revealing hidden devices in the sidebar and save atomically.
+pub(crate) fn set_show_hidden_devices(s: &mut AppState, show: bool) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.set_show_hidden_devices(show) {
+        return false;
+    }
+    if save_sidebar_or_rollback(s, previous) {
+        let volumes = s.volumes.clone();
+        crate::poll::apply_volumes(s, &volumes);
+        true
+    } else {
+        false
+    }
+}
+
+/// Toggle visibility of the bottom Free Up Space (Clean) item and save atomically.
+#[allow(dead_code)]
+pub(crate) fn set_show_clean(s: &mut AppState, show: bool) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if file.config().sidebar.show_clean == show {
+        return false;
+    }
+    file.config_mut().sidebar.show_clean = show;
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Toggle visibility of the bottom Trash item and save atomically.
+#[allow(dead_code)]
+pub(crate) fn set_show_trash(s: &mut AppState, show: bool) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if file.config().sidebar.show_trash == show {
+        return false;
+    }
+    file.config_mut().sidebar.show_trash = show;
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Toggle visibility of the bottom disk capacity bar and save atomically.
+pub(crate) fn set_show_capacity(s: &mut AppState, show: bool) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if file.config().sidebar.show_capacity == show {
+        return false;
+    }
+    file.config_mut().sidebar.show_capacity = show;
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Toggle visibility of mini capacity bars inside device rows and save atomically.
+pub(crate) fn set_show_device_bars(s: &mut AppState, show: bool) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if file.config().sidebar.show_device_bars == show {
+        return false;
+    }
+    file.config_mut().sidebar.show_device_bars = show;
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Hide a specific device (by icon key / UUID / mount point) and save atomically.
+pub(crate) fn hide_device(s: &mut AppState, key: &str) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.hide_device(key) {
+        return false;
+    }
+    if save_sidebar_or_rollback(s, previous) {
+        let volumes = s.volumes.clone();
+        crate::poll::apply_volumes(s, &volumes);
+        true
+    } else {
+        false
+    }
+}
+
+/// Unhide a specific device (by icon key / UUID / mount point) and save atomically.
+pub(crate) fn unhide_device(s: &mut AppState, key: &str) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.unhide_device(key) {
+        return false;
+    }
+    if save_sidebar_or_rollback(s, previous) {
+        let volumes = s.volumes.clone();
+        crate::poll::apply_volumes(s, &volumes);
+        true
+    } else {
+        false
     }
 }
 
@@ -513,26 +858,34 @@ pub(crate) fn update_folder_preview(
     }
 }
 
-/// Update `custom_sections_preview` while dragging a custom section header over another.
+/// Update `section_order_preview` while dragging any section header over another.
 pub(crate) fn update_section_order_preview(
     s: &mut AppState,
-    dragging_raw: &str,
-    over_raw: &str,
+    dragging_view_id: &str,
+    over_view_id: &str,
 ) -> bool {
     let mut order: Vec<String> = s
         .shell
         .sidebar
-        .custom_sections_preview
+        .section_order_preview
         .clone()
         .unwrap_or_else(|| {
-            sections_of(s)
-                .into_iter()
-                .map(|sec| sec.id)
-                .collect::<Vec<_>>()
+            s.config.as_ref().map_or_else(
+                || {
+                    s.shell
+                        .sidebar
+                        .sections
+                        .iter()
+                        .filter(|sec| sec.id != "trash")
+                        .map(|sec| sec.id.clone())
+                        .collect()
+                },
+                |file| file.config().sidebar.effective_order(),
+            )
         });
     let (Some(from), Some(to)) = (
-        order.iter().position(|id| id == dragging_raw),
-        order.iter().position(|id| id == over_raw),
+        order.iter().position(|id| id == dragging_view_id),
+        order.iter().position(|id| id == over_view_id),
     ) else {
         return false;
     };
@@ -541,38 +894,26 @@ pub(crate) fn update_section_order_preview(
     }
     let item = order.remove(from);
     order.insert(to, item);
-    if s.shell.sidebar.custom_sections_preview.as_ref() != Some(&order) {
-        s.shell.sidebar.custom_sections_preview = Some(order);
+    if s.shell.sidebar.section_order_preview.as_ref() != Some(&order) {
+        s.shell.sidebar.section_order_preview = Some(order);
         true
     } else {
         false
     }
 }
 
-/// Persist the live custom section order preview atomically.
+/// Persist the live unified section order preview atomically.
 pub(crate) fn persist_section_order_preview(s: &mut AppState) {
-    let Some(order) = s.shell.sidebar.custom_sections_preview.take() else {
+    let Some(order) = s.shell.sidebar.section_order_preview.take() else {
         return;
     };
     let Some(file) = s.config.as_mut() else {
         return;
     };
     let previous = file.config().sidebar.clone();
-    let mut reordered = Vec::with_capacity(previous.sections.len());
-    for id in &order {
-        if let Some(sec) = previous.sections.iter().find(|sec| &sec.id == id) {
-            reordered.push(sec.clone());
-        }
-    }
-    for sec in &previous.sections {
-        if !reordered.iter().any(|existing| existing.id == sec.id) {
-            reordered.push(sec.clone());
-        }
-    }
-    if reordered == previous.sections {
+    if !file.config_mut().sidebar.set_order(order) {
         return;
     }
-    file.config_mut().sidebar.sections = reordered;
     save_sidebar_or_rollback(s, previous);
 }
 
@@ -599,6 +940,7 @@ fn save_sidebar_or_rollback(
 
 /// Sidebar rows for pinned folder `paths`: folder icon, last component as the label
 /// and the full absolute path as the tooltip.
+#[cfg(test)]
 pub(crate) fn folder_rows(paths: &[PathBuf]) -> Vec<sidebar::SidebarRowView> {
     paths
         .iter()
@@ -611,6 +953,35 @@ pub(crate) fn folder_rows(paths: &[PathBuf]) -> Vec<sidebar::SidebarRowView> {
             glyph: SidebarGlyph::Folder,
             tooltip: Some(path.display().to_string()),
             ..sidebar::SidebarRowView::default()
+        })
+        .collect()
+}
+
+/// Sidebar rows for pinned folder `paths`, applying custom display aliases from
+/// `config.sidebar` when configured while keeping the full absolute path in `tooltip`.
+pub(crate) fn folder_rows_with_aliases(
+    s: &AppState,
+    paths: &[PathBuf],
+) -> Vec<sidebar::SidebarRowView> {
+    let sidebar_cfg = s.config.as_ref().map(|file| &file.config().sidebar);
+    paths
+        .iter()
+        .map(|path| {
+            let label = sidebar_cfg
+                .and_then(|cfg| cfg.alias_for(path))
+                .map(str::to_owned)
+                .or_else(|| {
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| path.display().to_string());
+            sidebar::SidebarRowView {
+                id: path.display().to_string(),
+                label,
+                glyph: SidebarGlyph::Folder,
+                tooltip: Some(path.display().to_string()),
+                ..sidebar::SidebarRowView::default()
+            }
         })
         .collect()
 }
@@ -628,19 +999,81 @@ pub(crate) fn apply_custom_icons(s: &AppState, rows: &mut [sidebar::SidebarRowVi
     }
 }
 
-/// Rebuild all pinned folder sections (including Favorites) above Devices,
-/// keeping built-in Devices/Tools/Trash at the bottom.
+/// Apply the configured unified order, display flags, and built-in section styles to `s.shell.sidebar`.
+pub(crate) fn apply_section_order(s: &mut AppState) {
+    let cfg = s.config.as_ref().map(|file| file.config().sidebar.clone());
+    let order = cfg
+        .as_ref()
+        .map(cajonera_core::config::SidebarConfig::effective_order)
+        .unwrap_or_default();
+    if let Some(c) = &cfg {
+        s.shell.sidebar.background_color = c.background_color.clone();
+        s.shell.sidebar.accent_color = c.accent_color.clone();
+        s.shell.sidebar.show_clean = c.show_clean;
+        s.shell.sidebar.show_trash = c.show_trash;
+        s.shell.sidebar.show_capacity = c.show_capacity;
+        s.shell.sidebar.show_device_bars = c.show_device_bars;
+        s.shell.sidebar.density = c.density;
+        s.shell.sidebar.show_dividers = c.show_dividers;
+        s.shell.sidebar.top_order = c.effective_top_order();
+        s.shell.sidebar.bottom_order = c.effective_bottom_order();
+    } else {
+        s.shell.sidebar.background_color = None;
+        s.shell.sidebar.accent_color = None;
+    }
+
+    for sec in &mut s.shell.sidebar.sections {
+        if matches!(
+            sec.id.as_str(),
+            BOOKMARKS_SECTION_ID | DEVICES_SECTION_ID | TAGS_SECTION_ID | RECENTS_SECTION_ID
+        ) {
+            if let Some(c) = &cfg {
+                sec.icon = c.resolved_icon(&sec.id);
+                sec.color = c.section_color(&sec.id).map(str::to_owned);
+                sec.hidden = c.is_hidden(&sec.id);
+                sec.collapsed = c.is_collapsed(&sec.id);
+            } else {
+                sec.icon = match sec.id.as_str() {
+                    BOOKMARKS_SECTION_ID => Some(DEFAULT_BOOKMARKS_ICON.to_owned()),
+                    DEVICES_SECTION_ID => Some(DEFAULT_DEVICES_ICON.to_owned()),
+                    TAGS_SECTION_ID => Some(DEFAULT_TAGS_ICON.to_owned()),
+                    RECENTS_SECTION_ID => Some(DEFAULT_RECENTS_ICON.to_owned()),
+                    _ => None,
+                };
+            }
+        }
+    }
+
+    if order.is_empty() {
+        return;
+    }
+    let existing = std::mem::take(&mut s.shell.sidebar.sections);
+    let mut ordered = Vec::with_capacity(existing.len());
+    let mut remaining = existing;
+    for vid in &order {
+        if let Some(pos) = remaining.iter().position(|sec| &sec.id == vid) {
+            ordered.push(remaining.remove(pos));
+        }
+    }
+    ordered.extend(remaining);
+    s.shell.sidebar.sections = ordered;
+}
+
+/// Rebuild all pinned folder sections (including Favorites) and apply unified ordering,
+/// built-in icons, visibility, and colors.
 pub(crate) fn rebuild_sections(s: &mut AppState) {
     let configured = sections_of(s);
     let mut custom_views: Vec<sidebar::SidebarSectionView> = configured
         .into_iter()
         .map(|sec| {
-            let mut rows = folder_rows(&sec.paths);
+            let mut rows = folder_rows_with_aliases(s, &sec.paths);
             apply_custom_icons(s, &mut rows);
             sidebar::SidebarSectionView {
                 id: view_id(&sec.id),
                 title: sec.name,
                 icon: sec.icon,
+                color: sec.color,
+                hidden: sec.hidden,
                 collapsed: sec.collapsed,
                 rows,
             }
@@ -651,27 +1084,31 @@ pub(crate) fn rebuild_sections(s: &mut AppState) {
     sections.retain(|sec| !is_custom_id(&sec.id) && sec.id != FAVORITES_SECTION_ID);
     let insert_at = sections
         .iter()
-        .position(|sec| sec.id == "bookmarks" || sec.id == "devices")
+        .position(|sec| sec.id == BOOKMARKS_SECTION_ID || sec.id == DEVICES_SECTION_ID)
         .unwrap_or(sections.len());
     let tail = sections.split_off(insert_at);
     sections.append(&mut custom_views);
     sections.extend(tail);
+
+    apply_section_order(s);
 }
 
-/// Open the modal to create a new custom section (with icon picker).
+/// Open the modal to create a new custom section (with icon & color picker).
 pub(crate) fn open_new_section_dialog(s: &mut AppState, tx: &mut Tx) {
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::NewSidebarSection,
         text: rune::TextEdit::default(),
         icon: None,
+        color: None,
     });
     tx.focus_when_shown("name-dialog/field", true);
 }
 
-/// Open the modal to edit custom section `raw`'s name and icon.
+/// Open the modal to edit custom section `raw`'s name, icon, and color.
 pub(crate) fn open_rename_section_dialog(s: &mut AppState, raw: String, tx: &mut Tx) {
     let current = section_name(s, &raw).unwrap_or_default();
     let icon = section_icon(s, &raw);
+    let color = section_color(s, &view_id(&raw));
     let len = current.len();
     let mut edit = rune::TextEdit::new(current);
     edit.set_selection(0, len);
@@ -679,8 +1116,228 @@ pub(crate) fn open_rename_section_dialog(s: &mut AppState, raw: String, tx: &mut
         kind: NameKind::RenameSidebarSection(raw),
         text: edit,
         icon,
+        color,
     });
     tx.focus_when_shown("name-dialog/field", true);
+}
+
+/// Open the modal to edit the custom sidebar alias for a pinned folder.
+pub(crate) fn open_rename_alias_dialog(s: &mut AppState, path: PathBuf, tx: &mut Tx) {
+    let current = s
+        .config
+        .as_ref()
+        .and_then(|file| file.config().sidebar.alias_for(&path))
+        .map(str::to_owned)
+        .or_else(|| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| path.display().to_string());
+    let len = current.len();
+    let mut edit = rune::TextEdit::new(current);
+    edit.set_selection(0, len);
+    s.shell.overlays.name_dialog = Some(NameDialog {
+        kind: NameKind::RenameSidebarAlias(path),
+        text: edit,
+        icon: None,
+        color: None,
+    });
+    tx.focus_when_shown("name-dialog/field", true);
+}
+
+/// Move any section or utility up/down within its current zone (top or bottom).
+pub(crate) fn move_in_zone(s: &mut AppState, target_view_id: &str, delta: isize) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file
+        .config_mut()
+        .sidebar
+        .move_in_zone(target_view_id, delta)
+    {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Dock `target_view_id` into the bottom fixed panel and persist atomically.
+pub(crate) fn move_to_bottom(s: &mut AppState, target_view_id: &str) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.move_to_bottom(target_view_id) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Move `target_view_id` from the bottom fixed panel into the top scrollable area.
+pub(crate) fn move_to_top(s: &mut AppState, target_view_id: &str) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.move_to_top(target_view_id) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Reorder or move any section or utility across top/bottom zones and persist atomically.
+pub(crate) fn reorder_or_move_to_zone(
+    s: &mut AppState,
+    target_view_id: &str,
+    target_bottom: bool,
+    target_index: Option<usize>,
+) -> bool {
+    let Some(file) = s.config.as_mut() else {
+        return false;
+    };
+    let previous = file.config().sidebar.clone();
+    if !file.config_mut().sidebar.reorder_or_move_to_zone(
+        target_view_id,
+        target_bottom,
+        target_index,
+    ) {
+        return false;
+    }
+    save_sidebar_or_rollback(s, previous)
+}
+
+/// Sync the Sidebar Properties hex input fields from the current sidebar config.
+pub(crate) fn sync_properties_hex_fields(s: &mut AppState) {
+    let cfg = s
+        .config
+        .as_ref()
+        .map(|file| file.config().sidebar.clone())
+        .unwrap_or_default();
+    if let Some(dialog) = s.shell.overlays.sidebar_properties.as_mut() {
+        let sel = dialog
+            .selected_section
+            .as_deref()
+            .and_then(|vid| cfg.section_color(vid))
+            .unwrap_or_default();
+        dialog.section_hex = rune::TextEdit::new(sel.to_owned());
+        dialog.bg_hex = rune::TextEdit::new(cfg.background_color.clone().unwrap_or_default());
+        dialog.accent_hex = rune::TextEdit::new(cfg.accent_color.clone().unwrap_or_default());
+    }
+}
+
+/// Open the Sidebar Properties window (native resizable window, like Settings),
+/// optionally pre-selecting a section to customize.
+pub(crate) fn open_sidebar_properties(
+    s: &mut AppState,
+    selected_section: Option<String>,
+    tx: &mut Tx,
+) {
+    let tab = if selected_section.is_some() {
+        super::SidebarPropertiesTab::Colors
+    } else {
+        super::SidebarPropertiesTab::Sections
+    };
+    let cfg = s
+        .config
+        .as_ref()
+        .map(|file| file.config().sidebar.clone())
+        .unwrap_or_default();
+    let effective_sel = selected_section.or_else(|| cfg.effective_order().into_iter().next());
+    let sec_hex = effective_sel
+        .as_deref()
+        .and_then(|vid| cfg.section_color(vid))
+        .unwrap_or_default()
+        .to_owned();
+    s.shell.overlays.sidebar_properties = Some(super::SidebarPropertiesDialog {
+        tab,
+        selected_section: effective_sel,
+        section_hex: rune::TextEdit::new(sec_hex),
+        bg_hex: rune::TextEdit::new(cfg.background_color.unwrap_or_default()),
+        accent_hex: rune::TextEdit::new(cfg.accent_color.unwrap_or_default()),
+        choice: rune_settings::Choice::default(),
+        drag_preview: None,
+    });
+    if s.shell.overlays.sidebar_props_window {
+        tx.focus_window("sidebar-properties");
+        return;
+    }
+    s.shell.overlays.sidebar_props_window = true;
+    let spec = rune::SharedWindowSpec::new(
+        "sidebar-properties",
+        t("sidebar.properties_title"),
+        rune_settings::WINDOW_SIZE,
+        |st: &AppState, _| super::sidebar_properties::window_view(st, st.appearance()),
+    )
+    .min_size((580.0, 420.0))
+    .on_close(|st: &mut AppState, _| {
+        st.shell.overlays.sidebar_props_window = false;
+        st.shell.overlays.sidebar_properties = None;
+        st.sidebar_props_window = None;
+    });
+    s.sidebar_props_window = Some(tx.open_shared_window(spec));
+}
+
+/// Context menu for a sidebar utility row (`clean` / `trash`).
+pub(crate) fn open_utility_menu(
+    s: &mut AppState,
+    target_view_id: String,
+    point: (f32, f32),
+    trigger: String,
+    tx: &mut Tx,
+) {
+    let is_bottom = s
+        .config
+        .as_ref()
+        .is_none_or(|f| f.config().sidebar.is_bottom_docked(&target_view_id));
+    let dock_item = if is_bottom {
+        MenuItemView::new("section-move-top", t("sidebar.move_to_top"))
+            .action(MenuCmd::MoveSectionToTop)
+            .arg(target_view_id.clone())
+    } else {
+        MenuItemView::new("section-move-bottom", t("sidebar.move_to_bottom"))
+            .action(MenuCmd::MoveSectionToBottom)
+            .arg(target_view_id.clone())
+    };
+    let items = vec![
+        dock_item,
+        MenuItemView::new("section-move-up", t("sidebar.move_up"))
+            .action(MenuCmd::MoveSidebarSectionUp)
+            .arg(target_view_id.clone()),
+        MenuItemView::new("section-move-down", t("sidebar.move_down"))
+            .action(MenuCmd::MoveSidebarSectionDown)
+            .arg(target_view_id.clone()),
+        MenuItemView::new("section-hide", t("sidebar.hide_section"))
+            .action(MenuCmd::HideSidebarSection)
+            .arg(target_view_id),
+        MenuItemView::separator(),
+        MenuItemView::new("sidebar-properties", t("sidebar.properties_menu"))
+            .action(MenuCmd::SidebarProperties),
+    ];
+    let first = items[0].key.clone();
+    tx.focus_when_shown(format!("menu/{first}"), true);
+    s.shell
+        .overlays
+        .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
+}
+
+/// Context menu for the bottom disk capacity bar.
+pub(crate) fn open_capacity_menu(
+    s: &mut AppState,
+    point: (f32, f32),
+    trigger: String,
+    tx: &mut Tx,
+) {
+    let items = vec![
+        MenuItemView::new("capacity-hide", t("sidebar.hide_capacity"))
+            .action(MenuCmd::HideCapacityBar),
+        MenuItemView::separator(),
+        MenuItemView::new("sidebar-properties", t("sidebar.properties_menu"))
+            .action(MenuCmd::SidebarProperties),
+    ];
+    tx.focus_when_shown("menu/capacity-hide", true);
+    s.shell
+        .overlays
+        .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
 }
 
 /// Open the confirmation modal before deleting a custom section.
@@ -698,7 +1355,7 @@ pub(crate) fn request_delete_section(s: &mut AppState, raw: &str) {
     });
 }
 
-/// Context menu for the empty area of the sidebar or the built-in Favorites header.
+/// Context menu for the empty area of the sidebar.
 pub(crate) fn open_new_section_menu(
     s: &mut AppState,
     point: (f32, f32),
@@ -710,53 +1367,100 @@ pub(crate) fn open_new_section_menu(
         items: vec![
             MenuItemView::new("new-sidebar-section", t("sidebar.new_section"))
                 .action(MenuCmd::NewSidebarSection),
+            MenuItemView::separator(),
+            MenuItemView::new("sidebar-properties", t("sidebar.properties_menu"))
+                .action(MenuCmd::SidebarProperties),
         ],
     };
     tx.focus_when_shown("menu/new-sidebar-section", true);
     s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 
-/// Context menu for a custom section header.
+/// Context menu for any sidebar section header (custom or built-in).
 pub(crate) fn open_section_header_menu(
     s: &mut AppState,
-    raw: String,
+    target_view_id: String,
     point: (f32, f32),
     trigger: String,
     tx: &mut Tx,
 ) {
-    let list = sections_of(s);
-    let pos = list.iter().position(|sec| sec.id == raw);
+    let visible_ids: Vec<&str> = s
+        .shell
+        .sidebar
+        .sections
+        .iter()
+        .filter(|sec| sec.id != "trash" && !sec.hidden)
+        .map(|sec| sec.id.as_str())
+        .collect();
+    let pos = visible_ids.iter().position(|id| *id == target_view_id);
     let can_up = pos.is_some_and(|i| i > 0);
-    let can_down = pos.is_some_and(|i| i + 1 < list.len());
+    let can_down = pos.is_some_and(|i| i + 1 < visible_ids.len());
+
     let mut move_up = MenuItemView::new("section-move-up", t("sidebar.move_up"))
         .action(MenuCmd::MoveSidebarSectionUp)
-        .arg(raw.clone());
+        .arg(target_view_id.clone());
     move_up.enabled = can_up;
     let mut move_down = MenuItemView::new("section-move-down", t("sidebar.move_down"))
         .action(MenuCmd::MoveSidebarSectionDown)
-        .arg(raw.clone());
+        .arg(target_view_id.clone());
     move_down.enabled = can_down;
-    let mut delete = MenuItemView::new("section-delete", t("sidebar.delete_section"))
-        .action(MenuCmd::DeleteSidebarSection)
-        .arg(raw.clone());
-    delete.danger = true;
 
-    let menu = MenuView {
-        title: None,
-        items: vec![
+    let hide = MenuItemView::new("section-hide", t("sidebar.hide_section"))
+        .action(MenuCmd::HideSidebarSection)
+        .arg(target_view_id.clone());
+
+    let mut items = Vec::new();
+    let first_key;
+    if let Some(raw) = raw_id(&target_view_id) {
+        first_key = "menu/section-rename";
+        items.push(
             MenuItemView::new("section-rename", t("sidebar.edit_section"))
                 .action(MenuCmd::RenameSidebarSection)
-                .arg(raw),
-            move_up,
-            move_down,
-            MenuItemView::separator(),
-            MenuItemView::new("new-sidebar-section", t("sidebar.new_section"))
-                .action(MenuCmd::NewSidebarSection),
-            MenuItemView::separator(),
-            delete,
-        ],
+                .arg(raw.to_owned()),
+        );
+    } else {
+        first_key = "menu/section-customize";
+        items.push(
+            MenuItemView::new("section-customize", t("sidebar.customize_section"))
+                .action(MenuCmd::SidebarProperties)
+                .arg(target_view_id.clone()),
+        );
+    }
+    let is_bottom = s
+        .config
+        .as_ref()
+        .is_some_and(|f| f.config().sidebar.is_bottom_docked(&target_view_id));
+    let dock_item = if is_bottom {
+        MenuItemView::new("section-move-top", t("sidebar.move_to_top"))
+            .action(MenuCmd::MoveSectionToTop)
+            .arg(target_view_id.clone())
+    } else {
+        MenuItemView::new("section-move-bottom", t("sidebar.move_to_bottom"))
+            .action(MenuCmd::MoveSectionToBottom)
+            .arg(target_view_id.clone())
     };
-    tx.focus_when_shown("menu/section-rename", true);
+    items.extend([
+        move_up,
+        move_down,
+        dock_item,
+        hide,
+        MenuItemView::separator(),
+        MenuItemView::new("new-sidebar-section", t("sidebar.new_section"))
+            .action(MenuCmd::NewSidebarSection),
+        MenuItemView::new("sidebar-properties", t("sidebar.properties_menu"))
+            .action(MenuCmd::SidebarProperties),
+    ]);
+    if let Some(raw) = raw_id(&target_view_id) {
+        let mut delete = MenuItemView::new("section-delete", t("sidebar.delete_section"))
+            .action(MenuCmd::DeleteSidebarSection)
+            .arg(raw.to_owned());
+        delete.danger = true;
+        items.push(MenuItemView::separator());
+        items.push(delete);
+    }
+
+    let menu = MenuView { title: None, items };
+    tx.focus_when_shown(first_key, true);
     s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 
@@ -795,6 +1499,9 @@ pub(crate) fn open_section_row_menu(
     }
     items.extend([
         MenuItemView::separator(),
+        MenuItemView::new("rename-alias", t("sidebar.rename_alias"))
+            .action(MenuCmd::RenameSidebarAlias)
+            .target(path.clone()),
         MenuItemView::new(
             "remove-section-folder",
             t_args("sidebar.remove_from_section", &[("name", name)]),
@@ -829,7 +1536,7 @@ pub(crate) fn preview_rows_for_section(
                     .find(|r| &r.id == id)
                     .cloned()
                     .unwrap_or_else(|| {
-                        let mut rows = folder_rows(&[PathBuf::from(id)]);
+                        let mut rows = folder_rows_with_aliases(s, &[PathBuf::from(id)]);
                         apply_custom_icons(s, &mut rows);
                         rows.remove(0)
                     })
@@ -877,7 +1584,9 @@ mod tests {
         s.shell.sidebar.sections.push(sidebar::SidebarSectionView {
             id: "devices".into(),
             title: "Devices".into(),
-            icon: None,
+            icon: Some(DEFAULT_DEVICES_ICON.into()),
+            color: None,
+            hidden: false,
             collapsed: false,
             rows: vec![],
         });
@@ -1101,6 +1810,7 @@ mod tests {
                     kind: NameKind::NewSidebarSection,
                     text: rune::TextEdit::new("Work"),
                     icon: None,
+                    color: None,
                 });
 
                 let mut rt = rune::Runtime::new(
@@ -1164,5 +1874,111 @@ mod tests {
             .expect("spawn test thread")
             .join()
             .expect("test thread panicked");
+    }
+
+    #[test]
+    fn builtin_sections_support_default_icons_hiding_reordering_and_colors() {
+        let root = temp_root("builtin-custom");
+        let mut s = state_with_config(&root);
+        s.shell.sidebar.sections.push(sidebar::SidebarSectionView {
+            id: BOOKMARKS_SECTION_ID.into(),
+            title: "Bookmarks".into(),
+            icon: None,
+            color: None,
+            hidden: false,
+            collapsed: false,
+            rows: vec![],
+        });
+        rebuild_sections(&mut s);
+
+        // Built-in sections get their default icons and default order.
+        let ids: Vec<&str> = s
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .map(|sec| sec.id.as_str())
+            .collect();
+        assert_eq!(ids, ["custom:favorites", "bookmarks", "devices"]);
+        assert_eq!(
+            s.shell
+                .sidebar
+                .sections
+                .iter()
+                .find(|sec| sec.id == BOOKMARKS_SECTION_ID)
+                .unwrap()
+                .icon
+                .as_deref(),
+            Some(DEFAULT_BOOKMARKS_ICON)
+        );
+        assert_eq!(
+            s.shell
+                .sidebar
+                .sections
+                .iter()
+                .find(|sec| sec.id == DEVICES_SECTION_ID)
+                .unwrap()
+                .icon
+                .as_deref(),
+            Some(DEFAULT_DEVICES_ICON)
+        );
+
+        // Reorder Devices above Bookmarks and Favorites.
+        assert!(move_view_section_by(&mut s, DEVICES_SECTION_ID, -1));
+        assert!(move_view_section_by(&mut s, DEVICES_SECTION_ID, -1));
+        let ids: Vec<&str> = s
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .map(|sec| sec.id.as_str())
+            .collect();
+        assert_eq!(ids, ["devices", "custom:favorites", "bookmarks"]);
+
+        // Hide Bookmarks, customize Devices icon & color, set sidebar tint.
+        assert!(set_view_hidden(&mut s, BOOKMARKS_SECTION_ID, true));
+        assert!(set_view_icon(&mut s, DEVICES_SECTION_ID, Some("cloud")));
+        assert!(set_section_color(
+            &mut s,
+            DEVICES_SECTION_ID,
+            Some("#3B82F6")
+        ));
+        assert!(set_background_color(&mut s, Some("#6366F1")));
+        assert!(set_accent_color(&mut s, Some("#10B981")));
+
+        let reloaded = ConfigFile::load(root.join("config.toml"));
+        let cfg = &reloaded.config().sidebar;
+        assert!(cfg.is_hidden(BOOKMARKS_SECTION_ID));
+        assert_eq!(
+            cfg.resolved_icon(DEVICES_SECTION_ID).as_deref(),
+            Some("cloud")
+        );
+        assert_eq!(cfg.section_color(DEVICES_SECTION_ID), Some("#3B82F6"));
+        assert_eq!(cfg.background_color.as_deref(), Some("#6366F1"));
+        assert_eq!(cfg.accent_color.as_deref(), Some("#10B981"));
+
+        // Reset defaults restores visibility, icons, colors, and order.
+        assert!(reset_sidebar_defaults(&mut s));
+        let reloaded = ConfigFile::load(root.join("config.toml"));
+        let cfg = &reloaded.config().sidebar;
+        assert!(!cfg.is_hidden(BOOKMARKS_SECTION_ID));
+        assert_eq!(
+            cfg.resolved_icon(DEVICES_SECTION_ID).as_deref(),
+            Some(DEFAULT_DEVICES_ICON)
+        );
+        assert_eq!(cfg.background_color, None);
+        assert_eq!(cfg.accent_color, None);
+        assert_eq!(
+            cfg.effective_order(),
+            [
+                "custom:favorites",
+                "bookmarks",
+                "devices",
+                "tags",
+                "recents"
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

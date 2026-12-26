@@ -125,14 +125,30 @@ pub enum MenuCmd {
     RenameSidebarSection,
     /// Ask to delete the custom sidebar section named by `arg`.
     DeleteSidebarSection,
-    /// Move the custom sidebar section named by `arg` one slot up.
+    /// Move the sidebar section or utility named by `arg` (view id) one slot up.
     MoveSidebarSectionUp,
-    /// Move the custom sidebar section named by `arg` one slot down.
+    /// Move the sidebar section or utility named by `arg` (view id) one slot down.
     MoveSidebarSectionDown,
+    /// Dock the sidebar section or utility named by `arg` (view id) in the bottom panel.
+    MoveSectionToBottom,
+    /// Move the sidebar section or utility named by `arg` (view id) to the top panel.
+    MoveSectionToTop,
+    /// Hide the sidebar section named by `arg` (view id).
+    HideSidebarSection,
+    /// Hide the bottom disk capacity bar.
+    HideCapacityBar,
+    /// Open the Sidebar Properties modal (optionally pre-selecting `arg` view id).
+    SidebarProperties,
     /// Toggle `target` folder in custom sidebar section `arg`.
     ToggleSectionFolder,
     /// Remove `target` folder from custom sidebar section `arg`.
     RemoveSectionFolder,
+    /// Open the dialog to rename the custom display alias for pinned folder `target`.
+    RenameSidebarAlias,
+    /// Hide the device identified by `arg` (icon key / UUID / mount point) from the sidebar.
+    HideDevice,
+    /// Unhide the device identified by `arg` (icon key / UUID / mount point) in the sidebar.
+    UnhideDevice,
     /// Navigate the active pane to the menu item's target path.
     OpenTarget,
     /// Show the "Open with" candidate list for the target file.
@@ -168,10 +184,18 @@ pub enum MenuCmd {
     UnmountDevice,
     /// Ask to eject the device named by the item argument.
     EjectDevice,
+    /// Open the Add Bookmark modal (optional `arg` pre-fills collection).
+    AddBookmark,
+    /// Open the New Bookmark Collection modal.
+    NewBookmarkCollection,
     /// Rename the bookmark collection named by the item argument.
     RenameBookmarkCollection,
     /// Delete the bookmark collection named by the item argument.
     DeleteBookmarkCollection,
+    /// Toggle the color tag identified by `arg` on the current selection.
+    ToggleTag,
+    /// Remove the recent folder identified by `target` from Recents.
+    RemoveRecent,
 }
 
 /// What a running blocking shell job was asked to do (for its completion handling).
@@ -296,6 +320,8 @@ pub enum NameKind {
     NewSidebarSection,
     /// Rename an existing custom sidebar section by its raw id.
     RenameSidebarSection(String),
+    /// Set or clear the custom display alias for a pinned sidebar folder.
+    RenameSidebarAlias(PathBuf),
 }
 
 /// The dialog behind Rename, New Folder/File, and custom sidebar section creation/editing.
@@ -307,6 +333,36 @@ pub struct NameDialog {
     pub text: rune::TextEdit,
     /// Optional built-in icon id (used by custom sidebar sections).
     pub icon: Option<String>,
+    /// Optional hex color (`#RRGGBB`) for the section header icon (used by custom sidebar sections).
+    pub color: Option<String>,
+}
+
+/// Active navigation tab inside the Sidebar Properties modal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SidebarPropertiesTab {
+    #[default]
+    Sections,
+    Colors,
+    Appearance,
+}
+
+/// Modal dialog for customizing the sidebar (section visibility, order, icons, and colors).
+#[derive(Clone, Debug, Default)]
+pub struct SidebarPropertiesDialog {
+    /// Active settings-style navigation tab.
+    pub tab: SidebarPropertiesTab,
+    /// View id of the section currently selected for icon & color customization.
+    pub selected_section: Option<String>,
+    /// Hex color text input for the selected section's color wheel.
+    pub section_hex: rune::TextEdit,
+    /// Hex color text input for the sidebar background tint wheel.
+    pub bg_hex: rune::TextEdit,
+    /// Hex color text input for the sidebar header icon color wheel.
+    pub accent_hex: rune::TextEdit,
+    /// Dropdown state for Settings-style `Form::select` controls.
+    pub choice: rune_settings::Choice,
+    /// Temporary `(top_order, bottom_order)` preview while dragging rows in Sections & Panels.
+    pub drag_preview: Option<(Vec<String>, Vec<String>)>,
 }
 
 impl NameDialog {
@@ -318,6 +374,7 @@ impl NameDialog {
             NameKind::Rename(_) => t("dialog.rename.title"),
             NameKind::NewSidebarSection => t("sidebar.new_section"),
             NameKind::RenameSidebarSection(_) => t("sidebar.edit_section"),
+            NameKind::RenameSidebarAlias(_) => t("sidebar.rename_alias_title"),
         }
     }
 }
@@ -432,6 +489,10 @@ pub struct OverlayView {
     pub confirm: Option<ConfirmDialog>,
     /// Full properties dialog, if open.
     pub properties: Option<PropertiesView>,
+    /// Sidebar properties dialog, if open.
+    pub sidebar_properties: Option<SidebarPropertiesDialog>,
+    /// Whether Sidebar Properties is open in its own native resizable window.
+    pub sidebar_props_window: bool,
     /// Task center sheet, if open.
     pub task_center: bool,
     /// Multi-pane layouts popover, if open.
@@ -574,6 +635,8 @@ impl ShellView {
                         first.label = t("bookmarks.all");
                     }
                 }
+                "tags" => section.title = t("nav.sidebar.tags"),
+                "recents" => section.title = t("nav.sidebar.recents"),
                 _ => {}
             }
         }
@@ -708,7 +771,9 @@ mod overlays;
 mod path;
 pub mod preferences;
 pub(crate) mod properties;
+pub(crate) mod sidebar_properties;
 pub(crate) mod sidebar_sections;
+pub(crate) mod tags;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod trash;
 pub(crate) mod undo;

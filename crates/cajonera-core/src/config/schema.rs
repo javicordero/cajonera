@@ -9,11 +9,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use super::favorites::Favorites;
+use super::favorites::{Favorites, normalize_absolute};
 use super::icon_overrides::IconOverrides;
 use super::issue::Issue;
 use super::layouts::SavedLayout;
-use super::sidebar::{SidebarConfig, SidebarSectionConfig};
+use super::sidebar::{
+    BuiltinSectionConfig, SidebarConfig, SidebarDensity, SidebarSectionConfig, normalize_hex_color,
+    normalize_icon_id,
+};
 
 /// Default `appearance.icon_size` (features §10).
 pub const DEFAULT_ICON_SIZE: u16 = 48;
@@ -54,7 +57,30 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("navigation", &["terminal"]),
     ("keymap", &["override"]),
     ("favorites", &["paths"]),
-    ("sidebar", &["initialized", "sections"]),
+    (
+        "sidebar",
+        &[
+            "initialized",
+            "sections",
+            "order",
+            "bottom_order",
+            "bookmarks",
+            "devices",
+            "tags",
+            "recents",
+            "background_color",
+            "accent_color",
+            "show_clean",
+            "show_trash",
+            "show_capacity",
+            "show_device_bars",
+            "aliases",
+            "hidden_devices",
+            "show_hidden_devices",
+            "density",
+            "show_dividers",
+        ],
+    ),
     ("icon-overrides", &[]),
     ("layouts", &[]),
 ];
@@ -586,96 +612,338 @@ fn take_favorites(section: Option<&Table>, issues: &mut Vec<Issue>) -> Favorites
     }
 }
 
-fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConfig {
-    let initialized = take_bool(section, "initialized", "sidebar.initialized", false, issues);
-    let Some(value) = section.and_then(|table| table.get("sections")) else {
-        return SidebarConfig {
-            initialized,
-            sections: Vec::new(),
-        };
+fn take_builtin_sidebar_section(
+    parent: Option<&Table>,
+    key: &str,
+    default_hidden: bool,
+    issues: &mut Vec<Issue>,
+) -> BuiltinSectionConfig {
+    let default_cfg = if default_hidden {
+        BuiltinSectionConfig::default_hidden()
+    } else {
+        BuiltinSectionConfig::default()
     };
-    let Some(items) = value.as_array() else {
+    let Some(value) = parent.and_then(|table| table.get(key)) else {
+        return default_cfg;
+    };
+    let Some(table) = value.as_table() else {
         issues.push(Issue::warning(
-            "sidebar.sections",
+            format!("sidebar.{key}"),
             format!(
-                "expected an array of tables, found {}; using none",
+                "expected a table, found {}; using defaults",
                 describe(value)
             ),
         ));
-        return SidebarConfig {
-            initialized,
-            sections: Vec::new(),
-        };
+        return default_cfg;
     };
-    let mut raw = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let Some(table) = item.as_table() else {
+    let prefix = format!("sidebar.{key}");
+    let hidden = take_bool(
+        Some(table),
+        "hidden",
+        &format!("{prefix}.hidden"),
+        default_hidden,
+        issues,
+    );
+    let collapsed = take_bool(
+        Some(table),
+        "collapsed",
+        &format!("{prefix}.collapsed"),
+        false,
+        issues,
+    );
+    let icon = normalize_icon_id(
+        take_string(Some(table), "icon", &format!("{prefix}.icon"), issues).as_deref(),
+    );
+    let color = normalize_hex_color(
+        take_string(Some(table), "color", &format!("{prefix}.color"), issues).as_deref(),
+    );
+    BuiltinSectionConfig {
+        hidden,
+        collapsed,
+        icon,
+        color,
+    }
+}
+
+fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConfig {
+    let initialized = take_bool(section, "initialized", "sidebar.initialized", false, issues);
+    let bookmarks = take_builtin_sidebar_section(section, "bookmarks", false, issues);
+    let devices = take_builtin_sidebar_section(section, "devices", false, issues);
+    let tags = take_builtin_sidebar_section(section, "tags", true, issues);
+    let recents = take_builtin_sidebar_section(section, "recents", true, issues);
+    let bottom_order = match section.and_then(|table| table.get("bottom_order")) {
+        None => None,
+        Some(Value::Array(list)) => Some(
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+        ),
+        Some(other) => {
             issues.push(Issue::warning(
-                format!("sidebar.sections[{index}]"),
-                format!("expected a table, found {}; skipping", describe(item)),
+                "sidebar.bottom_order",
+                format!(
+                    "expected an array of strings, found {}; using default",
+                    describe(other)
+                ),
             ));
-            continue;
-        };
-        let path_prefix = format!("sidebar.sections[{index}]");
-        let id = take_string(Some(table), "id", &format!("{path_prefix}.id"), issues)
-            .unwrap_or_default();
-        let name = take_string(Some(table), "name", &format!("{path_prefix}.name"), issues)
-            .unwrap_or_default();
-        if name.trim().is_empty() {
-            issues.push(Issue::warning(
-                format!("{path_prefix}.name"),
-                "section name is empty; skipping",
-            ));
-            continue;
+            None
         }
-        let icon = take_string(Some(table), "icon", &format!("{path_prefix}.icon"), issues);
-        let collapsed = take_bool(
-            Some(table),
-            "collapsed",
-            &format!("{path_prefix}.collapsed"),
-            false,
-            issues,
-        );
-        let paths = match table.get("paths") {
-            None => Vec::new(),
-            Some(Value::Array(list)) => {
-                let mut out = Vec::new();
-                let mut dropped = 0u32;
-                for entry in list {
-                    match entry.as_str() {
-                        Some(text) => out.push(PathBuf::from(text)),
-                        None => dropped += 1,
-                    }
-                }
-                if dropped > 0 {
-                    issues.push(Issue::warning(
-                        format!("{path_prefix}.paths"),
-                        format!("ignoring {dropped} non-string path(s); expected strings"),
-                    ));
-                }
-                out
-            }
-            Some(other) => {
+    };
+    let show_clean = take_bool(section, "show_clean", "sidebar.show_clean", true, issues);
+    let show_trash = take_bool(section, "show_trash", "sidebar.show_trash", true, issues);
+    let show_capacity = take_bool(
+        section,
+        "show_capacity",
+        "sidebar.show_capacity",
+        true,
+        issues,
+    );
+    let show_device_bars = take_bool(
+        section,
+        "show_device_bars",
+        "sidebar.show_device_bars",
+        true,
+        issues,
+    );
+    let show_hidden_devices = take_bool(
+        section,
+        "show_hidden_devices",
+        "sidebar.show_hidden_devices",
+        false,
+        issues,
+    );
+    let show_dividers = take_bool(
+        section,
+        "show_dividers",
+        "sidebar.show_dividers",
+        false,
+        issues,
+    );
+    let density = match take_string(section, "density", "sidebar.density", issues) {
+        None => SidebarDensity::default(),
+        Some(text) => match SidebarDensity::from_name(&text) {
+            Some(mode) => mode,
+            None => {
                 issues.push(Issue::warning(
-                    format!("{path_prefix}.paths"),
+                    "sidebar.density",
                     format!(
-                        "expected an array of strings, found {}; using none",
-                        describe(other)
+                        "unknown value `{text}` (expected normal, compact, icons_only); using `normal`"
                     ),
                 ));
-                Vec::new()
+                SidebarDensity::default()
             }
-        };
-        raw.push(SidebarSectionConfig {
-            id,
-            name,
-            icon,
-            collapsed,
-            paths,
-        });
+        },
+    };
+    let mut aliases = BTreeMap::new();
+    match section.and_then(|table| table.get("aliases")) {
+        None => {}
+        Some(Value::Table(table)) => {
+            for (raw_path, value) in table {
+                let Some(label) = value.as_str() else {
+                    issues.push(Issue::warning(
+                        format!("sidebar.aliases.{raw_path}"),
+                        format!("expected a string alias, found {}", describe(value)),
+                    ));
+                    continue;
+                };
+                let label = label.trim();
+                if label.is_empty() {
+                    continue;
+                }
+                if let Some(normalized) = normalize_absolute(std::path::Path::new(raw_path)) {
+                    aliases.insert(normalized.to_string_lossy().into_owned(), label.to_owned());
+                }
+            }
+        }
+        Some(other) => {
+            issues.push(Issue::warning(
+                "sidebar.aliases",
+                format!("expected a table, found {}; using none", describe(other)),
+            ));
+        }
     }
+    let mut hidden_devices = Vec::new();
+    match section.and_then(|table| table.get("hidden_devices")) {
+        None => {}
+        Some(Value::Array(list)) => {
+            let mut dropped = 0u32;
+            for entry in list {
+                match entry.as_str() {
+                    Some(text) => {
+                        let key = text.trim();
+                        if !key.is_empty() && !hidden_devices.iter().any(|item| item == key) {
+                            hidden_devices.push(key.to_owned());
+                        }
+                    }
+                    None => dropped += 1,
+                }
+            }
+            if dropped > 0 {
+                issues.push(Issue::warning(
+                    "sidebar.hidden_devices",
+                    format!("ignoring {dropped} non-string device key(s); expected strings"),
+                ));
+            }
+        }
+        Some(other) => {
+            issues.push(Issue::warning(
+                "sidebar.hidden_devices",
+                format!(
+                    "expected an array of strings, found {}; using none",
+                    describe(other)
+                ),
+            ));
+        }
+    }
+    let background_color = normalize_hex_color(
+        take_string(
+            section,
+            "background_color",
+            "sidebar.background_color",
+            issues,
+        )
+        .as_deref(),
+    );
+    let accent_color = normalize_hex_color(
+        take_string(section, "accent_color", "sidebar.accent_color", issues).as_deref(),
+    );
+    let order = match section.and_then(|table| table.get("order")) {
+        None => Vec::new(),
+        Some(Value::Array(list)) => list
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect(),
+        Some(other) => {
+            issues.push(Issue::warning(
+                "sidebar.order",
+                format!(
+                    "expected an array of strings, found {}; using default order",
+                    describe(other)
+                ),
+            ));
+            Vec::new()
+        }
+    };
+
+    let mut raw = Vec::new();
+    match section.and_then(|table| table.get("sections")) {
+        None => {}
+        Some(Value::Array(items)) => {
+            for (index, item) in items.iter().enumerate() {
+                let Some(table) = item.as_table() else {
+                    issues.push(Issue::warning(
+                        format!("sidebar.sections[{index}]"),
+                        format!("expected a table, found {}; skipping", describe(item)),
+                    ));
+                    continue;
+                };
+                let path_prefix = format!("sidebar.sections[{index}]");
+                let id = take_string(Some(table), "id", &format!("{path_prefix}.id"), issues)
+                    .unwrap_or_default();
+                let name = take_string(Some(table), "name", &format!("{path_prefix}.name"), issues)
+                    .unwrap_or_default();
+                if name.trim().is_empty() {
+                    issues.push(Issue::warning(
+                        format!("{path_prefix}.name"),
+                        "section name is empty; skipping",
+                    ));
+                    continue;
+                }
+                let icon = take_string(Some(table), "icon", &format!("{path_prefix}.icon"), issues);
+                let color = normalize_hex_color(
+                    take_string(
+                        Some(table),
+                        "color",
+                        &format!("{path_prefix}.color"),
+                        issues,
+                    )
+                    .as_deref(),
+                );
+                let hidden = take_bool(
+                    Some(table),
+                    "hidden",
+                    &format!("{path_prefix}.hidden"),
+                    false,
+                    issues,
+                );
+                let collapsed = take_bool(
+                    Some(table),
+                    "collapsed",
+                    &format!("{path_prefix}.collapsed"),
+                    false,
+                    issues,
+                );
+                let paths = match table.get("paths") {
+                    None => Vec::new(),
+                    Some(Value::Array(list)) => {
+                        let mut out = Vec::new();
+                        let mut dropped = 0u32;
+                        for entry in list {
+                            match entry.as_str() {
+                                Some(text) => out.push(PathBuf::from(text)),
+                                None => dropped += 1,
+                            }
+                        }
+                        if dropped > 0 {
+                            issues.push(Issue::warning(
+                                format!("{path_prefix}.paths"),
+                                format!("ignoring {dropped} non-string path(s); expected strings"),
+                            ));
+                        }
+                        out
+                    }
+                    Some(other) => {
+                        issues.push(Issue::warning(
+                            format!("{path_prefix}.paths"),
+                            format!(
+                                "expected an array of strings, found {}; using none",
+                                describe(other)
+                            ),
+                        ));
+                        Vec::new()
+                    }
+                };
+                raw.push(SidebarSectionConfig {
+                    id,
+                    name,
+                    icon,
+                    color,
+                    hidden,
+                    collapsed,
+                    paths,
+                });
+            }
+        }
+        Some(other) => {
+            issues.push(Issue::warning(
+                "sidebar.sections",
+                format!(
+                    "expected an array of tables, found {}; using none",
+                    describe(other)
+                ),
+            ));
+        }
+    }
+
     let mut cfg = SidebarConfig::from_sections(raw);
     cfg.initialized = initialized;
+    cfg.order = order;
+    cfg.bottom_order = bottom_order;
+    cfg.bookmarks = bookmarks;
+    cfg.devices = devices;
+    cfg.tags = tags;
+    cfg.recents = recents;
+    cfg.background_color = background_color;
+    cfg.accent_color = accent_color;
+    cfg.show_clean = show_clean;
+    cfg.show_trash = show_trash;
+    cfg.show_capacity = show_capacity;
+    cfg.show_device_bars = show_device_bars;
+    cfg.aliases = aliases;
+    cfg.hidden_devices = hidden_devices;
+    cfg.show_hidden_devices = show_hidden_devices;
+    cfg.density = density;
+    cfg.show_dividers = show_dividers;
     cfg
 }
 
@@ -1172,6 +1440,74 @@ path = "/tmp/ok"
 
         let document = config.to_document().expect("serializes");
         let (parsed, issues) = Config::from_document(&document);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(parsed.sidebar, config.sidebar);
+    }
+
+    #[test]
+    fn sidebar_customization_roundtrip_and_opt_in_defaults() {
+        let (defaults, issues) = parse("");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(defaults.sidebar.show_clean);
+        assert!(defaults.sidebar.show_trash);
+        assert!(defaults.sidebar.show_capacity);
+        assert!(defaults.sidebar.show_device_bars);
+        assert!(!defaults.sidebar.show_hidden_devices);
+        assert!(!defaults.sidebar.show_dividers);
+        assert_eq!(defaults.sidebar.density, SidebarDensity::Normal);
+        assert!(defaults.sidebar.tags.hidden);
+        assert!(defaults.sidebar.recents.hidden);
+        assert!(defaults.sidebar.aliases.is_empty());
+        assert!(defaults.sidebar.hidden_devices.is_empty());
+
+        let root = if cfg!(windows) { "C:/tmp" } else { "/tmp" };
+        let folder = format!("{root}/work");
+        let (config, issues) = parse(&format!(
+            r##"
+[sidebar]
+show_clean = false
+show_trash = false
+show_capacity = false
+show_device_bars = false
+show_hidden_devices = true
+show_dividers = true
+density = "icons_only"
+hidden_devices = ["UUID-1", "UUID-1", "  /mnt/data  "]
+
+[sidebar.tags]
+hidden = false
+icon = "tag"
+color = "#ff5500"
+
+[sidebar.recents]
+hidden = false
+collapsed = true
+
+[sidebar.aliases]
+"{folder}" = "  Client Work  "
+"##
+        ));
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(!config.sidebar.show_clean);
+        assert!(!config.sidebar.show_trash);
+        assert!(!config.sidebar.show_capacity);
+        assert!(!config.sidebar.show_device_bars);
+        assert!(config.sidebar.show_hidden_devices);
+        assert!(config.sidebar.show_dividers);
+        assert_eq!(config.sidebar.density, SidebarDensity::IconsOnly);
+        assert_eq!(config.sidebar.hidden_devices, ["UUID-1", "/mnt/data"]);
+        assert!(!config.sidebar.tags.hidden);
+        assert_eq!(config.sidebar.tags.color.as_deref(), Some("#FF5500"));
+        assert!(!config.sidebar.recents.hidden);
+        assert!(config.sidebar.recents.collapsed);
+        assert_eq!(
+            config.sidebar.alias_for(std::path::Path::new(&folder)),
+            Some("Client Work")
+        );
+
+        let document = config.to_document().expect("serializes");
+        let text = toml::to_string_pretty(&document).expect("toml");
+        let (parsed, issues) = parse(&text);
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(parsed.sidebar, config.sidebar);
     }
