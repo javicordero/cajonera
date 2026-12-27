@@ -19,6 +19,7 @@ pub mod folder_sizes;
 pub mod fs;
 pub mod fsops;
 pub mod ids;
+pub mod kdeconnect;
 pub mod mime;
 pub mod model;
 pub mod mounts;

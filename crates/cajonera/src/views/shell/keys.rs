@@ -316,6 +316,20 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             MenuCmd::Share,
         ),
+    ];
+    if s.kdeconnect_available {
+        let has_sendable_file = !super::kdeconnect::sendable_paths(s, None).is_empty();
+        items.push(menu_entry(
+            "kde-connect",
+            t("ops.send_kde_connect"),
+            None,
+            selection > 0 && has_sendable_file,
+            false,
+            false,
+            MenuCmd::SendViaKdeConnect,
+        ));
+    }
+    items.extend([
         menu_entry(
             "trash",
             t("ops.trash"),
@@ -344,7 +358,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             MenuCmd::Delete,
         ),
         MenuItemView::separator(),
-    ];
+    ]);
     if single && cursor_dir {
         items.push(find_duplicates_entry());
     }
@@ -669,6 +683,30 @@ pub(super) fn run_menu_cmd_on(
             #[cfg(not(windows))]
             {
                 s.push_toast(ToastLevel::Warning, t("ops.share_unavailable"));
+            }
+        }
+        MenuCmd::SendViaKdeConnect => {
+            let paths = super::kdeconnect::sendable_paths(s, target);
+            super::kdeconnect::start_picker(s, paths);
+        }
+        MenuCmd::SendViaKdeConnectTo => {
+            if let Some(device_id) = arg {
+                super::kdeconnect::send_to(s, device_id);
+            }
+        }
+        MenuCmd::KdeConnectOpenDevice => {
+            if let Some(device_id) = arg {
+                super::kdeconnect::activate_sidebar_row(s, device_id);
+            }
+        }
+        MenuCmd::KdeConnectMountDevice => {
+            if let Some(device_id) = arg {
+                super::kdeconnect::mount_device(s, device_id, false);
+            }
+        }
+        MenuCmd::KdeConnectUnmountDevice => {
+            if let Some(device_id) = arg {
+                super::kdeconnect::unmount_device(s, device_id);
             }
         }
         MenuCmd::Trash => {

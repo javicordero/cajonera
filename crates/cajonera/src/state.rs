@@ -310,6 +310,25 @@ type OpenWithJob = (
     String,
     rune::task::Reply<Vec<(String, String)>>,
 );
+/// Pending KDE Connect device query: (files to send, worker reply of devices).
+type KdeConnectJob = (
+    Vec<PathBuf>,
+    rune::task::Reply<Result<Vec<cajonera_core::kdeconnect::KdeConnectDevice>, String>>,
+);
+/// Pending KDE Connect transfer: (device display name, worker reply).
+type KdeConnectSendJob = (String, rune::task::Reply<Result<(), String>>);
+/// Pending KDE Connect SFTP mount: (device display name, navigate after mount, reply).
+type KdeConnectMountJob = (String, bool, rune::task::Reply<Result<PathBuf, String>>);
+/// Pending KDE Connect reachable-device refresh reply.
+type KdeConnectRefreshJob =
+    rune::task::Reply<Result<Vec<cajonera_core::kdeconnect::KdeConnectDevice>, String>>;
+
+/// Selection and device names kept while the KDE Connect device-picker menu is open.
+#[derive(Clone, Debug, Default)]
+pub struct KdeConnectPending {
+    pub paths: Vec<PathBuf>,
+    pub devices: Vec<(String, String)>,
+}
 
 /// Outcome of an off-thread terminal detection and launch request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -398,6 +417,28 @@ pub struct AppState {
     )>,
     /// Running "Open with" candidate load: (path, mime) + worker reply of (id, name).
     pub open_with_job: Option<OpenWithJob>,
+    /// Whether `org.kde.kdeconnect` was detected on the session bus at startup.
+    pub kdeconnect_available: bool,
+    /// Anchor (point + trigger) captured for the pending KDE Connect device menu.
+    pub kdeconnect_anchor: Option<OpenWithAnchor>,
+    /// Running KDE Connect reachable-device query.
+    pub kdeconnect_job: Option<KdeConnectJob>,
+    /// Selection waiting for a device choice in the KDE Connect menu.
+    pub kdeconnect_pending: Option<KdeConnectPending>,
+    /// Running KDE Connect file-transfer worker.
+    pub kdeconnect_send_job: Option<KdeConnectSendJob>,
+    /// Reachable paired KDE Connect devices cached for the sidebar and actions.
+    pub kdeconnect_devices: Vec<cajonera_core::kdeconnect::KdeConnectDevice>,
+    /// Set by the D-Bus signal listener whenever KDE Connect devices or mounts change.
+    pub kdeconnect_dirty: Arc<std::sync::atomic::AtomicBool>,
+    /// Background KDE Connect D-Bus signal listener handle (stopped on drop).
+    pub kdeconnect_listener: Option<cajonera_core::kdeconnect::KdeConnectListener>,
+    /// Running KDE Connect sidebar device refresh worker.
+    pub kdeconnect_refresh_job: Option<KdeConnectRefreshJob>,
+    /// Running KDE Connect SFTP mount worker.
+    pub kdeconnect_mount_job: Option<KdeConnectMountJob>,
+    /// Running KDE Connect SFTP unmount worker.
+    pub kdeconnect_unmount_job: Option<KdeConnectSendJob>,
     /// Running off-thread terminal detection and spawn request.
     pub terminal_job: Option<rune::task::Reply<TerminalOutcome>>,
     /// Last volume snapshot, kept so device rows can be rebuilt after an icon change.

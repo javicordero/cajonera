@@ -95,6 +95,16 @@ pub enum MenuCmd {
     Rename,
     /// Open the system share sheet for the selected files (Windows).
     Share,
+    /// Query reachable KDE Connect devices and pick a destination for selected files.
+    SendViaKdeConnect,
+    /// Send the pending file selection to the KDE Connect device identified by `arg`.
+    SendViaKdeConnectTo,
+    /// Open a KDE Connect SFTP device identified by `arg` (mounting if needed).
+    KdeConnectOpenDevice,
+    /// Mount the KDE Connect SFTP device identified by `arg`.
+    KdeConnectMountDevice,
+    /// Unmount the KDE Connect SFTP device identified by `arg`.
+    KdeConnectUnmountDevice,
     /// Move the selection to the trash.
     Trash,
     /// Throw the selection into the trash through the desktop overlay game.
@@ -777,6 +787,7 @@ pub(crate) mod devices;
 mod drawer;
 pub mod floating_menu;
 pub(crate) mod icon_overrides;
+pub(crate) mod kdeconnect;
 pub(crate) mod keys;
 mod layout;
 mod overlays;

@@ -187,8 +187,8 @@ mod tests {
         );
         assert_eq!(
             en.len(),
-            819,
-            "the catalogs include throw, folder size, drag count, group-by-kind, search category, clean, duplicates, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, photos and columns views, color theme, window opacity, drawer, updates, undo history and journal recovery keys"
+            829,
+            "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, photos and columns views, color theme, window opacity, drawer, updates, undo history and journal recovery keys"
         );
 
         for (key, english) in &en {

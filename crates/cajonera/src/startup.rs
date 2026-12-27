@@ -21,6 +21,7 @@ pub struct Launch {
     pub bookmarks: cajonera_core::bookmarks::BookmarkLibrary,
     pub tags: cajonera_core::tags::TagLibrary,
     pub recents: cajonera_core::tags::RecentFolders,
+    pub kdeconnect_available: bool,
 }
 
 fn load(
@@ -79,6 +80,7 @@ fn load(
     };
     open_requested_folder(&mut outcome.workspace, restored, requested);
     let places = crate::views::shell::discover_sidebar();
+    let kdeconnect_available = cajonera_core::kdeconnect::available();
     let core = wake
         .map(|w| CoreHandle::start(options, std::sync::Arc::new(crate::app::RuneWake(w))))
         .transpose()
@@ -96,6 +98,7 @@ fn load(
         bookmarks,
         tags,
         recents,
+        kdeconnect_available,
     })
 }
 

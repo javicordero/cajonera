@@ -1123,6 +1123,16 @@ fn row_view(
                 s.navigate(raw.to_owned());
                 return;
             }
+            if let Some(device_id) =
+                id.strip_prefix(super::shell::kdeconnect::ROW_KDECONNECT_PREFIX)
+            {
+                super::shell::bookmarks::exit(s);
+                super::shell::tags::exit(s);
+                #[cfg(any(windows, target_os = "linux"))]
+                super::shell::trash::exit(s);
+                super::shell::kdeconnect::activate_sidebar_row(s, device_id);
+                return;
+            }
             if !disabled {
                 super::shell::bookmarks::exit(s);
                 super::shell::tags::exit(s);
@@ -1215,6 +1225,7 @@ fn row_view(
             line = line.child(txt(detail.clone(), TYPE_MICRO, p.text_muted.ink()));
         }
         if r.ejectable {
+            let eject_id = r.id.clone();
             let eject_mount = PathBuf::from(&r.id);
             let eject_source = r.device_source.clone();
             line = line.child(
@@ -1227,7 +1238,11 @@ fn row_view(
                     .help(t("nav.device.eject"))
                     .hover_fill(p.surface_active.ink())
                     .on_press(move |s: &mut AppState, _: &mut Tx| {
-                        if let Some(source) = &eject_source {
+                        if let Some(device_id) =
+                            eject_id.strip_prefix(super::shell::kdeconnect::ROW_KDECONNECT_PREFIX)
+                        {
+                            super::shell::kdeconnect::unmount_device(s, device_id);
+                        } else if let Some(source) = &eject_source {
                             super::shell::devices::request_eject(s, &eject_mount, source.clone());
                         }
                     })
@@ -1362,25 +1377,44 @@ fn row_view(
             );
         });
     } else if section_id == "devices" {
-        let data = crate::views::shell::devices::DeviceMenuData {
-            mount_point: PathBuf::from(&r.id),
-            source: r.device_source.clone(),
-            icon_key: r.icon_key.clone().unwrap_or_else(|| {
-                crate::views::shell::icon_overrides::device_icon_key(None, &PathBuf::from(&r.id))
-            }),
-            removable: r.ejectable,
-            mounted: !r.disabled,
-        };
-        let trigger = row_key;
-        line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
-            crate::views::shell::devices::open_device_menu(
-                s,
-                data.clone(),
-                (press.x, press.y),
-                trigger.clone(),
-                tx,
-            );
-        });
+        if let Some(device_id) =
+            r.id.strip_prefix(super::shell::kdeconnect::ROW_KDECONNECT_PREFIX)
+        {
+            let device_id = device_id.to_owned();
+            let trigger = row_key;
+            line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+                super::shell::kdeconnect::open_device_menu(
+                    s,
+                    device_id.clone(),
+                    (press.x, press.y),
+                    trigger.clone(),
+                    tx,
+                );
+            });
+        } else {
+            let data = crate::views::shell::devices::DeviceMenuData {
+                mount_point: PathBuf::from(&r.id),
+                source: r.device_source.clone(),
+                icon_key: r.icon_key.clone().unwrap_or_else(|| {
+                    crate::views::shell::icon_overrides::device_icon_key(
+                        None,
+                        &PathBuf::from(&r.id),
+                    )
+                }),
+                removable: r.ejectable,
+                mounted: !r.disabled,
+            };
+            let trigger = row_key;
+            line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+                crate::views::shell::devices::open_device_menu(
+                    s,
+                    data.clone(),
+                    (press.x, press.y),
+                    trigger.clone(),
+                    tx,
+                );
+            });
+        }
     }
 
     line

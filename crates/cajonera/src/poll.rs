@@ -67,6 +67,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     }
     changed |= crate::views::shell::devices::poll_blocking_job(state);
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
+    changed |= crate::views::shell::kdeconnect::poll(state, tx);
     changed |= crate::views::shell::keys::poll_terminal_job(state);
     changed |= crate::columns::poll(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
@@ -183,10 +184,12 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         bookmarks,
         tags,
         recents,
+        kdeconnect_available,
     } = launch;
     if let Some(core) = core {
         state.core = Some(core);
     }
+    state.kdeconnect_available = kdeconnect_available;
     state.visible = None;
     state.home = Some(home.clone());
     state.paths = paths;
@@ -247,6 +250,9 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         show_hidden: state.show_hidden,
     });
     state.send(Command::RefreshVolumes);
+    if state.kdeconnect_available {
+        crate::views::shell::kdeconnect::start_listener_and_refresh(state);
+    }
 
     state.sync_shell();
     state.activate_visible_panes();
@@ -1083,7 +1089,7 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
     state.volumes = volumes.to_vec();
     let sidebar_cfg = state.config.as_ref().map(|file| &file.config().sidebar);
     let show_hidden_devices = sidebar_cfg.is_some_and(|cfg| cfg.show_hidden_devices);
-    let rows: Vec<SidebarRowView> = volumes
+    let mut rows: Vec<SidebarRowView> = volumes
         .iter()
         .filter_map(|volume| {
             let icon_key = crate::views::shell::icon_overrides::device_icon_key(
@@ -1123,6 +1129,7 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             })
         })
         .collect();
+    rows.extend(crate::views::shell::kdeconnect::sidebar_rows(state));
     state
         .shell
         .sidebar
