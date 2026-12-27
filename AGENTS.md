@@ -19,7 +19,7 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   `vendor/rune-settings` y `vendor/rune-updater`.
 - Rust **1.100.1** fijado en `rust-toolchain.toml`; edición 2024,
   `rust-version = "1.100"` y resolver 3. La versión del workspace en
-  `Cargo.toml` es `0.6.2`.
+  `Cargo.toml` es `0.6.3`.
 - Rune se fija con una sola revisión,
   `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`, en `[workspace.dependencies]`
   de `Cargo.toml`, en `crates/cajonera/Cargo.toml` (`rune-kit`) y en
