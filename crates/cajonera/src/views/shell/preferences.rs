@@ -298,7 +298,7 @@ pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
                 s.shell.overlays.preferences = None;
             }
         },
-        |s, cx| window_view(s, cx),
+        window_view,
     );
     if window.is_some() {
         s.settings_window = window;
