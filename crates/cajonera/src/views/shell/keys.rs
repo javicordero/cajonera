@@ -1788,6 +1788,7 @@ pub(super) fn activate_tab_index(state: &mut AppState, index: usize, tx: &mut Tx
     }
     let index = index.min(count - 1);
     if state.workspace.activate_tab(index) {
+        state.exit_virtual_views();
         state.activate_visible_panes();
         state.sync_shell();
         if let Some(id) = state.shell.tabs.tabs.get(index).map(|tab| tab.id.clone()) {

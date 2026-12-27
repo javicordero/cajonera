@@ -1514,6 +1514,7 @@ impl AppState {
             .and_then(|pane| self.pane(pane))
             .map(|pane| pane.view)
             .unwrap_or_default();
+        self.exit_virtual_views();
         self.workspace.open_tab(&target_dir, view);
         self.mark_session_dirty();
         self.sync_shell();
@@ -2372,6 +2373,7 @@ impl AppState {
     }
 
     pub fn new_tab(&mut self) {
+        self.exit_virtual_views();
         let path = self
             .active_pane_id()
             .and_then(|id| self.pane(id))
@@ -2387,6 +2389,15 @@ impl AppState {
         self.mark_session_dirty();
         self.sync_shell();
         self.activate_visible_panes();
+    }
+
+    /// Leave the virtual Bookmarks, Tags and Trash views so the active file pane
+    /// (and any tab opened or selected from here) shows its folder again.
+    pub(crate) fn exit_virtual_views(&mut self) {
+        crate::views::shell::bookmarks::exit(self);
+        crate::views::shell::tags::exit(self);
+        #[cfg(any(windows, target_os = "linux"))]
+        crate::views::shell::trash::exit(self);
     }
 
     /// Stop watching and discard UI state for any pane in `before` that is no longer
@@ -2614,6 +2625,7 @@ impl AppState {
             }
             self.cleanup_removed_panes(before);
         }
+        self.exit_virtual_views();
         self.activate_visible_panes();
         self.sync_shell();
         self.mark_session_dirty();
@@ -2625,6 +2637,7 @@ impl AppState {
             return;
         };
         if self.workspace.activate_tab_id(TabId(number)) {
+            self.exit_virtual_views();
             self.mark_session_dirty();
             self.sync_shell();
             self.activate_visible_panes();
@@ -2648,6 +2661,7 @@ impl AppState {
             .tab(index)
             .map(|tab| session::pane_leaves(&tab.root))
             .unwrap_or_default();
+        let was_active = self.workspace.active_index() == index;
         if self.workspace.close_tab(index).is_none() {
             return;
         }
@@ -2664,6 +2678,9 @@ impl AppState {
         if self.workspace.is_empty() {
             let home = self.home.clone().unwrap_or_default();
             self.workspace.open_tab(&home, ViewMode::Details);
+        }
+        if was_active {
+            self.exit_virtual_views();
         }
         self.mark_session_dirty();
         self.sync_shell();
@@ -2732,6 +2749,7 @@ impl AppState {
             return;
         };
         let (path, view) = (pane.nav.current.clone(), pane.view);
+        self.exit_virtual_views();
         self.workspace.open_tab(&path, view);
         self.mark_session_dirty();
         self.sync_shell();
@@ -4245,6 +4263,41 @@ mod tests {
                 .selection
                 .is_cut(&dir.join("a.txt"))
         );
+    }
+
+    #[test]
+    fn tab_creation_and_switch_exit_virtual_views() {
+        let (mut state, _pane) = state_with_pane(Path::new("/tmp/caj-tab-a"));
+        state
+            .workspace
+            .open_tab(Path::new("/tmp/caj-tab-b"), ViewMode::Details);
+        state.bookmarks.active = true;
+        state.tags.active_tag = Some("work".into());
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            state.trash.open = true;
+        }
+
+        state.new_tab();
+        assert!(!state.bookmarks.active);
+        assert!(state.tags.active_tag.is_none());
+        #[cfg(any(windows, target_os = "linux"))]
+        assert!(!state.trash.open);
+        assert_eq!(state.workspace.tab_count(), 3);
+
+        state.bookmarks.active = true;
+        state.tags.active_tag = Some("work".into());
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            state.trash.open = true;
+        }
+        let first = state.workspace.tabs()[0].id.0.to_string();
+        state.select_tab(first);
+        assert!(!state.bookmarks.active);
+        assert!(state.tags.active_tag.is_none());
+        #[cfg(any(windows, target_os = "linux"))]
+        assert!(!state.trash.open);
+        assert_eq!(state.workspace.active_index(), 0);
     }
 
     #[test]
