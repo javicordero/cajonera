@@ -224,13 +224,14 @@ impl ClipboardState {
 ///
 /// Storing `Pixels` directly avoids decoding PNGs on the UI thread during `view()`
 /// and avoids keeping duplicate encoded + decoded copies in memory.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ThumbCacheUi {
     map: HashMap<ThumbKey, ThumbCacheEntry>,
     total_bytes: usize,
     tick: u64,
 }
 
+#[derive(Clone)]
 struct ThumbCacheEntry {
     pixels: Pixels,
     bytes: usize,
@@ -883,6 +884,60 @@ impl AppState {
         self.session_dirty = true;
     }
 
+    /// Seed a freshly created pane from another still-listed pane showing the same
+    /// folder. Runs before the old tab's panes are suspended so the new tab can
+    /// render the sorted rows immediately instead of streaming then jumping.
+    fn seed_fresh_pane(&mut self, pane: PaneId) -> bool {
+        if self.files.contains_key(&pane) {
+            return false;
+        }
+        let Some(target) = self.pane(pane) else {
+            return false;
+        };
+        let path = target.nav.current.clone();
+        let view = target.view;
+        let donor = self.files.iter().find_map(|(id, files)| {
+            if *id == pane || !self.pane_generations.contains_key(id) {
+                return None;
+            }
+            if files.location() != Some(path.as_path()) {
+                return None;
+            }
+            let state = self.pane(*id)?;
+            (state.dir.state == ListingState::Complete).then_some(*id)
+        });
+        let Some(donor) = donor else {
+            return false;
+        };
+        let Some((sort, stats)) = self
+            .pane(donor)
+            .map(|state| (state.dir.sort, state.dir.stats))
+        else {
+            return false;
+        };
+        let appearance = self.appearance();
+        let icon_size = self.icon_size;
+        let Some(source) = self.files.get(&donor) else {
+            return false;
+        };
+        let mut seeded = FilesPane::new(appearance);
+        if icon_size > 0 {
+            seeded.files_mut().grid.set_icon_size(icon_size);
+        }
+        seeded.set_mode(view);
+        if !seeded.seed_from(source) {
+            return false;
+        }
+        self.files.insert(pane, seeded);
+        if let Some(state) = self.pane_mut(pane) {
+            state.dir.state = ListingState::Complete;
+            state.dir.sort = sort;
+            state.dir.stats = stats;
+            state.dir.error = None;
+        }
+        true
+    }
+
     /// List and watch the panes of the active tab; stop watching the others.
     pub fn activate_visible_panes(&mut self) {
         self.cancel_results();
@@ -893,6 +948,13 @@ impl AppState {
             .copied()
             .filter(|id| !visible.contains(id))
             .collect();
+        // Seed new panes (new/duplicated tabs, splits) before the old tab is
+        // suspended: the donor's listing and thumbs are still mounted right now.
+        for pane in &visible {
+            if !self.pane_generations.contains_key(pane) {
+                self.seed_fresh_pane(*pane);
+            }
+        }
         for pane in leaving {
             self.send(Command::WatchDir {
                 pane,

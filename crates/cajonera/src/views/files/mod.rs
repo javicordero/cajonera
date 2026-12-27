@@ -907,6 +907,44 @@ impl FilesPane {
         self.refresh_listing = Some(Vec::with_capacity(self.listing.len()));
     }
 
+    /// Seeds a freshly created pane from another pane's ready listing of the same
+    /// folder, including its cached thumbnails when both show the same view.
+    ///
+    /// The new pane can render the sorted rows immediately; its first listing then
+    /// runs as a buffered same-directory refresh so rows neither stream unsorted
+    /// nor flash through an empty frame while the worker catches up.
+    pub fn seed_from(&mut self, source: &FilesPane) -> bool {
+        if self.location.is_some() {
+            return false;
+        }
+        let Some(path) = source.location() else {
+            return false;
+        };
+        self.location = Some(path.to_path_buf());
+        self.sort = source.sort;
+        self.listing = source.listing.clone();
+        self.use_listing = true;
+        self.entries.clear();
+        self.omitted.clear();
+        self.filter.clear();
+        self.filter_lower.clear();
+        self.files.selection.clear();
+        if self.files.mode == ViewMode::Columns {
+            self.files.columns.navigate(path, None);
+        }
+        if self.files.mode == source.files.mode {
+            self.files.thumb_class = source.files.thumb_class;
+            self.files.thumb_documents = source.files.thumb_documents;
+            self.files.thumb_keys = source.files.thumb_keys.clone();
+            *self.files.thumbs.get_mut() = source.files.thumbs.borrow().clone();
+        }
+        self.files.listing = ListingUi::Ready;
+        self.files.entries_changed();
+        self.refilter();
+        self.files.visible_dirty = true;
+        true
+    }
+
     /// Whether a same-directory refresh is currently buffering off-screen.
     pub fn is_refreshing(&self) -> bool {
         self.refresh_listing.is_some()
@@ -2946,6 +2984,42 @@ mod tests {
         // Invalidating the specific changed path drops only that entry's thumb.
         pane.invalidate_thumb(&entry.path);
         assert!(pane.files().thumbnail(&entry).is_none());
+    }
+
+    #[test]
+    fn fresh_pane_seeds_listing_and_thumbnails_from_the_same_folder() {
+        let entries = listing(&["a.png", "b.png"]);
+        let mut source = FilesPane::new(Appearance::Dark);
+        source.change_directory(PathBuf::from("/tmp"), entries.clone());
+        let generation = Generation(7);
+        source
+            .files_mut()
+            .note_thumb_request(generation, entries[0].path.clone());
+        assert!(source.files_mut().accept_thumb_png(
+            generation,
+            &entries[0].path,
+            ThumbKey(11),
+            TEST_PNG_1X1,
+        ));
+
+        let mut seeded = FilesPane::new(Appearance::Dark);
+        assert!(seeded.seed_from(&source));
+        assert_eq!(seeded.location(), Some(Path::new("/tmp")));
+        assert_eq!(
+            seeded
+                .entries()
+                .iter()
+                .map(|entry| entry.path.as_path())
+                .collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(|entry| entry.path.as_path())
+                .collect::<Vec<_>>()
+        );
+        assert!(seeded.thumbnail(&entries[0]).is_some());
+        assert_eq!(seeded.files().selection.selected_len(), 0);
+        // Only a pane that has not loaded its own location can be seeded.
+        assert!(!seeded.seed_from(&source));
     }
 
     #[test]

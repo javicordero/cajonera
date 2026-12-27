@@ -1530,6 +1530,73 @@ mod tests {
     }
 
     #[test]
+    fn new_tab_in_the_same_folder_seeds_rows_and_buffers_the_refresh() {
+        let mut state = state_with_pane();
+        let old = state.active_pane_id().unwrap();
+        let path = state.pane(old).unwrap().nav.current.clone();
+        let seed = vec![entry(0, "a.txt"), entry(1, "b.txt")];
+        state
+            .files
+            .get_mut(&old)
+            .unwrap()
+            .change_directory(path, seed);
+        state.pane_mut(old).unwrap().dir.state = ListingState::Complete;
+        let names = |state: &AppState| -> Vec<String> {
+            state
+                .files_pane()
+                .unwrap()
+                .entries()
+                .iter()
+                .map(|entry| entry.name.to_string_lossy().into_owned())
+                .collect()
+        };
+
+        state.new_tab();
+        let fresh = state.active_pane_id().unwrap();
+        assert_ne!(fresh, old);
+        let generation = state.pane_generations[&fresh];
+        assert_eq!(names(&state), ["a.txt", "b.txt"]);
+        assert!(state.files_pane().unwrap().is_refreshing());
+        assert_eq!(state.shell.panes[0].content.state, PaneLoadState::Ready);
+
+        // The new listing arrives unsorted; it stays off-screen until Sorted swaps
+        // the final order in atomically, so the visible rows never jump.
+        let unsorted = vec![entry(0, "b.txt"), entry(1, "a.txt")];
+        assert!(!apply_event(
+            &mut state,
+            UiEvent::ListingBatch {
+                pane: fresh,
+                generation,
+                entries: unsorted,
+            }
+        ));
+        assert_eq!(names(&state), ["a.txt", "b.txt"]);
+        assert!(state.files_pane().unwrap().is_refreshing());
+        assert_eq!(state.shell.panes[0].content.state, PaneLoadState::Ready);
+
+        assert!(!apply_event(
+            &mut state,
+            UiEvent::ListingDone {
+                pane: fresh,
+                generation,
+                stats: Default::default(),
+            }
+        ));
+        assert_eq!(names(&state), ["a.txt", "b.txt"]);
+
+        assert!(apply_event(
+            &mut state,
+            UiEvent::Sorted {
+                pane: fresh,
+                generation,
+                order: vec![1, 0],
+            }
+        ));
+        assert!(!state.files_pane().unwrap().is_refreshing());
+        assert_eq!(names(&state), ["a.txt", "b.txt"]);
+    }
+
+    #[test]
     fn a_new_listing_generation_replaces_rows_instead_of_duplicating() {
         let mut state = state_with_pane();
         let pane = state.active_pane_id().unwrap();
