@@ -866,12 +866,14 @@ fn section(
                     || payload
                         .downcast_ref::<crate::files_drag::FileDrag>()
                         .is_some_and(|d| {
-                            d.sources
-                                .iter()
-                                .any(|p| st.entry_kind(p).is_some_and(|k| k.is_dir()))
+                            d.sources.iter().any(|p| {
+                                st.entry_kind(p).is_some_and(|k| k.is_dir())
+                                    || (st.entry_kind(p).is_none() && p.is_dir())
+                            })
                         })
             })
-            .on_payload_hover(
+            .on_payload_hover({
+                let payload_target_id = payload_target_id.clone();
                 move |st: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
                     if hover.left() {
                         if st
@@ -913,25 +915,39 @@ fn section(
                             None,
                             drag.sources
                                 .iter()
-                                .filter(|p| st.entry_kind(p).is_some_and(|k| k.is_dir()))
+                                .filter(|p| {
+                                    st.entry_kind(p).is_some_and(|k| k.is_dir())
+                                        || (st.entry_kind(p).is_none() && p.is_dir())
+                                })
                                 .cloned()
                                 .collect(),
                         )
                     } else {
                         return;
                     };
-                    let Some(point) = hover.point() else { return };
+                    if paths.is_empty() {
+                        return;
+                    }
+                    if st.shell.sidebar.drop_hover_section.as_deref()
+                        != Some(payload_target_id.as_str())
+                    {
+                        st.shell.sidebar.drop_hover_section = Some(payload_target_id.clone());
+                    }
+                    let y = hover.point().map(|p| p.y).unwrap_or(
+                        crate::views::metrics::SECTION_HEADER
+                            + crate::views::metrics::SIDEBAR_ROW * 0.5,
+                    );
                     if sidebar_sections::update_folder_preview(
                         st,
                         &payload_target_id,
                         source_view,
                         paths,
-                        point.y,
+                        y,
                     ) {
                         tx.animated();
                     }
-                },
-            )
+                }
+            })
             .on_payload_drop(
                 move |st: &mut AppState,
                       payload: &rune::DragPayload,
@@ -944,6 +960,37 @@ fn section(
                         sidebar_sections::persist_section_order_preview(st);
                         tx.animated();
                         return;
+                    }
+                    let target_raw = sidebar_sections::raw_id(&payload_target_id)
+                        .unwrap_or_default()
+                        .to_owned();
+                    if let Some(drag) =
+                        payload.downcast_ref::<sidebar_sections::SectionFolderDrag>()
+                    {
+                        if st.shell.sidebar.pinned_drag_preview.is_none() {
+                            sidebar_sections::add_folders(
+                                st,
+                                &target_raw,
+                                std::slice::from_ref(&drag.path),
+                            );
+                            st.shell.sidebar.drop_hover_section = None;
+                            tx.animated();
+                            return;
+                        }
+                    } else if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>()
+                    {
+                        let paths: Vec<PathBuf> = drag
+                            .sources
+                            .iter()
+                            .filter(|p| st.entry_kind(p).is_some_and(|k| k.is_dir()) || p.is_dir())
+                            .cloned()
+                            .collect();
+                        if !paths.is_empty() && st.shell.sidebar.pinned_drag_preview.is_none() {
+                            sidebar_sections::add_folders(st, &target_raw, &paths);
+                            st.shell.sidebar.drop_hover_section = None;
+                            tx.animated();
+                            return;
+                        }
                     }
                     sidebar_sections::persist_folder_preview(st);
                     tx.animated();
