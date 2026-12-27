@@ -1364,7 +1364,18 @@ fn row_view(
             .on_payload_hover({
                 let target = path.clone();
                 move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
-                    crate::files_drag::hover(s, &target, "", None, false, hover.over(), tx);
+                    let is_file_drop = hover
+                        .downcast_ref::<crate::files_drag::FileDrag>()
+                        .is_some_and(|d| {
+                            !d.sources
+                                .iter()
+                                .any(|p| s.entry_kind(p).is_some_and(|k| k.is_dir()))
+                        });
+                    if is_file_drop {
+                        crate::files_drag::hover(s, &target, "", None, false, hover.over(), tx);
+                    } else if hover.left() {
+                        crate::files_drag::hover(s, &target, "", None, false, false, tx);
+                    }
                 }
             })
             .on_payload_drop({
@@ -1373,10 +1384,18 @@ fn row_view(
                       payload: &rune::DragPayload,
                       _: rune::PointerEvent,
                       tx: &mut Tx| {
-                    if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
-                        let mods = tx.mods();
-                        crate::files_drag::drop_on_target(s, drag, &target, mods.ctrl || mods.cmd);
+                    let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() else {
+                        return;
+                    };
+                    if drag
+                        .sources
+                        .iter()
+                        .any(|p| s.entry_kind(p).is_some_and(|k| k.is_dir()))
+                    {
+                        return;
                     }
+                    let mods = tx.mods();
+                    crate::files_drag::drop_on_target(s, drag, &target, mods.ctrl || mods.cmd);
                 }
             })
             .on_payload_drag_end(|s: &mut AppState, _outcome, tx: &mut Tx| {
