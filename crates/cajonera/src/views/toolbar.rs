@@ -273,19 +273,6 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
         );
     }
 
-    if m.first_pane && !searching && !m.narrow && room != Room::Minimal {
-        bar = bar.child(
-            super::icon_button(
-                appearance,
-                &rune_settings::GEAR,
-                Some(t("app.settings")),
-                true,
-                false,
-                |s, tx| super::shell::preferences::launch(s, tx, true),
-            )
-            .key("toolbar/settings"),
-        );
-    }
     // Search mode (design B): the breadcrumb and the central navigation
     // actions give way to a back button that exits search and the expanded
     // search field (same input element, so text, focus and caret survive).
@@ -375,10 +362,35 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
         appearance,
     ));
 
+    if m.active {
+        bar
+    } else {
+        bar.opacity(theme::OPACITY_INACTIVE)
+    }
+}
+
+/// View mode switcher, split layout button and overflow menu, rendered on the
+/// right side of the command bar.
+pub(super) fn trailing_controls(
+    m: &ToolbarView,
+    room: Room,
+    compact: bool,
+    appearance: theme::Appearance,
+) -> El {
+    let btn_size = if compact {
+        metrics::TOOLBAR_BUTTON
+    } else {
+        32.0
+    };
+    let icon_px = if compact { 16.0 } else { 17.0 };
+    let mut controls = row()
+        .gap(if compact { 2.0 } else { metrics::TOOLBAR_GAP })
+        .center_y();
+
     if !m.narrow && !m.split_active && room == Room::Full {
-        bar = bar.child(view_switcher(m, appearance));
+        controls = controls.child(view_switcher(m, appearance));
         if m.view == ViewMode::Icons {
-            bar = bar.child(
+            controls = controls.child(
                 super::icon_button(
                     appearance,
                     &icons::GROUP_BY_KIND,
@@ -387,6 +399,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
                     m.group_by_kind,
                     |s, _| s.toggle_group_by_kind(),
                 )
+                .size(btn_size, btn_size)
                 .key("toolbar/group-by-kind"),
             );
         }
@@ -404,7 +417,8 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
     };
 
     if m.show_split && !m.narrow && (m.split_active || room != Room::Minimal) {
-        bar = bar.child(
+        let p = appearance.palette();
+        controls = controls.child(
             super::icon_button(
                 appearance,
                 &icons::LAYOUT_DUAL_V,
@@ -420,36 +434,61 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
                     }
                 },
             )
+            .size(btn_size, btn_size)
             .key(layouts_key),
+        );
+        let _ = p;
+    }
+
+    if m.first_pane && !m.narrow && room != Room::Minimal {
+        controls = controls.child(
+            super::icon_button(
+                appearance,
+                &rune_settings::GEAR,
+                Some(t("app.settings")),
+                true,
+                false,
+                |s, tx| super::shell::preferences::launch(s, tx, true),
+            )
+            .size(btn_size, btn_size)
+            .key("toolbar/settings"),
         );
     }
 
-    bar = bar.child(
-        super::icon_button(
-            appearance,
-            &icons::MORE,
-            Some(t("view.mode.menu")),
-            true,
-            m.overflow_open,
-            |s, tx| {
-                s.toggle_overflow();
-                if s.shell
-                    .active_toolbar()
-                    .is_some_and(|toolbar| toolbar.overflow_open)
-                {
-                    // The menu mounts next frame; focus its first item once it shows.
-                    tx.focus_when_shown("overflow/details", true);
-                }
-            },
-        )
-        .key(overflow_key),
-    );
-
-    if m.active {
-        bar
+    let p = appearance.palette();
+    let more_fg = if m.overflow_open {
+        p.accent
     } else {
-        bar.opacity(theme::OPACITY_INACTIVE)
+        p.text_secondary
+    };
+    let mut more_btn = row()
+        .key(overflow_key)
+        .size(btn_size, btn_size)
+        .center()
+        .radius(theme::RADIUS_SM)
+        .focusable(true)
+        .role("button")
+        .label(t("view.mode.menu"))
+        .help(t("view.mode.menu"))
+        .cursor(rune::Cursor::Pointer)
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .child(super::glyph(&icons::MORE, icon_px, more_fg.ink()))
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            s.toggle_overflow();
+            if s.shell
+                .active_toolbar()
+                .is_some_and(|toolbar| toolbar.overflow_open)
+            {
+                // The menu mounts next frame; focus its first item once it shows.
+                tx.focus_when_shown("overflow/details", true);
+            }
+        });
+    if m.overflow_open {
+        more_btn = more_btn.fill(p.selection.ink());
     }
+    controls.child(more_btn)
 }
 
 fn search_field(
@@ -463,8 +502,8 @@ fn search_field(
 
     let mut field = row()
         .key("toolbar/search/container")
-        .h(28.0)
-        .px(8.0)
+        .h(32.0)
+        .px(10.0)
         .gap(6.0)
         .center_y()
         .radius(theme::RADIUS_LG)
@@ -637,8 +676,9 @@ fn view_switcher(m: &ToolbarView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     row()
         .key("toolbar/views")
-        .h(28.0)
+        .h(32.0)
         .padding(2.0)
+        .gap(1.0)
         .radius(theme::RADIUS_MD)
         .fill(p.surface_inset.ink())
         .border(1.0, p.border.ink())
@@ -659,7 +699,7 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
     let fg = if on { p.accent } else { p.text_secondary };
     let mut seg = row()
         .key(format!("toolbar/view/{}", mode.key()))
-        .size(26.0, 24.0)
+        .size(30.0, 26.0)
         .a11y_selected(on)
         .center()
         .radius(theme::RADIUS_SM)
@@ -672,7 +712,7 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, _: &mut Tx| s.set_view_mode(mode))
-        .child(super::glyph(mode.icon(), 14.0, fg.ink()));
+        .child(super::glyph(mode.icon(), 15.0, fg.ink()));
     if on {
         seg = seg.fill(p.selection.ink()).border(1.0, p.accent.ink());
     }
@@ -902,7 +942,13 @@ fn overflow_items_max_h(window_height: f32) -> f32 {
     let chrome = OVERFLOW_MENU_PAD * 2.0 + 2.0;
     let margin = 16.0;
     if window_height > 0.0 {
-        (window_height - metrics::TAB_STRIP - metrics::TOOLBAR - chrome - margin).max(120.0)
+        (window_height
+            - metrics::TAB_STRIP
+            - metrics::TOOLBAR
+            - metrics::COMMAND_BAR
+            - chrome
+            - margin)
+            .max(120.0)
     } else {
         480.0
     }

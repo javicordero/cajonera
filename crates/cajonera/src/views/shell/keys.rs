@@ -957,6 +957,28 @@ pub(super) fn run_menu_cmd_on(
                 super::tags::remove_recent(s, path);
             }
         }
+        MenuCmd::SortBy(by) => {
+            if let Some(pane) = s.active_pane_id() {
+                let mut sort = s
+                    .files
+                    .get(&pane)
+                    .map(|files| files.sort())
+                    .unwrap_or_default();
+                sort.by = by;
+                s.request_sort(pane, sort);
+            }
+        }
+        MenuCmd::SortReverse(reverse) => {
+            if let Some(pane) = s.active_pane_id() {
+                let mut sort = s
+                    .files
+                    .get(&pane)
+                    .map(|files| files.sort())
+                    .unwrap_or_default();
+                sort.reverse = reverse;
+                s.request_sort(pane, sort);
+            }
+        }
     }
 }
 

@@ -349,6 +349,7 @@
   "ops.share_unavailable": "Sharing is only available on Windows",
   "command_bar.more": "More actions",
   "command_bar.new": "New",
+  "command_bar.sort": "Sort",
   "ops.trash": "Move to Trash",
   "ops.throw_to_trash": "Throw to Trash",
   "ops.trash_unavailable": "Trash is not available here. Delete permanently instead?",

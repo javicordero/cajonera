@@ -84,7 +84,14 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
             tx.wake_after(next - now);
         }
     }
-    changed |= crate::folder_sizes::poll(state, tx);
+    let sizes_changed = crate::folder_sizes::poll(state, tx);
+    if sizes_changed {
+        let panes: Vec<_> = state.files.keys().copied().collect();
+        for pane in panes {
+            state.apply_folder_size_sort(pane);
+        }
+    }
+    changed |= sizes_changed;
     changed |= crate::views::shell::floating_menu::poll(state, tx);
     // Queuing background thumbnail commands does not alter rendered UI state;
     // avoid forcing an extra layout+paint frame until `ThumbReady` actually arrives.
@@ -443,10 +450,12 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             if state.pane_generations.get(&pane) != Some(&generation) {
                 return false;
             }
-            state
+            let applied = state
                 .files
                 .get_mut(&pane)
-                .is_some_and(|files| files.apply_order(&order))
+                .is_some_and(|files| files.apply_order(&order));
+            let dirs_sorted = state.apply_folder_size_sort(pane);
+            applied || dirs_sorted
         }
         UiEvent::ListingDone {
             pane,

@@ -196,6 +196,10 @@ pub enum MenuCmd {
     ToggleTag,
     /// Remove the recent folder identified by `target` from Recents.
     RemoveRecent,
+    /// Sort the active pane by the given key, preserving direction.
+    SortBy(cajonera_core::SortBy),
+    /// Change the active pane's sort direction, preserving the key.
+    SortReverse(bool),
 }
 
 /// What a running blocking shell job was asked to do (for its completion handling).

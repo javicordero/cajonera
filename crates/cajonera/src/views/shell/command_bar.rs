@@ -12,21 +12,26 @@ use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY_MEDIUM};
 use rune::{El, Tx, el, row};
 
+use cajonera_core::{SortBy, SortSpec};
+
 /// Which dropdown menu on the command bar was requested.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CommandMenu {
     /// `+ New ⌄`: New Folder, New File.
     New,
+    /// `⇅ Sort ⌄`: sort key and direction.
+    Sort,
     /// `••• ⌄`: secondary selection and folder actions.
     More,
 }
 
-/// Snapshot of the active pane's selection state for enabling command bar actions.
+/// Snapshot of the active pane's selection and sort state for command bar actions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct CommandSelection {
     pub(super) count: u64,
     pub(super) entries: usize,
     pub(super) single_file: bool,
+    pub(super) sort: SortSpec,
 }
 
 impl CommandSelection {
@@ -45,11 +50,12 @@ impl CommandSelection {
             count: summary.count,
             entries: files.entries().len(),
             single_file,
+            sort: files.sort(),
         }
     }
 }
 
-/// Build the dropdown model for `+ New ⌄` or `••• ⌄`.
+/// Build the dropdown model for `+ New ⌄`, `⇅ Sort ⌄` or `••• ⌄`.
 pub(super) fn menu_model(kind: CommandMenu, sel: CommandSelection) -> MenuView {
     let entry = |key: &str,
                  label: String,
@@ -58,6 +64,9 @@ pub(super) fn menu_model(kind: CommandMenu, sel: CommandSelection) -> MenuView {
                  danger: bool,
                  action: MenuCmd| {
         super::keys::menu_entry(key, label, shortcut, enabled, false, danger, action)
+    };
+    let check = |key: &str, label: String, checked: bool, action: MenuCmd| {
+        super::keys::menu_entry(key, label, None, true, checked, false, action)
     };
     let items = match kind {
         CommandMenu::New => vec![
@@ -76,6 +85,45 @@ pub(super) fn menu_model(kind: CommandMenu, sel: CommandSelection) -> MenuView {
                 true,
                 false,
                 MenuCmd::NewFile,
+            ),
+        ],
+        CommandMenu::Sort => vec![
+            check(
+                "sort-name",
+                t("view.sort.name"),
+                sel.sort.by == SortBy::Name,
+                MenuCmd::SortBy(SortBy::Name),
+            ),
+            check(
+                "sort-size",
+                t("view.sort.size"),
+                sel.sort.by == SortBy::Size,
+                MenuCmd::SortBy(SortBy::Size),
+            ),
+            check(
+                "sort-type",
+                t("view.sort.type"),
+                sel.sort.by == SortBy::Type,
+                MenuCmd::SortBy(SortBy::Type),
+            ),
+            check(
+                "sort-modified",
+                t("view.sort.modified"),
+                sel.sort.by == SortBy::Modified,
+                MenuCmd::SortBy(SortBy::Modified),
+            ),
+            MenuItemView::separator(),
+            check(
+                "sort-asc",
+                t("view.sort.ascending"),
+                !sel.sort.reverse,
+                MenuCmd::SortReverse(false),
+            ),
+            check(
+                "sort-desc",
+                t("view.sort.descending"),
+                sel.sort.reverse,
+                MenuCmd::SortReverse(true),
             ),
         ],
         CommandMenu::More => vec![
@@ -156,13 +204,20 @@ fn dropdown_button(
     label: String,
     icon: &'static rune::Icon,
     text_label: Option<String>,
+    compact: bool,
     appearance: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
     let p = appearance.palette();
+    let h = if compact {
+        metrics::TOOLBAR_BUTTON
+    } else {
+        32.0
+    };
+    let icon_px = if compact { 16.0 } else { 17.0 };
     let mut btn = row()
         .key(key)
-        .h(metrics::TOOLBAR_BUTTON)
+        .h(h)
         .px(if text_label.is_some() { 8.0 } else { 6.0 })
         .gap(5.0)
         .center_y()
@@ -176,7 +231,7 @@ fn dropdown_button(
         .press_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(on_press)
-        .child(glyph(icon, 16.0, p.text_secondary.ink()));
+        .child(glyph(icon, icon_px, p.text_secondary.ink()));
     if let Some(text_label) = text_label {
         btn = btn.child(txt(text_label, TYPE_BODY_MEDIUM, p.text_primary.ink()));
     }
@@ -188,20 +243,43 @@ fn cmd_button(
     icon: &'static rune::Icon,
     label: String,
     enabled: bool,
+    compact: bool,
     appearance: theme::Appearance,
     cmd: MenuCmd,
 ) -> El {
-    crate::views::icon_button(
-        appearance,
-        icon,
-        Some(label),
-        enabled,
-        false,
-        move |s, tx| {
-            run_menu_cmd(s, cmd, tx);
-        },
-    )
-    .key(key)
+    let p = appearance.palette();
+    let size = if compact {
+        metrics::TOOLBAR_BUTTON
+    } else {
+        32.0
+    };
+    let icon_px = if compact { 16.0 } else { 17.0 };
+    let fg = if enabled {
+        p.text_secondary
+    } else {
+        p.text_disabled
+    };
+    let mut button = row()
+        .key(key)
+        .size(size, size)
+        .center()
+        .radius(theme::RADIUS_SM)
+        .focusable(enabled)
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .child(glyph(icon, icon_px, fg.ink()));
+    if enabled {
+        button = button.cursor(rune::Cursor::Pointer);
+    } else {
+        button = button.disabled(true);
+    }
+    button.on_press(move |s: &mut AppState, tx: &mut Tx| {
+        run_menu_cmd(s, cmd, tx);
+    })
 }
 
 /// Render one pane's command bar.
@@ -222,9 +300,14 @@ pub(super) fn view(
     } else {
         t("ops.share_unavailable")
     };
-    let compact = narrow || pane.toolbar.narrow || pane.toolbar.split_active;
+    let room = s.pane_room.get(&pane_id).copied().unwrap_or_default();
+    let compact = narrow
+        || pane.toolbar.narrow
+        || pane.toolbar.split_active
+        || room != crate::views::toolbar::Room::Full;
 
     let new_key = format!("pane/{pane_id}/command-bar/new");
+    let sort_key = format!("pane/{pane_id}/command-bar/sort");
     let more_key = format!("pane/{pane_id}/command-bar/more");
 
     let new_btn = dropdown_button(
@@ -232,6 +315,7 @@ pub(super) fn view(
         t("command_bar.new"),
         &icons::PLUS_CIRCLE,
         (!compact).then(|| t("command_bar.new")),
+        compact,
         appearance,
         move |_, tx| {
             let trigger = new_key.clone();
@@ -244,11 +328,30 @@ pub(super) fn view(
         },
     );
 
+    let sort_btn = dropdown_button(
+        "sort".to_owned(),
+        t("command_bar.sort"),
+        &icons::SORT,
+        (!compact).then(|| t("command_bar.sort")),
+        compact,
+        appearance,
+        move |_, tx| {
+            let trigger = sort_key.clone();
+            tx.read_layout(sort_key.clone(), move |s: &mut AppState, rect, tx| {
+                let point = rect.map(|r| (r[0], r[1] + r[3] + 2.0));
+                let sel = CommandSelection::of_pane(s, pane_id);
+                let menu = menu_model(CommandMenu::Sort, sel);
+                open_command_menu(s, menu, point, trigger, tx);
+            });
+        },
+    );
+
     let more_btn = dropdown_button(
         "more".to_owned(),
         t("command_bar.more"),
         &icons::MORE,
         None,
+        compact,
         appearance,
         move |_, tx| {
             let trigger = more_key.clone();
@@ -261,29 +364,27 @@ pub(super) fn view(
         },
     );
 
-    let sep = row()
-        .px(2.0)
-        .center_y()
-        .child(el().w(1.0).h(18.0).fill(p.border_subtle.ink()));
+    let sep = || el().w(1.0).h(20.0).fill(p.border_subtle.ink());
 
     let bar = row()
         .key("command-bar")
         .w_full()
         .h(metrics::COMMAND_BAR)
-        .px(8.0)
-        .gap(if compact { 2.0 } else { 4.0 })
+        .px(if compact { 8.0 } else { 10.0 })
+        .gap(if compact { 2.0 } else { 6.0 })
         .center_y()
         .fill(crate::theme::window_fill(p.surface).ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .role("toolbar")
         .label(t("command_bar.new"))
         .child(new_btn)
-        .child(sep)
+        .child(sep())
         .child(cmd_button(
             "cut",
             &icons::CUT,
             t("ops.cut"),
             has_selection,
+            compact,
             appearance,
             MenuCmd::Cut,
         ))
@@ -292,6 +393,7 @@ pub(super) fn view(
             &icons::COPY,
             t("ops.copy"),
             has_selection,
+            compact,
             appearance,
             MenuCmd::Copy,
         ))
@@ -300,6 +402,7 @@ pub(super) fn view(
             &icons::PASTE,
             t("ops.paste"),
             true,
+            compact,
             appearance,
             MenuCmd::Paste,
         ))
@@ -308,6 +411,7 @@ pub(super) fn view(
             &icons::RENAME,
             t("ops.rename"),
             single,
+            compact,
             appearance,
             MenuCmd::Rename,
         ))
@@ -316,6 +420,7 @@ pub(super) fn view(
             &icons::SHARE,
             share_label,
             share_enabled,
+            compact,
             appearance,
             MenuCmd::Share,
         ))
@@ -324,18 +429,20 @@ pub(super) fn view(
             &icons::TRASH,
             t("ops.trash"),
             has_selection,
+            compact,
             appearance,
             MenuCmd::Trash,
         ))
-        .child(cmd_button(
-            "properties",
-            &icons::WRENCH,
-            t("ops.properties"),
-            true,
+        .child(sep())
+        .child(sort_btn)
+        .child(more_btn)
+        .child(el().grow(1.0).min_w(0.0))
+        .child(crate::views::toolbar::trailing_controls(
+            &pane.toolbar,
+            room,
+            compact,
             appearance,
-            MenuCmd::Properties,
-        ))
-        .child(more_btn);
+        ));
 
     if pane.active {
         bar
@@ -391,6 +498,7 @@ mod tests {
                 count: 0,
                 entries: 2,
                 single_file: false,
+                sort: SortSpec::default(),
             },
         );
         let new_keys: Vec<&str> = none.items.iter().map(|i| i.key.as_str()).collect();
@@ -403,6 +511,7 @@ mod tests {
                 count: 1,
                 entries: 2,
                 single_file: true,
+                sort: SortSpec::default(),
             },
         );
         let item = |k: &str| single_more.items.iter().find(|i| i.key == k).unwrap();
@@ -420,6 +529,7 @@ mod tests {
                 count: 0,
                 entries: 0,
                 single_file: false,
+                sort: SortSpec::default(),
             },
         );
         let empty_item = |k: &str| empty_more.items.iter().find(|i| i.key == k).unwrap();
@@ -457,7 +567,7 @@ mod tests {
                     "pane/0/command-bar/rename",
                     "pane/0/command-bar/share",
                     "pane/0/command-bar/trash",
-                    "pane/0/command-bar/properties",
+                    "pane/0/command-bar/sort",
                     "pane/0/command-bar/more",
                 ] {
                     assert!(rt.presented(key).is_some(), "missing {key}");

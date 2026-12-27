@@ -3,7 +3,7 @@
 use super::{Ink, icons, metrics, txt};
 use crate::i18n::t;
 use crate::state::AppState;
-use crate::theme::{self, TYPE_SMALL_MEDIUM};
+use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM};
 use rune::{El, Tx, el, row};
 
 /// A tab's status mark, drawn in the slot before the close button.
@@ -91,7 +91,7 @@ impl TabStripView {
     }
 }
 
-/// The tab strip, 36px tall with a 1px bottom border (design §3.3).
+/// The tab strip, 42px tall with attached tabs and a 1px bottom hairline.
 pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let tabs =
@@ -133,17 +133,25 @@ pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance) -> El {
     )
     .key("tabs/new");
 
+    let hairline = el()
+        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        .h(1.0)
+        .fill(p.border_subtle.ink())
+        .paint_order(-2)
+        .a11y_hidden();
+
     row()
         .key("tab-strip")
         .w_full()
         .h(metrics::TAB_STRIP)
         .px(8.0)
+        .pt(metrics::TAB_STRIP - metrics::TAB_HEIGHT)
         .gap(2.0)
         .center_y()
         .fill(crate::theme::window_fill(p.surface).ink())
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
+        .child(hairline)
         .child(scroller)
-        .child(plus)
+        .child(row().h_full().center_y().child(plus))
         .child(el().key("tabs/spacer").grow(1.0).h_full())
 }
 
@@ -200,23 +208,31 @@ fn tab_item(
     } else {
         p.text_secondary
     };
+    let min_w = if narrow { 132.0 } else { metrics::TAB_MIN };
+    let max_w = if narrow { 180.0 } else { metrics::TAB_MAX };
     let mut item = row()
         .key(format!("tab/{}", tab.id))
-        .h(metrics::TAB_HEIGHT)
-        .min_w(metrics::TAB_MIN)
-        .max_w(if narrow { 160.0 } else { metrics::TAB_MAX })
+        .h(if active {
+            metrics::TAB_HEIGHT
+        } else {
+            metrics::TAB_HEIGHT - 4.0
+        })
+        .min_w(min_w)
+        .max_w(max_w)
         .shrink()
-        .px(8.0)
-        .gap(6.0)
+        .px(12.0)
+        .gap(8.0)
         .center_y()
-        .radius(theme::RADIUS_MD)
+        .radius(if active {
+            theme::RADIUS_LG
+        } else {
+            theme::RADIUS_MD
+        })
         .focusable(true)
         .role("tab")
         .label(tab.title.clone())
         .a11y_selected(active)
         .hover_group()
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press({
             let id = tab.id.clone();
@@ -245,7 +261,16 @@ fn tab_item(
                     tx,
                 );
             }
-        })
+        });
+
+    if !active {
+        item = item
+            .mb(2.0)
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink());
+    }
+
+    item = item
         .child(super::glyph(
             if active {
                 &icons::FOLDER_SOLID
@@ -256,13 +281,18 @@ fn tab_item(
             if active {
                 p.accent.ink()
             } else {
-                p.text_muted.ink()
+                p.text_secondary.ink()
             },
         ))
         .child(
-            txt(tab.title.clone(), TYPE_SMALL_MEDIUM, fg.ink())
-                .shrink()
-                .truncate(),
+            txt(
+                tab.title.clone(),
+                if active { TYPE_BODY_MEDIUM } else { TYPE_BODY },
+                fg.ink(),
+            )
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
         );
 
     if let Some(tooltip) = &tab.tooltip {
@@ -285,44 +315,60 @@ fn tab_item(
     }
 
     if tab.closable {
-        item = item.child(
-            row()
-                .key(format!("tab/{}/close", tab.id))
-                .size(16.0, 16.0)
-                .center()
-                .radius(theme::RADIUS_XS)
-                .focusable(true)
-                .role("button")
-                .label(t("tabs.close"))
-                .hover_fill(p.surface_active.ink())
-                .press_fill(p.surface_hover.ink())
-                .focus_ring(2.0, 1.0, p.focus_ring.ink())
-                .group_opacity(0.4, 1.0)
-                .on_press({
-                    let id = tab.id.clone();
-                    move |s: &mut AppState, tx: &mut Tx| {
-                        s.close_tab(id.clone());
-                        if let Some(next) = s.shell.active_tab().map(|tab| tab.id.clone()) {
-                            tx.focus(format!("tab/{next}"), false);
-                        }
+        let mut close = row()
+            .key(format!("tab/{}/close", tab.id))
+            .size(24.0, 24.0)
+            .center()
+            .radius(theme::RADIUS_SM)
+            .cursor(rune::Cursor::Pointer)
+            .focusable(true)
+            .role("button")
+            .label(t("tabs.close"))
+            .help(t("tabs.close"))
+            .hover_fill(if active {
+                p.surface_hover.ink()
+            } else {
+                p.surface_active.ink()
+            })
+            .press_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press({
+                let id = tab.id.clone();
+                move |s: &mut AppState, tx: &mut Tx| {
+                    s.close_tab(id.clone());
+                    if let Some(next) = s.shell.active_tab().map(|tab| tab.id.clone()) {
+                        tx.focus(format!("tab/{next}"), false);
                     }
-                })
-                .child(super::glyph(
-                    &icons::CLOSE,
-                    10.0,
-                    if active {
-                        p.text_secondary.ink()
-                    } else {
-                        p.text_muted.ink()
-                    },
-                )),
-        );
+                }
+            })
+            .child(super::glyph(
+                &icons::CLOSE,
+                14.0,
+                if active {
+                    p.text_primary.ink()
+                } else {
+                    p.text_secondary.ink()
+                },
+            ));
+        if !active {
+            close = close.group_opacity(0.85, 1.0);
+        }
+        item = item.child(close);
     }
 
     if active {
+        let active_bg = crate::theme::window_fill(p.bg).ink();
+        let flat_bottom = el()
+            .pin(None, Some(0.0), Some(0.0), Some(0.0))
+            .h(theme::RADIUS_LG + 1.0)
+            .fill(active_bg)
+            .border_sides([0.0, 1.0, 0.0, 1.0], p.border_subtle.ink())
+            .paint_order(-1)
+            .a11y_hidden();
         item = item
-            .fill(p.accent_muted.ink())
-            .border_sides([0.0, 0.0, 2.0, 0.0], p.accent.ink());
+            .fill(active_bg)
+            .border(1.0, p.border_subtle.ink())
+            .child(flat_bottom);
     }
 
     item

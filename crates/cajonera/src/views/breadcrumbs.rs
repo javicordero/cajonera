@@ -410,6 +410,7 @@ fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .h(24.0)
+                .pt(4.0)
                 .single_line()
                 .select_all_on_focus(true)
                 .color(p.text_primary.ink())

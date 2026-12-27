@@ -349,6 +349,7 @@
   "ops.share_unavailable": "Compartir solo está disponible en Windows",
   "command_bar.more": "Más acciones",
   "command_bar.new": "Nuevo",
+  "command_bar.sort": "Ordenar",
   "ops.trash": "Mover a la papelera",
   "ops.throw_to_trash": "Lanzar a la papelera",
   "ops.trash_unavailable": "La papelera no está disponible aquí. ¿Eliminar permanentemente?",

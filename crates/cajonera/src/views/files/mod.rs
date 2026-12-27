@@ -71,12 +71,12 @@ pub enum Density {
 }
 
 impl Density {
-    /// Details row height (24 / 28 / 32).
+    /// Details row height (28 / 34 / 38).
     pub const fn details_row(self) -> f32 {
         match self {
-            Density::Compact => 24.0,
-            Density::Default => 28.0,
-            Density::Cozy => 32.0,
+            Density::Compact => 28.0,
+            Density::Default => 34.0,
+            Density::Cozy => 38.0,
         }
     }
 
@@ -1093,10 +1093,21 @@ impl FilesPane {
         self.sort = sort;
         self.files.details.sort_by = sort.by;
         self.files.details.sort_reverse = sort.reverse;
+        let col = match sort.by {
+            SortBy::Name => details::ColumnId::Name,
+            SortBy::Size => details::ColumnId::Size,
+            SortBy::Type => details::ColumnId::Type,
+            SortBy::Modified => details::ColumnId::Modified,
+        };
+        let dir = if sort.reverse {
+            rune_kit::SortDir::Descending
+        } else {
+            rune_kit::SortDir::Ascending
+        };
+        self.files.details.table.set_sort(col.id(), dir);
     }
 
     /// The current sort order.
-    #[cfg(test)]
     pub fn sort(&self) -> SortSpec {
         self.sort
     }
@@ -2248,9 +2259,9 @@ mod tests {
 
     #[test]
     fn density_matches_the_design_table() {
-        assert_eq!(Density::Compact.details_row(), 24.0);
-        assert_eq!(Density::Default.details_row(), 28.0);
-        assert_eq!(Density::Cozy.details_row(), 32.0);
+        assert_eq!(Density::Compact.details_row(), 28.0);
+        assert_eq!(Density::Default.details_row(), 34.0);
+        assert_eq!(Density::Cozy.details_row(), 38.0);
         assert_eq!(Density::Compact.list_row(), 22.0);
         assert_eq!(Density::Default.list_row(), 26.0);
         assert_eq!(Density::Cozy.list_row(), 30.0);

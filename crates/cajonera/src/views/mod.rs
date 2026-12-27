@@ -46,23 +46,23 @@ pub mod metrics {
     /// Sidebar width in icons-only rail mode.
     pub const SIDEBAR_ICON_RAIL: f32 = 52.0;
     /// Tab strip height.
-    pub const TAB_STRIP: f32 = 36.0;
+    pub const TAB_STRIP: f32 = 42.0;
     /// Tab height.
-    pub const TAB_HEIGHT: f32 = 30.0;
+    pub const TAB_HEIGHT: f32 = 36.0;
     /// Tab minimum width.
-    pub const TAB_MIN: f32 = 120.0;
+    pub const TAB_MIN: f32 = 180.0;
     /// Tab maximum width.
-    pub const TAB_MAX: f32 = 220.0;
+    pub const TAB_MAX: f32 = 260.0;
     /// Toolbar height, per pane.
-    pub const TOOLBAR: f32 = 44.0;
+    pub const TOOLBAR: f32 = 48.0;
     /// Command bar height, per pane (under the toolbar).
-    pub const COMMAND_BAR: f32 = 38.0;
+    pub const COMMAND_BAR: f32 = 44.0;
     /// Toolbar icon button.
-    pub const TOOLBAR_BUTTON: f32 = 28.0;
+    pub const TOOLBAR_BUTTON: f32 = 32.0;
     /// Breadcrumb row height.
-    pub const BREADCRUMB: f32 = 28.0;
+    pub const BREADCRUMB: f32 = 32.0;
     /// Breadcrumb segment height.
-    pub const SEGMENT: f32 = 24.0;
+    pub const SEGMENT: f32 = 28.0;
     /// Status bar height.
     pub const STATUS: f32 = 26.0;
     /// Preview / inspector width.
@@ -134,7 +134,7 @@ pub(crate) fn icon_button(
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .child(glyph(g, 16.0, fg.ink()));
+        .child(glyph(g, 17.0, fg.ink()));
     if enabled {
         button = button.cursor(rune::Cursor::Pointer);
     }
@@ -307,6 +307,11 @@ pub mod icons {
         ARROW_UP,
         "arrow-up",
         r#"<path d="M8 13V3M4 7l4-4 4 4" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        SORT,
+        "sort",
+        r#"<path d="M5.2 12.5V3.5M2.6 6.1L5.2 3.5l2.6 2.6M10.8 3.5v9M8.2 9.9l2.6 2.6 2.6-2.6" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         RELOAD,

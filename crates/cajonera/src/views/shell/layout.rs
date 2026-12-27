@@ -389,6 +389,7 @@ pub(super) fn pane_view(
     // (the inspector can shrink it faster than its fixed-width search field)
     // must never paint over the neighbouring divider or inspector panel.
     let is_swap_target = s.drag_pane_hover == Some(cajonera_core::PaneId(id));
+    let searching = pane.active && s.search.is_some();
     let mut view = col()
         .key(format!("pane/{}", pane.id))
         .grow(1.0)
@@ -445,7 +446,7 @@ pub(super) fn pane_view(
             // which would drop the element under the pointer mid-gesture. A
             // primary press there waits for the release (or becomes a drag).
             let in_files = button == rune::PointerButton::Primary
-                && press.y > metrics::TOOLBAR
+                && press.y > metrics::TOOLBAR + if searching { 0.0 } else { metrics::COMMAND_BAR }
                 && s.files.contains_key(&cajonera_core::PaneId(id));
             if inside && !(in_files && s.active_pane_id() != Some(cajonera_core::PaneId(id))) {
                 if s.active_pane_id() != Some(cajonera_core::PaneId(id)) {
@@ -470,7 +471,6 @@ pub(super) fn pane_view(
     if is_swap_target {
         view = view.border(2.0, p.accent.ink());
     }
-    let searching = pane.active && s.search.is_some();
     view = view.child(toolbar::toolbar(
         &pane.toolbar,
         s.recursive_search,
@@ -1034,7 +1034,7 @@ fn activate_in_place(s: &mut AppState, pane: cajonera_core::PaneId, tx: &mut Tx)
 }
 
 /// Row heights of a pane without the keyboard.
-const INACTIVE_DETAILS_ROW: f32 = 28.0;
+const INACTIVE_DETAILS_ROW: f32 = 34.0;
 const INACTIVE_LIST_ROW: f32 = 26.0;
 
 /// A click on a row of a pane without the keyboard: activates the pane and selects.

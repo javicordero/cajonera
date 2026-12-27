@@ -1491,6 +1491,74 @@ impl AppState {
                 sort,
             });
         }
+        if sort.by == SortBy::Size {
+            self.apply_folder_size_sort(pane);
+        }
+    }
+
+    /// Re-order directory entries in a pane sorted by `SortBy::Size` using any
+    /// calculated totals cached in `self.folder_sizes`.
+    ///
+    /// Returns `true` when the displayed order changed.
+    pub fn apply_folder_size_sort(&mut self, pane: PaneId) -> bool {
+        let Some(sort) = self.files.get(&pane).map(|files| files.sort()) else {
+            return false;
+        };
+        if sort.by != SortBy::Size {
+            return false;
+        }
+        let sizes = &self.folder_sizes;
+        let Some(files) = self.files.get_mut(&pane) else {
+            return false;
+        };
+        let entries = files.entries();
+        if entries.len() < 2 {
+            return false;
+        }
+        let mut dir_indices: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| e.kind.is_dir().then_some(i))
+            .collect();
+        if dir_indices.len() < 2 {
+            return false;
+        }
+        let has_any = dir_indices
+            .iter()
+            .any(|&i| sizes.bytes(&entries[i].path).is_some());
+        if !has_any {
+            return false;
+        }
+        let mut order: Vec<cajonera_core::EntryId> = entries.iter().map(|e| e.id).collect();
+        let mut sorted_dirs = dir_indices.clone();
+        sorted_dirs.sort_by(|&a, &b| {
+            let sa = sizes.bytes(&entries[a].path);
+            let sb = sizes.bytes(&entries[b].path);
+            let by_size = match (sa, sb) {
+                (Some(a_b), Some(b_b)) => {
+                    if sort.reverse {
+                        b_b.cmp(&a_b)
+                    } else {
+                        a_b.cmp(&b_b)
+                    }
+                }
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            };
+            by_size.then_with(|| {
+                let na = entries[a].name.to_string_lossy().to_lowercase();
+                let nb = entries[b].name.to_string_lossy().to_lowercase();
+                na.cmp(&nb)
+            })
+        });
+        if dir_indices == sorted_dirs {
+            return false;
+        }
+        for (slot, src) in dir_indices.drain(..).zip(sorted_dirs) {
+            order[slot] = entries[src].id;
+        }
+        files.apply_order(&order)
     }
 
     /// Seed the operation counter with the first id the new process may use

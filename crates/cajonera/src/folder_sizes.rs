@@ -226,6 +226,10 @@ impl Sizes {
         self.manual = Some(path);
     }
 
+    pub fn bytes(&self, path: &Path) -> Option<u64> {
+        self.values.get(path).map(|total| total.bytes)
+    }
+
     pub fn label(&self, path: &Path) -> String {
         if self.manual.as_deref() == Some(path) || self.running.contains(path) {
             return "…".into();
