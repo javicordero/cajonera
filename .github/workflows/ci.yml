@@ -8,6 +8,8 @@ on:
       - 'AGENTS.md'
       - 'docs/**/*.md'
   pull_request:
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -22,33 +24,153 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  plan:
+    permissions:
+      contents: read
+      actions: read
+    name: CI plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      packages: ${{ steps.select.outputs.packages }}
+      base_sha: ${{ steps.select.outputs.base_sha }}
+      head_sha: ${{ steps.select.outputs.head_sha }}
+      should_run: ${{ steps.select.outputs.should_run }}
+      reason: ${{ steps.select.outputs.reason }}
+    steps:
+      - name: Checkout repository with history
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Compute CI plan
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          base_sha="${PR_BASE_SHA:-$PUSH_BEFORE}"
+          should_run=true
+          reason="$EVENT_NAME"
+          if [[ "$EVENT_NAME" == schedule ]]; then
+            last="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=schedule&branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' || true)"
+            if [[ "$last" == "$head_sha" ]]; then
+              should_run=false
+              reason="No changes since last successful nightly"
+            fi
+          fi
+          if [[ "$EVENT_NAME" == schedule || "$EVENT_NAME" == workflow_dispatch ]]; then
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          else
+            python3 .github/scripts/ci_select.py plan --base "$base_sha" --head "$head_sha"
+          fi
+          {
+            echo "base_sha=$base_sha"
+            echo "head_sha=$head_sha"
+            echo "should_run=$should_run"
+            echo "reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+          echo "CI plan - $reason - $head_sha" >> "$GITHUB_STEP_SUMMARY"
+
   linux:
     name: Linux tests and checks
+    needs: plan
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - name: Start timer
+        run: echo "JOB_START_TS=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout repository with history
+        if: needs.plan.outputs.should_run == 'true' && needs.plan.outputs.mode != 'docs'
+        uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Run economical guard checks
+        if: needs.plan.outputs.should_run == 'true' && needs.plan.outputs.mode != 'docs'
+        run: python3 .github/scripts/ci_select.py guard
+
+      - name: Validate Linux packaging scripts
+        if: needs.plan.outputs.should_run == 'true' && needs.plan.outputs.mode == 'packaging'
+        run: |
+          set -euo pipefail
+          for script in packaging/linux/*.sh; do
+            [ -f "$script" ] || continue
+            echo "bash -n $script"
+            bash -n "$script"
+          done
+
       - name: Install Linux build dependencies
+        if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libxkbcommon-dev libwayland-dev desktop-file-utils
+
       - name: Install pinned Rust toolchain
+        if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
         run: |
           rustup toolchain install
           rustup component add rustfmt clippy
+
       - uses: Swatinem/rust-cache@v2
+        if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
         with:
           key: ubuntu-22.04
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - if: github.event_name == 'push'
-        run: cargo test --locked -p cajonera-core
-      - if: github.event_name != 'push'
-        run: cargo test --locked --workspace
+
+      - name: Check formatting
+        if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Run tests (full on schedule/dispatch, selected/transitive otherwise)
+        if: needs.plan.outputs.should_run == 'true' && (needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'selected')
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ needs.plan.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.plan.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            cargo test --locked --workspace
+          else
+            python3 .github/scripts/ci_select.py test --base "$BASE_SHA" --head "$HEAD_SHA"
+          fi
+
+      - name: Write job summary
+        if: always()
+        env:
+          SHOULD_RUN: ${{ needs.plan.outputs.should_run }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          PACKAGES: ${{ needs.plan.outputs.packages }}
+          REASON: ${{ needs.plan.outputs.reason }}
+          JOB_START_TS: ${{ env.JOB_START_TS }}
+        run: |
+          elapsed="n/a"
+          if [[ "$JOB_START_TS" =~ ^[0-9]+$ ]]; then
+            elapsed="$(( $(date +%s) - JOB_START_TS ))s"
+          fi
+          {
+            echo "### Linux tests and checks"
+            echo "- Should run: \`${SHOULD_RUN}\`"
+            echo "- Mode: \`${MODE}\`"
+            echo "- Packages: \`${PACKAGES:-<all/none>}\`"
+            echo "- Reason: ${REASON}"
+            echo "- Elapsed: ${elapsed}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   windows:
     if: github.event_name == 'workflow_dispatch'

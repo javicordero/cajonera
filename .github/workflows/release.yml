@@ -326,7 +326,7 @@ jobs:
         run: |
           set -eu
           rm -f dist/*.bin
-          (cd dist && sha256sum * > SHA256SUMS)
+          (cd dist && sha256sum -- * > SHA256SUMS)
       - name: Sign stable manifests
         if: ${{ !contains(github.ref_name, '-') }}
         env:
@@ -343,7 +343,7 @@ jobs:
             target=cajonera-$platform-x86_64
             python3 vendor/rune-updater/sign.py "$target" "${GITHUB_REF_NAME#v}" "dist/$target.bin" dist --key "$key"
           done
-          (cd dist && sha256sum * > SHA256SUMS)
+          (cd dist && sha256sum -- * > SHA256SUMS)
       - name: Publish both platforms together
         env:
           GH_TOKEN: ${{ github.token }}
