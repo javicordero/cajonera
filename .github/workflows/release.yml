@@ -67,6 +67,9 @@ jobs:
   build:
     needs: [plan]
     if: needs.plan.outputs.mode == 'build'
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: true
       matrix:
@@ -113,12 +116,39 @@ jobs:
       - if: runner.os == 'Linux'
         name: Use lld linker on Linux
         run: echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
+      - id: wait-warm
+        name: Wait for active warm cache run on this OS
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PY=python3
+          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          "$PY" .github/scripts/release_pipeline.py mark wait-warm start
+          "$PY" .github/scripts/release_pipeline.py wait-for-warm \
+            --workflow release-cache.yml \
+            --os "${{ matrix.os }}" \
+            --interval 20 \
+            --max-wait 1200
+          "$PY" .github/scripts/release_pipeline.py mark wait-warm end
+      - id: rust-cache
+        uses: Swatinem/rust-cache@v2
         with:
           # Changing the build OS needs a new key: cached binaries carry its glibc.
           shared-key: release-v2
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: ${{ vars.SCCACHE_R2_BUCKET == '' }}
+      - id: cache-state
+        name: Classify cache restoration
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          "$PY" .github/scripts/release_pipeline.py classify-cache \
+            --cache-hit "${{ steps.rust-cache.outputs.cache-hit }}" \
+            --profile release
       - name: Install sccache
         if: vars.SCCACHE_R2_BUCKET != '' && vars.SCCACHE_R2_ENDPOINT != ''
         uses: mozilla-actions/sccache-action@v0.0.9
@@ -140,14 +170,30 @@ jobs:
           else
             echo "SCCACHE_R2 credentials not set; continuing without sccache"
           fi
-      - run: cargo test --release --locked --workspace
+      - name: Run release tests
+        shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-      - run: cargo build --release --locked -p cajonera
+        run: |
+          set -euo pipefail
+          PY=python3
+          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          "$PY" .github/scripts/release_pipeline.py mark tests start
+          cargo test --release --locked --workspace
+          "$PY" .github/scripts/release_pipeline.py mark tests end
+      - name: Build release binary
+        shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          PY=python3
+          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          "$PY" .github/scripts/release_pipeline.py mark build start
+          cargo build --release --locked -p cajonera
+          "$PY" .github/scripts/release_pipeline.py mark build end
       - name: Show sccache stats
         if: env.RUSTC_WRAPPER == 'sccache'
         shell: bash
@@ -219,6 +265,20 @@ jobs:
           path: dist/
           retention-days: 3
           if-no-files-found: error
+      - if: always()
+        name: Record build metrics and artifact hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          "$PY" .github/scripts/release_pipeline.py record-metrics \
+            --job "build (${{ matrix.os }})" \
+            --os "${{ matrix.os }}" \
+            --profile release \
+            --shared-key release-v2 \
+            --cache-state "${{ steps.cache-state.outputs.cache_state || 'unknown' }}" \
+            --dist-dir dist
 
   publish:
     needs: [plan, build]
@@ -244,6 +304,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRIVATE_REPO: ${{ github.event.repository.private }}
         run: python3 .github/candidate.py restore release-linux release-windows
+      - name: Verify candidate run OS, jobs, and restored binaries
+        if: needs.plan.outputs.mode == 'restore'
+        env:
+          TICKET: ${{ needs.plan.outputs.ticket }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 .github/scripts/release_pipeline.py verify-candidate-jobs
+          --app cajonera
+          --expected-os ubuntu-22.04
+          --expected-os windows-latest
+          --dist-dir dist
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.mode == 'build'
         with:
