@@ -208,13 +208,11 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
         .w_full()
         .h(metrics::TOOLBAR)
         .px(8.0)
-        .gap(
-            if m.first_pane && !m.narrow && m.search.query.text.trim().is_empty() {
-                2.
-            } else {
-                metrics::TOOLBAR_GAP
-            },
-        )
+        .gap(if m.first_pane && !m.narrow {
+            2.
+        } else {
+            metrics::TOOLBAR_GAP
+        })
         .center_y()
         .fill(crate::theme::window_fill(p.surface).ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
@@ -257,9 +255,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
         );
     }
 
-    let searching = !m.search.query.text.trim().is_empty();
-
-    if m.first_pane && !searching {
+    if m.first_pane {
         bar = bar.child(
             super::icon_button(
                 appearance,
@@ -273,33 +269,8 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
         );
     }
 
-    // Search mode (design B): the breadcrumb and the central navigation
-    // actions give way to a back button that exits search and the expanded
-    // search field (same input element, so text, focus and caret survive).
-    if searching {
-        bar = bar
-            .child(
-                super::icon_button(
-                    appearance,
-                    &icons::ARROW_LEFT,
-                    Some(t("search.clear")),
-                    true,
-                    false,
-                    |s, tx| {
-                        s.clear_search();
-                        tx.focus("toolbar/search", true);
-                    },
-                )
-                .key("toolbar/search/exit"),
-            )
-            .child(search_field(&m.search, true, recursive, room, appearance));
-        return if m.active {
-            bar
-        } else {
-            bar.opacity(theme::OPACITY_INACTIVE)
-        };
-    }
-
+    // Searching never reshapes the toolbar: the search field stays in its
+    // place and the breadcrumb and navigation actions remain visible.
     bar = bar
         .child(
             super::icon_button(
@@ -512,7 +483,16 @@ fn search_field(
         .center_y()
         .radius(theme::RADIUS_LG)
         .fill(p.surface_inset.ink())
-        .border(1.0, p.border.ink());
+        // An active query keeps the accent border after focus leaves the
+        // field, so the filter state stays visible without reshaping the bar.
+        .border(
+            1.0,
+            if m.query.text.trim().is_empty() {
+                p.border.ink()
+            } else {
+                p.accent.ink()
+            },
+        );
     field = if narrow {
         field
             .grow(1.0)

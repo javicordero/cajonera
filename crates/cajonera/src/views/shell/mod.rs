@@ -1503,51 +1503,56 @@ mod tests {
     }
 
     #[test]
-    fn search_mode_header_replaces_breadcrumbs_and_exits_via_back_and_clear() {
+    fn search_keeps_the_normal_toolbar_and_clear_exits() {
         on_big_stack(|| {
             let mut rt = runtime_with(state_with_files().0);
             rt.state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
             let _ = rt.frame(0.0);
             assert!(
-                rt.find("toolbar/search/exit").is_some(),
-                "search mode mounts the exit back button"
-            );
-            assert!(
-                rt.find("breadcrumbs").is_none(),
-                "the breadcrumb gives way to the search header"
-            );
-            assert!(
-                rt.find("toolbar/search/container").is_some(),
-                "the expanded search field stays mounted"
-            );
-            assert!(
-                rt.find("toolbar/search/recursive").is_some(),
-                "the subfolder toggle stays reachable in search mode"
-            );
-            rt.update(|_, tx| tx.focus("toolbar/search/exit", true));
-            let _ = rt.frame(0.0);
-            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
-            assert!(
-                rt.state.shell.panes[0].toolbar.search.query.text.is_empty(),
-                "the back button exits search and clears the query"
+                rt.find("toolbar/search/exit").is_none(),
+                "searching does not replace the toolbar with an exit-header"
             );
             assert!(
                 rt.find("breadcrumbs").is_some(),
-                "the normal header is restored after exiting"
+                "the breadcrumb stays visible while searching"
             );
-            drop(rt);
-            let mut rt = runtime_with(state_with_files().0);
-            rt.state.shell.panes[0].toolbar.search.query = rune::TextEdit::new("needle".to_owned());
-            let _ = rt.frame(0.0);
-            assert!(rt.find("toolbar/search/clear").is_some());
+            for key in [
+                "toolbar/sidebar",
+                "toolbar/back",
+                "toolbar/forward",
+                "toolbar/up",
+                "toolbar/reload",
+            ] {
+                assert!(
+                    rt.find(key).is_some(),
+                    "the normal toolbar action {key} stays visible while searching"
+                );
+            }
+            assert!(
+                rt.find("toolbar/search/container").is_some(),
+                "the search field stays mounted in its toolbar slot"
+            );
+            assert!(
+                rt.find("toolbar/search/recursive").is_some(),
+                "the subfolder toggle stays reachable while searching"
+            );
+            let field = rt
+                .presented("toolbar/search/container")
+                .expect("search container")
+                .0;
+            assert!(
+                field[2] <= 420.5,
+                "the search field must not expand across the toolbar: {}",
+                field[2]
+            );
             rt.update(|_, tx| tx.focus("toolbar/search/clear", true));
             let _ = rt.frame(0.0);
             press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
             assert!(
                 rt.state.shell.panes[0].toolbar.search.query.text.is_empty(),
-                "the clear button exits search mode too"
+                "the clear button exits the search"
             );
-            assert!(rt.find("toolbar/search/exit").is_none());
+            assert!(rt.find("toolbar/search/clear").is_none());
             assert!(rt.find("breadcrumbs").is_some());
         });
     }
@@ -1619,8 +1624,8 @@ mod tests {
                 "the local filter has no separate results area"
             );
             assert!(
-                rt.find("toolbar/search/exit").is_some(),
-                "the search header still applies to local filtering"
+                rt.find("toolbar/search/exit").is_none() && rt.find("breadcrumbs").is_some(),
+                "local filtering keeps the normal toolbar mounted"
             );
             assert!(
                 rt.elements().iter().any(|element| element
@@ -1654,7 +1659,8 @@ mod tests {
                 true,
             ));
             let mut rt = runtime_with(state);
-            assert!(rt.find("toolbar/search/exit").is_some());
+            assert!(rt.find("search/results").is_some());
+            assert!(rt.find("toolbar/search/exit").is_none());
             // Virtual rows key off the hit path, so drive the same state
             // transition the row press performs.
             rt.update(|s, _| {
@@ -1667,9 +1673,9 @@ mod tests {
             );
             assert!(
                 rt.state.shell.panes[0].toolbar.search.query.text.is_empty(),
-                "the query is cleared so the header is not trapped in search mode"
+                "the query is cleared when opening a result"
             );
-            assert!(rt.find("toolbar/search/exit").is_none());
+            assert!(rt.find("toolbar/search/clear").is_none());
             assert!(rt.find("breadcrumbs").is_some());
         });
     }
