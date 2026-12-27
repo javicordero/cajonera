@@ -199,11 +199,13 @@ pub(super) fn menu_model(kind: CommandMenu, sel: CommandSelection) -> MenuView {
     MenuView { title: None, items }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dropdown_button(
     key: String,
     label: String,
     icon: &'static rune::Icon,
     text_label: Option<String>,
+    enabled: bool,
     compact: bool,
     appearance: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
@@ -212,9 +214,14 @@ fn dropdown_button(
     let h = if compact {
         metrics::TOOLBAR_BUTTON
     } else {
-        32.0
+        35.0
     };
-    let icon_px = if compact { 16.0 } else { 17.0 };
+    let icon_px = if compact { 16.0 } else { 18.0 };
+    let (icon_fg, text_fg, chev_fg) = if enabled {
+        (p.text_secondary, p.text_primary, p.text_muted)
+    } else {
+        (p.text_disabled, p.text_disabled, p.text_disabled)
+    };
     let mut btn = row()
         .key(key)
         .h(h)
@@ -222,20 +229,25 @@ fn dropdown_button(
         .gap(5.0)
         .center_y()
         .radius(theme::RADIUS_SM)
-        .focusable(true)
+        .focusable(enabled)
         .role("button")
         .label(label.clone())
         .help(label)
-        .cursor(rune::Cursor::Pointer)
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(on_press)
-        .child(glyph(icon, icon_px, p.text_secondary.ink()));
-    if let Some(text_label) = text_label {
-        btn = btn.child(txt(text_label, TYPE_BODY_MEDIUM, p.text_primary.ink()));
+        .child(glyph(icon, icon_px, icon_fg.ink()));
+    if enabled {
+        btn = btn
+            .cursor(rune::Cursor::Pointer)
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(on_press);
+    } else {
+        btn = btn.cursor(rune::Cursor::Default).disabled(true);
     }
-    btn.child(glyph(&icons::CHEVRON_DOWN, 11.0, p.text_muted.ink()))
+    if let Some(text_label) = text_label {
+        btn = btn.child(txt(text_label, TYPE_BODY_MEDIUM, text_fg.ink()));
+    }
+    btn.child(glyph(&icons::CHEVRON_DOWN, 11.0, chev_fg.ink()))
 }
 
 fn cmd_button(
@@ -251,9 +263,9 @@ fn cmd_button(
     let size = if compact {
         metrics::TOOLBAR_BUTTON
     } else {
-        32.0
+        35.0
     };
-    let icon_px = if compact { 16.0 } else { 17.0 };
+    let icon_px = if compact { 16.0 } else { 18.0 };
     let fg = if enabled {
         p.text_secondary
     } else {
@@ -288,13 +300,40 @@ pub(super) fn view(
     pane: &PaneView,
     appearance: theme::Appearance,
     narrow: bool,
+    lifted: bool,
 ) -> El {
     let p = appearance.palette();
     let pane_id = pane.id;
     let sel = CommandSelection::of_pane(s, pane_id);
-    let has_selection = sel.count > 0;
-    let single = sel.count == 1;
-    let share_enabled = cfg!(windows) && has_selection;
+    let in_bookmarks = s.bookmarks.active;
+    let in_trash = {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            s.trash.open
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            false
+        }
+    };
+    let in_virtual = in_trash || in_bookmarks;
+    let trash_selected = {
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            if in_trash {
+                super::trash::selected_index(s)
+            } else {
+                None
+            }
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            None::<usize>
+        }
+    };
+    let has_selection = !in_virtual && sel.count > 0;
+    let single = !in_virtual && sel.count == 1;
+    let share_enabled = !in_virtual && cfg!(windows) && sel.count > 0;
     let share_label = if cfg!(windows) {
         t("ops.share")
     } else {
@@ -306,15 +345,21 @@ pub(super) fn view(
         || pane.toolbar.split_active
         || room != crate::views::toolbar::Room::Full;
 
-    let new_key = format!("pane/{pane_id}/command-bar/new");
-    let sort_key = format!("pane/{pane_id}/command-bar/sort");
-    let more_key = format!("pane/{pane_id}/command-bar/more");
+    let bar_prefix = if lifted {
+        "shell/chrome-top/command-bar".to_owned()
+    } else {
+        format!("pane/{pane_id}/command-bar")
+    };
+    let new_key = format!("{bar_prefix}/new");
+    let sort_key = format!("{bar_prefix}/sort");
+    let more_key = format!("{bar_prefix}/more");
 
     let new_btn = dropdown_button(
         "new".to_owned(),
         t("command_bar.new"),
         &icons::PLUS_CIRCLE,
         (!compact).then(|| t("command_bar.new")),
+        !in_virtual,
         compact,
         appearance,
         move |_, tx| {
@@ -333,6 +378,7 @@ pub(super) fn view(
         t("command_bar.sort"),
         &icons::SORT,
         (!compact).then(|| t("command_bar.sort")),
+        !in_bookmarks,
         compact,
         appearance,
         move |_, tx| {
@@ -351,6 +397,7 @@ pub(super) fn view(
         t("command_bar.more"),
         &icons::MORE,
         None,
+        !in_virtual,
         compact,
         appearance,
         move |_, tx| {
@@ -364,9 +411,60 @@ pub(super) fn view(
         },
     );
 
+    let trash_btn = if in_trash {
+        let enabled = trash_selected.is_some();
+        let size = if compact {
+            metrics::TOOLBAR_BUTTON
+        } else {
+            32.0
+        };
+        let icon_px = if compact { 16.0 } else { 17.0 };
+        let fg = if enabled {
+            p.text_secondary
+        } else {
+            p.text_disabled
+        };
+        let mut button = row()
+            .key("trash")
+            .size(size, size)
+            .center()
+            .radius(theme::RADIUS_SM)
+            .focusable(enabled)
+            .role("button")
+            .label(t("ops.delete"))
+            .help(t("ops.delete"))
+            .child(glyph(&icons::TRASH, icon_px, fg.ink()));
+        if let Some(sel) = trash_selected {
+            button = button
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(p.surface_hover.ink())
+                .press_fill(p.surface_active.ink())
+                .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                .on_press(move |s: &mut AppState, _: &mut Tx| {
+                    #[cfg(any(windows, target_os = "linux"))]
+                    super::trash::request_delete(s, sel);
+                    #[cfg(not(any(windows, target_os = "linux")))]
+                    let _ = (s, sel);
+                });
+        } else {
+            button = button.cursor(rune::Cursor::Default).disabled(true);
+        }
+        button
+    } else {
+        cmd_button(
+            "trash",
+            &icons::TRASH,
+            t("ops.trash"),
+            has_selection,
+            compact,
+            appearance,
+            MenuCmd::Trash,
+        )
+    };
+
     let sep = || el().w(1.0).h(20.0).fill(p.border_subtle.ink());
 
-    let bar = row()
+    let mut bar = row()
         .key("command-bar")
         .w_full()
         .h(metrics::COMMAND_BAR)
@@ -401,7 +499,7 @@ pub(super) fn view(
             "paste",
             &icons::PASTE,
             t("ops.paste"),
-            true,
+            !in_virtual,
             compact,
             appearance,
             MenuCmd::Paste,
@@ -424,25 +522,272 @@ pub(super) fn view(
             appearance,
             MenuCmd::Share,
         ))
-        .child(cmd_button(
-            "trash",
-            &icons::TRASH,
-            t("ops.trash"),
-            has_selection,
-            compact,
-            appearance,
-            MenuCmd::Trash,
-        ))
+        .child(trash_btn)
         .child(sep())
         .child(sort_btn)
-        .child(more_btn)
-        .child(el().grow(1.0).min_w(0.0))
-        .child(crate::views::toolbar::trailing_controls(
-            &pane.toolbar,
-            room,
-            compact,
-            appearance,
-        ));
+        .child(more_btn);
+
+    if in_trash {
+        let (trash_count, loading) = {
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                (super::trash::item_count(s), super::trash::is_loading(s))
+            }
+            #[cfg(not(any(windows, target_os = "linux")))]
+            {
+                (0usize, false)
+            }
+        };
+        let btn_h = if compact {
+            metrics::TOOLBAR_BUTTON
+        } else {
+            35.0
+        };
+        let reload_enabled = !loading;
+        let mut reload_btn = row()
+            .key("trash-reload")
+            .h(btn_h)
+            .px(if compact { 8.0 } else { 10.0 })
+            .gap(6.0)
+            .center_y()
+            .radius(theme::RADIUS_SM)
+            .focusable(reload_enabled)
+            .role("button")
+            .label(t("nav.reload"))
+            .help(t("nav.reload"))
+            .child(glyph(
+                &icons::RELOAD,
+                if compact { 15.0 } else { 16.0 },
+                if reload_enabled {
+                    p.text_secondary
+                } else {
+                    p.text_disabled
+                }
+                .ink(),
+            ));
+        if reload_enabled {
+            reload_btn = reload_btn
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(p.surface_hover.ink())
+                .press_fill(p.surface_active.ink())
+                .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                .on_press(|s: &mut AppState, _: &mut Tx| {
+                    #[cfg(any(windows, target_os = "linux"))]
+                    super::trash::reload(s);
+                    #[cfg(not(any(windows, target_os = "linux")))]
+                    let _ = s;
+                });
+        } else {
+            reload_btn = reload_btn.cursor(rune::Cursor::Default).disabled(true);
+        }
+        if !compact {
+            reload_btn = reload_btn.child(txt(
+                t("nav.reload"),
+                TYPE_BODY_MEDIUM,
+                if reload_enabled {
+                    p.text_primary
+                } else {
+                    p.text_disabled
+                }
+                .ink(),
+            ));
+        }
+
+        let empty_enabled = !loading && trash_count > 0;
+        let mut empty_btn = row()
+            .key("trash-empty")
+            .h(btn_h)
+            .px(if compact { 8.0 } else { 10.0 })
+            .gap(6.0)
+            .center_y()
+            .radius(theme::RADIUS_SM)
+            .focusable(empty_enabled)
+            .role("button")
+            .label(t("trash.empty"))
+            .help(t("trash.empty"))
+            .child(glyph(
+                &icons::TRASH,
+                if compact { 15.0 } else { 16.0 },
+                if empty_enabled {
+                    p.text_secondary
+                } else {
+                    p.text_disabled
+                }
+                .ink(),
+            ));
+        if empty_enabled {
+            empty_btn = empty_btn
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(p.surface_hover.ink())
+                .press_fill(p.surface_active.ink())
+                .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                .on_press(|s: &mut AppState, _: &mut Tx| {
+                    #[cfg(any(windows, target_os = "linux"))]
+                    super::trash::request_empty(s);
+                    #[cfg(not(any(windows, target_os = "linux")))]
+                    let _ = s;
+                });
+        } else {
+            empty_btn = empty_btn.cursor(rune::Cursor::Default).disabled(true);
+        }
+        if !compact {
+            empty_btn = empty_btn.child(txt(
+                t("trash.empty"),
+                TYPE_BODY_MEDIUM,
+                if empty_enabled {
+                    p.text_primary
+                } else {
+                    p.text_disabled
+                }
+                .ink(),
+            ));
+        }
+
+        bar = bar.child(sep()).child(reload_btn).child(empty_btn);
+    }
+
+    if in_bookmarks {
+        let btn_h = if compact {
+            metrics::TOOLBAR_BUTTON
+        } else {
+            35.0
+        };
+        let new_col_btn = row()
+            .key("bookmarks/new-collection")
+            .h(btn_h)
+            .px(if compact { 8.0 } else { 10.0 })
+            .gap(6.0)
+            .center_y()
+            .radius(theme::RADIUS_SM)
+            .focusable(true)
+            .role("button")
+            .label(t("bookmarks.new_collection"))
+            .help(t("bookmarks.new_collection"))
+            .cursor(rune::Cursor::Pointer)
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(|s: &mut AppState, _: &mut Tx| {
+                super::bookmarks::open_new_collection_dialog(s);
+            })
+            .child(glyph(
+                &icons::FOLDER,
+                if compact { 15.0 } else { 16.0 },
+                p.text_secondary.ink(),
+            ));
+        let new_col_btn = if !compact {
+            new_col_btn.child(txt(
+                t("bookmarks.new_collection"),
+                TYPE_BODY_MEDIUM,
+                p.text_primary.ink(),
+            ))
+        } else {
+            new_col_btn
+        };
+
+        let add_btn = row()
+            .key("bookmarks/add")
+            .h(btn_h)
+            .px(if compact { 8.0 } else { 10.0 })
+            .gap(6.0)
+            .center_y()
+            .radius(theme::RADIUS_SM)
+            .focusable(true)
+            .role("button")
+            .label(t("bookmarks.add"))
+            .help(t("bookmarks.add"))
+            .cursor(rune::Cursor::Pointer)
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(|s: &mut AppState, _: &mut Tx| {
+                super::bookmarks::open_add_dialog(s);
+            })
+            .child(glyph(
+                &icons::PLUS_CIRCLE,
+                if compact { 15.0 } else { 16.0 },
+                p.text_secondary.ink(),
+            ));
+        let add_btn = if !compact {
+            add_btn.child(txt(
+                t("bookmarks.add"),
+                TYPE_BODY_MEDIUM,
+                p.text_primary.ink(),
+            ))
+        } else {
+            add_btn
+        };
+
+        let bm_layout = s.bookmarks.layout;
+        let seg_btn = |key: &'static str,
+                       ic: &'static rune::Icon,
+                       help: String,
+                       active: bool,
+                       layout: super::bookmarks::BookmarkLayout| {
+            row()
+                .key(key)
+                .size(28.0, 26.0)
+                .center()
+                .radius(5.0)
+                .hover_fill(p.surface_hover.ink())
+                .focusable(true)
+                .role("button")
+                .label(help.clone())
+                .help(help)
+                .cursor(rune::Cursor::Pointer)
+                .focus_ring(1.5, 1.0, p.focus_ring.ink())
+                .on_press(move |s: &mut AppState, _: &mut Tx| s.bookmarks.layout = layout)
+                .child(glyph(
+                    ic,
+                    15.0,
+                    if active {
+                        p.accent.ink()
+                    } else {
+                        p.text_secondary.ink()
+                    },
+                ))
+        };
+        let layout_switch = row()
+            .h(30.0)
+            .px(2.0)
+            .gap(2.0)
+            .center_y()
+            .radius(7.0)
+            .fill(p.surface_overlay.ink())
+            .border(1.0, p.border.ink())
+            .child(seg_btn(
+                "bookmarks/layout/grid",
+                &icons::GRID,
+                t("bookmarks.view.grid"),
+                bm_layout == super::bookmarks::BookmarkLayout::Grid,
+                super::bookmarks::BookmarkLayout::Grid,
+            ))
+            .child(seg_btn(
+                "bookmarks/layout/list",
+                &icons::LIST,
+                t("bookmarks.view.list"),
+                bm_layout == super::bookmarks::BookmarkLayout::List,
+                super::bookmarks::BookmarkLayout::List,
+            ));
+
+        bar = bar
+            .child(sep())
+            .child(new_col_btn)
+            .child(add_btn)
+            .child(el().grow(1.0).min_w(0.0))
+            .child(layout_switch);
+    } else {
+        bar = bar
+            .child(el().grow(1.0).min_w(0.0))
+            .child(crate::views::toolbar::trailing_controls(
+                &pane.toolbar,
+                room,
+                compact,
+                appearance,
+            ));
+    }
+
+    let bar = bar;
 
     if pane.active {
         bar
@@ -559,29 +904,29 @@ mod tests {
                 let _ = rt.frame(0.0);
 
                 for key in [
-                    "pane/0/command-bar",
-                    "pane/0/command-bar/new",
-                    "pane/0/command-bar/cut",
-                    "pane/0/command-bar/copy",
-                    "pane/0/command-bar/paste",
-                    "pane/0/command-bar/rename",
-                    "pane/0/command-bar/share",
-                    "pane/0/command-bar/trash",
-                    "pane/0/command-bar/sort",
-                    "pane/0/command-bar/more",
+                    "shell/chrome-top/command-bar",
+                    "shell/chrome-top/command-bar/new",
+                    "shell/chrome-top/command-bar/cut",
+                    "shell/chrome-top/command-bar/copy",
+                    "shell/chrome-top/command-bar/paste",
+                    "shell/chrome-top/command-bar/rename",
+                    "shell/chrome-top/command-bar/share",
+                    "shell/chrome-top/command-bar/trash",
+                    "shell/chrome-top/command-bar/sort",
+                    "shell/chrome-top/command-bar/more",
                 ] {
                     assert!(rt.presented(key).is_some(), "missing {key}");
                 }
 
-                let bar = rt.presented("pane/0/command-bar").unwrap().0;
-                let more = rt.presented("pane/0/command-bar/more").unwrap().0;
+                let bar = rt.presented("shell/chrome-top/command-bar").unwrap().0;
+                let more = rt.presented("shell/chrome-top/command-bar/more").unwrap().0;
                 assert!(
                     more[0] + more[2] <= bar[0] + bar[2],
                     "more button stays inside command bar: more={more:?} bar={bar:?}"
                 );
 
                 // Click `+ New ⌄` and confirm its dropdown opens anchored right below it.
-                let new_rect = rt.presented("pane/0/command-bar/new").unwrap().0;
+                let new_rect = rt.presented("shell/chrome-top/command-bar/new").unwrap().0;
                 let (cx, cy) = (
                     new_rect[0] + new_rect[2] / 2.0,
                     new_rect[1] + new_rect[3] / 2.0,
@@ -638,9 +983,12 @@ mod tests {
                 };
                 let mut rt = Runtime::new(state, render_shell, (420.0, 760.0), Env::new(true, 1.0));
                 let _ = rt.frame(0.0);
-                let bar = rt.presented("pane/0/command-bar").expect("bar present").0;
+                let bar = rt
+                    .presented("shell/chrome-top/command-bar")
+                    .expect("bar present")
+                    .0;
                 let more = rt
-                    .presented("pane/0/command-bar/more")
+                    .presented("shell/chrome-top/command-bar/more")
                     .expect("more present")
                     .0;
                 assert!(

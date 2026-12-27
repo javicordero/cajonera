@@ -501,6 +501,8 @@ pub struct AppState {
     /// Last window size in logical points seen by the view: it bounds the in-window
     /// context menu and places the native one.
     pub window_size: Cell<(f32, f32)>,
+    /// Leading and trailing insets reserved by the window's integrated titlebar controls.
+    pub chrome_insets: Cell<(f32, f32)>,
     /// Native popup that draws the context menu outside the window.
     pub floating_menu: crate::views::shell::floating_menu::FloatingMenu,
     /// `appearance.icon_size` applied to mounted file views (0 = view default).
@@ -799,6 +801,8 @@ impl AppState {
     pub fn open_path(&mut self, pane: PaneId, path: PathBuf, record: bool) {
         self.bookmarks.active = false;
         self.tags.active_tag = None;
+        #[cfg(any(windows, target_os = "linux"))]
+        crate::views::shell::trash::exit(self);
         let path = nav::normalize_path(&match &self.home {
             Some(home) => nav::expand_home(&path, home),
             None => path,
@@ -1081,10 +1085,22 @@ impl AppState {
         }
         self.shell.panes = panes;
         self.shell.sidebar.width = self.shell.sidebar.resolved_width();
+        let trash_open = {
+            #[cfg(any(windows, target_os = "linux"))]
+            {
+                self.trash.open
+            }
+            #[cfg(not(any(windows, target_os = "linux")))]
+            {
+                false
+            }
+        };
         if self.bookmarks.active {
             self.shell.sidebar.active = Some(self.bookmarks.active_sidebar_row_id());
         } else if let Some(tag_row) = self.tags.active_sidebar_row_id() {
             self.shell.sidebar.active = Some(tag_row);
+        } else if trash_open {
+            self.shell.sidebar.active = Some("trash".into());
         } else if let Some(path) = self
             .active_pane_id()
             .and_then(|id| self.pane(id))

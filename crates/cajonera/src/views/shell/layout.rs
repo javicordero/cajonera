@@ -65,11 +65,45 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             }
         }
     );
+    let chrome = s.chrome_insets.get();
     root = root.child(rune::memo(
         "tab-strip",
-        (&m.tabs, appearance, custom, locale),
-        || tabs::tab_strip(&m.tabs, appearance),
+        (
+            &m.tabs,
+            appearance,
+            custom,
+            locale,
+            chrome.0.to_bits(),
+            chrome.1.to_bits(),
+        ),
+        || tabs::tab_strip(&m.tabs, appearance, chrome),
     ));
+
+    let lift_chrome = m.panes.len() == 1;
+    if lift_chrome && let Some(pane) = m.panes.first() {
+        let id = pane.id;
+        let searching = pane.active && s.search.is_some();
+        let mut chrome_top = col()
+            .key("shell/chrome-top")
+            .w_full()
+            .shrink()
+            .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
+                let room = toolbar::Room::for_width(rect[2]);
+                if s.pane_room.get(&id) != Some(&room) {
+                    s.pane_room.insert(id, room);
+                }
+            })
+            .child(toolbar::toolbar(
+                &pane.toolbar,
+                s.recursive_search,
+                s.pane_room.get(&id).copied().unwrap_or_default(),
+                appearance,
+            ));
+        if !searching {
+            chrome_top = chrome_top.child(command_bar::view(s, pane, appearance, m.narrow, true));
+        }
+        root = root.child(chrome_top);
+    }
 
     let mut body = row().key("shell/body").w_full().grow(1.0).min_h(0.0);
     if !m.sidebar_collapsed && !m.narrow {
@@ -150,14 +184,10 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             appearance,
         ));
     }
-    // Spring-loaded folder cascade panels sit above content but below menus, trash,
+    // Spring-loaded folder cascade panels sit above content but below menus,
     // dialogs and toasts.
     for cascade_panel in cascade::panels(s, appearance) {
         root = root.child(cascade_panel);
-    }
-    #[cfg(any(windows, target_os = "linux"))]
-    if s.trash.open {
-        root = root.child(trash::view(s, appearance));
     }
     if s.clean.open {
         root = root.child(clean::view(s, appearance));
@@ -217,11 +247,22 @@ pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearan
     if s.tags.active_tag.is_some() {
         return main.child(tags::view(s, appearance));
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    if s.trash.open {
+        return main.child(trash::view(s, appearance));
+    }
+    let show_chrome = m.panes.len() != 1;
     if let Some(tab) = s.workspace.active_tab()
         && pane_tree_matches(&tab.root, &m.panes)
     {
         main = main.child(render_pane_node(
-            s, &tab.root, &m.panes, appearance, m.narrow, "root",
+            s,
+            &tab.root,
+            &m.panes,
+            appearance,
+            m.narrow,
+            show_chrome,
+            "root",
         ));
     } else if m.panes.len() >= 2 {
         let mut panes = row().key("panes").w_full().h_full().min_h(0.0);
@@ -229,11 +270,11 @@ pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearan
             if i > 0 {
                 panes = panes.child(split_divider(appearance, "panes"));
             }
-            panes = panes.child(pane_view(s, pane, appearance, m.narrow));
+            panes = panes.child(pane_view(s, pane, appearance, m.narrow, true));
         }
         main = main.child(panes);
     } else if let Some(pane) = m.panes.first() {
-        main = main.child(pane_view(s, pane, appearance, m.narrow));
+        main = main.child(pane_view(s, pane, appearance, m.narrow, show_chrome));
     }
     main
 }
@@ -252,11 +293,12 @@ fn render_pane_node(
     panes: &[PaneView],
     appearance: theme::Appearance,
     narrow: bool,
+    show_chrome: bool,
     path: &str,
 ) -> El {
     match node {
         cajonera_core::PaneNode::Leaf(pane) => match panes.iter().find(|p| p.id == pane.id.0) {
-            Some(pv) => pane_view(s, pv, appearance, narrow),
+            Some(pv) => pane_view(s, pv, appearance, narrow, show_chrome),
             None => el().grow(1.0),
         },
         cajonera_core::PaneNode::Split {
@@ -268,8 +310,24 @@ fn render_pane_node(
             let ratio = cajonera_core::session::clamp_ratio(*ratio);
             let first_path = format!("{path}/0");
             let second_path = format!("{path}/1");
-            let first_el = render_pane_node(s, first, panes, appearance, narrow, &first_path);
-            let second_el = render_pane_node(s, second, panes, appearance, narrow, &second_path);
+            let first_el = render_pane_node(
+                s,
+                first,
+                panes,
+                appearance,
+                narrow,
+                show_chrome,
+                &first_path,
+            );
+            let second_el = render_pane_node(
+                s,
+                second,
+                panes,
+                appearance,
+                narrow,
+                show_chrome,
+                &second_path,
+            );
             let divider_id = if path == "root" {
                 "panes".to_owned()
             } else {
@@ -339,6 +397,13 @@ pub(super) fn split_divider(appearance: theme::Appearance, id: &'static str) -> 
 
 fn split_divider_owned(appearance: theme::Appearance, id: String) -> El {
     let p = appearance.palette();
+    if id == "sidebar" {
+        return el()
+            .key(format!("divider/{id}"))
+            .w(1.0)
+            .h_full()
+            .fill(p.border_subtle.ink());
+    }
     divider_backing(appearance, row())
         .key(format!("divider/{id}"))
         .w(metrics::DIVIDER_HIT)
@@ -382,6 +447,7 @@ pub(super) fn pane_view(
     pane: &PaneView,
     appearance: theme::Appearance,
     narrow: bool,
+    show_chrome: bool,
 ) -> El {
     let p = appearance.palette();
     let id = pane.id;
@@ -445,8 +511,13 @@ pub(super) fn pane_view(
             // Activating swaps an inactive pane's file view for the live one,
             // which would drop the element under the pointer mid-gesture. A
             // primary press there waits for the release (or becomes a drag).
+            let top_chrome = if show_chrome {
+                metrics::TOOLBAR + if searching { 0.0 } else { metrics::COMMAND_BAR }
+            } else {
+                0.0
+            };
             let in_files = button == rune::PointerButton::Primary
-                && press.y > metrics::TOOLBAR + if searching { 0.0 } else { metrics::COMMAND_BAR }
+                && press.y > top_chrome
                 && s.files.contains_key(&cajonera_core::PaneId(id));
             if inside && !(in_files && s.active_pane_id() != Some(cajonera_core::PaneId(id))) {
                 if s.active_pane_id() != Some(cajonera_core::PaneId(id)) {
@@ -471,14 +542,16 @@ pub(super) fn pane_view(
     if is_swap_target {
         view = view.border(2.0, p.accent.ink());
     }
-    view = view.child(toolbar::toolbar(
-        &pane.toolbar,
-        s.recursive_search,
-        s.pane_room.get(&id).copied().unwrap_or_default(),
-        appearance,
-    ));
-    if !searching {
-        view = view.child(command_bar::view(s, pane, appearance, narrow));
+    if show_chrome {
+        view = view.child(toolbar::toolbar(
+            &pane.toolbar,
+            s.recursive_search,
+            s.pane_room.get(&id).copied().unwrap_or_default(),
+            appearance,
+        ));
+        if !searching {
+            view = view.child(command_bar::view(s, pane, appearance, narrow, false));
+        }
     }
     let content = pane_content(s, pane, appearance, narrow);
     let content = if pane.active {
@@ -1643,6 +1716,7 @@ pub(super) fn sidebar_peek(s: &AppState, m: &ShellView, appearance: theme::Appea
                 .key("sidebar-peek/panel")
                 .pin(Some(0.0), Some(0.0), None, Some(0.0))
                 .fill(p.surface.ink())
+                .border_sides([0.0, 1.0, 0.0, 0.0], p.border_subtle.ink())
                 .child(sidebar::sidebar(s, &sb, appearance)),
         )
 }
@@ -1704,13 +1778,13 @@ mod tests {
                     rt.presented("toolbar/views").is_none(),
                     "folded into the menu"
                 );
-                let pane = rt.presented("pane/0").expect("pane").0;
-                let pane_right = pane[0] + pane[2];
+                let bar = rt.presented("shell/chrome-top").expect("chrome top").0;
+                let bar_right = bar[0] + bar[2];
                 for key in ["breadcrumbs-row", "toolbar/overflow"] {
                     let rect = rt.presented(key).expect(key).0;
                     assert!(
-                        rect[0] + rect[2] <= pane_right + 0.5,
-                        "{key} right edge {} past pane right edge {pane_right}",
+                        rect[0] + rect[2] <= bar_right + 0.5,
+                        "{key} right edge {} past bar right edge {bar_right}",
                         rect[0] + rect[2]
                     );
                 }
@@ -1719,8 +1793,8 @@ mod tests {
                     .expect("search field")
                     .0;
                 assert!(
-                    search[2] < 320.0,
-                    "search field must yield instead of overflowing: {}",
+                    search[2] <= 420.5,
+                    "search field must stay within preferred width: {}",
                     search[2]
                 );
             })

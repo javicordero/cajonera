@@ -387,7 +387,8 @@ pub(super) fn trailing_controls(
         .gap(if compact { 2.0 } else { metrics::TOOLBAR_GAP })
         .center_y();
 
-    if !m.narrow && !m.split_active && room == Room::Full {
+    let show_switcher = !m.narrow && !m.split_active && room == Room::Full;
+    if show_switcher {
         controls = controls.child(view_switcher(m, appearance));
         if m.view == ViewMode::Icons {
             controls = controls.child(
@@ -488,6 +489,9 @@ pub(super) fn trailing_controls(
     if m.overflow_open {
         more_btn = more_btn.fill(p.selection.ink());
     }
+    if show_switcher {
+        return controls;
+    }
     controls.child(more_btn)
 }
 
@@ -502,7 +506,7 @@ fn search_field(
 
     let mut field = row()
         .key("toolbar/search/container")
-        .h(32.0)
+        .h(35.0)
         .px(10.0)
         .gap(6.0)
         .center_y()
@@ -514,9 +518,9 @@ fn search_field(
             .grow(1.0)
             .min_w(if room == Room::Minimal { 52.0 } else { 96.0 })
     } else {
-        // Preferred 280pt, but it gives way before the path does, so the
+        // Preferred 420pt, but it gives way before the path does, so the
         // buttons after it stay inside the pane.
-        field.w(280.0).min_w(52.0).shrink_by(100.0)
+        field.w(420.0).min_w(96.0).shrink_by(100.0)
     };
 
     field = field.child(super::glyph(&icons::SEARCH, 12.0, p.text_muted.ink()));
@@ -697,7 +701,7 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
     let p = appearance.palette();
     let on = mode == current;
     let fg = if on { p.accent } else { p.text_secondary };
-    let mut seg = row()
+    row()
         .key(format!("toolbar/view/{}", mode.key()))
         .size(30.0, 26.0)
         .a11y_selected(on)
@@ -712,11 +716,7 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, _: &mut Tx| s.set_view_mode(mode))
-        .child(super::glyph(mode.icon(), 15.0, fg.ink()));
-    if on {
-        seg = seg.fill(p.selection.ink()).border(1.0, p.accent.ink());
-    }
-    seg
+        .child(super::glyph(mode.icon(), 15.0, fg.ink()))
 }
 
 /// Width of the toolbar overflow menu, in points.
@@ -1228,27 +1228,35 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
         .gap(6.0)
         .center_y()
         .child(
-            rune::text_input(&s.shell.overlays.layouts_name, TYPE_BODY.rune())
-                .key("layouts/save-input")
+            row()
+                .key("layouts/save-input/container")
                 .grow(1.0)
                 .min_w(0.0)
                 .h(28.0)
                 .px(8.0)
-                .pt(2.0)
-                .single_line()
+                .center_y()
                 .radius(theme::RADIUS_SM)
                 .fill(p.surface_inset.ink())
                 .border(1.0, p.border.ink())
-                .color(p.text_primary.ink())
-                .placeholder(t("layouts.name_placeholder"), p.text_muted.ink())
-                .label(t("layouts.name_placeholder"))
-                .focus_ring(1.0, 1.0, p.focus_ring.ink())
-                .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.layouts_name))
-                .on_submit(|s: &mut AppState, tx| {
-                    tx.animated();
-                    let name = s.shell.overlays.layouts_name.text.clone();
-                    s.save_current_layout(&name);
-                }),
+                .child(
+                    rune::text_input(&s.shell.overlays.layouts_name, TYPE_BODY.rune())
+                        .key("layouts/save-input")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h(22.0)
+                        .pt(2.0)
+                        .single_line()
+                        .color(p.text_primary.ink())
+                        .placeholder(t("layouts.name_placeholder"), p.text_muted.ink())
+                        .label(t("layouts.name_placeholder"))
+                        .focus_ring(1.0, 1.0, p.focus_ring.ink())
+                        .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.layouts_name))
+                        .on_submit(|s: &mut AppState, tx| {
+                            tx.animated();
+                            let name = s.shell.overlays.layouts_name.text.clone();
+                            s.save_current_layout(&name);
+                        }),
+                ),
         )
         .child(
             row()

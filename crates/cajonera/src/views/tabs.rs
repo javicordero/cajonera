@@ -92,7 +92,7 @@ impl TabStripView {
 }
 
 /// The tab strip, 42px tall with attached tabs and a 1px bottom hairline.
-pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance) -> El {
+pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance, chrome: (f32, f32)) -> El {
     let p = appearance.palette();
     let tabs =
         row()
@@ -144,10 +144,12 @@ pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance) -> El {
         .key("tab-strip")
         .w_full()
         .h(metrics::TAB_STRIP)
-        .px(8.0)
+        .pl(chrome.0 + 8.0)
+        .pr(chrome.1 + 8.0)
         .pt(metrics::TAB_STRIP - metrics::TAB_HEIGHT)
         .gap(2.0)
         .center_y()
+        .window_drag()
         .fill(crate::theme::window_fill(p.surface).ink())
         .child(hairline)
         .child(scroller)
@@ -381,7 +383,7 @@ mod tests {
     fn render(m: TabStripView) -> Runtime<TabStripView> {
         let mut rt = Runtime::new(
             m,
-            |m: &TabStripView, _cx| tab_strip(m, crate::theme::Appearance::Dark),
+            |m: &TabStripView, _cx| tab_strip(m, crate::theme::Appearance::Dark, (0.0, 0.0)),
             (1180.0, 760.0),
             Env::new(true, 1.0),
         );

@@ -936,6 +936,28 @@ pub(super) fn run_menu_cmd_on(
                 super::bookmarks::delete_collection(s, name);
             }
         }
+        MenuCmd::TrashRestore =>
+        {
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(index) = arg.and_then(|v| v.parse::<usize>().ok()) {
+                super::trash::restore(s, index);
+            }
+        }
+        MenuCmd::TrashDelete =>
+        {
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Some(index) = arg.and_then(|v| v.parse::<usize>().ok()) {
+                super::trash::request_delete(s, index);
+            }
+        }
+        MenuCmd::TrashEmpty => {
+            #[cfg(any(windows, target_os = "linux"))]
+            super::trash::request_empty(s);
+        }
+        MenuCmd::TrashReload => {
+            #[cfg(any(windows, target_os = "linux"))]
+            super::trash::reload(s);
+        }
         MenuCmd::ToggleTag => {
             if let Some(tag_id) = arg {
                 let paths = match target {
@@ -958,6 +980,11 @@ pub(super) fn run_menu_cmd_on(
             }
         }
         MenuCmd::SortBy(by) => {
+            #[cfg(any(windows, target_os = "linux"))]
+            if s.trash.open {
+                super::trash::set_sort_by(s, by);
+                return;
+            }
             if let Some(pane) = s.active_pane_id() {
                 let mut sort = s
                     .files
@@ -969,6 +996,11 @@ pub(super) fn run_menu_cmd_on(
             }
         }
         MenuCmd::SortReverse(reverse) => {
+            #[cfg(any(windows, target_os = "linux"))]
+            if s.trash.open {
+                super::trash::set_sort_reverse(s, reverse);
+                return;
+            }
             if let Some(pane) = s.active_pane_id() {
                 let mut sort = s
                     .files
@@ -1336,10 +1368,6 @@ pub(crate) fn poll_terminal_job(s: &mut AppState) -> bool {
 /// Whether a modal or transient owns input, so window-level navigation
 /// (shortcuts and the extra mouse buttons) must stay out of the way.
 fn shortcut_blocked(state: &AppState) -> bool {
-    #[cfg(any(windows, target_os = "linux"))]
-    if state.trash.open {
-        return true;
-    }
     let overlays = &state.shell.overlays;
     state.undo.open
         || overlays.name_dialog.is_some()
@@ -1743,6 +1771,10 @@ pub(super) fn focus_active_tab(state: &AppState, tx: &mut Tx) {
 /// by an element trigger (dialogs, the search panel), so Escape never drops it.
 pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.bookmarks.dismiss_dialog() {
+        return true;
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    if trash::dismiss(state) {
         return true;
     }
     if !state.shell.overlays.window.visible && state.shell.overlays.preferences.take().is_some() {

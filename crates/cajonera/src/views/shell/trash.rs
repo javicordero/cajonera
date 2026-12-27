@@ -1,30 +1,153 @@
-//! The native trash is queried only while its panel is open. Mutations consume
+//! The native trash is queried only while its view is open. Mutations consume
 //! the displayed snapshot; they never empty a newer listing implicitly.
 use super::layout::text_button;
-use super::*;
-use cajonera_core::fsops::bin::{self, Item};
+use super::{MenuCmd, MenuItemView, MenuView, *};
+use crate::views::files::format_size;
+use cajonera_core::fsops::bin::{self, Entry};
 use rune::task::Reply;
 use rune_kit::ScrollBar as _;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirm {
+    Empty,
+    Delete(usize),
+}
+
 pub struct Trash {
     pub open: bool,
-    confirm: bool,
-    items: Vec<Item>,
-    job: Option<Reply<Result<Vec<Item>, String>>>,
+    selected: Option<usize>,
+    confirm: Option<Confirm>,
+    sort_by: cajonera_core::SortBy,
+    sort_reverse: bool,
+    items: Vec<Entry>,
+    job: Option<Reply<Result<Vec<Entry>, String>>>,
     error: Option<String>,
     mutating: bool,
+}
+
+impl Default for Trash {
+    fn default() -> Self {
+        Self {
+            open: false,
+            selected: None,
+            confirm: None,
+            sort_by: cajonera_core::SortBy::Modified,
+            sort_reverse: true,
+            items: Vec::new(),
+            job: None,
+            error: None,
+            mutating: false,
+        }
+    }
 }
 
 enum Action {
     List,
     Restore(usize),
+    Delete(usize),
     Empty,
 }
 
 pub fn open(s: &mut AppState) {
+    super::bookmarks::exit(s);
+    super::tags::exit(s);
     s.trash.open = true;
+    s.trash.selected = None;
+    s.trash.confirm = None;
+    s.shell.sidebar.active = Some("trash".into());
     start(s, Action::List);
+}
+
+pub fn exit(s: &mut AppState) {
+    if !s.trash.open {
+        return;
+    }
+    close(s);
+    if let Some(path) = s
+        .workspace
+        .active_pane()
+        .map(|pane| pane.nav.current.display().to_string())
+    {
+        s.shell.sidebar.active = Some(path);
+    }
+}
+
+pub(super) fn dismiss(s: &mut AppState) -> bool {
+    if !s.trash.open {
+        return false;
+    }
+    if s.trash.confirm.take().is_some() {
+        return true;
+    }
+    exit(s);
+    true
+}
+
+pub(super) fn item_count(s: &AppState) -> usize {
+    s.trash.items.len()
+}
+
+pub(super) fn is_loading(s: &AppState) -> bool {
+    s.trash.job.is_some()
+}
+
+pub(super) fn selected_index(s: &AppState) -> Option<usize> {
+    s.trash.selected.filter(|&i| i < s.trash.items.len())
+}
+
+pub(super) fn restore(s: &mut AppState, index: usize) {
+    start(s, Action::Restore(index));
+}
+
+pub(super) fn request_delete(s: &mut AppState, index: usize) {
+    if index < s.trash.items.len() && s.trash.job.is_none() {
+        s.trash.selected = Some(index);
+        s.trash.confirm = Some(Confirm::Delete(index));
+    }
+}
+
+pub(super) fn request_empty(s: &mut AppState) {
+    if !s.trash.items.is_empty() && s.trash.job.is_none() {
+        s.trash.confirm = Some(Confirm::Empty);
+    }
+}
+
+pub(super) fn reload(s: &mut AppState) {
+    start(s, Action::List);
+}
+
+pub(super) fn set_sort_by(s: &mut AppState, by: cajonera_core::SortBy) {
+    s.trash.sort_by = by;
+    s.trash.selected = None;
+    sort_items(&mut s.trash);
+}
+
+pub(super) fn set_sort_reverse(s: &mut AppState, reverse: bool) {
+    s.trash.sort_reverse = reverse;
+    s.trash.selected = None;
+    sort_items(&mut s.trash);
+}
+
+fn sort_items(trash: &mut Trash) {
+    let by = trash.sort_by;
+    let reverse = trash.sort_reverse;
+    trash.items.sort_unstable_by(|a, b| {
+        let ord = match by {
+            cajonera_core::SortBy::Name => a
+                .item
+                .name
+                .to_string_lossy()
+                .to_lowercase()
+                .cmp(&b.item.name.to_string_lossy().to_lowercase()),
+            cajonera_core::SortBy::Size => {
+                a.size_bytes.unwrap_or(0).cmp(&b.size_bytes.unwrap_or(0))
+            }
+            cajonera_core::SortBy::Modified => a.item.time_deleted.cmp(&b.item.time_deleted),
+            cajonera_core::SortBy::Type => entry_type_label(a).cmp(&entry_type_label(b)),
+        };
+        let ord = ord.then_with(|| a.item.id.cmp(&b.item.id));
+        if reverse { ord.reverse() } else { ord }
+    });
 }
 
 fn close(s: &mut AppState) {
@@ -40,24 +163,35 @@ fn start(s: &mut AppState, action: Action) {
     if trash.job.is_some() {
         return;
     }
-    if matches!(action, Action::Empty) && !trash.confirm {
+    if matches!(action, Action::Empty) && trash.confirm != Some(Confirm::Empty) {
+        return;
+    }
+    if let Action::Delete(index) = action
+        && trash.confirm != Some(Confirm::Delete(index))
+    {
         return;
     }
     let snapshot = std::mem::take(&mut trash.items);
-    trash.confirm = false;
+    trash.selected = None;
+    trash.confirm = None;
     trash.error = None;
     trash.mutating = !matches!(action, Action::List);
     match rune::task::spawn_reply("native-trash", s.wake.clone(), move || {
         match action {
             Action::List => {}
             Action::Restore(index) => {
-                if let Some(item) = snapshot.into_iter().nth(index) {
-                    bin::restore(item)?;
+                if let Some(entry) = snapshot.into_iter().nth(index) {
+                    bin::restore(entry.item)?;
                 }
             }
-            Action::Empty => bin::empty(snapshot)?,
+            Action::Delete(index) => {
+                if let Some(entry) = snapshot.into_iter().nth(index) {
+                    bin::purge_one(entry.item)?;
+                }
+            }
+            Action::Empty => bin::empty(snapshot.into_iter().map(|e| e.item).collect())?,
         }
-        bin::list()
+        bin::list_entries()
     }) {
         Ok(job) => trash.job = Some(job),
         Err(e) => {
@@ -79,6 +213,7 @@ pub fn poll(s: &mut AppState) -> bool {
         Ok(items) => {
             if s.trash.open {
                 s.trash.items = items;
+                sort_items(&mut s.trash);
             }
         }
         Err(error) => {
@@ -92,136 +227,406 @@ pub fn poll(s: &mut AppState) -> bool {
     true
 }
 
+fn open_item_menu(s: &mut AppState, index: usize, point: (f32, f32), trigger: String) {
+    if index >= s.trash.items.len() {
+        return;
+    }
+    s.trash.selected = Some(index);
+    let idx = index.to_string();
+    let items = vec![
+        MenuItemView::new("trash-restore", t("ops.restore"))
+            .action(MenuCmd::TrashRestore)
+            .arg(idx.clone()),
+        MenuItemView::new("trash-delete", t("ops.delete"))
+            .action(MenuCmd::TrashDelete)
+            .arg(idx),
+        MenuItemView::separator(),
+        MenuItemView::new("trash-empty", t("trash.empty")).action(MenuCmd::TrashEmpty),
+        MenuItemView::new("trash-reload", t("nav.reload")).action(MenuCmd::TrashReload),
+    ];
+    s.shell
+        .overlays
+        .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
+}
+
+fn open_background_menu(s: &mut AppState, point: (f32, f32), trigger: String) {
+    let empty = s.trash.items.is_empty();
+    let mut empty_item =
+        MenuItemView::new("trash-empty", t("trash.empty")).action(MenuCmd::TrashEmpty);
+    empty_item.enabled = !empty;
+    let items = vec![
+        empty_item,
+        MenuItemView::new("trash-reload", t("nav.reload")).action(MenuCmd::TrashReload),
+    ];
+    s.shell
+        .overlays
+        .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
+}
+
+fn format_deleted(secs: i64) -> String {
+    match jiff::Timestamp::from_second(secs) {
+        Ok(ts) => ts
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime(if i18n::current() == i18n::Locale::Es {
+                "%d/%m/%Y %H:%M"
+            } else {
+                "%Y-%m-%d %H:%M"
+            })
+            .to_string(),
+        Err(_) => "–".to_owned(),
+    }
+}
+
+fn entry_type_label(entry: &Entry) -> String {
+    let es = i18n::current() == i18n::Locale::Es;
+    if entry.is_dir {
+        return if es {
+            "Carpeta de archivos"
+        } else {
+            "File folder"
+        }
+        .to_owned();
+    }
+    let name = entry.item.name.to_string_lossy();
+    let ext = std::path::Path::new(name.as_ref())
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_uppercase());
+    match ext {
+        Some(ext) if !ext.is_empty() => {
+            if es {
+                format!("Archivo {ext}")
+            } else {
+                format!("{ext} File")
+            }
+        }
+        _ => if es { "Archivo" } else { "File" }.to_owned(),
+    }
+}
+
+fn entry_icon(entry: &Entry, p: &theme::Palette) -> El {
+    if entry.is_dir {
+        return glyph(&icons::FOLDER_SOLID, 16.0, p.accent.ink());
+    }
+    let name = entry.item.name.to_string_lossy();
+    let ext = std::path::Path::new(name.as_ref())
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let icon = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "avif" => &icons::PHOTO,
+        "zip" | "rar" | "7z" | "tar" | "gz" | "bz2" | "xz" => &icons::ARCHIVE,
+        _ => &icons::DOCUMENT,
+    };
+    glyph(icon, 16.0, p.text_secondary.ink())
+}
+
+fn format_entry_size(entry: &Entry) -> String {
+    if let Some(bytes) = entry.size_bytes {
+        format_size(Some(bytes))
+    } else if let Some(count) = entry.entry_count {
+        if i18n::current() == i18n::Locale::Es {
+            if count == 1 {
+                "1 elem.".to_owned()
+            } else {
+                format!("{count} elem.")
+            }
+        } else if count == 1 {
+            "1 item".to_owned()
+        } else {
+            format!("{count} items")
+        }
+    } else {
+        "–".to_owned()
+    }
+}
+
 pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     let p = a.palette();
     let trash = &s.trash;
     let count = trash.items.len();
-    let mut body = col()
+
+    let mut root = col()
         .key("trash")
-        .w(580.0)
-        .padding(20.0)
-        .gap(14.0)
-        .radius(theme::RADIUS_XL)
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .role("dialog")
-        .label(t("trash.title"))
-        .modal(true, close)
-        .child(txt(t("trash.title"), TYPE_HEADING, p.text_primary.ink()));
-    let mut buttons = row().justify_end().gap(10.0);
-    if trash.confirm {
-        body = body
-            .child(txt(
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(p.bg.ink())
+        .role("region")
+        .label(t("trash.title"));
+
+    if let Some(confirm) = trash.confirm {
+        let (title, message, confirm_label) = match confirm {
+            Confirm::Empty => (
                 t("trash.empty_confirm"),
-                TYPE_BODY_MEDIUM,
-                p.text_primary.ink(),
-            ))
-            .child(txt(
                 i18n::plural("trash.empty_message", count as u64),
-                TYPE_BODY,
-                p.danger.ink(),
-            ));
-        buttons = buttons
-            .child(
-                text_button(t("common.cancel"), a, false, |s, _| s.trash.confirm = false)
-                    .key("trash/cancel")
-                    .autofocus()
-                    .default_button(),
-            )
-            .child(
-                text_button(t("trash.empty"), a, false, |s, _| start(s, Action::Empty))
-                    .key("trash/confirm"),
-            );
-    } else {
-        if trash.job.is_some() {
-            body = body.child(txt(t("common.loading"), TYPE_BODY, p.text_muted.ink()));
-        } else if let Some(error) = &trash.error {
-            body = body.child(txt(error.clone(), TYPE_BODY, p.danger.ink()).wrap());
-        } else if count == 0 {
-            body = body.child(txt(t("trash.empty_state"), TYPE_BODY, p.text_muted.ink()));
-        } else {
-            let rows = col()
-                .key("trash/items")
+                t("trash.empty"),
+            ),
+            Confirm::Delete(index) => {
+                let name = trash
+                    .items
+                    .get(index)
+                    .map(|e| e.item.name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let es = i18n::current() == i18n::Locale::Es;
+                let title = if es {
+                    format!("¿Eliminar permanentemente «{name}»?")
+                } else {
+                    format!("Permanently delete “{name}”?")
+                };
+                let msg = if es {
+                    "Esta acción no se puede deshacer.".to_owned()
+                } else {
+                    "This action cannot be undone.".to_owned()
+                };
+                (title, msg, t("ops.delete"))
+            }
+        };
+        root = root.child(
+            row()
+                .key("trash/confirm-bar")
                 .w_full()
-                .growth(GrowthSpec::default())
-                .virtual_rows(
-                    count,
-                    52.0,
-                    |s: &AppState, i| {
-                        s.trash
-                            .items
-                            .get(i)
-                            .map(|item| item.id.to_string_lossy())
-                            .unwrap_or_default()
-                    },
-                    move |s: &AppState, i| {
-                        let Some(item) = s.trash.items.get(i) else {
-                            return row().h(52.0);
-                        };
-                        let origin = item.original_parent.display().to_string();
-                        row()
-                            .w_full()
-                            .h(52.0)
-                            .center_y()
-                            .gap(12.0)
-                            .child(
-                                col()
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .gap(3.0)
-                                    .child(
-                                        txt(
-                                            item.name.to_string_lossy(),
-                                            TYPE_BODY_MEDIUM,
-                                            p.text_primary.ink(),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .child(
-                                        txt(origin.clone(), TYPE_SMALL, p.text_muted.ink())
-                                            .truncate()
-                                            .help(origin),
-                                    ),
-                            )
-                            .child(
-                                text_button(t("ops.restore"), a, false, move |s, _| {
-                                    start(s, Action::Restore(i))
-                                })
-                                .key(format!("trash/restore/{i}")),
-                            )
-                    },
-                );
-            body = body.child(
-                col()
-                    .key("trash/viewport")
-                    .w_full()
-                    .h((count as f32 * 52.0).min(312.0))
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
+                .px(20.0)
+                .py(12.0)
+                .gap(12.0)
+                .center_y()
+                .fill(p.danger.ink().alpha(0.08))
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.danger.ink().alpha(0.25))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(txt(title, TYPE_BODY_MEDIUM, p.text_primary.ink()).truncate())
+                        .child(txt(message, TYPE_SMALL, p.danger.ink())),
+                )
+                .child(
+                    text_button(t("common.cancel"), a, false, |s, _| s.trash.confirm = None)
+                        .key("trash/cancel")
+                        .autofocus()
+                        .default_button(),
+                )
+                .child(
+                    text_button(confirm_label, a, false, move |s, _| match confirm {
+                        Confirm::Empty => start(s, Action::Empty),
+                        Confirm::Delete(index) => start(s, Action::Delete(index)),
                     })
-                    .child(rows)
-                    .scroll_bar_styled(p.scroll_bar_style()),
-            );
-            buttons = buttons.child(
-                text_button(t("trash.empty"), a, false, |s, _| s.trash.confirm = true)
-                    .key("trash/empty"),
-            );
-        }
-        if trash.job.is_none() {
-            buttons = buttons.child(
-                text_button(t("nav.reload"), a, false, |s, _| start(s, Action::List))
-                    .key("trash/reload"),
-            );
-        }
-        buttons = buttons.child(
-            text_button(t("common.close"), a, true, |s, _| close(s))
-                .key("trash/close")
-                .autofocus(),
+                    .key("trash/confirm"),
+                ),
         );
     }
-    el().key("overlay/trash")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG))
-        .child(body.child(buttons))
+
+    if trash.job.is_some() {
+        return root.child(
+            col()
+                .key("trash/loading")
+                .w_full()
+                .grow(1.0)
+                .center()
+                .gap(8.0)
+                .child(txt(t("common.loading"), TYPE_BODY, p.text_muted.ink())),
+        );
+    }
+
+    if let Some(error) = &trash.error {
+        return root.child(
+            col()
+                .key("trash/error")
+                .w_full()
+                .grow(1.0)
+                .center()
+                .gap(12.0)
+                .px(32.0)
+                .child(txt(error.clone(), TYPE_BODY, p.danger.ink()).wrap())
+                .child(
+                    text_button(t("common.retry"), a, false, |s, _| start(s, Action::List))
+                        .key("trash/retry"),
+                ),
+        );
+    }
+
+    if count == 0 {
+        return root.child(
+            col()
+                .key("trash/empty-state")
+                .w_full()
+                .grow(1.0)
+                .center()
+                .gap(10.0)
+                .px(32.0)
+                .on_secondary_press(|s: &mut AppState, press, _| {
+                    open_background_menu(s, (press.x, press.y), "trash/empty-state".into());
+                })
+                .child(glyph(&icons::TRASH, 32.0, p.text_muted.ink()))
+                .child(txt(
+                    t("trash.empty_state"),
+                    TYPE_BODY_MEDIUM,
+                    p.text_muted.ink(),
+                )),
+        );
+    }
+
+    let type_header = if i18n::current() == i18n::Locale::Es {
+        "Tipo de elemento"
+    } else {
+        "Type"
+    };
+    let columns = row()
+        .key("trash/columns")
+        .w_full()
+        .h(34.0)
+        .px(20.0)
+        .gap(12.0)
+        .center_y()
+        .fill(p.surface.ink())
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
+        .child(el().w(20.0).shrink())
+        .child(
+            txt(
+                t("trash.column.name"),
+                TYPE_SMALL_MEDIUM,
+                p.text_muted.ink(),
+            )
+            .grow(1.6)
+            .min_w(0.0)
+            .truncate(),
+        )
+        .child(
+            txt(
+                t("trash.column.origin"),
+                TYPE_SMALL_MEDIUM,
+                p.text_muted.ink(),
+            )
+            .grow(2.2)
+            .min_w(0.0)
+            .truncate(),
+        )
+        .child(
+            txt(
+                t("trash.column.deleted"),
+                TYPE_SMALL_MEDIUM,
+                p.text_muted.ink(),
+            )
+            .w(132.0)
+            .shrink()
+            .truncate(),
+        )
+        .child(
+            txt(
+                t("trash.column.size"),
+                TYPE_SMALL_MEDIUM,
+                p.text_muted.ink(),
+            )
+            .w(88.0)
+            .shrink()
+            .truncate(),
+        )
+        .child(
+            txt(type_header, TYPE_SMALL_MEDIUM, p.text_muted.ink())
+                .w(128.0)
+                .shrink()
+                .truncate(),
+        );
+
+    let row_h = 34.0;
+    let rows = col()
+        .key("trash/items")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            count,
+            row_h,
+            |s: &AppState, i| {
+                s.trash
+                    .items
+                    .get(i)
+                    .map(|entry| entry.item.id.to_string_lossy())
+                    .unwrap_or_default()
+            },
+            move |s: &AppState, i| {
+                let Some(entry) = s.trash.items.get(i) else {
+                    return row().h(row_h);
+                };
+                let is_selected = s.trash.selected == Some(i);
+                let origin = entry.item.original_parent.display().to_string();
+                let deleted = format_deleted(entry.item.time_deleted);
+                let size = format_entry_size(entry);
+                let kind = entry_type_label(entry);
+                let mut item_row = row()
+                    .w_full()
+                    .h(row_h)
+                    .px(20.0)
+                    .gap(12.0)
+                    .center_y()
+                    .hover_fill(p.surface_hover.ink())
+                    .cursor(rune::Cursor::Default)
+                    .on_press(move |s: &mut AppState, _: &mut Tx| {
+                        s.trash.selected = Some(i);
+                    })
+                    .on_secondary_press(move |s: &mut AppState, press, _| {
+                        open_item_menu(s, i, (press.x, press.y), format!("trash/row/{i}"));
+                    })
+                    .child(row().w(20.0).shrink().center().child(entry_icon(entry, &p)))
+                    .child(
+                        txt(
+                            entry.item.name.to_string_lossy(),
+                            TYPE_BODY,
+                            p.text_primary.ink(),
+                        )
+                        .grow(1.6)
+                        .min_w(0.0)
+                        .truncate(),
+                    )
+                    .child(
+                        txt(origin.clone(), TYPE_SMALL, p.text_muted.ink())
+                            .grow(2.2)
+                            .min_w(0.0)
+                            .truncate()
+                            .help(origin),
+                    )
+                    .child(
+                        txt(deleted, TYPE_SMALL, p.text_muted.ink())
+                            .w(132.0)
+                            .shrink()
+                            .truncate(),
+                    )
+                    .child(
+                        txt(size, TYPE_SMALL, p.text_muted.ink())
+                            .w(88.0)
+                            .shrink()
+                            .truncate(),
+                    )
+                    .child(
+                        txt(kind, TYPE_SMALL, p.text_muted.ink())
+                            .w(128.0)
+                            .shrink()
+                            .truncate(),
+                    );
+                if is_selected {
+                    item_row = item_row.fill(p.selection.ink());
+                }
+                item_row
+            },
+        );
+
+    root.child(columns).child(
+        col()
+            .key("trash/viewport")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .on_press(|s: &mut AppState, _: &mut Tx| {
+                s.trash.selected = None;
+            })
+            .on_secondary_press(|s: &mut AppState, press, _| {
+                open_background_menu(s, (press.x, press.y), "trash/viewport".into());
+            })
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(rows)
+            .scroll_bar_styled(p.scroll_bar_style()),
+    )
 }

@@ -1296,6 +1296,8 @@ pub(super) fn menu_surface(
         .radius(theme::RADIUS_LG)
         .fill(p.surface_overlay.ink())
         .border(1.0, p.border.ink())
+        .focusable(true)
+        .autofocus()
         .role("menu");
     if let Some(title) = &menu.title {
         m = m.child(

@@ -2,6 +2,14 @@
 //! deleted versions have identical names and original locations.
 pub use ::trash::TrashItem as Item;
 
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub item: Item,
+    pub is_dir: bool,
+    pub size_bytes: Option<u64>,
+    pub entry_count: Option<usize>,
+}
+
 pub fn list() -> Result<Vec<Item>, String> {
     let mut items = ::trash::os_limited::list().map_err(|e| e.to_string())?;
     items.sort_unstable_by(|a, b| {
@@ -12,8 +20,34 @@ pub fn list() -> Result<Vec<Item>, String> {
     Ok(items)
 }
 
+pub fn list_entries() -> Result<Vec<Entry>, String> {
+    let items = list()?;
+    Ok(items
+        .into_iter()
+        .map(|item| {
+            let (is_dir, size_bytes, entry_count) = match ::trash::os_limited::metadata(&item) {
+                Ok(meta) => match meta.size {
+                    ::trash::TrashItemSize::Bytes(bytes) => (false, Some(bytes), None),
+                    ::trash::TrashItemSize::Entries(count) => (true, None, Some(count)),
+                },
+                Err(_) => (false, None, None),
+            };
+            Entry {
+                item,
+                is_dir,
+                size_bytes,
+                entry_count,
+            }
+        })
+        .collect())
+}
+
 pub fn restore(item: Item) -> Result<(), String> {
     ::trash::os_limited::restore_all([item]).map_err(|e| e.to_string())
+}
+
+pub fn purge_one(item: Item) -> Result<(), String> {
+    ::trash::os_limited::purge_all([item]).map_err(|e| e.to_string())
 }
 
 pub fn empty(snapshot: Vec<Item>) -> Result<(), String> {

@@ -73,7 +73,8 @@ fn main() {
                 report_launch_marks();
             }
         })
-        .app_id("cajonera");
+        .app_id("cajonera")
+        .titlebar(rune::Titlebar::new(views::metrics::TAB_STRIP));
     let handle = app.handle();
     let menus = handle.clone();
     let menus_released = handle.clone();

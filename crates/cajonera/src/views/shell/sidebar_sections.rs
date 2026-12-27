@@ -1410,16 +1410,27 @@ pub(crate) fn open_section_header_menu(
         .arg(target_view_id.clone());
 
     let mut items = Vec::new();
-    let first_key;
-    if let Some(raw) = raw_id(&target_view_id) {
-        first_key = "menu/section-rename";
+    let is_favorites = raw_id(&target_view_id) == Some(FAVORITES_SECTION_ID);
+    let is_bookmarks = target_view_id == "bookmarks";
+    if is_bookmarks {
+        items.push(
+            MenuItemView::new("add-bookmark", t("bookmarks.add")).action(MenuCmd::AddBookmark),
+        );
+        items.push(
+            MenuItemView::new("new-bookmark-collection", t("bookmarks.new_collection"))
+                .action(MenuCmd::NewBookmarkCollection),
+        );
+        items.push(MenuItemView::separator());
+    }
+    if let Some(raw) = raw_id(&target_view_id)
+        && !is_favorites
+    {
         items.push(
             MenuItemView::new("section-rename", t("sidebar.edit_section"))
                 .action(MenuCmd::RenameSidebarSection)
                 .arg(raw.to_owned()),
         );
     } else {
-        first_key = "menu/section-customize";
         items.push(
             MenuItemView::new("section-customize", t("sidebar.customize_section"))
                 .action(MenuCmd::SidebarProperties)
@@ -1440,6 +1451,7 @@ pub(crate) fn open_section_header_menu(
             .arg(target_view_id.clone())
     };
     items.extend([
+        MenuItemView::separator(),
         move_up,
         move_down,
         dock_item,
@@ -1450,7 +1462,9 @@ pub(crate) fn open_section_header_menu(
         MenuItemView::new("sidebar-properties", t("sidebar.properties_menu"))
             .action(MenuCmd::SidebarProperties),
     ]);
-    if let Some(raw) = raw_id(&target_view_id) {
+    if let Some(raw) = raw_id(&target_view_id)
+        && !is_favorites
+    {
         let mut delete = MenuItemView::new("section-delete", t("sidebar.delete_section"))
             .action(MenuCmd::DeleteSidebarSection)
             .arg(raw.to_owned());
@@ -1460,7 +1474,7 @@ pub(crate) fn open_section_header_menu(
     }
 
     let menu = MenuView { title: None, items };
-    tx.focus_when_shown(first_key, true);
+    let _ = tx;
     s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 

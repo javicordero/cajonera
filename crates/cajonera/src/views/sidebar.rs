@@ -8,7 +8,7 @@ use cajonera_core::config::sidebar::SidebarDensity;
 use super::{Ink, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
-use crate::theme::{self, TYPE_BODY, TYPE_CAPTION, TYPE_MICRO};
+use crate::theme::{self, TYPE_BODY, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL_MEDIUM};
 use crate::views::shell::sidebar_sections;
 use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
@@ -353,7 +353,6 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         .px(pad_x)
         .gap(cluster_gap)
         .fill(crate::theme::window_fill(base_surface).ink())
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.border_subtle.ink())
         .role("navigation")
         .label(t("nav.sidebar.label"));
 
@@ -766,12 +765,12 @@ fn section(
         }
     } else {
         if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
-            header = header.child(super::glyph(icon, 12.0, icon_color.ink()));
+            header = header.child(super::glyph(icon, 16.0, icon_color.ink()));
         }
         header = header
             .child(txt(
                 sec.title.to_uppercase(),
-                TYPE_MICRO,
+                TYPE_SMALL_MEDIUM,
                 p.text_muted.ink(),
             ))
             .child(el().grow(1.0));
@@ -780,7 +779,7 @@ fn section(
             header = header.child(
                 row()
                     .key("sidebar/new-section")
-                    .size(16.0, 16.0)
+                    .size(20.0, 20.0)
                     .center()
                     .radius(theme::RADIUS_XS)
                     .hover_group()
@@ -795,7 +794,7 @@ fn section(
                         sidebar_sections::open_new_section_dialog(st, tx);
                     })
                     .child(
-                        super::glyph(&icons::PLUS, 10.0, p.text_muted.ink())
+                        super::glyph(&icons::PLUS, 12.0, p.text_muted.ink())
                             .group_color(p.text_primary.ink()),
                     ),
             );
@@ -807,7 +806,7 @@ fn section(
             } else {
                 &icons::CHEVRON_DOWN
             },
-            10.0,
+            12.0,
             p.text_muted.ink(),
         ));
     }
@@ -1119,12 +1118,16 @@ fn row_view(
                     .unwrap_or(&id);
                 super::shell::bookmarks::exit(s);
                 super::shell::tags::exit(s);
+                #[cfg(any(windows, target_os = "linux"))]
+                super::shell::trash::exit(s);
                 s.navigate(raw.to_owned());
                 return;
             }
             if !disabled {
                 super::shell::bookmarks::exit(s);
                 super::shell::tags::exit(s);
+                #[cfg(any(windows, target_os = "linux"))]
+                super::shell::trash::exit(s);
                 s.navigate(id.clone());
             }
         });
@@ -1170,6 +1173,8 @@ fn row_view(
         )
     } else if active && r.glyph == SidebarGlyph::Folder {
         line.child(super::glyph(&icons::FOLDER_SOLID, 16.0, icon_fg.ink()))
+    } else if active && r.glyph == SidebarGlyph::Bookmark {
+        line.child(super::glyph(&icons::BOOKMARK_SOLID, 16.0, icon_fg.ink()))
     } else {
         line.child(super::glyph(r.glyph.icon(), 16.0, icon_fg.ink()))
     };

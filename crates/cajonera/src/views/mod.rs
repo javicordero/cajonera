@@ -40,9 +40,9 @@ pub mod metrics {
     /// Sidebar row height (compact density).
     pub const SIDEBAR_ROW_COMPACT: f32 = 22.0;
     /// Sidebar section header height.
-    pub const SECTION_HEADER: f32 = 24.0;
+    pub const SECTION_HEADER: f32 = 26.0;
     /// Sidebar section header height (compact density).
-    pub const SECTION_HEADER_COMPACT: f32 = 20.0;
+    pub const SECTION_HEADER_COMPACT: f32 = 22.0;
     /// Sidebar width in icons-only rail mode.
     pub const SIDEBAR_ICON_RAIL: f32 = 52.0;
     /// Tab strip height.
@@ -54,15 +54,15 @@ pub mod metrics {
     /// Tab maximum width.
     pub const TAB_MAX: f32 = 260.0;
     /// Toolbar height, per pane.
-    pub const TOOLBAR: f32 = 48.0;
+    pub const TOOLBAR: f32 = 52.0;
     /// Command bar height, per pane (under the toolbar).
-    pub const COMMAND_BAR: f32 = 44.0;
+    pub const COMMAND_BAR: f32 = 48.0;
     /// Toolbar icon button.
-    pub const TOOLBAR_BUTTON: f32 = 32.0;
+    pub const TOOLBAR_BUTTON: f32 = 34.0;
     /// Breadcrumb row height.
-    pub const BREADCRUMB: f32 = 32.0;
+    pub const BREADCRUMB: f32 = 34.0;
     /// Breadcrumb segment height.
-    pub const SEGMENT: f32 = 28.0;
+    pub const SEGMENT: f32 = 30.0;
     /// Status bar height.
     pub const STATUS: f32 = 26.0;
     /// Preview / inspector width.
@@ -483,6 +483,11 @@ pub mod icons {
         BOOKMARK,
         "bookmark",
         r#"<path d="M4 2.5h8a.8.8 0 0 1 .8.8v10.2L8 10.6l-4.8 2.9V3.3a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        BOOKMARK_SOLID,
+        "bookmark-solid",
+        r#"<path d="M4 2.5h8a.8.8 0 0 1 .8.8v10.2L8 10.6l-4.8 2.9V3.3a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.1" fill="currentColor" stroke-linejoin="round"/>"#
     );
     icon!(
         EXTERNAL_LINK,

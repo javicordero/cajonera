@@ -39,7 +39,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     // ThemeMode::System resolves against it in AppState::appearance.
     state.system_dark.set(cx.system_dark());
     state.window_size.set(cx.window_size());
+    let insets = cx.chrome_insets();
+    state.chrome_insets.set((insets.leading, insets.trailing));
     crate::theme::set_custom(state.active_theme_custom());
+    cx.titlebar_height(crate::views::metrics::TAB_STRIP);
+    cx.caption_color(state.appearance().palette().text_primary.to_rune());
     // Hover enters instantly (Rune's default) and must also leave instantly:
     // a fading-out element would still be dimming while the pointer already
     // hovers the next one when moving fast across rows/buttons.

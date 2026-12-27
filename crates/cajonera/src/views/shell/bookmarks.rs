@@ -16,7 +16,7 @@ use rune::{El, Pixels, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
 
 use super::{MenuCmd, MenuItemView, MenuView};
-use crate::i18n::{self, t, t_args};
+use crate::i18n::{t, t_args};
 use crate::state::AppState;
 use crate::theme::{
     self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL, TYPE_SMALL_MEDIUM,
@@ -187,6 +187,8 @@ pub fn rebuild_section(s: &mut AppState) {
 /// Activate the Bookmarks view when a sidebar row in the Bookmarks section is pressed.
 pub fn activate_sidebar_row(s: &mut AppState, row_id: &str) {
     super::tags::exit(s);
+    #[cfg(any(windows, target_os = "linux"))]
+    super::trash::exit(s);
     s.bookmarks.active = true;
     if let Some(col) = row_id.strip_prefix(ROW_COL_PREFIX) {
         s.bookmarks.selected_collection = Some(col.to_owned());
@@ -607,10 +609,10 @@ fn settings_button(
     let p = appearance.palette();
     let (bg, border, fg, hover) = if primary {
         (
-            p.accent.ink().alpha(0.18),
             p.accent.ink(),
-            p.text_primary.ink(),
-            p.accent.ink().alpha(0.28),
+            p.accent.ink(),
+            p.text_on_accent.ink(),
+            p.accent_hover.ink(),
         )
     } else {
         (
@@ -675,7 +677,6 @@ fn centered_input(
 /// Render the Bookmarks main pane styled consistently with Cajonera's settings panels.
 pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
-    let look = settings_look(appearance);
     let bm = &s.bookmarks;
     let filtered: Vec<Bookmark> = bm
         .library
@@ -688,137 +689,6 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .selected_collection
         .clone()
         .unwrap_or_else(|| t("bookmarks.all"));
-    let count_label = i18n::plural("bookmarks.count", filtered.len() as u64);
-
-    let filter_box = centered_input(
-        "bookmarks/filter/box",
-        rune::text_input(&bm.filter, TYPE_BODY.rune())
-            .key("bookmarks/filter")
-            .placeholder(t("bookmarks.filter_placeholder"), p.text_muted.ink())
-            .label(t("bookmarks.filter_placeholder"))
-            .on_edit(|s: &mut AppState| &mut s.bookmarks.filter),
-        Some(&icons::SEARCH),
-        appearance,
-    )
-    .w(185.0)
-    .min_w(120.0)
-    .shrink();
-
-    let seg_btn = |key: &'static str,
-                   ic: &'static rune::Icon,
-                   help: String,
-                   active: bool,
-                   layout: BookmarkLayout| {
-        row()
-            .key(key)
-            .size(28.0, 26.0)
-            .center()
-            .radius(5.0)
-            .fill(if active {
-                p.accent.ink().alpha(0.18)
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .hover_fill(p.surface_hover.ink())
-            .focusable(true)
-            .role("button")
-            .label(help.clone())
-            .help(help)
-            .focus_ring(1.5, 1.0, p.focus_ring.ink())
-            .on_press(move |s: &mut AppState, _: &mut Tx| s.bookmarks.layout = layout)
-            .child(glyph(
-                ic,
-                14.0,
-                if active {
-                    p.accent.ink()
-                } else {
-                    p.text_secondary.ink()
-                },
-            ))
-    };
-
-    let layout_switch = row()
-        .h(30.0)
-        .px(2.0)
-        .gap(2.0)
-        .center_y()
-        .radius(7.0)
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .child(seg_btn(
-            "bookmarks/layout/grid",
-            &icons::GRID,
-            t("bookmarks.view.grid"),
-            bm.layout == BookmarkLayout::Grid,
-            BookmarkLayout::Grid,
-        ))
-        .child(seg_btn(
-            "bookmarks/layout/list",
-            &icons::LIST,
-            t("bookmarks.view.list"),
-            bm.layout == BookmarkLayout::List,
-            BookmarkLayout::List,
-        ));
-
-    let new_col_btn = settings_button(t("bookmarks.new_collection"), appearance, false, |s, _| {
-        open_new_collection_dialog(s)
-    })
-    .key("bookmarks/new-collection");
-
-    let add_btn = settings_button(t("bookmarks.add"), appearance, true, |s, _| {
-        open_add_dialog(s)
-    })
-    .key("bookmarks/add");
-
-    let back_btn = row()
-        .key("bookmarks/back")
-        .size(30.0, 30.0)
-        .center()
-        .radius(7.0)
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .focusable(true)
-        .role("button")
-        .label(t("bookmarks.back_to_files"))
-        .help(t("bookmarks.back_to_files"))
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(1.5, 1.0, p.focus_ring.ink())
-        .on_press(|s: &mut AppState, _: &mut Tx| exit(s))
-        .child(glyph(&icons::ARROW_LEFT, 14.0, p.text_primary.ink()));
-
-    let header = row()
-        .key("bookmarks/header")
-        .w_full()
-        .px(20.0)
-        .pt(18.0)
-        .pb(12.0)
-        .gap(8.0)
-        .center_y()
-        .child(back_btn)
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .shrink()
-                .child(
-                    rune::text(heading.clone())
-                        .font(rune_settings::TITLE.family(look.family))
-                        .color(look.text)
-                        .truncate(),
-                )
-                .child(
-                    rune_settings::chip()
-                        .fill(p.surface_overlay.ink())
-                        .border(1.0, p.border_subtle.ink())
-                        .child(txt(count_label, TYPE_MICRO, p.text_secondary.ink())),
-                ),
-        )
-        .child(el().grow(1.0))
-        .child(filter_box)
-        .child(layout_switch)
-        .child(new_col_btn)
-        .child(add_btn);
 
     let body = if filtered.is_empty() {
         empty_view(&bm.filter.text, appearance)
@@ -836,7 +706,6 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .h_full()
         .min_h(0.0)
         .fill(theme::window_fill(p.surface).ink())
-        .child(header)
         .child(body)
 }
 
@@ -1415,9 +1284,15 @@ fn bookmark_dialog_overlay(
             appearance,
         ));
 
-    // Quick-pick chips for existing collections aligned under the collection input.
+    // Quick-pick chips for existing collections aligned under the collection input,
+    // plus an inline button to create a new collection from the typed name and keep it selected.
     let existing = s.bookmarks.library.collections_with_counts();
-    if !existing.is_empty() {
+    let typed_col = dialog.collection.text.trim().to_owned();
+    let already_exists = !typed_col.is_empty()
+        && existing
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(&typed_col));
+    {
         let mut pills = row()
             .w_full()
             .px(14.0)
@@ -1463,6 +1338,31 @@ fn bookmark_dialog_overlay(
                             p.text_secondary.ink()
                         },
                     )),
+            );
+        }
+        if !typed_col.is_empty() && !already_exists {
+            let to_create = typed_col.clone();
+            let label = format!("+ {typed_col}");
+            pills = pills.child(
+                rune_settings::chip()
+                    .key("bookmark-dialog/create-collection")
+                    .h(22.0)
+                    .fill(p.accent.ink().alpha(0.14))
+                    .border(1.0, p.accent.ink())
+                    .hover_fill(p.accent.ink().alpha(0.22))
+                    .focusable(true)
+                    .role("button")
+                    .label(label.clone())
+                    .on_press(move |s: &mut AppState, _: &mut Tx| {
+                        if let Ok(clean) = s.bookmarks.library.create_collection(&to_create) {
+                            persist(s);
+                            rebuild_section(s);
+                            if let Some(d) = s.bookmarks.dialog.as_mut() {
+                                d.collection = TextEdit::new(clean);
+                            }
+                        }
+                    })
+                    .child(txt(label, TYPE_MICRO, p.accent.ink())),
             );
         }
         card = card.child(pills);

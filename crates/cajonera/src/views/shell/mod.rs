@@ -196,6 +196,14 @@ pub enum MenuCmd {
     ToggleTag,
     /// Remove the recent folder identified by `target` from Recents.
     RemoveRecent,
+    /// Restore the trash item at index `arg` from the current trash listing.
+    TrashRestore,
+    /// Ask to permanently delete the trash item at index `arg`.
+    TrashDelete,
+    /// Ask to permanently empty the trash.
+    TrashEmpty,
+    /// Reload the trash listing.
+    TrashReload,
     /// Sort the active pane by the given key, preserving direction.
     SortBy(cajonera_core::SortBy),
     /// Change the active pane's sort direction, preserving the key.
@@ -4449,7 +4457,9 @@ mod tests {
                         .expect("the current folder")
                         .target;
                     let search = at("toolbar/search/container").expect("search");
-                    at("toolbar/overflow").expect("overflow");
+                    if at("toolbar/views").is_none() {
+                        at("toolbar/overflow").expect("overflow");
+                    }
                     assert!(
                         right <= search[0],
                         "{width}/{inspector}: {right} {search:?}"
