@@ -200,7 +200,7 @@ Below 680px is not supported (window minimum). At 200% text scaling the layout b
 
 ## 2.5 Search mode
 
-Search replaces the breadcrumb in the active pane's toolbar. Results replace the file view. Esc exits and restores the previous location and selection.
+Search uses the field already in the active pane's toolbar: the field stays in its slot and the breadcrumb and navigation actions stay visible. Results replace the file view. Esc exits and restores the previous location and selection.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -222,7 +222,7 @@ Search replaces the breadcrumb in the active pane's toolbar. Results replace the
 ```
 
 - Field: 320px wide (grows to fill when the toolbar is narrow, shrinks to a 96px minimum when the inspector narrows the pane), height 28px, search icon left, icon-only "Include subfolders" toggle button (folder glyph, `color.accent.muted` fill when pressed, name as hover tooltip) after the icon, clear `×` right.
-- Search mode (design B): with a non-empty query the pane header becomes the search header — a back button (exits search, not history) replaces the breadcrumb and central navigation actions, and the same search field expands to fill the header (same element, so text and caret survive the transform; toggle and clear stay inside it). The clear button and Escape leave search mode the same way, restoring the normal header on the current folder. Opening a result folder also leaves search mode.
+- Active search cue: while the query is non-empty the field keeps its place and size in the toolbar, its border takes the accent color, and `×` stays inside it. The clear button, Escape and opening a result folder end the search and restore the normal listing; the toolbar never reshapes.
 - Debounce: 150 ms (features §6). The search runs on demand in a worker over the current folder (optionally recursive); there is no background indexer in v1.
 - Chips row (32px): the `Include subfolders` toggle lives inside the search field as an icon-only button (see Field above); `Type` and `Modified` filters (multi-choice popovers), plus a `Clear` text button when any filter is active, are later.
 - Match highlight: matched substring on `color.accent.muted` with `color.accent` text; never bold-only.
@@ -914,7 +914,7 @@ Status-bar button: activity icon 12 + count badge (16px pill, `accent.muted` bg,
 
 ## 5.17 Search field and filter chips
 
-**Search field**: 320px wide (flex-grow in narrow), height 28, radius 4, `surface.inset`, 1px border, search icon 14 left, clear `×` right, 13/18. Focus: accent border + ring. While searching: 14px spinner replaces the icon; `Enter` opens the first result; `Esc` clears then exits.
+**Search field**: 320px wide (flex-grow in narrow), height 28, radius 4, `surface.inset`, 1px border (accent when a query is active), search icon 14 left, clear `×` right, 13/18. Focus: accent border + ring. `Enter` opens the first result; `Esc` clears then exits.
 
 **Filter chip**: height 24, radius pill, padding 0 8, gap 4, 12/16 500, 1px border.
 | State | Spec |
