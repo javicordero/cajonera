@@ -1,8 +1,12 @@
 """Unit tests for .github/scripts/release_pipeline.py (stdlib only)."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -128,6 +132,24 @@ class TestToolchainChange(unittest.TestCase):
         old = '[toolchain]\nchannel = "1.99.1"\n'
         new = '[toolchain]\nchannel = "1.100.1"\n'
         self.assertTrue(rp.toolchain_changed("rust-toolchain.toml", old, new))
+
+
+class TestReleaseMetrics(unittest.TestCase):
+    def test_hashes_complete_artifact(self):
+        data = bytes(range(256)) * 4096 + b"last block"
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "dist"
+            dist.mkdir()
+            (dist / "test.bin").write_bytes(data)
+            result = subprocess.check_output([
+                sys.executable, str(SCRIPT_PATH), "record-metrics",
+                "--job", "build", "--os", "ubuntu-22.04", "--profile", "release",
+                "--shared-key", "release-v2", "--cache-state", "exact",
+                "--dist-dir", str(dist),
+            ], cwd=tmp, text=True)
+        self.assertEqual(json.loads(result.splitlines()[0])["dist_sha256"], {
+            "test.bin": hashlib.sha256(data).hexdigest(),
+        })
 
 
 class TestCacheClassification(unittest.TestCase):

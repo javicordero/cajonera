@@ -28,9 +28,11 @@ def main():
     artifact = args.output / f"{args.target}.bin"
     if args.binary.resolve() != artifact.resolve():
         shutil.copyfile(args.binary, artifact)
+    digest = hashlib.sha256()
     with artifact.open("rb") as src:
-        sha = hashlib.file_digest(src, "sha256").hexdigest()
-    data = f"{args.target}\n{args.version}\n{size}\n{sha}\n".encode("ascii")
+        for chunk in iter(lambda: src.read(1024 * 1024), b""):
+            digest.update(chunk)
+    data = f"{args.target}\n{args.version}\n{size}\n{digest.hexdigest()}\n".encode("ascii")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "manifest"
         path.write_bytes(data)
