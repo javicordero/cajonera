@@ -517,7 +517,11 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
             } else {
                 metrics::SIDEBAR_PADDING
             })
-            .gap(5.0)
+            .gap(if density == SidebarDensity::Compact {
+                6.0
+            } else {
+                metrics::SIDEBAR_PADDING
+            })
             .center_y()
             .radius(theme::RADIUS_SM)
             .hover_group()
@@ -540,8 +544,10 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         } else {
             new_btn = new_btn
                 .child(
-                    super::glyph(&icons::PLUS, 11.0, p.text_muted.ink())
-                        .group_color(p.text_primary.ink()),
+                    row().size(16.0, 16.0).center().child(
+                        super::glyph(&icons::PLUS, 11.0, p.text_muted.ink())
+                            .group_color(p.text_primary.ink()),
+                    ),
                 )
                 .child(
                     txt(
@@ -710,7 +716,11 @@ fn section(
         } else {
             metrics::SIDEBAR_PADDING
         })
-        .gap(5.0)
+        .gap(if density == SidebarDensity::Compact {
+            6.0
+        } else {
+            metrics::SIDEBAR_PADDING
+        })
         .center_y()
         .radius(theme::RADIUS_SM)
         .focusable(true)
@@ -766,6 +776,8 @@ fn section(
     } else {
         if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
             header = header.child(super::glyph(icon, 16.0, icon_color.ink()));
+        } else {
+            header = header.child(el().w(16.0).h(16.0));
         }
         header = header
             .child(txt(
@@ -1156,15 +1168,15 @@ fn row_view(
 
     if icons_only {
         line = line.center();
-    } else {
-        line = line.child(el().w(2.0).h(16.0).radius(1.0).fill(if active {
-            p.accent.ink()
-        } else {
-            rune::Color {
-                a: 0.0,
-                ..p.surface.ink()
-            }
-        }));
+    } else if active {
+        let top = ((row_h - 16.0) / 2.0).max(0.0);
+        line = line.child(
+            el().pin(Some(0.0), Some(top), None, None)
+                .w(2.0)
+                .h(16.0)
+                .radius(1.0)
+                .fill(p.accent.ink()),
+        );
     }
     line = if let Some(RowIcon(pixels)) = &r.custom_icon {
         line.child(
