@@ -564,10 +564,20 @@ mod tests {
 
         let mut tx = rune::Tx::default();
         let mut label = String::new();
-        for _ in 0..300 {
+        // Smart scanning can emit partial results across its 400 + 800 + 2000 ms
+        // phases, so wait for a settled non-partial result with a bounded margin.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
             let _ = poll(&mut state, &mut tx);
             label = state.folder_sizes.label(&sub);
-            if label != "–" && label != "…" {
+            let done = state
+                .folder_sizes
+                .values
+                .get(&sub)
+                .is_some_and(|total| !total.partial)
+                && state.folder_sizes.pending.is_none()
+                && state.folder_sizes.running.is_empty();
+            if done {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
