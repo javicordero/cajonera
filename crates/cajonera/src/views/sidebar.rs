@@ -1018,7 +1018,7 @@ fn section(
                 row()
                     .key(format!("sidebar/section/{}/empty", sec.id))
                     .h(row_h)
-                    .px(metrics::SIDEBAR_PADDING)
+                    .px(metrics::SIDEBAR_PADDING + 12.0)
                     .center_y()
                     .radius(theme::RADIUS_MD)
                     .child(txt(t(empty_key), TYPE_CAPTION, p.text_muted.ink())),
@@ -1082,7 +1082,7 @@ fn row_view(
         .px(if icons_only {
             0.0
         } else {
-            metrics::SIDEBAR_PADDING
+            metrics::SIDEBAR_PADDING + 12.0
         })
         .gap(if icons_only {
             0.0
@@ -1171,7 +1171,7 @@ fn row_view(
     } else if active {
         let top = ((row_h - 16.0) / 2.0).max(0.0);
         line = line.child(
-            el().pin(Some(0.0), Some(top), None, None)
+            el().pin(Some(12.0), Some(top), None, None)
                 .w(2.0)
                 .h(16.0)
                 .radius(1.0)
