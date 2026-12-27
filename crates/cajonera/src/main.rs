@@ -74,7 +74,7 @@ fn main() {
             }
         })
         .app_id("cajonera")
-        .titlebar(rune::Titlebar::new(views::metrics::TAB_STRIP));
+        .titlebar(rune::Titlebar::new(views::metrics::TAB_STRIP).own_frame(true));
     let handle = app.handle();
     let menus = handle.clone();
     let menus_released = handle.clone();
