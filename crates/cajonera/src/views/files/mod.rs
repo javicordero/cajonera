@@ -421,6 +421,16 @@ impl FilesState {
         self.thumbs.borrow_mut().get(key).map(Thumbnail)
     }
 
+    /// Drops the cached path-to-thumbnail mapping for a single changed path so
+    /// only that entry is re-requested on the next thumbnail scan.
+    pub fn invalidate_thumb(&mut self, path: &Path) {
+        let removed_key = self.thumb_keys.remove(path).is_some();
+        let removed_req = self.thumb_requested.remove(path);
+        if removed_key || removed_req {
+            self.visible_dirty = true;
+        }
+    }
+
     /// Switches view mode; the shared selection is untouched.
     pub fn set_mode(&mut self, mode: ViewMode) {
         if self.mode == ViewMode::Columns && mode != ViewMode::Columns {
@@ -741,6 +751,10 @@ pub struct FilesPane {
     actions: Vec<FilesAction>,
     /// Listing generation the current listing was streamed for.
     stream_generation: Option<Generation>,
+    /// Staging buffer for a same-directory refresh so the visible listing,
+    /// scroll position and thumbnails stay intact until the sorted result
+    /// arrives and swaps in atomically.
+    refresh_listing: Option<Vec<FileEntry>>,
 }
 
 /// Thumbnail requests one scan may queue (covers a full 1080p/1440p icon grid).
@@ -803,6 +817,7 @@ impl FilesPane {
         self.entries = Vec::new();
         self.omitted.clear();
         self.stream_generation = None;
+        self.refresh_listing = None;
         self.files.columns.clear();
         self.files.selection.invalidate();
         *self.files.thumbs.get_mut() = ThumbCacheUi::default();
@@ -847,7 +862,14 @@ impl FilesPane {
     }
 
     pub fn finish_stream(&mut self) {
+        if self.refresh_listing.is_some() {
+            return;
+        }
         self.stream_generation = None;
+        self.prune_after_stream();
+    }
+
+    fn prune_after_stream(&mut self) {
         let before = self.omitted.len();
         let listing = &self.listing;
         self.omitted
@@ -855,14 +877,72 @@ impl FilesPane {
         if self.omitted.len() != before {
             self.refilter();
         }
+        if !self.files.thumb_keys.is_empty() || !self.files.thumb_requested.is_empty() {
+            let live: HashSet<&Path> = self
+                .listing
+                .iter()
+                .map(|entry| entry.path.as_path())
+                .collect();
+            self.files
+                .thumb_keys
+                .retain(|path, _| live.contains(path.as_path()));
+            self.files
+                .thumb_requested
+                .retain(|path| live.contains(path.as_path()));
+        }
         self.files.selection.retain_entries(&self.listing);
         if !self.use_listing {
             self.files.selection.retain_visible(&self.entries);
         }
     }
 
+    /// Starts a buffered same-directory refresh: incoming batches and metadata
+    /// accumulate off-screen until [`Self::apply_order`] swaps the sorted
+    /// listing in atomically, preventing empty-frame flashes and scroll resets.
+    pub fn begin_refresh(&mut self, generation: Generation) {
+        if self.stream_generation == Some(generation) && self.refresh_listing.is_some() {
+            return;
+        }
+        self.stream_generation = Some(generation);
+        self.refresh_listing = Some(Vec::with_capacity(self.listing.len()));
+    }
+
+    /// Whether a same-directory refresh is currently buffering off-screen.
+    pub fn is_refreshing(&self) -> bool {
+        self.refresh_listing.is_some()
+    }
+
+    /// Discards an in-flight buffered refresh (e.g. on `ListingFailed`).
+    pub fn cancel_refresh(&mut self) {
+        self.refresh_listing = None;
+        self.stream_generation = None;
+    }
+
+    /// Invalidates the cached thumbnail for a single path (e.g. modified or
+    /// renamed by the watcher or an operation) without flashing the rest of the
+    /// directory.
+    pub fn invalidate_thumb(&mut self, path: &Path) {
+        self.files.invalidate_thumb(path);
+    }
+
     // Metadata always precedes ListingDone; only completed listings are sorted.
     pub fn update_metadata(&mut self, updates: Vec<cajonera_core::MetaUpdate>) {
+        if let Some(pending) = &mut self.refresh_listing {
+            for update in updates {
+                if let Some(entry) = pending.get_mut(update.id as usize)
+                    && entry.id == update.id
+                {
+                    entry.size = update.size;
+                    entry.modified = update.modified;
+                    entry.mime = update.mime;
+                    if let Some(icon) = update.icon {
+                        entry.icon = icon;
+                    }
+                    entry.meta = update.meta;
+                }
+            }
+            return;
+        }
         self.files.selection.invalidate();
         self.files.visible_dirty = true;
         let mut mime_changed = false;
@@ -903,6 +983,38 @@ impl FilesPane {
     /// Apply a worker permutation in place. IDs are dense within one listing;
     /// positions, unlike IDs, change on every sort.
     pub fn apply_order(&mut self, order: &[u32]) -> bool {
+        if let Some(mut pending) = self.refresh_listing.take() {
+            self.stream_generation = None;
+            if order.len() == pending.len()
+                && !pending.iter().map(|e| e.id).eq(order.iter().copied())
+            {
+                let mut positions = vec![0; order.len()];
+                let mut valid = true;
+                for (i, entry) in pending.iter().enumerate() {
+                    if let Some(pos) = positions.get_mut(entry.id as usize) {
+                        *pos = i;
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+                if valid {
+                    for (i, &id) in order.iter().enumerate() {
+                        if let Some(&j) = positions.get(id as usize) {
+                            positions[pending[i].id as usize] = j;
+                            pending.swap(i, j);
+                        }
+                    }
+                }
+            }
+            self.listing = pending;
+            self.files.selection.invalidate();
+            self.files.entries_changed();
+            self.refilter();
+            self.prune_after_stream();
+            self.files.visible_dirty = true;
+            return true;
+        }
         if order.len() != self.listing.len()
             || self.listing.iter().map(|e| e.id).eq(order.iter().copied())
         {
@@ -946,6 +1058,7 @@ impl FilesPane {
             omitted: HashSet::new(),
             actions: Vec::new(),
             stream_generation: None,
+            refresh_listing: None,
         }
     }
 
@@ -977,6 +1090,7 @@ impl FilesPane {
         // Thumbnails belong to the directory being left: drop the bytes and the
         // path/key correlations instead of letting a closed scope stay resident.
         self.stream_generation = None;
+        self.refresh_listing = None;
         *self.files.thumbs.get_mut() = ThumbCacheUi::default();
         self.files.thumb_keys.clear();
         self.files.thumb_pending.clear();
@@ -1012,20 +1126,20 @@ impl FilesPane {
     /// (it is path-keyed); the row version is bumped because the row list shrank.
     pub fn begin_stream(&mut self, generation: Generation) {
         self.files.selection.invalidate();
-        if self.stream_generation == Some(generation) {
+        if self.stream_generation == Some(generation) && self.refresh_listing.is_none() {
             return;
         }
         self.stream_generation = Some(generation);
+        self.refresh_listing = None;
         self.use_listing = true;
         self.listing.clear();
         self.entries.clear();
         self.files.visible = 0..0;
         self.files.visible_dirty = true;
-        // A watcher refresh can replace an image at the same path. Ask the
-        // host for a fresh metadata key before showing the cached pixels.
-        self.files.thumb_keys.clear();
-        self.files.thumb_pending.clear();
-        self.files.thumb_requested.clear();
+        // Keep cached thumbnails across same-directory refreshes so unchanged
+        // files do not flash back to generic placeholders; changed paths are
+        // invalidated individually and vanished paths are pruned in
+        // `finish_stream`.
         self.files.entries_changed();
     }
 
@@ -1036,6 +1150,10 @@ impl FilesPane {
     /// so Rune's append-only fast path stays enabled. Selection is path-keyed, so it
     /// survives; with a filter the cursor is kept on a visible row.
     pub fn append_entries(&mut self, entries: Vec<FileEntry>) {
+        if let Some(pending) = &mut self.refresh_listing {
+            pending.extend(entries);
+            return;
+        }
         self.files.selection.invalidate();
         if entries.is_empty() {
             return;
@@ -2818,8 +2936,15 @@ mod tests {
             ThumbKey(9),
             TEST_PNG_1X1,
         ));
+        // A same-directory re-list keeps cached thumbnails for unchanged files
+        // so they do not flash back to placeholders on paste/undo/watcher events.
         pane.begin_stream(Generation(44));
         pane.append_entries(vec![entry.clone()]);
+        pane.finish_stream();
+        assert!(pane.files().thumbnail(&entry).is_some());
+
+        // Invalidating the specific changed path drops only that entry's thumb.
+        pane.invalidate_thumb(&entry.path);
         assert!(pane.files().thumbnail(&entry).is_none());
     }
 

@@ -439,8 +439,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             let Some(files) = state.files.get_mut(&pane) else {
                 return false;
             };
+            let refreshing = files.is_refreshing();
             files.update_metadata(updates);
-            true
+            !refreshing
         }
         UiEvent::Sorted {
             pane,
@@ -455,6 +456,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 .get_mut(&pane)
                 .is_some_and(|files| files.apply_order(&order));
             let dirs_sorted = state.apply_folder_size_sort(pane);
+            if applied {
+                state.refresh_pane_content(pane);
+            }
             applied || dirs_sorted
         }
         UiEvent::ListingDone {
@@ -465,6 +469,10 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             if state.pane_generations.get(&pane) != Some(&generation) {
                 return false;
             }
+            let refreshing = state
+                .files
+                .get(&pane)
+                .is_some_and(crate::views::files::FilesPane::is_refreshing);
             if let Some(pane_state) = state.pane_mut(pane) {
                 pane_state.dir.state = ListingState::Complete;
                 pane_state.dir.stats = stats;
@@ -473,7 +481,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 files.finish_stream();
             }
             crate::folder_sizes::remember(state, pane, stats);
-            state.refresh_pane_content(pane);
+            if !refreshing {
+                state.refresh_pane_content(pane);
+            }
             // The display order is authoritative: read_dir order is not sorted.
             let sort = state
                 .pane(pane)
@@ -486,7 +496,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             });
             // Thumbnails for the visible window are requested in poll() after
             // the drain, once the mounted view has the final entries.
-            true
+            !refreshing
         }
         UiEvent::ListingFailed {
             pane,
@@ -501,6 +511,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 pane_state.dir.error = Some(error.clone());
             }
             if let Some(files) = state.files.get_mut(&pane) {
+                files.cancel_refresh();
                 files.finish_stream();
             }
             state.refresh_pane_content(pane);
@@ -513,12 +524,19 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 FsEvent::Created(p) | FsEvent::Modified(p) | FsEvent::Removed(p) => {
                     state.folder_sizes.changed(&p);
                     state.folder_highlights.invalidate_path(pane, &p);
+                    if let Some(files) = state.files.get_mut(&pane) {
+                        files.invalidate_thumb(&p);
+                    }
                 }
                 FsEvent::Renamed { from, to } => {
                     state.folder_sizes.changed(&from);
                     state.folder_sizes.changed(&to);
                     state.folder_highlights.invalidate_path(pane, &from);
                     state.folder_highlights.invalidate_path(pane, &to);
+                    if let Some(files) = state.files.get_mut(&pane) {
+                        files.invalidate_thumb(&from);
+                        files.invalidate_thumb(&to);
+                    }
                 }
                 FsEvent::Rescan | FsEvent::Overflow => {
                     state.folder_sizes.changed(&path);
@@ -599,6 +617,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             if let Some(roots) = state.op_roots.get(&outcome.id.0) {
                 for root in roots {
                     state.folder_sizes.changed(root);
+                    for files in state.files.values_mut() {
+                        files.invalidate_thumb(root);
+                    }
                 }
             } else {
                 state.folder_sizes.invalidate();
@@ -807,6 +828,12 @@ fn apply_listing_batch(
     entries: Vec<cajonera_core::FileEntry>,
 ) -> bool {
     if state.pane_generations.get(&pane) != Some(&generation) {
+        return false;
+    }
+    if let Some(files) = state.files.get_mut(&pane)
+        && files.is_refreshing()
+    {
+        files.append_entries(entries);
         return false;
     }
     let Some(pane_state) = state.pane_mut(pane) else {

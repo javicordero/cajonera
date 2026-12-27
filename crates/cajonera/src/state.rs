@@ -767,9 +767,11 @@ impl AppState {
         let switched = files.location() != Some(path.as_path());
         if switched {
             files.change_directory(path.clone(), Vec::new());
+            files.begin_stream(generation);
+            files.set_listing(ListingUi::Loading);
+        } else {
+            files.begin_refresh(generation);
         }
-        files.begin_stream(generation);
-        files.set_listing(ListingUi::Loading);
         if switched {
             self.folder_highlights.clear_hover();
             if let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
@@ -781,9 +783,11 @@ impl AppState {
         if let Some(state) = self.pane_mut(pane) {
             state.dir.path = path.clone();
             state.dir.generation = generation;
-            state.dir.state = ListingState::Loading;
+            if switched {
+                state.dir.state = ListingState::Loading;
+                state.dir.stats = Default::default();
+            }
             state.dir.error = None;
-            state.dir.stats = Default::default();
             state.dir.show_hidden = show_hidden;
         }
         self.send(Command::ListDir {
