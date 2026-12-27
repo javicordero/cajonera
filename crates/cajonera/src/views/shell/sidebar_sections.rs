@@ -794,7 +794,7 @@ pub(crate) fn update_folder_preview(
     target_view_id: &str,
     source_view_id: Option<String>,
     moving_paths: Vec<PathBuf>,
-    point_y: f32,
+    slot: usize,
 ) -> bool {
     let Some(raw) = raw_id(target_view_id) else {
         return false;
@@ -819,29 +819,18 @@ pub(crate) fn update_folder_preview(
         return false;
     }
 
-    for path in &normalized_moving {
-        if !current.iter().any(|p| p == path) {
-            current.push(path.clone());
-        }
-    }
-    let mut extracted = Vec::new();
-    for path in &normalized_moving {
-        if let Some(pos) = current.iter().position(|p| p == path) {
-            extracted.push(current.remove(pos));
-        }
-    }
-    if extracted.is_empty() {
-        return false;
-    }
-
-    let slot = (((point_y - crate::views::metrics::SECTION_HEADER - 1.0)
-        / (crate::views::metrics::SIDEBAR_ROW + 1.0))
-        .floor() as isize)
-        .max(0) as usize;
-    let index = slot.min(current.len());
-    current.splice(index..index, extracted);
+    // The line tracks the original rows. Discount pins above it that
+    // will be removed before the dragged block is inserted.
+    let slot = slot.min(current.len());
+    let index = current[..slot]
+        .iter()
+        .filter(|p| !normalized_moving.contains(p))
+        .count();
+    current.retain(|p| !normalized_moving.contains(p));
+    current.splice(index..index, normalized_moving.iter().cloned());
 
     let next = PinnedDragPreview {
+        slot,
         source_section: source_view_id,
         target_section: target_view_id.to_owned(),
         moving_ids: normalized_moving
@@ -1532,42 +1521,6 @@ pub(crate) fn open_section_row_menu(
     s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
 }
 
-/// Build the sidebar row list for a section, honoring any active pinned-folder drag preview.
-pub(crate) fn preview_rows_for_section(
-    s: &AppState,
-    sec: &sidebar::SidebarSectionView,
-) -> Vec<sidebar::SidebarRowView> {
-    let Some(preview) = &s.shell.sidebar.pinned_drag_preview else {
-        return sec.rows.clone();
-    };
-    if preview.target_section == sec.id {
-        return preview
-            .target_order
-            .iter()
-            .map(|id| {
-                sec.rows
-                    .iter()
-                    .find(|r| &r.id == id)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        let mut rows = folder_rows_with_aliases(s, &[PathBuf::from(id)]);
-                        apply_custom_icons(s, &mut rows);
-                        rows.remove(0)
-                    })
-            })
-            .collect();
-    }
-    if preview.source_section.as_deref() == Some(sec.id.as_str()) {
-        return sec
-            .rows
-            .iter()
-            .filter(|r| !preview.moving_ids.contains(&r.id))
-            .cloned()
-            .collect();
-    }
-    sec.rows.clone()
-}
-
 /// Ensure a row's glyph matches its kind when building sample/preview rows.
 #[allow(dead_code)]
 fn _folder_glyph() -> SidebarGlyph {
@@ -1682,7 +1635,7 @@ mod tests {
             &target_view,
             Some(fav_view),
             vec![dir.clone()],
-            40.0,
+            0,
         ));
         persist_folder_preview(&mut s);
 
@@ -1707,7 +1660,40 @@ mod tests {
     }
 
     #[test]
-    fn folder_preview_hides_source_row_during_cross_section_drag() {
+    fn sidebar_line_accounts_for_source_above_destination() {
+        let root = temp_root("marker");
+        let paths = ["a", "b", "c"].map(|name| root.join(name));
+        for path in &paths {
+            fs::create_dir_all(path).unwrap();
+        }
+        let mut s = state_with_config(&root);
+        add_folders(&mut s, FAVORITES_SECTION_ID, &paths);
+        let id = view_id(FAVORITES_SECTION_ID);
+        for slot in [2, 3] {
+            assert!(update_folder_preview(
+                &mut s,
+                &id,
+                Some(id.clone()),
+                vec![paths[0].clone()],
+                slot
+            ));
+            let preview = s.shell.sidebar.pinned_drag_preview.as_ref().unwrap();
+            assert_eq!(preview.slot, slot);
+            assert_eq!(
+                preview.target_order[slot - 1],
+                paths[0].display().to_string()
+            );
+        }
+        persist_folder_preview(&mut s);
+        assert_eq!(
+            section_paths(&s, FAVORITES_SECTION_ID),
+            [paths[1].clone(), paths[2].clone(), paths[0].clone()]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folder_preview_preserves_saved_rows_until_drop() {
         let root = temp_root("preview");
         let dir = root.join("beta");
         fs::create_dir_all(&dir).unwrap();
@@ -1722,7 +1708,7 @@ mod tests {
             &target_view,
             Some(fav_view.clone()),
             vec![dir.clone()],
-            40.0,
+            0,
         );
         let fav_sec = s
             .shell
@@ -1738,8 +1724,12 @@ mod tests {
             .iter()
             .find(|sec| sec.id == target_view)
             .unwrap();
-        assert!(preview_rows_for_section(&s, fav_sec).is_empty());
-        assert_eq!(preview_rows_for_section(&s, work_sec).len(), 1);
+        assert_eq!(fav_sec.rows.len(), 1);
+        assert!(work_sec.rows.is_empty());
+        assert_eq!(
+            s.shell.sidebar.pinned_drag_preview.as_ref().unwrap().slot,
+            0
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -124,7 +124,9 @@ pub struct PinnedDragPreview {
     pub source_section: Option<String>,
     /// Section view id currently hovered.
     pub target_section: String,
-    /// Path strings being moved (hidden in `source_section` when crossing sections).
+    /// Insertion boundary in the original list.
+    pub slot: usize,
+    /// Path strings being moved.
     pub moving_ids: Vec<String>,
     /// Temporary row id order for `target_section`.
     pub target_order: Vec<String>,
@@ -145,6 +147,8 @@ pub struct SidebarView {
     pub capacity: Option<CapacityHint>,
     /// Section view id currently highlighted for an external OS folder drop.
     pub drop_hover_section: Option<String>,
+    /// Window scale for the physical-pixel insertion marker.
+    pub drop_scale: f32,
     /// Temporary order shown while dragging pinned folders.
     pub pinned_drag_preview: Option<PinnedDragPreview>,
     /// Temporary order of section view ids while dragging any section header.
@@ -180,6 +184,7 @@ impl Default for SidebarView {
             active: None,
             capacity: None,
             drop_hover_section: None,
+            drop_scale: 1.0,
             pinned_drag_preview: None,
             section_order_preview: None,
             background_color: None,
@@ -272,6 +277,7 @@ impl SidebarView {
                 total: 512 * 1024 * 1024 * 1024,
             }),
             drop_hover_section: None,
+            drop_scale: 1.0,
             pinned_drag_preview: None,
             section_order_preview: None,
             background_color: None,
@@ -677,6 +683,59 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
     root
 }
 
+fn dragged_folder(s: &AppState, path: &std::path::Path) -> bool {
+    s.entry_kind(path)
+        .map_or_else(|| path.is_dir(), |kind| kind.is_dir())
+}
+
+// Round one edge only. Rounding both edges of a two-point rectangle
+// independently alternates between two and three pixels at 125% scale.
+fn marker_geometry(edge: f32, scale: f32) -> (f32, f32) {
+    (((edge * scale).round() - 2.0) / scale, 2.0 / scale)
+}
+
+fn folder_slot(y: f32, header: f32, row: f32) -> usize {
+    ((y - header + row * 0.5) / (row + 1.0)) as usize
+}
+
+fn preview_folder_drop(
+    s: &mut AppState,
+    payload: &rune::DragPayload,
+    target: &str,
+    y: f32,
+    header: f32,
+    row: f32,
+) -> bool {
+    let slot = folder_slot(y, header, row);
+    if s.shell
+        .sidebar
+        .pinned_drag_preview
+        .as_ref()
+        .is_some_and(|p| p.target_section == target && p.slot == slot)
+    {
+        return false;
+    }
+    let (source, paths) =
+        if let Some(drag) = payload.downcast_ref::<sidebar_sections::SectionFolderDrag>() {
+            (
+                Some(sidebar_sections::view_id(&drag.section_id)),
+                vec![drag.path.clone()],
+            )
+        } else if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
+            (
+                None,
+                drag.sources
+                    .iter()
+                    .filter(|p| dragged_folder(s, p))
+                    .cloned()
+                    .collect(),
+            )
+        } else {
+            return false;
+        };
+    sidebar_sections::update_folder_preview(s, target, source, paths, slot)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn section(
     s: &AppState,
@@ -727,9 +786,6 @@ fn section(
         .role("button")
         .label(sec.title.clone())
         .help(sec.title.clone())
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press({
             let id = sec.id.clone();
@@ -766,6 +822,12 @@ fn section(
                 tx,
             );
         });
+    if s.shell.sidebar.pinned_drag_preview.is_none() {
+        header = header
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_fill(p.surface_active.ink());
+    }
     if icons_only {
         header = header.center();
         if let Some(icon) = sidebar_sections::resolve_icon(sec.icon.as_deref()) {
@@ -831,7 +893,7 @@ fn section(
         .animate_layout()
         .frame_motion(rune::tok::motion::REFLOW)
         .child(header);
-    if in_custom && drop_hover {
+    if in_custom && drop_hover && s.shell.sidebar.pinned_drag_preview.is_none() {
         group = group.fill(p.accent_muted.ink());
     }
     if let Some(raw) = custom_raw {
@@ -865,12 +927,7 @@ fn section(
                         .is_some()
                     || payload
                         .downcast_ref::<crate::files_drag::FileDrag>()
-                        .is_some_and(|d| {
-                            d.sources.iter().any(|p| {
-                                st.entry_kind(p).is_some_and(|k| k.is_dir())
-                                    || (st.entry_kind(p).is_none() && p.is_dir())
-                            })
-                        })
+                        .is_some_and(|d| d.sources.iter().any(|p| dragged_folder(st, p)))
             })
             .on_payload_hover({
                 let payload_target_id = payload_target_id.clone();
@@ -903,47 +960,18 @@ fn section(
                         }
                         return;
                     }
-                    let (source_view, paths): (Option<String>, Vec<PathBuf>) = if let Some(drag) =
-                        hover.downcast_ref::<sidebar_sections::SectionFolderDrag>()
-                    {
-                        (
-                            Some(sidebar_sections::view_id(&drag.section_id)),
-                            vec![drag.path.clone()],
+                    if let Some(point) = hover.point()
+                        && preview_folder_drop(
+                            st,
+                            hover.payload(),
+                            &payload_target_id,
+                            point.y,
+                            header_h,
+                            row_h,
                         )
-                    } else if let Some(drag) = hover.downcast_ref::<crate::files_drag::FileDrag>() {
-                        (
-                            None,
-                            drag.sources
-                                .iter()
-                                .filter(|p| {
-                                    st.entry_kind(p).is_some_and(|k| k.is_dir())
-                                        || (st.entry_kind(p).is_none() && p.is_dir())
-                                })
-                                .cloned()
-                                .collect(),
-                        )
-                    } else {
-                        return;
-                    };
-                    if paths.is_empty() {
-                        return;
-                    }
-                    if st.shell.sidebar.drop_hover_section.as_deref()
-                        != Some(payload_target_id.as_str())
                     {
+                        st.shell.sidebar.drop_scale = tx.scale();
                         st.shell.sidebar.drop_hover_section = Some(payload_target_id.clone());
-                    }
-                    let y = hover.point().map(|p| p.y).unwrap_or(
-                        crate::views::metrics::SECTION_HEADER
-                            + crate::views::metrics::SIDEBAR_ROW * 0.5,
-                    );
-                    if sidebar_sections::update_folder_preview(
-                        st,
-                        &payload_target_id,
-                        source_view,
-                        paths,
-                        y,
-                    ) {
                         tx.animated();
                     }
                 }
@@ -951,7 +979,7 @@ fn section(
             .on_payload_drop(
                 move |st: &mut AppState,
                       payload: &rune::DragPayload,
-                      _: rune::PointerEvent,
+                      point: rune::PointerEvent,
                       tx: &mut Tx| {
                     if payload
                         .downcast_ref::<sidebar_sections::SectionDrag>()
@@ -961,38 +989,17 @@ fn section(
                         tx.animated();
                         return;
                     }
-                    let target_raw = sidebar_sections::raw_id(&payload_target_id)
-                        .unwrap_or_default()
-                        .to_owned();
-                    if let Some(drag) =
-                        payload.downcast_ref::<sidebar_sections::SectionFolderDrag>()
+                    // Use the same row midpoint on release as on hover.
+                    preview_folder_drop(st, payload, &payload_target_id, point.y, header_h, row_h);
+                    if st
+                        .shell
+                        .sidebar
+                        .pinned_drag_preview
+                        .as_ref()
+                        .is_some_and(|p| p.target_section == payload_target_id)
                     {
-                        if st.shell.sidebar.pinned_drag_preview.is_none() {
-                            sidebar_sections::add_folders(
-                                st,
-                                &target_raw,
-                                std::slice::from_ref(&drag.path),
-                            );
-                            st.shell.sidebar.drop_hover_section = None;
-                            tx.animated();
-                            return;
-                        }
-                    } else if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>()
-                    {
-                        let paths: Vec<PathBuf> = drag
-                            .sources
-                            .iter()
-                            .filter(|p| st.entry_kind(p).is_some_and(|k| k.is_dir()) || p.is_dir())
-                            .cloned()
-                            .collect();
-                        if !paths.is_empty() && st.shell.sidebar.pinned_drag_preview.is_none() {
-                            sidebar_sections::add_folders(st, &target_raw, &paths);
-                            st.shell.sidebar.drop_hover_section = None;
-                            tx.animated();
-                            return;
-                        }
+                        sidebar_sections::persist_folder_preview(st);
                     }
-                    sidebar_sections::persist_folder_preview(st);
                     tx.animated();
                 },
             );
@@ -1037,13 +1044,7 @@ fn section(
     }
 
     if !sec.collapsed {
-        let rows = if in_custom {
-            sidebar_sections::preview_rows_for_section(s, sec)
-        } else {
-            sec.rows.clone()
-        };
-        let is_empty = rows.is_empty();
-        group = group.children(rows.iter().map(|r| {
+        let render = |r: &SidebarRowView| {
             row_view(
                 s,
                 r,
@@ -1054,8 +1055,9 @@ fn section(
                 show_device_bars,
                 row_h,
             )
-        }));
-        if in_custom && is_empty && !icons_only {
+        };
+        group = group.children(sec.rows.iter().map(render));
+        if in_custom && sec.rows.is_empty() && !icons_only {
             let empty_key = if sec.id == "custom:favorites" {
                 "nav.sidebar.favorites_empty"
             } else {
@@ -1073,6 +1075,32 @@ fn section(
         }
     }
 
+    // Absolute positioning keeps the marker out of layout and hit geometry.
+    if let Some(preview) = &s.shell.sidebar.pinned_drag_preview
+        && preview.target_section == sec.id
+    {
+        let slot = if sec.collapsed {
+            0
+        } else {
+            preview.slot.min(sec.rows.len())
+        };
+        let (y, height) = marker_geometry(
+            header_h + slot as f32 * (row_h + 1.0),
+            s.shell.sidebar.drop_scale,
+        );
+        let inset = if icons_only {
+            8.0
+        } else {
+            metrics::SIDEBAR_PADDING + 12.0
+        };
+        group = group.child(
+            el().key(format!("sidebar/insert/{}", sec.id))
+                .pin(Some(inset), Some(y), Some(inset), None)
+                .h(height)
+                .fill(p.text_muted.ink())
+                .frame_motion(rune::Anim::INSTANT),
+        );
+    }
     group
 }
 
@@ -1144,9 +1172,6 @@ fn row_view(
         .role("button")
         .label(r.label.clone())
         .hover_group()
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .cursor(if disabled {
             rune::Cursor::Default
@@ -1201,6 +1226,12 @@ fn row_view(
             }
         });
 
+    if s.shell.sidebar.pinned_drag_preview.is_none() {
+        line = line
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_fill(p.surface_active.ink());
+    }
     if disabled {
         line = line.disabled(true).opacity(theme::OPACITY_MUTED);
     } else if r.hidden_dimmed {
@@ -1317,13 +1348,6 @@ fn row_view(
         }
     }
     if let Some(raw) = custom_raw {
-        // Rows glide into their new slots on the same reflow spring the
-        // cascade listing uses when its insertion gap pushes entries down:
-        // a spring retargets smoothly while the preview keeps changing,
-        // where a short tween restarts and feels abrupt.
-        line = line
-            .animate_layout()
-            .frame_motion(rune::tok::motion::REFLOW);
         let path = PathBuf::from(&r.id);
         let drag_path = path.clone();
         let drag_raw = raw.clone();
@@ -1353,11 +1377,7 @@ fn row_view(
                     !disabled
                         && payload
                             .downcast_ref::<crate::files_drag::FileDrag>()
-                            .is_some_and(|d| {
-                                !d.sources
-                                    .iter()
-                                    .any(|p| st.entry_kind(p).is_some_and(|k| k.is_dir()))
-                            })
+                            .is_some_and(|d| !d.sources.iter().any(|p| dragged_folder(st, p)))
                         && crate::files_drag::accepts_payload(payload, &target)
                 }
             })
@@ -1366,11 +1386,7 @@ fn row_view(
                 move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
                     let is_file_drop = hover
                         .downcast_ref::<crate::files_drag::FileDrag>()
-                        .is_some_and(|d| {
-                            !d.sources
-                                .iter()
-                                .any(|p| s.entry_kind(p).is_some_and(|k| k.is_dir()))
-                        });
+                        .is_some_and(|d| !d.sources.iter().any(|p| dragged_folder(s, p)));
                     if is_file_drop {
                         crate::files_drag::hover(s, &target, "", None, false, hover.over(), tx);
                     } else if hover.left() {
@@ -1387,11 +1403,7 @@ fn row_view(
                     let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() else {
                         return;
                     };
-                    if drag
-                        .sources
-                        .iter()
-                        .any(|p| s.entry_kind(p).is_some_and(|k| k.is_dir()))
-                    {
+                    if drag.sources.iter().any(|p| dragged_folder(s, p)) {
                         return;
                     }
                     let mods = tx.mods();
@@ -1543,4 +1555,36 @@ fn capacity_hint(cap: &CapacityHint, appearance: theme::Appearance) -> El {
             TYPE_CAPTION,
             p.text_muted.ink(),
         ))
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+    #[test]
+    fn sidebar_marker_is_two_physical_pixels_at_every_boundary() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for slot in 0..32 {
+                let edge = metrics::SECTION_HEADER + slot as f32 * (metrics::SIDEBAR_ROW + 1.0);
+                let (y, height) = marker_geometry(edge, scale);
+                assert_eq!(((y + height) * scale).round() - (y * scale).round(), 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_last_slot_is_reachable_before_leaving_the_section() {
+        for (h, r) in [
+            (metrics::SECTION_HEADER, metrics::SIDEBAR_ROW),
+            (
+                metrics::SECTION_HEADER_COMPACT,
+                metrics::SIDEBAR_ROW_COMPACT,
+            ),
+        ] {
+            let last = h + 1.0 + 4.0 * (r + 1.0);
+            assert_eq!(folder_slot(h, h, r), 0);
+            assert_eq!(folder_slot(last + r * 0.5 - 0.1, h, r), 4);
+            assert_eq!(folder_slot(last + r * 0.5, h, r), 5);
+            assert_eq!(folder_slot(last + r - 1.0, h, r), 5);
+        }
+    }
 }
