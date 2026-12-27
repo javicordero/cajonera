@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py guard-warm --workflow release.yml
       - if: steps.guard.outputs.proceed == 'true' && runner.os == 'Linux'
         name: Free disk space on Linux runner
@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py classify-cache \
             --cache-hit "${{ steps.rust-cache.outputs.cache-hit }}" \
             --profile release
@@ -102,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark test-deps start
           cargo test --release --locked --workspace --no-run
           "$PY" .github/scripts/release_pipeline.py mark test-deps end
@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark build start
           cargo build --release --locked -p cajonera
           "$PY" .github/scripts/release_pipeline.py mark build end
@@ -122,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py record-metrics \
             --job "warm (${{ matrix.os }})" \
             --os "${{ matrix.os }}" \

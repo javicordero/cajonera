@@ -15,7 +15,10 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 (e.g. ubuntu-22.04 system python3)
+    tomllib = None
 
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "pending", "requested"}
 ZERO_SHA = "0" * 40
@@ -99,6 +102,8 @@ def classify_lockfile_change(old_text: str | None, new_text: str | None) -> tupl
     """Return (should_warm, reason) comparing two Cargo.lock texts."""
     if old_text is None or new_text is None:
         return True, "lockfile-added-or-removed"
+    if tomllib is None:
+        return True, "tomllib-unavailable"
     try:
         old_data = tomllib.loads(old_text)
         new_data = tomllib.loads(new_text)
@@ -171,6 +176,8 @@ def toolchain_changed(path: str, old_text: str | None, new_text: str | None) -> 
     if old_text is None or new_text is None:
         return True
     if path.endswith(".toml"):
+        if tomllib is None:
+            return True
         try:
             return canonical_json(tomllib.loads(old_text)) != canonical_json(tomllib.loads(new_text))
         except tomllib.TOMLDecodeError:

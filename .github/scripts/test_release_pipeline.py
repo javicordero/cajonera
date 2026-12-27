@@ -100,6 +100,23 @@ class TestLockfileClassification(unittest.TestCase):
         self.assertTrue(should_warm)
         self.assertEqual(reason, "duplicate-or-invalid-local-package")
 
+    def test_missing_tomllib_fails_safe_to_warm(self):
+        orig = rp.tomllib
+        try:
+            rp.tomllib = None
+            should_warm, reason = rp.classify_lockfile_change(BASE_LOCK, BASE_LOCK)
+            self.assertTrue(should_warm)
+            self.assertEqual(reason, "tomllib-unavailable")
+            self.assertTrue(
+                rp.toolchain_changed(
+                    "rust-toolchain.toml",
+                    '[toolchain]\nchannel = "1.100.1"\n',
+                    '[toolchain]\nchannel = "1.100.1"\n',
+                )
+            )
+        finally:
+            rp.tomllib = orig
+
 
 class TestToolchainChange(unittest.TestCase):
     def test_comment_only_change_ignored(self):

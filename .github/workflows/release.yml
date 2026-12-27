@@ -124,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark wait-warm start
           "$PY" .github/scripts/release_pipeline.py wait-for-warm \
             --workflow release-cache.yml \
@@ -145,7 +145,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py classify-cache \
             --cache-hit "${{ steps.rust-cache.outputs.cache-hit }}" \
             --profile release
@@ -178,7 +178,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark tests start
           cargo test --release --locked --workspace
           "$PY" .github/scripts/release_pipeline.py mark tests end
@@ -190,7 +190,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark build start
           cargo build --release --locked -p cajonera
           "$PY" .github/scripts/release_pipeline.py mark build end
@@ -271,7 +271,7 @@ jobs:
         run: |
           set -euo pipefail
           PY=python3
-          if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import tomllib" >/dev/null 2>&1; then PY=python; fi
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py record-metrics \
             --job "build (${{ matrix.os }})" \
             --os "${{ matrix.os }}" \
