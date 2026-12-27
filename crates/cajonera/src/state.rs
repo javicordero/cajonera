@@ -543,7 +543,7 @@ pub struct AppState {
     /// context menu and places the native one.
     pub window_size: Cell<(f32, f32)>,
     /// Leading and trailing insets reserved by the window's integrated titlebar controls.
-    pub chrome_insets: Cell<(f32, f32)>,
+    pub chrome_insets: Cell<(f32, f32, Option<bool>)>,
     /// Native popup that draws the context menu outside the window.
     pub floating_menu: crate::views::shell::floating_menu::FloatingMenu,
     /// `appearance.icon_size` applied to mounted file views (0 = view default).

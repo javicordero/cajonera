@@ -75,6 +75,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             locale,
             chrome.0.to_bits(),
             chrome.1.to_bits(),
+            chrome.2,
         ),
         || tabs::tab_strip(&m.tabs, appearance, chrome),
     ));

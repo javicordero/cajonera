@@ -92,7 +92,11 @@ impl TabStripView {
 }
 
 /// The tab strip, 42px tall with attached tabs and a 1px bottom hairline.
-pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance, chrome: (f32, f32)) -> El {
+pub fn tab_strip(
+    m: &TabStripView,
+    appearance: theme::Appearance,
+    chrome: (f32, f32, Option<bool>),
+) -> El {
     let p = appearance.palette();
     let tabs =
         row()
@@ -140,7 +144,7 @@ pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance, chrome: (f32, 
         .paint_order(-2)
         .a11y_hidden();
 
-    row()
+    let strip = row()
         .key("tab-strip")
         .w_full()
         .h(metrics::TAB_STRIP)
@@ -154,7 +158,15 @@ pub fn tab_strip(m: &TabStripView, appearance: theme::Appearance, chrome: (f32, 
         .child(hairline)
         .child(scroller)
         .child(row().h_full().center_y().child(plus))
-        .child(el().key("tabs/spacer").grow(1.0).h_full())
+        .child(el().key("tabs/spacer").grow(1.0).h_full());
+    if let Some(maximized) = chrome.2 {
+        strip.child(rune_settings::window_controls::<AppState>(
+            p.text_primary.to_rune(),
+            maximized,
+        ))
+    } else {
+        strip
+    }
 }
 
 /// The tab context menu (close, close others/right, duplicate).
@@ -383,7 +395,7 @@ mod tests {
     fn render(m: TabStripView) -> Runtime<TabStripView> {
         let mut rt = Runtime::new(
             m,
-            |m: &TabStripView, _cx| tab_strip(m, crate::theme::Appearance::Dark, (0.0, 0.0)),
+            |m: &TabStripView, _cx| tab_strip(m, crate::theme::Appearance::Dark, (0.0, 0.0, None)),
             (1180.0, 760.0),
             Env::new(true, 1.0),
         );

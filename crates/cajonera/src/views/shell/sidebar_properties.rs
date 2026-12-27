@@ -109,11 +109,22 @@ fn density_index(density: SidebarDensity) -> usize {
 }
 
 /// Full-window view rendered inside the native resizable Sidebar Properties window.
-pub(super) fn window_view(s: &AppState, appearance: theme::Appearance) -> El {
+pub(super) fn window_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> El {
+    let appearance = s.appearance();
+    let look = settings_look(appearance);
+    cx.caption_color(look.text);
     let Some(dialog) = s.shell.overlays.sidebar_properties.as_ref() else {
         return el();
     };
-    build_layout(s, dialog, appearance, true)
+    let chrome = cx.chrome_insets();
+    rune_settings::wrap_titlebar::<AppState>(
+        look,
+        chrome,
+        rune_settings::show_controls(chrome, cx.is_full_screen()).then(|| cx.is_maximized()),
+        &t("sidebar.properties_title"),
+        include_bytes!("../../../../../assets/icons/png/cajonera-64.png"),
+        build_layout(s, dialog, appearance, true),
+    )
 }
 
 /// In-window modal fallback (used when no native secondary window is open).

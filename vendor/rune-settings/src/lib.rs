@@ -657,11 +657,141 @@ impl Window {
         Some(tx.open_shared_window(window(title, view).on_close(close)))
     }
 }
+/// Default height for Rune's own titlebar on secondary settings windows.
+pub const TITLEBAR_HEIGHT: f32 = 36.;
+
+/// Render an embedded application icon, decoding it once per UI thread.
+pub fn titlebar_icon(bytes: &'static [u8]) -> El {
+    thread_local! {
+        static ICON: std::cell::RefCell<Option<rune::Image>> = const { std::cell::RefCell::new(None) };
+    }
+    ICON.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let image = slot.get_or_insert_with(|| {
+            let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+            let image = cache.load(bytes);
+            let _ = image.wait();
+            image
+        });
+        el().size(16., 16.)
+            .shrink()
+            .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+    })
+}
+
+/// Keep Windows caption hit testing and Snap Layouts. Linux uses flat controls.
+pub fn integrated_titlebar(height: f32) -> rune::Titlebar {
+    rune::Titlebar::new(height)
+        .own_frame(true)
+        .controls(!cfg!(target_os = "linux"))
+}
+
+pub fn show_controls(chrome: rune::ChromeInsets, fullscreen: bool) -> bool {
+    cfg!(target_os = "linux") && chrome.height > 0. && !fullscreen
+}
+
+pub const CONTROLS_WIDTH: f32 = 106.;
+
+/// The close action runs the window's on_close hook.
+pub fn window_controls<S: 'static>(ink: Color, maximized: bool) -> El {
+    macro_rules! glyph {
+ ($name:ident,$path:literal)=>{static $name:rune::Icon=rune::Icon{name:concat!("window-",stringify!($name)),view:16.,body:concat!(r#"<path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d=""#,$path,r#""/>"#)};};
+ }
+    glyph!(MIN, "M3 8H13");
+    glyph!(
+        MAX,
+        "M4 3H12Q13 3 13 4V12Q13 13 12 13H4Q3 13 3 12V4Q3 3 4 3Z"
+    );
+    glyph!(RESTORE, "M3 5H11V13H3Z M5 3H13V11");
+    glyph!(CLOSE, "M3.5 3.5L12.5 12.5M12.5 3.5L3.5 12.5");
+    let button = |glyph: &'static rune::Icon,
+                  label: &'static str,
+                  action: fn(&mut rune::Tx),
+                  close: bool| {
+        let wash = if close {
+            rune::color::hex("#EF4444").unwrap()
+        } else {
+            ink
+        };
+        rune::el()
+            .key(glyph.name)
+            .role("button")
+            .label(label)
+            .focusable(false)
+            .size(34., 28.)
+            .radius(6.)
+            .center()
+            .hover_fill(wash.alpha(if close { 0.32 } else { 0.10 }))
+            .press_fill(wash.alpha(if close { 0.48 } else { 0.18 }))
+            .child(rune::icon(glyph, 16.).color(ink))
+            .on_press(move |_: &mut S, tx: &mut rune::Tx| action(tx))
+    };
+    row()
+        .gap(2.)
+        .w(CONTROLS_WIDTH)
+        .center_y()
+        .child(button(&MIN, "Minimizar", rune::Tx::minimize, false))
+        .child(button(
+            if maximized { &RESTORE } else { &MAX },
+            if maximized { "Restaurar" } else { "Maximizar" },
+            rune::Tx::toggle_maximized,
+            false,
+        ))
+        .child(button(&CLOSE, "Cerrar", rune::Tx::close_window, true))
+}
+
+/// Wraps a settings view with a draggable titlebar strip when Rune draws its own frame.
+/// When the native frame stays active (`chrome.height <= 0.`), returns `body` untouched.
+pub fn wrap_titlebar<S: 'static>(
+    look: Look,
+    chrome: rune::ChromeInsets,
+    controls: Option<bool>,
+    title: &str,
+    icon: &'static [u8],
+    body: El,
+) -> El {
+    if chrome.height <= 0. {
+        return body;
+    }
+    let bar = row()
+        .w_full()
+        .h(chrome.height)
+        .shrink()
+        .fill(look.background)
+        .border_sides([0., 0., 1., 0.], look.border)
+        .pl(chrome.leading + 12.)
+        .pr(chrome.trailing + 8.)
+        .center_y()
+        .gap(8.)
+        .window_drag()
+        .child(titlebar_icon(icon))
+        .child(
+            text(title.to_owned())
+                .font(CAPTION.family(look.family))
+                .color(look.muted)
+                .min_w(0.)
+                .truncate(),
+        );
+    let bar = if let Some(maximized) = controls {
+        bar.child(rune::el().grow(1.))
+            .child(window_controls::<S>(look.text, maximized))
+    } else {
+        bar
+    };
+    col()
+        .w_full()
+        .h_full()
+        .child(bar)
+        .child(body.min_h(0.).grow(1.))
+}
+
 pub fn window<S: 'static>(
     title: &str,
     view: fn(&S, &mut rune::Cx<S>) -> El,
 ) -> rune::SharedWindowSpec<S> {
-    rune::SharedWindowSpec::new("settings", title, WINDOW_SIZE, view).min_size((580., 420.))
+    rune::SharedWindowSpec::new("settings", title, WINDOW_SIZE, view)
+        .min_size((580., 420.))
+        .titlebar(integrated_titlebar(TITLEBAR_HEIGHT))
 }
 /// Stable visual identity for the same section across products and locales.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

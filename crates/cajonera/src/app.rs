@@ -40,7 +40,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     state.system_dark.set(cx.system_dark());
     state.window_size.set(cx.window_size());
     let insets = cx.chrome_insets();
-    state.chrome_insets.set((insets.leading, insets.trailing));
+    state.chrome_insets.set((
+        insets.leading,
+        insets.trailing,
+        rune_settings::show_controls(insets, cx.is_full_screen()).then(|| cx.is_maximized()),
+    ));
     crate::theme::set_custom(state.active_theme_custom());
     cx.titlebar_height(crate::views::metrics::TAB_STRIP);
     cx.caption_color(state.appearance().palette().text_primary.to_rune());

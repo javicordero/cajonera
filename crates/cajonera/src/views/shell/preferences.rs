@@ -298,7 +298,7 @@ pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
                 s.shell.overlays.preferences = None;
             }
         },
-        |s, _| view(s, s.appearance()),
+        |s, cx| window_view(s, cx),
     );
     if window.is_some() {
         s.settings_window = window;
@@ -659,6 +659,34 @@ pub(super) fn color_wheel_card_opt(
         .center_y()
         .child(wheel)
         .child(controls)
+}
+
+pub(super) fn window_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> El {
+    let a = s.appearance();
+    let p = a.palette();
+    let look = rune_settings::Look {
+        family: rune::Family::Sans,
+        background: p.surface.ink(),
+        surface: p.surface_overlay.ink(),
+        text: p.text_primary.ink(),
+        muted: p.text_secondary.ink(),
+        accent: p.accent.ink(),
+        border: p.border.ink(),
+    };
+    cx.caption_color(look.text);
+    let chrome = cx.chrome_insets();
+    let title = match &s.shell.overlays.preferences {
+        Some(Panel::Shortcuts) => t("app.shortcuts"),
+        _ => t("app.settings"),
+    };
+    rune_settings::wrap_titlebar::<AppState>(
+        look,
+        chrome,
+        rune_settings::show_controls(chrome, cx.is_full_screen()).then(|| cx.is_maximized()),
+        &title,
+        include_bytes!("../../../../../assets/icons/png/cajonera-64.png"),
+        view(s, a),
+    )
 }
 
 pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {

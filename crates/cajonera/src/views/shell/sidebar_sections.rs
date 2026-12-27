@@ -1266,9 +1266,12 @@ pub(crate) fn open_sidebar_properties(
         "sidebar-properties",
         t("sidebar.properties_title"),
         rune_settings::WINDOW_SIZE,
-        |st: &AppState, _| super::sidebar_properties::window_view(st, st.appearance()),
+        super::sidebar_properties::window_view,
     )
     .min_size((580.0, 420.0))
+    .titlebar(rune_settings::integrated_titlebar(
+        rune_settings::TITLEBAR_HEIGHT,
+    ))
     .on_close(|st: &mut AppState, _| {
         st.shell.overlays.sidebar_props_window = false;
         st.shell.overlays.sidebar_properties = None;
