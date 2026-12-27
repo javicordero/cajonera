@@ -46,25 +46,6 @@ SHARED_OR_CI_FILES = frozenset({
     "deny.toml",
 })
 
-UNAMBIGUOUS_PACKAGING_SUFFIXES = (
-    ".iss",
-    ".nsi",
-    ".ps1",
-    ".sh",
-    ".desktop",
-    ".metainfo.xml",
-    ".md",
-    ".txt",
-)
-
-UNAMBIGUOUS_PACKAGING_EXACT = frozenset({
-    "packaging/PKGBUILD",
-    "packaging/.gitignore",
-    "packaging/arch/PKGBUILD",
-    "packaging/arch/.SRCINFO",
-    "packaging/linux/.gitignore",
-})
-
 # Verified repository layering rules, keyed dynamically by package name.
 # Each entry maps (package_name, forbidden_direct_or_transitive_dep_names, allow_transitive).
 # External UI/platform crate names are matched directly by dependency name (normal/build).
@@ -523,11 +504,8 @@ def _is_unambiguous_packaging(path: str) -> bool:
         return False
     if path.startswith("packaging/out/"):
         return False
-    if path in UNAMBIGUOUS_PACKAGING_EXACT:
-        return True
-    if path.startswith("packaging/licenses/"):
-        return True
-    return path.lower().endswith(UNAMBIGUOUS_PACKAGING_SUFFIXES)
+    # Only skip compilation when the guard actually parses this format.
+    return path.endswith(".sh") or PurePosixPath(path).name == "PKGBUILD"
 
 
 def _owner_member(path: str, graph: WorkspaceGraph) -> PackageInfo | None:
@@ -834,11 +812,11 @@ def check_packaging(repo: Path, version: str) -> tuple[list[str], list[str]]:
                     f"{rel}: pkgver={m.group(1)} != Cargo version {version} (non-fatal)"
                 )
 
-    linux_scripts = sorted((packaging / "linux").glob("*.sh"))
+    linux_scripts = sorted([*packaging.rglob("*.sh"), *packaging.rglob("PKGBUILD")])
     if linux_scripts:
         bash = _real_posix_bash()
         if bash is None:
-            warnings.append("bash not available: skipped packaging/linux/*.sh syntax check")
+            errors.append("Bash is required for packaging syntax checks")
         else:
             for script in linux_scripts:
                 rel = script.relative_to(repo).as_posix()
