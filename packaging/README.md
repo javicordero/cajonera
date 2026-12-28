@@ -2,7 +2,7 @@
 
 Packaging for Cajonera on Linux and Windows x64, following the common
 desktop pattern used by Capturador, Marco and Cacharrito. Releases are
-published from tags matching the workspace version (0.7.0 is being prepared; v1 is
+published from tags matching the workspace version (0.7.1 is being prepared; v1 is
 still in development). The product target remains Arch Linux + KDE Plasma +
 Wayland.
 
