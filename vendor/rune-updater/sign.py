@@ -17,10 +17,14 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--key", required=True, type=Path, help="Ed25519 private PEM")
     args = parser.parse_args()
-    if not re.fullmatch(r"[a-z][a-z0-9-]*-(linux|windows)-(x86_64|aarch64)", args.target):
+    if not re.fullmatch(r"[a-z][a-z0-9-]*-(linux|windows|macos)-(x86_64|aarch64)", args.target):
         parser.error("invalid target")
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", args.version):
         parser.error("expected a stable version")
+    if args.target.rsplit("-", 2)[1] == "macos":
+        import zipfile
+        if not zipfile.is_zipfile(args.binary):
+            parser.error("macOS updates require a ZIP containing the signed .app")
     size = args.binary.stat().st_size
     if not 0 < size <= 512 * 1024**2:
         parser.error("invalid binary size")

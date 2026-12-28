@@ -1,6 +1,8 @@
-//! Single-binary updates for per-user Rune distributions. No Rune dependency.
+//! Executable and macOS application bundle updates for per-user Rune distributions. No Rune dependency.
 #![forbid(unsafe_code)]
 mod install;
+#[cfg(target_os = "macos")]
+mod macos;
 mod release;
 
 use release::{Release, Result};
@@ -96,7 +98,9 @@ fn configuration(app: &'static str, version: &str) -> Option<Config> {
     let base = option_env!("RUNE_UPDATE_FEED")?
         .trim_end_matches('/')
         .to_owned();
-    if !base.starts_with("https://") || !cfg!(any(windows, target_os = "linux")) {
+    if !base.starts_with("https://")
+        || !cfg!(any(windows, target_os = "linux", target_os = "macos"))
+    {
         return None;
     }
     let path = env::current_exe().ok()?.canonicalize().ok()?;
@@ -106,7 +110,9 @@ fn configuration(app: &'static str, version: &str) -> Option<Config> {
     } else {
         "HOME"
     })?);
-    let locations = if cfg!(windows) {
+    let locations = if cfg!(target_os = "macos") {
+        vec![home.join("Applications")]
+    } else if cfg!(windows) {
         vec![home.join("Programs").join(app)]
     } else {
         vec![home.join(".local/bin"), home.join(".local/lib").join(app)]
@@ -115,7 +121,10 @@ fn configuration(app: &'static str, version: &str) -> Option<Config> {
         let Ok(folder) = folder.canonicalize() else {
             continue;
         };
+        #[cfg(not(target_os = "macos"))]
         let exe = folder.join(&name);
+        #[cfg(target_os = "macos")]
+        let exe = macos::executable(&folder, &name)?;
         let dir = folder.join(format!(".{app}-updates"));
         if path != exe && path != dir.join(format!("apply{}", env::consts::EXE_SUFFIX)) {
             continue;

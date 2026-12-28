@@ -22,35 +22,40 @@ pub(crate) fn apply(c: &Config, restart: bool) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(100));
     }
-    let next = c.file("next");
-    let previous = c.file("previous");
     // A second instance may have updated the installation while we waited.
     if fingerprint(&c.exe)? != fingerprint(&c.helper())? {
         return Err("installation changed".into());
     }
-    fs::copy(c.file("payload"), &next)?;
-    r.verify(&next)?;
-    fs::OpenOptions::new().write(true).open(&next)?.sync_all()?;
-    // Keep an independent backup until the new main window reports readiness.
-    fs::copy(&c.exe, &previous)?;
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&previous)?
-        .sync_all()?;
-    fs::rename(next, &c.exe)?;
-    instances.unlock()?;
-    if restart && let Err(error) = boot(c) {
-        fs::rename(&previous, &c.exe)?;
-        let _ = fs::remove_file(c.file("manifest"));
-        Command::new(&c.exe).spawn()?;
-        return Err(error);
+    #[cfg(target_os = "macos")]
+    crate::macos::install(c, &r, instances, restart)?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let next = c.file("next");
+        let previous = c.file("previous");
+        fs::copy(c.file("payload"), &next)?;
+        r.verify(&next)?;
+        fs::OpenOptions::new().write(true).open(&next)?.sync_all()?;
+        // Keep an independent backup until the new main window reports readiness.
+        fs::copy(&c.exe, &previous)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&previous)?
+            .sync_all()?;
+        fs::rename(next, &c.exe)?;
+        instances.unlock()?;
+        if restart && let Err(error) = boot(c) {
+            fs::rename(&previous, &c.exe)?;
+            let _ = fs::remove_file(c.file("manifest"));
+            Command::new(&c.exe).spawn()?;
+            return Err(error);
+        }
+        let _ = fs::remove_file(previous);
     }
-    let _ = fs::remove_file(previous);
     let _ = fs::remove_file(c.file("payload"));
     let _ = fs::remove_file(c.file("manifest"));
     Ok(())
 }
-fn boot(c: &Config) -> Result<()> {
+pub(crate) fn boot(c: &Config) -> Result<()> {
     let marker = c.file("booted");
     let _ = fs::remove_file(&marker);
     let mut child = Command::new(&c.exe).env("RUNE_UPDATE_BOOT", "1").spawn()?;
