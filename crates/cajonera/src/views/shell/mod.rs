@@ -210,6 +210,10 @@ pub enum MenuCmd {
     RemoveRecent,
     /// Restore the trash item at index `arg` from the current trash listing.
     TrashRestore,
+    /// Reveal the trash item at index `arg` in Finder (macOS).
+    TrashReveal,
+    /// Open the system Trash in Finder (macOS).
+    TrashOpenFinder,
     /// Ask to permanently delete the trash item at index `arg`.
     TrashDelete,
     /// Ask to permanently empty the trash.
@@ -823,7 +827,6 @@ pub(crate) mod properties;
 pub(crate) mod sidebar_properties;
 pub(crate) mod sidebar_sections;
 pub(crate) mod tags;
-#[cfg(any(windows, target_os = "linux"))]
 pub mod trash;
 pub(crate) mod undo;
 

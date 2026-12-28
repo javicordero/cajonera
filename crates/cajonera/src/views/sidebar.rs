@@ -1195,7 +1195,6 @@ fn row_view(
         p.text_secondary
     };
     let is_clean = r.glyph == SidebarGlyph::Clean;
-    #[cfg(any(windows, target_os = "linux"))]
     let trash = r.glyph == SidebarGlyph::Trash;
     let disabled = r.disabled;
     let id = r.id.clone();
@@ -1236,16 +1235,10 @@ fn row_view(
         })
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             tx.instant();
-            #[cfg(target_os = "macos")]
-            if id == "trash" {
-                s.send(cajonera_core::Command::Finder { reveal: None });
-                return;
-            }
             if is_clean {
                 super::shell::clean::open(s);
                 return;
             }
-            #[cfg(any(windows, target_os = "linux"))]
             if trash {
                 super::shell::trash::open(s);
                 return;
@@ -1264,7 +1257,6 @@ fn row_view(
                     .unwrap_or(&id);
                 super::shell::bookmarks::exit(s);
                 super::shell::tags::exit(s);
-                #[cfg(any(windows, target_os = "linux"))]
                 super::shell::trash::exit(s);
                 s.navigate(raw.to_owned());
                 return;
@@ -1274,7 +1266,6 @@ fn row_view(
             {
                 super::shell::bookmarks::exit(s);
                 super::shell::tags::exit(s);
-                #[cfg(any(windows, target_os = "linux"))]
                 super::shell::trash::exit(s);
                 super::shell::kdeconnect::activate_sidebar_row(s, device_id);
                 return;
@@ -1282,7 +1273,6 @@ fn row_view(
             if !disabled {
                 super::shell::bookmarks::exit(s);
                 super::shell::tags::exit(s);
-                #[cfg(any(windows, target_os = "linux"))]
                 super::shell::trash::exit(s);
                 s.navigate(id.clone());
             }

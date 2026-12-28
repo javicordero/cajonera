@@ -299,7 +299,6 @@ pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearan
     if s.tags.active_tag.is_some() {
         return main.child(tags::view(s, appearance));
     }
-    #[cfg(any(windows, target_os = "linux"))]
     if s.trash.open {
         return main.child(trash::view(s, appearance));
     }

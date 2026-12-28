@@ -874,66 +874,49 @@ fn scan_trash(trash_files_dir: &Path, cancel: &CancelToken) -> Option<ScanStats>
         return None;
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
-    {
-        let items = match crate::fsops::bin::list() {
-            Ok(items) => items,
-            Err(_) => {
-                return Some(ScanStats {
-                    partial: true,
-                    errors: 1,
-                    ..ScanStats::default()
-                });
-            }
-        };
-        if items.is_empty() {
-            return Some(ScanStats::default());
-        }
-
-        // On Linux, if `$XDG_DATA_HOME/Trash/files` exists, scanning it directly without
-        // following symlinks gives an accurate byte total even for trashed folders.
-        #[cfg(target_os = "linux")]
-        if !trash_files_dir.as_os_str().is_empty() && trash_files_dir.is_dir() {
-            let dir_stats = scan_directory(trash_files_dir, cancel)?;
+    let entries = match crate::fsops::bin::list_entries() {
+        Ok(entries) => entries,
+        Err(_) => {
             return Some(ScanStats {
-                bytes: dir_stats.bytes,
-                item_count: items.len() as u64,
-                partial: dir_stats.partial,
-                errors: dir_stats.errors,
+                partial: true,
+                errors: 1,
+                ..ScanStats::default()
             });
         }
+    };
+    if entries.is_empty() {
+        return Some(ScanStats::default());
+    }
 
-        let _ = trash_files_dir;
-        let mut stats = ScanStats {
-            item_count: items.len() as u64,
-            ..ScanStats::default()
-        };
-        for item in &items {
-            if cancel.is_cancelled() {
-                return None;
-            }
-            match ::trash::os_limited::metadata(item) {
-                Ok(meta) => match meta.size {
-                    ::trash::TrashItemSize::Bytes(b) => {
-                        stats.bytes = stats.bytes.saturating_add(b);
-                    }
-                    ::trash::TrashItemSize::Entries(_) => {
-                        stats.partial = true;
-                    }
-                },
-                Err(_) => {
-                    stats.partial = true;
-                }
-            }
+    // On Linux, if `$XDG_DATA_HOME/Trash/files` exists, scanning it directly without
+    // following symlinks gives an accurate byte total even for trashed folders.
+    #[cfg(target_os = "linux")]
+    if !trash_files_dir.as_os_str().is_empty() && trash_files_dir.is_dir() {
+        let dir_stats = scan_directory(trash_files_dir, cancel)?;
+        return Some(ScanStats {
+            bytes: dir_stats.bytes,
+            item_count: entries.len() as u64,
+            partial: dir_stats.partial,
+            errors: dir_stats.errors,
+        });
+    }
+
+    let _ = trash_files_dir;
+    let mut stats = ScanStats {
+        item_count: entries.len() as u64,
+        ..ScanStats::default()
+    };
+    for entry in &entries {
+        if cancel.is_cancelled() {
+            return None;
         }
-        Some(stats)
+        if let Some(b) = entry.size_bytes {
+            stats.bytes = stats.bytes.saturating_add(b);
+        } else {
+            stats.partial = true;
+        }
     }
-
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        let _ = trash_files_dir;
-        Some(ScanStats::default())
-    }
+    Some(stats)
 }
 
 /// Collect the direct non-symlink children inside each target directory so the container

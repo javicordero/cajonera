@@ -18,7 +18,6 @@
 //! - per-file errors are aggregated, fatal errors (`ENOSPC`, destination vanished) abort;
 //! - cancellation is cooperative: between entries and inside every 64 KiB copy chunk.
 
-#[cfg(any(windows, target_os = "linux"))]
 pub mod bin;
 mod conflict;
 mod copy;

@@ -99,6 +99,24 @@ pub(super) fn restore(s: &mut AppState, index: usize) {
     start(s, Action::Restore(index));
 }
 
+pub(super) fn reveal(s: &mut AppState, index: usize) {
+    #[cfg(target_os = "macos")]
+    if let Some(entry) = s.trash.items.get(index) {
+        s.send(cajonera_core::Command::Finder {
+            reveal: Some(std::path::PathBuf::from(&entry.item.id)),
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (s, index);
+}
+
+pub(super) fn open_in_finder(s: &mut AppState) {
+    #[cfg(target_os = "macos")]
+    s.send(cajonera_core::Command::Finder { reveal: None });
+    #[cfg(not(target_os = "macos"))]
+    let _ = s;
+}
+
 pub(super) fn request_delete(s: &mut AppState, index: usize) {
     if index < s.trash.items.len() && s.trash.job.is_none() {
         s.trash.selected = Some(index);
@@ -219,6 +237,12 @@ pub fn poll(s: &mut AppState) -> bool {
         Err(error) => {
             let error = if error == bin::CHANGED {
                 t("trash.changed")
+            } else if error == bin::PERMISSION_DENIED {
+                if i18n::current() == i18n::Locale::Es {
+                    "macOS impide leer ~/.Trash sin «Acceso total al disco». Concédelo en Ajustes del Sistema → Privacidad y seguridad → Acceso total al disco, o ábrela en Finder.".to_owned()
+                } else {
+                    "macOS blocks reading ~/.Trash without Full Disk Access. Grant it in System Settings → Privacy & Security → Full Disk Access, or open it in Finder.".to_owned()
+                }
             } else {
                 error
             };
@@ -233,22 +257,47 @@ pub fn poll(s: &mut AppState) -> bool {
 }
 
 fn open_item_menu(s: &mut AppState, index: usize, point: (f32, f32), trigger: String) {
-    if index >= s.trash.items.len() {
+    let Some(entry) = s.trash.items.get(index) else {
         return;
-    }
+    };
+    let restorable = bin::can_restore(&entry.item);
     s.trash.selected = Some(index);
     let idx = index.to_string();
-    let items = vec![
-        MenuItemView::new("trash-restore", t("ops.restore"))
-            .action(MenuCmd::TrashRestore)
-            .arg(idx.clone()),
+    let mut items = Vec::new();
+    if restorable {
+        items.push(
+            MenuItemView::new("trash-restore", t("ops.restore"))
+                .action(MenuCmd::TrashRestore)
+                .arg(idx.clone()),
+        );
+    } else if cfg!(target_os = "macos") {
+        let label = if i18n::current() == i18n::Locale::Es {
+            "Mostrar en Finder"
+        } else {
+            "Reveal in Finder"
+        };
+        items.push(
+            MenuItemView::new("trash-reveal", label)
+                .action(MenuCmd::TrashReveal)
+                .arg(idx.clone()),
+        );
+    }
+    items.push(
         MenuItemView::new("trash-delete", t("ops.delete"))
             .action(MenuCmd::TrashDelete)
             .arg(idx),
-        MenuItemView::separator(),
-        MenuItemView::new("trash-empty", t("trash.empty")).action(MenuCmd::TrashEmpty),
-        MenuItemView::new("trash-reload", t("nav.reload")).action(MenuCmd::TrashReload),
-    ];
+    );
+    items.push(MenuItemView::separator());
+    items.push(MenuItemView::new("trash-empty", t("trash.empty")).action(MenuCmd::TrashEmpty));
+    items.push(MenuItemView::new("trash-reload", t("nav.reload")).action(MenuCmd::TrashReload));
+    if cfg!(target_os = "macos") {
+        let label = if i18n::current() == i18n::Locale::Es {
+            "Abrir en Finder"
+        } else {
+            "Open in Finder"
+        };
+        items.push(MenuItemView::new("trash-open-finder", label).action(MenuCmd::TrashOpenFinder));
+    }
     s.shell
         .overlays
         .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
@@ -259,10 +308,18 @@ fn open_background_menu(s: &mut AppState, point: (f32, f32), trigger: String) {
     let mut empty_item =
         MenuItemView::new("trash-empty", t("trash.empty")).action(MenuCmd::TrashEmpty);
     empty_item.enabled = !empty;
-    let items = vec![
+    let mut items = vec![
         empty_item,
         MenuItemView::new("trash-reload", t("nav.reload")).action(MenuCmd::TrashReload),
     ];
+    if cfg!(target_os = "macos") {
+        let label = if i18n::current() == i18n::Locale::Es {
+            "Abrir en Finder"
+        } else {
+            "Open in Finder"
+        };
+        items.push(MenuItemView::new("trash-open-finder", label).action(MenuCmd::TrashOpenFinder));
+    }
     s.shell
         .overlays
         .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
@@ -417,6 +474,23 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     }
 
     if let Some(error) = &trash.error {
+        let mut actions = row().gap(8.0).center_y().child(
+            look.button(&t("common.retry"), false)
+                .on_press(|s: &mut AppState| start(s, Action::List))
+                .key("trash/retry"),
+        );
+        if cfg!(target_os = "macos") {
+            let label = if i18n::current() == i18n::Locale::Es {
+                "Abrir en Finder"
+            } else {
+                "Open in Finder"
+            };
+            actions = actions.child(
+                look.button(label, false)
+                    .on_press(|s: &mut AppState| open_in_finder(s))
+                    .key("trash/open-finder"),
+            );
+        }
         return root.child(
             col()
                 .key("trash/error")
@@ -426,11 +500,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 .gap(12.0)
                 .px(32.0)
                 .child(txt(error.clone(), TYPE_BODY, p.danger.ink()).wrap())
-                .child(
-                    look.button(&t("common.retry"), false)
-                        .on_press(|s: &mut AppState| start(s, Action::List))
-                        .key("trash/retry"),
-                ),
+                .child(actions),
         );
     }
 
@@ -522,7 +592,11 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     return row().h(row_h);
                 };
                 let is_selected = s.trash.selected == Some(i);
-                let origin = entry.item.original_parent.display().to_string();
+                let origin = if entry.item.original_parent.as_os_str().is_empty() {
+                    "–".to_owned()
+                } else {
+                    entry.item.original_parent.display().to_string()
+                };
                 let deleted = format_deleted(entry.item.time_deleted);
                 let size = format_entry_size(entry);
                 let kind = entry_type_label(entry);

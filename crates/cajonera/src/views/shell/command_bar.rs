@@ -341,30 +341,12 @@ pub(super) fn view(
     let pane_id = pane.id;
     let sel = CommandSelection::of_pane(s, pane_id);
     let in_bookmarks = s.bookmarks.active;
-    let in_trash = {
-        #[cfg(any(windows, target_os = "linux"))]
-        {
-            s.trash.open
-        }
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            false
-        }
-    };
+    let in_trash = s.trash.open;
     let in_virtual = in_trash || in_bookmarks;
-    let trash_selected = {
-        #[cfg(any(windows, target_os = "linux"))]
-        {
-            if in_trash {
-                super::trash::selected_index(s)
-            } else {
-                None
-            }
-        }
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            None::<usize>
-        }
+    let trash_selected = if in_trash {
+        super::trash::selected_index(s)
+    } else {
+        None
     };
     let has_selection = !in_virtual && sel.count > 0;
     let single = !in_virtual && sel.count == 1;
@@ -477,10 +459,7 @@ pub(super) fn view(
                 .press_fill(p.surface_active.ink())
                 .focus_ring(2.0, 1.0, p.focus_ring.ink())
                 .on_press(move |s: &mut AppState, _: &mut Tx| {
-                    #[cfg(any(windows, target_os = "linux"))]
                     super::trash::request_delete(s, sel);
-                    #[cfg(not(any(windows, target_os = "linux")))]
-                    let _ = (s, sel);
                 });
         } else {
             button = button.cursor(rune::Cursor::Default).disabled(true);
@@ -564,16 +543,7 @@ pub(super) fn view(
         .child(more_btn);
 
     if in_trash {
-        let (trash_count, loading) = {
-            #[cfg(any(windows, target_os = "linux"))]
-            {
-                (super::trash::item_count(s), super::trash::is_loading(s))
-            }
-            #[cfg(not(any(windows, target_os = "linux")))]
-            {
-                (0usize, false)
-            }
-        };
+        let (trash_count, loading) = (super::trash::item_count(s), super::trash::is_loading(s));
         let btn_h = if compact {
             metrics::TOOLBAR_BUTTON
         } else {
@@ -608,10 +578,7 @@ pub(super) fn view(
                 .press_fill(p.surface_active.ink())
                 .focus_ring(2.0, 1.0, p.focus_ring.ink())
                 .on_press(|s: &mut AppState, _: &mut Tx| {
-                    #[cfg(any(windows, target_os = "linux"))]
                     super::trash::reload(s);
-                    #[cfg(not(any(windows, target_os = "linux")))]
-                    let _ = s;
                 });
         } else {
             reload_btn = reload_btn.cursor(rune::Cursor::Default).disabled(true);
@@ -658,10 +625,7 @@ pub(super) fn view(
                 .press_fill(p.surface_active.ink())
                 .focus_ring(2.0, 1.0, p.focus_ring.ink())
                 .on_press(|s: &mut AppState, _: &mut Tx| {
-                    #[cfg(any(windows, target_os = "linux"))]
                     super::trash::request_empty(s);
-                    #[cfg(not(any(windows, target_os = "linux")))]
-                    let _ = s;
                 });
         } else {
             empty_btn = empty_btn.cursor(rune::Cursor::Default).disabled(true);

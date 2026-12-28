@@ -129,7 +129,6 @@ pub fn activate_tag_row(s: &mut AppState, row_id: &str) {
         return;
     };
     super::bookmarks::exit(s);
-    #[cfg(any(windows, target_os = "linux"))]
     super::trash::exit(s);
     s.tags.active_tag = Some(tag_id.to_owned());
     s.shell.sidebar.active = Some(row_id.to_owned());

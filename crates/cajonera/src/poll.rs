@@ -51,10 +51,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= settle(state);
     changed |= state.finish_path_check();
     changed |= crate::views::breadcrumbs::completion::poll(state);
-    #[cfg(any(windows, target_os = "linux"))]
-    {
-        changed |= crate::views::shell::trash::poll(state);
-    }
+    changed |= crate::views::shell::trash::poll(state);
     changed |= crate::views::shell::clean::poll(state);
     changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::preferences::settle(state);

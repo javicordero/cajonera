@@ -68,7 +68,6 @@ pub struct CleanUi {
     pub active_op: Option<OpId>,
     pub op_progress: Option<OpProgress>,
     pending_targets: Vec<PathBuf>,
-    #[cfg(any(windows, target_os = "linux"))]
     trash_job: Option<Reply<Result<(), String>>>,
     pub error: Option<String>,
     next_scan: u64,
@@ -148,14 +147,7 @@ impl CleanUi {
     }
 
     fn is_cleaning(&self) -> bool {
-        if self.active_op.is_some() {
-            return true;
-        }
-        #[cfg(any(windows, target_os = "linux"))]
-        if self.trash_job.is_some() {
-            return true;
-        }
-        false
+        self.active_op.is_some() || self.trash_job.is_some()
     }
 }
 
@@ -367,7 +359,6 @@ fn execute_clean(s: &mut AppState) {
         }
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
     if trash_selected {
         s.clean.pending_targets = cache_targets;
         match rune::task::spawn_reply("clean-empty-trash", s.wake.clone(), || {
@@ -385,7 +376,6 @@ fn execute_clean(s: &mut AppState) {
         return;
     }
 
-    let _ = trash_selected;
     if !cache_targets.is_empty() {
         dispatch_cache_clean(s, cache_targets);
     }
@@ -529,40 +519,32 @@ pub fn poll(s: &mut AppState) -> bool {
 }
 
 fn poll_trash(s: &mut AppState) -> bool {
-    #[cfg(any(windows, target_os = "linux"))]
-    {
-        let Some(reply) = s.clean.trash_job.as_mut().and_then(Reply::take) else {
-            return false;
-        };
-        s.clean.trash_job = None;
-        match reply.unwrap_or_else(|e| Err(e.to_string())) {
-            Ok(()) => {
-                let remaining = std::mem::take(&mut s.clean.pending_targets);
-                if !remaining.is_empty() {
-                    dispatch_cache_clean(s, remaining);
-                } else {
-                    s.push_toast(ToastLevel::Success, t("clean.done"));
-                    if s.clean.open {
-                        start_scan(s);
-                    }
-                }
-            }
-            Err(error) => {
-                s.clean.pending_targets.clear();
+    let Some(reply) = s.clean.trash_job.as_mut().and_then(Reply::take) else {
+        return false;
+    };
+    s.clean.trash_job = None;
+    match reply.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(()) => {
+            let remaining = std::mem::take(&mut s.clean.pending_targets);
+            if !remaining.is_empty() {
+                dispatch_cache_clean(s, remaining);
+            } else {
+                s.push_toast(ToastLevel::Success, t("clean.done"));
                 if s.clean.open {
-                    s.clean.error = Some(error);
-                } else {
-                    s.push_toast(ToastLevel::Error, error);
+                    start_scan(s);
                 }
             }
         }
-        true
+        Err(error) => {
+            s.clean.pending_targets.clear();
+            if s.clean.open {
+                s.clean.error = Some(error);
+            } else {
+                s.push_toast(ToastLevel::Error, error);
+            }
+        }
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        let _ = s;
-        false
-    }
+    true
 }
 
 // Reserve space for the heading, controls and footer even on short windows.

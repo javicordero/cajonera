@@ -999,26 +999,28 @@ pub(super) fn run_menu_cmd_on(
                 super::bookmarks::delete_collection(s, name);
             }
         }
-        MenuCmd::TrashRestore =>
-        {
-            #[cfg(any(windows, target_os = "linux"))]
+        MenuCmd::TrashRestore => {
             if let Some(index) = arg.and_then(|v| v.parse::<usize>().ok()) {
                 super::trash::restore(s, index);
             }
         }
-        MenuCmd::TrashDelete =>
-        {
-            #[cfg(any(windows, target_os = "linux"))]
+        MenuCmd::TrashReveal => {
+            if let Some(index) = arg.and_then(|v| v.parse::<usize>().ok()) {
+                super::trash::reveal(s, index);
+            }
+        }
+        MenuCmd::TrashOpenFinder => {
+            super::trash::open_in_finder(s);
+        }
+        MenuCmd::TrashDelete => {
             if let Some(index) = arg.and_then(|v| v.parse::<usize>().ok()) {
                 super::trash::request_delete(s, index);
             }
         }
         MenuCmd::TrashEmpty => {
-            #[cfg(any(windows, target_os = "linux"))]
             super::trash::request_empty(s);
         }
         MenuCmd::TrashReload => {
-            #[cfg(any(windows, target_os = "linux"))]
             super::trash::reload(s);
         }
         MenuCmd::ToggleTag => {
@@ -1063,7 +1065,6 @@ pub(super) fn run_menu_cmd_on(
             }
         }
         MenuCmd::SortBy(by) => {
-            #[cfg(any(windows, target_os = "linux"))]
             if s.trash.open {
                 super::trash::set_sort_by(s, by);
                 return;
@@ -1079,7 +1080,6 @@ pub(super) fn run_menu_cmd_on(
             }
         }
         MenuCmd::SortReverse(reverse) => {
-            #[cfg(any(windows, target_os = "linux"))]
             if s.trash.open {
                 super::trash::set_sort_reverse(s, reverse);
                 return;
@@ -1854,7 +1854,6 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             open_terminal(state);
             true
         }
-        #[cfg(any(windows, target_os = "linux"))]
         Key::Delete if mods.cmd && mods.shift && ops_allowed(state, tx) => {
             trash::open(state);
             true
@@ -1924,7 +1923,6 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.bookmarks.dismiss_dialog() {
         return true;
     }
-    #[cfg(any(windows, target_os = "linux"))]
     if trash::dismiss(state) {
         return true;
     }

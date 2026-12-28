@@ -187,7 +187,6 @@ pub fn rebuild_section(s: &mut AppState) {
 /// Activate the Bookmarks view when a sidebar row in the Bookmarks section is pressed.
 pub fn activate_sidebar_row(s: &mut AppState, row_id: &str) {
     super::tags::exit(s);
-    #[cfg(any(windows, target_os = "linux"))]
     super::trash::exit(s);
     s.bookmarks.active = true;
     if let Some(col) = row_id.strip_prefix(ROW_COL_PREFIX) {

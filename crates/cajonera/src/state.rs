@@ -364,7 +364,6 @@ pub struct AppState {
     pub folder_sizes: crate::folder_sizes::Sizes,
     /// Folders that remember their view, and the thread that saves them.
     pub folder_views: crate::folder_views::FolderViews,
-    #[cfg(any(windows, target_os = "linux"))]
     pub trash: crate::views::shell::trash::Trash,
     /// Undo history, its panel and the undo that is running.
     pub undo: crate::views::shell::undo::UndoUi,
@@ -915,7 +914,6 @@ impl AppState {
     pub fn open_path(&mut self, pane: PaneId, path: PathBuf, record: bool) {
         self.bookmarks.active = false;
         self.tags.active_tag = None;
-        #[cfg(any(windows, target_os = "linux"))]
         crate::views::shell::trash::exit(self);
         let path = nav::normalize_path(&match &self.home {
             Some(home) => nav::expand_home(&path, home),
@@ -1289,16 +1287,7 @@ impl AppState {
         }
         self.shell.panes = panes;
         self.shell.sidebar.width = self.shell.sidebar.resolved_width();
-        let trash_open = {
-            #[cfg(any(windows, target_os = "linux"))]
-            {
-                self.trash.open
-            }
-            #[cfg(not(any(windows, target_os = "linux")))]
-            {
-                false
-            }
-        };
+        let trash_open = self.trash.open;
         if self.bookmarks.active {
             self.shell.sidebar.active = Some(self.bookmarks.active_sidebar_row_id());
         } else if let Some(tag_row) = self.tags.active_sidebar_row_id() {
@@ -2559,7 +2548,6 @@ impl AppState {
     pub(crate) fn exit_virtual_views(&mut self) {
         crate::views::shell::bookmarks::exit(self);
         crate::views::shell::tags::exit(self);
-        #[cfg(any(windows, target_os = "linux"))]
         crate::views::shell::trash::exit(self);
     }
 
@@ -4501,29 +4489,21 @@ mod tests {
             .open_tab(Path::new("/tmp/caj-tab-b"), ViewMode::Details);
         state.bookmarks.active = true;
         state.tags.active_tag = Some("work".into());
-        #[cfg(any(windows, target_os = "linux"))]
-        {
-            state.trash.open = true;
-        }
+        state.trash.open = true;
 
         state.new_tab();
         assert!(!state.bookmarks.active);
         assert!(state.tags.active_tag.is_none());
-        #[cfg(any(windows, target_os = "linux"))]
         assert!(!state.trash.open);
         assert_eq!(state.workspace.tab_count(), 3);
 
         state.bookmarks.active = true;
         state.tags.active_tag = Some("work".into());
-        #[cfg(any(windows, target_os = "linux"))]
-        {
-            state.trash.open = true;
-        }
+        state.trash.open = true;
         let first = state.workspace.tabs()[0].id.0.to_string();
         state.select_tab(first);
         assert!(!state.bookmarks.active);
         assert!(state.tags.active_tag.is_none());
-        #[cfg(any(windows, target_os = "linux"))]
         assert!(!state.trash.open);
         assert_eq!(state.workspace.active_index(), 0);
     }
