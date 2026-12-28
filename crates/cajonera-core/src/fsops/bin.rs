@@ -50,27 +50,63 @@ pub fn purge_one(item: Item) -> Result<(), String> {
     ::trash::os_limited::purge_all([item]).map_err(|e| e.to_string())
 }
 
+pub const CHANGED: &str = "Trash changed. Refresh and confirm again.";
+
 pub fn empty(snapshot: Vec<Item>) -> Result<(), String> {
     let current = list()?;
     if !same_items(&snapshot, &current) {
-        return Err("Trash changed. Refresh and confirm again.".into());
+        return Err(CHANGED.into());
     }
     ::trash::os_limited::purge_all(snapshot).map_err(|e| e.to_string())
 }
 
 fn same_items(a: &[Item], b: &[Item]) -> bool {
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| {
-            a.id == b.id
-                && a.time_deleted == b.time_deleted
-                && a.name == b.name
-                && a.original_parent == b.original_parent
-        })
+    if a.len() != b.len() {
+        return false;
+    }
+    // The UI can sort by any column. Compare the full multiset, including
+    // duplicates, without changing the order of the confirmed native items.
+    fn identities(
+        items: &[Item],
+    ) -> Vec<(&std::ffi::OsStr, i64, &std::ffi::OsStr, &std::path::Path)> {
+        let mut keys: Vec<_> = items
+            .iter()
+            .map(|item| {
+                (
+                    item.id.as_os_str(),
+                    item.time_deleted,
+                    item.name.as_os_str(),
+                    item.original_parent.as_path(),
+                )
+            })
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+    identities(a) == identities(b)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn purge_accepts_reordered_versions_but_rejects_replaced_ids() {
+        let a = Item {
+            id: "1".into(),
+            name: "same".into(),
+            original_parent: "/home".into(),
+            time_deleted: 1,
+        };
+        let b = Item {
+            id: "2".into(),
+            ..a.clone()
+        };
+        let snapshot = [a.clone(), b.clone()];
+        assert!(same_items(&snapshot, &[b, a.clone()]));
+        assert!(!same_items(&snapshot, &[a.clone(), a]));
+        assert!(!same_items(&snapshot, &snapshot[..1]));
+    }
+
     #[test]
     fn purge_rejects_replaced_or_added_items() {
         let one = Item {
