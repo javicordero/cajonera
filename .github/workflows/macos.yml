@@ -1,0 +1,47 @@
+name: Experimental macOS build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  native:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feat/macos-support'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify native toolchain
+        run: |
+          rustup toolchain install
+          rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
+          xcrun --show-sdk-version
+      - name: Build Cajonera
+        run: cargo build --locked -p cajonera --bin cajonera
+      - name: Test core
+        if: success() || failure()
+        run: cargo test --locked -p cajonera-core

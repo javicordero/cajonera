@@ -70,6 +70,7 @@ xattr.workspace = true
 xdg.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+freedesktop-desktop-entry = { workspace = true, features = ["gettext"] }
 # Linux integration: udisks2 / portals over zbus
 zbus.workspace = true
 

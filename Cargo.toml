@@ -91,7 +91,7 @@ jiff = "1"
 # paths & text
 bstr = "1"
 xdg = "3"
-freedesktop-desktop-entry = "0.8"
+freedesktop-desktop-entry = { version = "0.8", default-features = false }
 freedesktop-icons = "0.4"
 xattr = "1"
 rustix = { version = "1", features = ["fs"] }
