@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use sha2::{Digest as _, Sha256};
 
 use super::Digest;
+pub(super) use crate::platform::is_online_only as cloud_only;
 
 const CHUNK_BYTES: u64 = 256 * 1024;
 
@@ -142,25 +143,6 @@ fn open(path: &Path) -> io::Result<File> {
 #[cfg(not(any(unix, windows)))]
 fn open(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).open(path)
-}
-
-/// Whether the content is not on this computer (OneDrive Files On-Demand and similar):
-/// reading it would download it.
-#[cfg(windows)]
-pub(super) fn cloud_only(metadata: &Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    recalls(metadata.file_attributes())
-}
-
-#[cfg(not(windows))]
-pub(super) fn cloud_only(_: &Metadata) -> bool {
-    false
-}
-
-/// `FILE_ATTRIBUTE_OFFLINE`, `_RECALL_ON_OPEN` or `_RECALL_ON_DATA_ACCESS`.
-#[cfg(any(windows, test))]
-pub(super) fn recalls(attributes: u32) -> bool {
-    attributes & (0x1000 | 0x4_0000 | 0x40_0000) != 0
 }
 
 /// Dot names everywhere, plus the hidden attribute on Windows.

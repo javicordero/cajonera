@@ -108,6 +108,11 @@ impl MimeClassifier {
             return hit;
         }
 
+        // Sniffing would download it. Not cached: the key is the same once it is local.
+        if meta.as_ref().is_some_and(crate::platform::is_online_only) {
+            return self.classify_bytes(Some(path), &[]);
+        }
+
         let extension = mime_guess::from_path(path).first_raw().map(str::to_owned);
         let head = read_head(path).unwrap_or_default();
         let magic = shared_extension(path, &head)
@@ -294,6 +299,28 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             assert_eq!(classifier.classify(&path).mime, mime, "{name}");
         }
+    }
+
+    /// `FILE_ATTRIBUTE_OFFLINE` can be set on an ordinary file: a stand-in for a placeholder.
+    #[cfg(windows)]
+    #[test]
+    fn online_only_files_are_classified_by_name_until_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("actually-a-png.txt");
+        std::fs::write(&png, PNG).unwrap();
+        let attrib = |flag: &str| {
+            let done = std::process::Command::new("attrib")
+                .arg(flag)
+                .arg(&png)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        };
+        let classifier = MimeClassifier::with_shared_mime(None);
+        attrib("+O");
+        assert_eq!(classifier.classify(&png).mime, "text/plain");
+        attrib("-O");
+        assert_eq!(classifier.classify(&png).mime, "image/png");
     }
 
     #[test]

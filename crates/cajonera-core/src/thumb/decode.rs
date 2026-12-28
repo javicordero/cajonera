@@ -67,6 +67,8 @@ impl RenderedThumb {
 pub enum ThumbError {
     #[error("unsupported image format")]
     Unsupported,
+    #[error("the file is online-only; reading it would download it")]
+    OnlineOnly,
     #[error("source file is too large")]
     SourceTooLarge,
     #[error("image dimensions exceed the configured limits")]
@@ -117,6 +119,11 @@ pub fn render_thumbnail(
         return Err(ThumbError::Cancelled);
     }
 
+    // Checked before opening: a placeholder may be downloaded on open.
+    let metadata = std::fs::metadata(source).map_err(|error| ThumbError::io(source, error))?;
+    if crate::platform::is_online_only(&metadata) {
+        return Err(ThumbError::OnlineOnly);
+    }
     let mut file = File::open(source).map_err(|error| ThumbError::io(source, error))?;
     let metadata = file
         .metadata()

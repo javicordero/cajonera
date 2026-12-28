@@ -210,16 +210,6 @@ fn junctions_are_not_followed() {
     assert_eq!(summary.files, 1);
 }
 
-#[test]
-fn cloud_attributes_are_recognised() {
-    use super::read::recalls;
-    assert!(recalls(0x1000), "offline");
-    assert!(recalls(0x4_0000 | 0x20), "recall on open");
-    assert!(recalls(0x40_0000 | 0x400), "recall on data access");
-    // Archive, reparse point and pinned: a OneDrive file that is on this computer.
-    assert!(!recalls(0x20 | 0x400 | 0x8_0000));
-}
-
 /// `FILE_ATTRIBUTE_OFFLINE` can be set on an ordinary file, which makes a real stand-in for
 /// a cloud placeholder.
 #[cfg(windows)]

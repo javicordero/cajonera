@@ -76,6 +76,8 @@ pub enum ThumbFallback {
     Failed,
     /// The image is over the size/dimension limits.
     TooLarge,
+    /// The content is only in the cloud. Not remembered: downloading the file keeps its key.
+    OnlineOnly,
     /// The source changed after the request; a new request with the new key is needed.
     Stale,
 }
@@ -533,6 +535,13 @@ fn process_slow_request(
             },
         ));
     }
+    // After the cache: a thumbnail made while the file was local is still good.
+    if crate::platform::is_online_only(&metadata) {
+        return Some((key, ThumbOutcome::Fallback(ThumbFallback::OnlineOnly)));
+    }
+    if queue.is_cancelled(generation) {
+        return None;
+    }
     render_and_finish(request, key, negative, queue, limits, render, cache_tx)
 }
 
@@ -554,6 +563,9 @@ fn render_and_finish(
         Err(error) => match error {
             ThumbError::Cancelled => None,
             ThumbError::Stale => Some((key, ThumbOutcome::Fallback(ThumbFallback::Stale))),
+            ThumbError::OnlineOnly => {
+                Some((key, ThumbOutcome::Fallback(ThumbFallback::OnlineOnly)))
+            }
             ThumbError::Unsupported => {
                 negative.insert(key);
                 Some((key, ThumbOutcome::Fallback(ThumbFallback::Unsupported)))
@@ -751,6 +763,58 @@ mod tests {
             ThumbOutcome::Fallback(ThumbFallback::Stale)
         ));
         assert!(!service.cache().contains(key));
+        service.shutdown();
+    }
+
+    /// `FILE_ATTRIBUTE_OFFLINE` can be set on an ordinary file: a stand-in for a placeholder.
+    #[cfg(windows)]
+    #[test]
+    fn online_only_source_is_not_read_and_recovers_once_local() {
+        let dir = tempdir().unwrap();
+        let source = dir.path().join("photo.png");
+        write_png(&source, 64, 32);
+        let attrib = |flag: &str| {
+            let done = std::process::Command::new("attrib")
+                .arg(flag)
+                .arg(&source)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        };
+        let (tx, rx) = crossbeam_channel::bounded(8);
+        let mut service = ThumbService::start(
+            dir.path().join("cache"),
+            ThumbServiceConfig {
+                workers: 1,
+                ..ThumbServiceConfig::default()
+            },
+            tx,
+        )
+        .unwrap();
+        let request = request_for(&source, 1);
+
+        attrib("+O");
+        assert!(matches!(
+            render_thumbnail(
+                &source,
+                ThumbClass::Px128,
+                &DecodeLimits::default(),
+                &|| false
+            ),
+            Err(ThumbError::OnlineOnly)
+        ));
+        assert_eq!(service.request(request.clone()), PushOutcome::Queued);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(
+            result.outcome,
+            ThumbOutcome::Fallback(ThumbFallback::OnlineOnly)
+        ));
+        assert!(!service.negative().contains(request.key.unwrap()));
+
+        attrib("-O");
+        assert_eq!(service.request(request), PushOutcome::Queued);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(result.outcome, ThumbOutcome::Ready { .. }));
         service.shutdown();
     }
 

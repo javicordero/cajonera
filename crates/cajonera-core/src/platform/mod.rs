@@ -5,6 +5,7 @@
 //! policy lives in this module - it answers questions, it does not decide what
 //! the UI does with the answers.
 
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 use crate::events::Volume;
@@ -18,6 +19,28 @@ pub use unix::*;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+
+/// Whether the content is not on this computer, so reading it would download it.
+///
+/// Sync clients built on the Windows Cloud Files API leave a placeholder that carries
+/// these attributes. Metadata is free to read; anything automatic (thumbnails, type
+/// sniffing, previews) must check this before it opens the file.
+#[cfg(windows)]
+pub fn is_online_only(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    recalls(metadata.file_attributes())
+}
+
+#[cfg(not(windows))]
+pub fn is_online_only(_: &Metadata) -> bool {
+    false
+}
+
+/// `FILE_ATTRIBUTE_OFFLINE`, `_RECALL_ON_OPEN` or `_RECALL_ON_DATA_ACCESS`.
+#[cfg(any(windows, test))]
+fn recalls(attributes: u32) -> bool {
+    attributes & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
 
 /// The user's well-known directories (from XDG user dirs on Linux).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -89,6 +112,17 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_attributes_are_recognised() {
+        assert!(recalls(0x1000), "offline");
+        assert!(recalls(0x4_0000 | 0x20), "recall on open");
+        assert!(recalls(0x40_0000 | 0x400), "recall on data access");
+        // kDrive placeholder: archive, sparse, reparse point, offline, recall on data access.
+        assert!(recalls(0x40_1620), "kDrive");
+        // Archive, reparse point and pinned: a cloud file that is on this computer.
+        assert!(!recalls(0x20 | 0x400 | 0x8_0000));
+    }
 
     #[test]
     fn user_dirs_always_know_home() {

@@ -87,9 +87,6 @@ pub(super) fn render_document(
     limits: &DecodeLimits,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<RenderedThumb, ThumbError> {
-    if is_online_only(source) {
-        return Err(ThumbError::Unsupported);
-    }
     let thumb = catch_unwind(AssertUnwindSafe(|| match kind {
         DocumentKind::Pdf => pdf_page(source, class, limits),
         DocumentKind::Audio => embedded(&audio_cover(source)?, class, limits),
@@ -105,20 +102,6 @@ pub(super) fn render_document(
         return Err(ThumbError::Cancelled);
     }
     Ok(thumb)
-}
-
-/// Whether reading `path` would download it (a OneDrive-style placeholder).
-#[cfg(windows)]
-fn is_online_only(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
-    std::fs::metadata(path)
-        .is_ok_and(|metadata| metadata.file_attributes() & RECALL_ON_DATA_ACCESS != 0)
-}
-
-#[cfg(not(windows))]
-fn is_online_only(_path: &Path) -> bool {
-    false
 }
 
 fn decode_error(error: impl std::fmt::Display) -> ThumbError {

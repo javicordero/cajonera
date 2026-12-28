@@ -37,7 +37,8 @@ impl Drop for Preview {
 pub(crate) fn read_text(path: &Path) -> Content {
     let read = || -> std::io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        if std::fs::symlink_metadata(path)?.is_file() {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if metadata.is_file() && !cajonera_core::platform::is_online_only(&metadata) {
             std::fs::File::open(path)?
                 .take((LIMIT + 1) as u64)
                 .read_to_end(&mut bytes)?;

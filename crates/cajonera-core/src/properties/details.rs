@@ -22,6 +22,9 @@ fn add(rows: &mut Fields, key: &'static str, value: impl ToString) {
 
 pub fn media(path: &Path, mime: &str, cancel: impl Fn() -> bool) -> io::Result<Fields> {
     let mut rows = vec![];
+    if std::fs::metadata(path).is_ok_and(|m| crate::platform::is_online_only(&m)) {
+        return Ok(rows);
+    }
     if mime.starts_with("image/") {
         let mut bytes = Vec::new();
         super::open_entry(path, false)?
