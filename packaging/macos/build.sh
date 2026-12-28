@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Build an ad-hoc signed test bundle from an already compiled native binary.
+# Build an ad-hoc signed test bundle from an already compiled Mach-O binary.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-binary=${1:?pass the path to the native cajonera binary}
+binary=${1:?pass the path to the cajonera binary}
+# The host and the packaged application may use different architectures.
+arch=$(xcrun lipo -archs "$binary")
+case "$arch" in
+    arm64|x86_64) ;;
+    *) echo "Unexpected Mach-O architecture: $arch" >&2; exit 1 ;;
+esac
 out=packaging/out
 mkdir -p "$out"
 tmp=$(mktemp -d "$out/mac.XXXXXXXX")
@@ -35,7 +41,7 @@ PLIST
 plutil -lint "$contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
-archive="$out/Cajonera-$version-macos-$(uname -m).zip"
+archive="$out/Cajonera-$version-macos-$arch.zip"
 ditto -c -k --keepParent "$app" "$tmp/test.zip"
 mv "$tmp/test.zip" "$archive"
 echo "$archive"

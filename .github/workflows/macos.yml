@@ -59,3 +59,36 @@ jobs:
       - name: Test macOS keyboard handling
         if: success() || failure()
         run: cargo test --locked -p cajonera --bin cajonera hidden_files_shortcut_respects_search_focus -- --quiet
+
+  cross-arm64:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feat/macos-support'
+    name: Build Apple Silicon package on Intel
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Apple Silicon standard library
+        run: |
+          rustup toolchain install
+          rustup target add "$CARGO_BUILD_TARGET"
+          xcrun --sdk macosx --show-sdk-version
+      - name: Cross-compile and package
+        run: |
+          cargo build --locked -p cajonera --bin cajonera --features smoke
+          bash packaging/macos/build.sh "target/$CARGO_BUILD_TARGET/debug/cajonera"
+      - name: Verify the archived ARM64 app without executing it
+        run: |
+          ditto -x -k packaging/out/Cajonera-*-macos-arm64.zip "$RUNNER_TEMP/verify-arm64"
+          app="$RUNNER_TEMP/verify-arm64/Cajonera.app"
+          xcrun lipo "$app/Contents/MacOS/cajonera" -verify_arch arm64
+          codesign --verify --strict --deep --all-architectures "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cajonera-cross-arm64-from-intel
+          path: packaging/out/Cajonera-*-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 3
