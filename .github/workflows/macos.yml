@@ -44,4 +44,4 @@ jobs:
         run: cargo build --locked -p cajonera --bin cajonera
       - name: Test core
         if: success() || failure()
-        run: cargo test --locked -p cajonera-core
+        run: cargo test --locked -p cajonera-core -- --quiet

@@ -1152,7 +1152,10 @@ mod tests {
             let remaining = deadline.saturating_duration_since(StdInstant::now());
             match rx.recv_timeout(remaining) {
                 Ok(WatchEvent::Fs(FsEvent::Created(path) | FsEvent::Modified(path))) => {
-                    seen.insert(path);
+                    // FSEvents can also report the parent directory.
+                    if expected.contains(&path) {
+                        seen.insert(path);
+                    }
                 }
                 Ok(_) => {}
                 Err(_) => break,

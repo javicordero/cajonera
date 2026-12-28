@@ -276,10 +276,15 @@ fn symlinked_directories_are_not_followed() {
 #[cfg(unix)]
 #[test]
 fn non_utf8_names_are_matched_lossily() {
+    #[cfg(not(target_os = "macos"))]
     use std::os::unix::ffi::OsStrExt;
 
     let dir = tempfile::tempdir().unwrap();
+    #[cfg(not(target_os = "macos"))]
     let name = OsStr::from_bytes(b"caf\xe9.txt");
+    // APFS rejects invalid UTF-8. Exercise a literal replacement character there.
+    #[cfg(target_os = "macos")]
+    let name = OsStr::new("caf\u{fffd}.txt");
     fs::write(dir.path().join(name), b"x").unwrap();
     let (hits, _) = run_collect(opts(dir.path(), "caf"));
     assert_eq!(hits.len(), 1);

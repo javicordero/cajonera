@@ -137,7 +137,13 @@ fn open_entry(path: &Path, edit: bool) -> io::Result<File> {
             opt.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
         }
         #[cfg(not(target_os = "linux"))]
-        opt.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+        {
+            let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
+            // Keep the identity check and chmod on one descriptor even after chmod 000.
+            #[cfg(target_os = "macos")]
+            let flags = if edit { flags | libc::O_EVTONLY } else { flags };
+            opt.custom_flags(flags);
+        }
     }
     #[cfg(windows)]
     {

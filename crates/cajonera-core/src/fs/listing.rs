@@ -657,10 +657,15 @@ mod tests {
     #[test]
     fn non_utf8_names_round_trip() {
         use std::ffi::OsStr;
+        #[cfg(not(target_os = "macos"))]
         use std::os::unix::ffi::OsStrExt;
 
         let dir = tempfile::tempdir().unwrap();
+        #[cfg(not(target_os = "macos"))]
         let name = OsStr::from_bytes(b"bad\xFFname.txt");
+        // APFS rejects invalid UTF-8. Exercise a literal replacement character there.
+        #[cfg(target_os = "macos")]
+        let name = OsStr::new("bad\u{fffd}name.txt");
         fs::write(dir.path().join(name), b"x").unwrap();
 
         let (outcome, events) = collect(dir.path(), &ListingOptions::default());
