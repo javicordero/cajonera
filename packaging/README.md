@@ -9,13 +9,25 @@ Wayland.
 ## Experimental macOS bundles
 
 Run on a Mac with Xcode command line tools and the pinned Rust toolchain.
-Build on the target architecture. The package uses the repository product icon.
+Run the window test on the target architecture. The package uses the repository product icon.
 
 ```sh
 cargo build --locked -p cajonera --bin cajonera --features smoke
 bash packaging/macos/build.sh target/debug/cajonera
 bash packaging/macos/smoke.sh "packaging/out/Cajonera-0.7.0-macos-$(uname -m).zip"
 ```
+
+An independent Intel job also builds the Apple Silicon ZIP when ARM runners
+are busy. To reproduce it on an Intel Mac, run the following commands.
+
+```sh
+rustup target add aarch64-apple-darwin
+cargo build --locked -p cajonera --bin cajonera --features smoke --target aarch64-apple-darwin
+bash packaging/macos/build.sh target/aarch64-apple-darwin/debug/cajonera
+```
+
+The cross-build job extracts the ZIP and verifies the ARM64 executable and
+bundle signature. Window and keyboard validation still require Apple Silicon.
 
 The smoke test extracts a fresh copy, verifies the ad-hoc signature, renders
 the demo file list and waits up to 60 seconds for the first window frame.
