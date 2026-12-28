@@ -13,7 +13,7 @@ use std::rc::Rc;
 use rune_kit::ScrollBar as _;
 
 /// The root shell view: tab strip, body and status bar, with every overlay rendered last
-/// (design §2.9 z-order: content, peek, menus, dialogs, toasts).
+/// (design Â§2.9 z-order: content, peek, menus, dialogs, toasts).
 pub fn view(s: &AppState, m: &ShellView) -> El {
     // ThemeMode::System resolves from the OS value app::view copied into AppState.
     let appearance = s.appearance();
@@ -51,7 +51,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         );
     }
 
-    // The tab strip is always visible in v1, even with one tab (design §2.1).
+    // The tab strip is always visible in v1, even with one tab (design Â§2.1).
     let locale = crate::i18n::current();
     root = rune_updater::pill!(
         on_press,
@@ -109,7 +109,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     let mut body = row().key("shell/body").w_full().grow(1.0).min_h(0.0);
     if !m.sidebar_collapsed && !m.narrow {
         body = body.child(sidebar::sidebar(s, &m.sidebar, appearance));
-        body = body.child(split_divider(appearance, "sidebar"));
+        body = body.child(sidebar_divider(appearance, m.sidebar.density));
     }
     let mut work = row()
         .key("shell/work")
@@ -150,11 +150,58 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     ));
 
     // Overlays, bottom to top.
+    if let Some(edit) = m.active_toolbar().and_then(|bar| bar.path.editing.as_ref())
+        && let Some(menu) = crate::views::breadcrumbs::completion::menu(edit, appearance)
+    {
+        root = root.child(menu);
+    }
+    if let Some(mode) = s.view_hover.mode() {
+        root = root.child(toolbar::view_picker(s, mode, appearance));
+    }
     if m.narrow && m.sidebar_collapsed && m.sidebar_peek {
         root = root.child(sidebar_peek(s, m, appearance));
     }
     if m.narrow && m.inspector_open {
         root = root.child(inspector_sheet(s, m, appearance));
+    }
+    if s.quick_preview.is_some() {
+        let (w, h) = s.window_size.get();
+        let image_size = s
+            .selected_entry()
+            .and_then(|entry| s.thumbnail(entry))
+            .map(|files::Thumbnail(px)| px.size());
+        let width = (w - 48.0).clamp(1.0, if image_size.is_some() { 544.0 } else { 720.0 });
+        let height = image_size
+            .map_or(540.0, |(x, y)| {
+                (width - 32.0) * y as f32 / x.max(1) as f32 + 96.0
+            })
+            .clamp(210.0, 608.0)
+            .min((h - 48.0).max(1.0));
+        root = root.child(
+            el().key("overlay/quick-preview")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG))
+                .child(
+                    col()
+                        .key("quick-preview")
+                        .size(width, height)
+                        .px(16.0)
+                        .py(10.0)
+                        .radius(theme::RADIUS_XL)
+                        .fill(p.surface_overlay.ink())
+                        .border(1.0, p.border_subtle.ink())
+                        .shadow(8.0, 24.0, p.shadow.ink().alpha(0.2))
+                        .role("dialog")
+                        .label(t("preview.title"))
+                        .modal(true, |s: &mut AppState| s.quick_preview = None)
+                        .on_escape(|s: &mut AppState, tx: &mut Tx| {
+                            s.quick_preview = None;
+                            super::keys::focus_file_view(s, tx);
+                        })
+                        .child(preview_panel(s, appearance, true)),
+                ),
+        );
     }
     if m.overlays.task_center {
         root = root.child(task_center(s, appearance));
@@ -202,8 +249,14 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if let Some(dialog) = &m.overlays.dialog {
         root = root.child(dialog_overlay(dialog, appearance));
     }
-    if let Some(dialog) = &m.overlays.name_dialog {
-        root = root.child(name_dialog_overlay(dialog, appearance));
+    if let Some(dialog) = &m.overlays.name_dialog
+        && !super::overlays::inline_rename(s, dialog)
+    {
+        root = root.child(name_dialog_overlay(
+            dialog,
+            appearance,
+            m.sidebar.accent_color.as_deref(),
+        ));
     }
     if let Some(confirm) = &m.overlays.confirm {
         root = root.child(confirm_overlay(confirm, appearance));
@@ -392,19 +445,43 @@ fn render_pane_node(
     }
 }
 
+fn sidebar_divider(
+    appearance: theme::Appearance,
+    density: cajonera_core::config::sidebar::SidebarDensity,
+) -> El {
+    let p = appearance.palette();
+    let line = el().w(1.0).h_full().fill(p.border_subtle.ink());
+    if density == cajonera_core::config::sidebar::SidebarDensity::IconsOnly {
+        return line.key("divider/sidebar");
+    }
+    row()
+        .key("divider/sidebar")
+        .w(metrics::DIVIDER_HIT)
+        .h_full()
+        .justify_end()
+        .cursor(rune::Cursor::ResizeEw)
+        .fill(crate::theme::window_fill(p.surface).ink())
+        .child(line)
+        .on_drag(|s: &mut AppState, d, tx| {
+            tx.instant();
+            match d.phase {
+                rune::Phase::Move => {
+                    s.shell.sidebar.width =
+                        (d.data + d.dx).clamp(metrics::SIDEBAR_MIN, metrics::SIDEBAR_MAX);
+                }
+                rune::Phase::Up if d.cancelled() => s.shell.sidebar.width = d.data,
+                rune::Phase::Up => s.mark_session_dirty(),
+                rune::Phase::Down => d.data = s.shell.sidebar.resolved_width(),
+            }
+        })
+}
+
 pub(super) fn split_divider(appearance: theme::Appearance, id: &'static str) -> El {
     split_divider_owned(appearance, id.to_owned())
 }
 
 fn split_divider_owned(appearance: theme::Appearance, id: String) -> El {
     let p = appearance.palette();
-    if id == "sidebar" {
-        return el()
-            .key(format!("divider/{id}"))
-            .w(1.0)
-            .h_full()
-            .fill(p.border_subtle.ink());
-    }
     divider_backing(appearance, row())
         .key(format!("divider/{id}"))
         .w(metrics::DIVIDER_HIT)
@@ -729,7 +806,7 @@ fn inactive_listing(
         }
         _ => {}
     }
-    if files.entries().is_empty() {
+    if files.entries().is_empty() && !files.files().grid.has_folds() {
         return match files.filter_query() {
             Some(query) if !query.is_empty() => files::empty::no_results(&p, query),
             _ if files.mode() == cajonera_core::ViewMode::Photos => files::photos::no_photos(&p),
@@ -752,7 +829,7 @@ fn inactive_listing(
         cajonera_core::ViewMode::Details => {}
     }
 
-    let row_h = INACTIVE_DETAILS_ROW;
+    let row_h = files.files().density.details_row();
     let mut rows = col()
         .key(format!("pane/{}/files/rows", pane.id))
         .w_full()
@@ -801,7 +878,7 @@ fn inactive_list_view(
     appearance: theme::Appearance,
 ) -> El {
     let id = cajonera_core::PaneId(pane_id);
-    let row_h = INACTIVE_LIST_ROW;
+    let row_h = files.files().density.list_row();
     let mut rows = col()
         .key(format!("pane/{pane_id}/files/list/rows"))
         .w_full()
@@ -841,9 +918,9 @@ fn inactive_list_view(
 fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme::Appearance) -> El {
     let id = cajonera_core::PaneId(pane_id);
     let icon_size = files.files().grid.icon_size;
-    let cell = icon_size.cell();
+    let cell = files.files().grid.cell(files.files().density);
     let icon_px = icon_size.px();
-    let label_w = icon_size.label_width();
+    let label_w = icon_size.label_width().min(cell - 8.0);
     let p = appearance.palette();
 
     let data = files.files().grid.section_data(
@@ -863,6 +940,7 @@ fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme:
     let offsets_key = Rc::clone(&data.offsets);
     let offsets_build = Rc::clone(&data.offsets);
     let labels_build = Rc::clone(&data.labels);
+    let headers = Rc::clone(&data.groups);
     let groups = Rc::clone(&data.groups);
     let hits: BandHits = Rc::new(move |rect, width, _count| {
         let cols = files::grid_cols(width, cell);
@@ -890,14 +968,18 @@ fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme:
             move |s: &AppState, item| match item {
                 rune::GridSectionItem::Header(section) => {
                     let label = labels_build.get(section).cloned().unwrap_or_default();
-                    row()
-                        .key(format!("pane/{pane_id}/grid-header/{section}"))
-                        .w_full()
-                        .h(files::grid::SECTION_HEADER_H)
-                        .px(12.0)
-                        .center_y()
-                        .a11y_hidden()
-                        .child(txt(label, TYPE_SMALL_MEDIUM, p.text_muted.ink()))
+                    let group = headers[section];
+                    files::grid::section_header(
+                        format!("pane/{pane_id}/grid-header/{section}"),
+                        label,
+                        group.count == 0,
+                        &p,
+                    )
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        activate_pane(s, pane_id);
+                        files::FilesHost::toggle_grid_section(s, section, group.dir);
+                        tx.focus("files/grid", false);
+                    })
                 }
                 rune::GridSectionItem::Tile { section, index } => {
                     let i = offsets_build.get(section).copied().unwrap_or(0) + index;
@@ -1081,22 +1163,13 @@ fn activate_in_place(s: &mut AppState, pane: cajonera_core::PaneId, tx: &mut Tx)
     tx.animated();
     let place = s.files.get(&pane).and_then(|pane| {
         let files = pane.files();
-        // Rows follow the density setting only in the active view.
-        let (key, slot, scale) = match pane.mode() {
-            ViewMode::Details => (
-                "files/details/viewport",
-                &DETAILS_BAND,
-                files.density.details_row() / INACTIVE_DETAILS_ROW,
-            ),
-            ViewMode::List | ViewMode::Columns => (
-                "files/list/viewport",
-                &LIST_BAND,
-                files.density.list_row() / INACTIVE_LIST_ROW,
-            ),
-            ViewMode::Grid => ("files/grid/viewport", &GRID_BAND, 1.0),
+        let (key, slot) = match pane.mode() {
+            ViewMode::Details => ("files/details/viewport", &DETAILS_BAND),
+            ViewMode::List | ViewMode::Columns => ("files/list/viewport", &LIST_BAND),
+            ViewMode::Grid => ("files/grid/viewport", &GRID_BAND),
             ViewMode::Photos => return None,
         };
-        Some((key, (slot.marquee)(files).scroll().get() * scale))
+        Some((key, (slot.marquee)(files).scroll().get()))
     });
     let was_active = s.active_pane_id() == Some(pane);
     activate_pane(s, pane.0);
@@ -1106,10 +1179,6 @@ fn activate_in_place(s: &mut AppState, pane: cajonera_core::PaneId, tx: &mut Tx)
         tx.scroll_to_y(key, y);
     }
 }
-
-/// Row heights of a pane without the keyboard.
-const INACTIVE_DETAILS_ROW: f32 = 34.0;
-const INACTIVE_LIST_ROW: f32 = 26.0;
 
 /// A click on a row of a pane without the keyboard: activates the pane and selects.
 fn press_inactive_entry(
@@ -1347,13 +1416,14 @@ pub(super) fn inactive_row(
     details: bool,
 ) -> El {
     let p = appearance.palette();
-    let row_h = if details {
-        INACTIVE_DETAILS_ROW
-    } else {
-        INACTIVE_LIST_ROW
-    };
     let Some(files) = s.files.get(&pane) else {
-        return row().h(row_h);
+        return row();
+    };
+    let density = files.files().density;
+    let row_h = if details {
+        density.details_row()
+    } else {
+        density.list_row()
     };
     let Some(entry) = files.entries().get(index) else {
         return row().h(row_h);
@@ -1547,6 +1617,15 @@ pub(super) fn error_state(pane: &PaneView, appearance: theme::Appearance) -> El 
         )
 }
 
+pub(super) fn danger_style(button: El, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    button
+        .fill(p.danger.ink())
+        .hover_fill(p.danger.mix(p.text_primary, 0.10).ink())
+        .press_fill(p.danger.mix(p.text_primary, 0.16).ink())
+        .focus_ring(2.0, 1.0, p.danger.ink())
+}
+
 pub(super) fn text_button(
     label: String,
     appearance: theme::Appearance,
@@ -1595,21 +1674,78 @@ pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearan
     let width = m
         .inspector_width
         .clamp(metrics::INSPECTOR_MIN, metrics::INSPECTOR_MAX);
-    let panel = col()
+    preview_panel(s, appearance, false)
         .key("inspector")
         .w(width)
-        .h_full()
-        .min_h(0.0)
         .padding(12.0)
-        .gap(12.0)
         .fill(theme::window_fill(p.surface).ink())
         .border_sides([0.0, 0.0, 0.0, 1.0], p.border_subtle.ink())
+}
+
+// Keep each paint operation to one line, including for minified HTML and long URLs.
+fn preview_lines(text: &str, width: f32) -> Vec<String> {
+    let advance = rune::text::measure("M", &[], TYPE_MONO.rune().mono(), None)
+        .0
+        .max(1.);
+    let columns = (width / advance).floor().max(1.) as usize;
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let mut part = String::new();
+        let mut used = 0;
+        for ch in line.replace('\t', "    ").chars() {
+            let cells = if ch as u32 >= 0x2e80 { 2 } else { 1 };
+            if used + cells > columns && !part.is_empty() {
+                lines.push(std::mem::take(&mut part));
+                used = 0;
+            }
+            part.push(ch);
+            used += cells;
+        }
+        lines.push(part);
+    }
+    lines
+}
+
+#[test]
+fn preview_wraps_long_markup_and_keeps_blank_lines() {
+    let lines = preview_lines("abc\n\n<em>café</em>", 30.);
+    assert_eq!(lines[1], "");
+    assert!(lines.len() > 3);
+    assert_eq!(lines.concat(), "abc<em>café</em>");
+}
+
+fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El {
+    let p = appearance.palette();
+    let title = if quick {
+        s.selected_entry()
+            .map(|e| e.display_name().into_owned())
+            .unwrap_or_else(|| t("preview.title"))
+    } else {
+        t("preview.title")
+    };
+    let panel = col()
+        .h_full()
+        .min_h(0.0)
+        .gap(if quick { 8.0 } else { 12.0 })
         .child(
             row()
                 .h(36.0)
                 .center_y()
                 .gap(8.0)
-                .child(txt(t("preview.title"), TYPE_SMALL_MEDIUM, p.text_primary.ink()).grow(1.0))
+                .child(
+                    txt(
+                        title,
+                        if quick {
+                            TYPE_BODY_MEDIUM
+                        } else {
+                            TYPE_SMALL_MEDIUM
+                        },
+                        p.text_primary.ink(),
+                    )
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+                )
                 .child(
                     row()
                         .size(24.0, 24.0)
@@ -1617,11 +1753,23 @@ pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearan
                         .radius(theme::RADIUS_SM)
                         .focusable(true)
                         .role("button")
+                        .key(if quick {
+                            "quick-preview/close"
+                        } else {
+                            "inspector/close"
+                        })
                         .label(t("preview.close"))
                         .hover_fill(p.surface_hover.ink())
                         .press_fill(p.surface_active.ink())
                         .focus_ring(2.0, 1.0, p.focus_ring.ink())
-                        .on_press(|s: &mut AppState, _: &mut Tx| s.shell.inspector_open = false)
+                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                            if quick {
+                                s.quick_preview = None;
+                                super::keys::focus_file_view(s, tx);
+                            } else {
+                                s.shell.inspector_open = false;
+                            }
+                        })
                         .child(super::glyph(&icons::CLOSE, 12.0, p.text_muted.ink())),
                 ),
         );
@@ -1634,48 +1782,108 @@ pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearan
         };
         return panel.child(txt(label, TYPE_BODY, p.text_muted.ink()));
     };
-    let mut panel = panel
-        .child(
-            txt(
-                entry.display_name().into_owned(),
-                TYPE_BODY_MEDIUM,
-                p.text_primary.ink(),
+    let mut panel = if quick {
+        panel
+    } else {
+        panel
+            .child(
+                txt(
+                    entry.display_name().into_owned(),
+                    TYPE_BODY_MEDIUM,
+                    p.text_primary.ink(),
+                )
+                .truncate(),
             )
-            .truncate(),
-        )
-        .child(meta_row(
-            t("dialog.properties.type"),
-            files::type_label(entry),
-            appearance,
-        ))
-        .child(meta_row(
-            t("dialog.properties.size"),
-            files::format_size(entry.size),
-            appearance,
-        ))
-        .child(meta_row(
-            t("dialog.properties.modified"),
-            files::format_modified(entry.modified),
-            appearance,
-        ));
+            .child(meta_row(
+                t("dialog.properties.type"),
+                files::type_label(entry),
+                appearance,
+            ))
+            .child(meta_row(
+                t("dialog.properties.size"),
+                files::format_size(entry.size),
+                appearance,
+            ))
+            .child(meta_row(
+                t("dialog.properties.modified"),
+                files::format_modified(entry.modified),
+                appearance,
+            ))
+    };
     if let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
-        panel = panel.child(
-            el().key("inspector-thumb")
-                .w_full()
-                .h(180.0)
-                .pixels_fit(&pixels, rune::SurfaceFit::Fit),
-        );
+        let image = el().w_full().pixels_fit(&pixels, rune::SurfaceFit::Fit);
+        panel = panel.child(if quick {
+            image.key("quick-preview/thumb").min_h(0.0).grow(1.0)
+        } else {
+            image.key("inspector-thumb").h(180.0)
+        });
     } else if let Some(text) = s.preview.text_for(entry) {
-        panel = panel.child(
-            mono(text, TYPE_MONO, p.text_secondary.ink())
-                .key("inspector-text")
+        let content = if quick {
+            let (w, h) = s.window_size.get();
+            let width = (w - 48.).clamp(1., 720.) - 48.;
+            let lines = preview_lines(&text, width);
+            let ink = p.text_secondary.ink();
+            let line_h = TYPE_MONO.line_height;
+            let rows = col()
                 .w_full()
-                .min_h(0.0)
-                .grow(1.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    lines.len(),
+                    line_h,
+                    |_: &AppState, i| i.to_string().into(),
+                    move |_: &AppState, i| {
+                        mono(lines[i].clone(), TYPE_MONO, ink)
+                            .h(line_h)
+                            .w_full()
+                            .pr(12.)
+                            .truncate()
+                    },
+                )
+                .virtual_overscan(0., 0.);
+            let available = ((h - 48.).clamp(1., 540.) - 100.).max(0.);
+            col()
+                .key("quick-preview/text")
+                .h((available / line_h).floor() * line_h)
+                .child(rows)
+        } else {
+            col().key("inspector-text").grow(1.).child(
+                mono(text, TYPE_MONO, p.text_secondary.ink())
+                    .w_full()
+                    .min_w(0.)
+                    .pr(12.)
+                    .wrap_anywhere(),
+            )
+        };
+        panel = panel.child(
+            content
+                .w_full()
+                .min_w(0.)
+                .min_h(0.)
+                .clip_rounded(2.)
+                .scroll(ScrollSpec::default())
                 .scroll_bar_styled(p.scroll_bar_style()),
+        );
+    } else if quick {
+        panel = panel.child(
+            el().grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .center()
+                .child(super::glyph(&icons::DOCUMENT, 60.0, p.text_muted.ink())),
+        );
+    }
+    if quick {
+        let info = [
+            files::type_label(entry),
+            files::format_size(entry.size),
+            files::format_modified(entry.modified),
+        ]
+        .join("  \u{b7}  ");
+        return panel.child(
+            row()
+                .h(24.0)
+                .center()
+                .child(txt(info, TYPE_SMALL, p.text_secondary.ink()).truncate()),
         );
     }
     panel.child(

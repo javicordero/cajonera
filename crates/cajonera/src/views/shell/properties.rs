@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use super::layout::text_button;
+use super::settings_look;
 use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::views::files::format_size;
@@ -24,6 +24,7 @@ type Rows = Vec<(String, String)>;
 enum Tab {
     #[default]
     General,
+    Style,
     Permissions,
     Details,
     Integrity,
@@ -50,6 +51,7 @@ pub struct PropertiesView {
     apps: Vec<(String, String)>,
     choosing: bool,
     expected: rune::TextEdit,
+    pub(super) folder_hex: rune::TextEdit,
     digest: Option<String>,
     error: Option<String>,
 }
@@ -273,6 +275,16 @@ fn choose_tab(s: &mut AppState, tab: Tab) {
     }
     if matches!(s.property_task, Some(Task::Details(..))) {
         s.property_task = None;
+    }
+    if tab == Tab::Style
+        && let Some(key) = super::icon_overrides::favorite_icon_key(&v.paths[0])
+    {
+        let hex = s
+            .config
+            .as_ref()
+            .and_then(|f| f.config().icon_overrides.get(&format!("color:{key}")))
+            .unwrap_or_default();
+        v.folder_hex = rune::TextEdit::new(hex.to_owned());
     }
     v.tab = tab;
     v.choosing = false;

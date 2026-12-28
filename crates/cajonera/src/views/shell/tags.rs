@@ -14,7 +14,7 @@ use rune_kit::ScrollBar as _;
 use super::{MenuCmd, MenuItemView, MenuView};
 use crate::i18n::{self, t};
 use crate::state::AppState;
-use crate::theme::{self, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL};
+use crate::theme::{self, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO};
 use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
 use crate::views::{Ink, glyph, icons, txt};
 
@@ -299,24 +299,13 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .child(el().grow(1.0));
 
     let body: El = if tagged_paths.is_empty() {
-        col()
-            .key("tags/empty")
-            .w_full()
-            .grow(1.0)
-            .center()
-            .gap(8.0)
-            .px(32.0)
-            .child(glyph(&icons::TAG, 28.0, p.text_muted.ink()))
-            .child(txt(
-                t("tags.empty_title"),
-                TYPE_BODY_MEDIUM,
-                p.text_primary.ink(),
-            ))
-            .child(txt(
-                t("tags.empty_hint"),
-                TYPE_SMALL,
-                p.text_secondary.ink(),
-            ))
+        crate::views::files::empty::empty_pane(
+            &p,
+            &icons::TAG,
+            t("tags.empty_title"),
+            Some(t("tags.empty_hint")),
+        )
+        .key("tags/empty")
     } else {
         let mut list = col().key("tags/list").w_full().px(20.0).pb(20.0).gap(4.0);
         let active_tag_owned = tag_id.to_owned();

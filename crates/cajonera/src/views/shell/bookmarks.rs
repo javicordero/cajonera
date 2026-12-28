@@ -15,7 +15,7 @@ use rune::task::Reply;
 use rune::{El, Pixels, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
 
-use super::{MenuCmd, MenuItemView, MenuView};
+use super::{MenuCmd, MenuItemView, MenuView, settings_look};
 use crate::i18n::{t, t_args};
 use crate::state::AppState;
 use crate::theme::{
@@ -586,19 +586,6 @@ fn decode_png_pixels(bytes: &[u8]) -> Option<Pixels> {
 
 // ---- Settings-aligned visual primitives ---------------------------------------------
 
-fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
-    let p = appearance.palette();
-    rune_settings::Look {
-        family: rune::Family::Sans,
-        background: p.surface.ink(),
-        surface: p.surface_overlay.ink(),
-        text: p.text_primary.ink(),
-        muted: p.text_secondary.ink(),
-        accent: p.accent.ink(),
-        border: p.border.ink(),
-    }
-}
-
 /// Settings-style button (matches `rune_settings` Cancel / OK buttons).
 fn settings_button(
     label: String,
@@ -705,53 +692,43 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .fill(theme::window_fill(p.surface).ink())
+        .fill(theme::window_fill(if filtered.is_empty() { p.bg } else { p.surface }).ink())
         .child(body)
 }
 
 fn empty_view(filter_query: &str, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
-    let look = settings_look(appearance);
-    let trimmed = filter_query.trim();
-    let mut inner = col()
-        .key("bookmarks/empty")
-        .w_full()
-        .center()
-        .gap(10.0)
-        .padding(36.0)
-        .child(glyph(&icons::BOOKMARK, 32.0, p.text_muted.ink()));
-
-    if !trimmed.is_empty() {
-        inner = inner.child(
-            rune::text(t_args(
-                "bookmarks.no_results",
-                &[("query", trimmed.to_owned())],
-            ))
-            .font(rune_settings::TITLE.family(look.family))
-            .color(look.text),
-        );
+    let query = filter_query.trim();
+    let empty = query.is_empty();
+    let title = if empty {
+        t("bookmarks.empty.title")
     } else {
-        inner = inner
-            .child(
-                rune::text(t("bookmarks.empty.title"))
-                    .font(rune_settings::TITLE.family(look.family))
-                    .color(look.text),
-            )
-            .child(txt(t("bookmarks.empty.body"), TYPE_BODY, p.text_secondary.ink()).wrap())
-            .child(
-                settings_button(t("bookmarks.add"), appearance, true, |s, _| {
-                    open_add_dialog(s)
-                })
-                .key("bookmarks/empty/add"),
-            );
+        t_args("bookmarks.no_results", &[("query", query.to_owned())])
+    };
+    let pane = crate::views::files::empty::empty_pane(
+        &p,
+        if empty {
+            &icons::BOOKMARK
+        } else {
+            &icons::SEARCH
+        },
+        title,
+        empty.then(|| t("bookmarks.empty.body")),
+    )
+    .key("bookmarks/empty");
+    if empty {
+        pane.child(
+            settings_button(t("bookmarks.add"), appearance, true, |s, _| {
+                open_add_dialog(s)
+            })
+            .key("bookmarks/empty/add")
+            .mt(8.0)
+            .h(34.0)
+            .px(16.0),
+        )
+    } else {
+        pane
     }
-
-    col()
-        .w_full()
-        .grow(1.0)
-        .px(20.0)
-        .pb(20.0)
-        .child(rune_settings::card(look.surface, look.border, 1.0).child(inner))
 }
 
 fn grid_view(s: &AppState, items: &[Bookmark], appearance: theme::Appearance) -> El {
@@ -1592,6 +1569,26 @@ mod tests {
             .expect("spawn test thread")
             .join()
             .expect("test thread panicked");
+    }
+
+    #[test]
+    fn empty_bookmarks_centers_the_first_action_and_opens_the_editor() {
+        on_big_stack(|| {
+            let mut state = AppState::default();
+            install(&mut state, BookmarkLibrary::default());
+            activate_sidebar_row(&mut state, ROW_ALL);
+            let mut rt = Runtime::new(
+                state,
+                |s: &AppState, _| view(s, theme::Appearance::Light),
+                (1400.0, 720.0),
+                Env::new(false, 1.0),
+            );
+            let _ = rt.frame(0.0);
+            let (x, y) = rt.find("bookmarks/empty").unwrap();
+            assert!((x - 700.0).abs() < 1.0 && (y - 360.0).abs() < 1.0);
+            rt.click("bookmarks/empty/add");
+            assert!(rt.state.bookmarks.dialog.is_some());
+        });
     }
 
     #[test]

@@ -30,7 +30,7 @@ pub(crate) struct SectionIcon {
 }
 
 /// Default icon library offered when creating or editing a custom sidebar section.
-/// Together with the "No icon" option, the picker forms a balanced 6 × 4 grid.
+/// Shared by the section dialog and the sidebar properties window.
 pub(crate) const SECTION_ICONS: &[SectionIcon] = &[
     SectionIcon {
         id: "folder",
@@ -41,6 +41,11 @@ pub(crate) const SECTION_ICONS: &[SectionIcon] = &[
         id: "star",
         icon: &crate::views::icons::STAR,
         label_key: "sidebar.icon.star",
+    },
+    SectionIcon {
+        id: "star-filled",
+        icon: &crate::views::icons::STAR_FILLED,
+        label_key: "sidebar.icon.star_filled",
     },
     SectionIcon {
         id: "bookmark",
@@ -1802,6 +1807,7 @@ mod tests {
                 root = root.child(crate::views::shell::overlays::name_dialog_overlay(
                     dialog,
                     crate::theme::Appearance::Dark,
+                    st.shell.sidebar.accent_color.as_deref(),
                 ));
             }
             root
@@ -1963,6 +1969,23 @@ mod tests {
         assert_eq!(cfg.section_color(DEVICES_SECTION_ID), Some("#3B82F6"));
         assert_eq!(cfg.background_color.as_deref(), Some("#6366F1"));
         assert_eq!(cfg.accent_color.as_deref(), Some("#10B981"));
+
+        // Clearing just the section must restore inheritance, including after reload.
+        assert!(set_section_color(&mut s, DEVICES_SECTION_ID, None));
+        let reloaded = ConfigFile::load(root.join("config.toml"));
+        let cfg = &reloaded.config().sidebar;
+        assert_eq!(cfg.section_color(DEVICES_SECTION_ID), None);
+        assert_eq!(cfg.accent_color.as_deref(), Some("#10B981"));
+        assert_eq!(
+            s.shell
+                .sidebar
+                .sections
+                .iter()
+                .find(|sec| sec.id == DEVICES_SECTION_ID)
+                .unwrap()
+                .color,
+            None
+        );
 
         // Reset defaults restores visibility, icons, colors, and order.
         assert!(reset_sidebar_defaults(&mut s));

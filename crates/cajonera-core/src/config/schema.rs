@@ -40,10 +40,12 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
         &[
             "theme",
             "accent",
+            "legacy_accent",
             "background_tint",
             "background_image",
             "opacity",
             "icon_size",
+            "file_density",
             "show_hidden",
             "folders_first",
             "folder_sizes",
@@ -95,9 +97,8 @@ macro_rules! setting_enum {
     ) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-        #[serde(rename_all = "lowercase")]
         pub enum $name {
-            $( $variant, )+
+            $( #[serde(rename = $text)] $variant, )+
         }
 
         impl $name {
@@ -157,12 +158,17 @@ setting_enum! {
 
 setting_enum! {
     /// Color scheme.
-    Theme { Dark => "dark", DarkGray => "dark_gray", Light => "light", System => "system" } default System
+    Theme { Dark => "dark", DarkGray => "dark_gray", DarkLegacy => "dark_legacy", Light => "light", System => "system" } default Light
 }
 
 setting_enum! {
     /// View for new panes (the config spelling: `icons`, not the model's `grid`).
     DefaultView { Details => "details", List => "list", Icons => "icons", Columns => "columns", Photos => "photos" } default Details
+}
+
+setting_enum! {
+    /// Spacing of file rows and tiles, independent of sidebar density and icon zoom.
+    FileDensity { Compact => "compact", Normal => "normal", Spacious => "spacious" } default Normal
 }
 
 setting_enum! {
@@ -202,6 +208,9 @@ pub struct Appearance {
     /// Optional custom accent hex color (`#RRGGBB`), or `None` for the theme default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
+    /// Independent override for the legacy palette, which defaults to lavender.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_accent: Option<String>,
     /// Optional background tint hex color (`#RRGGBB`), or `None` for no tint.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_tint: Option<String>,
@@ -211,9 +220,30 @@ pub struct Appearance {
     /// Window background opacity in percent ([`OPACITY_MIN`]..=[`OPACITY_MAX`]).
     pub opacity: u8,
     pub icon_size: u16,
+    pub file_density: FileDensity,
     pub show_hidden: bool,
     pub folder_sizes: FolderSizes,
     pub folders_first: bool,
+}
+
+impl Appearance {
+    /// Override for the selected palette. Missing values use the palette's native accent.
+    pub fn active_accent(&self) -> Option<&str> {
+        if self.theme == Theme::DarkLegacy {
+            self.legacy_accent.as_deref()
+        } else {
+            self.accent.as_deref()
+        }
+    }
+
+    /// Edit only the current palette's accent.
+    pub fn set_active_accent(&mut self, value: Option<String>) {
+        if self.theme == Theme::DarkLegacy {
+            self.legacy_accent = value;
+        } else {
+            self.accent = value;
+        }
+    }
 }
 
 impl Default for Appearance {
@@ -221,10 +251,12 @@ impl Default for Appearance {
         Self {
             theme: Theme::default(),
             accent: None,
+            legacy_accent: None,
             background_tint: None,
             background_image: None,
             opacity: OPACITY_MAX,
             icon_size: DEFAULT_ICON_SIZE,
+            file_density: FileDensity::default(),
             show_hidden: false,
             folder_sizes: FolderSizes::default(),
             folders_first: true,
@@ -328,6 +360,14 @@ impl Config {
             take_string(appearance, "accent", "appearance.accent", &mut issues)
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty());
+        config.appearance.legacy_accent = take_string(
+            appearance,
+            "legacy_accent",
+            "appearance.legacy_accent",
+            &mut issues,
+        )
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
         config.appearance.background_tint = take_string(
             appearance,
             "background_tint",
@@ -346,6 +386,12 @@ impl Config {
         .filter(|s| !s.is_empty());
         config.appearance.opacity = take_opacity(appearance, &mut issues);
         config.appearance.icon_size = take_icon_size(appearance, &mut issues);
+        config.appearance.file_density = take_setting(
+            appearance,
+            "file_density",
+            "appearance.file_density",
+            &mut issues,
+        );
         config.appearance.folder_sizes = take_setting(
             appearance,
             "folder_sizes",
@@ -1125,7 +1171,7 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.general.language, Language::En);
         assert_eq!(config.general.session_restore, SessionRestore::Last);
-        assert_eq!(config.appearance.theme, Theme::System);
+        assert_eq!(config.appearance.theme, Theme::Light);
         assert_eq!(config.appearance.icon_size, 48);
         assert!(!config.appearance.show_hidden);
         assert!(config.appearance.folders_first);
@@ -1181,7 +1227,7 @@ mod tests {
             "[general]\nlanguage = \"fr\"\n[appearance]\ntheme = \"neon\"\n[views]\ndefault_mode = 3\n",
         );
         assert_eq!(config.general.language, Language::En);
-        assert_eq!(config.appearance.theme, Theme::System);
+        assert_eq!(config.appearance.theme, Theme::Light);
         assert_eq!(config.views.default_mode, DefaultView::Details);
         assert_eq!(issues.len(), 3);
     }

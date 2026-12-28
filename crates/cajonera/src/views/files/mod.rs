@@ -54,11 +54,7 @@ use rune::{El, KeyEvent, Pixels, SurfaceFit, Tx, el, text};
 use crate::state::ThumbCacheUi;
 use crate::theme::{Appearance, Palette, TYPE_MICRO};
 
-/// Row rhythm for the three views (design §3.6).
-///
-/// The full design rhythm stays modeled; only `Default` is user-selectable until a
-/// density setting exists, and the table test pins all three values.
-#[allow(dead_code)]
+/// File spacing, independent of the icon zoom and sidebar.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Density {
     /// Dense.
@@ -70,7 +66,26 @@ pub enum Density {
     Cozy,
 }
 
+impl From<cajonera_core::config::FileDensity> for Density {
+    fn from(value: cajonera_core::config::FileDensity) -> Self {
+        use cajonera_core::config::FileDensity;
+        match value {
+            FileDensity::Compact => Self::Compact,
+            FileDensity::Normal => Self::Default,
+            FileDensity::Spacious => Self::Cozy,
+        }
+    }
+}
+
 impl Density {
+    pub const fn photo_gap(self) -> f32 {
+        match self {
+            Self::Compact => 4.0,
+            Self::Default => 8.0,
+            Self::Cozy => 14.0,
+        }
+    }
+
     /// Details row height (28 / 34 / 38).
     pub const fn details_row(self) -> f32 {
         match self {
@@ -468,6 +483,10 @@ pub struct Thumbnail(pub Pixels);
 /// cloning the listing: an implementation splits two disjoint fields, e.g.
 /// `(&mut self.pane_ui.files, &self.dir.entries)`.
 pub trait FilesHost: 'static {
+    fn rename_editor(&self, _path: &Path) -> Option<El> {
+        None
+    }
+
     /// The pane's file-view state.
     fn files(&self) -> &FilesState;
     /// The pane's file-view state, mutably.
@@ -526,6 +545,9 @@ pub trait FilesHost: 'static {
     fn leave_folder(&mut self, _tx: &mut Tx) {}
     /// Columns view: go into the selected folder.
     fn enter_selected(&mut self, _tx: &mut Tx) {}
+    fn quick_preview(&mut self, _tx: &mut Tx) -> bool {
+        false
+    }
     /// First lines of a text file, or why there are none, once they were read.
     fn preview_text(&self, _entry: &FileEntry) -> Option<String> {
         None
@@ -546,6 +568,8 @@ pub trait FilesHost: 'static {
     fn retry_listing(&mut self, _tx: &mut Tx) {}
     /// Navigate to the failed directory's parent.
     fn open_parent(&mut self, _tx: &mut Tx) {}
+    /// Fold or reopen a run of grid tiles.
+    fn toggle_grid_section(&mut self, _section: usize, _dir: bool) {}
     /// Drill into a virtual file-kind category in Icons view.
     fn enter_kind(&mut self, _kind: FileKind, _tx: &mut Tx) {}
     /// Return from a drilled-in virtual file-kind category to the grouped overview.
@@ -569,6 +593,13 @@ pub trait FilesHost: 'static {
     /// Drawn when the entry has no thumbnail; `None` keeps the placeholder.
     fn icon(&self, _entry: &FileEntry, _size: f32) -> Option<Pixels> {
         None
+    }
+    /// Per-folder appearance in the icon grid.
+    fn folder_style(
+        &self,
+        _path: &Path,
+    ) -> crate::views::shell::icon_overrides::folder::FolderStyle {
+        Default::default()
     }
     /// Pointer entered or left a folder tile in Icons view.
     fn folder_hover_changed(&mut self, _path: &Path, _inside: bool, _tx: &mut Tx) {}
@@ -751,7 +782,7 @@ pub struct FilesPane {
     actions: Vec<FilesAction>,
     /// Listing generation the current listing was streamed for.
     stream_generation: Option<Generation>,
-    /// Staging buffer for a same-directory refresh so the visible listing,
+    /// Staging buffer for grouped navigation or a refresh so the visible listing,
     /// scroll position and thumbnails stay intact until the sorted result
     /// arrives and swaps in atomically.
     refresh_listing: Option<Vec<FileEntry>>,
@@ -813,6 +844,7 @@ impl FilesPane {
     /// Inactive tabs will re-list on activation. Keep their interaction state only.
     pub fn suspend(&mut self) {
         self.use_listing = true;
+        self.files.grid.reset_folds();
         self.listing = Vec::new();
         self.entries = Vec::new();
         self.omitted.clear();
@@ -896,7 +928,7 @@ impl FilesPane {
         }
     }
 
-    /// Starts a buffered same-directory refresh: incoming batches and metadata
+    /// Starts a buffered listing: incoming batches and metadata
     /// accumulate off-screen until [`Self::apply_order`] swaps the sorted
     /// listing in atomically, preventing empty-frame flashes and scroll resets.
     pub fn begin_refresh(&mut self, generation: Generation) {
@@ -945,7 +977,26 @@ impl FilesPane {
         true
     }
 
-    /// Whether a same-directory refresh is currently buffering off-screen.
+    /// Bound the initial grid buffer. Large folders still stream, while
+    /// same-directory refreshes keep the existing rows until the atomic swap.
+    pub(crate) fn release_large_grid(&mut self, generation: Generation) -> bool {
+        if !matches!(self.files.listing, ListingUi::Loading)
+            || !self.listing.is_empty()
+            || self
+                .refresh_listing
+                .as_ref()
+                .is_none_or(|rows| rows.len() <= 4096)
+        {
+            return false;
+        }
+        let rows = self.refresh_listing.take().unwrap();
+        self.cancel_refresh();
+        self.begin_stream(generation);
+        self.append_entries(rows);
+        true
+    }
+
+    /// Whether a listing is currently buffering off-screen.
     pub fn is_refreshing(&self) -> bool {
         self.refresh_listing.is_some()
     }
@@ -1120,6 +1171,7 @@ impl FilesPane {
         self.location = Some(path);
         self.files.selection.clear();
         self.files.grid.exit_kind();
+        self.files.grid.reset_folds();
         self.files.photos.reset_for_directory();
         self.filter.clear();
         self.filter_lower.clear();
@@ -1172,6 +1224,7 @@ impl FilesPane {
         self.use_listing = true;
         self.listing.clear();
         self.entries.clear();
+        self.files.grid.reset_folds();
         self.files.visible = 0..0;
         self.files.visible_dirty = true;
         // Keep cached thumbnails across same-directory refreshes so unchanged
@@ -1197,6 +1250,18 @@ impl FilesPane {
             return;
         }
         let active_kind = self.active_kind();
+        if self.files.grid.has_folds() {
+            self.files.grid.project(
+                entries
+                    .iter()
+                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted, active_kind)),
+                &mut self.entries,
+                true,
+            );
+            self.listing.extend(entries);
+            self.files.visible_dirty = true;
+            return;
+        }
         let filtered =
             !self.filter_lower.is_empty() || !self.omitted.is_empty() || active_kind.is_some();
         if self.use_listing && filtered {
@@ -1290,7 +1355,8 @@ impl FilesPane {
         }
         self.filter_lower = lower;
         self.files.visible_dirty = true;
-        if !self.omitted.is_empty() || self.active_kind().is_some() {
+        if self.files.grid.reset_folds() || !self.omitted.is_empty() || self.active_kind().is_some()
+        {
             self.refilter();
             return;
         }
@@ -1373,7 +1439,8 @@ impl FilesPane {
             self.files.grid.exit_kind();
         }
         // Photos shows pictures only, and so does a drilled-in category.
-        if self.active_kind() != shown {
+        if self.active_kind() != shown || (mode != ViewMode::Grid && self.files.grid.has_folds()) {
+            self.files.grid.reset_folds();
             self.files.entries_changed();
             self.files.visible_dirty = true;
             self.refilter();
@@ -1404,6 +1471,7 @@ impl FilesPane {
     /// Enables or disables "Group by Kind" for this pane's Icons view.
     pub fn set_group_by_kind(&mut self, enabled: bool) {
         if self.files.grid.set_group_by_kind(enabled) {
+            self.files.grid.reset_folds();
             self.files.entries_changed();
             self.files.visible_dirty = true;
             self.refilter();
@@ -1431,6 +1499,7 @@ impl FilesPane {
     /// Returns from a drilled-in virtual category to the grouped overview.
     pub fn exit_kind(&mut self) -> bool {
         if self.files.grid.exit_kind() {
+            self.files.grid.reset_folds();
             self.files.selection.clear();
             self.files.entries_changed();
             self.files.visible_dirty = true;
@@ -1502,7 +1571,7 @@ impl FilesPane {
             let page = match self.files.mode {
                 ViewMode::Grid => {
                     let grid = &self.files.grid;
-                    grid.cols() * page_rows(grid.viewport.1, grid.cell())
+                    grid.page(self.files.density)
                 }
                 ViewMode::Photos => 24,
                 ViewMode::Details => page_rows(
@@ -1619,6 +1688,21 @@ impl FilesPane {
         // A broad first query (e.g. ".jpg") can cover the entire folder.
         // Borrow the listing until the first gap, then copy only matching rows.
         let omitted = &self.omitted;
+        if self.files.grid.has_folds() {
+            self.files.grid.project(
+                self.listing
+                    .iter()
+                    .filter(|e| entry_visible(e, filter, omitted, active_kind)),
+                &mut self.entries,
+                false,
+            );
+            self.use_listing = false;
+            self.files.entries_changed();
+            self.files.selection.retain_visible(&self.entries);
+            let selected = self.files.selection.selected_in_order(&self.entries);
+            self.files.selection.set_paths(selected, false);
+            return;
+        }
         let gap = self.listing[matched..]
             .iter()
             .position(|e| !entry_visible(e, filter, omitted, active_kind))
@@ -1706,6 +1790,13 @@ impl FilesHost for FilesPane {
 
     fn open_parent(&mut self, _tx: &mut Tx) {
         self.actions.push(FilesAction::OpenParent);
+    }
+
+    fn toggle_grid_section(&mut self, section: usize, dir: bool) {
+        self.files.grid.toggle_section(section, dir);
+        self.files.visible = 0..0;
+        self.files.visible_dirty = true;
+        self.refilter();
     }
 
     fn enter_kind(&mut self, kind: FileKind, _tx: &mut Tx) {
@@ -2068,6 +2159,14 @@ pub(crate) fn attach_dir_drop<S: FilesHost>(
     )
 }
 
+pub(crate) fn plain_space(ev: &KeyEvent) -> bool {
+    matches!(&ev.key, rune::Key::Text(t) if t == " ")
+        && !ev.mods.ctrl
+        && !ev.mods.cmd
+        && !ev.mods.alt
+        && !ev.mods.shift
+}
+
 /// Runs one key event through the shared navigation model and reveals the cursor.
 ///
 /// `page` is the number of rows in a viewport; `scroll_key` is the key of the view,
@@ -2080,6 +2179,9 @@ pub fn nav_key<S: FilesHost>(
     scroll_key: &'static str,
     tx: &mut Tx,
 ) -> bool {
+    if plain_space(ev) && s.quick_preview(tx) {
+        return true;
+    }
     enum Effect {
         Ignored,
         Reveal(Option<String>),
@@ -2145,6 +2247,27 @@ pub fn row_flags(files: &FilesState, entry: &FileEntry, pane_focused: bool) -> R
     }
 }
 
+/// Keep the entire virtual row clickable while leaving a gap between selections.
+pub(super) fn style_list_row(row: El, p: &Palette, flags: RowFlags) -> El {
+    if !flags.selected || flags.drag_over {
+        return style_row(row, p, flags);
+    }
+    let background = rune::el()
+        .pin(Some(2.0), Some(1.0), Some(2.0), Some(1.0))
+        .radius(crate::theme::RADIUS_MD)
+        .paint_order(-1)
+        .a11y_hidden();
+    let row = if flags.cut { row.opacity(0.55) } else { row };
+    row.child(style_row(
+        background,
+        p,
+        RowFlags {
+            cut: false,
+            ..flags
+        },
+    ))
+}
+
 /// Applies the row background/border/opacity states to `el`.
 pub fn style_row(mut el: El, p: &Palette, f: RowFlags) -> El {
     if f.drag_over {
@@ -2158,6 +2281,9 @@ pub fn style_row(mut el: El, p: &Palette, f: RowFlags) -> El {
             p.selection_inactive
         };
         el = el.fill(fill.to_rune());
+        if f.pane_focused && !f.focused {
+            el = el.outline(1.0, -1.0, fill.mix(p.accent, 0.32).to_rune());
+        }
     }
     if f.focused {
         el = el.outline(1.0, -1.0, p.focus_ring.to_rune());
@@ -2212,14 +2338,21 @@ fn listing_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
 /// Folders keep the same silhouette across views. Files prefer thumbnails and theme icons.
 pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
     if entry.kind.is_dir() {
-        if let Some(pixels) = s.icon(entry, size) {
-            return el().size(size, size).pixels_fit(&pixels, SurfaceFit::Fit);
-        }
-        return super::glyph(
-            &super::icons::FOLDER_SOLID,
-            size,
-            s.palette().accent.to_rune(),
-        );
+        let style = s.folder_style(&entry.path);
+        let palette = s.palette();
+        let art = if let Some(pixels) = s.icon(entry, size) {
+            el().size(size, size).pixels_fit(&pixels, SurfaceFit::Fit)
+        } else {
+            super::glyph(
+                &super::icons::FOLDER_SOLID,
+                size,
+                style
+                    .color
+                    .unwrap_or_else(|| palette.icon_accent())
+                    .to_rune(),
+            )
+        };
+        return style.decorate(art, size, &palette);
     }
     if thumbnail_reads_at(entry, size)
         && let Some(Thumbnail(pixels)) = s.thumbnail(entry)
@@ -3186,6 +3319,27 @@ mod tests {
     }
 
     #[test]
+    fn finishing_a_listing_does_not_move_the_first_entry() {
+        on_big_stack(|| {
+            for mode in [ViewMode::Grid, ViewMode::List, ViewMode::Details] {
+                let mut pane = FilesPane::new(Appearance::Light);
+                pane.set_mode(mode);
+                let first = entry(0, "first");
+                let key = row_key(&first.path).into_owned();
+                pane.set_entries(vec![first]);
+                pane.set_listing(ListingUi::Loading);
+                let mut rt = Runtime::new(pane, host_view, (900.0, 600.0), Env::new(false, 1.0));
+                let _ = rt.frame(0.0);
+                let before = rt.find(&key).unwrap();
+                assert!(rt.find("files/loading-status").is_some());
+                rt.update(|pane, _| pane.set_listing(ListingUi::Ready));
+                let _ = rt.frame(0.016);
+                assert_eq!(rt.find(&key), Some(before), "{mode:?}");
+            }
+        });
+    }
+
+    #[test]
     fn every_mode_mounts_only_the_visible_window() {
         on_big_stack(|| {
             let entries: Vec<FileEntry> = (0..10_000)
@@ -3285,6 +3439,68 @@ mod tests {
             icon: String::new(),
             meta: cajonera_core::MetaState::Ready,
         }
+    }
+
+    #[test]
+    fn folded_grid_headers_remain_clickable_when_all_tiles_are_hidden() {
+        on_big_stack(|| {
+            let mut pane = FilesPane::new(Appearance::Dark);
+            pane.set_mode(ViewMode::Grid);
+            pane.set_entries(vec![
+                typed_entry(0, "sub", EntryKind::Dir, None),
+                typed_entry(1, "a", EntryKind::File, None),
+            ]);
+            let mut rt = Runtime::new(pane, host_view, (900.0, 600.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.0);
+            rt.click("grid-header/0");
+            let _ = rt.frame(0.1);
+            assert_eq!(rt.state.entries().len(), 1);
+            rt.click("grid-header/1");
+            let _ = rt.frame(0.2);
+            assert!(rt.state.entries().is_empty());
+            assert!(rt.find("files/empty").is_none());
+            assert!(rt.find("grid-header/1").is_some());
+            rt.click("grid-header/0");
+            let _ = rt.frame(0.3);
+            assert_eq!(rt.state.entries()[0].id, 0);
+        });
+    }
+
+    #[test]
+    fn folded_grid_navigates_only_visible_entries_and_reopens_after_append() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Grid);
+        let folder = typed_entry(0, "sub", EntryKind::Dir, None);
+        let file = typed_entry(1, "a", EntryKind::File, None);
+        pane.change_directory("/dir", vec![folder.clone(), file.clone()]);
+        pane.files.selection.select_only(&folder.path);
+        let version = pane.files.rows_version;
+        pane.toggle_grid_section(0, true);
+        assert_ne!(pane.files.rows_version, version);
+        assert_eq!(pane.files.selection.selected_len(), 0);
+        assert_eq!(pane.files.selection.cursor(), Some(file.path.as_path()));
+        let down = KeyEvent {
+            key: Key::Down,
+            mods: Mods::NONE,
+        };
+        assert!(nav_key(
+            &mut pane,
+            &down,
+            2,
+            "files/grid",
+            &mut Tx::default()
+        ));
+        assert_eq!(pane.files.selection.cursor(), Some(file.path.as_path()));
+        pane.toggle_grid_section(1, false);
+        pane.append_entries(vec![typed_entry(2, "b", EntryKind::File, None)]);
+        assert!(pane.entries().is_empty());
+        assert_eq!(pane.files.selection.cursor(), None);
+        assert_eq!(pane.source_entries().len(), 3);
+        pane.toggle_grid_section(1, false);
+        assert_eq!(pane.entries().len(), 2);
+        pane.set_mode(ViewMode::Details);
+        assert_eq!(pane.entries().len(), 3);
+        assert!(!pane.files.grid.has_folds());
     }
 
     #[test]

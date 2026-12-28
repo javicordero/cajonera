@@ -56,6 +56,7 @@ struct CachedWall {
     last_id: Option<u32>,
     width_px: u32,
     column_px: u32,
+    density: super::Density,
     aspects_version: u64,
     locale: Locale,
     wall: Rc<Wall>,
@@ -154,6 +155,7 @@ impl PhotosState {
         entries: &[FileEntry],
         version: Option<u64>,
         icon_px: f32,
+        density: super::Density,
         locale: Locale,
     ) -> (Rc<Wall>, Option<Rc<Timeline>>) {
         let raw_w = if self.viewport.0 > 1.0 {
@@ -175,6 +177,7 @@ impl PhotosState {
             && cached.last_id == last_id
             && cached.width_px == width_px
             && cached.column_px == column_px
+            && cached.density == density
             && cached.aspects_version == self.aspects_version
             && cached.locale == locale
         {
@@ -192,7 +195,12 @@ impl PhotosState {
             0.0
         };
         let shapes = entries.iter().map(|e| self.aspects.get(&e.path).copied());
-        let wall = Rc::new(Wall::build(shapes, raw_w - rail, col_target));
+        let wall = Rc::new(Wall::build(
+            shapes,
+            raw_w - rail,
+            col_target,
+            density.photo_gap(),
+        ));
 
         *self.cache.borrow_mut() = Some(CachedWall {
             version,
@@ -201,6 +209,7 @@ impl PhotosState {
             last_id,
             width_px,
             column_px,
+            density,
             aspects_version: self.aspects_version,
             locale,
             wall: Rc::clone(&wall),
@@ -241,23 +250,13 @@ fn jump_to_band(pane: u32, band: usize, tx: &mut Tx) {
 
 /// Message for a folder without pictures.
 pub(crate) fn no_photos(p: &Palette) -> El {
-    col()
-        .key("files/photos/empty")
-        .w_full()
-        .grow(1.0)
-        .center()
-        .gap(8.0)
-        .role("status")
-        .child(super::super::glyph(
-            &super::super::icons::PHOTOS,
-            40.0,
-            p.text_muted.to_rune(),
-        ))
-        .child(
-            text(tr("photos.empty", "No photos in this folder"))
-                .font(TYPE_SMALL_MEDIUM.rune())
-                .color(p.text_secondary.to_rune()),
-        )
+    super::empty::empty_pane(
+        p,
+        &crate::views::icons::PHOTOS,
+        tr("photos.empty", "No photos in this folder"),
+        None,
+    )
+    .key("files/photos/empty")
 }
 
 /// Renders the Photos view of the host's active pane.
@@ -285,6 +284,7 @@ pub(crate) fn render<S: FilesHost>(
         entries,
         files.rows_version,
         files.grid.icon_size.px(),
+        files.density,
         locale,
     );
 
@@ -308,7 +308,7 @@ pub(crate) fn render<S: FilesHost>(
         return root;
     }
     if matches!(files.listing, super::ListingUi::Loading) {
-        root = root.child(super::empty::loading_line(&p));
+        root = root.child(super::empty::loading_status());
     }
 
     let scroll_top = photos.scroll_top();
@@ -501,6 +501,9 @@ fn handle_photo_key<S: FilesHost>(
     tx: &mut Tx,
 ) -> bool {
     s.focus_pane(pane, tx);
+    if super::plain_space(ev) && s.quick_preview(tx) {
+        return true;
+    }
     let (files, entries) = s.split_mut();
     if entries.is_empty() {
         return false;

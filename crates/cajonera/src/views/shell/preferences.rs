@@ -144,7 +144,11 @@ pub fn open(s: &mut AppState, settings: bool) {
             i18n::Locale::Es => Language::Es,
             i18n::Locale::En => Language::En,
         };
-        let initial_accent = config.appearance.accent.clone().unwrap_or_default();
+        let initial_accent = config
+            .appearance
+            .active_accent()
+            .unwrap_or_default()
+            .to_owned();
         let initial_tint = config
             .appearance
             .background_tint
@@ -198,7 +202,17 @@ pub fn settle(s: &mut AppState) -> bool {
         Ok(file) => {
             let config = file.config();
             i18n::init(Some(config.general.language.name()));
-            s.set_icon_size(config.appearance.icon_size);
+            // Saving an unrelated setting must preserve the session's zoom and spacing.
+            let previous = s.config.as_ref().map(|old| &old.config().appearance);
+            let density_changed =
+                previous.is_none_or(|a| a.file_density != config.appearance.file_density);
+            let zoom_changed = previous.is_none_or(|a| a.icon_size != config.appearance.icon_size);
+            if density_changed {
+                s.set_file_density(config.appearance.file_density);
+            }
+            if zoom_changed {
+                s.set_icon_size(config.appearance.icon_size);
+            }
             s.recursive_search = config.search.recursive_default;
             let hidden = config.appearance.show_hidden;
             s.config = Some(file);
@@ -231,8 +245,11 @@ fn pick_theme_choice(s: &mut AppState, index: usize) {
             0 => Theme::System,
             1 => Theme::Dark,
             2 => Theme::Light,
+            4 => Theme::DarkLegacy,
             _ => Theme::DarkGray,
         };
+        s.accent_hex_edit =
+            rune::TextEdit::new(d.appearance.active_accent().unwrap_or_default().to_owned());
     }
 }
 
@@ -242,6 +259,7 @@ fn theme_index(theme: Theme) -> usize {
         Theme::Dark => 1,
         Theme::Light => 2,
         Theme::DarkGray => 3,
+        Theme::DarkLegacy => 4,
     }
 }
 
@@ -816,6 +834,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             &t("settings.theme.dark"),
                             &t("settings.theme.light"),
                             &t("settings.theme.dark_gray"),
+                            &t("settings.theme.dark_legacy"),
                         ],
                         theme_index(c.appearance.theme),
                         pick_theme_choice,
@@ -837,6 +856,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             &t("settings.theme.dark"),
                             &t("settings.theme.light"),
                             &t("settings.theme.dark_gray"),
+                            &t("settings.theme.dark_legacy"),
                         ],
                         theme_index(c.appearance.theme),
                         pick_theme_choice,
@@ -844,8 +864,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
 
                     let current_accent = c
                         .appearance
-                        .accent
-                        .as_deref()
+                        .active_accent()
                         .and_then(theme::Color::parse_hex);
                     let accent_wheel = color_wheel_card(
                         "settings.accent",
@@ -853,7 +872,11 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         current_accent,
                         p.accent,
                         &s.accent_hex_edit,
-                        "#B9A5FF",
+                        if c.appearance.theme == Theme::DarkLegacy {
+                            "#B9A5FF"
+                        } else {
+                            "#D70082"
+                        },
                         false,
                         &p,
                         |s, color| {
@@ -862,7 +885,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             if let Some(Panel::Settings { config: d, .. }) =
                                 &mut s.shell.overlays.preferences
                             {
-                                d.appearance.accent = Some(hex);
+                                d.appearance.set_active_accent(Some(hex));
                             }
                         },
                         |s| {
@@ -870,7 +893,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             if let Some(Panel::Settings { config: d, .. }) =
                                 &mut s.shell.overlays.preferences
                             {
-                                d.appearance.accent = None;
+                                d.appearance.set_active_accent(None);
                             }
                         },
                         |s| &mut s.accent_hex_edit,
@@ -880,7 +903,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 if let Some(Panel::Settings { config: d, .. }) =
                                     &mut s.shell.overlays.preferences
                                 {
-                                    d.appearance.accent = None;
+                                    d.appearance.set_active_accent(None);
                                 }
                             } else if let Some(parsed) = theme::Color::parse_hex(&raw) {
                                 let hex = parsed.to_hex_rgb();
@@ -888,7 +911,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 if let Some(Panel::Settings { config: d, .. }) =
                                     &mut s.shell.overlays.preferences
                                 {
-                                    d.appearance.accent = Some(hex);
+                                    d.appearance.set_active_accent(Some(hex));
                                 }
                             }
                         },
@@ -1076,6 +1099,25 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 }),
                         )
                     };
+                    let density_title = t("settings.file_density");
+                    let density = form.select(
+                        "settings-file-density",
+                        &density_title,
+                        &[
+                            &t("sidebar.density.compact"),
+                            &t("sidebar.density.normal"),
+                            &t("settings.file_density.spacious"),
+                        ],
+                        c.appearance.file_density as usize,
+                        |s, i| {
+                            if let Some(Panel::Settings { config, .. }) =
+                                &mut s.shell.overlays.preferences
+                            {
+                                config.appearance.file_density =
+                                    cajonera_core::config::FileDensity::ALL[i];
+                            }
+                        },
+                    );
                     let icon_size = c.appearance.icon_size;
                     let mut decrease = look
                         .step("−")
@@ -1123,6 +1165,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .key("preferences/files")
                         .py(4.)
                         .child(icon_size_row)
+                        .child(rune_settings::divider(look.border))
+                        .child(look.row(&density_title, density))
                         .child(rune_settings::divider(look.border))
                         .child(look.row(&folder_sizes_title, sizes))
                         .child(rune_settings::divider(look.border))

@@ -259,10 +259,25 @@ pub struct MenuItemView {
     pub arg: Option<String>,
 }
 
+pub(super) fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
+    let p = appearance.palette();
+    rune_settings::Look {
+        family: rune::Family::Sans,
+        background: p.surface.ink(),
+        surface: p.surface_overlay.ink(),
+        text: p.text_primary.ink(),
+        muted: p.text_secondary.ink(),
+        accent: p.accent.ink(),
+        border: p.border.ink(),
+    }
+}
+
 impl MenuView {
-    /// Whether the rows need room for a check mark.
-    pub(super) fn has_checks(&self) -> bool {
-        self.items.iter().any(|item| item.checked)
+    /// Whether to reserve a shared slot for icons and check marks.
+    pub(super) fn has_leading_marks(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.checked || overlays::menu_icon(&item.key).is_some())
     }
 }
 
@@ -680,6 +695,7 @@ impl ShellView {
             tabs: vec![tabs::TabView {
                 id: "home".into(),
                 title: title.clone(),
+                context: None,
                 tooltip: home.map(|path| path.display().to_string()),
                 status: tabs::TabStatus::None,
                 closable: false,
@@ -792,6 +808,7 @@ pub(crate) mod kdeconnect;
 pub(crate) mod keys;
 mod layout;
 mod overlays;
+pub(crate) use overlays::rename_editor;
 mod path;
 pub mod preferences;
 pub(crate) mod properties;
@@ -863,6 +880,23 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_divider_tracks_pointer_in_both_directions() {
+        on_big_stack(|| {
+            let mut rt = app_runtime(ShellView::sample());
+            let (x, y) = rt.find("divider/sidebar").unwrap();
+            let width = rt.state.shell.sidebar.resolved_width();
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 48.0, y);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.shell.sidebar.resolved_width(), width + 48.0);
+            rt.pointer_move(x - 24.0, y);
+            rt.pointer_up(x - 24.0, y);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.shell.sidebar.resolved_width(), width - 24.0);
+        });
+    }
+
+    #[test]
     fn narrow_shell_folds_the_view_switcher_and_peeks_the_sidebar() {
         on_big_stack(|| {
             let rt = runtime(ShellView::sample_narrow(), 800.0);
@@ -878,6 +912,118 @@ mod tests {
                 rt.find("inspector-sheet").is_some(),
                 "the inspector becomes a sheet"
             );
+        });
+    }
+
+    #[test]
+    fn view_hover_changes_spacing_without_changing_icon_zoom() {
+        on_big_stack(|| {
+            let tree = TempTree::new("view-spacing");
+            let mut rt = runtime_with(drag_state(tree.path(), vec![]));
+            rt.state.set_icon_size(96);
+            for _ in 0..5 {
+                let _ = rt.frame(0.016);
+            }
+            for mode in ["list", "details", "columns", "photos", "icons"] {
+                hover_row(&mut rt, &format!("toolbar/view/{mode}"));
+                for _ in 0..20 {
+                    let _ = rt.frame(0.016);
+                }
+                assert_eq!(rt.find("toolbar/grid-sizes").is_some(), mode == "icons");
+                assert!(rt.find("toolbar/density/compact").is_some());
+                rt.click("toolbar/density/compact");
+                let _ = rt.frame(0.016);
+                assert_eq!(rt.state.file_density, crate::views::files::Density::Compact);
+                assert_eq!(rt.state.icon_size, 96);
+                assert!(rt.find("toolbar/view-options").is_none());
+            }
+        });
+    }
+
+    #[test]
+    fn grid_size_picker_survives_the_gap_and_applies_the_size() {
+        on_big_stack(|| {
+            let tree = TempTree::new("grid-size");
+            let mut rt = runtime_with(drag_state(tree.path(), vec![]));
+            for _ in 0..5 {
+                let _ = rt.frame(0.016);
+            }
+            hover_row(&mut rt, "toolbar/view/icons");
+            assert!(rt.find("toolbar/grid-sizes").is_none());
+            for _ in 0..20 {
+                let _ = rt.frame(0.016);
+            }
+            assert!(rt.state.view_hover.mode().is_some());
+            assert!(rt.find("toolbar/grid-sizes").is_some());
+            hover_row(&mut rt, "toolbar/grid-size/L");
+            for _ in 0..15 {
+                let _ = rt.frame(0.016);
+            }
+            rt.pointer_move(20.0, 400.0);
+            for _ in 0..15 {
+                let _ = rt.frame(0.016);
+            }
+            assert!(rt.find("toolbar/grid-sizes").is_none());
+            hover_row(&mut rt, "toolbar/view/icons");
+            for _ in 0..20 {
+                let _ = rt.frame(0.016);
+            }
+            hover_row(&mut rt, "toolbar/grid-size/L");
+            for _ in 0..15 {
+                let _ = rt.frame(0.016);
+            }
+            assert!(rt.find("toolbar/grid-sizes").is_some());
+            rt.click("toolbar/grid-size/L");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.icon_size, 96);
+            assert!(rt.find("toolbar/grid-sizes").is_none());
+        });
+    }
+
+    #[test]
+    fn location_editor_restores_breadcrumbs_without_taking_focus_back() {
+        on_big_stack(|| {
+            let mut rt = app_runtime(ShellView::sample());
+            rt.click("breadcrumbs/edit-target");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.presented_focus_key(), Some("path-field"));
+            rt.click("toolbar/search");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.presented_focus_key(), Some("toolbar/search"));
+            assert!(rt.find("path-field").is_none());
+            assert!(rt.find("breadcrumbs").is_some());
+            rt.click("breadcrumbs/edit-target");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.presented_focus_key(), Some("path-field"));
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            let _ = rt.frame(0.016);
+            assert!(rt.find("path-field").is_none());
+        });
+    }
+
+    #[test]
+    fn location_enter_starts_validation() {
+        on_big_stack(|| {
+            let tree = TempTree::new("location-enter");
+            let mut rt = runtime_with(drag_state(tree.path(), vec![]));
+            rt.click("breadcrumbs/edit-target");
+            let _ = rt.frame(0.016);
+            press(&mut rt, Key::Enter, rune::Mods::NONE);
+            assert!(rt.state.path_check.is_some());
+        });
+    }
+
+    #[test]
+    fn location_space_opens_and_cancels_the_inline_editor() {
+        on_big_stack(|| {
+            let mut rt = app_runtime(ShellView::sample());
+            rt.click("breadcrumbs/edit-target");
+            let _ = rt.frame(0.1);
+            assert!(rt.find("path-field").is_some());
+            rt.click("path-field/cancel");
+            let _ = rt.frame(0.2);
+            assert!(rt.find("path-field").is_none());
+            assert!(rt.find("breadcrumbs/edit-target").is_some());
         });
     }
 
@@ -1034,6 +1180,15 @@ mod tests {
             rt.update(|s, tx| preferences::launch(s, tx, true));
             rt.with_window("settings", |rt| {
                 let _ = rt.frame(0.0);
+                rt.click("settings-theme-value");
+                let _ = rt.frame(0.0);
+                rt.click("settings-theme-option-4");
+                let _ = rt.frame(0.0);
+                assert_eq!(rt.state.appearance(), Appearance::DarkLegacy);
+                assert_eq!(
+                    rt.state.appearance().base_palette().accent,
+                    theme::Color::from_hex("#B9A5FF")
+                );
                 rt.click("settings-theme-value");
                 let _ = rt.frame(0.0);
                 rt.click("settings-theme-option-2");
@@ -2087,18 +2242,123 @@ mod tests {
     }
 
     #[test]
-    fn rename_dialog_opens_for_one_selection_and_escape_closes_it() {
+    fn rename_dialog_inline_preserves_extension_and_rejects_invalid_input() {
         on_big_stack(|| {
-            let (state, _, _) = state_with_files();
+            use toolbar::ViewMode;
+            for mode in [ViewMode::Details, ViewMode::List, ViewMode::Icons] {
+                let (mut state, _, _) = state_with_files();
+                state.set_view_mode(mode);
+                let mut rt = runtime_with(state);
+                press(&mut rt, Key::Function(2), rune::Mods::NONE);
+                assert!(rt.find("rename-inline").is_some(), "{mode:?}");
+                assert!(rt.find("name-dialog").is_none());
+                press(&mut rt, Key::Text("/".into()), rune::Mods::NONE);
+                press(&mut rt, Key::Enter, rune::Mods::NONE);
+                let dialog = rt.state.shell.overlays.name_dialog.as_ref().unwrap();
+                assert_eq!(dialog.text.text, "/.txt");
+                press(&mut rt, Key::Escape, rune::Mods::NONE);
+                assert!(rt.state.shell.overlays.name_dialog.is_none());
+            }
+        });
+    }
+
+    #[test]
+    fn grid_rename_keeps_label_origin() {
+        on_big_stack(|| {
+            for name in [
+                "artifacts",
+                "academia-acordes",
+                "academia-acordes-gaditanos",
+                "abcdefghijklmnopqrstuvwxyz12345",
+            ] {
+                let (mut state, pane, root) = state_with_files();
+                let path = root.join(name);
+                let files = state.files.get_mut(&pane).unwrap();
+                files.change_directory(root, vec![entry(0, path.clone())]);
+                files.files_mut().selection.select_only(&path);
+                state.set_view_mode(toolbar::ViewMode::Icons);
+                thread_local! {static CARET:std::cell::Cell<Option<[f32;4]>>=const{std::cell::Cell::new(None)};}
+                let mut rt = Runtime::new(
+                    state,
+                    |s, cx| {
+                        CARET.set(cx.caret("name-dialog/field"));
+                        app_view(s, cx)
+                    },
+                    (1180., 760.),
+                    Env::new(true, 1.75),
+                );
+                let _ = rt.frame(0.);
+                let before = text_rect(&rt, name);
+                press(&mut rt, Key::Function(2), rune::Mods::NONE);
+                for _ in 0..3 {
+                    let _ = rt.frame(0.016);
+                }
+                assert_eq!(rt.presented("rename-inline").unwrap().0, before, "{name}");
+                assert_eq!(text_rect(&rt, name), before);
+                let initial = CARET.get().unwrap();
+                assert_eq!(initial[1], before[1]);
+                press(&mut rt, Key::Right, rune::Mods::NONE);
+                for _ in 0..10 {
+                    let _ = rt.frame(0.016);
+                }
+                let caret = CARET.get().unwrap();
+                assert_eq!(
+                    rt.state
+                        .shell
+                        .overlays
+                        .name_dialog
+                        .as_ref()
+                        .unwrap()
+                        .text
+                        .focus,
+                    name.len()
+                );
+                assert!(caret[1] >= before[1] && caret[1] + caret[3] <= before[1] + before[3]);
+                press(&mut rt, Key::Escape, rune::Mods::NONE);
+                assert_eq!(text_rect(&rt, name), before);
+            }
+        });
+    }
+
+    #[test]
+    fn grid_rename_stays_inline_for_long_names() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            let path = root.join("apps-angular-technical-test-111.txt");
+            let files = state.files.get_mut(&pane).unwrap();
+            files.change_directory(root, vec![entry(0, path.clone())]);
+            files.files_mut().selection.select_only(&path);
+            state.set_view_mode(toolbar::ViewMode::Icons);
             let mut rt = runtime_with(state);
             press(&mut rt, Key::Function(2), rune::Mods::NONE);
-            assert!(
-                rt.find("name-dialog").is_some(),
-                "F2 opens the rename field"
+            assert!(rt.find("rename-inline").is_some());
+            assert!(rt.find("name-dialog").is_none());
+            press(&mut rt, Key::Text("x".into()), rune::Mods::NONE);
+            assert!(rt.find("rename-inline").is_some());
+            assert!(rt.find("name-dialog").is_none());
+            assert_eq!(
+                rt.state
+                    .shell
+                    .overlays
+                    .name_dialog
+                    .as_ref()
+                    .unwrap()
+                    .text
+                    .text,
+                "x.txt"
             );
-            assert!(rt.state.shell.overlays.name_dialog.is_some());
-            press(&mut rt, Key::Escape, rune::Mods::NONE);
-            assert!(rt.state.shell.overlays.name_dialog.is_none());
+        });
+    }
+
+    #[test]
+    fn rename_dialog_falls_back_in_columns() {
+        on_big_stack(|| {
+            let (mut state, _, _) = state_with_files();
+            state.set_view_mode(toolbar::ViewMode::Columns);
+            let mut rt = runtime_with(state);
+            press(&mut rt, Key::Function(2), rune::Mods::NONE);
+            assert!(rt.find("name-dialog").is_some());
+            assert!(rt.find("rename-inline").is_none());
         });
     }
 
@@ -4489,6 +4749,25 @@ mod tests {
     }
 
     #[test]
+    fn grouping_keeps_its_slot_and_only_works_in_icons_view() {
+        on_big_stack(|| {
+            let tree = TempTree::new("group-slot");
+            let mut rt = runtime_with(drag_state(tree.path(), Vec::new()));
+            let _ = rt.frame(0.1);
+            let key = "toolbar/group-by-kind";
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            assert!(!rt.state.files_pane().unwrap().group_by_kind());
+            rt.update(|s, _| s.set_view_mode(toolbar::ViewMode::Icons));
+            let _ = rt.frame(0.2);
+            assert_eq!(rt.find(key), Some((x, y)));
+            rt.click(key);
+            assert!(rt.state.files_pane().unwrap().group_by_kind());
+        });
+    }
+
+    #[test]
     fn folding_the_toolbar_keeps_the_search_field_focused() {
         on_big_stack(|| {
             let tree = TempTree::new("toolbar-focus");
@@ -4544,11 +4823,13 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_reserves_the_check_column_only_when_it_has_a_check() {
+    fn menus_share_one_column_for_icons_and_checks() {
         on_big_stack(|| {
-            let label_x = |checked: bool| {
+            let label_x = |checked: bool, icon: bool| {
                 let (mut state, _, _) = state_with_files();
                 let mut menu = super::keys::context_menu_model(&state);
+                menu.items.truncate(1);
+                menu.items[0].key = if icon { "copy" } else { "plain" }.into();
                 menu.items[0].checked = checked;
                 let label = menu.items[0].label.clone();
                 state
@@ -4560,9 +4841,12 @@ mod tests {
                 let rect = menu_rect(&rt);
                 text_rect(&rt, &label)[0] - rect[0]
             };
-            // 1pt border at most, 4pt menu padding, 8pt item padding.
-            assert!(label_x(false) <= 13.5, "{}", label_x(false));
-            assert!((label_x(true) - label_x(false) - 19.0).abs() < 8.0);
+            let plain = label_x(false, false);
+            let marked = label_x(false, true);
+            assert!(plain <= 15.5);
+            assert!((marked - plain - 25.0).abs() < 1.0);
+            assert_eq!(marked, label_x(true, false));
+            assert_eq!(marked, label_x(true, true));
         });
     }
 
@@ -4654,6 +4938,67 @@ mod tests {
             assert!(rt.is_app_dragging());
             assert!(rt.state.drag.dragging.contains(&dirs[1].join("p000.png")));
             rt.pointer_up(2.0, 2.0);
+        });
+    }
+
+    #[test]
+    fn quick_preview_bounds_long_documents() {
+        on_big_stack(|| {
+            let (mut state, _, root) = state_with_files();
+            let path = root.join("a.txt");
+            state.window_size.set((1180., 760.));
+            state.quick_preview = Some(path.clone());
+            state.preview = crate::preview::Preview::with_text(
+                path,
+                (0..200).map(|i| format!("markup-{i}\n")).collect(),
+            );
+            let mut rt = runtime_with(state);
+            let _ = rt.frame(0.);
+            let first = text_rect(&rt, "markup-0");
+            let footer = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.text.as_deref().is_some_and(|s| s.contains("  \u{b7}  ")))
+                .unwrap()
+                .target;
+            assert!(first[1] < footer[1]);
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some("markup-199"))
+            );
+            assert!(
+                rt.elements()
+                    .iter()
+                    .filter(|e| e.text.as_deref().is_some_and(|s| s.starts_with("markup-")))
+                    .all(|e| e.target[1] + e.target[3] <= footer[1])
+            );
+        });
+    }
+
+    #[test]
+    fn quick_preview_preserves_selection_and_leaves_search_alone() {
+        on_big_stack(|| {
+            let (state, _, root) = state_with_files();
+            let mut rt = runtime_with(state);
+            let space = Key::Text(" ".into());
+            rt.update(|_, tx| tx.focus("files/details", true));
+            let _ = rt.frame(0.0);
+            for close in [space.clone(), Key::Escape] {
+                press(&mut rt, space.clone(), rune::Mods::NONE);
+                assert!(rt.find("quick-preview").is_some());
+                press(&mut rt, close, rune::Mods::NONE);
+                assert!(rt.state.quick_preview.is_none());
+                assert_eq!(rt.state.selected_entry().unwrap().path, root.join("a.txt"));
+            }
+            press(&mut rt, Key::Command(' '), rune::Mods::CMD);
+            assert!(rt.state.selected_entry().is_none());
+            press(&mut rt, Key::Command(' '), rune::Mods::CMD);
+            assert!(rt.state.selected_entry().is_some());
+            rt.update(|_, tx| tx.focus("toolbar/search", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, space, rune::Mods::NONE);
+            assert!(rt.state.quick_preview.is_none());
         });
     }
 

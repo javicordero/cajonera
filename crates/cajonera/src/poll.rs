@@ -49,6 +49,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= drain(state, tx);
     changed |= settle(state);
     changed |= state.finish_path_check();
+    changed |= crate::views::breadcrumbs::completion::poll(state);
     #[cfg(any(windows, target_os = "linux"))]
     {
         changed |= crate::views::shell::trash::poll(state);
@@ -308,6 +309,7 @@ fn apply_runtime_options(state: &mut AppState) {
     let config = config_file.config();
     let icon_size = config.appearance.icon_size;
     let recursive = config.search.recursive_default;
+    state.set_file_density(config.appearance.file_density);
     state.set_icon_size(icon_size);
     state.recursive_search = recursive;
 }
@@ -840,7 +842,14 @@ fn apply_listing_batch(
         && files.is_refreshing()
     {
         files.append_entries(entries);
-        return false;
+        if !files.release_large_grid(generation) {
+            return false;
+        }
+        if let Some(pane_state) = state.pane_mut(pane) {
+            pane_state.dir.state = ListingState::Streaming;
+        }
+        state.refresh_pane_content(pane);
+        return true;
     }
     let Some(pane_state) = state.pane_mut(pane) else {
         return false;
@@ -1035,7 +1044,13 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
         .inspector_open
         .then_some(state.shell.inspector_width);
     let column = crate::columns::preview_width(state);
-    let Some(width) = panel.into_iter().chain(column).reduce(f32::max) else {
+    let quick = state.quick_preview.as_ref().map(|_| 512.0);
+    let Some(width) = panel
+        .into_iter()
+        .chain(column)
+        .chain(quick)
+        .reduce(f32::max)
+    else {
         return false;
     };
     let Some(pane) = state.active_pane_id() else {
@@ -1470,6 +1485,67 @@ mod tests {
         let (events, more) = drain_batches(Duration::from_secs(60), DRAIN_MAX, || None::<()>);
         assert!(events == 0);
         assert!(!more);
+    }
+
+    #[test]
+    fn grid_navigation_publishes_only_sorted_rows() {
+        let mut state = state_with_pane();
+        let pane = state.active_pane_id().unwrap();
+        state.pane_mut(pane).unwrap().view = ViewMode::Grid;
+        state.start_listing(pane, PathBuf::from("C:/downloads"));
+        let generation = state.pane_generations[&pane];
+        for (id, name) in [(0, "z.txt"), (1, "a.txt")] {
+            apply_event(
+                &mut state,
+                UiEvent::ListingBatch {
+                    pane,
+                    generation,
+                    entries: vec![entry(id, name)],
+                },
+            );
+            assert!(state.files_pane().unwrap().entries().is_empty());
+        }
+        apply_event(
+            &mut state,
+            UiEvent::ListingDone {
+                pane,
+                generation,
+                stats: Default::default(),
+            },
+        );
+        assert!(state.files_pane().unwrap().entries().is_empty());
+        apply_event(
+            &mut state,
+            UiEvent::Sorted {
+                pane,
+                generation,
+                order: vec![1, 0],
+            },
+        );
+        let rows = state.files_pane().unwrap().entries();
+        assert_eq!((rows[0].id, rows[1].id), (1, 0));
+    }
+
+    #[test]
+    fn large_grid_releases_the_buffer_and_keeps_streaming() {
+        let mut state = state_with_pane();
+        let pane = state.active_pane_id().unwrap();
+        state.pane_mut(pane).unwrap().view = ViewMode::Grid;
+        state.start_listing(pane, PathBuf::from("C:/large"));
+        let generation = state.pane_generations[&pane];
+        for range in [0..4097, 4097..4100] {
+            let count = range.end as usize;
+            let entries = range.map(|id| entry(id, &format!("{id}.txt"))).collect();
+            assert!(apply_event(
+                &mut state,
+                UiEvent::ListingBatch {
+                    pane,
+                    generation,
+                    entries
+                }
+            ));
+            assert_eq!(state.files_pane().unwrap().entries().len(), count);
+        }
     }
 
     #[test]

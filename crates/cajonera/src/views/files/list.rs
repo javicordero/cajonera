@@ -10,7 +10,7 @@ use rune_kit::ScrollBar as _;
 use super::grid::{Marquee, row_marquee_hits};
 use super::{
     FilesHost, empty, format_size, listing_icon, name_color, nav_key, page_rows, row_flags,
-    style_row, symlink_badge, tr,
+    style_list_row, symlink_badge, tr,
 };
 use crate::theme::{TYPE_BODY, TYPE_MONO};
 
@@ -85,7 +85,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         root = root.child(notice);
     }
     if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
-        root = root.child(empty::loading_line(&p));
+        root = root.child(empty::loading_status());
     }
 
     let mut rows = col()
@@ -201,7 +201,9 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .font(TYPE_BODY.rune())
         .color(name_color(&p, flags))
         .truncate();
-    if entry.kind.is_dir() {
+    if let Some(editor) = s.rename_editor(&entry.path) {
+        label = editor.w(180.0).shrink();
+    } else if entry.kind.is_dir() {
         let anchor_key = super::entry_anchor_key(ViewMode::List, &entry.path);
         let layout_key = anchor_key.clone();
         label = label
@@ -216,8 +218,9 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .checked(flags.selected)
         .w_full()
         .h(row_h)
-        .px(10.0)
-        .gap(8.0)
+        .radius(crate::theme::RADIUS_MD)
+        .px(12.0)
+        .gap(10.0)
         .center_y()
         .child(super::row_handle::<S>(
             &entry.path,
@@ -239,7 +242,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     } else if entry.kind.is_dir() {
         r = r.child(super::columns::chevron(&p));
     }
-    r = style_row(r, &p, flags);
+    r = style_list_row(r, &p, flags);
     if !flags.selected && !flags.drag_over {
         r = r.press_fill(p.surface_active.to_rune());
     }

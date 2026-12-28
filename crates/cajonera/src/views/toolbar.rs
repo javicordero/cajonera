@@ -214,7 +214,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
             metrics::TOOLBAR_GAP
         })
         .center_y()
-        .fill(crate::theme::window_fill(p.surface).ink())
+        .fill(crate::theme::window_fill(p.bg).ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .role("toolbar");
 
@@ -316,15 +316,25 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
             )
             .key("toolbar/reload"),
         )
-        .child(el().w(metrics::CLUSTER_GAP))
-        .child(breadcrumbs::breadcrumbs(
-            &m.path,
-            room == Room::Minimal,
-            appearance,
-        ));
-    if m.path.editing.is_none() {
-        bar = bar.child(breadcrumbs::edit_target());
-    }
+        .child(el().w(metrics::CLUSTER_GAP));
+    let path = breadcrumbs::breadcrumbs(&m.path, room == Room::Minimal, appearance);
+    let location = if m.path.editing.is_some() {
+        path
+    } else {
+        row()
+            .key("toolbar/location")
+            .grow(1.0)
+            .shrink()
+            .min_w(84.0)
+            .h(metrics::BREADCRUMB)
+            .pl(4.0)
+            .center_y()
+            .radius(theme::RADIUS_XL)
+            .fill(p.surface.ink())
+            .child(path)
+            .child(breadcrumbs::edit_target())
+    };
+    bar = bar.child(location);
     bar = bar.child(el().w(metrics::CLUSTER_GAP)).child(search_field(
         &m.search,
         m.narrow || m.split_active,
@@ -361,20 +371,19 @@ pub(super) fn trailing_controls(
     let show_switcher = !m.narrow && !m.split_active && room == Room::Full;
     if show_switcher {
         controls = controls.child(view_switcher(m, appearance));
-        if m.view == ViewMode::Icons {
-            controls = controls.child(
-                super::icon_button(
-                    appearance,
-                    &icons::GROUP_BY_KIND,
-                    Some(t("view.group_by_kind")),
-                    true,
-                    m.group_by_kind,
-                    |s, _| s.toggle_group_by_kind(),
-                )
-                .size(btn_size, btn_size)
-                .key("toolbar/group-by-kind"),
-            );
-        }
+        let can_group = m.view == ViewMode::Icons;
+        controls = controls.child(
+            super::icon_button(
+                appearance,
+                &icons::GROUP_BY_KIND,
+                Some(t("view.group_by_kind")),
+                can_group,
+                can_group && m.group_by_kind,
+                |s, _| s.toggle_group_by_kind(),
+            )
+            .size(btn_size, btn_size)
+            .key("toolbar/group-by-kind"),
+        );
     }
 
     let layouts_key = if !m.split_active {
@@ -437,7 +446,7 @@ pub(super) fn trailing_controls(
         .key(overflow_key)
         .size(btn_size, btn_size)
         .center()
-        .radius(theme::RADIUS_SM)
+        .radius(theme::RADIUS_LG)
         .focusable(true)
         .role("button")
         .label(t("view.mode.menu"))
@@ -477,57 +486,45 @@ fn search_field(
 
     let mut field = row()
         .key("toolbar/search/container")
-        .h(35.0)
+        .focus_within_ring(1.0, -1.0, p.accent.ink())
+        .h(32.0)
         .px(10.0)
         .gap(6.0)
         .center_y()
-        .radius(theme::RADIUS_LG)
-        .fill(p.surface_inset.ink())
-        // An active query keeps the accent border after focus leaves the
-        // field, so the filter state stays visible without reshaping the bar.
-        .border(
-            1.0,
-            if m.query.text.trim().is_empty() {
-                p.border.ink()
-            } else {
-                p.accent.ink()
-            },
-        );
+        .radius(theme::RADIUS_XL)
+        .fill(p.surface.ink());
+    if !m.query.text.trim().is_empty() {
+        field = field.border(1.0, p.accent.ink());
+    }
     field = if narrow {
         field
             .grow(1.0)
             .min_w(if room == Room::Minimal { 52.0 } else { 96.0 })
     } else {
-        // Preferred 420pt, but it gives way before the path does, so the
+        // Preferred 360pt, but it gives way before the path does, so the
         // buttons after it stay inside the pane.
-        field.w(420.0).min_w(96.0).shrink_by(100.0)
+        field.w(360.0).min_w(96.0).shrink_by(100.0)
     };
 
-    field = field.child(super::glyph(&icons::SEARCH, 12.0, p.text_muted.ink()));
+    field = field.child(super::glyph(&icons::SEARCH, 15.0, p.text_muted.ink()));
 
-    // Icon-only scope toggle (design section 2.5): the folder glyph carries
-    // the pressed state (accent-muted fill plus accent glyph when on) and its
-    // name shows on hover via the tooltip (help), so the field keeps its
-    // full width for the query at every pane width.
-    let (bg, fg) = if recursive {
-        (p.accent_muted, p.accent)
+    let fg = if recursive {
+        p.accent
     } else {
-        (p.surface_inset, p.text_secondary)
+        p.text_secondary
     };
-    let mut recursive_toggle = row()
+    let recursive_toggle = row()
         .key("toolbar/search/recursive")
         .size(22.0, 22.0)
         .center()
-        .radius(theme::RADIUS_PILL)
-        .fill(bg.ink())
+        .radius(theme::RADIUS_SM)
+        .cursor(rune::Cursor::Pointer)
         .focusable(true)
         .role("button")
         .label(t("search.recursive"))
         .help(t("search.recursive"))
         .a11y_selected(recursive)
-        .hover_fill(p.surface_active.ink())
-        .press_fill(p.surface_hover.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .focus_ring(1.0, 0.0, p.focus_ring.ink())
         .on_press(|s: &mut AppState, tx: &mut Tx| {
             s.recursive_search = !s.recursive_search;
             // Enabling with a query already typed searches recursively at
@@ -549,10 +546,6 @@ fn search_field(
             tx.focus("toolbar/search", true);
         })
         .child(super::glyph(&icons::FOLDER, 14.0, fg.ink()));
-    if recursive {
-        recursive_toggle = recursive_toggle.border(1.0, p.accent.ink());
-    }
-    field = field.child(recursive_toggle);
 
     field = field.child(
         rune::text_input(&m.query, TYPE_BODY.rune())
@@ -568,7 +561,6 @@ fn search_field(
             .placeholder(t("search.placeholder"), p.text_muted.ink())
             .label(t("search.placeholder"))
             .color(p.text_primary.ink())
-            .focus_ring(1.0, 1.0, p.focus_ring.ink())
             .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.active_toolbar_mut()?.search.query))
             .on_input_change(|s: &mut AppState, _| s.query_changed())
             .on_key_preview(|s: &mut AppState, ev: &rune::KeyEvent, tx: &mut Tx| {
@@ -629,6 +621,7 @@ fn search_field(
                 }
             }),
     );
+    field = field.child(recursive_toggle);
     if m.state == SearchState::Searching {
         field = field.child(super::glyph(&icons::RELOAD, 12.0, p.accent.ink()));
     }
@@ -657,15 +650,11 @@ fn search_field(
 }
 
 fn view_switcher(m: &ToolbarView, appearance: theme::Appearance) -> El {
-    let p = appearance.palette();
     row()
         .key("toolbar/views")
         .h(32.0)
         .padding(2.0)
         .gap(1.0)
-        .radius(theme::RADIUS_MD)
-        .fill(p.surface_inset.ink())
-        .border(1.0, p.border.ink())
         // One Tab stop: Left/Right rove the modes, Space or Return picks one.
         .focus_group()
         .role("group")
@@ -681,22 +670,162 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
     let p = appearance.palette();
     let on = mode == current;
     let fg = if on { p.accent } else { p.text_secondary };
-    row()
+    let button = row()
         .key(format!("toolbar/view/{}", mode.key()))
         .size(30.0, 26.0)
         .a11y_selected(on)
         .center()
-        .radius(theme::RADIUS_SM)
+        .radius(theme::RADIUS_MD)
         .focusable(true)
         .role("button")
         .label(t(mode.label_key()))
-        .help(t(mode.label_key()))
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
-        .focus_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .cursor(rune::Cursor::Pointer)
+        .focus_ring(1.0, 0.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, _: &mut Tx| s.set_view_mode(mode))
-        .child(super::glyph(mode.icon(), 15.0, fg.ink()))
+        .child(super::glyph(mode.icon(), 16.0, fg.ink()));
+    button
+        .hover_delays(std::time::Duration::from_millis(260), PICKER_GRACE)
+        .on_hover_change(move |s: &mut AppState, inside, _| {
+            let hover = &mut s.view_hover;
+            if inside {
+                hover.trigger = Some(mode);
+            } else if hover.trigger == Some(mode) {
+                hover.trigger = None;
+            }
+        })
+}
+
+const PICKER_GRACE: std::time::Duration = std::time::Duration::from_millis(170);
+const GRID_SIZES: [(&str, u16); 5] = [("XS", 48), ("S", 64), ("M", 80), ("L", 96), ("XL", 128)];
+
+#[derive(Default)]
+pub struct ViewHover {
+    trigger: Option<ViewMode>,
+    picker: Option<ViewMode>,
+}
+
+impl ViewHover {
+    pub(super) fn mode(&self) -> Option<ViewMode> {
+        self.trigger.or(self.picker)
+    }
+}
+
+pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appearance) -> El {
+    use cajonera_core::config::FileDensity;
+    let p = appearance.palette();
+    let choice = |selected: bool| {
+        let button = row()
+            .h(28.0)
+            .center_y()
+            .role("button")
+            .focusable(true)
+            .a11y_selected(selected)
+            .cursor(rune::Cursor::Pointer)
+            .radius(theme::RADIUS_MD)
+            .focus_ring(1.0, -1.0, p.focus_ring.ink())
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink());
+        if selected {
+            button.fill(p.accent_muted.ink())
+        } else {
+            button
+        }
+    };
+    let mut picker = rune::col()
+        .key("toolbar/view-options")
+        .w(182.0)
+        .padding(7.0)
+        .gap(2.0)
+        .radius(theme::RADIUS_LG)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border_subtle.ink())
+        .shadow(4.0, 14.0, p.shadow.ink().alpha(0.16))
+        .role("group")
+        .label(t(mode.label_key()))
+        .hover_delays(std::time::Duration::ZERO, PICKER_GRACE)
+        .on_hover_change(move |s: &mut AppState, inside, _| {
+            s.view_hover.picker = inside.then_some(mode);
+        })
+        .anchored_fit(
+            format!("toolbar/view/{}", mode.key()),
+            rune::Side::Bottom,
+            rune::Align::Center,
+            4.0,
+        )
+        .child(
+            row()
+                .w_full()
+                .h(22.0)
+                .px(7.0)
+                .center_y()
+                .child(txt(t(mode.label_key()), TYPE_MICRO, p.text_muted.ink()).truncate()),
+        );
+    if mode == ViewMode::Icons {
+        let size = if s.icon_size == 0 {
+            super::files::grid::IconSize::DEFAULT
+        } else {
+            s.icon_size
+        };
+        let nearest = GRID_SIZES
+            .iter()
+            .min_by_key(|(_, px)| px.abs_diff(size))
+            .map(|(_, px)| *px);
+        let sizes = row()
+            .key("toolbar/grid-sizes")
+            .w_full()
+            .gap(2.0)
+            .role("group")
+            .label(t("settings.icon_size"))
+            .children(GRID_SIZES.into_iter().map(|(label, px)| {
+                let selected = nearest == Some(px);
+                let ink = if selected { p.accent } else { p.text_primary };
+                choice(selected)
+                    .w(0.0)
+                    .grow(1.0)
+                    .justify_center()
+                    .key(format!("toolbar/grid-size/{label}"))
+                    .label(format!("{label} · {px} px"))
+                    .help(format!("{px} px"))
+                    .child(txt(label.to_owned(), theme::TYPE_SMALL_MEDIUM, ink.ink()))
+                    .on_press(move |s: &mut AppState| {
+                        s.view_hover = ViewHover::default();
+                        s.set_icon_size(px);
+                        s.set_view_mode(mode);
+                    })
+            }));
+        picker = picker
+            .child(sizes)
+            .child(el().w_full().h(1.0).my(4.0).fill(p.border_subtle.ink()));
+    }
+    picker.children(FileDensity::ALL.iter().copied().map(|density| {
+        let (key, gap) = match density {
+            FileDensity::Compact => ("sidebar.density.compact", 2.0),
+            FileDensity::Normal => ("sidebar.density.normal", 4.0),
+            FileDensity::Spacious => ("settings.file_density.spacious", 6.0),
+        };
+        let label = t(key);
+        let selected = s.file_density == density.into();
+        let ink = if selected { p.accent } else { p.text_secondary };
+        let sample = rune::col()
+            .gap(gap)
+            .a11y_hidden()
+            .children((0..3).map(|_| el().w(14.0).h(1.5).radius(0.75).fill(ink.ink())));
+        choice(selected)
+            .key(format!("toolbar/density/{}", density.name()))
+            .w_full()
+            .px(8.0)
+            .gap(10.0)
+            .label(label.clone())
+            .child(sample)
+            .child(txt(label, theme::TYPE_SMALL_MEDIUM, ink.ink()).grow(1.0))
+            .on_press(move |s: &mut AppState| {
+                s.view_hover = ViewHover::default();
+                s.set_file_density(density);
+                s.set_view_mode(mode);
+            })
+    }))
 }
 
 /// Width of the toolbar overflow menu, in points.
@@ -814,7 +943,7 @@ pub(crate) fn overflow_menu_size(items: &[OverflowItem]) -> (f32, f32) {
     height += items.len().saturating_sub(1) as f32 * OVERFLOW_MENU_GAP;
     for item in items {
         height += match item {
-            OverflowItem::Action { .. } => metrics::SIDEBAR_ROW,
+            OverflowItem::Action { .. } => metrics::MENU_ROW,
             OverflowItem::Separator => OVERFLOW_MENU_SEP_H,
         };
     }
@@ -882,7 +1011,7 @@ pub(crate) fn overflow_menu_surface(
             } => {
                 let r = row()
                     .key(format!("overflow/{key}"))
-                    .h(metrics::SIDEBAR_ROW)
+                    .h(metrics::MENU_ROW)
                     .px(8.0)
                     .gap(8.0)
                     .center_y()
@@ -1053,7 +1182,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
         let mut r = row()
             .key(key)
             .w_full()
-            .h(metrics::SIDEBAR_ROW)
+            .h(metrics::MENU_ROW)
             .px(8.0)
             .gap(8.0)
             .center_y()
@@ -1153,7 +1282,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
         let mut item = row()
             .key(format!("layouts/preset/{key_slug}"))
             .w_full()
-            .h(metrics::SIDEBAR_ROW)
+            .h(metrics::MENU_ROW)
             .px(8.0)
             .gap(8.0)
             .center_y()
@@ -1279,7 +1408,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             let row_el = row()
                 .key(format!("layouts/saved-row/{idx}"))
                 .w_full()
-                .h(metrics::SIDEBAR_ROW)
+                .h(metrics::MENU_ROW)
                 .gap(4.0)
                 .center_y()
                 .animate_layout()

@@ -1208,7 +1208,14 @@ pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mu
             .map_or(text.len(), |stem| stem.len())
     };
     let mut edit = rune::TextEdit::new(text);
-    edit.set_selection(0, end);
+    // Keep the viewport on the first line when selecting a wrapped grid name.
+    if s.files_pane()
+        .is_some_and(|p| p.mode() == cajonera_core::ViewMode::Grid)
+    {
+        edit.set_selection(end, 0);
+    } else {
+        edit.set_selection(0, end);
+    }
     s.shell.overlays.name_dialog = Some(NameDialog {
         kind: NameKind::Rename(path),
         text: edit,
@@ -1271,7 +1278,11 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         focus_file_view(s, tx);
         return;
     }
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', '\0', '\n', '\r'])
+    {
         s.set_status(t_args("ops.invalid_name", &[("name", name)]));
         return;
     }

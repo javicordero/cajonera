@@ -1,6 +1,6 @@
 //! The native trash is queried only while its view is open. Mutations consume
 //! the displayed snapshot; they never empty a newer listing implicitly.
-use super::layout::text_button;
+
 use super::{MenuCmd, MenuItemView, MenuView, *};
 use crate::views::files::format_size;
 use cajonera_core::fsops::bin::{self, Entry};
@@ -217,6 +217,11 @@ pub fn poll(s: &mut AppState) -> bool {
             }
         }
         Err(error) => {
+            let error = if error == bin::CHANGED {
+                t("trash.changed")
+            } else {
+                error
+            };
             if s.trash.open {
                 s.trash.error = Some(error);
             } else {
@@ -344,6 +349,7 @@ fn format_entry_size(entry: &Entry) -> String {
 
 pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     let p = a.palette();
+    let look = settings_look(a);
     let trash = &s.trash;
     let count = trash.items.len();
 
@@ -403,17 +409,30 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .child(txt(message, TYPE_SMALL, p.danger.ink())),
                 )
                 .child(
-                    text_button(t("common.cancel"), a, false, |s, _| s.trash.confirm = None)
+                    look.button(&t("common.cancel"), false)
+                        .on_press(|s: &mut AppState| s.trash.confirm = None)
                         .key("trash/cancel")
                         .autofocus()
                         .default_button(),
                 )
                 .child(
-                    text_button(confirm_label, a, false, move |s, _| match confirm {
-                        Confirm::Empty => start(s, Action::Empty),
-                        Confirm::Delete(index) => start(s, Action::Delete(index)),
-                    })
-                    .key("trash/confirm"),
+                    rune_settings::button_surface()
+                        .role("button")
+                        .label(confirm_label.clone())
+                        .focusable(true)
+                        .press_on_return()
+                        .focus_ring(2., 2., p.danger.ink())
+                        .cursor(rune::Cursor::Pointer)
+                        .fill(p.danger.ink())
+                        .hover_fill(p.danger.mix(p.text_primary, 0.10).ink())
+                        .press_fill(p.danger.mix(p.text_primary, 0.16).ink())
+                        .child(glyph(&icons::TRASH, 15., p.text_on_accent.ink()))
+                        .child(txt(confirm_label, TYPE_BODY_MEDIUM, p.text_on_accent.ink()))
+                        .on_press(move |s: &mut AppState| match confirm {
+                            Confirm::Empty => start(s, Action::Empty),
+                            Confirm::Delete(index) => start(s, Action::Delete(index)),
+                        })
+                        .key("trash/confirm"),
                 ),
         );
     }
@@ -441,7 +460,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 .px(32.0)
                 .child(txt(error.clone(), TYPE_BODY, p.danger.ink()).wrap())
                 .child(
-                    text_button(t("common.retry"), a, false, |s, _| start(s, Action::List))
+                    look.button(&t("common.retry"), false)
+                        .on_press(|s: &mut AppState| start(s, Action::List))
                         .key("trash/retry"),
                 ),
         );
@@ -449,22 +469,11 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
 
     if count == 0 {
         return root.child(
-            col()
+            crate::views::files::empty::empty_pane(&p, &icons::TRASH, t("trash.empty_state"), None)
                 .key("trash/empty-state")
-                .w_full()
-                .grow(1.0)
-                .center()
-                .gap(10.0)
-                .px(32.0)
                 .on_secondary_press(|s: &mut AppState, press, _| {
                     open_background_menu(s, (press.x, press.y), "trash/empty-state".into());
-                })
-                .child(glyph(&icons::TRASH, 32.0, p.text_muted.ink()))
-                .child(txt(
-                    t("trash.empty_state"),
-                    TYPE_BODY_MEDIUM,
-                    p.text_muted.ink(),
-                )),
+                }),
         );
     }
 

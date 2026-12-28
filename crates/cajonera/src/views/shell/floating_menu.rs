@@ -140,7 +140,7 @@ fn popup_tree(
     // The surface already has the menu's size, or less when the monitor is short:
     // fill it and let the items scroll.
     menu_surface(menu, appearance, None, |index, item| {
-        let row = menu_item(item, appearance, index, menu.has_checks());
+        let row = menu_item(item, appearance, index, menu.has_leading_marks());
         if !selectable(item) {
             return row;
         }

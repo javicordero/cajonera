@@ -6,6 +6,8 @@
 //! key -> file name in `[icon-overrides]` of `config.toml`. Removing the
 //! last reference to a file deletes it. Folder overrides are shared by the sidebar, listing and Properties.
 
+pub(crate) mod folder;
+
 use std::path::{Path, PathBuf};
 
 use cajonera_core::ToastLevel;

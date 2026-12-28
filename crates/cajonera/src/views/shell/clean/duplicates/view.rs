@@ -17,8 +17,6 @@ use super::super::{
 };
 use super::{COPIES_SHOWN, DuplicatesUi, Row, cancel, keep, pick_folder, request_trash};
 
-/// Height of the results, so the dialog does not jump while they arrive.
-const LIST_HEIGHT: f32 = 320.0;
 /// Estimate for rows not measured yet.
 const ROW_HEIGHT: f32 = 48.0;
 
@@ -48,7 +46,8 @@ pub(in super::super) fn body(card: El, s: &AppState, a: theme::Appearance) -> El
     } else if ui.sets.is_empty() {
         card.child(empty(ui, a))
     } else {
-        card.child(results(ui, a)).child(status_line(ui, a))
+        card.child(results(ui, a, super::super::list_height(s, 370.0)))
+            .child(status_line(ui, a))
     };
     card.child(hairline(p.border_subtle.ink()))
         .child(footer(s, idle, cleaning, a))
@@ -202,7 +201,7 @@ fn empty(ui: &DuplicatesUi, a: theme::Appearance) -> El {
     body
 }
 
-fn results(ui: &DuplicatesUi, a: theme::Appearance) -> El {
+fn results(ui: &DuplicatesUi, a: theme::Appearance, height: f32) -> El {
     let p = a.palette();
     let rows = col()
         .key("dup/rows")
@@ -224,7 +223,7 @@ fn results(ui: &DuplicatesUi, a: theme::Appearance) -> El {
     col()
         .key("dup/viewport")
         .w_full()
-        .h(LIST_HEIGHT)
+        .h(height)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

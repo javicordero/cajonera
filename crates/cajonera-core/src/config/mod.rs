@@ -28,9 +28,9 @@ pub use icon_overrides::IconOverrides;
 pub use issue::{ErrorReport, Issue, Severity};
 pub use layouts::{SavedLayout, SavedLayoutNode};
 pub use schema::{
-    Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, FolderSizes, General, ICON_SIZE_MAX,
-    ICON_SIZE_MIN, Keymap, Language, Navigation, OPACITY_MAX, OPACITY_MIN, Search, SessionRestore,
-    SortDirection, SortKey, TERMINAL_AUTO, Theme, Views,
+    Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, FileDensity, FolderSizes, General,
+    ICON_SIZE_MAX, ICON_SIZE_MIN, Keymap, Language, Navigation, OPACITY_MAX, OPACITY_MIN, Search,
+    SessionRestore, SortDirection, SortKey, TERMINAL_AUTO, Theme, Views,
 };
 pub use session::{DebouncedSave, SESSION_DEBOUNCE, SessionLoad, SessionNotice, SessionStore};
 pub use sidebar::{SidebarConfig, SidebarSectionConfig};

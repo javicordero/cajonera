@@ -8,7 +8,7 @@ use cajonera_core::config::sidebar::SidebarDensity;
 use super::{Ink, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
-use crate::theme::{self, TYPE_BODY, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL_MEDIUM};
+use crate::theme::{self, TYPE_BODY, TYPE_CAPTION, TYPE_MICRO};
 use crate::views::shell::sidebar_sections;
 use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
@@ -330,7 +330,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
     let density = m.density;
     let icons_only = density == SidebarDensity::IconsOnly;
     let cluster_gap = match density {
-        SidebarDensity::Normal => metrics::CLUSTER_GAP,
+        SidebarDensity::Normal => metrics::CLUSTER_GAP + 3.0,
         SidebarDensity::Compact => 4.0,
         SidebarDensity::IconsOnly => 4.0,
     };
@@ -453,7 +453,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                     row_view(
                         s,
                         &trash,
-                        false,
+                        s.trash.open,
                         appearance,
                         "trash",
                         density,
@@ -605,7 +605,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                             metrics::SIDEBAR_PADDING
                         })
                         .py(2.0)
-                        .child(el().w_full().h(1.0).fill(p.border_strong.ink().alpha(0.65))),
+                        .child(el().w_full().h(1.0).fill(p.border_subtle.ink())),
                 );
             }
             list = list.child(child);
@@ -674,7 +674,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                         metrics::SIDEBAR_PADDING
                     })
                     .py(2.0)
-                    .child(el().w_full().h(1.0).fill(p.border_strong.ink().alpha(0.65))),
+                    .child(el().w_full().h(1.0).fill(p.border_subtle.ink())),
             );
         }
         bottom_panel = bottom_panel.children(bottom_children);
@@ -759,7 +759,7 @@ fn section(
         .as_deref()
         .and_then(theme::Color::parse_hex)
         .or(sidebar_accent)
-        .unwrap_or(p.text_muted);
+        .unwrap_or(p.accent);
 
     let drag_view_id = sec.id.clone();
     let menu_view_id = sec.id.clone();
@@ -843,9 +843,9 @@ fn section(
         }
         header = header
             .child(txt(
-                sec.title.to_uppercase(),
-                TYPE_SMALL_MEDIUM,
-                p.text_muted.ink(),
+                sec.title.clone(),
+                theme::TYPE_BODY_MEDIUM,
+                p.text_secondary.ink(),
             ))
             .child(el().grow(1.0));
 
@@ -1067,7 +1067,7 @@ fn section(
                 row()
                     .key(format!("sidebar/section/{}/empty", sec.id))
                     .h(row_h)
-                    .px(metrics::SIDEBAR_PADDING + 12.0)
+                    .px(metrics::SIDEBAR_PADDING + 8.0)
                     .center_y()
                     .radius(theme::RADIUS_MD)
                     .child(txt(t(empty_key), TYPE_CAPTION, p.text_muted.ink())),
@@ -1091,7 +1091,7 @@ fn section(
         let inset = if icons_only {
             8.0
         } else {
-            metrics::SIDEBAR_PADDING + 12.0
+            metrics::SIDEBAR_PADDING + 8.0
         };
         group = group.child(
             el().key(format!("sidebar/insert/{}", sec.id))
@@ -1139,7 +1139,7 @@ fn row_view(
         p.text_primary
     };
     let icon_fg = if active {
-        p.accent
+        p.icon_accent()
     } else if r.disabled {
         p.text_disabled
     } else {
@@ -1151,14 +1151,20 @@ fn row_view(
     let disabled = r.disabled;
     let id = r.id.clone();
 
+    // Utility rows align with section headers, leaving nested folders indented.
+    let utility = matches!(r.glyph, SidebarGlyph::Clean | SidebarGlyph::Trash);
+    let inset = if icons_only {
+        0.0
+    } else if utility {
+        metrics::SIDEBAR_PADDING
+    } else {
+        metrics::SIDEBAR_PADDING + 8.0
+    };
     let mut line = row()
         .key(row_key.clone())
+        .instant_changes()
         .h(row_h)
-        .px(if icons_only {
-            0.0
-        } else {
-            metrics::SIDEBAR_PADDING + 12.0
-        })
+        .px(inset)
         .gap(if icons_only {
             0.0
         } else if density == SidebarDensity::Compact {
@@ -1171,6 +1177,7 @@ fn row_view(
         .focusable(!disabled)
         .role("button")
         .label(r.label.clone())
+        .a11y_selected(active)
         .hover_group()
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .cursor(if disabled {
@@ -1178,7 +1185,8 @@ fn row_view(
         } else {
             rune::Cursor::Pointer
         })
-        .on_press(move |s: &mut AppState, _: &mut Tx| {
+        .on_press(move |s: &mut AppState, tx: &mut Tx| {
+            tx.instant();
             if is_clean {
                 super::shell::clean::open(s);
                 return;
@@ -1226,7 +1234,7 @@ fn row_view(
             }
         });
 
-    if s.shell.sidebar.pinned_drag_preview.is_none() {
+    if !active && s.shell.sidebar.pinned_drag_preview.is_none() {
         line = line
             .hover_fill(p.surface_hover.ink())
             .press_fill(p.surface_active.ink())
@@ -1237,23 +1245,24 @@ fn row_view(
     } else if r.hidden_dimmed {
         line = line.opacity(0.52);
     }
-    if active {
-        line = line.fill(p.selection.ink());
-    }
     if r.drop_target || folder_drop {
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
 
     if icons_only {
         line = line.center();
-    } else if active {
+    } else {
         let top = ((row_h - 16.0) / 2.0).max(0.0);
         line = line.child(
-            el().pin(Some(12.0), Some(top), None, None)
+            el().pin(Some(if utility { 0.0 } else { 6.0 }), Some(top), None, None)
                 .w(2.0)
                 .h(16.0)
                 .radius(1.0)
-                .fill(p.accent.ink()),
+                .fill(if active {
+                    p.accent.ink()
+                } else {
+                    rune::Color::TRANSPARENT
+                }),
         );
     }
     line = if let Some(RowIcon(pixels)) = &r.custom_icon {
@@ -1271,12 +1280,9 @@ fn row_view(
                 .center()
                 .child(el().size(8.0, 8.0).radius(4.0).fill(dot_color.ink())),
         )
-    } else if active && r.glyph == SidebarGlyph::Folder {
-        line.child(super::glyph(&icons::FOLDER_SOLID, 16.0, icon_fg.ink()))
-    } else if active && r.glyph == SidebarGlyph::Bookmark {
-        line.child(super::glyph(&icons::BOOKMARK_SOLID, 16.0, icon_fg.ink()))
     } else {
-        line.child(super::glyph(r.glyph.icon(), 16.0, icon_fg.ink()))
+        let icon = r.glyph.icon();
+        line.child(super::glyph(icon, 16.0, icon_fg.ink()))
     };
 
     if icons_only {

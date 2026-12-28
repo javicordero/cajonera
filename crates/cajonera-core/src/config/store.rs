@@ -185,6 +185,13 @@ fn merge_known(document: &mut Table, known: Table) {
     for (section, value) in known {
         match (document.get_mut(&section), value) {
             (Some(Value::Table(existing)), Value::Table(fresh)) => {
+                if section == "appearance" {
+                    for key in ["accent", "legacy_accent"] {
+                        if !fresh.contains_key(key) {
+                            existing.remove(key);
+                        }
+                    }
+                }
                 if section == "sidebar" {
                     for &opt in SIDEBAR_OPTIONAL_KEYS {
                         if !fresh.contains_key(opt) {
@@ -374,10 +381,35 @@ keep = \"me\"
     }
 
     #[test]
+    fn legacy_theme_has_an_independent_accent() {
+        use crate::config::Theme;
+        let (_dir, mut file) = temp_config("[appearance]\naccent = '#D70082'\n");
+        let mut config = file.config().clone();
+        config.appearance.theme = Theme::DarkLegacy;
+        assert_eq!(config.appearance.active_accent(), None);
+        config.appearance.set_active_accent(Some("#BBAAFF".into()));
+        file.set(config);
+        file.save().unwrap();
+        let reloaded = ConfigFile::load(file.path());
+        let mut appearance = reloaded.config().appearance.clone();
+        assert_eq!(appearance.active_accent(), Some("#BBAAFF"));
+        appearance.theme = Theme::Light;
+        assert_eq!(appearance.active_accent(), Some("#D70082"));
+        let mut reset = reloaded.config().clone();
+        reset.appearance.set_active_accent(None);
+        file.set(reset);
+        file.save().unwrap();
+        let reset = ConfigFile::load(file.path());
+        assert_eq!(reset.config().appearance.active_accent(), None);
+        assert_eq!(reset.config().appearance.accent.as_deref(), Some("#D70082"));
+    }
+
+    #[test]
     fn set_then_save_persists_changes() {
         let (_dir, mut file) = temp_config("");
         let mut config = file.config().clone();
         config.appearance.icon_size = 64;
+        config.appearance.file_density = crate::config::FileDensity::Spacious;
         config
             .keymap
             .overrides
@@ -387,6 +419,10 @@ keep = \"me\"
 
         let reloaded = ConfigFile::load(file.path());
         assert_eq!(reloaded.config().appearance.icon_size, 64);
+        assert_eq!(
+            reloaded.config().appearance.file_density,
+            crate::config::FileDensity::Spacious
+        );
         assert_eq!(
             reloaded
                 .config()

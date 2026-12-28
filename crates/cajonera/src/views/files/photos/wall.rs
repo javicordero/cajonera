@@ -12,8 +12,7 @@ use super::super::grid::MarqueeRect;
 pub const SHAPES: RangeInclusive<f32> = 0.4..=3.2;
 /// Shape of a picture whose size is not known yet.
 const UNKNOWN_SHAPE: f32 = 1.5;
-/// Space between tiles and around the wall.
-const GAP: f32 = 8.0;
+/// Space around the wall.
 const MARGIN: f32 = 12.0;
 
 /// Where a picture goes, from the top left corner of the wall.
@@ -54,6 +53,7 @@ pub struct Wall {
     pub height: f32,
     /// Height of the tallest tile: how far above a point a tile reaching it can start.
     tallest: f32,
+    gap: f32,
 }
 
 impl Wall {
@@ -63,13 +63,15 @@ impl Wall {
         shapes: impl IntoIterator<Item = Option<f32>>,
         width: f32,
         lane_width: f32,
+        gap: f32,
     ) -> Self {
         let inner = (width - 2.0 * MARGIN).max(1.0);
-        let lanes = ((inner + GAP) / (lane_width + GAP)).round().max(1.0);
-        let w = ((inner + GAP) / lanes - GAP).max(1.0);
+        let lanes = ((inner + gap) / (lane_width + gap)).round().max(1.0);
+        let w = ((inner + gap) / lanes - gap).max(1.0);
         let mut ends = vec![MARGIN; lanes as usize];
         let mut wall = Self {
             lanes: ends.len(),
+            gap,
             ..Self::default()
         };
         for shape in shapes {
@@ -85,17 +87,17 @@ impl Wall {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .unwrap_or((0, MARGIN));
             let tile = Tile {
-                x: MARGIN + lane as f32 * (w + GAP),
+                x: MARGIN + lane as f32 * (w + gap),
                 y,
                 w,
                 h: w / shape,
                 lane,
             };
-            ends[lane] = tile.bottom() + GAP;
+            ends[lane] = tile.bottom() + gap;
             wall.tallest = wall.tallest.max(tile.h);
             wall.tiles.push(tile);
         }
-        wall.height = ends.into_iter().fold(0.0, f32::max) - GAP + MARGIN;
+        wall.height = ends.into_iter().fold(0.0, f32::max) - gap + MARGIN;
         wall
     }
 
@@ -136,7 +138,7 @@ impl Wall {
         let tile = self.tiles.get(from)?;
         let in_lane = |lane: usize| move |(_, t): &(usize, &Tile)| t.lane == lane;
         let beside = |lane: usize| {
-            self.between(tile.y - GAP, tile.bottom() + GAP)
+            self.between(tile.y - self.gap, tile.bottom() + self.gap)
                 .filter(in_lane(lane))
                 .max_by(|a, b| tile.shared_height(a.1).total_cmp(&tile.shared_height(b.1)))
         };
@@ -164,7 +166,7 @@ mod tests {
     use super::*;
 
     fn wall(shapes: &[f32], width: f32) -> Wall {
-        Wall::build(shapes.iter().copied().map(Some), width, 200.0)
+        Wall::build(shapes.iter().copied().map(Some), width, 200.0, 8.0)
     }
 
     /// A few hundred uneven shapes.
@@ -214,7 +216,7 @@ mod tests {
         let wall = wall(&[1.0; 6], 660.0);
         let t = wall.tiles[4];
         assert!(wall.covers(t.x + 5.0, t.y + 5.0));
-        assert!(!wall.covers(t.x - GAP / 2.0, t.y + 5.0));
+        assert!(!wall.covers(t.x - wall.gap / 2.0, t.y + 5.0));
         assert!(!wall.covers(t.x + 5.0, t.bottom() + 1.0));
     }
 

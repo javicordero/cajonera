@@ -38,32 +38,54 @@ fn empty_text(kind: EmptyKind<'_>) -> (String, String) {
     }
 }
 
-/// Centered empty state: icon 48, headline, body, optional action.
-pub fn empty_state(p: &Palette, kind: EmptyKind<'_>) -> El {
-    let (headline, body) = empty_text(kind);
-    col()
-        .key("files/empty")
+/// Shared empty pane. Keep text readable in narrow splits and very wide windows.
+pub(crate) fn empty_pane(
+    p: &Palette,
+    icon: &'static rune::Icon,
+    title: String,
+    hint: Option<String>,
+) -> El {
+    let mut pane = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .min_w(0.0)
         .center()
-        .gap(8.0)
-        .padding(32.0)
+        .gap(10.0)
+        .padding(20.0)
         .role("status")
         .live_region(LiveRegion::Polite)
-        .child(glyph(&icons::EMPTY, 48.0, p.text_muted.to_rune()).a11y_hidden())
+        .child(glyph(icon, 40.0, p.accent.to_rune()).a11y_hidden())
         .child(
-            text(headline)
+            text(title)
                 .font(TYPE_HEADING.rune())
-                .color(p.text_primary.to_rune()),
-        )
-        .child(
-            text(body)
+                .color(p.text_primary.to_rune())
+                .max_w(400.0)
+                .align(rune::Align::Center)
+                .wrap_anywhere()
+                .max_lines(3),
+        );
+    if let Some(hint) = hint {
+        pane = pane.child(
+            text(hint)
                 .font(TYPE_BODY.rune())
                 .color(p.text_secondary.to_rune())
-                .max_w(360.0)
-                .align(rune::Align::Center),
-        )
+                .max_w(340.0)
+                .align(rune::Align::Center)
+                .wrap(),
+        );
+    }
+    pane
+}
+
+pub fn empty_state(p: &Palette, kind: EmptyKind<'_>) -> El {
+    let icon = match kind {
+        EmptyKind::Folder => &icons::EMPTY,
+        EmptyKind::Category => &icons::GROUP_BY_KIND,
+        EmptyKind::NoResults(_) => &icons::SEARCH,
+    };
+    let (headline, body) = empty_text(kind);
+    empty_pane(p, icon, headline, Some(body)).key("files/empty")
 }
 
 /// Empty folder message.
@@ -120,12 +142,11 @@ fn skeleton_row(p: &Palette, i: usize) -> El {
         .child(bar(64.0))
 }
 
-/// 2 px indeterminate accent line shown under the toolbar while loading.
-pub fn loading_line(p: &Palette) -> El {
-    el().key("files/loading-line")
-        .w_full()
-        .h(2.0)
-        .fill(p.accent.to_rune())
+/// Keep the loading announcement out of layout while rows stream in.
+pub fn loading_status() -> El {
+    el().key("files/loading-status")
+        .pin(Some(0.0), Some(0.0), None, None)
+        .size(1.0, 1.0)
         .role("progressbar")
         .label(tr("common.loading", "Loading."))
 }
@@ -157,6 +178,15 @@ fn notice_kind(empty: bool, listing: &ListingUi, filter: Option<&str>) -> Notice
 /// The state to show instead of (or above) rows, if any.
 pub fn render<S: FilesHost>(s: &S) -> Option<El> {
     match notice_kind(s.entries().is_empty(), &s.files().listing, s.filter_query()) {
+        // Do not flash list-shaped placeholders between two grids.
+        NoticeKind::Skeletons
+            if matches!(
+                s.files().mode,
+                cajonera_core::ViewMode::Grid | cajonera_core::ViewMode::Photos
+            ) =>
+        {
+            Some(loading_skeletons(&s.palette(), 0))
+        }
         NoticeKind::Skeletons => Some(loading_skeletons(&s.palette(), 8)),
         NoticeKind::ErrorPanel => Some(error_panel(s)),
         NoticeKind::ErrorBanner => Some(error_banner(s)),
@@ -207,10 +237,23 @@ pub fn error_panel<S: FilesHost>(s: &S) -> El {
         )
         .child(
             text(reason)
+                .max_w(440.0)
+                .align(rune::Align::Center)
+                .wrap_anywhere()
+                .max_lines(4)
                 .font(TYPE_BODY.rune())
                 .color(p.text_secondary.to_rune()),
         )
-        .child(text(path).font(mono_style()).color(p.text_muted.to_rune()))
+        .child(
+            text(path.clone())
+                .font(mono_style())
+                .color(p.text_muted.to_rune())
+                .max_w(480.0)
+                .align(rune::Align::Center)
+                .wrap_anywhere()
+                .max_lines(3)
+                .help(path),
+        )
         .child(
             row()
                 .gap(8.0)
@@ -288,9 +331,11 @@ fn button(label: String, primary: bool, p: &Palette) -> El {
         .role("button")
         .label(label.clone())
         .focusable(true)
-        .h(28.0)
+        .h(30.0)
         .px(12.0)
-        .radius(4.0)
+        .radius(crate::theme::RADIUS_MD)
+        .cursor(rune::Cursor::Pointer)
+        .focus_ring(2.0, 1.0, p.focus_ring.to_rune())
         .center_y()
         .fill(fill.to_rune())
         .border(1.0, border.to_rune())

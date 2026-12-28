@@ -374,6 +374,7 @@ pub struct AppState {
     pub tags: crate::views::shell::tags::TagsUi,
     /// "Throw to Trash" desktop overlay handle and pending selection.
     pub throw: crate::throw::ThrowUi,
+    pub path_completion: crate::views::breadcrumbs::completion::Lookup,
     pub path_check: Option<
         rune::task::Reply<(
             PaneId,
@@ -386,6 +387,7 @@ pub struct AppState {
     pub wake: Option<rune::Waker>,
     pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
     pub preview: crate::preview::Preview,
+    pub quick_preview: Option<PathBuf>,
     /// In-app file drag payload and spring-loaded folder cascade.
     pub drag: crate::files_drag::DragCascade,
     /// Items gathered from any folder to copy or move together.
@@ -549,6 +551,9 @@ pub struct AppState {
     pub floating_menu: crate::views::shell::floating_menu::FloatingMenu,
     /// `appearance.icon_size` applied to mounted file views (0 = view default).
     pub icon_size: u16,
+    pub file_density: crate::views::files::Density,
+    /// Hover ownership is shared across the gap between each view button and its picker.
+    pub view_hover: crate::views::toolbar::ViewHover,
     /// Part of an icon size step turned with the wheel but not applied yet.
     pub icon_zoom_rest: f32,
     /// Mounted file views (selection, filter, sort) per pane, keyed by pane id.
@@ -721,13 +726,22 @@ impl AppState {
     fn mount_files_pane(&mut self, pane: PaneId) -> &mut FilesPane {
         let appearance = self.appearance();
         let icon_size = self.icon_size;
+        let density = self.file_density;
         self.files.entry(pane).or_insert_with(|| {
             let mut files = FilesPane::new(appearance);
+            files.files_mut().density = density;
             if icon_size > 0 {
                 files.files_mut().grid.set_icon_size(icon_size);
             }
             files
         })
+    }
+
+    pub fn set_file_density(&mut self, density: cajonera_core::config::FileDensity) {
+        self.file_density = density.into();
+        for pane in self.files.values_mut() {
+            pane.files_mut().density = self.file_density;
+        }
     }
 
     /// Apply `appearance.icon_size` to every mounted view (0 leaves the view default).
@@ -806,12 +820,20 @@ impl AppState {
         // (reload, watcher) keeps them, as the selection is path-keyed.
         let appearance = self.appearance();
         let show_hidden = self.show_hidden;
+        let grouped = self
+            .pane(pane)
+            .is_some_and(|p| matches!(p.view, ViewMode::Grid | ViewMode::Photos));
         let files = self.mount_files_pane(pane);
         files.set_appearance(appearance);
         let switched = files.location() != Some(path.as_path());
         if switched {
             files.change_directory(path.clone(), Vec::new());
-            files.begin_stream(generation);
+            // Grouped tiles jump between sections if we paint read_dir order.
+            if grouped {
+                files.begin_refresh(generation);
+            } else {
+                files.begin_stream(generation);
+            }
             files.set_listing(ListingUi::Loading);
         } else {
             files.begin_refresh(generation);
@@ -921,6 +943,7 @@ impl AppState {
             return false;
         };
         let mut seeded = FilesPane::new(appearance);
+        seeded.files_mut().density = self.file_density;
         if icon_size > 0 {
             seeded.files_mut().grid.set_icon_size(icon_size);
         }
@@ -1040,10 +1063,7 @@ impl AppState {
             return crate::theme::ThemeCustom::default();
         };
         crate::theme::ThemeCustom {
-            accent: cfg
-                .accent
-                .as_deref()
-                .and_then(crate::theme::Color::parse_hex),
+            accent: cfg.active_accent().and_then(crate::theme::Color::parse_hex),
             background_tint: cfg
                 .background_tint
                 .as_deref()
@@ -1157,13 +1177,14 @@ impl AppState {
 
     pub fn sync_shell(&mut self) {
         let busy: HashSet<TabId> = self.op_tabs.values().copied().collect();
-        let tabs: Vec<TabView> = self
+        let mut tabs: Vec<TabView> = self
             .workspace
             .tabs()
             .iter()
             .map(|tab| TabView {
                 id: tab.id.0.to_string(),
                 title: tab.title.clone(),
+                context: None,
                 tooltip: find_pane(&tab.root, tab.active_pane)
                     .map(|pane| pane.nav.current.display().to_string()),
                 status: if busy.contains(&tab.id) {
@@ -1174,6 +1195,7 @@ impl AppState {
                 closable: self.workspace.tab_count() > 1,
             })
             .collect();
+        crate::views::tabs::distinguish_folders(&mut tabs);
         self.shell.tabs.tabs = tabs;
         self.shell.tabs.active = self.workspace.active_index();
 
@@ -2873,6 +2895,8 @@ impl AppState {
     }
 
     pub fn toggle_path_edit(&mut self) {
+        self.path_check = None;
+        self.path_completion.cancel();
         let index = self.shell.panes.iter().position(|view| view.active).or(
             if self.shell.panes.is_empty() {
                 None
@@ -2895,7 +2919,7 @@ impl AppState {
             Some(_) => None,
             None => Some(PathEdit {
                 text: rune::TextEdit::new(path),
-                error: Default::default(),
+                ..Default::default()
             }),
         };
     }
@@ -2966,6 +2990,7 @@ impl AppState {
     }
 
     pub fn cancel_path_edit(&mut self) {
+        self.path_completion.cancel();
         self.path_check = None;
         for pane in &mut self.shell.panes {
             pane.toolbar.path.editing = None;
@@ -2999,6 +3024,10 @@ impl AppState {
 }
 
 impl FilesHost for AppState {
+    fn rename_editor(&self, path: &Path) -> Option<rune::El> {
+        crate::views::shell::rename_editor(self, path)
+    }
+
     fn thumbnail(&self, entry: &FileEntry) -> Option<crate::views::files::Thumbnail> {
         // The drawer keeps its own: its items may be in folders no pane shows.
         self.files().thumbnail(entry).or_else(|| {
@@ -3070,6 +3099,21 @@ impl FilesHost for AppState {
 
     fn enter_selected(&mut self, tx: &mut Tx) {
         self.enter_column(tx);
+    }
+
+    fn quick_preview(&mut self, tx: &mut Tx) -> bool {
+        if self.shell.overlays.name_dialog.is_some() {
+            return false;
+        }
+        let Some(entry) = self.selected_entry() else {
+            return false;
+        };
+        if entry.kind != cajonera_core::EntryKind::File {
+            return false;
+        }
+        self.quick_preview = Some(entry.path.clone());
+        tx.focus_when_shown("quick-preview/close", false);
+        true
     }
 
     fn preview_text(&self, entry: &FileEntry) -> Option<String> {
@@ -3178,6 +3222,10 @@ impl FilesHost for AppState {
         }
     }
 
+    fn toggle_grid_section(&mut self, section: usize, dir: bool) {
+        self.files_pane_mut().toggle_grid_section(section, dir);
+    }
+
     fn enter_kind(&mut self, kind: crate::views::files::FileKind, _tx: &mut Tx) {
         self.enter_kind(kind);
     }
@@ -3230,6 +3278,13 @@ impl FilesHost for AppState {
 
     fn folder_hover_changed(&mut self, path: &Path, inside: bool, tx: &mut Tx) {
         crate::folder_highlights::on_tile_hover(self, path, inside, tx);
+    }
+
+    fn folder_style(
+        &self,
+        path: &Path,
+    ) -> crate::views::shell::icon_overrides::folder::FolderStyle {
+        crate::views::shell::icon_overrides::folder::style(self, path)
     }
 
     fn folder_hover_open(&self, path: &Path) -> bool {

@@ -565,6 +565,16 @@ fn poll_trash(s: &mut AppState) -> bool {
     }
 }
 
+// Reserve space for the heading, controls and footer even on short windows.
+fn list_height(s: &AppState, reserved: f32) -> f32 {
+    let height = s.window_size.get().1;
+    if height > 0.0 {
+        (height - reserved).clamp(96.0, 320.0)
+    } else {
+        320.0
+    }
+}
+
 pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     let p = a.palette();
     let clean = &s.clean;
@@ -680,9 +690,12 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .default_button(),
                     )
                     .child(
-                        text_button(t("clean.confirm.action"), a, true, |s, _| {
-                            confirm_clean(s);
-                        })
+                        super::layout::danger_style(
+                            text_button(t("clean.confirm.action"), a, true, |s, _| {
+                                confirm_clean(s)
+                            }),
+                            a,
+                        )
                         .key("clean/confirm-accept"),
                     ),
             );
@@ -763,8 +776,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             card = card.child(running(clean, a));
         } else {
             card = match clean.tab {
-                CleanTab::Caches => render_caches_body(card, clean, a),
-                CleanTab::Heavy => render_heavy_body(card, clean, a),
+                CleanTab::Caches => render_caches_body(card, clean, a, list_height(s, 310.0)),
+                CleanTab::Heavy => render_heavy_body(card, clean, a, list_height(s, 310.0)),
                 CleanTab::Duplicates => card,
             };
         }
@@ -974,7 +987,7 @@ fn danger_button(
         .child(txt(label, TYPE_BODY_MEDIUM, p.danger.ink()))
 }
 
-fn render_caches_body(card: El, clean: &CleanUi, a: theme::Appearance) -> El {
+fn render_caches_body(card: El, clean: &CleanUi, a: theme::Appearance, height: f32) -> El {
     let p = a.palette();
     if clean.scanning && clean.items.is_empty() {
         let label = clean
@@ -1020,7 +1033,7 @@ fn render_caches_body(card: El, clean: &CleanUi, a: theme::Appearance) -> El {
             col()
                 .key("clean/viewport")
                 .w_full()
-                .h(320.0)
+                .h(height)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -1030,7 +1043,7 @@ fn render_caches_body(card: El, clean: &CleanUi, a: theme::Appearance) -> El {
     }
 }
 
-fn render_heavy_body(card: El, clean: &CleanUi, a: theme::Appearance) -> El {
+fn render_heavy_body(card: El, clean: &CleanUi, a: theme::Appearance, height: f32) -> El {
     let p = a.palette();
     if clean.heavy_scanning && clean.heavy_items.is_empty() {
         card.child(
@@ -1065,7 +1078,7 @@ fn render_heavy_body(card: El, clean: &CleanUi, a: theme::Appearance) -> El {
             col()
                 .key("clean/heavy-viewport")
                 .w_full()
-                .h(320.0)
+                .h(height)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

@@ -254,7 +254,7 @@ fn dropdown_button(
         .px(if text_label.is_some() { 8.0 } else { 6.0 })
         .gap(6.0)
         .center_y()
-        .radius(theme::RADIUS_SM)
+        .radius(theme::RADIUS_MD)
         .focusable(enabled)
         .role("button")
         .label(label.clone())
@@ -297,15 +297,24 @@ fn cmd_button(
     } else {
         p.text_disabled
     };
+    let shortcut = match cmd {
+        MenuCmd::Cut => Some("Ctrl+X"),
+        MenuCmd::Copy => Some("Ctrl+C"),
+        MenuCmd::Paste => Some("Ctrl+V"),
+        MenuCmd::Rename => Some("F2"),
+        MenuCmd::Trash => Some("Del"),
+        _ => None,
+    };
+    let help = shortcut.map_or_else(|| label.clone(), |key| format!("{label}  ·  {key}"));
     let mut button = row()
         .key(key)
         .size(size, size)
         .center()
-        .radius(theme::RADIUS_SM)
+        .radius(theme::RADIUS_MD)
         .focusable(enabled)
         .role("button")
-        .label(label.clone())
-        .help(label)
+        .label(label)
+        .help(help)
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
@@ -455,7 +464,7 @@ pub(super) fn view(
             .key("trash")
             .size(size, size)
             .center()
-            .radius(theme::RADIUS_SM)
+            .radius(theme::RADIUS_MD)
             .focusable(enabled)
             .role("button")
             .label(t("ops.delete"))
@@ -498,7 +507,7 @@ pub(super) fn view(
         .px(metrics::SIDEBAR_PADDING)
         .gap(if compact { 2.0 } else { 6.0 })
         .center_y()
-        .fill(crate::theme::window_fill(p.surface).ink())
+        .fill(crate::theme::window_fill(p.bg).ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .role("toolbar")
         .label(t("command_bar.new"))
@@ -577,7 +586,7 @@ pub(super) fn view(
             .px(if compact { 8.0 } else { 10.0 })
             .gap(6.0)
             .center_y()
-            .radius(theme::RADIUS_SM)
+            .radius(theme::RADIUS_MD)
             .focusable(reload_enabled)
             .role("button")
             .label(t("nav.reload"))
@@ -627,7 +636,7 @@ pub(super) fn view(
             .px(if compact { 8.0 } else { 10.0 })
             .gap(6.0)
             .center_y()
-            .radius(theme::RADIUS_SM)
+            .radius(theme::RADIUS_MD)
             .focusable(empty_enabled)
             .role("button")
             .label(t("trash.empty"))
@@ -685,7 +694,7 @@ pub(super) fn view(
             .px(if compact { 8.0 } else { 10.0 })
             .gap(6.0)
             .center_y()
-            .radius(theme::RADIUS_SM)
+            .radius(theme::RADIUS_MD)
             .focusable(true)
             .role("button")
             .label(t("bookmarks.new_collection"))
@@ -718,7 +727,7 @@ pub(super) fn view(
             .px(if compact { 8.0 } else { 10.0 })
             .gap(6.0)
             .center_y()
-            .radius(theme::RADIUS_SM)
+            .radius(theme::RADIUS_MD)
             .focusable(true)
             .role("button")
             .label(t("bookmarks.add"))

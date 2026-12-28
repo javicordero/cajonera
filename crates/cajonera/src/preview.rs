@@ -65,6 +65,18 @@ pub(crate) fn read_text(path: &Path) -> Content {
 }
 
 impl Preview {
+    #[cfg(test)]
+    pub(crate) fn with_text(path: PathBuf, text: String) -> Self {
+        Self {
+            target: Some((Generation(0), path)),
+            result: Some(Ok(Some(text))),
+            pending: None,
+            image_request: None,
+            #[cfg(target_os = "linux")]
+            cancel: None,
+        }
+    }
+
     pub fn text_for(&self, entry: &FileEntry) -> Option<String> {
         if self.target.as_ref()?.1 != entry.path {
             return None;
@@ -90,7 +102,18 @@ impl Preview {
 }
 
 pub fn poll(state: &mut AppState, visible: bool) -> bool {
-    if !state.shell.inspector_open && crate::columns::preview_width(state).is_none() {
+    if let Some(path) = &state.quick_preview
+        && state
+            .selected_entry()
+            .is_none_or(|e| e.path != *path || e.kind != EntryKind::File)
+    {
+        state.quick_preview = None;
+        return true;
+    }
+    if state.quick_preview.is_none()
+        && !state.shell.inspector_open
+        && crate::columns::preview_width(state).is_none()
+    {
         state.preview = Preview::default();
         return false;
     }

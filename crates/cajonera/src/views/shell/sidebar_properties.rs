@@ -10,24 +10,11 @@ use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
 
 use super::keys::focus_file_view;
-use super::{SidebarPropertiesDialog, SidebarPropertiesTab};
+use super::{SidebarPropertiesDialog, SidebarPropertiesTab, settings_look};
 use crate::i18n::{self, t, t_args};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_CAPTION};
 use crate::views::{Ink, glyph, icons, txt};
-
-fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
-    let p = appearance.palette();
-    rune_settings::Look {
-        family: rune::Family::Sans,
-        background: p.surface.ink(),
-        surface: p.surface_overlay.ink(),
-        text: p.text_primary.ink(),
-        muted: p.text_secondary.ink(),
-        accent: p.accent.ink(),
-        border: p.border.ink(),
-    }
-}
 
 fn update_props_drag_preview(
     st: &mut AppState,
@@ -180,7 +167,7 @@ fn build_layout(
     let look = settings_look(appearance);
     let dark_tint = matches!(
         appearance,
-        theme::Appearance::Dark | theme::Appearance::DarkGray
+        theme::Appearance::Dark | theme::Appearance::DarkGray | theme::Appearance::DarkLegacy
     );
 
     let mut form = rune_settings::Form::new(look, dialog.choice, |st: &mut AppState| {
@@ -295,7 +282,7 @@ fn build_layout(
                     .or(cfg.accent_color.as_deref())
                     .and_then(theme::Color::parse_hex)
                     .map(theme::Color::to_rune)
-                    .unwrap_or(look.muted)
+                    .unwrap_or(look.accent)
             };
             let can_up = idx > 0;
             let can_down = idx + 1 < items.len();
@@ -841,11 +828,7 @@ fn build_layout(
                      vid: String,
                      target_icon: Option<&'static str>| {
                         let active_accent = preview_icon_color.unwrap_or(look.accent);
-                        let glyph_color = preview_icon_color.unwrap_or(if active {
-                            look.accent
-                        } else {
-                            look.muted
-                        });
+                        let glyph_color = active_accent;
                         row()
                             .key(key)
                             .grow(1.0)
@@ -915,7 +898,7 @@ fn build_layout(
                     "sidebar-props/sec-wheel",
                     t_args("sidebar.properties_style_for", &[("name", sec_title)]),
                     sel_color,
-                    p.accent,
+                    accent_current.unwrap_or(p.accent),
                     &dialog.section_hex,
                     "#6366F1",
                     false,

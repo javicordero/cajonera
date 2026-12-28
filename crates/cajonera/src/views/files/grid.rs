@@ -25,8 +25,8 @@ use rune::{
 
 use super::kind::{self, FileKind};
 use super::{
-    FilesHost, grid_cols, listing_icon, name_color, nav_key, page_rows, row_flags, style_row,
-    symlink_badge, throw_icon_key, tr,
+    Density, FilesHost, grid_cols, listing_icon, name_color, nav_key, page_rows, row_flags,
+    style_row, symlink_badge, throw_icon_key, tr,
 };
 use crate::i18n::Locale;
 use crate::theme::{Palette, RADIUS_PILL, RADIUS_SM, TYPE_MICRO, TYPE_SMALL, TYPE_SMALL_MEDIUM};
@@ -34,9 +34,6 @@ use rune_kit::ScrollBar as _;
 
 /// Spring curve for the folder front-flap tilt and preview-card fan-out (~320 ms).
 const FOLDER_SPRING: Spring = Spring::new(0.32, 0.22);
-/// Smooth, critically damped spring for grid reflow and tile enter/exit during drag (~380 ms).
-const REFLOW_SPRING: Spring = Spring::smooth(0.38, 0.0);
-
 /// Visual state of a layered folder icon in Icons view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FolderFlapState {
@@ -499,6 +496,10 @@ pub struct GridState {
     pub group_by_kind: bool,
     /// Active drilled-in virtual category when `group_by_kind` is enabled.
     pub active_kind: Option<FileKind>,
+    // Runs refer to the filtered listing before folding. Tile offsets refer to
+    // the compact slice shared by navigation, selection and thumbnail requests.
+    folded: std::collections::HashSet<(usize, bool)>,
+    runs: Vec<GridGroup>,
     /// Cached section grouping for the current listing.
     section_cache: RefCell<Option<SectionCache>>,
     /// Cached virtual-kind grouping for the current listing.
@@ -520,6 +521,8 @@ impl GridState {
             viewport: (0.0, 0.0),
             group_by_kind: false,
             active_kind: None,
+            folded: Default::default(),
+            runs: Vec::new(),
             section_cache: RefCell::new(None),
             grouped_cache: RefCell::new(None),
         }
@@ -567,18 +570,89 @@ impl GridState {
     }
 
     /// Cell side in points.
-    pub fn cell(&self) -> f32 {
+    pub fn cell(&self, density: Density) -> f32 {
         self.icon_size.cell()
+            + match density {
+                Density::Compact => -6.0,
+                Density::Default => 0.0,
+                Density::Cozy => 14.0,
+            }
     }
 
     /// Columns that fit the measured viewport.
-    pub fn cols(&self) -> usize {
-        grid_cols(self.viewport.0, self.cell())
+    pub fn cols(&self, density: Density) -> usize {
+        grid_cols(self.viewport.0, self.cell(density))
     }
 
     /// Tiles in one viewport (one PageUp/PageDown step).
-    pub fn page(&self) -> usize {
-        self.cols() * page_rows(self.viewport.1, self.cell())
+    pub fn page(&self, density: Density) -> usize {
+        self.cols(density) * page_rows(self.viewport.1, self.cell(density))
+    }
+
+    pub(crate) fn has_folds(&self) -> bool {
+        !self.folded.is_empty()
+    }
+
+    pub(crate) fn reset_folds(&mut self) -> bool {
+        let changed = self.has_folds();
+        self.folded.clear();
+        self.runs.clear();
+        self.section_cache.get_mut().take();
+        changed
+    }
+
+    pub(super) fn toggle_section(&mut self, section: usize, dir: bool) {
+        if !self.folded.remove(&(section, dir)) {
+            self.folded.insert((section, dir));
+        }
+        self.marquee.cancel();
+    }
+
+    pub(super) fn project<'a>(
+        &mut self,
+        entries: impl Iterator<Item = &'a FileEntry>,
+        visible: &mut Vec<FileEntry>,
+        append: bool,
+    ) {
+        if !append {
+            self.runs.clear();
+            visible.clear();
+        }
+        for entry in entries {
+            let dir = entry.kind.is_dir();
+            if self.runs.last().is_none_or(|run| run.dir != dir) {
+                self.runs.push(GridGroup {
+                    start: visible.len(),
+                    count: 0,
+                    dir,
+                });
+            }
+            let section = self.runs.len() - 1;
+            self.runs[section].count += 1;
+            if !self.folded.contains(&(section, dir)) {
+                visible.push(entry.clone());
+            }
+        }
+        self.section_cache.get_mut().take();
+    }
+
+    fn build_sections(&self, entries: &[FileEntry]) -> SectionData {
+        let mut groups = if self.has_folds() {
+            self.runs.clone()
+        } else {
+            group_runs(entries)
+        };
+        let labels = Rc::new(groups.iter().map(section_label).collect());
+        for (section, group) in groups.iter_mut().enumerate() {
+            if self.folded.contains(&(section, group.dir)) {
+                group.count = 0;
+            }
+        }
+        SectionData {
+            offsets: Rc::new(groups.iter().map(|g| g.start).collect()),
+            labels,
+            groups: Rc::new(groups),
+        }
     }
 
     /// Groups, offsets and labels for `entries`, reusing the last build when the
@@ -593,7 +667,7 @@ impl GridState {
         locale: Locale,
     ) -> SectionData {
         let Some(version) = version else {
-            return build_sections(entries);
+            return self.build_sections(entries);
         };
         let count = entries.len();
         let first = entries.first().map(|e| e.id);
@@ -607,7 +681,7 @@ impl GridState {
         {
             return cache.data.clone();
         }
-        let data = build_sections(entries);
+        let data = self.build_sections(entries);
         *self.section_cache.borrow_mut() = Some(SectionCache {
             version,
             count,
@@ -654,13 +728,32 @@ impl GridState {
     }
 }
 
-fn build_sections(entries: &[FileEntry]) -> SectionData {
-    let groups = group_runs(entries);
-    SectionData {
-        offsets: Rc::new(groups.iter().map(|g| g.start).collect()),
-        labels: Rc::new(groups.iter().map(section_label).collect()),
-        groups: Rc::new(groups),
-    }
+pub(crate) fn section_header(key: String, label: String, folded: bool, p: &Palette) -> El {
+    use crate::views::{Ink, glyph, icons};
+
+    let arrow = if folded {
+        &icons::CHEVRON_RIGHT
+    } else {
+        &icons::CHEVRON_DOWN
+    };
+    row()
+        .key(key)
+        .w_full()
+        .h(SECTION_HEADER_H)
+        .px(12.0)
+        .gap(6.0)
+        .center_y()
+        .role("button")
+        .cursor(rune::Cursor::Pointer)
+        .focusable(true)
+        .focus_ring(1.0, -1.0, p.focus_ring.ink())
+        .label(label.clone())
+        .child(glyph(arrow, 12.0, p.text_muted.ink()))
+        .child(
+            text(label)
+                .font(TYPE_SMALL_MEDIUM.rune())
+                .color(p.text_muted.to_rune()),
+        )
 }
 
 fn build_grouped(entries: &[FileEntry]) -> GroupedData {
@@ -694,8 +787,8 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     }
 
     let p = s.palette();
-    let cell = s.files().grid.cell();
-    let label_w = s.files().grid.icon_size.label_width();
+    let cell = s.files().grid.cell(s.files().density);
+    let label_w = s.files().grid.icon_size.label_width().min(cell - 8.0);
     let count = s.entries().len();
     let active_kind = s.files().grid.active_kind();
     let data =
@@ -715,7 +808,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         .label(tr("view.mode.icons", "Icons"))
         .multiselectable(true)
         .on_key(move |s: &mut S, ev, tx| {
-            let page = s.files().grid.page();
+            let page = s.files().grid.page(s.files().density);
             nav_key(s, ev, page, "files/grid", tx)
         });
 
@@ -727,14 +820,16 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         root = root.child(kind_back_bar(s, kind, count));
     }
 
-    if let Some(notice) = super::empty::render(s) {
+    if (count != 0 || groups.is_empty())
+        && let Some(notice) = super::empty::render(s)
+    {
         if count == 0 {
             return root.child(notice);
         }
         root = root.child(notice);
     }
     if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
-        root = root.child(super::empty::loading_line(&p));
+        root = root.child(super::empty::loading_status());
     }
 
     let sections: Vec<GridSection> = groups
@@ -749,17 +844,19 @@ pub fn view<S: FilesHost>(s: &S) -> El {
     let offsets_key = Rc::clone(&offsets);
     let offsets_build = Rc::clone(&offsets);
     let labels_build = Rc::clone(&labels);
+    let headers = Rc::clone(&groups);
     let groups_drag = Rc::clone(&groups);
 
     let mut grid = col()
         .key("files/grid/rows")
+        .instant_entrances()
         .w_full()
         .gap(TILE_GAP)
         .virtual_grid_sections(
             sections,
             (cell, cell),
             move |s: &S, item| match item {
-                GridSectionItem::Header(section) => format!("grid-h{section}").into(),
+                GridSectionItem::Header(section) => format!("grid-header/{section}").into(),
                 GridSectionItem::Tile { section, index } => {
                     let i = offsets_key.get(section).copied().unwrap_or(0) + index;
                     s.entries()
@@ -771,18 +868,17 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             move |s: &S, item| match item {
                 GridSectionItem::Header(section) => {
                     let label = labels_build.get(section).cloned().unwrap_or_default();
-                    row()
-                        .key(format!("grid-header/{section}"))
-                        .w_full()
-                        .h(SECTION_HEADER_H)
-                        .px(12.0)
-                        .center_y()
-                        .a11y_hidden()
-                        .child(
-                            text(label)
-                                .font(TYPE_SMALL_MEDIUM.rune())
-                                .color(s.palette().text_muted.to_rune()),
-                        )
+                    let group = headers[section];
+                    section_header(
+                        format!("grid-header/{section}"),
+                        label,
+                        group.count == 0,
+                        &s.palette(),
+                    )
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        s.toggle_grid_section(section, group.dir);
+                        tx.focus("files/grid", false);
+                    })
                 }
                 GridSectionItem::Tile { section, index } => {
                     let i = offsets_build.get(section).copied().unwrap_or(0) + index;
@@ -892,8 +988,8 @@ pub fn view<S: FilesHost>(s: &S) -> El {
 
 fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
     let p = s.palette();
-    let cell = s.files().grid.cell();
-    let label_w = s.files().grid.icon_size.label_width();
+    let cell = s.files().grid.cell(s.files().density);
+    let label_w = s.files().grid.icon_size.label_width().min(cell - 8.0);
     let count = s.entries().len();
     let data =
         s.files()
@@ -915,7 +1011,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
         .label(tr("view.mode.icons", "Icons"))
         .multiselectable(true)
         .on_key(move |s: &mut S, ev, tx| {
-            let page = s.files().grid.page();
+            let page = s.files().grid.page(s.files().density);
             nav_key(s, ev, page, "files/grid", tx)
         });
 
@@ -930,7 +1026,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
         root = root.child(notice);
     }
     if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
-        root = root.child(super::empty::loading_line(&p));
+        root = root.child(super::empty::loading_status());
     }
 
     let mut sections: Vec<GridSection> = Vec::new();
@@ -959,6 +1055,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
 
     let mut grid = col()
         .key("files/grid/rows")
+        .instant_entrances()
         .w_full()
         .gap(TILE_GAP)
         .virtual_grid_sections(
@@ -1242,6 +1339,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     // opens beside the tile, never over it); on_layout survives the virtual
     // grid's key remapping, unlike anchored_fit key lookup.
     let icon = if is_dir && !has_custom_folder_icon {
+        let style = s.folder_style(&entry.path);
         let flap_state = if flags.drag_over {
             FolderFlapState::DropTarget
         } else if icon_size >= crate::folder_highlights::MIN_ICON_SIZE
@@ -1256,7 +1354,16 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         } else {
             Vec::new()
         };
-        let art = || layered_folder_icon(&p, icon_size, &entry.path, flap_state, &highlights);
+        let art = || {
+            layered_folder_icon(
+                &p,
+                icon_size,
+                &entry.path,
+                flap_state,
+                &highlights,
+                style.color,
+            )
+        };
         let layered = match s.throw_fold(&entry.path) {
             Some(progress) => {
                 let visual = s.throw_art();
@@ -1269,31 +1376,52 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             }
             None => art(),
         };
-        layered.key(throw_icon_key(&entry.path)).a11y_hidden()
+        style
+            .decorate(layered.key(throw_icon_key(&entry.path)), icon_size, &p)
+            .a11y_hidden()
     } else {
         listing_icon(s, entry, icon_size).a11y_hidden()
     };
+    let editor = s.rename_editor(&entry.path);
     let mut tile = col()
         .key(format!("grid/{}", entry.path.display()))
         .role("option")
         .checked(flags.selected)
         .position_in_set(i + 1, count)
         .size(cell, cell)
-        .padding(5.0)
-        .radius(8.0)
-        .gap(2.0)
+        .px(4.0)
+        .py(if s.files().density == Density::Compact {
+            1.0
+        } else {
+            3.0
+        })
+        .radius(crate::theme::RADIUS_XL)
+        .gap(if s.files().density == Density::Compact {
+            4.0
+        } else {
+            6.0
+        })
         .items_center()
         .child(icon)
-        .child(
+        .child(if let Some(editor) = editor {
+            editor.w(label_w)
+        } else {
             text(entry.display_name())
                 .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
-                .font(TYPE_SMALL.rune())
+                .font(
+                    if flags.selected {
+                        TYPE_SMALL_MEDIUM
+                    } else {
+                        TYPE_SMALL
+                    }
+                    .rune(),
+                )
                 .color(name_color(&p, flags))
                 .align(Align::Center)
                 .max_lines(2)
                 .wrap_anywhere()
-                .w(label_w),
-        );
+                .w(label_w)
+        });
     if flags.symlink {
         tile = tile.child(symlink_badge(&p).a11y_hidden());
     }
@@ -1310,12 +1438,8 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         if !flags.selected && !flags.drag_over {
             tile = tile.press_fill(p.surface_active.to_rune());
         }
-        tile = tile
-            .scale(1.0)
-            .scale_motion(REFLOW_SPRING)
-            .frame_motion(REFLOW_SPRING)
-            .transition(rune::Transition::scale(0.84).combined(rune::Transition::opacity()))
-            .transition_motion(REFLOW_SPRING, REFLOW_SPRING);
+        // A directory swap must never crossfade old tiles over new names.
+        tile = tile.frame_motion(rune::Anim::INSTANT);
     }
     let press_path = entry.path.clone();
     let open_path = entry.path.clone();
@@ -1393,6 +1517,7 @@ fn layered_folder_icon(
     path: &Path,
     flap_state: FolderFlapState,
     highlights: &[Pixels],
+    color: Option<crate::theme::Color>,
 ) -> El {
     let open = flap_state != FolderFlapState::Closed;
     let show_cards = flap_state == FolderFlapState::HoverHighlights && !highlights.is_empty();
@@ -1407,7 +1532,10 @@ fn layered_folder_icon(
         .child(crate::views::glyph(
             &crate::views::icons::FOLDER_BACK,
             size,
-            p.accent_active.to_rune(),
+            color
+                .unwrap_or(p.accent_active)
+                .mix(p.text_primary, 0.12)
+                .to_rune(),
         ));
 
     // Layer 2: inner paper liner (rises gently when open with no image cards).
@@ -1418,11 +1546,14 @@ fn layered_folder_icon(
     };
     let liner = el()
         .key(format!("folder-liner/{path_tag}"))
-        .pin(Some(size * 0.13), Some(size * 0.29), None, None)
-        .size(size * 0.74, size * 0.40)
+        .pin(Some(size * 0.115), Some(size * 0.315), None, None)
+        .size(size * 0.77, size * 0.40)
         .radius((size * 0.05).max(2.0))
-        .fill(p.tooltip_text.to_rune())
-        .border(0.75, p.border_subtle.to_rune())
+        .fill(
+            p.accent
+                .mix(crate::theme::Color::from_hex("#FFFFFF"), 0.85)
+                .to_rune(),
+        )
         .offset(0.0, liner_dy)
         .offset_motion(FOLDER_SPRING)
         .paint_order(1);
@@ -1479,7 +1610,10 @@ fn layered_folder_icon(
     let flap_color = if flap_state == FolderFlapState::DropTarget {
         p.accent_hover.to_rune()
     } else {
-        p.accent.to_rune()
+        color
+            .unwrap_or_else(|| p.icon_accent())
+            .mix(p.surface, 0.13)
+            .to_rune()
     };
     let (flap_tilt, flap_dy) = if open {
         (-0.44_f32, size * 0.04)
@@ -1572,6 +1706,26 @@ mod tests {
             ]
         );
         assert_eq!(groups[0].start + groups[0].count, groups[1].start);
+    }
+
+    #[test]
+    fn folded_grid_preserves_headers_and_compacts_tile_indices() {
+        let entries = [entry(0, true), entry(1, false), entry(2, true)];
+        let mut grid = GridState::new();
+        grid.toggle_section(0, true);
+        let mut visible = Vec::new();
+        grid.project(entries.iter(), &mut visible, false);
+        let data = grid.section_data(&visible, Some(1), Locale::En);
+        assert_eq!(visible[0].id, 1);
+        assert_eq!(visible[1].id, 2);
+        assert_eq!(data.groups[0].count, 0);
+        assert_eq!(data.labels[0], section_label(&group_runs(&entries)[0]));
+        assert_eq!(entry_range_for_items(&data.groups, 0..2), 0..0);
+        assert_eq!(entry_range_for_items(&data.groups, 2..5), 0..2);
+        let y = 2.0 * (SECTION_HEADER_H + TILE_GAP) + 1.0;
+        assert_eq!(tile_at(1.0, y, 2, (100.0, 100.0), &data.groups), Some(0));
+        let rect = MarqueeRect::from_points((1.0, y), (4.0, y + 4.0));
+        assert_eq!(marquee_hits(rect, 2, (100.0, 100.0), &data.groups), [0]);
     }
 
     #[test]
@@ -1769,11 +1923,11 @@ mod tests {
     fn grid_page_is_columns_times_visible_rows() {
         let mut grid = GridState::new();
         grid.viewport = (400.0, 300.0);
-        assert_eq!(grid.cols(), 3, "108 px cells in 400 px");
-        assert_eq!(grid.page(), 3 * 2);
+        assert_eq!(grid.cols(Density::Default), 3, "108 px cells in 400 px");
+        assert_eq!(grid.page(Density::Default), 3 * 2);
         grid.set_icon_size(128);
         assert_eq!(grid.icon_size.px(), 128.0);
-        assert_eq!(grid.cols(), 2);
+        assert_eq!(grid.cols(Density::Default), 2);
     }
 
     fn typed_file(i: u32, name: &str, mime: Option<&str>) -> FileEntry {

@@ -1,11 +1,13 @@
 //! Breadcrumb trail and the editable path field, including the invalid-path state.
 
+pub(crate) mod completion;
+
 use super::shell::close_breadcrumb_overflow;
 use super::{Ink, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
-use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_MONO};
-use rune::{El, Tx, col, el, row};
+use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM};
+use rune::{El, Tx, col, row};
 
 /// One path segment in the trail.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,6 +55,7 @@ pub struct PathEdit {
     pub text: rune::TextEdit,
     /// Inline validation state; the text stays editable when it is set.
     pub error: PathError,
+    pub(crate) suggestions: completion::Suggestions,
 }
 
 /// The path bar's state: breadcrumbs by default, a field while editing.
@@ -138,6 +141,7 @@ impl BreadcrumbsView {
         s.editing = Some(PathEdit {
             text: rune::TextEdit::new("/home/usuario/Documnts"),
             error: PathError::NotFound,
+            ..Default::default()
         });
         s
     }
@@ -172,21 +176,21 @@ pub fn breadcrumbs(m: &BreadcrumbsView, collapsed: bool, appearance: theme::Appe
     let folded = !hidden.is_empty();
     if folded {
         if root.is_some() {
-            trail = trail.child(chevron(p.text_muted.ink()));
+            trail = trail.child(chevron(p.text_muted.ink().alpha(0.65)));
         }
         trail = trail.child(overflow(hidden, m.overflow_open, appearance));
     }
 
     for (i, s) in tail.iter().enumerate() {
         if i > 0 || folded || root.is_some() {
-            trail = trail.child(chevron(p.text_muted.ink()));
+            trail = trail.child(chevron(p.text_muted.ink().alpha(0.65)));
         }
         trail = trail.child(segment(s, i + 1, m.active_pane, appearance));
     }
 
     if let Some(kind_label) = &m.virtual_kind {
         trail = trail
-            .child(chevron(p.text_muted.ink()))
+            .child(chevron(p.text_muted.ink().alpha(0.65)))
             .child(virtual_kind_segment(kind_label, m.active_pane, appearance));
     }
 
@@ -202,11 +206,16 @@ pub fn breadcrumbs(m: &BreadcrumbsView, collapsed: bool, appearance: theme::Appe
 
 /// The empty space after the trail: a press there edits the path.
 pub fn edit_target() -> El {
-    el().key("breadcrumbs/edit-target")
+    let help = format!("{} (Ctrl+L)", t("nav.path.edit"));
+    row()
+        .key("breadcrumbs/edit-target")
         .grow(1.0)
-        .h(metrics::BREADCRUMB)
+        .h_full()
+        .min_w(12.0)
         .role("button")
-        .label(t("nav.path.edit"))
+        .cursor(rune::Cursor::Text)
+        .label(help.clone())
+        .help(help)
         .on_press(|s: &mut AppState, tx: &mut Tx| {
             s.toggle_path_edit();
             tx.focus("path-field", true);
@@ -360,7 +369,7 @@ fn overflow_menu(hidden: Vec<&Segment>, appearance: theme::Appearance) -> El {
         .children(hidden.into_iter().enumerate().map(|(i, s)| {
             row()
                 .key(format!("crumb/overflow/{i}"))
-                .h(metrics::SIDEBAR_ROW)
+                .h(metrics::MENU_ROW)
                 .px(8.0)
                 .gap(8.0)
                 .center_y()
@@ -390,22 +399,27 @@ fn overflow_menu(hidden: Vec<&Segment>, appearance: theme::Appearance) -> El {
 fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let invalid = !matches!(edit.error, PathError::None);
-    let border = if invalid { p.danger } else { p.border };
+    let border = if invalid { p.danger } else { p.accent };
     let message = edit.error.message(&edit.text.text);
 
     let mut field = row()
         .key("path-field/container")
+        .on_focus_within_change(|s: &mut AppState, inside, _| {
+            if !inside {
+                s.cancel_path_edit();
+            }
+        })
         .h(metrics::BREADCRUMB)
         .grow(1.0)
         .min_w(0.0)
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(theme::RADIUS_SM)
-        .fill(p.surface_inset.ink())
+        .radius(theme::RADIUS_XL)
+        .fill(p.surface.ink())
         .border(1.0, border.ink())
         .child(
-            rune::text_input(&edit.text, TYPE_MONO.rune().mono())
+            rune::text_input(&edit.text, TYPE_BODY.rune())
                 .key("path-field")
                 .grow(1.0)
                 .min_w(0.0)
@@ -415,7 +429,7 @@ fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
                 .select_all_on_focus(true)
                 .color(p.text_primary.ink())
                 .label(t("nav.path.edit"))
-                .focus_ring(1.0, 1.0, p.accent.ink())
+                .focus_ring(0.0, 0.0, p.accent.ink())
                 .on_edit_opt(|s: &mut AppState| {
                     Some(&mut s.shell.active_toolbar_mut()?.path.editing.as_mut()?.text)
                 })
@@ -428,8 +442,16 @@ fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
                     {
                         edit.error = PathError::None;
                     }
+                    completion::request(s);
                 })
-                .on_escape(|s: &mut AppState, _| s.cancel_path_edit())
+                .on_key_preview(|s: &mut AppState, ev: &rune::KeyEvent, tx: &mut Tx| {
+                    if !matches!(ev.key, rune::Key::Escape) {
+                        return completion::key(s, ev);
+                    }
+                    s.cancel_path_edit();
+                    tx.focus("breadcrumbs", true);
+                    true
+                })
                 .on_submit(|s: &mut AppState, _| s.submit_path()),
         );
     if invalid {
@@ -442,7 +464,8 @@ fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
     field.child(
         row()
             .key("path-field/cancel")
-            .size(16.0, 16.0)
+            .cursor(rune::Cursor::Pointer)
+            .size(22.0, 22.0)
             .center()
             .radius(theme::RADIUS_XS)
             .focusable(true)
@@ -455,6 +478,6 @@ fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {
                 s.cancel_path_edit();
                 tx.focus("breadcrumbs", true);
             })
-            .child(super::glyph(&icons::CLOSE, 10.0, p.text_muted.ink())),
+            .child(super::glyph(&icons::CLOSE, 13.0, p.text_muted.ink())),
     )
 }

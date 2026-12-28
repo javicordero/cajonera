@@ -30,13 +30,15 @@ pub mod metrics {
     /// Sidebar minimum while resizing.
     pub const SIDEBAR_MIN: f32 = 176.0;
     /// Sidebar maximum while resizing.
-    pub const SIDEBAR_MAX: f32 = 360.0;
+    pub const SIDEBAR_MAX: f32 = 480.0;
     /// Width of the sidebar while it peeks over the content.
     pub const SIDEBAR_PEEK: f32 = 280.0;
     /// Sidebar inner padding.
     pub const SIDEBAR_PADDING: f32 = 8.0;
+    /// Menu height stays independent of sidebar density.
+    pub const MENU_ROW: f32 = 28.0;
     /// Sidebar row height (default density).
-    pub const SIDEBAR_ROW: f32 = 28.0;
+    pub const SIDEBAR_ROW: f32 = 32.0;
     /// Sidebar row height (compact density).
     pub const SIDEBAR_ROW_COMPACT: f32 = 22.0;
     /// Sidebar section header height.
@@ -54,17 +56,17 @@ pub mod metrics {
     /// Tab maximum width.
     pub const TAB_MAX: f32 = 260.0;
     /// Toolbar height, per pane.
-    pub const TOOLBAR: f32 = 52.0;
+    pub const TOOLBAR: f32 = 46.0;
     /// Command bar height, per pane (under the toolbar).
-    pub const COMMAND_BAR: f32 = 48.0;
+    pub const COMMAND_BAR: f32 = 42.0;
     /// Toolbar icon button.
     pub const TOOLBAR_BUTTON: f32 = 34.0;
     /// Breadcrumb row height.
-    pub const BREADCRUMB: f32 = 34.0;
+    pub const BREADCRUMB: f32 = 32.0;
     /// Breadcrumb segment height.
     pub const SEGMENT: f32 = 30.0;
     /// Status bar height.
-    pub const STATUS: f32 = 26.0;
+    pub const STATUS: f32 = 30.0;
     /// Preview / inspector width.
     pub const INSPECTOR: f32 = 320.0;
     /// Inspector minimum width.
@@ -76,7 +78,7 @@ pub mod metrics {
     /// Gap between icon buttons in a toolbar cluster.
     pub const TOOLBAR_GAP: f32 = 4.0;
     /// Gap between toolbar clusters.
-    pub const CLUSTER_GAP: f32 = 8.0;
+    pub const CLUSTER_GAP: f32 = 12.0;
     /// Minimum width and height of a split pane.
     pub const PANE_MIN: f32 = 240.0;
 }
@@ -108,7 +110,7 @@ pub(crate) fn glyph(g: &'static rune::Icon, size: f32, color: rune::Color) -> El
     icon(g, size).color(color)
 }
 
-/// A 28x28 toolbar icon button with hover, press, focus, toggle and disabled states.
+/// A toolbar icon button with hover, press, focus, toggle and disabled states.
 pub(crate) fn icon_button(
     appearance: theme::Appearance,
     g: &'static rune::Icon,
@@ -128,18 +130,15 @@ pub(crate) fn icon_button(
     let mut button = rune::row()
         .size(metrics::TOOLBAR_BUTTON, metrics::TOOLBAR_BUTTON)
         .center()
-        .radius(theme::RADIUS_SM)
+        .radius(theme::RADIUS_LG)
         .focusable(enabled)
         .role("button")
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .child(glyph(g, 17.0, fg.ink()));
+        .child(glyph(g, 18.0, fg.ink()));
     if enabled {
         button = button.cursor(rune::Cursor::Pointer);
-    }
-    if toggled {
-        button = button.fill(p.selection.ink());
     }
     if !enabled {
         button = button.disabled(true);
@@ -199,7 +198,7 @@ pub mod icons {
     icon!(
         FOLDER,
         "folder",
-        r#"<path d="M1.5 4q0-1.5 1.5-1.5h2.5q.6 0 1 .4L8 4.4h5q1.5 0 1.5 1.5V12q0 1.5-1.5 1.5H3q-1.5 0-1.5-1.5ZM1.5 6.6h5.7l1.2-1.2h5.9" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+        r#"<path d="M1.5 4.2Q1.5 2.6 3.1 2.6H6L7.8 4.4H13Q14.5 4.4 14.5 6V12Q14.5 13.5 13 13.5H3Q1.5 13.5 1.5 12ZM1.5 6.6H14.5" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         DOCUMENT,
@@ -216,57 +215,47 @@ pub mod icons {
         "cajonera-archive",
         r#"<path d="M2 2.5h12v3H2zM3 5.5v8h10v-8M6.5 8h3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" fill="none" stroke-linejoin="round"/>"#
     );
-    // Keep the tab and paper distinct even at 16 px. The front follows the
-    // current accent; the translucent highlight also works on light surfaces.
+    // Small folders share the grid silhouette with a single accent tint.
     icon!(
         FOLDER_SOLID,
         "cajonera-folder",
-        r##"<defs>
-          <linearGradient id="face" x2="0" y2="1">
-            <stop stop-color="#fff" stop-opacity=".24"/>
-            <stop offset="1" stop-color="#fff" stop-opacity="0"/>
-          </linearGradient>
-        </defs>
-        <path fill="#7964D4" d="M.8 3.6Q.8 2 2.4 2h3q.7 0 1.2.5l.8.8q.4.4 1 .4h4.4q1.6 0 1.6 1.6v6.8H.8Z"/>
-        <rect x="2" y="4.65" width="11.4" height="6" rx=".7" fill="#F0F1FB"/>
-        <g fill="currentColor"><path id="front" d="M.65 7.6q0-1.3 1.3-1.3h5.3q.6 0 1-.4l.5-.5q.4-.4 1-.4h4.3q1.3 0 1.3 1.3v6q0 1.7-1.7 1.7H2.35q-1.7 0-1.7-1.7Z"/></g>
-        <use xlink:href="#front" fill="url(#face)"/>
-        <rect x="6" y="8.1" width="4" height=".85" rx=".425" fill="#211740" fill-opacity=".52"/>"##
+        r#"<path fill="currentColor" fill-opacity=".72" d="M1 4Q1 2.2 2.8 2.2H6L8 4H13Q15 4 15 6V12H1Z"/>
+        <path fill="currentColor" d="M.6 7Q.5 5.7 2 5.7H14Q15.5 5.7 15.4 7L14.9 12.4Q14.8 14 13.2 14H2.8Q1.2 14 1.1 12.4Z"/>"#
     );
     // Back plate + tab layer for the interactive open-flap folder icon in Icons view.
     icon!(
         FOLDER_BACK,
         "cajonera-folder-back",
-        r#"<path fill="currentColor" d="M.8 3.6Q.8 2 2.4 2h3q.7 0 1.2.5l.8.8q.4.4 1 .4h4.4q1.6 0 1.6 1.6v8q0 1.7-1.7 1.7H2.5q-1.7 0-1.7-1.7Z"/>"#
+        r#"<path fill="currentColor" d="M1 4Q1 2.1 2.9 2.1H5.1Q5.95 2.1 6.55 2.7L7.35 3.5Q7.9 4.05 8.7 4.05H13.2Q15 3.9 15 5.7V12.1Q15 14 13.1 14H2.9Q1 14 1 12.1Z"/>"#
     );
-    // Front flap + handle layer for the interactive open-flap folder icon in Icons view.
+    // The lip overhangs the back plate and tapers toward the bottom.
     icon!(
         FOLDER_FRONT,
         "cajonera-folder-front",
         r##"<defs>
-          <linearGradient id="face" x2="0" y2="1">
-            <stop stop-color="#fff" stop-opacity=".24"/>
-            <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          <linearGradient id="face" x1="0" y1="0" x2="0.15" y2="1">
+            <stop stop-color="#fff" stop-opacity=".38"/>
+            <stop offset="1" stop-color="#fff" stop-opacity=".06"/>
           </linearGradient>
         </defs>
-        <g fill="currentColor"><path id="front" d="M.65 7.6q0-1.3 1.3-1.3h5.3q.6 0 1-.4l.5-.5q.4-.4 1-.4h4.3q1.3 0 1.3 1.3v6q0 1.7-1.7 1.7H2.35q-1.7 0-1.7-1.7Z"/></g>
+        <g fill="currentColor"><path id="front" d="M.45 7.5Q.3 5.95 2 5.95H14Q15.7 5.95 15.55 7.5L15 12.6Q14.85 14.25 13.1 14.25H2.9Q1.15 14.25 1 12.6Z"/></g>
         <use xlink:href="#front" fill="url(#face)"/>
-        <rect x="6" y="8.1" width="4" height=".85" rx=".425" fill="#211740" fill-opacity=".52"/>"##
+        <path d="M1 6.55Q1.3 6.05 2 6.05H14Q14.7 6.05 15 6.55" stroke="#fff" stroke-opacity=".42" stroke-width=".2" fill="none"/>"##
     );
     icon!(
         DRIVE,
         "drive",
-        r#"<rect x="2" y="3.5" width="12" height="9" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M2 9.5h12" stroke="currentColor" stroke-width="1.1"/><circle cx="11.5" cy="11" r=".8" fill="currentColor"/>"#
+        r#"<path d="M1.6 9.5L3.4 3.8Q3.7 2.9 4.7 2.9H11.3Q12.3 2.9 12.6 3.8L14.4 9.5M3 8.6H13Q14.5 8.6 14.5 10V11.9Q14.5 13.3 13 13.3H3Q1.5 13.3 1.5 11.9V10Q1.5 8.6 3 8.6ZM4 11H6.5" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" fill="none"/><circle cx="11.8" cy="11" r=".8" fill="currentColor"/>"#
     );
     icon!(
         TRASH,
         "trash",
-        r#"<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.2 4.5l.6 8.3c0 .4.4.7.8.7h4.8c.4 0 .8-.3.8-.7l.6-8.3M6.5 7v4M9.5 7v4" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/>"#
+        r#"<path d="M1.9 4.3H14.1M5.5 4.3V3.1Q5.5 1.9 6.7 1.9H9.3Q10.5 1.9 10.5 3.1V4.3M3.3 4.3L4 12.5Q4.1 14 5.7 14H10.3Q11.9 14 12 12.5L12.7 4.3M6.4 7.1L6.6 11.2M9.6 7.1L9.4 11.2" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         CLEAN,
         "clean",
-        r#"<path d="M13 2.5L8.5 7M6.8 5.8l3.4 3.4M6.8 5.8L2.6 10.5l2.9 2.9 4.7-4.2M4.3 12.1l2-2" stroke="currentColor" stroke-width="1.15" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+        r#"<path d="M6.2 4.1Q7 9 11.2 9.5Q7 10.1 6.2 14.6Q5.5 10.1 1.3 9.5Q5.5 9 6.2 4.1ZM11.8 1.4V6.2M9.4 3.8H14.2M12.5 11.9V14.3M11.3 13.1H13.7" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.2"/>"#
     );
     icon!(
         CHEVRON_RIGHT,
@@ -326,32 +315,32 @@ pub mod icons {
     icon!(
         DETAILS,
         "view-details",
-        r#"<path d="M5 3.5h9M5 8h9M5 12.5h9" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><circle cx="2.5" cy="3.5" r=".8" fill="currentColor"/><circle cx="2.5" cy="8" r=".8" fill="currentColor"/><circle cx="2.5" cy="12.5" r=".8" fill="currentColor"/>"#
+        r#"<path d="M2 3.5H9M2 8H8M2 12.5H9M12 3.5H14M12 8H14M12 12.5H14" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" fill="none"/>"#
     );
     icon!(
         LIST,
         "view-list",
-        r#"<path d="M5.5 3.5h8M5.5 8h8M5.5 12.5h8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/><circle cx="3" cy="3.5" r=".9" fill="currentColor"/><circle cx="3" cy="8" r=".9" fill="currentColor"/><circle cx="3" cy="12.5" r=".9" fill="currentColor"/>"#
+        r#"<path d="M5.7 3.5H14M5.7 8H12M5.7 12.5H14" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="2.5" cy="3.5" r="1" fill="currentColor"/><circle cx="2.5" cy="8" r="1" fill="currentColor"/><circle cx="2.5" cy="12.5" r="1" fill="currentColor"/>"#
     );
     icon!(
         GRID,
         "view-grid",
-        r#"<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+        r#"<rect x="2" y="2" width="4.7" height="4.7" rx="1.15" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="2" y="9.3" width="4.7" height="4.7" rx="1.15" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="9.3" y="2" width="4.7" height="4.7" rx="1.15" fill="none" stroke="currentColor" stroke-width="1.25"/><rect x="9.3" y="9.3" width="4.7" height="4.7" rx="1.15" fill="none" stroke="currentColor" stroke-width="1.25"/>"#
     );
     icon!(
         PHOTOS,
         "view-photos",
-        r#"<rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="5.7" cy="6.4" r="1.1" fill="currentColor"/><path d="M2.8 11.4l3.1-3.1 2.2 2.2 1.8-1.8 3.3 2.7" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
+        r#"<rect x="1.5" y="2.4" width="13" height="11.2" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="5.1" cy="5.9" r="1.25" fill="currentColor"/><path d="M2.1 12.8L6 9L8.1 11L11.1 7.9L14.5 11.3" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         COLUMNS,
         "view-columns",
-        r#"<rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M6 3v10M10 3v10" stroke="currentColor" stroke-width="1.1"/>"#
+        r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M5.8 2.5V13.5M10.2 2.5V13.5" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         GROUP_BY_KIND,
         "group-by-kind",
-        r#"<path d="M2 4.2c0-.7.6-1.2 1.2-1.2h2.6l1.1 1.2h5.9c.7 0 1.2.5 1.2 1.2v6.4c0 .7-.5 1.2-1.2 1.2H3.2c-.6 0-1.2-.5-1.2-1.2Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/><circle cx="5.5" cy="8.5" r="1" fill="currentColor"/><circle cx="8" cy="8.5" r="1" fill="currentColor"/><circle cx="10.5" cy="8.5" r="1" fill="currentColor"/>"#
+        r#"<path d="M1.5 4.2Q1.5 2.6 3.1 2.6H6L7.8 4.4H13Q14.5 4.4 14.5 6V12Q14.5 13.5 13 13.5H3Q1.5 13.5 1.5 12Z" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5" cy="9" r="0.9" fill="currentColor"/><circle cx="8" cy="9" r="0.9" fill="currentColor"/><circle cx="11" cy="9" r="0.9" fill="currentColor"/>"#
     );
     icon!(
         MORE,
@@ -376,27 +365,27 @@ pub mod icons {
     icon!(
         CUT,
         "cut",
-        r#"<circle cx="4.6" cy="11.6" r="1.9" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="11.4" cy="11.6" r="1.9" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M5.9 10.2L11.6 2.5M10.1 10.2L4.4 2.5" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/>"#
+        r#"<path d="M6.2 10.1L12.5 2M3.5 2L6.6 6M9.4 8.5L10.2 10.1M6.5 11.6a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0M13.7 11.6a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         COPY,
         "copy",
-        r#"<rect x="5.5" y="5.5" width="8" height="8" rx="1.6" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+        r#"<rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M3.1 10.4Q1.9 10.2 1.9 8.8V3.6Q1.9 1.9 3.6 1.9H8.8Q10.2 1.9 10.4 3.1" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         PASTE,
         "paste",
-        r#"<path d="M5.5 3H4.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h2.5M10.5 3h1a1 1 0 0 1 1 1v2.5" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/><rect x="5.5" y="1.8" width="5" height="2.4" rx=".6" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="8.5" y="8" width="5.5" height="6" rx="1" stroke="currentColor" stroke-width="1.1" fill="none"/>"#
+        r#"<rect x="5.6" y="1.6" width="4.8" height="2.8" rx="0.85" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M5.6 3H4Q2.8 3 2.8 4.3V13Q2.8 14.2 4 14.2H12Q13.2 14.2 13.2 13V4.3Q13.2 3 12 3H10.4M5.8 7.5H10.2M5.8 10.5H9" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         RENAME,
         "rename",
-        r#"<path d="M7 4.5H3A1.5 1.5 0 0 0 1.5 6v4A1.5 1.5 0 0 0 3 11.5h4M11 4.5h2A1.5 1.5 0 0 1 14.5 6v4a1.5 1.5 0 0 1-1.5 1.5h-2M9 2.5v11M7.6 2.5h2.8M7.6 13.5h2.8" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/>"#
+        r#"<path d="M2 14L5.3 13.2L14 4.5L11.5 2L2.8 10.7ZM9.7 3.8L12.2 6.3M9 14H14" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         SHARE,
         "share",
-        r#"<circle cx="11.8" cy="3.9" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="4.2" cy="8" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><circle cx="11.8" cy="12.1" r="1.8" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M5.8 7.1l4.4-2.3M5.8 8.9l4.4 2.3" stroke="currentColor" stroke-width="1.1"/>"#
+        r#"<path d="M5.3 7L10.7 4M5.3 9L10.7 12" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="3.8" cy="8" r="2.15" fill="currentColor"/><circle cx="12" cy="3.3" r="2.15" fill="currentColor"/><circle cx="12" cy="12.7" r="2.15" fill="currentColor"/>"#
     );
     // An open drawer seen from the front: the cabinet edge and the tray below it.
     icon!(
@@ -457,7 +446,7 @@ pub mod icons {
     icon!(
         LAYOUT_DUAL_V,
         "layout-dual-vertical",
-        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M8 2.5v11" stroke="currentColor" stroke-width="1.1"/>"#
+        r#"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M8 2.5V13.5" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         LAYOUT_DUAL_H,
@@ -482,12 +471,7 @@ pub mod icons {
     icon!(
         BOOKMARK,
         "bookmark",
-        r#"<path d="M4 2.5h8a.8.8 0 0 1 .8.8v10.2L8 10.6l-4.8 2.9V3.3a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
-    );
-    icon!(
-        BOOKMARK_SOLID,
-        "bookmark-solid",
-        r#"<path d="M4 2.5h8a.8.8 0 0 1 .8.8v10.2L8 10.6l-4.8 2.9V3.3a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.1" fill="currentColor" stroke-linejoin="round"/>"#
+        r#"<path d="M3.8 13.9V3.6Q3.8 2 5.4 2H10.6Q12.2 2 12.2 3.6V13.9L8 11ZM6.5 5.2H9.5" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         EXTERNAL_LINK,
@@ -505,9 +489,24 @@ pub mod icons {
         r#"<path d="M10.8 2.6l2.6 2.6-7.6 7.6-3.1.5.5-3.1 7.6-7.6Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
     );
     icon!(
+        TAB_LEFT,
+        "tab-left",
+        r#"<path d="M0 16Q16 16 16 0V16Z" fill="currentColor"/>"#
+    );
+    icon!(
+        TAB_RIGHT,
+        "tab-right",
+        r#"<path d="M0 0Q0 16 16 16H0Z" fill="currentColor"/>"#
+    );
+    icon!(
         STAR,
         "star",
-        r#"<path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4L8 11.3l-3.6 1.9.7-4-2.9-2.8 4-.6Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
+        r#"<path d="M8 1.7L10 5.7L14.4 6.3L11.2 9.4L12 13.9L8 11.8L4 13.9L4.8 9.4L1.6 6.3L6 5.7Z" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        STAR_FILLED,
+        "star-filled",
+        r#"<path d="M8 1.7L10 5.7L14.4 6.3L11.2 9.4L12 13.9L8 11.8L4 13.9L4.8 9.4L1.6 6.3L6 5.7Z" stroke="currentColor" stroke-width="1.25" fill="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
         HEART,

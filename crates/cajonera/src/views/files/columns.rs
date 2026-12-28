@@ -17,7 +17,7 @@ use rune::{
 use rune_kit::ScrollBar as _;
 
 use super::{
-    FilesHost, FilesState, RowFlags, Thumbnail, entry_icon, name_color, row_key, style_row, tr,
+    FilesHost, FilesState, RowFlags, Thumbnail, entry_icon, name_color, row_key, style_list_row, tr,
 };
 use crate::theme::{Palette, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_MONO, TYPE_SMALL};
 
@@ -452,7 +452,7 @@ fn side_row<S: FilesHost>(s: &S, pane: u32, entry: &FileEntry, open: bool, row_h
     if is_dir {
         line = line.child(chevron(&p));
     }
-    line = style_row(line, &p, flags)
+    line = style_list_row(line, &p, flags)
         .on_press(move |s: &mut S, tx: &mut Tx| {
             if !press_twice(s, pane, tx) {
                 s.reveal_entry(pane, &press_path, is_dir, None, tx);

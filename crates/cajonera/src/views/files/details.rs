@@ -24,7 +24,7 @@ use rune_kit::{Kit, PaletteSeed, ScrollBar, SortDir, Table, TableColumn, TableSt
 
 use super::{
     FilesHost, RowFlags, format_modified, format_size, listing_icon, name_color, nav_key,
-    page_rows, row_flags, style_row, symlink_badge, tr, type_label,
+    page_rows, row_flags, style_list_row, symlink_badge, tr, type_label,
 };
 use crate::i18n::Locale;
 use crate::theme::{Palette, TYPE_BODY, TYPE_MONO, TYPE_SMALL};
@@ -373,7 +373,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         root = root.child(notice);
     }
     if matches!(s.files().listing, super::ListingUi::Loading) && count > 0 {
-        root = root.child(super::empty::loading_line(&p));
+        root = root.child(super::empty::loading_status());
     }
 
     let mut rows = col()
@@ -488,6 +488,7 @@ fn row_el<S: FilesHost>(
         .key(format!("details/{}", entry.path.display()))
         .role("row")
         .row_index(i + 2)
+        .radius(crate::theme::RADIUS_MD)
         .focus_selected(flags.selected)
         .w_full()
         .h(row_h);
@@ -498,7 +499,7 @@ fn row_el<S: FilesHost>(
             width,
         ));
     }
-    r = style_row(r, &p, flags);
+    r = style_list_row(r, &p, flags);
     if !flags.selected && !flags.drag_over {
         r = r.press_fill(p.surface_active.to_rune());
     }
@@ -559,7 +560,9 @@ fn cell_el<S: FilesHost>(
                 .font(TYPE_BODY.rune())
                 .color(name_color(p, flags))
                 .truncate();
-            if entry.kind.is_dir() {
+            if let Some(editor) = s.rename_editor(&entry.path) {
+                label = editor.w(180.0).shrink();
+            } else if entry.kind.is_dir() {
                 let anchor_key =
                     super::entry_anchor_key(cajonera_core::ViewMode::Details, &entry.path);
                 let layout_key = anchor_key.clone();

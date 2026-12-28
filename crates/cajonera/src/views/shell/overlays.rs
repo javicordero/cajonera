@@ -128,19 +128,6 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
 }
 // ---- operations, dialogs and the context menu ---------------------------------------
 
-fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
-    let p = appearance.palette();
-    rune_settings::Look {
-        family: rune::Family::Sans,
-        background: p.surface.ink(),
-        surface: p.surface_overlay.ink(),
-        text: p.text_primary.ink(),
-        muted: p.text_secondary.ink(),
-        accent: p.accent.ink(),
-        border: p.border.ink(),
-    }
-}
-
 fn section_icon_tile(
     look: rune_settings::Look,
     key: String,
@@ -222,10 +209,14 @@ fn section_icon_picker(look: rune_settings::Look, selected: Option<&str>) -> El 
     }
 
     let mut grid = col().w_full().px(12.0).py(10.0).gap(6.0);
-    for chunk in tiles.chunks(6) {
+    const ICON_COLS: usize = 8;
+    for chunk in tiles.chunks(ICON_COLS) {
         let mut line = row().w_full().gap(6.0);
         for tile in chunk.iter().cloned() {
             line = line.child(tile);
+        }
+        for _ in chunk.len()..ICON_COLS {
+            line = line.child(el().grow(1.0));
         }
         grid = grid.child(line);
     }
@@ -263,6 +254,7 @@ fn section_color_picker(look: rune_settings::Look, selected: Option<&str>) -> El
                 .find(|(code, _)| code.eq_ignore_ascii_case(hex))
         })
         .map(|(_, key)| t(key))
+        .or_else(|| selected.map(str::to_owned))
         .unwrap_or_else(|| t("sidebar.color_default"));
 
     let mut swatches = row().w_full().px(12.0).py(10.0).gap(6.0).center_y();
@@ -359,7 +351,155 @@ fn section_color_picker(look: rune_settings::Look, selected: Option<&str>) -> El
         .child(swatches)
 }
 
-pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appearance) -> El {
+pub(super) fn inline_rename(s: &AppState, dialog: &NameDialog) -> bool {
+    use cajonera_core::ViewMode;
+    let NameKind::Rename(path) = &dialog.kind else {
+        return false;
+    };
+    let Some(pane) = s.files_pane() else {
+        return false;
+    };
+    let supported = match pane.mode() {
+        ViewMode::Details | ViewMode::List => true,
+        ViewMode::Grid => !pane.files().grid.is_grouped_overview(),
+        _ => false,
+    };
+    supported && s.search.is_none() && pane.entries().iter().any(|e| e.path == *path)
+}
+
+pub(crate) fn rename_editor(s: &AppState, path: &std::path::Path) -> Option<El> {
+    let dialog = s.shell.overlays.name_dialog.as_ref()?;
+    if !matches!(&dialog.kind, NameKind::Rename(target) if target == path)
+        || !inline_rename(s, dialog)
+    {
+        return None;
+    }
+    let look = settings_look(s.appearance());
+    let grid = s.files_pane()?.mode() == cajonera_core::ViewMode::Grid;
+    let field = rune::text_input(
+        &dialog.text,
+        if grid {
+            TYPE_SMALL_MEDIUM.rune()
+        } else {
+            TYPE_SMALL.rune().family(look.family)
+        },
+    )
+    .key("name-dialog/field")
+    .min_w(0.0)
+    .color(look.text)
+    .autofocus()
+    .label(dialog.title())
+    .focus_ring(0.0, 0.0, look.accent)
+    .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.name_dialog.as_mut()?.text))
+    .on_submit(commit_name_dialog);
+    let container = (if grid { col() } else { row() })
+        .key("rename-inline")
+        .on_escape(|s: &mut AppState, tx: &mut Tx| {
+            s.shell.overlays.name_dialog = None;
+            focus_file_view(s, tx);
+        })
+        .motion(rune::Spring::NONE)
+        .frame_motion(rune::Anim::INSTANT);
+    let (container, field) = if grid {
+        let mut field = field
+            .w_full()
+            .align(rune::Align::Center)
+            .wrap_anywhere()
+            .on_key_preview(|s: &mut AppState, ev: &rune::KeyEvent, tx: &mut Tx| {
+                if ev.key != rune::Key::Enter {
+                    return false;
+                }
+                commit_name_dialog(s, tx);
+                true
+            });
+        let mut container = container
+            .max_h(2. * TYPE_SMALL_MEDIUM.line_height)
+            .radius(3.)
+            .outline(1., 1., look.accent)
+            .fill(look.background)
+            .scroll(rune::ScrollSpec::default());
+        // Rune ignores max_lines on editable text. Keep the original label's
+        // ellipsis while the stem is selected, with the input handling hits.
+        if dialog.text.focus == 0
+            && dialog.text.anchor > 0
+            && path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy() == dialog.text.text)
+            && (dialog.text.anchor == dialog.text.text.len()
+                || path
+                    .file_stem()
+                    .is_some_and(|stem| stem.to_string_lossy().len() == dialog.text.anchor))
+        {
+            container = container.child(
+                rune::text(dialog.text.text.clone())
+                    .font(TYPE_SMALL_MEDIUM.rune())
+                    .color(look.text)
+                    .align(rune::Align::Center)
+                    .max_lines(2)
+                    .wrap_anywhere()
+                    .text_highlight(rune::text::TextHighlight::new(
+                        0..dialog.text.anchor,
+                        look.accent.alpha(0.18),
+                    ))
+                    .pin(Some(0.), Some(0.), Some(0.), None)
+                    .a11y_hidden(),
+            );
+            field = field
+                .color(look.text.alpha(0.))
+                .selection_color(look.text.alpha(0.))
+                .motion(rune::Spring::NONE);
+        }
+        (container, field)
+    } else {
+        (
+            container
+                .h(22.0)
+                .clip_rounded(5.0)
+                .px(4.0)
+                .center_y()
+                .radius(5.0)
+                .fill(look.background)
+                .border(1.0, look.accent),
+            field.grow(1.).single_line().h(18.).pt(1.),
+        )
+    };
+    Some(
+        container.child(field.on_focus_change(|s: &mut AppState, focused, _| {
+            if !focused
+                && matches!(
+                    s.shell.overlays.name_dialog.as_ref().map(|d| &d.kind),
+                    Some(NameKind::Rename(_))
+                )
+            {
+                s.shell.overlays.name_dialog = None;
+            }
+        })),
+    )
+}
+
+fn name_field(dialog: &NameDialog, appearance: theme::Appearance) -> El {
+    let look = settings_look(appearance);
+    rune::text_input(&dialog.text, rune_settings::BODY.family(look.family))
+        .key("name-dialog/field")
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .h(23.0)
+        // Verified by headless caret measurement: centres glyph & caret in the 34pt box.
+        .pt(3.5)
+        .color(look.text)
+        .autofocus()
+        .label(dialog.title())
+        .focus_ring(1.0, 1.0, look.accent)
+        .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.name_dialog.as_mut()?.text))
+        .on_submit(commit_name_dialog)
+}
+
+pub(super) fn name_dialog_overlay(
+    dialog: &NameDialog,
+    appearance: theme::Appearance,
+    sidebar_accent: Option<&str>,
+) -> El {
     let p = appearance.palette();
     let look = settings_look(appearance);
     let title = dialog.title();
@@ -371,23 +511,11 @@ pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appear
     let selected_color = dialog.color.as_deref();
     let preview_icon_color = selected_color
         .and_then(theme::Color::parse_hex)
+        .or_else(|| sidebar_accent.and_then(theme::Color::parse_hex))
         .map(theme::Color::to_rune)
         .unwrap_or(look.accent);
 
-    let mut input = rune::text_input(&dialog.text, rune_settings::BODY.family(look.family))
-        .key("name-dialog/field")
-        .single_line()
-        .grow(1.0)
-        .min_w(0.0)
-        .h(23.0)
-        // Verified by headless caret measurement: centres glyph & caret in the 34pt box.
-        .pt(3.5)
-        .color(look.text)
-        .autofocus()
-        .label(title.clone())
-        .focus_ring(1.0, 1.0, look.accent)
-        .on_edit_opt(|s: &mut AppState| Some(&mut s.shell.overlays.name_dialog.as_mut()?.text))
-        .on_submit(commit_name_dialog);
+    let mut input = name_field(dialog, appearance);
     if is_section {
         input = input.placeholder(t("sidebar.section_name_placeholder"), look.muted);
     }
@@ -453,8 +581,8 @@ pub(super) fn name_dialog_overlay(dialog: &NameDialog, appearance: theme::Appear
             rune_settings::card(look.surface, look.border, 1.0)
                 .key("name-dialog")
                 .w(420.0)
-                .padding(20.0)
-                .gap(14.0)
+                .padding(16.0)
+                .gap(10.0)
                 .shadow(8.0, 28.0, rune::Color::BLACK.alpha(0.32))
                 .role("dialog")
                 .label(title.clone())
@@ -505,6 +633,11 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
         focus_file_view(s, tx);
     })
     .key("confirm/ok");
+    let confirm = if danger {
+        super::layout::danger_style(confirm, appearance)
+    } else {
+        confirm
+    };
 
     el().key("overlay/confirm")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -926,18 +1059,11 @@ pub(super) fn search_results_body(s: &AppState, appearance: theme::Appearance) -
     }
 
     if count == 0 || rows_len == 0 {
-        let message = if done {
-            t_args("search.no_results", &[("query", query)])
-        } else {
-            t("search.searching").to_owned()
-        };
-        body = body.child(
-            row()
-                .key("search/empty")
-                .w_full()
-                .padding(12.0)
-                .child(txt(message, TYPE_BODY, p.text_muted.ink()).wrap()),
-        );
+        // While searching, the status row above already announces progress.
+        if done {
+            body =
+                body.child(crate::views::files::empty::no_results(&p, &query).key("search/empty"));
+        }
     } else {
         let row_root = root.clone();
         let rows = col()
@@ -1227,7 +1353,7 @@ pub(super) fn context_menu(
 ) -> El {
     let max_h = menu_items_max_h(menu, window_height);
     let mut m = menu_surface(menu, appearance, Some(max_h), |index, item| {
-        let row = menu_item(item, appearance, index, menu.has_checks());
+        let row = menu_item(item, appearance, index, menu.has_leading_marks());
         if item.separator {
             return row;
         }
@@ -1262,20 +1388,38 @@ pub(super) fn context_menu(
 }
 
 /// Narrowest menu, in points.
-const MENU_MIN_W: f32 = 240.0;
+const MENU_MIN_W: f32 = 252.0;
 /// Padding between the menu surface and its items.
-const MENU_PAD: f32 = 4.0;
+const MENU_PAD: f32 = 5.0;
 /// Gap between items.
 const MENU_GAP: f32 = 1.0;
 /// Height of a separator row.
-const MENU_SEPARATOR_H: f32 = 9.0;
+const MENU_SEPARATOR_H: f32 = 11.0;
 /// Item padding at the start edge, and vertical padding of the title.
-const MENU_ITEM_PAD: f32 = 8.0;
+const MENU_ITEM_PAD: f32 = 10.0;
 /// Item padding at the end edge: wider than the 10pt scroll bar strip, so the bar
 /// never covers a shortcut.
 const MENU_ITEM_PAD_END: f32 = 12.0;
 /// Leading slot for the check mark, only in menus with a checked item.
-const MENU_CHECK_W: f32 = 11.0;
+const MENU_LEADING_W: f32 = 15.0;
+
+pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
+    Some(match key {
+        "open" | "open-with" => &icons::EXTERNAL_LINK,
+        "new-folder" => &icons::FOLDER,
+        "new-file" => &icons::DOCUMENT,
+        "cut" => &icons::CUT,
+        "copy" | "copy-path" => &icons::COPY,
+        "paste" => &icons::PASTE,
+        "rename" | "rename-alias" | "section-rename" => &icons::RENAME,
+        "share" => &icons::SHARE,
+        "trash" | "delete" | "trash-delete" | "trash-empty" => &icons::TRASH,
+        "properties" | "sidebar-properties" => &icons::STATUS_INFO,
+        "reload" | "trash-reload" => &icons::RELOAD,
+        "add-bookmark" => &icons::BOOKMARK,
+        _ => return None,
+    })
+}
 
 /// The menu's opaque surface with its title and scrolling items, shared by the
 /// in-window menu and the native popup. `max_h` caps the items; None lets them
@@ -1289,7 +1433,7 @@ pub(super) fn menu_surface(
     let p = appearance.palette();
     let mut m = col()
         .key("overlay/menu")
-        // Content-sized (at least the classic 240pt): the widest
+        // Content-sized (at least 252pt): the widest
         // label+shortcut row decides, so no item clips its shortcut.
         .min_w(MENU_MIN_W)
         .padding(MENU_PAD)
@@ -1344,17 +1488,17 @@ pub(super) fn menu_size(menu: &MenuView) -> (f32, f32) {
             height += MENU_SEPARATOR_H;
             continue;
         }
-        height += metrics::SIDEBAR_ROW;
+        height += metrics::MENU_ROW;
         let mut row = MENU_ITEM_PAD
-            + if menu.has_checks() {
-                MENU_CHECK_W + MENU_ITEM_PAD
+            + if menu.has_leading_marks() {
+                MENU_LEADING_W + MENU_ITEM_PAD
             } else {
                 0.0
             }
             + width_of(&item.label, TYPE_BODY.rune())
             + MENU_ITEM_PAD_END;
         if let Some(shortcut) = &item.shortcut {
-            row += MENU_ITEM_PAD + width_of(shortcut, TYPE_MICRO.rune().mono());
+            row += MENU_ITEM_PAD + width_of(shortcut, TYPE_SMALL.rune().mono());
         }
         width = width.max(row);
     }
@@ -1366,13 +1510,12 @@ pub(super) fn menu_size(menu: &MenuView) -> (f32, f32) {
 }
 
 /// One menu row, without its press handler: the in-window menu and the native
-/// popup run against different state types. `checks` keeps the labels aligned with
-/// the menu's checked items.
+/// popup run against different state types. Icons and checks share one leading slot.
 pub(super) fn menu_item(
     item: &MenuItemView,
     appearance: theme::Appearance,
     index: usize,
-    checks: bool,
+    leading: bool,
 ) -> El {
     let p = appearance.palette();
     if item.separator {
@@ -1381,7 +1524,7 @@ pub(super) fn menu_item(
             .h(MENU_SEPARATOR_H)
             .px(MENU_ITEM_PAD)
             .center_y()
-            .child(super::hairline(p.border_subtle.ink()));
+            .child(super::hairline(p.border.ink()));
     }
     let fg = if !item.enabled {
         p.text_disabled
@@ -1392,12 +1535,12 @@ pub(super) fn menu_item(
     };
     let mut row = row()
         .key(format!("menu/{}", item.key))
-        .h(metrics::SIDEBAR_ROW)
+        .h(metrics::MENU_ROW)
         .pl(MENU_ITEM_PAD)
         .pr(MENU_ITEM_PAD_END)
         .gap(MENU_ITEM_PAD)
         .center_y()
-        .radius(theme::RADIUS_SM)
+        .radius(theme::RADIUS_MD)
         .focusable(item.enabled)
         .role("menuitem")
         .label(item.label.clone());
@@ -1410,11 +1553,19 @@ pub(super) fn menu_item(
     } else {
         row = row.disabled(true);
     }
-    if checks {
+    if leading {
+        let slot = el().size(MENU_LEADING_W, MENU_LEADING_W).center();
         row = row.child(if item.checked {
-            txt("✓", TYPE_MICRO, p.accent.ink())
+            slot.child(txt("✓", TYPE_SMALL, p.accent.ink()))
+        } else if let Some(icon) = menu_icon(&item.key) {
+            let ink = if item.enabled && !item.danger {
+                p.text_secondary
+            } else {
+                fg
+            };
+            slot.child(super::glyph(icon, MENU_LEADING_W, ink.ink()))
         } else {
-            el().size(MENU_CHECK_W, 14.0)
+            slot
         });
     }
     row = row.child(
@@ -1424,7 +1575,7 @@ pub(super) fn menu_item(
             .truncate(),
     );
     if let Some(shortcut) = &item.shortcut {
-        row = row.child(mono(shortcut.clone(), TYPE_MICRO, p.text_muted.ink()));
+        row = row.child(mono(shortcut.clone(), TYPE_SMALL, p.text_muted.ink()));
     }
     row
 }
@@ -1452,7 +1603,7 @@ pub(super) fn dialog_overlay(dialog: &DialogView, appearance: theme::Appearance)
         },
     );
     buttons = buttons.child(if dialog.danger {
-        confirm
+        super::layout::danger_style(confirm, appearance)
     } else {
         confirm.default_button()
     });
@@ -1809,7 +1960,7 @@ fn toast_card(index: usize, toast: &ToastView, appearance: theme::Appearance) ->
         .radius(theme::RADIUS_LG)
         .fill(p.surface_overlay.ink())
         .border(1.0, p.border.ink())
-        .shadow(8.0, 24.0, p.shadow.ink().alpha(shadow))
+        .shadow(5.0, 18.0, p.shadow.ink().alpha(shadow))
         // A click on a toast must not reach what it covers.
         .hit()
         .role("status")

@@ -104,7 +104,7 @@ impl StatusView {
     }
 }
 
-/// The status bar, 26px tall with a 1px top border (design §3.1).
+/// The status bar, 30px tall with a 1px top border (design §3.1).
 pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
 
@@ -123,9 +123,21 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
     };
 
     let mut left = row().key("status/left").shrink().gap(8.0).center_y().child(
-        txt(left_text, TYPE_SMALL, p.text_secondary.ink())
-            .shrink()
-            .truncate(),
+        txt(
+            left_text,
+            if m.selected > 0 {
+                TYPE_MICRO
+            } else {
+                theme::TYPE_CAPTION
+            },
+            if m.selected > 0 {
+                p.accent.ink()
+            } else {
+                p.text_secondary.ink()
+            },
+        )
+        .shrink()
+        .truncate(),
     );
     if let Some(message) = &m.message {
         left = left.child(
@@ -141,7 +153,7 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
         operation_slot(m, appearance)
     };
 
-    let mut right = row().key("status/right").shrink().gap(8.0).center_y();
+    let mut right = row().key("status/right").shrink().gap(10.0).center_y();
     if !m.narrow && m.clipboard > 0 {
         right = right.child(
             row()
@@ -158,12 +170,18 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
                 )),
         );
     }
-    if let Some(free) = m.free {
-        right = right.child(txt(
-            t_args("view.status.free_space", &[("size", i18n::size(free))]),
-            TYPE_SMALL,
-            p.text_muted.ink(),
-        ));
+    if let Some(free) = m.free.filter(|_| !m.narrow) {
+        right = right.child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(super::glyph(&icons::DRIVE, 14.0, p.text_muted.ink()))
+                .child(txt(
+                    t_args("view.status.free_space", &[("size", i18n::size(free))]),
+                    TYPE_SMALL,
+                    p.text_muted.ink(),
+                )),
+        );
     }
     if m.read_only {
         right = right.child(
@@ -234,7 +252,7 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
         .key("status-bar")
         .w_full()
         .h(metrics::STATUS)
-        .px(8.0)
+        .px(14.0)
         .gap(8.0)
         .center_y()
         .role("status")

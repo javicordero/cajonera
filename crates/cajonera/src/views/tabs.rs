@@ -34,12 +34,62 @@ pub struct TabView {
     pub id: String,
     /// Folder name of the active pane.
     pub title: String,
+    /// Shortest distinguishing parent path for repeated folder names.
+    pub context: Option<String>,
     /// Full path shown as a tooltip.
     pub tooltip: Option<String>,
     /// Job / attention / unread mark.
     pub status: TabStatus,
     /// Whether the close button and middle click close it.
     pub closable: bool,
+}
+
+/// Only decorate the strip, never the saved tab name or its full path tooltip.
+pub(crate) fn distinguish_folders(tabs: &mut [TabView]) {
+    use std::{collections::HashMap, path::Path};
+    let mut groups = HashMap::<&str, Vec<usize>>::new();
+    for (index, tab) in tabs.iter().enumerate() {
+        groups.entry(&tab.title).or_default().push(index);
+    }
+    let mut labels = vec![None; tabs.len()];
+    for group in groups.values().filter(|group| group.len() > 1) {
+        let parents: Vec<_> = group
+            .iter()
+            .map(|&i| {
+                tabs[i]
+                    .tooltip
+                    .as_deref()
+                    .and_then(|path| Path::new(path).parent())
+                    .map(|parent| parent.components().rev().collect::<Vec<_>>())
+                    .unwrap_or_default()
+            })
+            .collect();
+        for (i, parent) in parents.iter().enumerate() {
+            if parent.is_empty() {
+                continue;
+            }
+            let depth = parents
+                .iter()
+                .filter(|other| *other != parent)
+                .map(|other| parent.iter().zip(other).take_while(|(a, b)| a == b).count() + 1)
+                .max()
+                .unwrap_or(1)
+                .min(parent.len());
+            let suffix: std::path::PathBuf = parent[..depth].iter().rev().collect();
+            let mut context = suffix.display().to_string();
+            if parents.iter().filter(|other| *other == parent).count() > 1 {
+                let ordinal = parents[..=i]
+                    .iter()
+                    .filter(|other| *other == parent)
+                    .count();
+                context.push_str(&format!(" · {ordinal}"));
+            }
+            labels[group[i]] = Some(context);
+        }
+    }
+    for (tab, label) in tabs.iter_mut().zip(labels) {
+        tab.context = label;
+    }
 }
 
 /// The strip's state.
@@ -91,6 +141,8 @@ impl TabStripView {
     }
 }
 
+const TAB_FOOT: f32 = 8.0;
+
 /// The tab strip, 42px tall with attached tabs and a 1px bottom hairline.
 pub fn tab_strip(
     m: &TabStripView,
@@ -101,6 +153,7 @@ pub fn tab_strip(
     let tabs =
         row()
             .key("tabs")
+            .px(TAB_FOOT)
             .h_full()
             .gap(2.0)
             .center_y()
@@ -148,7 +201,7 @@ pub fn tab_strip(
         .key("tab-strip")
         .w_full()
         .h(metrics::TAB_STRIP)
-        .pl(chrome.0 + 8.0)
+        .pl(chrome.0 + 8.0 - TAB_FOOT)
         .pr(chrome.1 + 8.0)
         .pt(metrics::TAB_STRIP - metrics::TAB_HEIGHT)
         .gap(2.0)
@@ -238,13 +291,16 @@ fn tab_item(
         .gap(8.0)
         .center_y()
         .radius(if active {
-            theme::RADIUS_LG
+            theme::RADIUS_XL
         } else {
             theme::RADIUS_MD
         })
         .focusable(true)
         .role("tab")
-        .label(tab.title.clone())
+        .label(tab.context.as_ref().map_or_else(
+            || tab.title.clone(),
+            |context| format!("{} · {context}", tab.title),
+        ))
         .a11y_selected(active)
         .hover_group()
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
@@ -293,21 +349,34 @@ fn tab_item(
             },
             16.0,
             if active {
-                p.accent.ink()
+                p.icon_accent().ink()
             } else {
                 p.text_secondary.ink()
             },
         ))
-        .child(
-            txt(
+        .child({
+            let title = txt(
                 tab.title.clone(),
                 if active { TYPE_BODY_MEDIUM } else { TYPE_BODY },
                 fg.ink(),
             )
-            .grow(1.0)
             .min_w(0.0)
-            .truncate(),
-        );
+            .truncate();
+            if let Some(context) = &tab.context {
+                rune::col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .justify_center()
+                    .child(title.w_full())
+                    .child(
+                        txt(context.clone(), theme::TYPE_CAPTION, p.text_muted.ink())
+                            .w_full()
+                            .truncate(),
+                    )
+            } else {
+                title.grow(1.0)
+            }
+        });
 
     if let Some(tooltip) = &tab.tooltip {
         item = item.help(tooltip.clone());
@@ -365,24 +434,30 @@ fn tab_item(
                 },
             ));
         if !active {
-            close = close.group_opacity(0.85, 1.0);
+            close = close.group_opacity(0.0, 1.0);
         }
         item = item.child(close);
     }
 
     if active {
         let active_bg = crate::theme::window_fill(p.bg).ink();
-        let flat_bottom = el()
-            .pin(None, Some(0.0), Some(0.0), Some(0.0))
-            .h(theme::RADIUS_LG + 1.0)
-            .fill(active_bg)
-            .border_sides([0.0, 1.0, 0.0, 1.0], p.border_subtle.ink())
-            .paint_order(-1)
-            .a11y_hidden();
+        // Inverse corners meet the navigation surface outside the tab's hit box.
+        let foot = |icon, left, right| {
+            super::glyph(icon, TAB_FOOT, active_bg)
+                .pin(left, None, right, Some(0.0))
+                .a11y_hidden()
+        };
         item = item
             .fill(active_bg)
-            .border(1.0, p.border_subtle.ink())
-            .child(flat_bottom);
+            .child(
+                el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                    .h(theme::RADIUS_XL)
+                    .fill(active_bg)
+                    .paint_order(-1)
+                    .a11y_hidden(),
+            )
+            .child(foot(&icons::TAB_LEFT, Some(-TAB_FOOT), None))
+            .child(foot(&icons::TAB_RIGHT, None, Some(-TAB_FOOT)));
     }
 
     item
@@ -428,13 +503,43 @@ mod tests {
         let plus = rect_of(&rt, "new");
         let gap = plus[0] - (tab[0] + tab[2]);
         assert!(
-            (gap - 2.0).abs() <= 1.0,
-            "plus sits {gap}px after the last tab (expected the 2px tab gap)"
+            (gap - TAB_FOOT - 2.0).abs() <= 1.0,
+            "plus sits {gap}px after the last tab (expected the curved foot and a 2px gap)"
         );
         assert!(
             plus[0] + plus[2] < 1180.0 - 100.0,
             "plus is not pinned to the right edge of the strip"
         );
+    }
+
+    #[test]
+    fn duplicate_names_get_the_shortest_distinct_parent_suffix() {
+        let mut tabs = [
+            "a/src/tests",
+            "b/src/tests",
+            "lib/tests",
+            "lib/tests",
+            "a/data",
+        ]
+        .map(|path| TabView {
+            title: path.rsplit('/').next().unwrap().into(),
+            tooltip: Some(path.into()),
+            ..TabView::default()
+        });
+        distinguish_folders(&mut tabs);
+        assert_eq!(
+            tabs[0].context.as_deref(),
+            Some(std::path::Path::new("a").join("src").to_str().unwrap())
+        );
+        assert_eq!(
+            tabs[1].context.as_deref(),
+            Some(std::path::Path::new("b").join("src").to_str().unwrap())
+        );
+        assert_eq!(tabs[2].context.as_deref(), Some("lib · 1"));
+        assert_eq!(tabs[3].context.as_deref(), Some("lib · 2"));
+        assert!(tabs[4].context.is_none());
+        distinguish_folders(&mut tabs[..1]);
+        assert!(tabs[0].context.is_none());
     }
 
     #[test]

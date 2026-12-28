@@ -14,53 +14,27 @@ static EDIT: rune::Icon = rune::Icon {
     body: r#"<path d="M2 14l.8-3.6L11 2.2a1.5 1.5 0 0 1 2.2 0l.6.6a1.5 1.5 0 0 1 0 2.2l-8.2 8.2L2 14ZM9.7 3.6l2.7 2.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>"#,
 };
 
-fn surface(a: Appearance) -> rune::Color {
-    let p = a.palette();
-    if a == Appearance::Dark {
-        p.surface
-    } else {
-        p.surface_overlay
-    }
-    .ink()
+fn text_button(
+    label: String,
+    a: Appearance,
+    primary: bool,
+    action: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    settings_look(a).button(&label, primary).on_press(action)
 }
 
 #[cfg(unix)]
 fn inset(a: Appearance) -> rune::Color {
-    let p = a.palette();
-    if a == Appearance::Dark {
-        p.bg
-    } else {
-        p.surface
-    }
-    .ink()
+    settings_look(a).background
 }
 
 fn card_surface(a: Appearance) -> El {
-    let p = a.palette();
-    col()
-        .w_full()
-        .radius(10.)
-        .border(1., p.border_subtle.ink())
-        .fill(
-            if a == Appearance::Dark {
-                p.surface_overlay
-            } else {
-                p.surface
-            }
-            .ink(),
-        )
+    let look = settings_look(a);
+    rune_settings::card(look.surface, look.border, 1.)
 }
+
 fn card(a: Appearance, title: &str) -> El {
-    let p = a.palette();
-    card_surface(a).child(row().w_full().px(14.).py(7.).child(txt(
-        title.to_uppercase(),
-        theme::TypeToken {
-            size: 11.,
-            line_height: 14.,
-            weight: 600,
-        },
-        p.text_muted.ink(),
-    )))
+    settings_look(a).group(title)
 }
 
 fn field(a: Appearance, name: String, value: String) -> El {
@@ -90,12 +64,7 @@ fn field(a: Appearance, name: String, value: String) -> El {
     } else {
         &icons::DETAILS
     };
-    row()
-        .w_full()
-        .h(34.)
-        .center_y()
-        .gap(10.)
-        .px(14.)
+    rune_settings::field()
         .child(glyph(icon, 16., p.text_secondary.ink()))
         .child(
             txt(name.clone(), TYPE_BODY, p.text_primary.ink())
@@ -131,10 +100,19 @@ fn dates(v: &PropertiesView, a: Appearance) -> El {
 
 fn tabs(v: &PropertiesView, a: Appearance, busy: bool) -> El {
     let p = a.palette();
-    let mut bar = col().w_full().gap(2.);
+    let look = settings_look(a);
+    let mut bar = col().w_full().px(8.).gap(2.);
     let dev = v.volume.is_some() && !v.details.is_empty();
     let sections = [
         (Tab::General, "general", &kit::INFO, true),
+        (
+            Tab::Style,
+            "style",
+            &kit::FILE_IMAGE,
+            v.kind == Some(EntryKind::Dir)
+                && v.paths.len() == 1
+                && icon_overrides::favorite_icon_key(&v.paths[0]).is_some(),
+        ),
         (
             Tab::Permissions,
             "permissions",
@@ -161,20 +139,21 @@ fn tabs(v: &PropertiesView, a: Appearance, busy: bool) -> El {
         let prev = sections[..index].iter().rev().find(|x| x.3).copied();
         let next = sections[index + 1..].iter().find(|x| x.3).copied();
         let active = v.tab == tab;
-        let name = label(key);
-        let fg = if active { p.accent } else { p.text_secondary }.ink();
-        let mut item = row()
+        let name = if tab == Tab::Style {
+            t("sidebar.tab.colors")
+        } else {
+            label(key)
+        };
+        let fg = if active { look.accent } else { look.muted };
+        let mut item = rune_settings::navigation()
             .key(format!("properties/{key}"))
-            .w_full()
-            .h(32.)
-            .center_y()
-            .px(10.)
-            .gap(8.)
-            .radius(7.)
             .focusable(true)
             .role("button")
             .label(name.clone())
-            .focus_ring(2., 1., p.focus_ring.ink())
+            .a11y_selected(active)
+            .press_on_return()
+            .cursor(rune::Cursor::Pointer)
+            .focus_ring(1.5, 1., look.accent)
             .disabled(busy && !active)
             .on_press(move |s: &mut AppState, _: &mut Tx| choose_tab(s, tab))
             .on_key(move |s: &mut AppState, ev, tx| {
@@ -189,10 +168,15 @@ fn tabs(v: &PropertiesView, a: Appearance, busy: bool) -> El {
                 }
                 true
             })
-            .child(glyph(icon, 15., fg))
-            .child(txt(name, theme::TYPE_BODY_MEDIUM, fg).truncate());
+            .child(glyph(icon, 16., fg))
+            .child(
+                rune::text(name)
+                    .font(rune_settings::BODY.family(look.family))
+                    .color(look.text)
+                    .truncate(),
+            );
         if active {
-            item = item.fill(p.accent.ink().alpha(0.15));
+            item = item.fill(look.accent.alpha(0.16));
         } else {
             item = item.hover_fill(p.surface_hover.ink());
         }
@@ -343,10 +327,21 @@ fn general(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                 ),
         );
     }
+    let mut body = col().w_full().gap(12.).child(body);
+    if v.rows.iter().any(|(key, _)| dates_keys.contains(key)) {
+        body = body.child(dates(v, a));
+    }
+    body
+}
+
+fn folder_appearance(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
+    let p = a.palette();
+    let mut body = card(a, &t("sidebar.tab.colors"));
     if v.kind == Some(EntryKind::Dir)
         && let Some(key) = icon_overrides::favorite_icon_key(&v.paths[0])
     {
         let custom = icon_overrides::has_override(s, &key);
+        let controls = icon_overrides::folder::controls(s, &key, a, custom, &v.folder_hex);
         let reset = key.clone();
         let mut actions = row()
             .w_full()
@@ -369,11 +364,7 @@ fn general(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                 icon_overrides::reset_icon(s, &reset);
             }));
         }
-        body = body.child(hairline(p.border_subtle.ink())).child(actions);
-    }
-    let mut body = col().w_full().gap(12.).child(body);
-    if v.rows.iter().any(|(key, _)| dates_keys.contains(key)) {
-        body = body.child(dates(v, a));
+        body = body.child(actions).child(controls);
     }
     body
 }
@@ -387,7 +378,9 @@ fn toggle(a: Appearance, v: &PropertiesView, mask: u32, name: String, disabled: 
             .fill(p.accent.ink())
             .child(glyph(&kit::CHECK, 13., p.text_on_accent.ink()));
     } else {
-        check = check.border(1.3, p.border_strong.ink()).fill(surface(a));
+        check = check
+            .border(1.3, p.border_strong.ink())
+            .fill(settings_look(a).surface);
     }
     row()
         .key(format!("properties/mode-{mask}"))
@@ -659,12 +652,18 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
     let icon = if v.volume.is_some() {
         glyph(&icons::DRIVE, 32., p.accent.ink())
     } else if v.kind == Some(EntryKind::Dir) {
-        if let Some(pixels) = s.folder_icons.get(&paths[0]) {
+        let style = icon_overrides::folder::style(s, &paths[0]);
+        let art = if let Some(pixels) = s.folder_icons.get(&paths[0]) {
             el().size(32., 32.)
                 .pixels_fit(pixels, rune::SurfaceFit::Fit)
         } else {
-            glyph(&icons::FOLDER_SOLID, 32., p.accent.ink())
-        }
+            glyph(
+                &icons::FOLDER_SOLID,
+                32.,
+                style.color.unwrap_or(p.accent).ink(),
+            )
+        };
+        style.decorate(art, 32., &p)
     } else if let Some(entry) = s
         .selected_entry()
         .filter(|e| e.path == paths[0] && paths.len() == 1)
@@ -753,6 +752,7 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
     );
     let mut body = match v.tab {
         Tab::General => general(s, v, a),
+        Tab::Style => folder_appearance(s, v, a),
         Tab::Permissions => permissions(s, v, a),
         Tab::Integrity => integrity(s, v, a),
         Tab::Details => {
@@ -784,18 +784,10 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
     } else {
         label("copy_path")
     };
-    let copy_button = row()
+    let look = settings_look(a);
+    let copy_button = look
+        .button(&copy_label, false)
         .key("properties/copy")
-        .role("button")
-        .label(copy_label.clone())
-        .focusable(true)
-        .h(34.)
-        .center_y()
-        .px(8.)
-        .gap(7.)
-        .hover_fill(p.surface_hover.ink())
-        .radius(7.)
-        .focus_ring(2., 1., p.focus_ring.ink())
         .on_press(move |_: &mut AppState, tx: &mut Tx| {
             tx.copy(
                 paths
@@ -804,16 +796,36 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
-        })
-        .child(glyph(&kit::COPY, 16., p.accent.ink()))
-        .child(txt(copy_label, theme::TYPE_BODY_MEDIUM, p.accent.ink()));
-    let close_button = text_button(t("common.close"), a, true, |s, _| close(s))
+        });
+    let close_button = look
+        .button(&t("common.close"), true)
+        .on_press(|s: &mut AppState, _: &mut Tx| close(s))
         .key("properties/close")
-        .w(94.)
-        .h(34.)
-        .center()
-        .radius(8.)
         .disabled(busy);
+    let side = look.side(&title).key("properties/sidebar").child(tabs(
+        v,
+        a,
+        busy || matches!(s.property_task, Some(Task::Hash(..))),
+    ));
+    let scroll = col()
+        .key("properties/rows")
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .scroll(ScrollSpec::default())
+        .child(body.key(format!("properties/body-{:?}", v.tab)))
+        .scroll_bar_styled(p.scroll_bar_style());
+    let footer = row()
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .child(copy_button)
+        .child(el().grow(1.))
+        .child(close_button);
+    let content = rune_settings::content()
+        .w(0.)
+        .child(header)
+        .child(look.frame(scroll, footer));
     el().key("overlay/properties")
         .pin(Some(0.), Some(0.), Some(0.), Some(0.))
         .center()
@@ -823,7 +835,7 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                 .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG)),
         )
         .child(
-            row()
+            rune_settings::layout(side, content, look.border)
                 .key("properties-dialog")
                 .w_frac(0.96)
                 .max_w(760.)
@@ -835,66 +847,13 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                 } else {
                     514.
                 })
-                .radius(13.)
-                .fill(surface(a))
-                .border(1., p.border.ink())
+                .radius(12.)
+                .clip_soft(12.)
+                .fill(look.background)
+                .border(1., look.border)
                 .role("dialog")
                 .label(format!("{title}: {}", v.title))
-                .modal(true, close)
-                .child(
-                    col()
-                        .key("properties/sidebar")
-                        .w(180.)
-                        .h_full()
-                        .px(8.)
-                        .pt(6.)
-                        .child(
-                            row()
-                                .w_full()
-                                .gap(8.)
-                                .center_y()
-                                .px(10.)
-                                .h(46.)
-                                .child(glyph(&icons::DETAILS, 16., p.text_secondary.ink()))
-                                .child(txt(
-                                    title,
-                                    theme::TypeToken {
-                                        size: 15.,
-                                        line_height: 20.,
-                                        weight: 600,
-                                    },
-                                    p.text_primary.ink(),
-                                )),
-                        )
-                        .child(tabs(
-                            v,
-                            a,
-                            busy || matches!(s.property_task, Some(Task::Hash(..))),
-                        ))
-                        .child(el().grow(1.))
-                        .child(copy_button.mb(12.)),
-                )
-                .child(el().w(1.).h_full().fill(p.border_subtle.ink()))
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .h_full()
-                        .padding(20.)
-                        .gap(12.)
-                        .child(header)
-                        .child(
-                            col()
-                                .key("properties/rows")
-                                .w_full()
-                                .grow(1.)
-                                .min_h(0.)
-                                .scroll(ScrollSpec::default())
-                                .child(body.key(format!("properties/body-{:?}", v.tab)))
-                                .scroll_bar_styled(p.scroll_bar_style()),
-                        )
-                        .child(row().w_full().child(el().grow(1.)).child(close_button)),
-                ),
+                .modal(true, close),
         )
 }
 
