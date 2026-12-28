@@ -12,7 +12,7 @@ Run on a Mac with Xcode command line tools and the pinned Rust toolchain.
 Build on the target architecture. The package uses the repository product icon.
 
 ```sh
-cargo build --locked -p cajonera --bin cajonera
+cargo build --locked -p cajonera --bin cajonera --features smoke
 bash packaging/macos/build.sh target/debug/cajonera
 bash packaging/macos/smoke.sh "packaging/out/Cajonera-0.7.0-macos-$(uname -m).zip"
 ```
