@@ -19,6 +19,8 @@
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
+<p align="center">¿Te gusta Cajonera? <a href="https://ko-fi.com/javicordero">Apoya su desarrollo en Ko-fi</a>.</p>
+
 <p align="center"><a href="README.md">English</a> · <b>Español</b></p>
 
 <p align="center">
