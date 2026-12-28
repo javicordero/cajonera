@@ -852,6 +852,7 @@ User-requested follow-ups, outside the normative specification above:
 - [x] Validate Cajonera on native Windows.
 - [ ] Network shares (deferred from v1, §13 Later list): browse and mount remote shares (e.g. SMB/SFTP) as first-class sidebar/pane locations.
 - [ ] Custom themes: support user-defined color palettes/theme files and a developer/terminal-style theme preset alongside Dark, Light and System.
+- [x] KDE Connect integration: optional integration with KDE Connect (e.g. a "Send via KDE Connect" context-menu action via `kdeconnect-cli` / D-Bus, and paired-device file access over SFTP) without adding mandatory Qt/KDE runtime dependencies.
 
 ---
 
