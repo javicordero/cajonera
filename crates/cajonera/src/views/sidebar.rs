@@ -320,13 +320,18 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         return el().w(0.0);
     }
     let p = appearance.palette();
+    let default_surface = if appearance.is_dark() {
+        p.surface
+    } else {
+        p.bg
+    };
     let base_surface = match m
         .background_color
         .as_deref()
         .and_then(theme::Color::parse_hex)
     {
-        Some(tint) => p.surface.mix(tint, 0.14),
-        None => p.surface,
+        Some(tint) => default_surface.mix(tint, 0.14),
+        None => default_surface,
     };
     let sidebar_accent = m.accent_color.as_deref().and_then(theme::Color::parse_hex);
 

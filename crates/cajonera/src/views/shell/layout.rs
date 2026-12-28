@@ -454,13 +454,18 @@ fn sidebar_divider(
     if density == cajonera_core::config::sidebar::SidebarDensity::IconsOnly {
         return line.key("divider/sidebar");
     }
+    let backing = if appearance.is_dark() {
+        p.surface
+    } else {
+        p.bg
+    };
     row()
         .key("divider/sidebar")
         .w(metrics::DIVIDER_HIT)
         .h_full()
         .justify_end()
         .cursor(rune::Cursor::ResizeEw)
-        .fill(crate::theme::window_fill(p.surface).ink())
+        .fill(crate::theme::window_fill(backing).ink())
         .child(line)
         .on_drag(|s: &mut AppState, d, tx| {
             tx.instant();

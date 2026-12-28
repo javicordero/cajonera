@@ -521,6 +521,14 @@ fn color_wheel_card(
                 .color(p.text_primary.ink())
                 .placeholder(placeholder, p.text_muted.ink())
                 .on_edit(edit_accessor)
+                .on_input_change(move |s: &mut AppState, _| {
+                    let raw = edit_accessor(s).text.trim();
+                    if raw.trim_start_matches('#').len() == 6
+                        && let Some(parsed) = theme::Color::parse_hex(raw)
+                    {
+                        on_pick(s, parsed);
+                    }
+                })
                 .on_submit(on_submit_hex),
         );
 
@@ -631,6 +639,17 @@ pub(super) fn color_wheel_card_opt(
                 .color(p.text_primary.ink())
                 .placeholder(placeholder, p.text_muted.ink())
                 .on_edit_opt(edit_accessor)
+                .on_input_change(move |s: &mut AppState, _| {
+                    let parsed = edit_accessor(s).and_then(|edit| {
+                        let raw = edit.text.trim();
+                        (raw.trim_start_matches('#').len() == 6)
+                            .then(|| theme::Color::parse_hex(raw))
+                            .flatten()
+                    });
+                    if let Some(color) = parsed {
+                        on_pick(s, color);
+                    }
+                })
                 .on_submit(on_submit_hex),
         );
 

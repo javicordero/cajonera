@@ -262,18 +262,18 @@ macro_rules! palette {
 }
 
 palette! {
-    bg: "color.bg" = "#141724" / "#1B1C1E" / "#FFFDF9",
-    surface: "color.surface" = "#1B1F30" / "#242528" / "#F5F2ED",
-    surface_hover: "color.surface.hover" = "#2B314C" / "#323438" / "#EDEAF2",
-    surface_active: "color.surface.active" = "#353D5A" / "#3E4046" / "#E5E1EE",
+    bg: "color.bg" = "#141724" / "#1B1C1E" / "#FFFFFF",
+    surface: "color.surface" = "#1B1F30" / "#242528" / "#F6F5F4",
+    surface_hover: "color.surface.hover" = "#2B314C" / "#323438" / "#F1EBEF",
+    surface_active: "color.surface.active" = "#353D5A" / "#3E4046" / "#ECE0E7",
     surface_overlay: "color.surface.overlay" = "#2A3049" / "#303236" / "#FFFFFF",
-    surface_inset: "color.surface.inset" = "#111420" / "#151618" / "#FCFBF8",
-    border_subtle: "color.border.subtle" = "#333A56" / "#3A3D43" / "#E9E5DF",
-    border: "color.border" = "#454E6E" / "#4D5158" / "#DBD6D0",
-    border_strong: "color.border.strong" = "#606B8F" / "#696E78" / "#BCB6C1",
-    text_primary: "color.text.primary" = "#F0F1FB" / "#F3F4F6" / "#272538",
-    text_secondary: "color.text.secondary" = "#C4C8DF" / "#C9CCD3" / "#555369",
-    text_muted: "color.text.muted" = "#AAB0CB" / "#ADB1BA" / "#686477",
+    surface_inset: "color.surface.inset" = "#111420" / "#151618" / "#FFFFFF",
+    border_subtle: "color.border.subtle" = "#333A56" / "#3A3D43" / "#E6E3E2",
+    border: "color.border" = "#454E6E" / "#4D5158" / "#D7D3D3",
+    border_strong: "color.border.strong" = "#606B8F" / "#696E78" / "#B9B4B6",
+    text_primary: "color.text.primary" = "#F0F1FB" / "#F3F4F6" / "#29272B",
+    text_secondary: "color.text.secondary" = "#C4C8DF" / "#C9CCD3" / "#554F55",
+    text_muted: "color.text.muted" = "#AAB0CB" / "#ADB1BA" / "#696369",
     text_disabled: "color.text.disabled" = "#8D93AB" / "#9397A1" / "#A39EAA",
     text_on_accent: "color.text.on-accent" = "#211740" / "#1F183B" / "#FFFFFF",
     accent: "color.accent" = "#B9A5FF" / "#B9A5FF" / "#5542BA",
@@ -281,7 +281,7 @@ palette! {
     accent_active: "color.accent.active" = "#A590F2" / "#A590F2" / "#3C2A8D",
     accent_muted: "color.accent.muted" = "#352D55" / "#38324D" / "#E9E4FF",
     selection: "color.selection" = "#38315F" / "#3D3759" / "#E5DFFF",
-    selection_inactive: "color.selection.inactive" = "#353A4E" / "#3A3C42" / "#EBE8E5",
+    selection_inactive: "color.selection.inactive" = "#353A4E" / "#3A3C42" / "#ECE9EA",
     focus_ring: "color.focus-ring" = "#CCB9FF" / "#CCB9FF" / "#5E48C8",
     danger: "color.danger" = "#FF878F" / "#FF878F" / "#B53249",
     danger_muted: "color.danger.muted" = "#482632" / "#4A2A30" / "#FBE3E6",
@@ -295,8 +295,8 @@ palette! {
     scrim: "color.scrim" = "#090B16" / "#0C0C0E" / "#242134",
     tooltip_bg: "color.tooltip.bg" = "#363B56" / "#3A3C42" / "#302B46",
     tooltip_text: "color.tooltip.text" = "#F5F4FF" / "#F5F6F8" / "#FFFDF9",
-    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF66" / "#FFFFFF66" / "#2921478C",
-    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF80" / "#FFFFFF80" / "#292147A6",
+    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF66" / "#FFFFFF66" / "#332F338C",
+    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF80" / "#FFFFFF80" / "#332F33A6",
     skeleton_base: "color.skeleton.base" = "#222739" / "#2B2D31" / "#EBE8E3",
     skeleton_shine: "color.skeleton.shine" = "#30354F" / "#383B40" / "#F7F4EF",
 }
@@ -306,26 +306,12 @@ pub const DARK_LEGACY: Palette = DARK;
 
 /// White and raspberry preset.
 pub const LIGHT_ROSE: Palette = Palette {
-    bg: Color::from_hex("#FFFFFF"),
-    surface: Color::from_hex("#F6F5F4"),
-    surface_hover: Color::from_hex("#F1EBEF"),
-    surface_active: Color::from_hex("#ECE0E7"),
-    surface_inset: Color::from_hex("#FFFFFF"),
-    border_subtle: Color::from_hex("#E6E3E2"),
-    border: Color::from_hex("#D7D3D3"),
-    border_strong: Color::from_hex("#B9B4B6"),
-    text_primary: Color::from_hex("#29272B"),
-    text_secondary: Color::from_hex("#554F55"),
-    text_muted: Color::from_hex("#696369"),
     accent: Color::from_hex("#D70082"),
     accent_hover: Color::from_hex("#B60063"),
     accent_active: Color::from_hex("#990052"),
     accent_muted: Color::from_hex("#F9E4EE"),
     selection: Color::from_hex("#FDE2F0"),
-    selection_inactive: Color::from_hex("#ECE9EA"),
     focus_ring: Color::from_hex("#D70082"),
-    scrollbar_thumb: Color::from_hex("#332F338C"),
-    scrollbar_thumb_hover: Color::from_hex("#332F33A6"),
     ..LIGHT
 };
 
@@ -631,7 +617,7 @@ pub enum Appearance {
     DarkGray,
     /// Original ink and lavender theme.
     DarkLegacy,
-    /// Light palette (ivory).
+    /// Light palette (white).
     Light,
     /// White surfaces with a raspberry accent.
     LightRose,
@@ -786,8 +772,8 @@ mod tests {
         assert_eq!(DARK.surface, Color::from_hex("#1B1F30"));
         assert_eq!(DARK.accent, Color::from_hex("#B9A5FF"));
         assert_eq!(DARK.scrollbar_thumb, Color::from_hex("#FFFFFF66"));
-        assert_eq!(LIGHT.bg, Color::from_hex("#FFFDF9"));
-        assert_eq!(LIGHT.surface, Color::from_hex("#F5F2ED"));
+        assert_eq!(LIGHT.bg, Color::from_hex("#FFFFFF"));
+        assert_eq!(LIGHT.surface, Color::from_hex("#F6F5F4"));
         assert_eq!(LIGHT.accent, Color::from_hex("#5542BA"));
         assert_eq!(format!("{}", DARK.bg), "#141724");
         assert_eq!(format!("{}", DARK.scrollbar_thumb), "#FFFFFF66");
