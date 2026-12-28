@@ -16,7 +16,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 - Only tabs with repeated names show a second line. Use the shortest distinguishing parent suffix and number identical paths.
 - In the standard grid, the folder and file headers toggle their groups. Folded groups retain their counts. Properties offers independent color and badge choices for folders.
 - The location bar keeps the clickable path and free space on one surface. Click the free space or press Ctrl+L to edit. Hovering keeps keyboard focus unchanged.
-- Light Rose preserves the white and raspberry (`#D70082`) palette. Light Rose and Dark Legacy each store an independent accent override. Dark Legacy shares the Dark base colors.
+- Light uses the white surface palette shared with Light Rose, paired with the purple (`#5542BA`) accent by default or the user's custom accent. Light Rose preserves the raspberry (`#D70082`) accent preset. Light Rose and Dark Legacy each store an independent accent override. Dark Legacy shares the Dark base colors.
 
 These values supersede the corresponding v1 examples below.
 
@@ -92,7 +92,7 @@ Examples:
 
 ## 1.4 What makes Cajonera recognizable
 
-- **Ink and ivory.** Lavender `#B9A5FF` on ink `#141724` in dark mode and violet `#5542BA` on ivory `#FFFDF9` in light mode. Settings previews changes immediately. Cancel restores the saved mode; System follows the OS.
+- **Ink and white.** Lavender `#B9A5FF` on ink `#141724` in dark mode and violet `#5542BA` on white `#FFFFFF` in light mode. Settings previews changes immediately. Cancel restores the saved mode; System follows the OS.
 - **1px discipline.** One hairline everywhere; no double borders, no heavy dividers, no card-on-card shadows.
 - **The drawer cue.** Active tab / active pane / open drawer marked by a 2px accent line and nothing else.
 - **The chrome rhythm.** 36px tab strip, 44px toolbar, 26px status bar. Compact and repeatable.
@@ -509,18 +509,18 @@ Rules:
 
 | Token | Hex | Role |
 |---|---|---|
-| `color.bg` | `#FFFDF9` | Window and file view background |
-| `color.surface` | `#F5F2ED` | Chrome and panels |
-| `color.surface.hover` | `#EDEAF2` | Hovered rows, buttons |
-| `color.surface.active` | `#E5E1EE` | Pressed background |
+| `color.bg` | `#FFFFFF` | Window and file view background |
+| `color.surface` | `#F6F5F4` | Chrome and panels |
+| `color.surface.hover` | `#F1EBEF` | Hovered rows, buttons |
+| `color.surface.active` | `#ECE0E7` | Pressed background |
 | `color.surface.overlay` | `#FFFFFF` | Menus, dialogs, popovers |
-| `color.surface.inset` | `#FCFBF8` | Text fields |
-| `color.border.subtle` | `#E9E5DF` | Internal separators |
-| `color.border` | `#DBD6D0` | Component outlines |
-| `color.border.strong` | `#BCB6C1` | Input outlines |
-| `color.text.primary` | `#272538` | Primary text |
-| `color.text.secondary` | `#555369` | Secondary text |
-| `color.text.muted` | `#686477` | Metadata, placeholders |
+| `color.surface.inset` | `#FFFFFF` | Text fields |
+| `color.border.subtle` | `#E6E3E2` | Internal separators |
+| `color.border` | `#D7D3D3` | Component outlines |
+| `color.border.strong` | `#B9B4B6` | Input outlines |
+| `color.text.primary` | `#29272B` | Primary text |
+| `color.text.secondary` | `#554F55` | Secondary text |
+| `color.text.muted` | `#696369` | Metadata, placeholders |
 | `color.text.disabled` | `#A39EAA` | Disabled |
 | `color.text.on-accent` | `#FFFFFF` | On accent fill |
 | `color.accent` | `#5542BA` | Interaction accent |
@@ -528,7 +528,7 @@ Rules:
 | `color.accent.active` | `#3C2A8D` | Accent pressed |
 | `color.accent.muted` | `#E9E4FF` | Accent-tinted backgrounds |
 | `color.selection` | `#E5DFFF` | Selected rows/cells (focused) |
-| `color.selection.inactive` | `#EBE8E5` | Selection when unfocused |
+| `color.selection.inactive` | `#ECE9EA` | Selection when unfocused |
 | `color.focus-ring` | `#5E48C8` | Keyboard focus ring |
 | `color.danger` | `#B53249` | Destructive, errors |
 | `color.danger.muted` | `#FBE3E6` | Error backgrounds |
@@ -542,8 +542,8 @@ Rules:
 | `color.scrim` | `#242134` | Modal scrim, used at 40% |
 | `color.tooltip.bg` | `#302B46` | Tooltip surface |
 | `color.tooltip.text` | `#FFFDF9` | Tooltip text |
-| `color.scrollbar.thumb` | `#2921478C` | Scrollbar thumb |
-| `color.scrollbar.thumb.hover` | `#292147A6` | Scrollbar thumb hover |
+| `color.scrollbar.thumb` | `#332F338C` | Scrollbar thumb |
+| `color.scrollbar.thumb.hover` | `#332F33A6` | Scrollbar thumb hover |
 | `color.skeleton.base` | `#EBE8E3` | Skeleton block |
 | `color.skeleton.shine` | `#F7F4EF` | Skeleton shimmer |
 
