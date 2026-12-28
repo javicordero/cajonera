@@ -1,5 +1,5 @@
 //! Only the active viewport schedules work. A lazy worker owns the
-//! directory handles and LRU. The UI only keeps results for the current rows.
+//! directory handles and LRU. The UI keeps results for the active listing.
 use crate::{state::AppState, views::files::FilesHost};
 use cajonera_core::{
     CancelToken, Generation, ListingState, PaneId, ViewMode,
@@ -7,7 +7,7 @@ use cajonera_core::{
     folder_sizes::{Scanner, TTL, Total, low_battery},
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, SyncSender},
@@ -169,8 +169,9 @@ pub struct Sizes {
     epoch: u64,
     lookup: Option<Instant>,
     due: Option<Instant>,
-    expires: Option<Instant>,
     manual: Option<PathBuf>,
+    all: VecDeque<PathBuf>,
+    all_active: bool,
     running: HashSet<PathBuf>,
     values: Results,
 }
@@ -196,7 +197,7 @@ impl Sizes {
         if self.worker.is_none() && self.changes.listings.is_empty() {
             return;
         }
-        self.cancel();
+        self.cancel_all();
         self.changes
             .listings
             .retain(|l| !l.path.starts_with(root) && !root.starts_with(&l.path));
@@ -217,16 +218,44 @@ impl Sizes {
         self.epoch = self.epoch.wrapping_add(1);
         self.window = None;
         self.manual = None;
+        self.all.clear();
+        self.all_active = false;
         self.values.clear();
-        self.expires = None;
     }
 
     pub fn request(&mut self, path: PathBuf) {
-        self.cancel();
+        self.cancel_all();
         self.manual = Some(path);
     }
 
+    pub fn request_all(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.cancel_all();
+        self.all = paths
+            .into_iter()
+            .filter(|p| self.bytes(p).is_none())
+            .collect();
+        self.all_active = !self.all.is_empty();
+    }
+
+    pub fn cancel_all(&mut self) {
+        self.cancel();
+        self.all.clear();
+        self.all_active = false;
+    }
+
+    pub fn calculating_all(&self) -> bool {
+        self.all_active
+    }
+
     pub fn bytes(&self, path: &Path) -> Option<u64> {
+        self.values
+            .get(path)
+            .filter(|total| !total.partial)
+            .map(|total| total.bytes)
+    }
+
+    /// The displayed lower bound is useful for a provisional ordering too.
+    pub fn sort_bytes(&self, path: &Path) -> Option<u64> {
         self.values.get(path).map(|total| total.bytes)
     }
 
@@ -253,9 +282,6 @@ impl Sizes {
             Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => self.worker = None,
             Ok(updates) if !token.is_cancelled() => {
-                if !updates.is_empty() {
-                    self.expires.get_or_insert_with(|| Instant::now() + TTL);
-                }
                 self.values.extend(updates);
             }
             Ok(_) => {}
@@ -325,6 +351,7 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
     if mode != FolderSizes::Smart
         && s.folder_sizes.worker.is_none()
         && s.folder_sizes.manual.is_none()
+        && !s.folder_sizes.all_active
     {
         return false;
     }
@@ -349,22 +376,17 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
     let busy = !s.ops.is_empty();
     let sizes = &mut s.folder_sizes;
     let mut changed = sizes.collect();
-    // Do not schedule recurring scans of a stationary window. Recheck
-    // expired values when the user changes the viewport or requests a size.
-    if (sizes.window != window || sizes.manual.is_some()) && sizes.expires.is_some_and(|t| t <= now)
-    {
-        changed |= !sizes.values.is_empty();
-        sizes.values.clear();
-        sizes.expires = None;
-    }
     if sizes.window != window {
-        sizes.cancel();
-        if sizes.window.as_ref().map(|w| (w.pane, w.generation))
-            != window.as_ref().map(|w| (w.pane, w.generation))
-        {
+        let listing_changed = sizes.window.as_ref().map(|w| (w.pane, w.generation))
+            != window.as_ref().map(|w| (w.pane, w.generation));
+        if listing_changed || !sizes.all_active {
+            sizes.cancel();
+        }
+        if listing_changed && sizes.window.is_some() {
+            sizes.all.clear();
+            sizes.all_active = false;
             changed |= !sizes.values.is_empty();
             sizes.values.clear();
-            sizes.expires = None;
             if sizes.window.is_some() {
                 sizes.manual = None;
             }
@@ -386,11 +408,15 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
         return changed;
     };
     if busy {
-        sizes.cancel();
+        sizes.cancel_all();
         return changed;
     }
     if sizes.pending.is_none() {
-        let kind = if sizes.manual.is_some() {
+        if sizes.all_active && sizes.all.is_empty() {
+            sizes.all_active = false;
+            changed = true;
+        }
+        let kind = if sizes.manual.is_some() || sizes.all_active {
             Work::Manual
         } else if sizes.lookup.is_some_and(|due| now >= due) {
             Work::Lookup
@@ -404,6 +430,8 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
         };
         let paths = if let Some(path) = sizes.manual.take() {
             vec![path]
+        } else if sizes.all_active {
+            vec![sizes.all.pop_front().expect("active queue is nonempty")]
         } else {
             sizes.lookup = None;
             if kind == Work::Smart {
@@ -415,19 +443,13 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
             let entries = files.entries();
             let range = window.rows.start.min(entries.len())..window.rows.end.min(entries.len());
             let visible = &entries[range];
-            let mut retained = Results::new();
             let mut missing = Vec::new();
             for entry in visible.iter().filter(|e| e.kind.is_dir()) {
-                if let Some((path, value)) = sizes.values.remove_entry(&entry.path) {
-                    if kind == Work::Smart && value.partial {
-                        missing.push(path.clone());
-                    }
-                    retained.insert(path, value);
-                } else {
-                    missing.push(entry.path.clone());
+                match sizes.values.get(&entry.path) {
+                    Some(value) if kind != Work::Smart || !value.partial => {}
+                    _ => missing.push(entry.path.clone()),
                 }
             }
-            sizes.values = retained;
             missing
         };
         if paths.is_empty() {
@@ -466,9 +488,11 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
                 sizes.pending = Some(cancel);
             } else {
                 sizes.worker = None;
-                sizes.running.clear();
+                sizes.cancel_all();
             }
             changed |= kind != Work::Lookup;
+        } else {
+            sizes.cancel_all();
         }
     }
     changed
@@ -591,6 +615,117 @@ mod tests {
     }
 
     #[test]
+    fn calculate_all_scans_offscreen_folders_in_manual_mode() {
+        use cajonera_core::session::Workspace;
+        use cajonera_core::{EntryKind, FileEntry, ListingState, MetaState, ViewMode};
+
+        let root = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|name| {
+                let path = root.path().join(name);
+                std::fs::create_dir(&path).unwrap();
+                std::fs::write(path.join("file"), b"abcd").unwrap();
+                path
+            })
+            .collect();
+        let mut workspace = Workspace::new();
+        workspace.open_tab(root.path(), ViewMode::Details);
+        let pane = workspace.active_pane().unwrap().id;
+        let mut state = crate::state::AppState {
+            workspace,
+            ..Default::default()
+        };
+        state.sync_shell();
+        state.pane_mut(pane).unwrap().dir.state = ListingState::Complete;
+        let mut files = crate::views::files::FilesPane::new(crate::theme::Appearance::Dark);
+        files.change_directory(
+            root.path().to_path_buf(),
+            paths
+                .iter()
+                .enumerate()
+                .map(|(id, path)| FileEntry {
+                    id: id as _,
+                    path: path.clone(),
+                    name: path.file_name().unwrap().to_owned(),
+                    kind: EntryKind::Dir,
+                    hidden: false,
+                    size: None,
+                    modified: None,
+                    mime: None,
+                    icon: String::new(),
+                    meta: MetaState::Ready,
+                })
+                .collect(),
+        );
+        files.files_mut().set_visible(0..1);
+        state.files.insert(pane, files);
+        // A visible lower bound must sort ahead of a smaller complete total.
+        state
+            .files
+            .get_mut(&pane)
+            .unwrap()
+            .set_sort(cajonera_core::SortSpec {
+                by: cajonera_core::SortBy::Size,
+                reverse: true,
+                ..Default::default()
+            });
+        state.folder_sizes.values.insert(
+            paths[0].clone(),
+            Total {
+                bytes: 0,
+                partial: false,
+            },
+        );
+        state.folder_sizes.values.insert(
+            paths[1].clone(),
+            Total {
+                bytes: 39 * 1024 * 1024,
+                partial: true,
+            },
+        );
+        assert!(state.apply_folder_size_sort(pane));
+        assert_eq!(state.files[&pane].entries()[0].path, paths[1]);
+        state.folder_sizes.values.clear();
+        state.folder_sizes.request_all(paths.clone());
+        let mut tx = rune::Tx::default();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while state.folder_sizes.calculating_all() && Instant::now() < deadline {
+            poll(&mut state, &mut tx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!state.folder_sizes.calculating_all());
+        assert_eq!(state.folder_sizes.bytes(&paths[0]), Some(4));
+        assert_eq!(state.folder_sizes.bytes(&paths[1]), Some(4));
+    }
+
+    #[test]
+    fn partial_totals_are_sorted_provisionally_but_still_need_a_full_scan() {
+        let mut sizes = Sizes::default();
+        let complete = PathBuf::from("complete");
+        let partial = PathBuf::from("partial");
+        sizes.values.insert(
+            complete.clone(),
+            Total {
+                bytes: 42,
+                partial: false,
+            },
+        );
+        sizes.values.insert(
+            partial.clone(),
+            Total {
+                bytes: 100,
+                partial: true,
+            },
+        );
+        assert_eq!(sizes.bytes(&complete), Some(42));
+        assert_eq!(sizes.bytes(&partial), None);
+        assert_eq!(sizes.sort_bytes(&partial), Some(100));
+        sizes.request_all([complete.clone(), partial.clone()]);
+        assert_eq!(sizes.all.iter().cloned().collect::<Vec<_>>(), vec![partial]);
+    }
+
+    #[test]
     fn cancelled_batch_cannot_update_a_new_viewport() {
         let (send, _requests) = mpsc::sync_channel(1);
         let (results, receive) = mpsc::sync_channel(1);
@@ -637,6 +772,15 @@ mod tests {
 
         let mut tx = rune::Tx::default();
         assert!(!poll(&mut state, &mut tx));
+        // A previously visible result must remain available after scrolling.
+        let earlier = root.path().join("earlier");
+        state.folder_sizes.values.insert(
+            earlier.clone(),
+            Total {
+                bytes: 42,
+                partial: false,
+            },
+        );
         // Simulate scrolling within the same pane and generation.
         state
             .files
@@ -648,5 +792,8 @@ mod tests {
             !poll(&mut state, &mut tx),
             "scroll-only visible window update must not trigger a view commit"
         );
+        state.folder_sizes.due = Some(Instant::now());
+        let _ = poll(&mut state, &mut tx);
+        assert_eq!(state.folder_sizes.bytes(&earlier), Some(42));
     }
 }

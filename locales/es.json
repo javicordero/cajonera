@@ -446,6 +446,8 @@
   "settings.folder_sizes": "Tamaño de carpetas",
   "sizes.off": "Desactivado",
   "sizes.manual": "Bajo demanda",
+  "sizes.calculate_all": "Calcular todos los tamaños de carpetas",
+  "sizes.cancel_all": "Cancelar cálculo de tamaños de carpetas",
   "sizes.smart": "Inteligente",
   "sizes.calculate": "Calcular tamaño de la carpeta",
   "settings.show_hidden": "Mostrar archivos ocultos por defecto",

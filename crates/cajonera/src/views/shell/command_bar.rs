@@ -32,6 +32,8 @@ pub(super) struct CommandSelection {
     pub(super) entries: usize,
     pub(super) single_file: bool,
     pub(super) sort: SortSpec,
+    pub(super) calculating_sizes: bool,
+    pub(super) folder_sizes_enabled: bool,
 }
 
 impl CommandSelection {
@@ -51,6 +53,17 @@ impl CommandSelection {
             entries: files.entries().len(),
             single_file,
             sort: files.sort(),
+            calculating_sizes: s.folder_sizes.calculating_all(),
+            folder_sizes_enabled: crate::folder_sizes::mode(s)
+                != cajonera_core::config::FolderSizes::Off
+                && s.search.is_none()
+                && s.pane(cajonera_core::PaneId(pane_id)).is_some_and(|p| {
+                    p.dir.state == cajonera_core::ListingState::Complete
+                        && !matches!(
+                            p.view,
+                            cajonera_core::ViewMode::Grid | cajonera_core::ViewMode::Columns
+                        )
+                }),
         }
     }
 }
@@ -111,6 +124,19 @@ pub(super) fn menu_model(kind: CommandMenu, sel: CommandSelection) -> MenuView {
                 t("view.sort.modified"),
                 sel.sort.by == SortBy::Modified,
                 MenuCmd::SortBy(SortBy::Modified),
+            ),
+            MenuItemView::separator(),
+            entry(
+                "calculate-folder-sizes",
+                t(if sel.calculating_sizes {
+                    "sizes.cancel_all"
+                } else {
+                    "sizes.calculate_all"
+                }),
+                None,
+                sel.folder_sizes_enabled && sel.entries > 0,
+                false,
+                MenuCmd::ToggleCalculateFolderSizes,
             ),
             MenuItemView::separator(),
             check(
@@ -385,7 +411,8 @@ pub(super) fn view(
             let trigger = sort_key.clone();
             tx.read_layout(sort_key.clone(), move |s: &mut AppState, rect, tx| {
                 let point = rect.map(|r| (r[0], r[1] + r[3] + 2.0));
-                let sel = CommandSelection::of_pane(s, pane_id);
+                let mut sel = CommandSelection::of_pane(s, pane_id);
+                sel.folder_sizes_enabled &= !in_virtual;
                 let menu = menu_model(CommandMenu::Sort, sel);
                 open_command_menu(s, menu, point, trigger, tx);
             });
@@ -844,6 +871,7 @@ mod tests {
                 entries: 2,
                 single_file: false,
                 sort: SortSpec::default(),
+                ..CommandSelection::default()
             },
         );
         let new_keys: Vec<&str> = none.items.iter().map(|i| i.key.as_str()).collect();
@@ -857,6 +885,7 @@ mod tests {
                 entries: 2,
                 single_file: true,
                 sort: SortSpec::default(),
+                ..CommandSelection::default()
             },
         );
         let item = |k: &str| single_more.items.iter().find(|i| i.key == k).unwrap();
@@ -875,6 +904,7 @@ mod tests {
                 entries: 0,
                 single_file: false,
                 sort: SortSpec::default(),
+                ..CommandSelection::default()
             },
         );
         let empty_item = |k: &str| empty_more.items.iter().find(|i| i.key == k).unwrap();

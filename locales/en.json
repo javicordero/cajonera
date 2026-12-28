@@ -446,6 +446,8 @@
   "settings.folder_sizes": "Folder sizes",
   "sizes.off": "Off",
   "sizes.manual": "On demand",
+  "sizes.calculate_all": "Calculate all folder sizes",
+  "sizes.cancel_all": "Cancel folder size calculation",
   "sizes.smart": "Smart",
   "sizes.calculate": "Calculate folder size",
   "settings.show_hidden": "Show hidden files by default",

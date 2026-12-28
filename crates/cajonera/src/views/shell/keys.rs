@@ -1017,6 +1017,21 @@ pub(super) fn run_menu_cmd_on(
                 super::tags::remove_recent(s, path);
             }
         }
+        MenuCmd::ToggleCalculateFolderSizes => {
+            if s.folder_sizes.calculating_all() {
+                s.folder_sizes.cancel_all();
+            } else if let Some(pane) = s.active_pane_id() {
+                let paths: Vec<_> = s
+                    .files
+                    .get(&pane)
+                    .into_iter()
+                    .flat_map(|files| files.entries())
+                    .filter(|entry| entry.kind.is_dir())
+                    .map(|entry| entry.path.clone())
+                    .collect();
+                s.folder_sizes.request_all(paths);
+            }
+        }
         MenuCmd::SortBy(by) => {
             #[cfg(any(windows, target_os = "linux"))]
             if s.trash.open {

@@ -216,6 +216,7 @@ pub enum MenuCmd {
     TrashReload,
     /// Sort the active pane by the given key, preserving direction.
     SortBy(cajonera_core::SortBy),
+    ToggleCalculateFolderSizes,
     /// Change the active pane's sort direction, preserving the key.
     SortReverse(bool),
 }

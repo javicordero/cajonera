@@ -1649,15 +1649,15 @@ impl AppState {
         }
         let has_any = dir_indices
             .iter()
-            .any(|&i| sizes.bytes(&entries[i].path).is_some());
+            .any(|&i| sizes.sort_bytes(&entries[i].path).is_some());
         if !has_any {
             return false;
         }
         let mut order: Vec<cajonera_core::EntryId> = entries.iter().map(|e| e.id).collect();
         let mut sorted_dirs = dir_indices.clone();
         sorted_dirs.sort_by(|&a, &b| {
-            let sa = sizes.bytes(&entries[a].path);
-            let sb = sizes.bytes(&entries[b].path);
+            let sa = sizes.sort_bytes(&entries[a].path);
+            let sb = sizes.sort_bytes(&entries[b].path);
             let by_size = match (sa, sb) {
                 (Some(a_b), Some(b_b)) => {
                     if sort.reverse {
