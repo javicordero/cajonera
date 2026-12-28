@@ -345,6 +345,11 @@ pub enum Command {
     OpenPath {
         path: PathBuf,
     },
+    /// Reveal an absolute path in Finder, or show the system Trash.
+    #[cfg(target_os = "macos")]
+    Finder {
+        reveal: Option<PathBuf>,
+    },
     /// Register an operation's destination roots with the watcher so the events the
     /// operation itself causes are not re-listed. Sent again while the operation
     /// runs to refresh the suppression window.

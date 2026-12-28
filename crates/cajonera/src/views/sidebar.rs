@@ -449,8 +449,12 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                     }),
                 )
             }
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             "trash" if m.show_trash => {
+                #[cfg(target_os = "macos")]
+                let active = false;
+                #[cfg(not(target_os = "macos"))]
+                let active = s.trash.open;
                 let trash = SidebarRowView {
                     id: "trash".into(),
                     label: t("nav.sidebar.trash"),
@@ -461,7 +465,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                     row_view(
                         s,
                         &trash,
-                        s.trash.open,
+                        active,
                         appearance,
                         "trash",
                         density,
@@ -1232,6 +1236,11 @@ fn row_view(
         })
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
             tx.instant();
+            #[cfg(target_os = "macos")]
+            if id == "trash" {
+                s.send(cajonera_core::Command::Finder { reveal: None });
+                return;
+            }
             if is_clean {
                 super::shell::clean::open(s);
                 return;

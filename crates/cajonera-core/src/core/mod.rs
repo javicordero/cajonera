@@ -443,6 +443,8 @@ impl Dispatcher {
             } => self.ops.undo(&self.shared, id, direction, step),
             Command::ForgetUndo { step } => self.ops.forget_undo(&self.shared, step),
             Command::OpenPath { path } => ops::open_with_default(&self.shared, path),
+            #[cfg(target_os = "macos")]
+            Command::Finder { reveal } => ops::finder(&self.shared, reveal),
             Command::RegisterOpRoots { id, roots } => {
                 if let Some(watcher) = &self.watcher {
                     // Best effort: a full watcher queue retries on the next progress

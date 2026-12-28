@@ -182,12 +182,45 @@ impl OpsWorker {
 /// may ask the user to pick an application, and that wait must not hold the operations
 /// queue. The thread is detached, so closing Cajonera does not wait for it either.
 pub(crate) fn open_with_default(shared: &Arc<Shared>, path: PathBuf) {
+    launch(shared, path, crate::desktop::open_path)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn finder(shared: &Arc<Shared>, reveal: Option<PathBuf>) {
+    let trash = reveal.is_none();
+    launch(
+        shared,
+        reveal.unwrap_or_else(|| "trash://".into()),
+        move |path| {
+            let mut open = std::process::Command::new("/usr/bin/open");
+            if !trash {
+                if !path.is_absolute() {
+                    return Err(std::io::ErrorKind::InvalidInput.into());
+                }
+                open.arg("-R");
+            }
+            if open.arg(path).status()?.success() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(
+                    "Finder could not open the requested item",
+                ))
+            }
+        },
+    )
+}
+
+fn launch(
+    shared: &Arc<Shared>,
+    path: PathBuf,
+    open: impl FnOnce(&std::path::Path) -> std::io::Result<()> + Send + 'static,
+) {
     let worker_shared = Arc::clone(shared);
     let name = path.display().to_string();
     let spawned = std::thread::Builder::new()
         .name("cajonera-open".to_owned())
         .spawn(move || {
-            if let Err(error) = crate::desktop::open_path(&path) {
+            if let Err(error) = open(&path) {
                 open_failed(&worker_shared, &path.display().to_string(), &error);
             }
         });

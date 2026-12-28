@@ -101,46 +101,64 @@ pub fn is_network_or_automount(_path: &Path) -> bool {
 pub fn snapshot() -> Vec<Volume> {
     #[cfg(not(any(target_os = "linux", windows)))]
     let disks = disk_spaces();
+    #[cfg(target_os = "linux")]
     {
-        #[cfg(target_os = "linux")]
-        {
-            let mounts = read_mountinfo();
-            if mounts.is_empty() {
-                // Without the mount table we cannot distinguish local paths from
-                // automounts or unavailable network filesystems safely.
-                vec![Volume {
-                    id: "/".to_owned(),
-                    label: "Filesystem".to_owned(),
-                    mount_point: PathBuf::from("/"),
-                    fs_type: None,
-                    total_bytes: None,
-                    free_bytes: None,
-                    removable: false,
-                    uuid: None,
-                    source: None,
-                }]
-            } else {
-                let records = mountinfo::user_facing_mounts(&mounts);
-                let mut volumes = volumes_from_mounts(&records, &[], label_for, uuid_for);
-                for (volume, record) in volumes.iter_mut().zip(records.iter()) {
-                    volume.removable |= is_removable_device(&record.device);
-                }
-                fill_missing_capacity(&mut volumes, &mounts);
-                volumes.extend(network::discover_linux(&mounts));
-                volumes
+        let mounts = read_mountinfo();
+        if mounts.is_empty() {
+            // Without the mount table we cannot distinguish local paths from
+            // automounts or unavailable network filesystems safely.
+            vec![Volume {
+                id: "/".to_owned(),
+                label: "Filesystem".to_owned(),
+                mount_point: PathBuf::from("/"),
+                fs_type: None,
+                total_bytes: None,
+                free_bytes: None,
+                removable: false,
+                uuid: None,
+                source: None,
+            }]
+        } else {
+            let records = mountinfo::user_facing_mounts(&mounts);
+            let mut volumes = volumes_from_mounts(&records, &[], label_for, uuid_for);
+            for (volume, record) in volumes.iter_mut().zip(records.iter()) {
+                volume.removable |= is_removable_device(&record.device);
             }
-        }
-        #[cfg(windows)]
-        {
-            let mut volumes = windows_local_snapshot();
-            network::append_network(&mut volumes, &windows_network_snapshot());
+            fill_missing_capacity(&mut volumes, &mounts);
+            volumes.extend(network::discover_linux(&mounts));
             volumes
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        {
-            volumes_from_disks(&disks)
+    }
+    #[cfg(windows)]
+    {
+        let mut volumes = windows_local_snapshot();
+        network::append_network(&mut volumes, &windows_network_snapshot());
+        volumes
+    }
+    #[cfg(target_os = "macos")]
+    {
+        mac_volumes(&disks)
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+    {
+        volumes_from_disks(&disks)
+    }
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn mac_volumes(disks: &[DiskSpace]) -> Vec<Volume> {
+    // APFS exposes auxiliary mounts for Data, VM and Preboot. Show the startup
+    // volume once and the user-visible volumes mounted directly below /Volumes.
+    let mut volumes = volumes_from_disks(disks);
+    volumes.retain(|v| {
+        v.mount_point == Path::new("/") || v.mount_point.parent() == Some(Path::new("/Volumes"))
+    });
+    for volume in &mut volumes {
+        if let Some(name) = volume.mount_point.file_name() {
+            volume.label = name.to_string_lossy().into_owned();
         }
     }
+    volumes
 }
 
 /// Merge already-filtered mount records with disk capacity information.
@@ -493,6 +511,25 @@ mod tests {
         let volumes = volumes_from_mounts(&refs, &[], |_| None, |_| None);
         assert_eq!(volumes[0].label, "sdc1");
         assert_eq!(volumes[1].label, "plain");
+    }
+
+    #[test]
+    fn mac_sidebar_excludes_auxiliary_mounts() {
+        let disks = [
+            "/",
+            "/System/Volumes/Data",
+            "/Volumes/My Drive",
+            "/Volumes/My Drive/nested",
+        ]
+        .map(|path| DiskSpace {
+            mount_point: path.into(),
+            ..Default::default()
+        });
+        let volumes = mac_volumes(&disks);
+        assert_eq!(volumes.len(), 2);
+        assert_eq!(volumes[0].mount_point, Path::new("/"));
+        assert_eq!(volumes[1].label, "My Drive");
+        assert_eq!(volumes[1].id, "/Volumes/My Drive");
     }
 
     #[test]
