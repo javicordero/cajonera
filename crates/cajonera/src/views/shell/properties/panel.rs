@@ -372,6 +372,8 @@ fn folder_appearance(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
 fn toggle(a: Appearance, v: &PropertiesView, mask: u32, name: String, disabled: bool) -> El {
     let p = a.palette();
     let active = v.mode & mask != 0;
+    #[cfg(target_os = "macos")]
+    let disabled = disabled || (mask == 0o400 && active);
     let mut check = row().size(17., 17.).radius(5.).center();
     if active {
         check = check

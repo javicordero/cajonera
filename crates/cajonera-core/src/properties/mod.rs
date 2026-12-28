@@ -137,13 +137,7 @@ fn open_entry(path: &Path, edit: bool) -> io::Result<File> {
             opt.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
         }
         #[cfg(not(target_os = "linux"))]
-        {
-            let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
-            // Keep the identity check and chmod on one descriptor even after chmod 000.
-            #[cfg(target_os = "macos")]
-            let flags = if edit { flags | libc::O_EVTONLY } else { flags };
-            opt.custom_flags(flags);
-        }
+        opt.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
     }
     #[cfg(windows)]
     {
@@ -185,6 +179,12 @@ impl Access {
         })
     }
     pub fn apply(&self, path: &Path, mode: u32) -> io::Result<()> {
+        // Darwin requires read access to reopen the verified descriptor for a later edit.
+        // Never fall back to a path-based chmod, which could target a replacement.
+        #[cfg(target_os = "macos")]
+        if self.mode & 0o400 != 0 && mode & 0o400 == 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let f = open_entry(path, true)?;
         let m = f.metadata()?;
         #[cfg(unix)]
@@ -319,6 +319,16 @@ mod tests {
         fs::write(&file, []).unwrap();
         let snapshot = || Access::snapshot(&file, &file.symlink_metadata().unwrap()).unwrap();
         let original = snapshot();
+        #[cfg(target_os = "macos")]
+        let mode = {
+            assert_eq!(
+                original.apply(&file, 0).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            assert_eq!(snapshot().mode, original.mode);
+            original.mode ^ 0o200
+        };
+        #[cfg(not(target_os = "macos"))]
         let mode = if cfg!(windows) { 1 } else { 0 };
         original.apply(&file, mode).unwrap();
         let changed = snapshot();

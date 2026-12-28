@@ -329,7 +329,6 @@ dependencies = [
  "image",
  "infer",
  "kamadak-exif",
- "libc",
  "lofty",
  "mime_guess",
  "notify",
