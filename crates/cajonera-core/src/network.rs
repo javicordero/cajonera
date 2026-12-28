@@ -443,14 +443,13 @@ mod platform {
 
             if let Some(creds) = credentials
                 && let Some(mut stdin) = child.stdin.take()
+                && let Some(user) = creds.username.as_deref().filter(|u| !u.is_empty())
             {
-                if let Some(user) = creds.username.as_deref().filter(|u| !u.is_empty()) {
-                    // GIO prompts: User, Domain (empty = default), Password
-                    let _ = writeln!(stdin, "{user}");
-                    let _ = writeln!(stdin);
-                    if let Some(pass) = creds.password.as_deref() {
-                        let _ = writeln!(stdin, "{pass}");
-                    }
+                // GIO prompts: User, Domain (empty = default), Password
+                let _ = writeln!(stdin, "{user}");
+                let _ = writeln!(stdin);
+                if let Some(pass) = creds.password.as_deref() {
+                    let _ = writeln!(stdin, "{pass}");
                 }
             }
 
