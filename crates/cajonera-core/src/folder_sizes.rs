@@ -653,6 +653,10 @@ mod tests {
 
     #[test]
     fn turns_finish_small_siblings_and_resume_in_parallel() {
+        // A 2 ms turn may expire before its 128 entries are consumed. Even
+        // if one sibling gets nearly all steps, it must still need a resume.
+        const FIRST_STEPS: usize = 300;
+        const LARGE_FILES: usize = FIRST_STEPS + 1;
         let root = tempfile::tempdir().unwrap();
         let mut s = Scanner::default();
         s.local.insert(root.path().to_owned());
@@ -660,12 +664,12 @@ mod tests {
         let paths = ["first", "second", "tiny"].map(|name| root.path().join(name));
         for (i, path) in paths.iter().enumerate() {
             fs::create_dir(path).unwrap();
-            for n in 0..if i == 2 { 1 } else { 200 } {
+            for n in 0..if i == 2 { 1 } else { LARGE_FILES } {
                 fs::write(path.join(n.to_string()), b"abc").unwrap();
             }
         }
         let cancel = CancelToken::default();
-        let first = s.rounds(&paths, 300, Instant::now() + TTL, &cancel);
+        let first = s.rounds(&paths, FIRST_STEPS, Instant::now() + TTL, &cancel);
         assert!(first[&paths[0]].partial && first[&paths[1]].partial);
         assert_eq!(
             first[&paths[2]],
@@ -680,7 +684,7 @@ mod tests {
             assert_eq!(
                 *total,
                 Total {
-                    bytes: 600,
+                    bytes: 3 * LARGE_FILES as u64,
                     partial: false
                 }
             );
