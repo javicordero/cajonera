@@ -18,7 +18,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
-- File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file.
+- File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` quick preview, `Ctrl+Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file.
 - `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo file operations, `Ctrl+Alt+Z` Undo History (`Escape` closes it; the undo and redo keys also work inside).
 - `Ctrl+D` duplicate, `Ctrl+Shift+C` copy path, `Ctrl+Alt+B` add to the drawer (with nothing selected, focus the drawer), `Ctrl+Shift+1..5` views, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` opens Trash for review on Windows and Linux.
 - Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection, mouse buttons 8/9 (Back/Forward) navigate the pane under the pointer, or the active pane outside any pane.
@@ -61,7 +61,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Quit Cajonera | `Ctrl+Q` | — | `:q` | v1 | Asks before quitting with running jobs. `Alt+F4` is the OS window close. |
 | Settings | `Ctrl+,` | — | — | v1 | Opens the Settings dialog. |
 | Keyboard shortcuts help | `F1` | — | — | v1 | Overlay listing all bindings; `/` filters. |
-| Focus location bar | `Ctrl+L` | — | `:` | v1 | Selects the full path. |
+| Focus location bar | `Ctrl+L` | — | `:` | v1 | Selects the full path. Up/Down highlight a suggestion. Right at the end completes it and Enter navigates. |
 | Back | `Alt+Left` | mouse button 8 | `h` | v1 | Per pane. |
 | Forward | `Alt+Right` | mouse button 9 | `l` | v1 | Per pane. |
 | Up | `Alt+Up` | `Backspace` (outside text fields) | `-` | v1 | `Backspace` is an alternative only in the file view. |
@@ -114,7 +114,8 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | New file | `Ctrl+Alt+N` | context menu | `:touch` | v1 | Inline editor, 0 bytes. |
 | Select all | `Ctrl+A` | — | `V` | fixed | In a text field it selects text instead. |
 | Deselect all | `Ctrl+Shift+A` | `Escape` (when nothing else to dismiss) | `Esc` | v1 | |
-| Toggle selection (focused) | `Space` | `Ctrl+Space` | `v` | v1 | |
+| Toggle selection (focused) | `Ctrl+Space` | — | `v` | v1 | |
+| Quick preview | `Space` | — | — | v1 | A single selected file. Space or Escape closes the preview. |
 | Extend selection | `Shift+↑/↓/←/→` | `Shift+click` | `V` + motions | fixed | Range from anchor. |
 | Move focus (and select) | `↑/↓/←/→` | — | `h/j/k/l` | fixed | Grid: arrows move in 2D. |
 | Move focus without selecting | `Ctrl+↑/↓/←/→` | — | — | fixed | Focus outline moves; selection is unchanged. |

@@ -13,7 +13,7 @@ This is a status note, not part of the normative specification: the sections bel
 |---|---|---|
 | Shell, tabs, panes (1.4, 1.5, 8) | **Partial** | Window shell, tab strip (new/close/switch/activate), per-pane toolbar, and rendering/restoring of one or two panes per tab. The split opens and closes from the toolbar overflow menu; F3 toggles the split and Shift+F3 switches orientation. Tab drag reorder and divider keyboard resize are also pending. |
 | Sidebar (1.1) | **Partial** | Favorites (pin/unpin via context menu and drag-drop, persisted in config) and mounted volumes render; clicking navigates. Trash opens a virtualized native list on Windows and Linux. Unmount/eject actions are wired with confirmation through udisks2; a capacity hint shows for the first volume with capacity. Folder icons also appear in file views and Properties. |
-| Path bar and breadcrumbs (1.2) | **Partial** | Breadcrumb trail, editable path field, Enter/Escape, and inline validation of the typed path: `PathError` reports a missing path or a non-folder in the field. Tab/Down completion popup is not implemented. |
+| Path bar and breadcrumbs (1.2) | **Partial** | Breadcrumb trail, editable path field, Enter/Escape, and inline validation of the typed path: `PathError` reports a missing path or a non-folder in the field. Suggestions appear as you type. |
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
 | Views and sorting (2.1, 2.2) | **Implemented** | Details (rune-kit Table), List and Icons grid, virtualized; header sorting; empty/loading/error states. Icon zoom keys work; column width persistence is pending. |
 | Hidden files (2.3) | **Partial** | Toggle in the toolbar overflow menu and Ctrl+H. |
@@ -95,7 +95,7 @@ Each pane has its own path bar.
 
 **States:**
 - **Breadcrumb (default):** one segment per path component, starting at `/` (Linux) or the drive (Windows). Clicking a segment navigates there. Clicking the empty area after the last segment, or Ctrl+L, switches to edit mode. Segments that do not fit collapse from the left into a `…` menu listing the hidden ancestors.
-- **Editing:** a single-line text field pre-filled with the current path, text fully selected. Accepts absolute paths, `~`, and relative paths (resolved against the current directory). Tab completes the first matching subdirectory inline; Down opens a completion popup (Up/Down move in it, Enter/Tab completes). Enter navigates; Escape returns to breadcrumbs without navigating.
+- **Editing:** a single-line text field pre-filled with the current path, text fully selected. Accepts absolute paths, `~`, and relative paths (resolved against the current directory). Up to seven matching folders appear as you type. Up and Down highlight an option. Click or press Right at the end to complete it. Enter navigates. Escape or focus loss restores the breadcrumbs.
 - **Invalid path:** the field stays open with an inline error (`This location does not exist: <path>` or `This is not a folder: <path>`) and the text is not lost.
 - **Completion popup:** open/closed; keyboard navigable; closes on Escape or focus loss.
 
@@ -277,7 +277,7 @@ One status bar per window, always reflecting the active pane:
 
 ## 3. Selection
 
-- Single selection by click; multi-selection with Ctrl+click (toggle), Shift+click (range from anchor), Shift+arrows (range), Ctrl+arrows (move focus without changing selection), Space (toggle focused), Ctrl+A (all), Ctrl+Shift+A (none), Ctrl+Space (toggle focused).
+- Single selection by click; multi-selection with Ctrl+click (toggle), Shift+click (range from anchor), Shift+arrows (range), Ctrl+arrows (move focus without changing selection), Space (quick preview of one file), Ctrl+A (all), Ctrl+Shift+A (none), Ctrl+Space (toggle focused).
 - The anchor is the last item focused without Shift. Keyboard focus may differ from selected items (dotted focus outline vs accent selection).
 - Every view supports rubber-band selection by dragging on empty space (Ctrl+drag adds to the existing selection).
 - In List and Details, the part of an unselected row outside its icon and name counts as empty space for a drag. Dragging the icon or name moves the entry, and dragging any part of a selected row moves the selection.
@@ -325,7 +325,7 @@ One status bar per window, always reflecting the active pane:
 
 ### 4.3 Rename
 
-- `F2` or context menu, single selection only (multi-selection shows "Select a single item to rename"). Inline editor over the name, base name selected (extension not selected).
+- `F2` or context menu, single selection only (multi-selection shows "Select a single item to rename"). Grid, List and Details edit the name in place, with the extension excluded from the initial selection. Other views and search use the rename dialog.
 - Enter commits, Escape cancels, clicking outside commits. Empty/unchanged name = no-op.
 - Name validation as in §4.2.
 - Target exists: conflict dialog with **Replace** (only if the target is not a non-empty directory), **Choose another name**, **Skip**. Never silent.
@@ -724,7 +724,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 |---|---|---|---|
 | `general.language` | `en` \| `es` | `en` | UI language (docs/i18n.md). |
 | `general.session_restore` | `last` \| `home` | `last` | Session restore mode. |
-| `appearance.theme` | `dark` \| `light` \| `system` | `dark` | Color scheme. |
+| `appearance.theme` | `dark` \| `light` \| `system` | `light` | Color scheme. |
 | `appearance.opacity` | integer 40–100 | 100 | Window background opacity setting, eased so that small steps stay subtle (see design §10.4). Below 100 the desktop shows through the backgrounds; text, icons, thumbnails, menus and dialogs stay solid. A slider in Settings → Appearance previews it at once. Out-of-range numbers are clamped; other types fall back to 100. |
 | `appearance.icon_size` | integer 16–256 | 48 | Icons view size. |
 | `appearance.show_hidden` | bool | false | Default hidden-file visibility. |
