@@ -14,9 +14,17 @@ ditto -x -k "${1:?expected a Cajonera zip}" "$tmp"
 app="$tmp/Cajonera.app"
 codesign --verify --deep --strict "$app"
 bin="$app/Contents/MacOS/cajonera"
-"$bin" --snap "$tmp/files.png" --scene files --settle
+echo 'Rendering the files scene'
+python3 - "$bin" "$tmp/files.png" <<'PY'
+import subprocess
+import sys
+
+subprocess.run([sys.argv[1], "--snap", sys.argv[2], "--scene", "files", "--settle"],
+               check=True, timeout=180)
+PY
 test -s "$tmp/files.png"
 sips -g pixelWidth -g pixelHeight "$tmp/files.png"
+echo 'Checking native window presentation'
 CAJONERA_LAUNCH_MARKS=1 "$bin" --scene files >"$tmp/window.log" 2>&1 &
 pid=$!
 for ((i=0; i<60; i++)); do

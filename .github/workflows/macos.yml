@@ -41,10 +41,11 @@ jobs:
           rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
           xcrun --show-sdk-version
       - name: Build Cajonera
-        run: cargo build --locked -p cajonera --bin cajonera
+        run: cargo build --locked -p cajonera --bin cajonera --features smoke
       - name: Package native test bundle
         run: bash packaging/macos/build.sh "target/$CARGO_BUILD_TARGET/debug/cajonera"
       - name: Verify archive, snapshot and window presentation
+        timeout-minutes: 5
         run: bash packaging/macos/smoke.sh packaging/out/Cajonera-*-macos-*.zip
       - uses: actions/upload-artifact@v4
         with:
