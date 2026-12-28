@@ -65,6 +65,7 @@
   "dialog.properties.mount": "Mount point",
   "dialog.properties.device": "Device",
   "dialog.properties.extension": "Extension",
+  "dialog.properties.format": "Format",
   "dialog.properties.link": "Symbolic link",
   "dialog.properties.special": "Special file",
   "dialog.properties.inode": "Inode",

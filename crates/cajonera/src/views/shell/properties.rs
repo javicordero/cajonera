@@ -482,6 +482,12 @@ fn build(mut v: PropertiesView) -> PropertiesView {
         EntryKind::Other => label("special"),
     };
     v.rows.push((label("type"), kind_text));
+    if kind == EntryKind::File
+        && let Some(ext) = path.extension()
+    {
+        v.rows
+            .push((label("format"), format!(".{}", ext.to_string_lossy())));
+    }
     v.rows.push((label("location"), location));
     if kind == EntryKind::Dir {
         v.size_row = Some(v.rows.len());
