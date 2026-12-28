@@ -16,7 +16,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 - Only tabs with repeated names show a second line. Use the shortest distinguishing parent suffix and number identical paths.
 - In the standard grid, the folder and file headers toggle their groups. Folded groups retain their counts. Properties offers independent color and badge choices for folders.
 - The location bar keeps the clickable path and free space on one surface. Click the free space or press Ctrl+L to edit. Hovering keeps keyboard focus unchanged.
-- Dark Legacy restores the original ink background (`#141724`) and lavender accent (`#B9A5FF`). Its custom accent is stored separately from the other themes. Dark keeps the graphite palette.
+- Light Rose preserves the white and raspberry (`#D70082`) palette. Light Rose and Dark Legacy each store an independent accent override. Dark Legacy shares the Dark base colors.
 
 These values supersede the corresponding v1 examples below.
 
@@ -24,7 +24,7 @@ These values supersede the corresponding v1 examples below.
 - Leave a 2px visual gap between selected rows while preserving the full hit area. View buttons show a temporary hover tint.
 - Folder properties use the settings layout, cards and footer. Empty bookmarks center the first action in the content pane.
 - Favorites offers both outline and filled stars. Menu checks and action icons share a 15px column. Selected files use a soft tint and an inset outline. The grid leaves 6px between the icon and its label.
-- Light is the default theme. The active tab shares its background with the navigation and command bars, which are 46px and 42px high. Keep the grouping button in place and disable it outside Icons view.
+- Dark is the default theme. The active tab shares its background with the navigation and command bars, which are 46px and 42px high. Keep the grouping button in place and disable it outside Icons view.
 - Normal sidebar rows are 32px tall with 12px between groups. Compact rows remain 22px. Section titles preserve their original case and use 12/16 medium secondary text. The current location uses an outlined accent icon and a slim marker on the normal sidebar surface.
 - Context menus and overflow menus retain 28px rows independently of the sidebar. The status bar is 30px tall.
 - Body emphasis uses 13/18 semibold (600). Selected grid labels use 12/16 medium (500). The active tab has 7px curved feet on both sides.
@@ -84,7 +84,7 @@ Examples:
 
 1. **Content first, chrome quiet.** The file area owns the window. Chrome is 1px lines, muted labels and small icons; the only saturated color is the accent.
 2. **Compact, never cramped.** Dense rows, but every row has a 28px rhythm and 10px of breathing room at the edges. Density is a deliberate token scale, not an accident.
-3. **One accent, earned.** Rose (dark) or raspberry (light) is for focus, selection, active state, progress and links. Danger red, warning amber, success green and info blue are only for status. Never decorate with accent.
+3. **One accent, earned.** Lavender (dark) or violet (light) is for focus, selection, active state, progress and links. Danger red, warning amber, success green and info blue are only for status. Never decorate with accent.
 4. **Motion explains, never entertains.** 90–240ms, no bounce in chrome, no staggered file rows. Reduced motion removes all non-essential animation.
 5. **Familiar bones, own face.** The structure is recognizable as an explorer (sidebar, breadcrumb, tabs, details table, status bar). The identity is in the palette, typography, metrics, icon and the drawer cue.
 6. **Fast feels calm.** No blocking spinners, no jumping selection, no layout that shifts when a directory finishes loading. Skeletons and inline progress only.
@@ -92,7 +92,7 @@ Examples:
 
 ## 1.4 What makes Cajonera recognizable
 
-- **Graphite and white.** Rose `#FF78C2` on graphite `#19181C` in dark mode; raspberry `#D70082` on white `#FFFFFF` in light mode. Settings previews changes immediately. Cancel restores the saved mode; System follows the OS.
+- **Ink and ivory.** Lavender `#B9A5FF` on ink `#141724` in dark mode and violet `#5542BA` on ivory `#FFFDF9` in light mode. Settings previews changes immediately. Cancel restores the saved mode; System follows the OS.
 - **1px discipline.** One hairline everywhere; no double borders, no heavy dividers, no card-on-card shadows.
 - **The drawer cue.** Active tab / active pane / open drawer marked by a 2px accent line and nothing else.
 - **The chrome rhythm.** 36px tab strip, 44px toolbar, 26px status bar. Compact and repeatable.
@@ -291,7 +291,7 @@ Search uses the field already in the active pane's toolbar: the field stays in i
 
 Sections (the dialog edits `config.toml`; features §10 is the single schema):
 - **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), Terminal command (Auto-detect or an explicit command), Set as default file manager (button with confirmation).
-- **Appearance:** Theme (Dark / Light / System; System is the first-run default), Icon size (16–256, default 64), Folder sizes (Off / On demand / Smart; Smart is the default), Show hidden files, Folders first.
+- **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Icon size (16–256, default 64), Folder sizes (Off / On demand / Smart; Smart is the default), Show hidden files, Folders first.
 - **Views:** Default view (Details / List / Icons), Default sort (Name / Size / Type / Modified), Sort direction (Ascending / Descending).
 - **Search:** Include subfolders by default.
 - **Shortcuts:** Read-only list in v1 with a note that bindings are overridden through `[keymap.override]` in `config.toml`; the in-app editor is later.
@@ -467,27 +467,27 @@ Rules:
 
 | Token | Hex | Role |
 |---|---|---|
-| `color.bg` | `#19181C` | Window and file view background |
-| `color.surface` | `#222126` | Toolbar, tab strip, sidebar, status bar, banners |
-| `color.surface.hover` | `#39373F` | Hovered rows, buttons, menu items |
-| `color.surface.active` | `#46434D` | Pressed / active control background |
-| `color.surface.overlay` | `#38363F` | Menus, dialogs, popovers, toasts |
-| `color.surface.inset` | `#141317` | Text fields, path field, search field |
-| `color.border.subtle` | `#434149` | Internal separators |
-| `color.border` | `#5C5964` | Component outlines |
-| `color.border.strong` | `#797580` | Input outlines, hover on outlined controls |
-| `color.text.primary` | `#F6F4F7` | Primary text |
-| `color.text.secondary` | `#D5D1D8` | Secondary text, inactive pane |
-| `color.text.muted` | `#B9B4BE` | Metadata, placeholders, section labels |
-| `color.text.disabled` | `#A19BA7` | Disabled text and icons |
+| `color.bg` | `#141724` | Window and file view background |
+| `color.surface` | `#1B1F30` | Toolbar, tab strip, sidebar, status bar, banners |
+| `color.surface.hover` | `#2B314C` | Hovered rows, buttons, menu items |
+| `color.surface.active` | `#353D5A` | Pressed / active control background |
+| `color.surface.overlay` | `#2A3049` | Menus, dialogs, popovers, toasts |
+| `color.surface.inset` | `#111420` | Text fields, path field, search field |
+| `color.border.subtle` | `#333A56` | Internal separators |
+| `color.border` | `#454E6E` | Component outlines |
+| `color.border.strong` | `#606B8F` | Input outlines, hover on outlined controls |
+| `color.text.primary` | `#F0F1FB` | Primary text |
+| `color.text.secondary` | `#C4C8DF` | Secondary text, inactive pane |
+| `color.text.muted` | `#AAB0CB` | Metadata, placeholders, section labels |
+| `color.text.disabled` | `#8D93AB` | Disabled text and icons |
 | `color.text.on-accent` | `#211740` | Text/icons on accent fill |
-| `color.accent` | `#FF78C2` | Focus, selection accents, active, progress, links |
-| `color.accent.hover` | `#FFACD6` | Accent hover |
-| `color.accent.active` | `#F273AF` | Accent pressed |
-| `color.accent.muted` | `#49283F` | Accent-tinted backgrounds, chips, drop targets |
-| `color.selection` | `#542B48` | Selected rows/cells (focused) |
-| `color.selection.inactive` | `#403D47` | Selection in an unfocused pane/window |
-| `color.focus-ring` | `#FFACD6` | Keyboard focus ring |
+| `color.accent` | `#B9A5FF` | Focus, selection accents, active, progress, links |
+| `color.accent.hover` | `#CBB9FF` | Accent hover |
+| `color.accent.active` | `#A590F2` | Accent pressed |
+| `color.accent.muted` | `#352D55` | Accent-tinted backgrounds, chips, drop targets |
+| `color.selection` | `#38315F` | Selected rows/cells (focused) |
+| `color.selection.inactive` | `#353A4E` | Selection in an unfocused pane/window |
+| `color.focus-ring` | `#CCB9FF` | Keyboard focus ring |
 | `color.danger` | `#FF878F` | Destructive actions, errors |
 | `color.danger.muted` | `#482632` | Error backgrounds |
 | `color.warning` | `#F1BE74` | Warnings |
@@ -498,38 +498,38 @@ Rules:
 | `color.info.muted` | `#213453` | Info backgrounds |
 | `color.shadow` | `#060814` | Shadow base (alpha applied per elevation) |
 | `color.scrim` | `#090B16` | Modal scrim, used at 55% |
-| `color.tooltip.bg` | `#434049` | Tooltip surface |
+| `color.tooltip.bg` | `#363B56` | Tooltip surface |
 | `color.tooltip.text` | `#F5F4FF` | Tooltip text |
 | `color.scrollbar.thumb` | `#FFFFFF66` | Scrollbar thumb |
 | `color.scrollbar.thumb.hover` | `#FFFFFF80` | Scrollbar thumb hover |
-| `color.skeleton.base` | `#2A282E` | Skeleton block |
-| `color.skeleton.shine` | `#37343C` | Skeleton shimmer highlight |
+| `color.skeleton.base` | `#222739` | Skeleton block |
+| `color.skeleton.shine` | `#30354F` | Skeleton shimmer highlight |
 
 ## 4.3 Light theme — "Cajonera Light"
 
 | Token | Hex | Role |
 |---|---|---|
-| `color.bg` | `#FFFFFF` | Window and file view background |
-| `color.surface` | `#F6F5F4` | Chrome and panels |
-| `color.surface.hover` | `#F1EBEF` | Hovered rows, buttons |
-| `color.surface.active` | `#ECE0E7` | Pressed background |
+| `color.bg` | `#FFFDF9` | Window and file view background |
+| `color.surface` | `#F5F2ED` | Chrome and panels |
+| `color.surface.hover` | `#EDEAF2` | Hovered rows, buttons |
+| `color.surface.active` | `#E5E1EE` | Pressed background |
 | `color.surface.overlay` | `#FFFFFF` | Menus, dialogs, popovers |
-| `color.surface.inset` | `#FFFFFF` | Text fields |
-| `color.border.subtle` | `#E6E3E2` | Internal separators |
-| `color.border` | `#D7D3D3` | Component outlines |
-| `color.border.strong` | `#B9B4B6` | Input outlines |
-| `color.text.primary` | `#29272B` | Primary text |
-| `color.text.secondary` | `#554F55` | Secondary text |
-| `color.text.muted` | `#696369` | Metadata, placeholders |
+| `color.surface.inset` | `#FCFBF8` | Text fields |
+| `color.border.subtle` | `#E9E5DF` | Internal separators |
+| `color.border` | `#DBD6D0` | Component outlines |
+| `color.border.strong` | `#BCB6C1` | Input outlines |
+| `color.text.primary` | `#272538` | Primary text |
+| `color.text.secondary` | `#555369` | Secondary text |
+| `color.text.muted` | `#686477` | Metadata, placeholders |
 | `color.text.disabled` | `#A39EAA` | Disabled |
 | `color.text.on-accent` | `#FFFFFF` | On accent fill |
-| `color.accent` | `#D70082` | Interaction accent |
-| `color.accent.hover` | `#B60063` | Accent hover |
-| `color.accent.active` | `#990052` | Accent pressed |
-| `color.accent.muted` | `#F9E4EE` | Accent-tinted backgrounds |
-| `color.selection` | `#FDE2F0` | Selected rows/cells (focused) |
-| `color.selection.inactive` | `#ECE9EA` | Selection when unfocused |
-| `color.focus-ring` | `#D70082` | Keyboard focus ring |
+| `color.accent` | `#5542BA` | Interaction accent |
+| `color.accent.hover` | `#46339F` | Accent hover |
+| `color.accent.active` | `#3C2A8D` | Accent pressed |
+| `color.accent.muted` | `#E9E4FF` | Accent-tinted backgrounds |
+| `color.selection` | `#E5DFFF` | Selected rows/cells (focused) |
+| `color.selection.inactive` | `#EBE8E5` | Selection when unfocused |
+| `color.focus-ring` | `#5E48C8` | Keyboard focus ring |
 | `color.danger` | `#B53249` | Destructive, errors |
 | `color.danger.muted` | `#FBE3E6` | Error backgrounds |
 | `color.warning` | `#885414` | Warnings |
@@ -542,8 +542,8 @@ Rules:
 | `color.scrim` | `#242134` | Modal scrim, used at 40% |
 | `color.tooltip.bg` | `#302B46` | Tooltip surface |
 | `color.tooltip.text` | `#FFFDF9` | Tooltip text |
-| `color.scrollbar.thumb` | `#332F338C` | Scrollbar thumb |
-| `color.scrollbar.thumb.hover` | `#332F33A6` | Scrollbar thumb hover |
+| `color.scrollbar.thumb` | `#2921478C` | Scrollbar thumb |
+| `color.scrollbar.thumb.hover` | `#292147A6` | Scrollbar thumb hover |
 | `color.skeleton.base` | `#EBE8E3` | Skeleton block |
 | `color.skeleton.shine` | `#F7F4EF` | Skeleton shimmer |
 
@@ -1345,8 +1345,8 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 
 ## 10.3 Dark / light and accent
 
-- Light is the first-run theme. The setting offers System, Dark, Light, Dark Gray and Dark Legacy. System follows the freedesktop color-scheme preference and flips live without restart.
-- Cajonera keeps its own rose accent in v1 (identity). Following the KDE accent color is P2 and must never break contrast.
+- Dark is the first-run theme. The setting offers System, Dark, Light, Dark Gray, Dark Legacy and Light Rose. System follows the freedesktop color-scheme preference and flips live without restart.
+- Cajonera keeps its own purple accent in v1 (identity). Following the KDE accent color is P2 and must never break contrast.
 - A custom accent also rebuilds `color.surface.hover` and `color.surface.active`: `color.surface` mixed with the accent, 12% and 18% in the dark themes, 5% and 10% in light. Without a custom accent the values of §4.2 and §4.3 apply.
 - Theme switches re-resolve themed icons and thumbnails; no restart.
 
