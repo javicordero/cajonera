@@ -204,11 +204,12 @@ Each pane shows one of:
 **Acceptance criteria**
 - `file2.txt` sorts before `file10.txt`.
 - Toggling direction reverses the order within groups and keeps folders first.
-- Clicking the Size header sorts files by size. Folder totals are display-only, so folders retain name order and rows stay put as results arrive.
+- Clicking the Size header sorts files by size and orders folders within their existing folder slots by their displayed totals. Partial totals (marked ≥) are sorted by their current lower bound, so their position is provisional. Folders with no total follow those with a value in name order. Rows may move as calculations progress.
 
 **Folder sizes in Details and List**
 
 - In the active folder view, click the size dash to total a directory. On demand performs no recursive work until requested. Smart is the default. Off disables the action.
+- Results remain available for the active listing when folders leave the viewport; filesystem changes invalidate affected results. The Sort menu offers Calculate all folder sizes, and the same menu can cancel the calculation. It scans folders in the listing sequentially, including folders outside the viewport; inaccessible or incomplete totals remain provisional for sorting. The action is unavailable when folder sizes are Off.
 - Smart waits for 400 ms of stable visible rows in a completed listing. A first pass shares 4,096 traversal steps or 25 ms among the visible folders. Two further passes can run after another 800 ms and 2 s of rest, with limits of 16,384 steps / 100 ms and 65,536 steps / 200 ms. Each pass stops at the first limit reached between operations. A single filesystem call may take longer. Scrolling restarts the delay. A manual click bypasses the time budget.
 - Folders take turns of up to 128 steps or 2 ms while siblings are waiting. Later passes can run two scans concurrently on a recognized NVMe device. On Linux, Smart skips recursive work while a battery is discharging at 20% or less. Manual requests remain available.
 - Automatic scans are limited to recognized local filesystems. On Linux these are ext4, XFS, Btrfs and F2FS mounted at `/` or `/home`. Other locations fall back to manual calculation.
