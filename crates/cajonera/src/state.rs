@@ -508,6 +508,8 @@ pub struct AppState {
     pub clipboard: ClipboardState,
     pub clipboard_owner: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub clipboard_revision: u64,
+    /// Background workers and Cajonera-owned SMB connections.
+    pub network_runtime: crate::views::shell::network_connect::NetworkConnectRuntime,
     /// Running operations by id, with the kind that labels progress.
     pub ops: HashMap<u64, OpKind>,
     /// Throw-to-Trash operations that stay out of the status bar, task count,

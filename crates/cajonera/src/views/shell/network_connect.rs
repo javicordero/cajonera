@@ -1,0 +1,859 @@
+//! "Connect to Server (SMB)" modal dialog, background workers, and saved connections UI.
+//!
+//! All network I/O (connect, disconnect, credential lookup, native discovery) runs on
+//! background worker threads polled from `crate::poll::poll`. Credentials are never
+//! stored in plaintext files, logs, or session snapshots.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+
+use cajonera_core::ToastLevel;
+use cajonera_core::network::{
+    ConnectionOutcome, Credentials, DiscoveredDevice, DiscoveryProvider, NativeDiscoveryProvider,
+    NativeNetworkBackend, NetworkBackend, NetworkError, SavedConnection, SavedConnectionsStore,
+    SmbShare,
+};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row};
+
+use crate::i18n::{t, t_args};
+use crate::state::AppState;
+use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_HEADING, TYPE_SMALL};
+use crate::views::{Ink, hairline, txt};
+
+/// Connection status shown inside the Connect to Server modal.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ConnectStatus {
+    #[default]
+    Idle,
+    Connecting,
+    Error(String),
+}
+
+/// Modal state for Connect to Server (SMB).
+#[derive(Clone, Debug, Default)]
+pub struct NetworkConnectDialog {
+    pub address: rune::TextEdit,
+    pub label: rune::TextEdit,
+    pub username: rune::TextEdit,
+    pub password: rune::TextEdit,
+    pub remember_credentials: bool,
+    pub save_connection: bool,
+    pub status: ConnectStatus,
+    pub discovering: bool,
+    pub discovered: Vec<DiscoveredDevice>,
+    pub discovery_ran: bool,
+    pub discovery_error: Option<String>,
+    pub saved: Vec<SavedConnection>,
+    pub editing_id: Option<String>,
+}
+
+/// Background worker state and Cajonera-owned active SMB connections.
+#[derive(Default)]
+pub struct NetworkConnectRuntime {
+    connect_rx: Option<mpsc::Receiver<Result<ConnectionOutcome, NetworkError>>>,
+    connect_cancel: Option<Arc<AtomicBool>>,
+    pending_save: Option<SavedConnection>,
+    pending_creds: Option<(SmbShare, String, String)>,
+    discover_rx: Option<mpsc::Receiver<Result<Vec<DiscoveredDevice>, NetworkError>>>,
+    discover_cancel: Option<Arc<AtomicBool>>,
+    /// Connections created by Cajonera during this session (`share.key() -> mount_path`).
+    /// Only these may be disconnected by Cajonera; pre-existing OS connections are respected.
+    pub owned_connections: BTreeMap<String, PathBuf>,
+}
+
+fn connections_store(s: &AppState) -> Option<SavedConnectionsStore> {
+    s.paths
+        .as_ref()
+        .map(|p| SavedConnectionsStore::new(p.network_connections_file()))
+}
+
+/// Open the Connect to Server modal, loading saved connections from disk (no auto-connect).
+pub fn open(s: &mut AppState, _tx: &mut Tx) {
+    let saved = connections_store(s)
+        .map(|store| store.load())
+        .unwrap_or_default();
+    s.shell.overlays.network_connect = Some(NetworkConnectDialog {
+        save_connection: true,
+        saved,
+        ..Default::default()
+    });
+}
+
+/// Close the Connect to Server modal, cancelling in-flight discovery and clearing password state.
+pub fn close(s: &mut AppState) {
+    cancel_discovery(s);
+    if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+        dlg.password = rune::TextEdit::default();
+    }
+    s.shell.overlays.network_connect = None;
+}
+
+/// Cancel an in-flight connection attempt.
+pub fn cancel_connect(s: &mut AppState) {
+    if let Some(flag) = s.network_runtime.connect_cancel.take() {
+        flag.store(true, Ordering::Relaxed);
+    }
+    s.network_runtime.connect_rx = None;
+    s.network_runtime.pending_save = None;
+    s.network_runtime.pending_creds = None;
+    if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+        dlg.status = ConnectStatus::Idle;
+    }
+}
+
+/// Cancel an in-flight discovery scan.
+pub fn cancel_discovery(s: &mut AppState) {
+    if let Some(flag) = s.network_runtime.discover_cancel.take() {
+        flag.store(true, Ordering::Relaxed);
+    }
+    s.network_runtime.discover_rx = None;
+    if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+        dlg.discovering = false;
+    }
+}
+
+/// Start user-initiated native SMB discovery on a background thread.
+pub fn start_discovery(s: &mut AppState) {
+    cancel_discovery(s);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = Arc::clone(&cancel);
+    let (tx_res, rx_res) = mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("cajonera-smb-discover".into())
+        .spawn(move || {
+            let provider = NativeDiscoveryProvider;
+            let _ = tx_res.send(provider.discover(&worker_cancel));
+        });
+    s.network_runtime.discover_cancel = Some(cancel);
+    s.network_runtime.discover_rx = Some(rx_res);
+    if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+        dlg.discovering = true;
+        dlg.discovery_error = None;
+        dlg.discovered.clear();
+    }
+}
+
+/// Validate the form and start connecting on a background thread.
+pub fn start_connect(s: &mut AppState) {
+    let Some(dlg) = s.shell.overlays.network_connect.as_mut() else {
+        return;
+    };
+    let Some(share) = SmbShare::parse(&dlg.address.text) else {
+        dlg.status = ConnectStatus::Error(NetworkError::InvalidAddress.to_string());
+        return;
+    };
+    let username = {
+        let u = dlg.username.text.trim();
+        (!u.is_empty()).then(|| u.to_owned())
+    };
+    let password = {
+        let p = dlg.password.text.as_str();
+        (!p.is_empty()).then(|| p.to_owned())
+    };
+    let remember = dlg.remember_credentials;
+    let save_conn = dlg.save_connection;
+    let label = {
+        let l = dlg.label.text.trim();
+        (!l.is_empty()).then(|| l.to_owned())
+    };
+    dlg.status = ConnectStatus::Connecting;
+    // Clear password from UI state as soon as we hand it to the worker.
+    dlg.password = rune::TextEdit::default();
+
+    let saved_entry =
+        save_conn.then(|| SavedConnection::from_share(&share, label, username.clone(), remember));
+    let creds_to_store = if remember {
+        if let (Some(u), Some(p)) = (&username, &password) {
+            Some((share.clone(), u.clone(), p.clone()))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    spawn_connect_worker(
+        s,
+        share,
+        Credentials {
+            username,
+            password,
+            remember,
+        },
+        saved_entry,
+        creds_to_store,
+    );
+}
+
+/// Connect using a saved connection entry (loading keyring credentials if remembered).
+pub fn connect_saved(s: &mut AppState, id: &str) {
+    let saved = s
+        .shell
+        .overlays
+        .network_connect
+        .as_ref()
+        .and_then(|d| d.saved.iter().find(|c| c.id == id).cloned());
+    let Some(conn) = saved else {
+        return;
+    };
+    let Some(share) = conn.to_share() else {
+        return;
+    };
+    if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+        dlg.status = ConnectStatus::Connecting;
+    }
+    let creds = Credentials {
+        username: conn.username.clone(),
+        password: None,
+        remember: conn.remember_credentials,
+    };
+    spawn_connect_worker(s, share, creds, None, None);
+}
+
+fn spawn_connect_worker(
+    s: &mut AppState,
+    share: SmbShare,
+    mut creds: Credentials,
+    pending_save: Option<SavedConnection>,
+    pending_creds: Option<(SmbShare, String, String)>,
+) {
+    cancel_connect(s);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = Arc::clone(&cancel);
+    let (tx_res, rx_res) = mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("cajonera-smb-connect".into())
+        .spawn(move || {
+            let backend = NativeNetworkBackend;
+            if creds.password.is_none()
+                && creds.remember
+                && let Ok(Some((u, p))) = backend.load_credentials(&share)
+            {
+                if creds.username.is_none() && !u.is_empty() {
+                    creds.username = Some(u);
+                }
+                creds.password = Some(p);
+            }
+            let has_creds = creds.username.is_some() || creds.password.is_some();
+            let res = backend.connect(&share, has_creds.then_some(&creds), &worker_cancel);
+            let _ = tx_res.send(res);
+        });
+    s.network_runtime.connect_cancel = Some(cancel);
+    s.network_runtime.connect_rx = Some(rx_res);
+    s.network_runtime.pending_save = pending_save;
+    s.network_runtime.pending_creds = pending_creds;
+}
+
+/// Disconnect a Cajonera-owned SMB connection.
+pub fn disconnect_owned(s: &mut AppState, id: &str) {
+    let Some(mount_path) = s.network_runtime.owned_connections.get(id).cloned() else {
+        s.push_toast(ToastLevel::Warning, NetworkError::NotOwned.to_string());
+        return;
+    };
+    let saved = s
+        .shell
+        .overlays
+        .network_connect
+        .as_ref()
+        .and_then(|d| d.saved.iter().find(|c| c.id == id).cloned());
+    let share = saved
+        .and_then(|c| c.to_share())
+        .or_else(|| SmbShare::parse(&mount_path.to_string_lossy()));
+    let Some(share) = share else {
+        return;
+    };
+    let backend = NativeNetworkBackend;
+    match backend.disconnect(&share, &mount_path) {
+        Ok(()) => {
+            s.network_runtime.owned_connections.remove(id);
+            s.push_toast(
+                ToastLevel::Info,
+                t_args(
+                    "network.connect.disconnected",
+                    &[("share", share.unc_path())],
+                ),
+            );
+        }
+        Err(err) => {
+            s.push_toast(ToastLevel::Error, err.to_string());
+        }
+    }
+}
+
+/// Load a saved connection into the form for editing.
+pub fn edit_saved(s: &mut AppState, id: &str) {
+    let Some(ref mut dlg) = s.shell.overlays.network_connect else {
+        return;
+    };
+    let Some(conn) = dlg.saved.iter().find(|c| c.id == id).cloned() else {
+        return;
+    };
+    let addr = conn
+        .to_share()
+        .map(|sh| {
+            #[cfg(windows)]
+            {
+                sh.unc_path()
+            }
+            #[cfg(not(windows))]
+            {
+                sh.smb_uri()
+            }
+        })
+        .unwrap_or_default();
+    dlg.address = rune::TextEdit::new(addr);
+    dlg.label = rune::TextEdit::new(conn.label);
+    dlg.username = rune::TextEdit::new(conn.username.unwrap_or_default());
+    dlg.password = rune::TextEdit::default();
+    dlg.remember_credentials = conn.remember_credentials;
+    dlg.save_connection = true;
+    dlg.editing_id = Some(conn.id);
+}
+
+/// Remove a saved connection and delete any stored OS keyring credentials for it.
+pub fn forget_saved(s: &mut AppState, id: &str) {
+    let Some(store) = connections_store(s) else {
+        return;
+    };
+    if let Some(conn) = store.load().into_iter().find(|c| c.id == id)
+        && let Some(share) = conn.to_share()
+    {
+        let _ = NativeNetworkBackend.delete_credentials(&share);
+    }
+    if let Ok(updated) = store.remove(id)
+        && let Some(ref mut dlg) = s.shell.overlays.network_connect
+    {
+        dlg.saved = updated;
+    }
+}
+
+/// Poll background connect and discovery workers. Called from `crate::poll::poll`.
+pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
+    let mut changed = false;
+
+    if let Some(rx) = &s.network_runtime.connect_rx
+        && let Ok(res) = rx.try_recv()
+    {
+        s.network_runtime.connect_rx = None;
+        s.network_runtime.connect_cancel = None;
+        let pending_save = s.network_runtime.pending_save.take();
+        let pending_creds = s.network_runtime.pending_creds.take();
+        changed = true;
+        match res {
+            Ok(outcome) => {
+                if outcome.owned {
+                    s.network_runtime
+                        .owned_connections
+                        .insert(outcome.share.key(), outcome.mount_path.clone());
+                }
+                if let Some((share, user, pass)) = pending_creds
+                    && let Err(err) = NativeNetworkBackend.store_credentials(&share, &user, &pass)
+                {
+                    s.push_toast(ToastLevel::Warning, err.to_string());
+                }
+                if let Some(conn) = pending_save
+                    && let Some(store) = connections_store(s)
+                {
+                    let _ = store.upsert(conn);
+                }
+                let target = outcome.mount_path.to_string_lossy().into_owned();
+                s.navigate(target);
+                s.push_toast(
+                    ToastLevel::Info,
+                    t_args(
+                        "network.connect.connected",
+                        &[("share", outcome.share.unc_path())],
+                    ),
+                );
+                close(s);
+            }
+            Err(err) => {
+                if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+                    dlg.status = ConnectStatus::Error(err.to_string());
+                }
+            }
+        }
+    }
+
+    if let Some(rx) = &s.network_runtime.discover_rx
+        && let Ok(res) = rx.try_recv()
+    {
+        s.network_runtime.discover_rx = None;
+        s.network_runtime.discover_cancel = None;
+        changed = true;
+        if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+            dlg.discovering = false;
+            dlg.discovery_ran = true;
+            match res {
+                Ok(devices) => {
+                    dlg.discovered = devices;
+                    dlg.discovery_error = None;
+                }
+                Err(NetworkError::Cancelled) => {}
+                Err(err) => {
+                    dlg.discovery_error = Some(err.to_string());
+                }
+            }
+        }
+    }
+
+    changed
+}
+
+/// Render the Connect to Server modal overlay.
+pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let connecting = matches!(dialog.status, ConnectStatus::Connecting);
+    let owned_keys = s.network_runtime.owned_connections.clone();
+
+    let field = |key: &'static str,
+                 label_key: &'static str,
+                 placeholder: String,
+                 value: &rune::TextEdit,
+                 mask: bool,
+                 on_input: fn(&mut AppState, &KeyEvent, &mut Tx)| {
+        let shown = if mask {
+            "•".repeat(value.text.chars().count())
+        } else if value.text.is_empty() {
+            placeholder
+        } else {
+            value.text.clone()
+        };
+        let muted = value.text.is_empty();
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(txt(t(label_key), TYPE_CAPTION, p.text_secondary.ink()))
+            .child(
+                row()
+                    .key(key)
+                    .w_full()
+                    .h(30.0)
+                    .px(10.0)
+                    .center_y()
+                    .radius(theme::RADIUS_SM)
+                    .fill(p.surface.ink())
+                    .border(1.0, p.border.ink())
+                    .focusable(true)
+                    .on_key(move |st: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+                        on_input(st, ev, tx);
+                        true
+                    })
+                    .child(txt(
+                        shown,
+                        TYPE_BODY,
+                        if muted {
+                            p.text_muted.ink()
+                        } else {
+                            p.text_primary.ink()
+                        },
+                    )),
+            )
+    };
+
+    let address_field = field(
+        "net-connect/address",
+        "network.connect.address",
+        t("network.connect.address_placeholder"),
+        &dialog.address,
+        false,
+        |st, ev, _tx| {
+            if ev.key == Key::Enter {
+                start_connect(st);
+            } else if ev.key == Key::Escape {
+                close(st);
+            } else if let Some(ref mut d) = st.shell.overlays.network_connect {
+                let _ = d.address.key(ev, None);
+            }
+        },
+    );
+
+    let user_field = field(
+        "net-connect/username",
+        "network.connect.username",
+        String::new(),
+        &dialog.username,
+        false,
+        |st, ev, _tx| {
+            if ev.key == Key::Enter {
+                start_connect(st);
+            } else if ev.key == Key::Escape {
+                close(st);
+            } else if let Some(ref mut d) = st.shell.overlays.network_connect {
+                let _ = d.username.key(ev, None);
+            }
+        },
+    );
+
+    let pass_field = field(
+        "net-connect/password",
+        "network.connect.password",
+        String::new(),
+        &dialog.password,
+        true,
+        |st, ev, _tx| {
+            if ev.key == Key::Enter {
+                start_connect(st);
+            } else if ev.key == Key::Escape {
+                close(st);
+            } else if let Some(ref mut d) = st.shell.overlays.network_connect {
+                let _ = d.password.key(ev, None);
+            }
+        },
+    );
+
+    let label_field = field(
+        "net-connect/label",
+        "network.connect.label",
+        String::new(),
+        &dialog.label,
+        false,
+        |st, ev, _tx| {
+            if ev.key == Key::Enter {
+                start_connect(st);
+            } else if ev.key == Key::Escape {
+                close(st);
+            } else if let Some(ref mut d) = st.shell.overlays.network_connect {
+                let _ = d.label.key(ev, None);
+            }
+        },
+    );
+
+    let toggle = |key: &'static str,
+                  label_key: &'static str,
+                  checked: bool,
+                  on_toggle: fn(&mut AppState)| {
+        row()
+            .key(key)
+            .gap(8.0)
+            .center_y()
+            .on_press(move |st: &mut AppState| on_toggle(st))
+            .child(
+                el().size(14.0, 14.0)
+                    .radius(3.0)
+                    .fill(if checked {
+                        p.accent.ink()
+                    } else {
+                        p.surface.ink()
+                    })
+                    .border(1.0, p.border.ink()),
+            )
+            .child(txt(t(label_key), TYPE_SMALL, p.text_primary.ink()))
+    };
+
+    let mut card = col()
+        .w(520.0)
+        .max_h(620.0)
+        .padding(20.0)
+        .gap(12.0)
+        .radius(theme::RADIUS_LG)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .role("dialog")
+        .label(t("network.connect.title"))
+        .on_escape(|st: &mut AppState, _| close(st))
+        .child(txt(
+            t("network.connect.title"),
+            TYPE_HEADING,
+            p.text_primary.ink(),
+        ))
+        .child(address_field)
+        .child(row().w_full().gap(10.0).child(user_field).child(pass_field))
+        .child(label_field)
+        .child(
+            row()
+                .w_full()
+                .gap(16.0)
+                .child(toggle(
+                    "net-connect/save",
+                    "network.connect.save_conn",
+                    dialog.save_connection,
+                    |st| {
+                        if let Some(ref mut d) = st.shell.overlays.network_connect {
+                            d.save_connection = !d.save_connection;
+                        }
+                    },
+                ))
+                .child(toggle(
+                    "net-connect/remember",
+                    "network.connect.remember_creds",
+                    dialog.remember_credentials,
+                    |st| {
+                        if let Some(ref mut d) = st.shell.overlays.network_connect {
+                            d.remember_credentials = !d.remember_credentials;
+                        }
+                    },
+                )),
+        );
+
+    match &dialog.status {
+        ConnectStatus::Idle => {}
+        ConnectStatus::Connecting => {
+            card = card.child(txt(
+                t("network.connect.connecting"),
+                TYPE_SMALL,
+                p.accent.ink(),
+            ));
+        }
+        ConnectStatus::Error(msg) => {
+            card = card.child(txt(msg.clone(), TYPE_SMALL, p.danger.ink()));
+        }
+    }
+
+    let primary_btn = row()
+        .key("net-connect/submit")
+        .h(30.0)
+        .px(14.0)
+        .center()
+        .radius(theme::RADIUS_SM)
+        .fill(if connecting {
+            p.surface_hover.ink()
+        } else {
+            p.accent.ink()
+        })
+        .on_press(move |st: &mut AppState| {
+            if connecting {
+                cancel_connect(st);
+            } else {
+                start_connect(st);
+            }
+        })
+        .child(txt(
+            if connecting {
+                t("network.connect.cancel")
+            } else {
+                t("network.connect.connect")
+            },
+            TYPE_BODY_MEDIUM,
+            p.text_primary.ink(),
+        ));
+
+    let close_btn = row()
+        .key("net-connect/close")
+        .h(30.0)
+        .px(14.0)
+        .center()
+        .radius(theme::RADIUS_SM)
+        .fill(p.surface.ink())
+        .border(1.0, p.border.ink())
+        .on_press(|st: &mut AppState| close(st))
+        .child(txt(
+            t("network.connect.close"),
+            TYPE_BODY,
+            p.text_primary.ink(),
+        ));
+
+    card = card.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .child(el().grow(1.0))
+            .child(close_btn)
+            .child(primary_btn),
+    );
+
+    card = card.child(hairline(p.border.ink()));
+
+    let discovering = dialog.discovering;
+    let discover_btn = row()
+        .key("net-connect/discover")
+        .h(24.0)
+        .px(10.0)
+        .center()
+        .radius(theme::RADIUS_SM)
+        .fill(p.surface.ink())
+        .border(1.0, p.border.ink())
+        .on_press(move |st: &mut AppState| {
+            if discovering {
+                cancel_discovery(st);
+            } else {
+                start_discovery(st);
+            }
+        })
+        .child(txt(
+            if discovering {
+                t("network.connect.cancel")
+            } else {
+                t("network.connect.discover")
+            },
+            TYPE_CAPTION,
+            p.text_primary.ink(),
+        ));
+
+    let mut disc_col = col().w_full().gap(6.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .child(
+                txt(
+                    t("network.connect.discovery_title"),
+                    TYPE_BODY_MEDIUM,
+                    p.text_primary.ink(),
+                )
+                .grow(1.0),
+            )
+            .child(discover_btn),
+    );
+
+    if dialog.discovering {
+        disc_col = disc_col.child(txt(
+            t("network.connect.discovering"),
+            TYPE_CAPTION,
+            p.text_muted.ink(),
+        ));
+    } else if let Some(ref err) = dialog.discovery_error {
+        disc_col = disc_col.child(txt(err.clone(), TYPE_CAPTION, p.danger.ink()));
+    } else if dialog.discovery_ran && dialog.discovered.is_empty() {
+        disc_col = disc_col.child(txt(
+            t("network.connect.discover_empty"),
+            TYPE_CAPTION,
+            p.text_muted.ink(),
+        ));
+    } else {
+        for dev in &dialog.discovered {
+            let addr = dev.address.clone();
+            let label = format!("{} ({})", dev.name, dev.address);
+            disc_col = disc_col.child(
+                row()
+                    .w_full()
+                    .h(26.0)
+                    .px(8.0)
+                    .center_y()
+                    .radius(theme::RADIUS_SM)
+                    .hover_fill(p.surface_hover.ink())
+                    .on_press(move |st: &mut AppState| {
+                        if let Some(ref mut d) = st.shell.overlays.network_connect {
+                            #[cfg(windows)]
+                            let prefill = format!("\\\\{addr}\\");
+                            #[cfg(not(windows))]
+                            let prefill = format!("smb://{addr}/");
+                            d.address = rune::TextEdit::new(prefill);
+                        }
+                    })
+                    .child(txt(label, TYPE_SMALL, p.text_primary.ink())),
+            );
+        }
+    }
+    card = card.child(disc_col);
+
+    card = card.child(hairline(p.border.ink()));
+
+    let mut saved_col = col()
+        .w_full()
+        .max_h(160.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .gap(4.0)
+        .child(txt(
+            t("network.connect.saved_title"),
+            TYPE_BODY_MEDIUM,
+            p.text_primary.ink(),
+        ));
+
+    if dialog.saved.is_empty() {
+        saved_col = saved_col.child(txt(
+            t("network.connect.saved_empty"),
+            TYPE_CAPTION,
+            p.text_muted.ink(),
+        ));
+    } else {
+        for conn in &dialog.saved {
+            let id_conn = conn.id.clone();
+            let id_edit = conn.id.clone();
+            let id_disc = conn.id.clone();
+            let id_forget = conn.id.clone();
+            let is_owned = owned_keys.contains_key(&conn.id);
+            let mut actions = row().gap(6.0).center_y().child(
+                row()
+                    .h(22.0)
+                    .px(8.0)
+                    .center()
+                    .radius(theme::RADIUS_SM)
+                    .fill(p.accent.ink())
+                    .on_press(move |st: &mut AppState| connect_saved(st, &id_conn))
+                    .child(txt(
+                        t("network.connect.connect"),
+                        TYPE_CAPTION,
+                        p.text_primary.ink(),
+                    )),
+            );
+            if is_owned {
+                actions = actions.child(
+                    row()
+                        .h(22.0)
+                        .px(8.0)
+                        .center()
+                        .radius(theme::RADIUS_SM)
+                        .fill(p.surface.ink())
+                        .border(1.0, p.border.ink())
+                        .on_press(move |st: &mut AppState| disconnect_owned(st, &id_disc))
+                        .child(txt(
+                            t("network.connect.disconnect"),
+                            TYPE_CAPTION,
+                            p.text_primary.ink(),
+                        )),
+                );
+            }
+            actions = actions
+                .child(
+                    row()
+                        .h(22.0)
+                        .px(8.0)
+                        .center()
+                        .radius(theme::RADIUS_SM)
+                        .fill(p.surface.ink())
+                        .border(1.0, p.border.ink())
+                        .on_press(move |st: &mut AppState| edit_saved(st, &id_edit))
+                        .child(txt(
+                            t("network.connect.edit"),
+                            TYPE_CAPTION,
+                            p.text_primary.ink(),
+                        )),
+                )
+                .child(
+                    row()
+                        .h(22.0)
+                        .px(8.0)
+                        .center()
+                        .radius(theme::RADIUS_SM)
+                        .fill(p.surface.ink())
+                        .border(1.0, p.border.ink())
+                        .on_press(move |st: &mut AppState| forget_saved(st, &id_forget))
+                        .child(txt(
+                            t("network.connect.forget"),
+                            TYPE_CAPTION,
+                            p.danger.ink(),
+                        )),
+                );
+
+            saved_col = saved_col.child(
+                row()
+                    .w_full()
+                    .h(28.0)
+                    .px(6.0)
+                    .center_y()
+                    .radius(theme::RADIUS_SM)
+                    .hover_fill(p.surface_hover.ink())
+                    .child(
+                        txt(
+                            format!("{} — \\\\{}\\{}", conn.label, conn.server, conn.share),
+                            TYPE_SMALL,
+                            p.text_primary.ink(),
+                        )
+                        .grow(1.0),
+                    )
+                    .child(actions),
+            );
+        }
+    }
+    card = card.child(saved_col);
+
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .fill(p.scrim.ink())
+        .child(card)
+}

@@ -108,6 +108,11 @@ impl Paths {
         self.config_dir.join("config.toml")
     }
 
+    /// `$XDG_CONFIG_HOME/cajonera/network_connections.toml` (saved SMB connections, no secrets).
+    pub fn network_connections_file(&self) -> PathBuf {
+        self.config_dir.join("network_connections.toml")
+    }
+
     /// `$XDG_STATE_HOME/cajonera/session.toml` (features §9; TOML, not JSON)
     pub fn session_file(&self) -> PathBuf {
         self.state_dir.join("session.toml")

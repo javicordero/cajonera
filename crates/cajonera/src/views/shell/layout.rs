@@ -261,6 +261,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if let Some(confirm) = &m.overlays.confirm {
         root = root.child(confirm_overlay(confirm, appearance));
     }
+    if let Some(dialog) = &m.overlays.network_connect {
+        root = root.child(super::network_connect::view(s, dialog, appearance));
+    }
     if let Some(properties) = &m.overlays.properties {
         root = root.child(properties::view(s, properties, appearance));
     }

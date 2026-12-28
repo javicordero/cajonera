@@ -1,0 +1,372 @@
+//! Native Windows SMB connections (WNet), Credential Manager, and bounded WNet discovery.
+//!
+//! All `unsafe` Win32 interop for network connections is isolated here so
+//! `cajonera-core` and `cajonera` remain `#![forbid(unsafe_code)]`.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_CANCELLED,
+    ERROR_HOST_UNREACHABLE, ERROR_INVALID_PASSWORD, ERROR_LOGON_FAILURE, ERROR_MORE_DATA,
+    ERROR_NETWORK_UNREACHABLE, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND,
+    ERROR_SESSION_CREDENTIAL_CONFLICT, HANDLE, WIN32_ERROR,
+};
+use windows::Win32::NetworkManagement::WNet::{
+    NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCE_GLOBALNET, RESOURCETYPE_DISK,
+    RESOURCEUSAGE_CONTAINER, WNetAddConnection2W, WNetCancelConnection2W, WNetCloseEnum,
+    WNetEnumResourceW, WNetOpenEnumW,
+};
+use windows::Win32::Security::Credentials::{
+    CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
+    CredWriteW,
+};
+use windows::core::{PCWSTR, PWSTR};
+
+/// Result of attempting a Windows SMB connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WinConnectOutcome {
+    /// Cajonera established a new session connection.
+    Connected { path: PathBuf },
+    /// The share was already connected in this Windows session; Cajonera does not own it.
+    AlreadyConnected { path: PathBuf },
+}
+
+/// Structured Win32 network error without echoing credentials.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WinNetworkError {
+    AuthRequired,
+    AccessDenied,
+    CredentialConflict,
+    Unreachable,
+    Cancelled,
+    NotFound,
+    Other(u32),
+}
+
+/// A server or container discovered via Windows WNet enumeration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WinDiscoveredServer {
+    pub name: String,
+    pub address: String,
+}
+
+fn to_wide_nul(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+fn zeroize_wide(buf: &mut [u16]) {
+    buf.fill(0);
+}
+
+fn map_win32_error(err: WIN32_ERROR) -> WinNetworkError {
+    match err {
+        ERROR_LOGON_FAILURE | ERROR_INVALID_PASSWORD => WinNetworkError::AuthRequired,
+        ERROR_ACCESS_DENIED => WinNetworkError::AccessDenied,
+        ERROR_SESSION_CREDENTIAL_CONFLICT => WinNetworkError::CredentialConflict,
+        ERROR_BAD_NETPATH
+        | ERROR_BAD_NET_NAME
+        | ERROR_NETWORK_UNREACHABLE
+        | ERROR_HOST_UNREACHABLE => WinNetworkError::Unreachable,
+        ERROR_CANCELLED => WinNetworkError::Cancelled,
+        ERROR_NOT_FOUND => WinNetworkError::NotFound,
+        other => WinNetworkError::Other(other.0),
+    }
+}
+
+fn normalize_unc(unc: &str) -> String {
+    unc.trim().trim_end_matches('\\').to_lowercase()
+}
+
+/// Connect to an explicit UNC share (`\\server\share`) without assigning a drive letter.
+///
+/// Respects pre-existing connections: if the share is already connected in this
+/// session, returns [`WinConnectOutcome::AlreadyConnected`] without altering it.
+pub fn connect_smb(
+    unc: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<WinConnectOutcome, WinNetworkError> {
+    let target_norm = normalize_unc(unc);
+    for existing in crate::volumes::connections() {
+        if normalize_unc(&existing.remote) == target_norm {
+            return Ok(WinConnectOutcome::AlreadyConnected {
+                path: PathBuf::from(unc),
+            });
+        }
+    }
+
+    let mut remote_w = to_wide_nul(unc);
+    let user_w = username.filter(|u| !u.is_empty()).map(to_wide_nul);
+    let mut pass_w = password.map(to_wide_nul);
+
+    let resource = NETRESOURCEW {
+        dwType: RESOURCETYPE_DISK,
+        lpRemoteName: PWSTR(remote_w.as_mut_ptr()),
+        ..Default::default()
+    };
+
+    let user_ptr = user_w
+        .as_ref()
+        .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()));
+    let pass_ptr = pass_w
+        .as_ref()
+        .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()));
+
+    // SAFETY: `resource`, `user_ptr`, and `pass_ptr` point to valid NUL-terminated UTF-16
+    // buffers for the entire duration of `WNetAddConnection2W`.
+    let status =
+        unsafe { WNetAddConnection2W(&resource, pass_ptr, user_ptr, NET_CONNECT_FLAGS(0)) };
+
+    if let Some(ref mut p) = pass_w {
+        zeroize_wide(p);
+    }
+
+    if status.0 == 0 {
+        Ok(WinConnectOutcome::Connected {
+            path: PathBuf::from(unc),
+        })
+    } else {
+        Err(map_win32_error(status))
+    }
+}
+
+/// Disconnect a UNC share previously connected by Cajonera (non-forced).
+pub fn disconnect_smb(unc: &str) -> Result<(), WinNetworkError> {
+    let remote_w = to_wide_nul(unc);
+    // SAFETY: `remote_w` is NUL-terminated UTF-16.
+    let status =
+        unsafe { WNetCancelConnection2W(PCWSTR(remote_w.as_ptr()), NET_CONNECT_FLAGS(0), false) };
+    if status.0 == 0 {
+        Ok(())
+    } else {
+        Err(map_win32_error(status))
+    }
+}
+
+/// Store SMB credentials in Windows Credential Manager under `target`.
+pub fn store_credential(
+    target: &str,
+    username: &str,
+    password: &str,
+) -> Result<(), WinNetworkError> {
+    let mut target_w = to_wide_nul(target);
+    let mut user_w = to_wide_nul(username);
+    let mut pass_bytes: Vec<u8> = password.as_bytes().to_vec();
+
+    let cred = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: PWSTR(target_w.as_mut_ptr()),
+        CredentialBlobSize: pass_bytes.len() as u32,
+        CredentialBlob: pass_bytes.as_mut_ptr(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        UserName: PWSTR(user_w.as_mut_ptr()),
+        ..Default::default()
+    };
+
+    // SAFETY: all pointers in `cred` remain valid for the duration of `CredWriteW`.
+    let res = unsafe { CredWriteW(&cred, 0) };
+    pass_bytes.fill(0);
+    res.map_err(|e| map_win32_error(WIN32_ERROR(e.code().0 as u32)))
+}
+
+/// Read SMB credentials from Windows Credential Manager for `target`.
+pub fn load_credential(target: &str) -> Result<Option<(String, String)>, WinNetworkError> {
+    let target_w = to_wide_nul(target);
+    let mut cred_ptr: *mut CREDENTIALW = std::ptr::null_mut();
+    // SAFETY: `target_w` is NUL-terminated; `cred_ptr` is a valid out-pointer.
+    let res = unsafe {
+        CredReadW(
+            PCWSTR(target_w.as_ptr()),
+            CRED_TYPE_GENERIC,
+            Some(0),
+            &mut cred_ptr,
+        )
+    };
+    if let Err(err) = res {
+        let code = WIN32_ERROR((err.code().0 as u32) & 0xFFFF);
+        if code == ERROR_NOT_FOUND {
+            return Ok(None);
+        }
+        return Err(map_win32_error(code));
+    }
+    if cred_ptr.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: `CredReadW` succeeded and returned a valid `CREDENTIALW` allocated by Windows.
+    let result = unsafe {
+        let cred = &*cred_ptr;
+        let user = if cred.UserName.is_null() {
+            String::new()
+        } else {
+            cred.UserName.to_string().unwrap_or_default()
+        };
+        let pass = if cred.CredentialBlob.is_null() || cred.CredentialBlobSize == 0 {
+            String::new()
+        } else {
+            let slice =
+                std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize);
+            String::from_utf8_lossy(slice).into_owned()
+        };
+        CredFree(cred_ptr.cast());
+        (user, pass)
+    };
+    Ok(Some(result))
+}
+
+/// Delete SMB credentials from Windows Credential Manager for `target`.
+pub fn delete_credential(target: &str) -> Result<(), WinNetworkError> {
+    let target_w = to_wide_nul(target);
+    // SAFETY: `target_w` is NUL-terminated.
+    let res = unsafe { CredDeleteW(PCWSTR(target_w.as_ptr()), CRED_TYPE_GENERIC, Some(0)) };
+    match res {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let code = WIN32_ERROR((err.code().0 as u32) & 0xFFFF);
+            if code == ERROR_NOT_FOUND {
+                Ok(())
+            } else {
+                Err(map_win32_error(code))
+            }
+        }
+    }
+}
+
+struct EnumGuard(HANDLE);
+impl Drop for EnumGuard {
+    fn drop(&mut self) {
+        // SAFETY: closes handle opened by `WNetOpenEnumW`.
+        unsafe {
+            let _ = WNetCloseEnum(self.0);
+        }
+    }
+}
+
+/// Bounded, cancellable Windows WNet container enumeration for SMB servers.
+///
+/// Never performs IP sweeps. Stops immediately if `cancel` is set.
+pub fn discover_smb(cancel: &AtomicBool) -> Result<Vec<WinDiscoveredServer>, WinNetworkError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(WinNetworkError::Cancelled);
+    }
+    let mut seen = BTreeSet::new();
+    let mut results = Vec::new();
+    enum_containers(None, 0, cancel, &mut seen, &mut results)?;
+    Ok(results)
+}
+
+fn enum_containers(
+    parent: Option<&NETRESOURCEW>,
+    depth: u8,
+    cancel: &AtomicBool,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<WinDiscoveredServer>,
+) -> Result<(), WinNetworkError> {
+    if depth > 2 || out.len() >= 64 {
+        return Ok(());
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(WinNetworkError::Cancelled);
+    }
+    let mut handle = HANDLE::default();
+    let parent_ptr = parent.map(|p| p as *const NETRESOURCEW);
+    // SAFETY: `parent_ptr` is either null or points to a valid `NETRESOURCEW` for this call.
+    let status = unsafe {
+        WNetOpenEnumW(
+            RESOURCE_GLOBALNET,
+            RESOURCETYPE_DISK,
+            RESOURCEUSAGE_CONTAINER,
+            parent_ptr,
+            &mut handle,
+        )
+    };
+    if status.0 != 0 {
+        return Ok(());
+    }
+    let _guard = EnumGuard(handle);
+    let mut buffer = vec![0usize; 16 * 1024 / size_of::<usize>()];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(WinNetworkError::Cancelled);
+        }
+        let mut count = u32::MAX;
+        let mut bytes = (buffer.len() * size_of::<usize>()) as u32;
+        // SAFETY: buffer is aligned and writable for `bytes`.
+        let st = unsafe {
+            WNetEnumResourceW(handle, &mut count, buffer.as_mut_ptr().cast(), &mut bytes)
+        };
+        if st == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if st == ERROR_MORE_DATA {
+            let needed = (bytes as usize).max(buffer.len() * size_of::<usize>() * 2);
+            if needed > 512 * 1024 {
+                break;
+            }
+            buffer.resize(needed.div_ceil(size_of::<usize>()), 0);
+            continue;
+        }
+        if st.0 != 0 || count == 0 {
+            break;
+        }
+        if count as usize > buffer.len() * size_of::<usize>() / size_of::<NETRESOURCEW>() {
+            break;
+        }
+        // SAFETY: `count` valid `NETRESOURCEW` entries were written into `buffer`.
+        let entries = unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().cast::<NETRESOURCEW>(), count as usize)
+        };
+        for entry in entries {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(WinNetworkError::Cancelled);
+            }
+            if !entry.lpRemoteName.is_null()
+                && let Ok(remote) = unsafe { entry.lpRemoteName.to_string() }
+                && let Some(host) = remote.strip_prefix("\\\\")
+                && !host.is_empty()
+                && !host.contains('\\')
+            {
+                let key = host.to_lowercase();
+                if seen.insert(key) {
+                    out.push(WinDiscoveredServer {
+                        name: host.to_owned(),
+                        address: host.to_owned(),
+                    });
+                }
+                continue;
+            }
+            if depth < 2 && (entry.dwUsage & RESOURCEUSAGE_CONTAINER.0) != 0 {
+                enum_containers(Some(entry), depth + 1, cancel, seen, out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_round_trip_and_cleanup() {
+        let target = format!("cajonera:test:smb:{}/share", std::process::id());
+        store_credential(&target, "testuser", "s3cr3t-pass").expect("store credential");
+        let loaded = load_credential(&target)
+            .expect("load credential")
+            .expect("credential must exist");
+        assert_eq!(loaded, ("testuser".to_owned(), "s3cr3t-pass".to_owned()));
+        delete_credential(&target).expect("delete credential");
+        assert!(
+            load_credential(&target)
+                .expect("load after delete")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn discover_respects_immediate_cancellation() {
+        let cancel = AtomicBool::new(true);
+        assert_eq!(discover_smb(&cancel), Err(WinNetworkError::Cancelled));
+    }
+}

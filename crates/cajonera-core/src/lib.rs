@@ -24,6 +24,7 @@ pub mod mime;
 pub mod model;
 pub mod mounts;
 pub mod nav;
+pub mod network;
 pub mod platform;
 pub mod properties;
 pub mod search;

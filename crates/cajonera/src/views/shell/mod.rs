@@ -525,6 +525,8 @@ pub struct OverlayView {
     pub name_dialog: Option<NameDialog>,
     /// Confirmation dialog with a real consequence, if open.
     pub confirm: Option<ConfirmDialog>,
+    /// Connect to Server (SMB) modal dialog, if open.
+    pub network_connect: Option<network_connect::NetworkConnectDialog>,
     /// Full properties dialog, if open.
     pub properties: Option<PropertiesView>,
     /// Sidebar properties dialog, if open.
@@ -808,6 +810,7 @@ pub(crate) mod icon_overrides;
 pub(crate) mod kdeconnect;
 pub(crate) mod keys;
 mod layout;
+pub mod network_connect;
 mod overlays;
 pub(crate) use overlays::rename_editor;
 mod path;
