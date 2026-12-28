@@ -56,7 +56,8 @@ toml.workspace = true
 # concurrency: shared caches behind parking_lot
 parking_lot.workspace = true
 
-# mounts: cross-platform volume snapshot
+
+[target.'cfg(not(any(target_os = "linux", windows)))'.dependencies]
 sysinfo.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -64,7 +65,7 @@ sysinfo.workspace = true
 freedesktop-desktop-entry.workspace = true
 freedesktop-icons.workspace = true
 open.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["event"] }
 xattr.workspace = true
 xdg.workspace = true
 

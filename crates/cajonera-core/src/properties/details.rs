@@ -204,15 +204,28 @@ fn probe(name: &str, args: &[&str], path: &Path, cancel: impl Fn() -> bool) -> i
 }
 
 pub fn disk(path: &Path) -> Option<(String, bool)> {
-    let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
-    let disk = disks
-        .iter()
-        .filter(|d| path.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().components().count())?;
-    Some((
-        disk.file_system().to_string_lossy().into_owned(),
-        disk.is_read_only(),
-    ))
+    #[cfg(target_os = "linux")]
+    {
+        let data = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+        let mounts = crate::mounts::mountinfo::parse(&data);
+        let mount = mounts
+            .iter()
+            .filter(|m| path.starts_with(&m.mount_point))
+            .max_by_key(|m| m.mount_point.as_os_str().len())?;
+        Some((
+            mount.fs_type.clone(),
+            mount.options.split(',').any(|o| o == "ro"),
+        ))
+    }
+    #[cfg(windows)]
+    {
+        cajonera_winshare::volumes::local_volume_details(path)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 #[cfg(test)]

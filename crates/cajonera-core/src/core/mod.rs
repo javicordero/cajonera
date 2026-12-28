@@ -11,7 +11,7 @@
 //! - the **thumbnail host** lazily starts the decode pool and converts its results
 //!   into UI events.
 //!
-//! Nothing here polls: every thread blocks on a channel, and every event send is
+//! Workers block on channels or a bounded refresh interval, and every event send is
 //! bounded and cancellation-aware so shutdown always completes.
 
 mod clean;
@@ -162,6 +162,13 @@ impl CoreHandle {
         let duplicates = DuplicateController::new(Arc::clone(&shared));
         let thumb = ThumbHost::start(&config, Arc::clone(&shared))?;
         let (watch_tx, watch_rx) = bounded(64);
+        let (volume_tx, volume_rx) = bounded(1);
+        let volume_shared = Arc::clone(&shared);
+        std::thread::Builder::new()
+            .name("cajonera-volumes".to_owned())
+            .spawn(move || {
+                volume_monitor(volume_shared, volume_rx);
+            })?;
 
         let dispatcher_shared = Arc::clone(&shared);
         let dispatcher = std::thread::Builder::new()
@@ -178,6 +185,7 @@ impl CoreHandle {
                     watcher: None,
                     watch_tx,
                     watch_rx,
+                    volume_tx,
                     watch_connected: true,
                     watch_paths: HashMap::new(),
                     watcher_failed: false,
@@ -236,6 +244,125 @@ impl Drop for CoreHandle {
     }
 }
 
+/// A single bounded worker refreshes Linux and other local snapshots.
+#[cfg(not(windows))]
+fn volume_monitor(shared: Arc<Shared>, requests: Receiver<()>) {
+    #[cfg(target_os = "linux")]
+    let mountinfo = std::fs::File::open("/proc/self/mountinfo").ok();
+    #[cfg(target_os = "linux")]
+    let mut refreshed = std::time::Instant::now();
+    let mut started = false;
+    let mut previous: Option<Vec<crate::events::Volume>> = None;
+    loop {
+        let requested = match requests.recv_timeout(Duration::from_secs(5)) {
+            Ok(()) => {
+                started = true;
+                true
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => false,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        };
+        if shared.cancelled() {
+            break;
+        }
+        if !started {
+            continue;
+        }
+        // Poll the open proc descriptor without rereading the table. The periodic
+        // fallback also picks up changes to configuration and local free space.
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::event::{PollFd, PollFlags, Timespec, poll};
+            if !requested
+                && refreshed.elapsed() < Duration::from_secs(60)
+                && let Some(file) = &mountinfo
+                && matches!(
+                    poll(
+                        &mut [PollFd::new(file, PollFlags::PRI)],
+                        Some(&Timespec::default())
+                    ),
+                    Ok(0)
+                )
+            {
+                continue;
+            }
+            refreshed = std::time::Instant::now();
+        }
+        let next = crate::mounts::snapshot();
+        if previous.as_ref() != Some(&next) || requested {
+            if !shared.send(UiEvent::VolumesChanged(next.clone())) {
+                break;
+            }
+            previous = Some(next);
+        }
+    }
+}
+
+/// Network provider calls run on a separate, bounded worker. Even if one
+/// blocks indefinitely, local drives continue to refresh and shutdown is free
+/// to finish; refresh requests never create more provider threads.
+#[cfg(windows)]
+fn volume_monitor(shared: Arc<Shared>, requests: Receiver<()>) {
+    let (network_requests, network_jobs) = bounded::<()>(1);
+    let (network_sender, network_results) = bounded(1);
+    let result_sender = network_sender.clone();
+    if let Err(error) = std::thread::Builder::new()
+        .name("cajonera-network".to_owned())
+        .spawn(move || {
+            while network_jobs.recv().is_ok() {
+                if result_sender
+                    .send(crate::mounts::windows_network_snapshot())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    {
+        tracing::warn!(%error, "could not start network volume worker");
+    }
+    let timer = crossbeam_channel::tick(Duration::from_secs(5));
+    let mut started = false;
+    let mut local = Vec::new();
+    let mut network = Vec::new();
+    let mut previous: Option<Vec<crate::events::Volume>> = None;
+    loop {
+        let mut requested = false;
+        let mut refresh_local = false;
+        select! {
+            recv(requests) -> message => {
+                if message.is_err() { break; }
+                started = true;
+                requested = true;
+                refresh_local = true;
+            },
+            recv(timer) -> _ => { refresh_local = started; },
+            recv(network_results) -> result => {
+                if let Ok(value) = result { network = value; }
+            },
+        }
+        if shared.cancelled() {
+            break;
+        }
+        if !started {
+            continue;
+        }
+        if refresh_local {
+            local = crate::mounts::windows_local_snapshot();
+            let _ = network_requests.try_send(());
+        }
+        let mut next = local.clone();
+        crate::mounts::network::append_network(&mut next, &network);
+        if previous.as_ref() != Some(&next) || requested {
+            if !shared.send(UiEvent::VolumesChanged(next.clone())) {
+                break;
+            }
+            previous = Some(next);
+        }
+    }
+    drop(network_sender);
+}
+
 /// The dispatcher: routing state plus the subsystem front-ends it owns.
 struct Dispatcher {
     shared: Arc<Shared>,
@@ -248,6 +375,7 @@ struct Dispatcher {
     watcher: Option<WatcherService>,
     watch_tx: Sender<WatchEvent>,
     watch_rx: Receiver<WatchEvent>,
+    volume_tx: Sender<()>,
     watch_connected: bool,
     /// Pane -> directory currently watched for it. Empty paths are removed.
     watch_paths: HashMap<crate::ids::PaneId, PathBuf>,
@@ -476,18 +604,9 @@ impl Dispatcher {
         }
     }
 
-    /// One short-lived thread per request: volume enumeration is a rare, blocking
-    /// platform call, so it must not run on the dispatcher.
+    /// Coalesce refresh requests into the single volume worker.
     fn refresh_volumes(&self) {
-        let shared = Arc::clone(&self.shared);
-        if let Err(error) = std::thread::Builder::new()
-            .name("cajonera-volumes".to_owned())
-            .spawn(move || {
-                shared.send(UiEvent::VolumesChanged(crate::mounts::snapshot()));
-            })
-        {
-            tracing::warn!(%error, "could not start the volumes worker");
-        }
+        let _ = self.volume_tx.try_send(());
     }
 
     fn shutdown(&mut self) {

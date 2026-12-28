@@ -1,14 +1,15 @@
 //! Volume snapshot and hotplug integration.
 //!
 //! On Linux the list comes from `/proc/self/mountinfo` (the truth about what is
-//! mounted) and is enriched with `sysinfo` disk information (capacity, removable
-//! flag) plus `statvfs` for mounts sysinfo does not list (tmpfs). Pseudo
+//! mounted) and is enriched with `statvfs` for safely identified local mounts.
+//! Network mounts and automounts are never probed for capacity. Pseudo
 //! filesystems and system tmpfs are filtered out per features §1.1.
 //!
 //! udisks2 integration (signals, unmount, eject) lives in [`udisks2`] and is only
 //! compiled on Linux; the stubs here return [`MountError::UdisksUnavailable`].
 
 pub mod mountinfo;
+pub mod network;
 
 #[cfg(target_os = "linux")]
 pub mod udisks2;
@@ -59,15 +60,7 @@ pub fn is_local_filesystem(path: &Path) -> bool {
 /// or read-ahead (rejects network mounts on Linux and UNC shares on Windows).
 #[cfg(windows)]
 pub fn is_local_filesystem(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    if !path.is_absolute() {
-        return false;
-    }
-    !matches!(
-        path.components().next(),
-        Some(Component::Prefix(prefix))
-            if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
-    )
+    path.is_absolute() && cajonera_winshare::volumes::is_fixed_drive(path)
 }
 
 /// Whether `path` resides on a local filesystem safe for speculative scanning
@@ -77,34 +70,77 @@ pub fn is_local_filesystem(path: &Path) -> bool {
     path.is_absolute()
 }
 
+/// Whether accessing a saved path could activate a network mount. This is a
+/// metadata-only classification and never opens the path itself.
+#[cfg(target_os = "linux")]
+pub fn is_network_or_automount(path: &Path) -> bool {
+    if !path.is_absolute() {
+        return true;
+    }
+    let Ok(data) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return true;
+    };
+    mountinfo::is_network_or_automount(path, &data)
+}
+
+/// Network, UNC, disconnected and unknown roots are deferred on Windows.
+#[cfg(windows)]
+pub fn is_network_or_automount(path: &Path) -> bool {
+    !path.is_absolute() || !cajonera_winshare::volumes::is_local_drive(path)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn is_network_or_automount(_path: &Path) -> bool {
+    false
+}
+
 /// Snapshot of the user-facing mounted volumes, ready for `UiEvent::VolumesChanged`.
 ///
-/// Blocking (reads the mount table and stats every disk): call it from a worker
+/// Blocking (reads the mount table and stats local disks): call it from a worker
 /// and publish the result as an event.
 pub fn snapshot() -> Vec<Volume> {
+    #[cfg(not(any(target_os = "linux", windows)))]
     let disks = disk_spaces();
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
-    let mut volumes = {
+    {
         #[cfg(target_os = "linux")]
         {
             let mounts = read_mountinfo();
             if mounts.is_empty() {
-                // mountinfo unreadable (container, permission): do not hide every
-                // drive, fall back to what sysinfo reported.
-                volumes_from_disks(&disks)
+                // Without the mount table we cannot distinguish local paths from
+                // automounts or unavailable network filesystems safely.
+                vec![Volume {
+                    id: "/".to_owned(),
+                    label: "Filesystem".to_owned(),
+                    mount_point: PathBuf::from("/"),
+                    fs_type: None,
+                    total_bytes: None,
+                    free_bytes: None,
+                    removable: false,
+                    uuid: None,
+                    source: None,
+                }]
             } else {
                 let records = mountinfo::user_facing_mounts(&mounts);
-                volumes_from_mounts(&records, &disks, label_for, uuid_for)
+                let mut volumes = volumes_from_mounts(&records, &[], label_for, uuid_for);
+                for (volume, record) in volumes.iter_mut().zip(records.iter()) {
+                    volume.removable |= is_removable_device(&record.device);
+                }
+                fill_missing_capacity(&mut volumes, &mounts);
+                volumes.extend(network::discover_linux(&mounts));
+                volumes
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            let mut volumes = windows_local_snapshot();
+            network::append_network(&mut volumes, &windows_network_snapshot());
+            volumes
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             volumes_from_disks(&disks)
         }
-    };
-    #[cfg(target_os = "linux")]
-    fill_missing_capacity(&mut volumes);
-    volumes
+    }
 }
 
 /// Merge already-filtered mount records with disk capacity information.
@@ -149,8 +185,7 @@ where
         .collect()
 }
 
-/// Fallback volume list from sysinfo disks alone (Windows drive letters, or a
-/// Linux system whose mount table could not be read).
+/// Volume list from sysinfo disks on platforms other than Linux.
 pub fn volumes_from_disks(disks: &[DiskSpace]) -> Vec<Volume> {
     disks
         .iter()
@@ -184,6 +219,7 @@ fn default_label(record: &MountRecord) -> String {
         .unwrap_or_else(|| record.mount_point.to_string_lossy().into_owned())
 }
 
+#[cfg(not(any(target_os = "linux", windows)))]
 fn disk_spaces() -> Vec<DiskSpace> {
     let disks = match sysinfo::Disks::new_with_refreshed_list() {
         Ok(disks) => disks,
@@ -201,6 +237,39 @@ fn disk_spaces() -> Vec<DiskSpace> {
             removable: disk.is_removable(),
         })
         .collect()
+}
+
+#[cfg(windows)]
+pub fn windows_local_snapshot() -> Vec<Volume> {
+    cajonera_winshare::volumes::drives(true)
+        .into_iter()
+        .filter(|d| !d.remote)
+        .map(|d| Volume {
+            id: d.root.to_string_lossy().into_owned(),
+            label: d.root.to_string_lossy().into_owned(),
+            mount_point: d.root,
+            fs_type: None,
+            total_bytes: d.total,
+            free_bytes: d.available,
+            removable: d.removable,
+            uuid: None,
+            source: None,
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+pub fn windows_network_snapshot() -> Vec<Volume> {
+    let drives = cajonera_winshare::volumes::drives(false)
+        .into_iter()
+        .filter(|d| d.remote)
+        .map(|d| d.root.to_string_lossy().into_owned())
+        .collect();
+    let connections = cajonera_winshare::volumes::connections()
+        .into_iter()
+        .map(|c| (c.local, c.remote))
+        .collect();
+    network::windows_locations(drives, connections)
 }
 
 #[cfg(target_os = "linux")]
@@ -241,10 +310,37 @@ fn disk_link_name(record: &MountRecord, dir: &str) -> Option<String> {
     None
 }
 
+/// Consult sysfs only; never resolve or open a mounted filesystem for this.
 #[cfg(target_os = "linux")]
-fn fill_missing_capacity(volumes: &mut [Volume]) {
+fn is_removable_device(device: &str) -> bool {
+    if !device.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return false;
+    }
+    let Ok(path) = std::fs::canonicalize(Path::new("/sys/dev/block").join(device)) else {
+        return false;
+    };
+    path.ancestors()
+        .take_while(|ancestor| ancestor.starts_with("/sys/devices"))
+        .any(|ancestor| {
+            std::fs::read_to_string(ancestor.join("removable"))
+                .is_ok_and(|value| value.trim() == "1")
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn may_probe_capacity(path: &Path, mounts: &[MountRecord]) -> bool {
+    !mounts.iter().any(|record| {
+        path.starts_with(&record.mount_point)
+            && (record.fs_type == "autofs"
+                || mountinfo::classify(record) == mountinfo::MountClass::NetworkShare)
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn fill_missing_capacity(volumes: &mut [Volume], mounts: &[MountRecord]) {
     for volume in volumes {
-        if volume.total_bytes.is_some() {
+        // Never traverse a network mount or an autofs ancestor during discovery.
+        if volume.total_bytes.is_some() || !may_probe_capacity(&volume.mount_point, mounts) {
             continue;
         }
         if let Ok(stat) = rustix::fs::statvfs(volume.mount_point.as_path()) {
@@ -313,6 +409,19 @@ mod tests {
 
     fn records(text: &str) -> Vec<MountRecord> {
         mountinfo::parse(text)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn capacity_probe_rejects_network_and_automount_ancestors() {
+        let mounts = records(
+            "1 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+             2 1 0:2 / /mnt/auto rw - autofs systemd rw\n\
+             3 2 0:3 / /mnt/auto/share rw - cifs //server/share rw\n",
+        );
+        assert!(may_probe_capacity(Path::new("/"), &mounts));
+        assert!(!may_probe_capacity(Path::new("/mnt/auto"), &mounts));
+        assert!(!may_probe_capacity(Path::new("/mnt/auto/share"), &mounts));
     }
 
     #[test]

@@ -257,10 +257,18 @@ impl Scanner {
         self.nvme.clear();
         #[cfg(target_os = "linux")]
         if let Ok(data) = std::fs::read_to_string("/proc/self/mountinfo") {
-            for m in crate::mounts::mountinfo::parse(&data) {
+            let records = crate::mounts::mountinfo::parse(&data);
+            let mut top = std::collections::BTreeMap::new();
+            for m in &records {
+                top.insert(m.mount_point.clone(), m);
+            }
+            for m in top.into_values() {
                 // Be conservative about secondary disks, FUSE, network and virtual mounts.
                 if matches!(m.mount_point.to_str(), Some("/" | "/home"))
                     && matches!(m.fs_type.as_str(), "ext4" | "xfs" | "btrfs" | "f2fs")
+                    && !records
+                        .iter()
+                        .any(|r| r.fs_type == "autofs" && m.mount_point.starts_with(&r.mount_point))
                 {
                     self.local.insert(m.mount_point.clone());
                     let device = format!("/sys/dev/block/{}/uevent", m.device);
@@ -270,25 +278,15 @@ impl Scanner {
                         self.nvme.insert(m.mount_point.clone());
                     }
                 }
-                self.mounts.insert(m.mount_point);
+                self.mounts.insert(m.mount_point.clone());
             }
         }
         #[cfg(windows)]
-        if let Ok(disks) = sysinfo::Disks::new_with_refreshed_list() {
-            for disk in &disks {
-                let mount = disk.mount_point().to_path_buf();
-                let fs = disk.file_system().to_string_lossy();
-                if !disk.is_removable()
-                    && matches!(disk.kind(), sysinfo::DiskKind::SSD | sysinfo::DiskKind::HDD)
-                    && (fs.eq_ignore_ascii_case("NTFS")
-                        || fs.eq_ignore_ascii_case("ReFS")
-                        || fs.eq_ignore_ascii_case("FAT32")
-                        || fs.eq_ignore_ascii_case("exFAT"))
-                {
-                    self.local.insert(mount.clone());
-                }
-                self.mounts.insert(mount);
+        for drive in cajonera_winshare::volumes::drives(false) {
+            if !drive.remote && !drive.removable {
+                self.local.insert(drive.root.clone());
             }
+            self.mounts.insert(drive.root);
         }
     }
 

@@ -84,7 +84,9 @@ const NETWORK_FS: &[&str] = &[
     "sshfs",
     "fuse.sshfs",
     "davfs",
+    "davfs2",
     "fuse.davfs2",
+    "fuse.davfs",
     "9p",
     "afs",
     "ceph",
@@ -169,7 +171,12 @@ pub fn under(mount_point: &Path, dirs: &[&str]) -> bool {
 pub fn classify(record: &MountRecord) -> MountClass {
     let fs = record.fs_type.as_str();
 
-    if NETWORK_FS.contains(&fs) {
+    if NETWORK_FS.contains(&fs)
+        || (fs == "fuse"
+            && (record.source.starts_with("https://")
+                || record.source.starts_with("http://")
+                || record.source.starts_with("davfs")))
+    {
         return MountClass::NetworkShare;
     }
 
@@ -209,13 +216,31 @@ pub fn is_user_facing(record: &MountRecord) -> bool {
     )
 }
 
+/// Reject any network or automount ancestor before touching a saved path.
+pub fn is_network_or_automount(path: &Path, mounts: &str) -> bool {
+    parse(mounts).iter().any(|m| {
+        path.starts_with(&m.mount_point)
+            && (m.fs_type == "autofs"
+                || m.fs_type == "fuse"
+                || m.fs_type.starts_with("fuse.")
+                || classify(m) == MountClass::NetworkShare)
+    })
+}
+
 /// Whether `path` sits on a known local filesystem according to `mounts`
 /// (the raw contents of `/proc/self/mountinfo`).
 ///
 /// Selects the longest matching mount point (last entry wins on ties) and
 /// accepts only local filesystems safe for speculative scanning/read-ahead.
 pub fn is_local_mount(path: &Path, mounts: &str) -> bool {
-    parse(mounts)
+    let records = parse(mounts);
+    if records
+        .iter()
+        .any(|m| m.fs_type == "autofs" && path.starts_with(&m.mount_point))
+    {
+        return false;
+    }
+    records
         .into_iter()
         .filter(|m| path.starts_with(&m.mount_point))
         .max_by_key(|m| m.mount_point.as_os_str().len())
@@ -230,7 +255,7 @@ pub fn is_local_mount(path: &Path, mounts: &str) -> bool {
 /// User-facing mounts, one per mount point (the last, topmost entry wins) and sorted.
 pub fn user_facing_mounts(mounts: &[MountRecord]) -> Vec<&MountRecord> {
     let mut seen: Vec<(&Path, &MountRecord)> = Vec::new();
-    for record in mounts.iter().filter(|m| is_user_facing(m)) {
+    for record in mounts {
         match seen
             .iter_mut()
             .find(|(path, _)| *path == record.mount_point.as_path())
@@ -240,7 +265,10 @@ pub fn user_facing_mounts(mounts: &[MountRecord]) -> Vec<&MountRecord> {
         }
     }
     seen.sort_by(|a, b| a.0.cmp(b.0));
-    seen.into_iter().map(|(_, record)| record).collect()
+    seen.into_iter()
+        .map(|(_, record)| record)
+        .filter(|record| is_user_facing(record))
+        .collect()
 }
 
 #[cfg(test)]
@@ -396,10 +424,36 @@ mod tests {
     }
 
     #[test]
+    fn hidden_topmost_mount_hides_the_underlying_local_mount() {
+        let mounts = parse(
+            "1 1 8:1 / /mnt/x rw - ext4 /dev/sda1 rw\n2 1 0:2 / /mnt/x rw - cifs //server/share rw\n",
+        );
+        assert!(user_facing_mounts(&mounts).is_empty());
+    }
+
+    #[test]
     fn escaped_mount_points_round_trip() {
         let mounts = parse("1 1 8:1 / /run/media/me/My\\040Disk rw - exfat /dev/sdc1 rw\n");
         assert_eq!(mounts[0].mount_point, Path::new("/run/media/me/My Disk"));
         assert!(is_user_facing(&mounts[0]));
+    }
+
+    #[test]
+    fn saved_network_and_automount_paths_are_classified_without_opening_them() {
+        let mounts = "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:7 / /mnt/auto rw - autofs systemd rw\n3 1 0:8 / /mnt/nas rw - nfs host:/x rw\n4 1 0:9 / /mnt/unknown rw - fuse.some-client unknown rw";
+        assert!(!is_network_or_automount(Path::new("/home/user"), mounts));
+        assert!(is_network_or_automount(
+            Path::new("/mnt/auto/inactive"),
+            mounts
+        ));
+        assert!(is_network_or_automount(
+            Path::new("/mnt/nas/folder"),
+            mounts
+        ));
+        assert!(is_network_or_automount(
+            Path::new("/mnt/unknown/path"),
+            mounts
+        ));
     }
 
     #[test]

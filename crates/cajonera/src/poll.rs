@@ -207,7 +207,11 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         state.install_journal_recovery(recovery);
     }
     for issue in outcome.report {
-        state.push_toast(ToastLevel::Warning, issue.to_string());
+        if let cajonera_core::session::RestoreIssue::DeferredNetwork { original, .. } = &issue {
+            state.startup_deferred_paths.insert(original.clone());
+        } else {
+            state.push_toast(ToastLevel::Warning, issue.to_string());
+        }
     }
     state.workspace = outcome.workspace;
     state.shell.sidebar = places;
@@ -489,6 +493,11 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 files.finish_stream();
             }
             crate::folder_sizes::remember(state, pane, stats);
+            if let Some((pending_generation, path)) = state.pending_recent.remove(&pane)
+                && pending_generation == generation
+            {
+                crate::views::shell::tags::record_recent(state, &path);
+            }
             if !refreshing {
                 state.refresh_pane_content(pane);
             }
@@ -511,6 +520,13 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             generation,
             error,
         } => {
+            if state
+                .pending_recent
+                .get(&pane)
+                .is_some_and(|(pending, _)| *pending == generation)
+            {
+                state.pending_recent.remove(&pane);
+            }
             if state.pane_generations.get(&pane) != Some(&generation) {
                 return false;
             }
@@ -1104,19 +1120,32 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
     state.volumes = volumes.to_vec();
     let sidebar_cfg = state.config.as_ref().map(|file| &file.config().sidebar);
     let show_hidden_devices = sidebar_cfg.is_some_and(|cfg| cfg.show_hidden_devices);
-    let mut rows: Vec<SidebarRowView> = volumes
+    let mut rows: Vec<(bool, SidebarRowView)> = volumes
         .iter()
         .filter_map(|volume| {
-            let icon_key = crate::views::shell::icon_overrides::device_icon_key(
-                volume.uuid.as_deref(),
-                &volume.mount_point,
-            );
+            let network = cajonera_core::mounts::network::is_network(volume);
+            if network
+                && state.kdeconnect_devices.iter().any(|device| {
+                    device.has_sftp
+                        && device.sftp_mount_point.as_deref() == Some(volume.mount_point.as_path())
+                })
+            {
+                return None;
+            }
+            let icon_key = if network {
+                cajonera_core::mounts::network::preference_key(&volume.mount_point)
+            } else {
+                crate::views::shell::icon_overrides::device_icon_key(
+                    volume.uuid.as_deref(),
+                    &volume.mount_point,
+                )
+            };
             let is_hidden = sidebar_cfg.is_some_and(|cfg| cfg.is_device_hidden(&icon_key));
             if is_hidden && !show_hidden_devices {
                 return None;
             }
-            let capacity_ratio = match (volume.free_bytes, volume.total_bytes) {
-                (Some(free), Some(total)) if total > 0 => {
+            let capacity_ratio = match (network, volume.free_bytes, volume.total_bytes) {
+                (false, Some(free), Some(total)) if total > 0 => {
                     let used = total.saturating_sub(free) as f32 / total as f32;
                     Some(used.clamp(0.0, 1.0))
                 }
@@ -1125,32 +1154,58 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             let custom_icon =
                 crate::views::shell::icon_overrides::load_override_pixels(state, &icon_key)
                     .map(crate::views::sidebar::RowIcon);
-            Some(SidebarRowView {
-                id: volume.mount_point.display().to_string(),
-                label: if volume.label.trim().is_empty() {
-                    volume.mount_point.display().to_string()
-                } else {
-                    volume.label.clone()
+            Some((
+                network,
+                SidebarRowView {
+                    id: volume.mount_point.display().to_string(),
+                    label: if volume.label.trim().is_empty() {
+                        volume.mount_point.display().to_string()
+                    } else {
+                        volume.label.clone()
+                    },
+                    glyph: if network {
+                        SidebarGlyph::Network
+                    } else {
+                        SidebarGlyph::Drive
+                    },
+                    ejectable: !network && volume.removable,
+                    disabled: volume.fs_type.as_deref()
+                        == Some(cajonera_core::mounts::network::PENDING),
+                    detail: if volume.fs_type.as_deref()
+                        == Some(cajonera_core::mounts::network::PENDING)
+                    {
+                        Some(i18n::t("nav.network.inactive"))
+                    } else if network {
+                        None
+                    } else {
+                        volume.free_bytes.map(i18n::size)
+                    },
+                    custom_icon,
+                    icon_key: Some(icon_key),
+                    device_source: volume.source.clone(),
+                    capacity_ratio,
+                    hidden_dimmed: is_hidden,
+                    ..SidebarRowView::default()
                 },
-                glyph: SidebarGlyph::Drive,
-                ejectable: volume.removable,
-                detail: volume.free_bytes.map(i18n::size),
-                custom_icon,
-                icon_key: Some(icon_key),
-                device_source: volume.source.clone(),
-                capacity_ratio,
-                hidden_dimmed: is_hidden,
-                ..SidebarRowView::default()
-            })
+            ))
         })
         .collect();
-    rows.extend(crate::views::shell::kdeconnect::sidebar_rows(state));
+    let mut network_rows = Vec::new();
+    let mut device_rows = Vec::new();
+    for (network, row) in rows.drain(..) {
+        if network {
+            network_rows.push(row);
+        } else {
+            device_rows.push(row);
+        }
+    }
+    device_rows.extend(crate::views::shell::kdeconnect::sidebar_rows(state));
     state
         .shell
         .sidebar
         .sections
-        .retain(|section| section.id != "devices");
-    if !rows.is_empty() {
+        .retain(|section| section.id != "devices" && section.id != "network");
+    if !device_rows.is_empty() {
         let icon = crate::views::shell::sidebar_sections::resolved_view_icon(state, "devices");
         let color = crate::views::shell::sidebar_sections::section_color(state, "devices");
         let hidden = crate::views::shell::sidebar_sections::is_view_hidden(state, "devices");
@@ -1162,12 +1217,24 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             color,
             hidden,
             collapsed,
-            rows,
+            rows: device_rows,
         });
-        crate::views::shell::sidebar_sections::apply_section_order(state);
     }
-    if let Some(volume) = volumes.iter().find(|volume| volume.total_bytes.is_some())
-        && let (Some(free), Some(total)) = (volume.free_bytes, volume.total_bytes)
+    if !network_rows.is_empty() {
+        state.shell.sidebar.sections.push(SidebarSectionView {
+            id: "network".to_owned(),
+            title: i18n::t("nav.sidebar.network"),
+            icon: crate::views::shell::sidebar_sections::resolved_view_icon(state, "network"),
+            color: crate::views::shell::sidebar_sections::section_color(state, "network"),
+            hidden: crate::views::shell::sidebar_sections::is_view_hidden(state, "network"),
+            collapsed: crate::views::shell::sidebar_sections::is_view_collapsed(state, "network"),
+            rows: network_rows,
+        });
+    }
+    crate::views::shell::sidebar_sections::apply_section_order(state);
+    if let Some(volume) = volumes.iter().find(|volume| {
+        !cajonera_core::mounts::network::is_network(volume) && volume.total_bytes.is_some()
+    }) && let (Some(free), Some(total)) = (volume.free_bytes, volume.total_bytes)
     {
         state.shell.sidebar.capacity = Some(CapacityHint { free, total });
     }
@@ -2112,5 +2179,147 @@ mod tests {
             section.rows[1].icon_key.as_deref(),
             Some("mount:/run/media/me/TMP")
         );
+    }
+    #[test]
+    fn network_rows_are_separate_and_honor_visibility_preferences() {
+        let local = cajonera_core::Volume {
+            id: "/".into(),
+            label: "Local".into(),
+            mount_point: "/".into(),
+            fs_type: Some("ext4".into()),
+            total_bytes: Some(100),
+            free_bytes: Some(50),
+            removable: false,
+            uuid: None,
+            source: None,
+        };
+        let network = cajonera_core::Volume {
+            id: "/mnt/nas".into(),
+            label: "nas".into(),
+            mount_point: "/mnt/nas".into(),
+            fs_type: Some("cifs".into()),
+            total_bytes: None,
+            free_bytes: None,
+            removable: false,
+            uuid: None,
+            source: None,
+        };
+        let mut state = AppState {
+            config: Some(ConfigFile::from_source(
+                std::env::temp_dir().join("network-ui-config.toml"),
+                "",
+            )),
+            ..AppState::default()
+        };
+        apply_volumes(&mut state, &[local.clone(), network.clone()]);
+        let section = state
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .find(|s| s.id == "network")
+            .unwrap();
+        assert_eq!(section.rows.len(), 1);
+        assert!(!section.rows[0].ejectable);
+        assert_eq!(section.rows[0].capacity_ratio, None);
+        assert_eq!(section.rows[0].glyph, SidebarGlyph::Network);
+        assert!(!section.rows[0].disabled);
+        let mut pending = network.clone();
+        pending.fs_type = Some(cajonera_core::mounts::network::PENDING.into());
+        apply_volumes(&mut state, &[local.clone(), pending]);
+        let row = &state
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .find(|s| s.id == "network")
+            .unwrap()
+            .rows[0];
+        assert!(row.disabled);
+        assert_eq!(row.detail, Some(i18n::t("nav.network.inactive")));
+        assert!(
+            state
+                .shell
+                .sidebar
+                .sections
+                .iter()
+                .any(|s| s.id == "devices")
+        );
+        state
+            .config
+            .as_mut()
+            .unwrap()
+            .config_mut()
+            .sidebar
+            .hide_device("mount:/mnt/nas");
+        apply_volumes(&mut state, &[local.clone(), network.clone()]);
+        assert!(
+            !state
+                .shell
+                .sidebar
+                .sections
+                .iter()
+                .any(|s| s.id == "network")
+        );
+        state
+            .config
+            .as_mut()
+            .unwrap()
+            .config_mut()
+            .sidebar
+            .set_show_hidden_devices(true);
+        apply_volumes(&mut state, &[local, network]);
+        let section = state
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .find(|s| s.id == "network")
+            .unwrap();
+        assert!(section.rows[0].hidden_dimmed);
+        apply_volumes(&mut state, &[]);
+        assert!(
+            !state
+                .shell
+                .sidebar
+                .sections
+                .iter()
+                .any(|s| s.id == "network")
+        );
+    }
+    #[test]
+    fn navigation_records_recents_only_after_a_successful_listing() {
+        let mut state = state_with_pane();
+        let pane = state.active_pane_id().unwrap();
+        let missing = std::env::temp_dir().join("cajonera-unavailable-network-fixture");
+        state.navigate(missing.display().to_string());
+        let generation = state.pane_generations[&pane];
+        assert!(state.tags.recents.paths().is_empty());
+        assert!(state.pending_recent.contains_key(&pane));
+        apply_event(
+            &mut state,
+            UiEvent::ListingDone {
+                pane,
+                generation,
+                stats: Default::default(),
+            },
+        );
+        assert_eq!(state.tags.recents.paths(), &[missing]);
+        assert!(!state.pending_recent.contains_key(&pane));
+    }
+    #[test]
+    fn restored_network_pane_waits_for_explicit_retry() {
+        let mut state = state_with_pane();
+        let pane = state.active_pane_id().unwrap();
+        let path = PathBuf::from("/mnt/offline");
+        state.pane_generations.clear();
+        state.startup_deferred_paths.insert(path.clone());
+        state.pane_mut(pane).unwrap().nav.current = path.clone();
+        state.activate_visible_panes();
+        assert!(state.deferred_network_panes.contains(&pane));
+        assert_eq!(state.pane(pane).unwrap().dir.state, ListingState::Failed);
+        state.start_listing(pane, path);
+        assert!(!state.deferred_network_panes.contains(&pane));
+        assert_eq!(state.pane(pane).unwrap().dir.state, ListingState::Loading);
     }
 }

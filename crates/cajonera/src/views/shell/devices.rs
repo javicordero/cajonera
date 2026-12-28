@@ -28,6 +28,8 @@ pub(crate) struct DeviceMenuData {
     pub removable: bool,
     /// Whether the device is currently mounted (unmounted offers mount).
     pub mounted: bool,
+    /// Network locations have no block-device actions.
+    pub network: bool,
 }
 
 /// Open the device row menu (Open, icon, mount actions, properties).
@@ -58,21 +60,22 @@ pub(crate) fn open_device_menu(
         );
     }
     items.push(MenuItemView::separator());
-    if !data.mounted {
+    if !data.network && !data.mounted {
         items.push(
             MenuItemView::new("mount", t("nav.device.mount"))
                 .action(MenuCmd::MountDevice)
                 .target(mount.clone()),
         );
     }
-    if mount != std::path::Path::new("/") {
+    if !data.network && mount != std::path::Path::new("/") {
         items.push(
             MenuItemView::new("unmount", t("nav.device.unmount"))
                 .action(MenuCmd::UnmountDevice)
                 .target(mount.clone()),
         );
     }
-    if data.removable
+    if !data.network
+        && data.removable
         && let Some(source) = &data.source
     {
         items.push(
@@ -99,12 +102,14 @@ pub(crate) fn open_device_menu(
                 .arg(data.icon_key.clone()),
         );
     }
-    items.push(MenuItemView::separator());
-    items.push(
-        MenuItemView::new("properties", t("ops.properties"))
-            .action(MenuCmd::VolumeProperties)
-            .target(mount),
-    );
+    if !data.network {
+        items.push(MenuItemView::separator());
+        items.push(
+            MenuItemView::new("properties", t("ops.properties"))
+                .action(MenuCmd::VolumeProperties)
+                .target(mount),
+        );
+    }
     let menu = MenuView { title: None, items };
     tx.focus_when_shown("menu/open", true);
     s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
@@ -244,4 +249,36 @@ pub(crate) fn run_ejects(s: &mut AppState, targets: Vec<PathBuf>) {
         }
         Ok(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_menu_never_offers_block_actions_or_properties() {
+        let mut state = AppState::default();
+        let mut tx = Tx::default();
+        open_device_menu(
+            &mut state,
+            DeviceMenuData {
+                mount_point: "/mnt/offline".into(),
+                source: Some("/dev/example".into()),
+                icon_key: "mount:/mnt/offline".into(),
+                removable: true,
+                mounted: false,
+                network: true,
+            },
+            (0.0, 0.0),
+            "test".into(),
+            &mut tx,
+        );
+        let menu = state.shell.overlays.menu.as_ref().unwrap();
+        let keys: Vec<_> = menu.items.iter().map(|item| item.key.as_str()).collect();
+        assert!(keys.contains(&"open"));
+        assert!(keys.contains(&"change-icon"));
+        for forbidden in ["mount", "unmount", "eject", "properties"] {
+            assert!(!keys.contains(&forbidden));
+        }
+    }
 }

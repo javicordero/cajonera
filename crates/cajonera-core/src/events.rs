@@ -276,7 +276,7 @@ impl ThumbClass {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Volume {
     pub id: String,
     pub label: String,

@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use cajonera_core::ToastLevel;
 use cajonera_core::config::sidebar::{
     BOOKMARKS_SECTION_ID, CUSTOM_SECTION_PREFIX, DEFAULT_BOOKMARKS_ICON, DEFAULT_DEVICES_ICON,
-    DEFAULT_RECENTS_ICON, DEFAULT_TAGS_ICON, DEVICES_SECTION_ID, FAVORITES_SECTION_ID,
-    RECENTS_SECTION_ID, SidebarDensity, SidebarSectionConfig, TAGS_SECTION_ID,
+    DEFAULT_NETWORK_ICON, DEFAULT_RECENTS_ICON, DEFAULT_TAGS_ICON, DEVICES_SECTION_ID,
+    FAVORITES_SECTION_ID, NETWORK_SECTION_ID, RECENTS_SECTION_ID, SidebarDensity,
+    SidebarSectionConfig, TAGS_SECTION_ID,
 };
 use rune::Tx;
 
@@ -265,6 +266,7 @@ pub(crate) fn resolved_view_icon(s: &AppState, view_id: &str) -> Option<String> 
     match view_id {
         BOOKMARKS_SECTION_ID => Some(DEFAULT_BOOKMARKS_ICON.to_owned()),
         DEVICES_SECTION_ID => Some(DEFAULT_DEVICES_ICON.to_owned()),
+        NETWORK_SECTION_ID => Some(DEFAULT_NETWORK_ICON.to_owned()),
         TAGS_SECTION_ID => Some(DEFAULT_TAGS_ICON.to_owned()),
         RECENTS_SECTION_ID => Some(DEFAULT_RECENTS_ICON.to_owned()),
         _ => None,
@@ -691,13 +693,22 @@ pub(crate) fn unhide_device(s: &mut AppState, key: &str) -> bool {
 
 /// Pin every folder in `paths` into custom section `raw` (external OS drop).
 pub(crate) fn add_folders(s: &mut AppState, raw: &str, paths: &[PathBuf]) {
+    // Do not probe a network target merely to validate an external drop.
+    let local_paths: Vec<_> = paths
+        .iter()
+        .filter(|path| {
+            !s.volumes
+                .iter()
+                .any(|volume| cajonera_core::mounts::network::contains_path(volume, path))
+        })
+        .collect();
     let Some(file) = s.config.as_mut() else {
         s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
     let previous = file.config().sidebar.clone();
     let mut changed = false;
-    for path in paths.iter().filter(|path| path.is_dir()) {
+    for path in local_paths.into_iter().filter(|path| path.is_dir()) {
         changed |= file.config_mut().sidebar.add_path(raw, path);
     }
     if !changed {
@@ -1019,7 +1030,11 @@ pub(crate) fn apply_section_order(s: &mut AppState) {
     for sec in &mut s.shell.sidebar.sections {
         if matches!(
             sec.id.as_str(),
-            BOOKMARKS_SECTION_ID | DEVICES_SECTION_ID | TAGS_SECTION_ID | RECENTS_SECTION_ID
+            BOOKMARKS_SECTION_ID
+                | DEVICES_SECTION_ID
+                | NETWORK_SECTION_ID
+                | TAGS_SECTION_ID
+                | RECENTS_SECTION_ID
         ) {
             if let Some(c) = &cfg {
                 sec.icon = c.resolved_icon(&sec.id);
@@ -1030,6 +1045,7 @@ pub(crate) fn apply_section_order(s: &mut AppState) {
                 sec.icon = match sec.id.as_str() {
                     BOOKMARKS_SECTION_ID => Some(DEFAULT_BOOKMARKS_ICON.to_owned()),
                     DEVICES_SECTION_ID => Some(DEFAULT_DEVICES_ICON.to_owned()),
+                    NETWORK_SECTION_ID => Some(DEFAULT_NETWORK_ICON.to_owned()),
                     TAGS_SECTION_ID => Some(DEFAULT_TAGS_ICON.to_owned()),
                     RECENTS_SECTION_ID => Some(DEFAULT_RECENTS_ICON.to_owned()),
                     _ => None,
@@ -1078,7 +1094,11 @@ pub(crate) fn rebuild_sections(s: &mut AppState) {
     sections.retain(|sec| !is_custom_id(&sec.id) && sec.id != FAVORITES_SECTION_ID);
     let insert_at = sections
         .iter()
-        .position(|sec| sec.id == BOOKMARKS_SECTION_ID || sec.id == DEVICES_SECTION_ID)
+        .position(|sec| {
+            sec.id == BOOKMARKS_SECTION_ID
+                || sec.id == DEVICES_SECTION_ID
+                || sec.id == NETWORK_SECTION_ID
+        })
         .unwrap_or(sections.len());
     let tail = sections.split_off(insert_at);
     sections.append(&mut custom_views);
@@ -2004,6 +2024,7 @@ mod tests {
                 "custom:favorites",
                 "bookmarks",
                 "devices",
+                "network",
                 "tags",
                 "recents"
             ]

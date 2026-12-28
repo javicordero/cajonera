@@ -586,6 +586,29 @@ fn shutdown_is_clean_and_idempotent() {
     joiner.join().expect("shutdown thread");
 }
 
+/// Start with an absent share, mount it, then unmount it. Only the initial
+/// snapshot is requested by the client. Subsequent updates must be automatic.
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+#[ignore = "requires an external mount/unmount cycle at CAJONERA_TEST_SHARE"]
+fn native_network_mount_cycle() {
+    let path = std::path::PathBuf::from(std::env::var_os("CAJONERA_TEST_SHARE").unwrap());
+    let core = start();
+    core.commands.send(Command::RefreshVolumes).unwrap();
+    for present in [false, true, false] {
+        let expected = |event: &UiEvent| {
+            matches!(event, UiEvent::VolumesChanged(rows)
+            if rows.iter().any(|row| row.mount_point == path && crate::mounts::network::is_network(row)) == present)
+        };
+        let events = collect_until(&core.events, std::time::Duration::from_secs(15), expected);
+        assert!(
+            events.iter().any(expected),
+            "expected network presence {present}"
+        );
+        println!("network present: {present}");
+    }
+}
+
 #[test]
 fn volumes_refresh_reports_a_snapshot() {
     let core = start();

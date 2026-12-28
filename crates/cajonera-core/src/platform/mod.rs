@@ -64,21 +64,7 @@ pub fn volumes() -> Vec<Volume> {
 
 #[cfg(windows)]
 fn drive_letter_fallback() -> Vec<Volume> {
-    ('A'..='Z')
-        .map(|letter| format!("{letter}:\\"))
-        .filter(|root| Path::new(root).exists())
-        .map(|root| Volume {
-            id: root.trim_end_matches('\\').to_owned(),
-            label: root.clone(),
-            mount_point: PathBuf::from(&root),
-            fs_type: None,
-            total_bytes: None,
-            free_bytes: None,
-            removable: false,
-            uuid: None,
-            source: None,
-        })
-        .collect()
+    crate::mounts::windows_local_snapshot()
 }
 
 #[cfg(not(windows))]

@@ -390,3 +390,7 @@ mod imp {
         }
     }
 }
+
+/// Network and drive metadata from Win32, isolated from the safe core.
+#[cfg(windows)]
+pub mod volumes;

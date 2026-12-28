@@ -479,6 +479,12 @@ pub struct AppState {
     pub generations: GenerationSource,
     /// Generation of the latest listing requested per pane.
     pub pane_generations: HashMap<PaneId, Generation>,
+    /// Record a navigation only after the listing succeeds.
+    pub pending_recent: HashMap<PaneId, (Generation, PathBuf)>,
+    /// Saved network paths held unopened during the initial projection.
+    pub startup_deferred_paths: HashSet<PathBuf>,
+    /// Panes waiting for an explicit retry of a restored network location.
+    pub deferred_network_panes: HashSet<PaneId>,
     /// Panes with watcher events waiting for one coalesced re-listing.
     pub dirty_panes: HashSet<PaneId>,
     /// Hidden files are listed. Every change goes through [`Self::set_show_hidden`],
@@ -812,6 +818,8 @@ impl AppState {
     /// Start one listing generation for \`pane\` and subscribe the watcher to it.
     pub fn start_listing(&mut self, pane: PaneId, path: PathBuf) {
         let generation = self.generations.next();
+        self.pending_recent.remove(&pane);
+        let deferred_network = self.deferred_network_panes.remove(&pane);
         self.pane_generations.insert(pane, generation);
         self.dirty_panes.remove(&pane);
 
@@ -849,9 +857,11 @@ impl AppState {
         if let Some(state) = self.pane_mut(pane) {
             state.dir.path = path.clone();
             state.dir.generation = generation;
-            if switched {
+            if switched || state.dir.state == ListingState::Failed {
                 state.dir.state = ListingState::Loading;
-                state.dir.stats = Default::default();
+                if switched {
+                    state.dir.stats = Default::default();
+                }
             }
             state.dir.error = None;
             state.dir.show_hidden = show_hidden;
@@ -861,7 +871,21 @@ impl AppState {
             path: path.clone(),
             generation,
         });
-        self.send(Command::WatchDir { pane, path });
+        // Network paths may block a watcher or its fallback scans indefinitely.
+        // Listing was explicitly requested; do not start a background watcher.
+        let network = deferred_network
+            || self
+                .startup_deferred_paths
+                .iter()
+                .any(|saved| path.starts_with(saved))
+            || self
+                .volumes
+                .iter()
+                .any(|volume| cajonera_core::mounts::network::contains_path(volume, &path));
+        self.send(Command::WatchDir {
+            pane,
+            path: if network { PathBuf::new() } else { path },
+        });
         self.refresh_pane_content(pane);
     }
 
@@ -984,6 +1008,8 @@ impl AppState {
                 path: PathBuf::new(),
             });
             self.pane_generations.remove(&pane);
+            self.pending_recent.remove(&pane);
+            self.deferred_network_panes.remove(&pane);
             self.dirty_panes.remove(&pane);
             if let Some(files) = self.files.get_mut(&pane) {
                 files.suspend();
@@ -999,7 +1025,20 @@ impl AppState {
                 .map(|state| state.nav.current.clone())
                 .unwrap_or_default();
             self.ensure_history(pane);
-            self.start_listing(pane, path);
+            if self.startup != Startup::Ready && self.startup_deferred_paths.contains(&path) {
+                let generation = self.generations.next();
+                self.pane_generations.insert(pane, generation);
+                self.deferred_network_panes.insert(pane);
+                self.mount_files_pane(pane)
+                    .change_directory(path, Vec::new());
+                if let Some(state) = self.pane_mut(pane) {
+                    state.dir.state = ListingState::Failed;
+                    state.dir.error = None;
+                }
+                self.refresh_pane_content(pane);
+            } else {
+                self.start_listing(pane, path);
+            }
         }
     }
 
@@ -1319,7 +1358,11 @@ impl AppState {
             .files
             .get(&pane)
             .map_or(0, |files| files.entries().len());
-        let error = state.dir.error.as_ref().map(ToString::to_string);
+        let error = if self.deferred_network_panes.contains(&pane) {
+            Some(crate::i18n::t("nav.network.deferred"))
+        } else {
+            state.dir.error.as_ref().map(ToString::to_string)
+        };
         let listing = match state.dir.state {
             ListingState::Loading => ListingUi::Loading,
             ListingState::Streaming | ListingState::Complete => ListingUi::Ready,
@@ -2391,9 +2434,9 @@ impl AppState {
         let dir = PathBuf::from(&path);
         if let Some(pane) = self.active_pane_id() {
             self.open_path(pane, dir.clone(), true);
-        }
-        if dir.is_dir() {
-            crate::views::shell::tags::record_recent(self, &dir);
+            if let Some(generation) = self.pane_generations.get(&pane).copied() {
+                self.pending_recent.insert(pane, (generation, dir));
+            }
         }
     }
 
@@ -2498,6 +2541,8 @@ impl AppState {
             });
             self.histories.remove(&pane);
             self.pane_generations.remove(&pane);
+            self.pending_recent.remove(&pane);
+            self.deferred_network_panes.remove(&pane);
             self.dirty_panes.remove(&pane);
             self.files.remove(&pane);
         }
@@ -2756,7 +2801,8 @@ impl AppState {
             });
             self.histories.remove(&pane);
             self.pane_generations.remove(&pane);
-
+            self.pending_recent.remove(&pane);
+            self.deferred_network_panes.remove(&pane);
             self.files.remove(&pane);
         }
         if self.workspace.is_empty() {

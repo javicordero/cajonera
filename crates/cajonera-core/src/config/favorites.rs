@@ -1,9 +1,9 @@
 //! The user's pinned sidebar folders (`[favorites]` in `config.toml`).
 //!
 //! Cajonera keeps its own list: absolute folder paths in insertion order,
-//! deduplicated by canonical path when the folder exists and by lexical
-//! normalization otherwise, so a symlink and its target are the same favorite
-//! while a pinned path that no longer exists is kept verbatim.
+//! deduplicated by a safely resolved local path where possible and by lexical
+//! normalization otherwise. Network and automount paths are never opened just
+//! to compare favorites.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -37,7 +37,7 @@ impl Favorites {
         &self.paths
     }
 
-    /// Whether `path` is pinned, comparing canonical paths when they exist.
+    /// Whether `path` is pinned, resolving safe local paths when possible.
     pub fn contains(&self, path: &Path) -> bool {
         self.paths.iter().any(|pinned| same_path(pinned, path))
     }
@@ -51,7 +51,8 @@ impl Favorites {
         let Some(normalized) = normalize_absolute(path) else {
             return false;
         };
-        if let Ok(metadata) = fs::metadata(&normalized)
+        if let Some(local) = safe_dedup_key(&normalized)
+            && let Ok(metadata) = fs::metadata(local)
             && !metadata.is_dir()
         {
             return false;
@@ -63,7 +64,7 @@ impl Favorites {
         true
     }
 
-    /// Unpin `path` (by canonical or normalized equality); returns whether it changed.
+    /// Unpin `path` (by safely resolved or normalized equality).
     pub fn remove(&mut self, path: &Path) -> bool {
         let before = self.paths.len();
         self.paths.retain(|pinned| !same_path(pinned, path));
@@ -102,18 +103,63 @@ pub fn normalize_absolute(path: &Path) -> Option<PathBuf> {
     Some(normalized)
 }
 
-/// Equality by raw path, falling back to canonical paths when both sides
-/// exist (so a symlink and its target compare equal) and to lexical
-/// normalization when they do not.
+/// Compare lexically first, then resolve local symlinks without entering an
+/// unknown, network or automount filesystem.
 pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     left == right
-        || dedup_key(left) == dedup_key(right)
-        || normalize_absolute(left) == normalize_absolute(right)
+        || normalize_absolute(left)
+            .zip(normalize_absolute(right))
+            .is_some_and(|(a, b)| a == b)
+        || safe_dedup_key(left)
+            .zip(safe_dedup_key(right))
+            .is_some_and(|(a, b)| a == b)
 }
 
-fn dedup_key(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .unwrap_or_else(|_| normalize_absolute(path).unwrap_or_else(|| path.to_path_buf()))
+pub(crate) fn safe_dedup_key(path: &Path) -> Option<PathBuf> {
+    safe_dedup_key_with(path, crate::mounts::is_local_filesystem)
+}
+
+fn safe_dedup_key_with(path: &Path, mut is_safe: impl FnMut(&Path) -> bool) -> Option<PathBuf> {
+    let mut path = normalize_absolute(path)?;
+    for _ in 0..32 {
+        let mut current = PathBuf::new();
+        let mut redirected = None;
+        for component in path.components() {
+            current.push(component.as_os_str());
+            // A Windows drive prefix is not absolute until its root follows.
+            if !current.is_absolute() {
+                continue;
+            }
+            if !is_safe(&current) {
+                return None;
+            }
+            let metadata = fs::symlink_metadata(&current).ok()?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                // Junctions and other reparse points can redirect to a share.
+                if metadata.file_attributes() & 0x400 != 0 {
+                    return None;
+                }
+            }
+            if metadata.file_type().is_symlink() {
+                let target = fs::read_link(&current).ok()?;
+                let mut next = if target.is_absolute() {
+                    target
+                } else {
+                    current.parent()?.join(target)
+                };
+                next.push(path.strip_prefix(&current).ok()?);
+                redirected = Some(normalize_absolute(&next)?);
+                break;
+            }
+        }
+        match redirected {
+            Some(next) => path = next,
+            None => return Some(path),
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -190,8 +236,30 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn resolving_a_favorite_stops_before_a_network_symlink_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("share");
+        std::os::unix::fs::symlink("/unavailable-nas", &link).unwrap();
+        let mut visited_target = false;
+        let result = safe_dedup_key_with(&link, |path| {
+            if path == Path::new("/unavailable-nas") {
+                visited_target = true;
+                false
+            } else {
+                true
+            }
+        });
+        assert_eq!(result, None);
+        assert!(visited_target);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn symlink_and_target_are_the_same_favorite() {
         let dir = tempfile::tempdir().unwrap();
+        if !crate::mounts::is_local_filesystem(dir.path()) {
+            return;
+        }
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(dir.path(), &link).unwrap();
         let mut favorites = Favorites::default();

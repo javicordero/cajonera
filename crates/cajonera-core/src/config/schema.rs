@@ -69,6 +69,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "bottom_order",
             "bookmarks",
             "devices",
+            "network",
             "tags",
             "recents",
             "background_color",
@@ -731,6 +732,7 @@ fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConf
     let initialized = take_bool(section, "initialized", "sidebar.initialized", false, issues);
     let bookmarks = take_builtin_sidebar_section(section, "bookmarks", false, issues);
     let devices = take_builtin_sidebar_section(section, "devices", false, issues);
+    let network = take_builtin_sidebar_section(section, "network", false, issues);
     let tags = take_builtin_sidebar_section(section, "tags", true, issues);
     let recents = take_builtin_sidebar_section(section, "recents", true, issues);
     let bottom_order = match section.and_then(|table| table.get("bottom_order")) {
@@ -993,6 +995,7 @@ fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConf
     cfg.bottom_order = bottom_order;
     cfg.bookmarks = bookmarks;
     cfg.devices = devices;
+    cfg.network = network;
     cfg.tags = tags;
     cfg.recents = recents;
     cfg.background_color = background_color;
@@ -1536,6 +1539,10 @@ show_dividers = true
 density = "icons_only"
 hidden_devices = ["UUID-1", "UUID-1", "  /mnt/data  "]
 
+[sidebar.network]
+hidden = true
+icon = "cloud"
+
 [sidebar.tags]
 hidden = false
 icon = "tag"
@@ -1558,6 +1565,8 @@ collapsed = true
         assert!(config.sidebar.show_dividers);
         assert_eq!(config.sidebar.density, SidebarDensity::IconsOnly);
         assert_eq!(config.sidebar.hidden_devices, ["UUID-1", "/mnt/data"]);
+        assert!(config.sidebar.network.hidden);
+        assert_eq!(config.sidebar.network.icon.as_deref(), Some("cloud"));
         assert!(!config.sidebar.tags.hidden);
         assert_eq!(config.sidebar.tags.color.as_deref(), Some("#FF5500"));
         assert!(!config.sidebar.recents.hidden);

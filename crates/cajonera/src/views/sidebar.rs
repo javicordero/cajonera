@@ -21,6 +21,8 @@ pub enum SidebarGlyph {
     Folder,
     /// A mounted device.
     Drive,
+    /// A network location.
+    Network,
     /// Free Up Space (Smart Clean).
     Clean,
     /// The trash.
@@ -37,6 +39,7 @@ impl SidebarGlyph {
         match self {
             Self::Folder => &icons::FOLDER,
             Self::Drive => &icons::DRIVE,
+            Self::Network => &rune_settings::GLOBE,
             Self::Clean => &icons::CLEAN,
             Self::Trash => &icons::TRASH,
             Self::Bookmark | Self::BookmarkCollection => &icons::BOOKMARK,
@@ -1472,7 +1475,7 @@ fn row_view(
                 tx,
             );
         });
-    } else if section_id == "devices" {
+    } else if section_id == "devices" || section_id == "network" {
         if let Some(device_id) =
             r.id.strip_prefix(super::shell::kdeconnect::ROW_KDECONNECT_PREFIX)
         {
@@ -1499,6 +1502,7 @@ fn row_view(
                 }),
                 removable: r.ejectable,
                 mounted: !r.disabled,
+                network: section_id == "network",
             };
             let trigger = row_key;
             line = line.on_secondary_press(move |s: &mut AppState, press, tx| {

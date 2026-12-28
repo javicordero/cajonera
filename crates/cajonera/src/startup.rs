@@ -78,6 +78,13 @@ fn load(
         Some(snapshot) => session::restore(&snapshot, mode, &home),
         None => session::restore_from_toml(None, mode, &home),
     };
+    // A command-line path is an explicit request to open the location.
+    if let Some(path) = requested.as_ref().filter(|path| path.is_absolute()) {
+        outcome.report.retain(|issue| {
+            !matches!(issue,
+            session::RestoreIssue::DeferredNetwork { original, .. } if original == path)
+        });
+    }
     open_requested_folder(&mut outcome.workspace, restored, requested);
     let places = crate::views::shell::discover_sidebar();
     let kdeconnect_available = cajonera_core::kdeconnect::available();

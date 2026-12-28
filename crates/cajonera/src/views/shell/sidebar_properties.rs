@@ -202,6 +202,7 @@ fn build_layout(
         match vid {
             BOOKMARKS_SECTION_ID => t("nav.sidebar.bookmarks"),
             DEVICES_SECTION_ID => t("nav.sidebar.devices"),
+            "network" => t("nav.sidebar.network"),
             TAGS_SECTION_ID => t("nav.sidebar.tags"),
             RECENTS_SECTION_ID => t("nav.sidebar.recents"),
             CLEAN_SECTION_ID => t("nav.sidebar.clean"),

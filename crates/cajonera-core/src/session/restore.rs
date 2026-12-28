@@ -1,8 +1,8 @@
 //! Session restore: validate a parsed snapshot against the filesystem and rebuild the
 //! workspace.
 //!
-//! Restore is pure and cheap: it only stats the pane paths (never lists a directory), so
-//! it is safe to run before the first frame. Every adjustment is reported as a
+//! Restore validates local pane paths without listing directories. Network and
+//! automount paths remain unopened until the user explicitly opens them. Every adjustment is reported as a
 //! [`RestoreIssue`] instead of failing the whole session.
 //!
 //! Schema policy: the snapshot schema must match [`SessionSnapshot::SCHEMA`] exactly. A
@@ -18,7 +18,7 @@ use crate::ids::{PaneId, TabId};
 use crate::model::{
     PaneNode, PaneSnapshot, SessionSnapshot, SidebarSnapshot, TabSnapshot, ViewMode, WindowGeometry,
 };
-use crate::nav::{nearest_existing_dir, normalize_path};
+use crate::nav::normalize_path;
 
 use super::snapshot::{DEFAULT_SIDEBAR_WIDTH, ScreenBounds, sanitize_geometry, sanitize_sidebar};
 use super::store::{SessionError, snapshot_from_toml};
@@ -57,10 +57,20 @@ pub enum RestoreIssue {
         original: PathBuf,
         replacement: PathBuf,
     },
+    /// Keep a network path without opening it during startup.
+    DeferredNetwork {
+        tab: usize,
+        original: PathBuf,
+    },
     /// A hand-edited snapshot had more panes than allowed; only the focused one survived.
     PaneLimit {
         tab: usize,
         found: usize,
+    },
+    /// Home is on a network or automount path and was not opened automatically.
+    DeferredHome {
+        home: PathBuf,
+        replacement: Option<PathBuf>,
     },
     /// Home no longer exists; restore opened its nearest existing ancestor instead.
     HomeMissing {
@@ -92,10 +102,23 @@ impl fmt::Display for RestoreIssue {
                 original.display(),
                 replacement.display()
             ),
+            RestoreIssue::DeferredNetwork { original, .. } => write!(
+                f,
+                "{} was not opened automatically; select Retry to open it",
+                original.display()
+            ),
             RestoreIssue::PaneLimit { tab, found } => write!(
                 f,
                 "tab {} had {found} panes; kept the focused pane (max {MAX_PANES_PER_TAB})",
                 tab + 1
+            ),
+            RestoreIssue::DeferredHome { home, replacement } => write!(
+                f,
+                "Home {} was not opened automatically; using {}",
+                home.display(),
+                replacement
+                    .as_deref()
+                    .map_or_else(|| "no folder".to_owned(), |p| p.display().to_string())
             ),
             RestoreIssue::HomeMissing { home, replacement } => match replacement {
                 Some(replacement) => write!(
@@ -375,19 +398,34 @@ fn home_outcome(
 
 /// Home itself, its nearest existing ancestor, or the current directory, reporting when
 /// Home had to be replaced.
+fn safe_nearest_existing_dir(path: &Path) -> Option<PathBuf> {
+    normalize_path(path)
+        .ancestors()
+        .find(|candidate| !crate::mounts::is_network_or_automount(candidate) && candidate.is_dir())
+        .map(Path::to_path_buf)
+}
+
 fn resolve_home(home: &Path, report: &mut Vec<RestoreIssue>) -> Option<PathBuf> {
-    if home.is_dir() {
+    let deferred = crate::mounts::is_network_or_automount(home);
+    if !deferred && home.is_dir() {
         return Some(home.to_path_buf());
     }
-    let replacement = nearest_existing_dir(home).or_else(|| {
-        std::env::current_dir()
-            .ok()
-            .filter(|directory| directory.is_dir())
+    let replacement = safe_nearest_existing_dir(home).or_else(|| {
+        std::env::current_dir().ok().filter(|directory| {
+            !crate::mounts::is_network_or_automount(directory) && directory.is_dir()
+        })
     });
-    report.push(RestoreIssue::HomeMissing {
-        home: home.to_path_buf(),
-        replacement: replacement.clone(),
-    });
+    if deferred {
+        report.push(RestoreIssue::DeferredHome {
+            home: home.to_path_buf(),
+            replacement: replacement.clone(),
+        });
+    } else {
+        report.push(RestoreIssue::HomeMissing {
+            home: home.to_path_buf(),
+            replacement: replacement.clone(),
+        });
+    }
     replacement
 }
 
@@ -489,11 +527,30 @@ fn resolve_restore_path(
     report: &mut Vec<RestoreIssue>,
 ) -> Option<PathBuf> {
     let normalized = normalize_path(path);
+    let deferred = crate::mounts::is_network_or_automount(&normalized);
+    resolve_restore_path_classified(normalized, home, tab_index, report, deferred)
+}
+
+fn resolve_restore_path_classified(
+    normalized: PathBuf,
+    home: &Path,
+    tab_index: usize,
+    report: &mut Vec<RestoreIssue>,
+    deferred: bool,
+) -> Option<PathBuf> {
+    if deferred {
+        report.push(RestoreIssue::DeferredNetwork {
+            tab: tab_index,
+            original: normalized.clone(),
+        });
+        return Some(normalized);
+    }
     if normalized.is_dir() {
         return Some(normalized);
     }
-    let fallback =
-        nearest_existing_dir(&normalized).or_else(|| home.is_dir().then(|| home.to_path_buf()));
+    let fallback = safe_nearest_existing_dir(&normalized).or_else(|| {
+        (!crate::mounts::is_network_or_automount(home) && home.is_dir()).then(|| home.to_path_buf())
+    });
     match fallback {
         Some(replacement) => {
             report.push(RestoreIssue::MissingPath {
@@ -566,6 +623,18 @@ mod tests {
         );
         document.insert("active_tab".to_owned(), toml::Value::Integer(5));
         toml::to_string(&document).unwrap()
+    }
+
+    #[test]
+    fn deferred_network_session_path_is_preserved_without_metadata_access() {
+        let path = PathBuf::from("/nonexistent-network-location/child");
+        let mut report = Vec::new();
+        let result =
+            resolve_restore_path_classified(path.clone(), Path::new("/"), 0, &mut report, true);
+        assert_eq!(result, Some(path.clone()));
+        assert!(
+            matches!(report.as_slice(), [RestoreIssue::DeferredNetwork { original, .. }] if original == &path)
+        );
     }
 
     #[test]
