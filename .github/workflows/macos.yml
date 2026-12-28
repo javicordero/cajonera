@@ -42,6 +42,16 @@ jobs:
           xcrun --show-sdk-version
       - name: Build Cajonera
         run: cargo build --locked -p cajonera --bin cajonera
+      - name: Package native test bundle
+        run: bash packaging/macos/build.sh "target/$CARGO_BUILD_TARGET/debug/cajonera"
+      - name: Verify archive, snapshot and window presentation
+        run: bash packaging/macos/smoke.sh packaging/out/Cajonera-*-macos-*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cajonera-test-${{ matrix.target }}
+          path: packaging/out/Cajonera-*-macos-*.zip
+          if-no-files-found: error
+          retention-days: 3
       - name: Test core
         if: success() || failure()
         run: cargo test --locked -p cajonera-core -- --quiet

@@ -71,6 +71,10 @@ fn main() {
             static PRINTED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !PRINTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                #[cfg(target_os = "macos")]
+                if std::env::var_os("CAJONERA_LAUNCH_MARKS").is_some() {
+                    eprintln!("cajonera-first-frame");
+                }
                 report_launch_marks();
             }
         })
