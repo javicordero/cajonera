@@ -252,6 +252,11 @@ impl FilesState {
         std::mem::take(&mut self.visible_dirty)
     }
 
+    /// Marks the visible window dirty so the next poll rescans for missing thumbnails.
+    pub fn mark_visible_dirty(&mut self) {
+        self.visible_dirty = true;
+    }
+
     /// The thumbnail class the current view needs at `scale` DPI.
     ///
     /// The grid draws its icon slot, the table views their 20 pt row icon; the
@@ -1573,7 +1578,7 @@ impl FilesPane {
                     let grid = &self.files.grid;
                     grid.page(self.files.density)
                 }
-                ViewMode::Photos => 24,
+                ViewMode::Photos => UNMEASURED_THUMB_WINDOW,
                 ViewMode::Details => page_rows(
                     self.files.details.viewport_h,
                     self.files.density.details_row(),

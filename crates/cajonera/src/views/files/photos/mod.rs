@@ -130,9 +130,29 @@ impl PhotosState {
         changed
     }
 
-    /// Collects up to `limit` unprobed image paths from `entries`, marking them queued.
-    pub fn take_unprobed(&mut self, entries: &[FileEntry], limit: usize) -> Vec<PathBuf> {
+    /// Collects up to `limit` unprobed image paths from `entries`, prioritizing the
+    /// currently visible window so on-screen tiles settle to their real aspect ratio first.
+    pub fn take_unprobed(
+        &mut self,
+        entries: &[FileEntry],
+        visible: std::ops::Range<usize>,
+        limit: usize,
+    ) -> Vec<PathBuf> {
         let mut batch = Vec::new();
+        let len = entries.len();
+        let vis_start = visible.start.min(len);
+        let vis_end = visible.end.min(len);
+        for entry in &entries[vis_start..vis_end] {
+            if batch.len() >= limit {
+                return batch;
+            }
+            if is_photo_entry(entry)
+                && !self.aspects.contains_key(&entry.path)
+                && self.probed.insert(entry.path.clone())
+            {
+                batch.push(entry.path.clone());
+            }
+        }
         for entry in entries {
             if batch.len() >= limit {
                 break;

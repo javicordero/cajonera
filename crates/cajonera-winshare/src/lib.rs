@@ -30,7 +30,19 @@ pub fn share_paths(_paths: &[PathBuf]) -> io::Result<()> {
 /// Blocks: call it from a worker thread.
 #[cfg(windows)]
 pub fn shell_thumbnail(path: &std::path::Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
-    thumbnail::shell_thumbnail(path, max_edge)
+    thumbnail::shell_thumbnail(path, max_edge, false)
+}
+
+/// Fast-path lookup in the Windows shell thumbnail cache (`SIIGBF_INCACHEONLY`).
+///
+/// Returns immediately if Explorer/Windows already cached a thumbnail for `path`,
+/// or fails without invoking slow video/codec extractors.
+#[cfg(windows)]
+pub fn shell_thumbnail_cached(
+    path: &std::path::Path,
+    max_edge: u32,
+) -> io::Result<(u32, u32, Vec<u8>)> {
+    thumbnail::shell_thumbnail(path, max_edge, true)
 }
 
 /// The icon the shell shows for `path`, as `(width, height, straight rgba)` in a
@@ -58,19 +70,36 @@ mod thumbnail {
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::UI::Shell::{
         ExtractIconExW, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF,
-        SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY,
+        SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
     };
     use windows::core::PCWSTR;
 
-    struct Com(bool);
+    struct ComGuard(bool);
 
-    impl Drop for Com {
+    impl ComGuard {
+        fn init() -> Self {
+            // SAFETY: no reserved pointer; a failure (already MTA) is not uninitialized.
+            Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+        }
+    }
+
+    impl Drop for ComGuard {
         fn drop(&mut self) {
             if self.0 {
                 // SAFETY: balances the successful CoInitializeEx on this thread.
                 unsafe { CoUninitialize() };
             }
         }
+    }
+
+    thread_local! {
+        // Keep COM STA initialized for the lifetime of each thumbnail worker thread so
+        // Media Foundation / Shell thumbnail provider DLLs stay loaded across calls.
+        static THREAD_COM: ComGuard = ComGuard::init();
+    }
+
+    fn ensure_com() {
+        THREAD_COM.with(|_| {});
     }
 
     struct Bitmap(HBITMAP);
@@ -82,13 +111,18 @@ mod thumbnail {
         }
     }
 
-    pub(super) fn shell_thumbnail(path: &Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
-        let (width, height, mut data) = shell_image(&wide(path), max_edge, SIIGBF_THUMBNAILONLY)?;
-        // Video frames are opaque, but their alpha is often left at zero.
-        for pixel in data.as_chunks_mut::<4>().0 {
-            pixel[3] = 255;
+    pub(super) fn shell_thumbnail(
+        path: &Path,
+        max_edge: u32,
+        cache_only: bool,
+    ) -> io::Result<(u32, u32, Vec<u8>)> {
+        // SIIGBF_BIGGERSIZEOK lets the shell return a larger cached thumbnail directly
+        // instead of re-extracting or rescaling; the caller downscales to the target class.
+        let mut flags = SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK;
+        if cache_only {
+            flags |= SIIGBF_INCACHEONLY;
         }
-        Ok((width, height, data))
+        shell_image(&wide(path), max_edge, flags, true)
     }
 
     pub(super) fn shell_icon(path: &Path, max_edge: u32) -> io::Result<(u32, u32, Vec<u8>)> {
@@ -100,7 +134,7 @@ mod thumbnail {
         if is_program && unsafe { ExtractIconExW(PCWSTR(name.as_ptr()), -1, None, None, 0) } == 0 {
             return Err(io::Error::other("the program has no icon"));
         }
-        let (width, height, mut data) = shell_image(&name, max_edge, SIIGBF_ICONONLY)?;
+        let (width, height, mut data) = shell_image(&name, max_edge, SIIGBF_ICONONLY, false)?;
         let pixels = data.as_chunks_mut::<4>().0;
         // Old icons carry no alpha at all.
         let opaque = pixels.iter().all(|pixel| pixel[3] == 0);
@@ -125,9 +159,13 @@ mod thumbnail {
         path.as_os_str().encode_wide().chain(Some(0)).collect()
     }
 
-    fn shell_image(name: &[u16], max_edge: u32, source: SIIGBF) -> io::Result<(u32, u32, Vec<u8>)> {
-        // SAFETY: no reserved pointer; a failure (already MTA) is not uninitialized.
-        let _com = Com(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
+    fn shell_image(
+        name: &[u16],
+        max_edge: u32,
+        source: SIIGBF,
+        force_opaque: bool,
+    ) -> io::Result<(u32, u32, Vec<u8>)> {
+        ensure_com();
         let edge = max_edge as i32;
         // SAFETY: `name` is NUL-terminated and outlives the call.
         let factory: IShellItemImageFactory =
@@ -138,10 +176,10 @@ mod thumbnail {
             unsafe { factory.GetImage(SIZE { cx: edge, cy: edge }, source) }
                 .map_err(io::Error::other)?,
         );
-        pixels(&bitmap)
+        pixels(&bitmap, force_opaque)
     }
 
-    fn pixels(bitmap: &Bitmap) -> io::Result<(u32, u32, Vec<u8>)> {
+    fn pixels(bitmap: &Bitmap, force_opaque: bool) -> io::Result<(u32, u32, Vec<u8>)> {
         let mut info = BITMAP::default();
         // SAFETY: the buffer is a BITMAP of exactly the size passed.
         let read = unsafe {
@@ -188,9 +226,16 @@ mod thumbnail {
         if lines != height {
             return Err(io::Error::other("could not read thumbnail bitmap"));
         }
-        // BGRA to RGBA.
-        for pixel in data.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
+        // BGRA to RGBA (and force opaque alpha for video frames whose alpha is often 0).
+        if force_opaque {
+            for pixel in data.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+                pixel[3] = 255;
+            }
+        } else {
+            for pixel in data.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
         }
         Ok((width as u32, height as u32, data))
     }

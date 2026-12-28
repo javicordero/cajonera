@@ -62,6 +62,37 @@ pub(super) fn render_video(
     encode_png(resize_to_rgba(frame, class)?)
 }
 
+/// Fast-path lookup for a video thumbnail already present in the OS shell cache.
+///
+/// Returns `Some` immediately on a cache hit without invoking any slow video decoder,
+/// or `None` when full extraction is needed (or unsupported on this platform).
+#[cfg(windows)]
+pub(super) fn render_video_cached(
+    source: &Path,
+    class: ThumbClass,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Option<RenderedThumb> {
+    if is_cancelled() {
+        return None;
+    }
+    let (width, height, rgba) =
+        cajonera_winshare::shell_thumbnail_cached(source, class.long_edge()).ok()?;
+    let frame = image::RgbaImage::from_raw(width, height, rgba).map(DynamicImage::ImageRgba8)?;
+    if is_cancelled() {
+        return None;
+    }
+    encode_png(resize_to_rgba(frame, class).ok()?).ok()
+}
+
+#[cfg(not(windows))]
+pub(super) fn render_video_cached(
+    _source: &Path,
+    _class: ThumbClass,
+    _is_cancelled: &dyn Fn() -> bool,
+) -> Option<RenderedThumb> {
+    None
+}
+
 #[cfg(windows)]
 fn frame(
     source: &Path,
@@ -82,11 +113,11 @@ fn frame(
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<DynamicImage, ThumbError> {
     // One second in skips black intros; shorter clips fall back to the first frame.
-    let mut png = ffmpeg_frame(source, "1", long_edge, is_cancelled)?;
-    if png.is_empty() {
-        png = ffmpeg_frame(source, "0", long_edge, is_cancelled)?;
+    let mut bmp = ffmpeg_frame(source, "1", long_edge, is_cancelled)?;
+    if bmp.is_empty() {
+        bmp = ffmpeg_frame(source, "0", long_edge, is_cancelled)?;
     }
-    image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+    image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp)
         .map_err(|error| ThumbError::Decode(error.to_string()))
 }
 
@@ -108,17 +139,31 @@ fn ffmpeg_frame(
         "scale=w='min({long_edge},iw)':h='min({long_edge},ih)':force_original_aspect_ratio=decrease"
     );
     let mut command = std::process::Command::new("ffmpeg");
+    // `-noaccurate_seek` decodes only the nearest keyframe instead of decoding an entire GOP,
+    // `-an -sn -dn` skips audio/subtitle/data streams, and uncompressed BMP avoids a
+    // redundant PNG encode+decode roundtrip before our own thumbnail cache encoder.
     command
         .args(["-v", "error", "-nostdin", "-threads", "1"])
+        .args(["-probesize", "1M", "-analyzeduration", "1M"])
         .args(["-protocol_whitelist", "file,pipe"])
         .args([
             "-format_whitelist",
             "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,avi,mpeg,mpegvideo,mpegts,asf,flv,mxf,dv,rm",
         ])
-        .args(["-ss", seek, "-i"])
+        .args(["-noaccurate_seek", "-ss", seek, "-i"])
         .arg(source)
-        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &scale])
-        .args(["-f", "image2pipe", "-c:v", "png", "pipe:1"]);
+        .args([
+            "-an",
+            "-sn",
+            "-dn",
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-vf",
+            &scale,
+        ])
+        .args(["-f", "image2pipe", "-c:v", "bmp", "pipe:1"]);
     super::child::run(&mut command, MAX_OUTPUT, is_cancelled)
 }
 

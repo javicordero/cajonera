@@ -5,12 +5,14 @@
 //! \`image::Limits\`, and only PNG output is produced. SVG goes through \`resvg\`/\`usvg\`
 //! with a resolver that refuses every external resource (only inline data URIs load).
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
-use image::{DynamicImage, GenericImageView, ImageEncoder, ImageFormat, ImageReader};
+use image::metadata::Orientation;
+use image::{DynamicImage, GenericImageView, ImageDecoder, ImageEncoder, ImageFormat, ImageReader};
 use resvg::{tiny_skia, usvg};
 
 use crate::events::ThumbClass;
@@ -167,7 +169,7 @@ fn looks_like_svg(path: &Path, head: &[u8]) -> bool {
 
 fn render_raster(
     source: &Path,
-    file: File,
+    mut file: File,
     head: &[u8],
     class: ThumbClass,
     limits: &DecodeLimits,
@@ -175,13 +177,23 @@ fn render_raster(
 ) -> Result<RenderedThumb, ThumbError> {
     precheck_dimensions(head, limits)?;
 
+    // Fast path for large JPEGs with a high-enough EXIF embedded thumbnail:
+    // avoids decoding a 12-48 MP photo just to produce a 128-256 px thumbnail.
+    if head.len() >= 2 && head[0] == 0xFF && head[1] == 0xD8 {
+        if let Some(rendered) = try_jpeg_exif_thumbnail(&mut file, class, limits, is_cancelled) {
+            return Ok(rendered);
+        }
+        file.seek(SeekFrom::Start(0))
+            .map_err(|error| ThumbError::io(source, error))?;
+    }
+
     let capped = CappedFile::new(file, limits.max_source_bytes.saturating_add(1));
     let mut reader = ImageReader::new(BufReader::new(capped))
         .with_guessed_format()
         .map_err(|error| ThumbError::io(source, error))?;
-    let Some(format) = reader.format() else {
+    if reader.format().is_none() {
         return Err(ThumbError::Unsupported);
-    };
+    }
 
     let mut image_limits = image::Limits::default();
     image_limits.max_image_width = Some(limits.max_dimension);
@@ -189,14 +201,24 @@ fn render_raster(
     image_limits.max_alloc = Some(limits.max_pixels.saturating_mul(4).max(1024));
     reader.limits(image_limits);
 
-    let decoded = reader.decode().map_err(classify_image_error)?;
+    let mut decoder = reader.into_decoder().map_err(classify_image_error)?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 {
+        return Err(ThumbError::Decode("zero-sized image".to_owned()));
+    }
+    if width > limits.max_dimension
+        || height > limits.max_dimension
+        || u64::from(width) * u64::from(height) > limits.max_pixels
+    {
+        return Err(ThumbError::DimensionsTooLarge);
+    }
+    // Read EXIF orientation from the already-open decoder instead of reopening
+    // the file and scanning up to max_source_bytes a second time.
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+
+    let decoded = DynamicImage::from_decoder(decoder).map_err(classify_image_error)?;
     if is_cancelled() {
         return Err(ThumbError::Cancelled);
-    }
-
-    let (width, height) = decoded.dimensions();
-    if u64::from(width) * u64::from(height) > limits.max_pixels {
-        return Err(ThumbError::DimensionsTooLarge);
     }
 
     // Resize BEFORE applying EXIF orientation: `fit_dimensions` fits the long
@@ -204,20 +226,96 @@ fn render_raster(
     // small thumbnail instead of the full-resolution source avoids transposing
     // tens of megabytes of pixels.
     let resized = resize_to_rgba(decoded, class)?;
-    let orientation = if matches!(
-        format,
-        ImageFormat::Jpeg | ImageFormat::Tiff | ImageFormat::WebP | ImageFormat::Png
-    ) {
-        read_exif_orientation(source, limits.max_source_bytes)
+    let oriented = if orientation != Orientation::NoTransforms {
+        let mut img = DynamicImage::ImageRgba8(resized);
+        img.apply_orientation(orientation);
+        img.into_rgba8()
     } else {
-        1
+        resized
     };
+    encode_png(oriented)
+}
+
+/// Attempts to decode an EXIF-embedded JPEG thumbnail (IFD1) when it is large enough
+/// for `class` and matches the primary image's aspect ratio.
+fn try_jpeg_exif_thumbnail(
+    file: &mut File,
+    class: ThumbClass,
+    limits: &DecodeLimits,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Option<RenderedThumb> {
+    // Only read the first 128 KiB where JPEG APP1/EXIF headers live.
+    const EXIF_PREFIX_CAP: usize = 128 * 1024;
+    let mut prefix = Vec::with_capacity(16 * 1024);
+    file.by_ref()
+        .take(EXIF_PREFIX_CAP as u64)
+        .read_to_end(&mut prefix)
+        .ok()?;
+    let (full_w, full_h) = jpeg_dimensions(&prefix)?;
+    if full_w == 0 || full_h == 0 {
+        return None;
+    }
+    if full_w > limits.max_dimension
+        || full_h > limits.max_dimension
+        || u64::from(full_w) * u64::from(full_h) > limits.max_pixels
+    {
+        return None;
+    }
+    // Small JPEGs decode fast already; skip EXIF parsing overhead for them.
+    if full_w.max(full_h) <= class.long_edge().saturating_mul(2) {
+        return None;
+    }
+
+    let exif = exif::Reader::new()
+        .read_from_container(&mut Cursor::new(&prefix))
+        .ok()?;
+    let offset = exif
+        .get_field(exif::Tag::JPEGInterchangeFormat, exif::In::THUMBNAIL)?
+        .value
+        .get_uint(0)? as usize;
+    let length = exif
+        .get_field(exif::Tag::JPEGInterchangeFormatLength, exif::In::THUMBNAIL)?
+        .value
+        .get_uint(0)? as usize;
+    let buf = exif.buf();
+    let end = offset.checked_add(length)?;
+    if length < 64 || end > buf.len() {
+        return None;
+    }
+    let thumb_bytes = &buf[offset..end];
+    if !thumb_bytes.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let (tw, th) = jpeg_dimensions(thumb_bytes)?;
+    // Never upscale an undersized embedded thumbnail (e.g. 160x120 for a 256px slot).
+    if tw.max(th) < class.long_edge() || tw == 0 || th == 0 {
+        return None;
+    }
+    // Reject cropped or letterboxed embedded thumbnails whose aspect ratio diverges
+    // from the full photo (e.g. 4:3 thumbnail for a 16:9 image).
+    let full_aspect = f64::from(full_w) / f64::from(full_h);
+    let thumb_aspect = f64::from(tw) / f64::from(th);
+    if (full_aspect / thumb_aspect - 1.0).abs() > 0.05 {
+        return None;
+    }
+    if is_cancelled() {
+        return None;
+    }
+
+    let decoded = ImageReader::with_format(Cursor::new(thumb_bytes), ImageFormat::Jpeg)
+        .decode()
+        .ok()?;
+    let resized = resize_to_rgba(decoded, class).ok()?;
+    let orientation = exif
+        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .and_then(|field| field.value.get_uint(0))
+        .unwrap_or(1);
     let oriented = if orientation > 1 {
         apply_exif_orientation(DynamicImage::ImageRgba8(resized), orientation).into_rgba8()
     } else {
         resized
     };
-    encode_png(oriented)
+    encode_png(oriented).ok()
 }
 
 /// Decodes an image held by another file, under the same limits as image files.
@@ -414,8 +512,8 @@ pub fn render_backdrop(source: &Path, max_edge: u32) -> Result<(u32, u32, Vec<u8
     Ok((rw, rh, rgba.into_raw()))
 }
 
-/// Reads only the image header and EXIF orientation (for JPEG/TIFF/WebP) to return display
-/// `(width, height)` without decoding pixel data.
+/// Reads only the image header and EXIF orientation to return display
+/// `(width, height)` without decoding pixel data or reopening the file.
 pub fn probe_image_dimensions(source: &Path) -> Option<(u32, u32)> {
     let file = File::open(source).ok()?;
     let meta = file.metadata().ok()?;
@@ -425,20 +523,19 @@ pub fn probe_image_dimensions(source: &Path) -> Option<(u32, u32)> {
     let reader = ImageReader::new(BufReader::new(CappedFile::new(file, 256 * 1024)))
         .with_guessed_format()
         .ok()?;
-    let format = reader.format();
-    let (w, h) = reader.into_dimensions().ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
     if w == 0 || h == 0 {
         return None;
     }
-    let needs_exif = matches!(
-        format,
-        Some(ImageFormat::Jpeg | ImageFormat::Tiff | ImageFormat::WebP)
+    let swapped = matches!(
+        decoder.orientation().unwrap_or(Orientation::NoTransforms),
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
     );
-    if needs_exif && matches!(read_exif_orientation(source, 256 * 1024), 5..=8) {
-        Some((h, w))
-    } else {
-        Some((w, h))
-    }
+    if swapped { Some((h, w)) } else { Some((w, h)) }
 }
 
 /// Probes image dimensions for a batch of paths in parallel across CPU cores.
@@ -459,6 +556,12 @@ pub(super) fn resize_to_rgba(
     resize_to_rgba_edge(image, class.long_edge())
 }
 
+thread_local! {
+    // Reuse fast_image_resize's internal scratch buffer per worker thread.
+    static THREAD_RESIZER: RefCell<fast_image_resize::Resizer> =
+        RefCell::new(fast_image_resize::Resizer::new());
+}
+
 fn resize_to_rgba_edge(
     image: DynamicImage,
     long_edge: u32,
@@ -471,7 +574,7 @@ fn resize_to_rgba_edge(
 
     // Keep opaque photos at three bytes per pixel until the image is small.
     // Converting an entire RGB photo to RGBA first keeps both full buffers live.
-    use fast_image_resize::PixelType;
+    use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions};
     let (bytes, pixel_type) = match image {
         DynamicImage::ImageRgb8(rgb) => (rgb.into_raw(), PixelType::U8x3),
         other => (other.into_rgba8().into_raw(), PixelType::U8x4),
@@ -479,13 +582,22 @@ fn resize_to_rgba_edge(
     let source = fast_image_resize::images::Image::from_vec_u8(width, height, bytes, pixel_type)
         .map_err(|error| ThumbError::Resize(error.to_string()))?;
     let mut target = fast_image_resize::images::Image::new(target_width, target_height, pixel_type);
-    let options = fast_image_resize::ResizeOptions::new().resize_alg(
-        fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::CatmullRom),
-    );
-    let mut resizer = fast_image_resize::Resizer::new();
-    resizer
-        .resize(&source, &mut target, &options)
-        .map_err(|error| ThumbError::Resize(error.to_string()))?;
+    // Pick the convolution kernel by downscale ratio: Box is exact area-averaging and
+    // 3-4x faster than CatmullRom when shrinking multi-megapixel photos to thumbnails.
+    let longest = width.max(height);
+    let filter = if longest >= long_edge.saturating_mul(4) {
+        FilterType::Box
+    } else if longest >= long_edge.saturating_mul(2) {
+        FilterType::Bilinear
+    } else {
+        FilterType::CatmullRom
+    };
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter));
+    THREAD_RESIZER.with(|cell| {
+        cell.borrow_mut()
+            .resize(&source, &mut target, &options)
+            .map_err(|error| ThumbError::Resize(error.to_string()))
+    })?;
 
     let bytes = target.into_vec();
     if pixel_type == PixelType::U8x3 {

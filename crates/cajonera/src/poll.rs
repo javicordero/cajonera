@@ -349,8 +349,13 @@ fn poll_photo_dimensions(state: &mut AppState) -> bool {
         if let Ok((pane, dims)) = result
             && let Some(files) = state.files.get_mut(&pane)
         {
+            let mut pane_changed = false;
             for (path, w, h) in dims {
-                changed |= files.files_mut().photos.record_dimensions(&path, w, h);
+                pane_changed |= files.files_mut().photos.record_dimensions(&path, w, h);
+            }
+            if pane_changed {
+                files.files_mut().mark_visible_dirty();
+                changed = true;
             }
         }
     }
@@ -363,7 +368,8 @@ fn poll_photo_dimensions(state: &mut AppState) -> bool {
             continue;
         }
         let (fs, entries) = files.split_mut();
-        let batch = fs.photos.take_unprobed(entries, 128);
+        let visible = fs.visible.clone();
+        let batch = fs.photos.take_unprobed(entries, visible, 128);
         if !batch.is_empty() {
             next_batch = Some((pane_id, batch));
             break;
@@ -941,7 +947,9 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         if wanted.is_empty() {
             continue;
         }
-        for source in wanted {
+        // Push in reverse so ThumbQueue's LIFO visible pop decodes top-of-viewport
+        // entries first while newer scrolls still preempt older ones.
+        for source in wanted.into_iter().rev() {
             let generation = state.generations.next();
             if let Some(files) = state.files.get_mut(&pane) {
                 files
@@ -1006,7 +1014,7 @@ fn request_visible_search_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool 
     if wanted.is_empty() {
         return false;
     }
-    for source in wanted {
+    for source in wanted.into_iter().rev() {
         let generation = state.generations.next();
         if let Some(files) = state.files.get_mut(&pane) {
             files

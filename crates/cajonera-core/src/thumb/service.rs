@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Sender, bounded};
 use parking_lot::Mutex;
 
 use crate::events::{ThumbClass, ThumbKey};
@@ -19,7 +19,7 @@ use super::cache::{
 use super::decode::{DecodeLimits, ThumbError, decode_png_rgba, render_thumbnail};
 use super::document::DocumentKind;
 use super::queue::{PushOutcome, ThumbQueue, ThumbRequest};
-use super::video::is_video_path;
+use super::video::{is_video_path, render_video_cached};
 
 /// Injected by the Linux window host; standalone core users can render locally.
 pub type Renderer = fn(
@@ -46,14 +46,14 @@ pub struct ThumbServiceConfig {
 
 /// Hard cap on decode workers: each one can hold a full decoded image, so the
 /// configured count cannot multiply peak memory without bound.
-pub const MAX_WORKERS: usize = 4;
+pub const MAX_WORKERS: usize = 8;
 
 impl Default for ThumbServiceConfig {
     fn default() -> Self {
         let workers = std::thread::available_parallelism()
-            .map(|value| value.get())
+            .map(|value| value.get() / 2)
             .unwrap_or(2)
-            .clamp(1, 3);
+            .clamp(2, 6);
         Self {
             workers,
             renderer: render_thumbnail,
@@ -155,19 +155,34 @@ impl NegativeCache {
     }
 }
 
-/// Owns the bounded queue, the worker threads and the caches.
+enum CacheWrite {
+    Put(ThumbKey, Vec<u8>),
+    #[cfg(test)]
+    Flush(Sender<()>),
+}
+
+enum FastStep {
+    Done(Option<(ThumbKey, ThumbOutcome)>),
+    DeferVideo,
+}
+
+/// Owns the bounded queues (fast/image + dedicated video lane), worker threads,
+/// write-behind cache thread, and caches.
 ///
-/// The API never blocks on decoding: \`request\` only pushes to the bounded queue and the
-/// results arrive on the \`crossbeam\` sender given to [\`ThumbService::start\`].
+/// The API never blocks on decoding: `request` only pushes to the bounded queue and the
+/// results arrive on the `crossbeam` sender given to [`ThumbService::start`].
 pub struct ThumbService {
     queue: Arc<ThumbQueue>,
+    video_queue: Arc<ThumbQueue>,
     cache: Arc<ThumbCache>,
     negative: Arc<NegativeCache>,
+    cache_tx: Option<Sender<CacheWrite>>,
     threads: Vec<JoinHandle<()>>,
+    cache_thread: Option<JoinHandle<()>>,
 }
 
 impl ThumbService {
-    /// Starts the worker pool. The cache directory is scanned and evicted to its cap first.
+    /// Starts the worker pools. The cache directory is scanned and evicted to its cap first.
     pub fn start(
         cache_root: impl Into<PathBuf>,
         config: ThumbServiceConfig,
@@ -185,15 +200,41 @@ impl ThumbService {
             tracing::warn!(%error, "thumbnail cache scan failed; starting empty");
         }
         let queue = Arc::new(ThumbQueue::new(config.queue_capacity));
+        let video_queue = Arc::new(ThumbQueue::new(config.queue_capacity));
         let negative = Arc::new(NegativeCache::new(config.negative_capacity));
 
+        let (cache_tx, cache_rx) = bounded::<CacheWrite>(128);
+        let cache_writer_store = Arc::clone(&cache);
+        let cache_thread = thread::Builder::new()
+            .name("cajonera-thumb-cache".to_owned())
+            .spawn(move || {
+                while let Ok(job) = cache_rx.recv() {
+                    match job {
+                        CacheWrite::Put(key, bytes) => {
+                            if let Err(error) = cache_writer_store.put(key, &bytes) {
+                                tracing::debug!(%error, "could not write thumbnail cache");
+                            }
+                        }
+                        #[cfg(test)]
+                        CacheWrite::Flush(ack) => {
+                            let _ = ack.send(());
+                        }
+                    }
+                }
+            })
+            .map_err(|error| ThumbError::Spawn(error.to_string()))?;
+
         let worker_count = config.workers.clamp(1, MAX_WORKERS);
-        let mut threads = Vec::with_capacity(worker_count);
+        let video_workers = worker_count.clamp(2, 4);
+        let mut threads = Vec::with_capacity(worker_count + video_workers);
+
         for index in 0..worker_count {
             let queue = Arc::clone(&queue);
+            let video_queue = Arc::clone(&video_queue);
             let cache = Arc::clone(&cache);
             let negative = Arc::clone(&negative);
             let results = results.clone();
+            let cache_tx = cache_tx.clone();
             let limits = config.limits;
             let render = config.renderer;
             let handle = thread::Builder::new()
@@ -201,12 +242,64 @@ impl ThumbService {
                 .spawn(move || {
                     while let Some(request) = queue.pop() {
                         let qkey = request.queue_key();
-                        let resolved =
-                            process_request(&request, &cache, &negative, &queue, &limits, render);
-                        let generation = queue.finish_key(&qkey, resolved.is_some());
+                        match process_fast_request(
+                            &request, &cache, &negative, &queue, &limits, render, &cache_tx,
+                        ) {
+                            FastStep::DeferVideo => {
+                                // Cache miss on a video: hand off to the dedicated video lane
+                                // so slow video extraction never blocks images or cache hits.
+                                if let Some(generation) = queue.finish_key(&qkey, true) {
+                                    let mut video_req = request;
+                                    video_req.generation = generation;
+                                    video_queue.push(video_req);
+                                }
+                            }
+                            FastStep::Done(resolved) => {
+                                let generation = queue.finish_key(&qkey, resolved.is_some());
+                                if let (Some((key, outcome)), Some(generation)) =
+                                    (resolved, generation)
+                                {
+                                    // Bounded result channel: a slow consumer loses results that
+                                    // will be re-requested when the row is visible again.
+                                    let _ = results.try_send(ThumbResult {
+                                        key,
+                                        class: request.class,
+                                        generation,
+                                        outcome,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                })
+                .map_err(|error| ThumbError::Spawn(error.to_string()))?;
+            threads.push(handle);
+        }
+
+        for index in 0..video_workers {
+            let video_queue = Arc::clone(&video_queue);
+            let cache = Arc::clone(&cache);
+            let negative = Arc::clone(&negative);
+            let results = results.clone();
+            let cache_tx = cache_tx.clone();
+            let limits = config.limits;
+            let render = config.renderer;
+            let handle = thread::Builder::new()
+                .name(format!("cajonera-thumb-video-{index}"))
+                .spawn(move || {
+                    while let Some(request) = video_queue.pop() {
+                        let qkey = request.queue_key();
+                        let resolved = process_slow_request(
+                            &request,
+                            &cache,
+                            &negative,
+                            &video_queue,
+                            &limits,
+                            render,
+                            &cache_tx,
+                        );
+                        let generation = video_queue.finish_key(&qkey, resolved.is_some());
                         if let (Some((key, outcome)), Some(generation)) = (resolved, generation) {
-                            // Bounded result channel: a slow consumer loses results that
-                            // will be re-requested when the row is visible again.
                             let _ = results.try_send(ThumbResult {
                                 key,
                                 class: request.class,
@@ -222,9 +315,12 @@ impl ThumbService {
 
         Ok(Self {
             queue,
+            video_queue,
             cache,
             negative,
+            cache_tx: Some(cache_tx),
             threads,
+            cache_thread: Some(cache_thread),
         })
     }
 
@@ -236,11 +332,13 @@ impl ThumbService {
     /// Cancels one navigation generation (in-flight results are dropped by the caller).
     pub fn cancel_generation(&self, generation: Generation) {
         self.queue.cancel_generation(generation);
+        self.video_queue.cancel_generation(generation);
     }
 
-    /// Cancels every generation older than \`generation\`: the usual call on navigation.
+    /// Cancels every generation older than `generation`: the usual call on navigation.
     pub fn cancel_before(&self, generation: Generation) {
         self.queue.cancel_before(generation);
+        self.video_queue.cancel_before(generation);
     }
 
     pub fn queue(&self) -> &ThumbQueue {
@@ -255,10 +353,25 @@ impl ThumbService {
         &self.negative
     }
 
+    #[cfg(test)]
+    fn flush_cache(&self) {
+        if let Some(cache_tx) = &self.cache_tx {
+            let (tx, rx) = bounded(1);
+            if cache_tx.send(CacheWrite::Flush(tx)).is_ok() {
+                let _ = rx.recv();
+            }
+        }
+    }
+
     /// Stops the workers (dropping queued work) and joins them.
     pub fn shutdown(&mut self) {
         self.queue.close();
+        self.video_queue.close();
         for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+        self.cache_tx.take();
+        if let Some(thread) = self.cache_thread.take() {
             let _ = thread.join();
         }
     }
@@ -270,45 +383,130 @@ impl Drop for ThumbService {
     }
 }
 
-/// Decodes one request off the UI thread. Returns `None` when the work was
-/// cancelled (or a path-only request could not be stat'd as a regular file) and
-/// no result should be sent.
-fn process_request(
+/// Fast-lane worker: handles metadata/cache lookup, images, documents, and cached video
+/// hits; defers uncached videos to the dedicated video lane.
+fn process_fast_request(
     request: &ThumbRequest,
     cache: &ThumbCache,
     negative: &NegativeCache,
     queue: &ThumbQueue,
     limits: &DecodeLimits,
     render: Renderer,
-) -> Option<(ThumbKey, ThumbOutcome)> {
+    cache_tx: &Sender<CacheWrite>,
+) -> FastStep {
     let class = request.class;
     let generation = request.generation;
 
     if queue.is_cancelled(generation) {
-        return None;
+        return FastStep::Done(None);
     }
 
     // stat/validate on the worker so slow FUSE/network mounts never stall the host thread.
     let metadata = match fs::metadata(&request.source) {
         Ok(metadata) => metadata,
         Err(error) => {
-            let key = request.key?;
-            // A missing/unreadable source is remembered for the session so a visible
-            // row does not retry it every frame; if the file changes it gets a new key.
+            let Some(key) = request.key else {
+                return FastStep::Done(None);
+            };
             if matches!(
                 error.kind(),
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
             ) {
                 negative.insert(key);
             }
-            return Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)));
+            return FastStep::Done(Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed))));
         }
     };
     if !metadata.is_file() {
-        let key = request.key?;
+        let Some(key) = request.key else {
+            return FastStep::Done(None);
+        };
         negative.insert(key);
-        return Some((key, ThumbOutcome::Fallback(ThumbFallback::Unsupported)));
+        return FastStep::Done(Some((
+            key,
+            ThumbOutcome::Fallback(ThumbFallback::Unsupported),
+        )));
     }
+    let resolved_key = ThumbKey::of(&request.source, &metadata, class);
+    let key = match request.key {
+        Some(expected) if expected != resolved_key => {
+            return FastStep::Done(Some((
+                expected,
+                ThumbOutcome::Fallback(ThumbFallback::Stale),
+            )));
+        }
+        Some(expected) => expected,
+        None => resolved_key,
+    };
+    let is_video = is_video_path(&request.source);
+    let reads_partially =
+        is_video || DocumentKind::of(&request.source).is_some_and(DocumentKind::reads_partially);
+    if metadata.len() > limits.max_source_bytes && !reads_partially {
+        return FastStep::Done(Some((key, ThumbOutcome::Fallback(ThumbFallback::TooLarge))));
+    }
+
+    if negative.contains(key) {
+        return FastStep::Done(Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed))));
+    }
+
+    if let Some(bytes) = cache.get(key)
+        && let Some((width, height, rgba)) = decode_png_rgba(&bytes, class)
+    {
+        let size = width.max(height);
+        return FastStep::Done(Some((
+            key,
+            ThumbOutcome::Ready {
+                bytes,
+                width,
+                height,
+                rgba,
+                size,
+            },
+        )));
+    }
+
+    if queue.is_cancelled(generation) {
+        return FastStep::Done(None);
+    }
+
+    if is_video {
+        // Check the OS shell thumbnail cache (non-blocking) before deferring to the
+        // dedicated video pool, so cached videos appear immediately.
+        if let Some(thumb) =
+            render_video_cached(&request.source, class, &|| queue.is_cancelled(generation))
+        {
+            return FastStep::Done(finish_rendered(request, key, thumb, queue, cache_tx));
+        }
+        return FastStep::DeferVideo;
+    }
+
+    FastStep::Done(render_and_finish(
+        request, key, negative, queue, limits, render, cache_tx,
+    ))
+}
+
+/// Dedicated video-lane worker: runs full video extraction off the image/cache pool.
+fn process_slow_request(
+    request: &ThumbRequest,
+    cache: &ThumbCache,
+    negative: &NegativeCache,
+    queue: &ThumbQueue,
+    limits: &DecodeLimits,
+    render: Renderer,
+    cache_tx: &Sender<CacheWrite>,
+) -> Option<(ThumbKey, ThumbOutcome)> {
+    let class = request.class;
+    let generation = request.generation;
+    if queue.is_cancelled(generation) {
+        return None;
+    }
+    let metadata = match fs::metadata(&request.source) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        _ => {
+            let key = request.key?;
+            return Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)));
+        }
+    };
     let resolved_key = ThumbKey::of(&request.source, &metadata, class);
     let key = match request.key {
         Some(expected) if expected != resolved_key => {
@@ -317,16 +515,9 @@ fn process_request(
         Some(expected) => expected,
         None => resolved_key,
     };
-    let reads_partially = is_video_path(&request.source)
-        || DocumentKind::of(&request.source).is_some_and(DocumentKind::reads_partially);
-    if metadata.len() > limits.max_source_bytes && !reads_partially {
-        return Some((key, ThumbOutcome::Fallback(ThumbFallback::TooLarge)));
-    }
-
     if negative.contains(key) {
         return Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)));
     }
-
     if let Some(bytes) = cache.get(key)
         && let Some((width, height, rgba)) = decode_png_rgba(&bytes, class)
     {
@@ -342,49 +533,24 @@ fn process_request(
             },
         ));
     }
+    render_and_finish(request, key, negative, queue, limits, render, cache_tx)
+}
 
-    if queue.is_cancelled(generation) {
-        return None;
-    }
-
+fn render_and_finish(
+    request: &ThumbRequest,
+    key: ThumbKey,
+    negative: &NegativeCache,
+    queue: &ThumbQueue,
+    limits: &DecodeLimits,
+    render: Renderer,
+    cache_tx: &Sender<CacheWrite>,
+) -> Option<(ThumbKey, ThumbOutcome)> {
+    let class = request.class;
+    let generation = request.generation;
     match render(&request.source, class, limits, &|| {
         queue.is_cancelled(generation)
     }) {
-        Ok(thumb) => {
-            if queue.is_cancelled(generation) {
-                return None;
-            }
-            // A file can be replaced while a slow decoder is running.
-            if !fs::metadata(&request.source).is_ok_and(|metadata| {
-                metadata.is_file() && ThumbKey::of(&request.source, &metadata, class) == key
-            }) {
-                return Some((key, ThumbOutcome::Fallback(ThumbFallback::Stale)));
-            }
-            if let Err(error) = cache.put(key, &thumb.bytes) {
-                tracing::debug!(%error, "could not write thumbnail cache");
-            }
-            let expected_rgba = (thumb.width as usize)
-                .saturating_mul(thumb.height as usize)
-                .saturating_mul(4);
-            let (width, height, rgba) = if thumb.rgba.len() == expected_rgba && expected_rgba > 0 {
-                (thumb.width, thumb.height, thumb.rgba)
-            } else if let Some(decoded) = decode_png_rgba(&thumb.bytes, class) {
-                decoded
-            } else {
-                return Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)));
-            };
-            let size = width.max(height);
-            Some((
-                key,
-                ThumbOutcome::Ready {
-                    bytes: thumb.bytes,
-                    width,
-                    height,
-                    rgba,
-                    size,
-                },
-            ))
-        }
+        Ok(thumb) => finish_rendered(request, key, thumb, queue, cache_tx),
         Err(error) => match error {
             ThumbError::Cancelled => None,
             ThumbError::Stale => Some((key, ThumbOutcome::Fallback(ThumbFallback::Stale))),
@@ -407,6 +573,50 @@ fn process_request(
             }
         },
     }
+}
+
+fn finish_rendered(
+    request: &ThumbRequest,
+    key: ThumbKey,
+    thumb: super::RenderedThumb,
+    queue: &ThumbQueue,
+    cache_tx: &Sender<CacheWrite>,
+) -> Option<(ThumbKey, ThumbOutcome)> {
+    let class = request.class;
+    let generation = request.generation;
+    if queue.is_cancelled(generation) {
+        return None;
+    }
+    // A file can be replaced while a slow decoder is running.
+    if !fs::metadata(&request.source).is_ok_and(|metadata| {
+        metadata.is_file() && ThumbKey::of(&request.source, &metadata, class) == key
+    }) {
+        return Some((key, ThumbOutcome::Fallback(ThumbFallback::Stale)));
+    }
+    let expected_rgba = (thumb.width as usize)
+        .saturating_mul(thumb.height as usize)
+        .saturating_mul(4);
+    let (width, height, rgba) = if thumb.rgba.len() == expected_rgba && expected_rgba > 0 {
+        (thumb.width, thumb.height, thumb.rgba)
+    } else if let Some(decoded) = decode_png_rgba(&thumb.bytes, class) {
+        decoded
+    } else {
+        return Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)));
+    };
+    // Write to the on-disk cache asynchronously so disk I/O and AV scanning never delay
+    // delivery of the decoded pixels to the UI or stall the decode worker.
+    let _ = cache_tx.try_send(CacheWrite::Put(key, thumb.bytes.clone()));
+    let size = width.max(height);
+    Some((
+        key,
+        ThumbOutcome::Ready {
+            bytes: thumb.bytes,
+            width,
+            height,
+            rgba,
+            size,
+        },
+    ))
 }
 
 /// Check framing and dimensions cheaply. Rune still decodes the pixel data.
@@ -493,6 +703,7 @@ mod tests {
             other => panic!("expected a thumbnail, got {other:?}"),
         }
         let key = request.key.unwrap();
+        service.flush_cache();
         assert!(super::super::cache::cache_path(&cache_root, key).exists());
 
         // Second request hits the disk cache and produces the same ready event.
@@ -506,6 +717,7 @@ mod tests {
         assert_eq!(service.request(request), PushOutcome::Queued);
         let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(result.outcome, ThumbOutcome::Ready { .. }));
+        service.flush_cache();
         assert_eq!(fs::read(cached).unwrap(), original);
         service.shutdown();
     }
