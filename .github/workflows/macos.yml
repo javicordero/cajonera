@@ -54,4 +54,7 @@ jobs:
           retention-days: 3
       - name: Test core
         if: success() || failure()
-        run: cargo test --locked -p cajonera-core -- --quiet
+        run: cargo test --locked -p cajonera-core -p rune-updater -- --quiet
+      - name: Test macOS keyboard handling
+        if: success() || failure()
+        run: cargo test --locked -p cajonera --bin cajonera macos_shortcuts -- --quiet

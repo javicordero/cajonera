@@ -1253,6 +1253,25 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_shortcuts_respect_search_focus() {
+        on_big_stack(|| {
+            let mut rt = app_runtime(ShellView::sample());
+            let hidden = rt.state.show_hidden;
+            let mods = rune::Mods {
+                shift: true,
+                ..rune::Mods::CMD
+            };
+            press(&mut rt, Key::Command('.'), mods);
+            assert_eq!(rt.state.show_hidden, !hidden);
+            press(&mut rt, Key::Command('f'), rune::Mods::CMD);
+            assert_eq!(rt.presented_focus_key(), Some("toolbar/search"));
+            press(&mut rt, Key::Command('.'), mods);
+            assert_eq!(rt.state.show_hidden, !hidden);
+        });
+    }
+
+    #[test]
     fn keyboard_shortcuts_reach_the_shell_actions() {
         on_big_stack(|| {
             let mut rt = app_runtime(ShellView::sample());
