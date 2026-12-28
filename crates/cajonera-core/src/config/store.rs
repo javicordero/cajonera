@@ -186,7 +186,13 @@ fn merge_known(document: &mut Table, known: Table) {
         match (document.get_mut(&section), value) {
             (Some(Value::Table(existing)), Value::Table(fresh)) => {
                 if section == "appearance" {
-                    for key in ["accent", "legacy_accent", "rose_accent"] {
+                    for key in [
+                        "accent",
+                        "legacy_accent",
+                        "rose_accent",
+                        "background_tint",
+                        "background_image",
+                    ] {
                         if !fresh.contains_key(key) {
                             existing.remove(key);
                         }
@@ -378,6 +384,38 @@ keep = \"me\"
                 .map(Vec::len),
             Some(2)
         );
+    }
+
+    #[test]
+    fn clearing_background_image_and_tint_removes_keys_from_file() {
+        let source = "\
+[appearance]
+background_image = \"/tmp/wallpaper.png\"
+background_tint = \"#112233\"
+";
+        let (_dir, mut file) = temp_config(source);
+        assert_eq!(
+            file.config().appearance.background_image.as_deref(),
+            Some("/tmp/wallpaper.png")
+        );
+        assert_eq!(
+            file.config().appearance.background_tint.as_deref(),
+            Some("#112233")
+        );
+
+        let mut config = file.config().clone();
+        config.appearance.background_image = None;
+        config.appearance.background_tint = None;
+        file.set(config);
+        file.save().unwrap();
+
+        let saved: Table = fs::read_to_string(file.path()).unwrap().parse().unwrap();
+        assert_eq!(lookup(&saved, &["appearance", "background_image"]), None);
+        assert_eq!(lookup(&saved, &["appearance", "background_tint"]), None);
+
+        let reloaded = ConfigFile::load(file.path());
+        assert_eq!(reloaded.config().appearance.background_image, None);
+        assert_eq!(reloaded.config().appearance.background_tint, None);
     }
 
     #[test]
