@@ -148,6 +148,8 @@ pub fn tab_strip(
     m: &TabStripView,
     appearance: theme::Appearance,
     chrome: (f32, f32, Option<bool>),
+    locale: crate::i18n::Locale,
+    idle: bool,
 ) -> El {
     let p = appearance.palette();
     let tabs =
@@ -197,7 +199,7 @@ pub fn tab_strip(
         .paint_order(-2)
         .a11y_hidden();
 
-    let strip = row()
+    let mut strip = row()
         .key("tab-strip")
         .w_full()
         .h(metrics::TAB_STRIP)
@@ -212,6 +214,18 @@ pub fn tab_strip(
         .child(scroller)
         .child(row().h_full().center_y().child(plus))
         .child(el().key("tabs/spacer").grow(1.0).h_full());
+    strip = rune_updater::pill!(
+        on_press,
+        strip,
+        locale == crate::i18n::Locale::Es,
+        p.accent.ink(),
+        idle,
+        |s: &mut AppState, tx: &mut Tx| {
+            if s.ops.is_empty() && rune_updater::restart() {
+                tx.quit();
+            }
+        }
+    );
     if let Some(maximized) = chrome.2 {
         strip.child(rune_settings::window_controls::<AppState>(
             p.text_primary.to_rune(),
@@ -470,7 +484,15 @@ mod tests {
     fn render(m: TabStripView) -> Runtime<TabStripView> {
         let mut rt = Runtime::new(
             m,
-            |m: &TabStripView, _cx| tab_strip(m, crate::theme::Appearance::Dark, (0.0, 0.0, None)),
+            |m: &TabStripView, _cx| {
+                tab_strip(
+                    m,
+                    crate::theme::Appearance::Dark,
+                    (0.0, 0.0, None),
+                    crate::i18n::Locale::En,
+                    true,
+                )
+            },
             (1180.0, 760.0),
             Env::new(true, 1.0),
         );

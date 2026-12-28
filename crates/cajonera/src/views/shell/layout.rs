@@ -51,21 +51,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         );
     }
 
-    // The tab strip is always visible in v1, even with one tab (design Â§2.1).
+    // The tab strip is always visible in v1, even with one tab (design §2.1).
     let locale = crate::i18n::current();
-    root = rune_updater::pill!(
-        on_press,
-        root,
-        locale == crate::i18n::Locale::Es,
-        p.accent.ink(),
-        s.ops.is_empty(),
-        |s: &mut AppState, tx: &mut rune::Tx| {
-            if s.ops.is_empty() && rune_updater::restart() {
-                tx.quit();
-            }
-        }
-    );
     let chrome = s.chrome_insets.get();
+    let idle = s.ops.is_empty();
+    let update_ready = rune_updater::ready();
     root = root.child(rune::memo(
         "tab-strip",
         (
@@ -76,8 +66,10 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             chrome.0.to_bits(),
             chrome.1.to_bits(),
             chrome.2,
+            idle,
+            update_ready,
         ),
-        || tabs::tab_strip(&m.tabs, appearance, chrome),
+        || tabs::tab_strip(&m.tabs, appearance, chrome, locale, idle),
     ));
 
     let lift_chrome = m.panes.len() == 1;

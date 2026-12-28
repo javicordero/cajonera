@@ -248,7 +248,9 @@ pub fn start(notify: impl Fn() + Send + 'static) {
             state.phase = Phase::Error;
         }
         publish(state);
-        let mut delay = Duration::from_secs(10);
+        const RETRY_DELAYS: [u64; 3] = [5 * 60, 15 * 60, 60 * 60];
+        let mut delay = Duration::from_secs(3);
+        let mut failures: usize = 0;
         loop {
             let action = match receive.recv_timeout(delay) {
                 Ok(a) => a,
@@ -262,12 +264,19 @@ pub fn start(notify: impl Fn() + Send + 'static) {
                 }
             };
             let result = match action {
-                Action::Automatic(v) => flag(c, "manual", !v).map(|_| state.automatic = v),
+                Action::Automatic(v) => flag(c, "manual", !v).map(|_| {
+                    state.automatic = v;
+                    if v && ready().is_none() {
+                        let _ = client.send.send(Action::Check);
+                    }
+                }),
                 Action::OnQuit(v) => flag(c, "on-quit", v).map(|_| state.on_quit = v),
                 Action::Check => {
                     state.phase = Phase::Checking;
                     publish(state);
                     release::check(c).map(|version| {
+                        failures = 0;
+                        delay = Duration::from_secs(6 * 3600);
                         if let Some(v) = version {
                             *READY.lock().unwrap() = Some(v);
                         }
@@ -282,6 +291,11 @@ pub fn start(notify: impl Fn() + Send + 'static) {
             if let Err(e) = result {
                 eprintln!("Update: {e}");
                 state.phase = Phase::Error;
+                if action == Action::Check {
+                    let secs = RETRY_DELAYS[failures.min(RETRY_DELAYS.len() - 1)];
+                    failures = failures.saturating_add(1);
+                    delay = Duration::from_secs(secs);
+                }
             }
             publish(state);
         }
