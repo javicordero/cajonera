@@ -66,12 +66,15 @@ Rules that hold everywhere:
 
 **Sections (top to bottom):**
 
-1. **Favorites:** The folders the user pinned; always first and always present, even when empty (it stays visible as a drop target with a hint). Pin three ways: "Add to Favorites" in a folder's context menu ("Remove from Favorites" when already pinned), the same via a Favorites row's context menu, or by dragging folders from the file view onto the section — dropping a file pins nothing. Only folders can be pinned. The list is Cajonera's own (`[favorites] paths` in `config.toml`, §10; absolute paths, insertion order, deduplicated by canonical path when the folder exists); GTK bookmarks are never read. There is no fixed Places section: Home, Desktop and the other XDG folders appear only when pinned. A pinned folder that no longer exists stays listed; activating it shows the usual listing error in the pane, and it can still be removed from its context menu.
-2. **Devices & drives:** Every mounted local filesystem from `/proc/mounts` (Linux) that is user-facing: real block-device mounts plus `tmpfs` mounts under `/mnt`, `/media` or `/run/media`. Pseudo filesystems (`proc`, `sysfs`, `devtmpfs`, `cgroup*`, `overlay`, `squashfs` snap mounts) and system `tmpfs` mounts (`/run`, `/dev/shm`) are hidden. Removable devices additionally come from `udisks2` when available (label, model, capacity, mount action). Windows: drive letters with volume labels. Each mounted volume also carries its filesystem UUID (from `/dev/disk/by-uuid`) and backing device path, used as stable identity for custom icons and mount actions.
+1. **Favorites:** The folders the user pinned; always first and always present, even when empty (it stays visible as a drop target with a hint). Pin three ways: "Add to Favorites" in a folder's context menu ("Remove from Favorites" when already pinned), the same via a Favorites row's context menu, or by dragging folders from the file view onto the section — dropping a file pins nothing. Only folders can be pinned. The list is Cajonera's own (`[favorites] paths` in `config.toml`, §10; absolute paths, insertion order, deduplicated by safely resolved local path when possible and lexically otherwise); GTK bookmarks are never read. There is no fixed Places section: Home, Desktop and the other XDG folders appear only when pinned. A pinned folder that no longer exists stays listed; activating it shows the usual listing error in the pane, and it can still be removed from its context menu.
+2. **Devices & drives:** Every mounted local filesystem from `/proc/mounts` (Linux) that is user-facing: real block-device mounts plus `tmpfs` mounts under `/mnt`, `/media` or `/run/media`. Pseudo filesystems (`proc`, `sysfs`, `devtmpfs`, `cgroup*`, `overlay`, `squashfs` snap mounts) and system `tmpfs` mounts (`/run`, `/dev/shm`) are hidden. Removable devices additionally come from `udisks2` when available (label, model, capacity, mount action). Windows: local drive letters. Each mounted volume also carries its filesystem UUID (from `/dev/disk/by-uuid`) and backing device path, used as stable identity for custom icons and mount actions.
+3. **Network:** Existing network locations when available.
 4. **Trash:** Always present.
 
 **Behavior:**
 - Click navigates the active pane (pushes history). Middle-click opens the location in a new tab. Ctrl+click opens in a new tab (foreground).
+- **Network:** A separate section appears when existing network locations are available. Linux lists mounted CIFS/SMB, NFS, SSHFS and WebDAV filesystems and network automounts configured in fstab or paired systemd units. Configured locations without a live mount or autofs trigger appear disabled to avoid opening the underlying local directory. An active autofs trigger with a matching network mount unit can be opened on demand. Windows lists mapped drives with their share and server names when available, plus known active or remembered UNC connections. A local drive takes precedence over a stale mapping at the same letter. A mounted filesystem replaces its autofs placeholder at the same path. The section and individual rows support visibility and icon preferences. Network rows have no capacity, properties or mount, unmount or eject controls. Opening a row is the first access to its path; discovery does not browse servers, configure connections or manage credentials. Network folders are not watched in the background; refresh their listing manually. A network tab restored from a previous session stays unopened until Retry or another explicit open action; unknown FUSE filesystems are deferred too. Symlinked drop-in directories, systemd unit fragments linked outside their search directories and desktop-managed GVfs resources that do not appear in mountinfo are not enumerated.
+
 - Device rows show a capacity bar and "X free of Y" tooltip when capacity is known. Hovering a removable device reveals Unmount/Eject buttons. Unmount is refused with a clear message when the device is busy.
 - Unmounted removable devices (udisks2 only) appear dimmed with a Mount action; mounting is done by udisks2 (polkit prompt allowed). Without udisks2, only mounted filesystems are shown.
 - The Favorites section is a drop target: dropping folders from the file view pins them; dropping files pins nothing. (Dropping entries on a device/place to move or copy them there is not wired.)
@@ -822,7 +825,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 
 Explicitly **not** in v1:
 
-- Remote locations: SFTP, SMB, WebDAV, FTP, MTP phones, cloud drives; network discovery.
+- New remote connections: SFTP, SMB, WebDAV, FTP, MTP phones, cloud drives; network discovery. Existing system mounts are listed in Network (§1.1).
 - Archive browsing/extraction (zip, tar, 7z) and virtual folders.
 - Content search (grep) and indexed search services.
 - Tags, labels, ratings, comments, color labels.
@@ -850,7 +853,7 @@ User-requested follow-ups, outside the normative specification above:
 
 - [ ] Review the Properties dialog on Plasma. Rune runtime tests cover the context menu, keyboard shortcut, metadata viewport, Copy Path and dismissal at two window sizes.
 - [x] Validate Cajonera on native Windows.
-- [ ] Network shares (deferred from v1, §13 Later list): browse and mount remote shares (e.g. SMB/SFTP) as first-class sidebar/pane locations.
+- [ ] Network discovery and new remote connections (deferred from v1, §13 Later list): browse servers or establish SMB/SFTP connections. Existing system mounts are listed in Network (§1.1).
 - [ ] Custom themes: support user-defined color palettes/theme files and a developer/terminal-style theme preset alongside Dark, Light and System.
 - [x] KDE Connect integration: optional integration with KDE Connect (e.g. a "Send via KDE Connect" context-menu action via `kdeconnect-cli` / D-Bus, and paired-device file access over SFTP) without adding mandatory Qt/KDE runtime dependencies.
 

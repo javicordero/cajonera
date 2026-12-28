@@ -72,6 +72,7 @@
 - **Search by category**: no index, with thumbnails and keyboard navigation; current folder or subfolders.
 - **Web bookmarks**: keep links in collections next to your folders.
 - **Connected devices**: send files with KDE Connect and browse paired SFTP devices when available.
+- **Network locations**: open existing system network mounts and remembered Windows connections from the sidebar; Cajonera does not discover servers or create connections.
 - **Views**: details, list, icons and columns, group by kind, folder sizes, tabs and preview (`F11`).
 - **More useful details**: see file formats in Properties, use breadcrumb completion and customize folder icons and colors.
 - **Safe operations**: conflicts, progress, cancellation and a Trash you can restore from.

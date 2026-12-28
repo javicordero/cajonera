@@ -72,6 +72,7 @@
 - **Búsqueda por categorías**: sin índice, con miniaturas y teclado; busca en la carpeta o en sus subcarpetas.
 - **Marcadores web**: guarda enlaces en colecciones junto a tus carpetas.
 - **Dispositivos conectados**: envía archivos con KDE Connect y explora dispositivos SFTP vinculados cuando estén disponibles.
+- **Ubicaciones de red**: abre desde la barra lateral montajes de red existentes y conexiones recordadas de Windows; Cajonera no busca servidores ni crea conexiones.
 - **Vistas**: detalles, lista, iconos y columnas, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`).
 - **Más información y ajustes**: consulta los formatos en Propiedades, completa rutas desde las migas de pan y personaliza iconos y colores de carpetas.
 - **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
