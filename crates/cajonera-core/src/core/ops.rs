@@ -187,27 +187,95 @@ pub(crate) fn open_with_default(shared: &Arc<Shared>, path: PathBuf) {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn finder(shared: &Arc<Shared>, reveal: Option<PathBuf>) {
-    let trash = reveal.is_none();
-    launch(
-        shared,
-        reveal.unwrap_or_else(|| "trash://".into()),
-        move |path| {
-            let mut open = std::process::Command::new("/usr/bin/open");
-            if !trash {
-                if !path.is_absolute() {
-                    return Err(std::io::ErrorKind::InvalidInput.into());
-                }
-                open.arg("-R");
+    if let Some(path) = reveal {
+        launch(shared, path, |path| {
+            if !path.is_absolute() {
+                return Err(std::io::ErrorKind::InvalidInput.into());
             }
-            if open.arg(path).status()?.success() {
-                Ok(())
-            } else {
-                Err(std::io::Error::other(
-                    "Finder could not open the requested item",
-                ))
-            }
-        },
-    )
+            run_finder(
+                std::process::Command::new("/usr/bin/open")
+                    .arg("-R")
+                    .arg(path),
+            )
+        });
+    } else {
+        launch(shared, "Trash".into(), |_| {
+            let home = crate::platform::home_dir();
+            open_mac_trash(home.as_deref(), run_finder)
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_finder(command: &mut std::process::Command) -> std::io::Result<()> {
+    let output = command.output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let reason = String::from_utf8_lossy(&output.stderr);
+    Err(std::io::Error::other(format!(
+        "Finder ({}): {}",
+        output.status,
+        reason.trim()
+    )))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn open_mac_trash(
+    home: Option<&std::path::Path>,
+    mut run: impl FnMut(&mut std::process::Command) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::process::Command;
+    // Launch Services does not always have a handler for trash://.
+    if let Some(home) = home.filter(|p| p.is_absolute())
+        && run(Command::new("/usr/bin/open")
+            .args(["-b", "com.apple.finder"])
+            .arg(home.join(".Trash")))
+        .is_ok()
+    {
+        return Ok(());
+    }
+    // Ask Finder for its logical Trash even if the user's folder is absent.
+    // The script is constant. No user path is interpreted as AppleScript.
+    run(Command::new("/usr/bin/osascript").args([
+        "-e",
+        r#"tell application "Finder" to open trash"#,
+        "-e",
+        r#"tell application "Finder" to activate"#,
+    ]))
+}
+
+#[test]
+fn mac_trash_uses_a_single_path_argument_and_only_falls_back_on_failure() {
+    use std::{ffi::OsStr, io, path::Path};
+    let home = Path::new(if cfg!(windows) {
+        "C:/Users/Test Name"
+    } else {
+        "/Users/Test Name"
+    });
+    let mut calls = 0;
+    open_mac_trash(Some(home), |cmd| {
+        calls += 1;
+        assert_eq!(cmd.get_program(), OsStr::new("/usr/bin/open"));
+        assert_eq!(cmd.get_args().last(), Some(home.join(".Trash").as_os_str()));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    let mut programs = Vec::new();
+    let error = open_mac_trash(Some(home), |cmd| {
+        programs.push(cmd.get_program().to_owned());
+        Err(io::Error::other("denied"))
+    })
+    .unwrap_err();
+    assert_eq!(
+        programs,
+        [
+            OsStr::new("/usr/bin/open"),
+            OsStr::new("/usr/bin/osascript")
+        ]
+    );
+    assert_eq!(error.to_string(), "denied");
 }
 
 fn launch(
