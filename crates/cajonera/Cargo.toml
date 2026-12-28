@@ -36,7 +36,7 @@ rune = { workspace = true, features = [
 ] }
 cajonera-core.workspace = true
 # Containers used by views::files::details (Table + TableState). Same Rune repo and rev.
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["table"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "36b98c2d02782d209774e35ad6b7cc9a9741c94d", default-features = false, features = ["table"] }
 
 # i18n
 rust-i18n.workspace = true
