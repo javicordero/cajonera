@@ -186,7 +186,7 @@ fn merge_known(document: &mut Table, known: Table) {
         match (document.get_mut(&section), value) {
             (Some(Value::Table(existing)), Value::Table(fresh)) => {
                 if section == "appearance" {
-                    for key in ["accent", "legacy_accent"] {
+                    for key in ["accent", "legacy_accent", "rose_accent"] {
                         if !fresh.contains_key(key) {
                             existing.remove(key);
                         }
@@ -381,17 +381,25 @@ keep = \"me\"
     }
 
     #[test]
-    fn legacy_theme_has_an_independent_accent() {
+    fn custom_themes_have_independent_accents() {
+        use crate::config::Theme;
+        for theme in [Theme::DarkLegacy, Theme::LightRose] {
+            check_independent_accent(theme);
+        }
+    }
+
+    fn check_independent_accent(theme: crate::config::Theme) {
         use crate::config::Theme;
         let (_dir, mut file) = temp_config("[appearance]\naccent = '#D70082'\n");
         let mut config = file.config().clone();
-        config.appearance.theme = Theme::DarkLegacy;
+        config.appearance.theme = theme;
         assert_eq!(config.appearance.active_accent(), None);
         config.appearance.set_active_accent(Some("#BBAAFF".into()));
         file.set(config);
         file.save().unwrap();
         let reloaded = ConfigFile::load(file.path());
         let mut appearance = reloaded.config().appearance.clone();
+        assert_eq!(appearance.theme, theme);
         assert_eq!(appearance.active_accent(), Some("#BBAAFF"));
         appearance.theme = Theme::Light;
         assert_eq!(appearance.active_accent(), Some("#D70082"));

@@ -116,7 +116,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
 /// the side walls lean out towards the reader, and the cabinet shades the back.
 fn cavity(appearance: theme::Appearance, hovered: bool) -> El {
     let p = appearance.palette();
-    let light = appearance == theme::Appearance::Light;
+    let light = !appearance.is_dark();
     let shadow = p.shadow.ink();
     let shade = move |alpha: f32| shadow.alpha(alpha);
     let (wall, floor, back) = if light {

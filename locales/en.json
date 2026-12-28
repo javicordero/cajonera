@@ -786,6 +786,7 @@
   "photos.empty": "No photos in this folder",
   "settings.theme": "Theme",
   "settings.theme.dark": "Dark",
+  "settings.theme.light_rose": "Custom · Light Rose",
   "settings.theme.dark_legacy": "Dark Legacy",
   "settings.theme.dark_gray": "Dark gray",
   "settings.theme.light": "Light",

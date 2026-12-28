@@ -246,6 +246,7 @@ fn pick_theme_choice(s: &mut AppState, index: usize) {
             1 => Theme::Dark,
             2 => Theme::Light,
             4 => Theme::DarkLegacy,
+            5 => Theme::LightRose,
             _ => Theme::DarkGray,
         };
         s.accent_hex_edit =
@@ -260,6 +261,7 @@ fn theme_index(theme: Theme) -> usize {
         Theme::Light => 2,
         Theme::DarkGray => 3,
         Theme::DarkLegacy => 4,
+        Theme::LightRose => 5,
     }
 }
 
@@ -835,6 +837,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             &t("settings.theme.light"),
                             &t("settings.theme.dark_gray"),
                             &t("settings.theme.dark_legacy"),
+                            &t("settings.theme.light_rose"),
                         ],
                         theme_index(c.appearance.theme),
                         pick_theme_choice,
@@ -857,6 +860,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             &t("settings.theme.light"),
                             &t("settings.theme.dark_gray"),
                             &t("settings.theme.dark_legacy"),
+                            &t("settings.theme.light_rose"),
                         ],
                         theme_index(c.appearance.theme),
                         pick_theme_choice,
@@ -872,10 +876,10 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         current_accent,
                         p.accent,
                         &s.accent_hex_edit,
-                        if c.appearance.theme == Theme::DarkLegacy {
-                            "#B9A5FF"
-                        } else {
-                            "#D70082"
+                        match a {
+                            theme::Appearance::LightRose => "#D70082",
+                            theme::Appearance::Light => "#5542BA",
+                            _ => "#B9A5FF",
                         },
                         false,
                         &p,

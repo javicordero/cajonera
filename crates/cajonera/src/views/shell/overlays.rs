@@ -1944,11 +1944,7 @@ fn toast_card(index: usize, toast: &ToastView, appearance: theme::Appearance) ->
         ToastLevel::Warning => (&icons::STATUS_WARNING, p.warning),
         ToastLevel::Error => (&icons::WARNING, p.danger),
     };
-    let shadow = if appearance == theme::Appearance::Light {
-        0.15
-    } else {
-        0.6
-    };
+    let shadow = if !appearance.is_dark() { 0.15 } else { 0.6 };
     let close = t("common.close");
     row()
         .key(format!("toast/{index}"))

@@ -1182,6 +1182,11 @@ mod tests {
                 let _ = rt.frame(0.0);
                 rt.click("settings-theme-value");
                 let _ = rt.frame(0.0);
+                rt.click("settings-theme-option-5");
+                let _ = rt.frame(0.0);
+                assert_eq!(rt.state.appearance(), Appearance::LightRose);
+                rt.click("settings-theme-value");
+                let _ = rt.frame(0.0);
                 rt.click("settings-theme-option-4");
                 let _ = rt.frame(0.0);
                 assert_eq!(rt.state.appearance(), Appearance::DarkLegacy);

@@ -41,6 +41,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "theme",
             "accent",
             "legacy_accent",
+            "rose_accent",
             "background_tint",
             "background_image",
             "opacity",
@@ -158,7 +159,7 @@ setting_enum! {
 
 setting_enum! {
     /// Color scheme.
-    Theme { Dark => "dark", DarkGray => "dark_gray", DarkLegacy => "dark_legacy", Light => "light", System => "system" } default Light
+    Theme { Dark => "dark", DarkGray => "dark_gray", DarkLegacy => "dark_legacy", Light => "light", LightRose => "light_rose", System => "system" } default Dark
 }
 
 setting_enum! {
@@ -211,6 +212,8 @@ pub struct Appearance {
     /// Independent override for the legacy palette, which defaults to lavender.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_accent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rose_accent: Option<String>,
     /// Optional background tint hex color (`#RRGGBB`), or `None` for no tint.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_tint: Option<String>,
@@ -231,6 +234,8 @@ impl Appearance {
     pub fn active_accent(&self) -> Option<&str> {
         if self.theme == Theme::DarkLegacy {
             self.legacy_accent.as_deref()
+        } else if self.theme == Theme::LightRose {
+            self.rose_accent.as_deref()
         } else {
             self.accent.as_deref()
         }
@@ -240,6 +245,8 @@ impl Appearance {
     pub fn set_active_accent(&mut self, value: Option<String>) {
         if self.theme == Theme::DarkLegacy {
             self.legacy_accent = value;
+        } else if self.theme == Theme::LightRose {
+            self.rose_accent = value;
         } else {
             self.accent = value;
         }
@@ -252,6 +259,7 @@ impl Default for Appearance {
             theme: Theme::default(),
             accent: None,
             legacy_accent: None,
+            rose_accent: None,
             background_tint: None,
             background_image: None,
             opacity: OPACITY_MAX,
@@ -364,6 +372,14 @@ impl Config {
             appearance,
             "legacy_accent",
             "appearance.legacy_accent",
+            &mut issues,
+        )
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+        config.appearance.rose_accent = take_string(
+            appearance,
+            "rose_accent",
+            "appearance.rose_accent",
             &mut issues,
         )
         .map(|s| s.trim().to_owned())
@@ -1171,7 +1187,7 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.general.language, Language::En);
         assert_eq!(config.general.session_restore, SessionRestore::Last);
-        assert_eq!(config.appearance.theme, Theme::Light);
+        assert_eq!(config.appearance.theme, Theme::Dark);
         assert_eq!(config.appearance.icon_size, 48);
         assert!(!config.appearance.show_hidden);
         assert!(config.appearance.folders_first);
@@ -1227,7 +1243,7 @@ mod tests {
             "[general]\nlanguage = \"fr\"\n[appearance]\ntheme = \"neon\"\n[views]\ndefault_mode = 3\n",
         );
         assert_eq!(config.general.language, Language::En);
-        assert_eq!(config.appearance.theme, Theme::Light);
+        assert_eq!(config.appearance.theme, Theme::Dark);
         assert_eq!(config.views.default_mode, DefaultView::Details);
         assert_eq!(issues.len(), 3);
     }

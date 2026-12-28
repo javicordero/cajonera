@@ -262,27 +262,27 @@ macro_rules! palette {
 }
 
 palette! {
-    bg: "color.bg" = "#19181C" / "#1B1C1E" / "#FFFFFF",
-    surface: "color.surface" = "#222126" / "#242528" / "#F6F5F4",
-    surface_hover: "color.surface.hover" = "#39373F" / "#323438" / "#F1EBEF",
-    surface_active: "color.surface.active" = "#46434D" / "#3E4046" / "#ECE0E7",
-    surface_overlay: "color.surface.overlay" = "#38363F" / "#303236" / "#FFFFFF",
-    surface_inset: "color.surface.inset" = "#141317" / "#151618" / "#FFFFFF",
-    border_subtle: "color.border.subtle" = "#434149" / "#3A3D43" / "#E6E3E2",
-    border: "color.border" = "#5C5964" / "#4D5158" / "#D7D3D3",
-    border_strong: "color.border.strong" = "#797580" / "#696E78" / "#B9B4B6",
-    text_primary: "color.text.primary" = "#F6F4F7" / "#F3F4F6" / "#29272B",
-    text_secondary: "color.text.secondary" = "#D5D1D8" / "#C9CCD3" / "#554F55",
-    text_muted: "color.text.muted" = "#B9B4BE" / "#ADB1BA" / "#696369",
-    text_disabled: "color.text.disabled" = "#A19BA7" / "#9397A1" / "#A39EAA",
+    bg: "color.bg" = "#141724" / "#1B1C1E" / "#FFFDF9",
+    surface: "color.surface" = "#1B1F30" / "#242528" / "#F5F2ED",
+    surface_hover: "color.surface.hover" = "#2B314C" / "#323438" / "#EDEAF2",
+    surface_active: "color.surface.active" = "#353D5A" / "#3E4046" / "#E5E1EE",
+    surface_overlay: "color.surface.overlay" = "#2A3049" / "#303236" / "#FFFFFF",
+    surface_inset: "color.surface.inset" = "#111420" / "#151618" / "#FCFBF8",
+    border_subtle: "color.border.subtle" = "#333A56" / "#3A3D43" / "#E9E5DF",
+    border: "color.border" = "#454E6E" / "#4D5158" / "#DBD6D0",
+    border_strong: "color.border.strong" = "#606B8F" / "#696E78" / "#BCB6C1",
+    text_primary: "color.text.primary" = "#F0F1FB" / "#F3F4F6" / "#272538",
+    text_secondary: "color.text.secondary" = "#C4C8DF" / "#C9CCD3" / "#555369",
+    text_muted: "color.text.muted" = "#AAB0CB" / "#ADB1BA" / "#686477",
+    text_disabled: "color.text.disabled" = "#8D93AB" / "#9397A1" / "#A39EAA",
     text_on_accent: "color.text.on-accent" = "#211740" / "#1F183B" / "#FFFFFF",
-    accent: "color.accent" = "#FF78C2" / "#FF78C2" / "#D70082",
-    accent_hover: "color.accent.hover" = "#FFACD6" / "#FFACD6" / "#B60063",
-    accent_active: "color.accent.active" = "#F273AF" / "#F273AF" / "#990052",
-    accent_muted: "color.accent.muted" = "#49283F" / "#482D3D" / "#F9E4EE",
-    selection: "color.selection" = "#542B48" / "#543146" / "#FDE2F0",
-    selection_inactive: "color.selection.inactive" = "#403D47" / "#3A3C42" / "#ECE9EA",
-    focus_ring: "color.focus-ring" = "#FFACD6" / "#FFACD6" / "#D70082",
+    accent: "color.accent" = "#B9A5FF" / "#B9A5FF" / "#5542BA",
+    accent_hover: "color.accent.hover" = "#CBB9FF" / "#CBB9FF" / "#46339F",
+    accent_active: "color.accent.active" = "#A590F2" / "#A590F2" / "#3C2A8D",
+    accent_muted: "color.accent.muted" = "#352D55" / "#38324D" / "#E9E4FF",
+    selection: "color.selection" = "#38315F" / "#3D3759" / "#E5DFFF",
+    selection_inactive: "color.selection.inactive" = "#353A4E" / "#3A3C42" / "#EBE8E5",
+    focus_ring: "color.focus-ring" = "#CCB9FF" / "#CCB9FF" / "#5E48C8",
     danger: "color.danger" = "#FF878F" / "#FF878F" / "#B53249",
     danger_muted: "color.danger.muted" = "#482632" / "#4A2A30" / "#FBE3E6",
     warning: "color.warning" = "#F1BE74" / "#F1BE74" / "#885414",
@@ -293,40 +293,40 @@ palette! {
     info_muted: "color.info.muted" = "#213453" / "#24364E" / "#DFEDFF",
     shadow: "color.shadow" = "#060814" / "#09090B" / "#211D36",
     scrim: "color.scrim" = "#090B16" / "#0C0C0E" / "#242134",
-    tooltip_bg: "color.tooltip.bg" = "#434049" / "#3A3C42" / "#302B46",
+    tooltip_bg: "color.tooltip.bg" = "#363B56" / "#3A3C42" / "#302B46",
     tooltip_text: "color.tooltip.text" = "#F5F4FF" / "#F5F6F8" / "#FFFDF9",
-    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF66" / "#FFFFFF66" / "#332F338C",
-    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF80" / "#FFFFFF80" / "#332F33A6",
-    skeleton_base: "color.skeleton.base" = "#2A282E" / "#2B2D31" / "#EBE8E3",
-    skeleton_shine: "color.skeleton.shine" = "#37343C" / "#383B40" / "#F7F4EF",
+    scrollbar_thumb: "color.scrollbar.thumb" = "#FFFFFF66" / "#FFFFFF66" / "#2921478C",
+    scrollbar_thumb_hover: "color.scrollbar.thumb.hover" = "#FFFFFF80" / "#FFFFFF80" / "#292147A6",
+    skeleton_base: "color.skeleton.base" = "#222739" / "#2B2D31" / "#EBE8E3",
+    skeleton_shine: "color.skeleton.shine" = "#30354F" / "#383B40" / "#F7F4EF",
 }
 
-/// Original ink surfaces and lavender accents.
-pub const DARK_LEGACY: Palette = Palette {
-    bg: Color::from_hex("#141724"),
-    surface: Color::from_hex("#1B1F30"),
-    surface_hover: Color::from_hex("#2B314C"),
-    surface_active: Color::from_hex("#353D5A"),
-    surface_overlay: Color::from_hex("#2A3049"),
-    surface_inset: Color::from_hex("#111420"),
-    border_subtle: Color::from_hex("#333A56"),
-    border: Color::from_hex("#454E6E"),
-    border_strong: Color::from_hex("#606B8F"),
-    text_primary: Color::from_hex("#F0F1FB"),
-    text_secondary: Color::from_hex("#C4C8DF"),
-    text_muted: Color::from_hex("#AAB0CB"),
-    text_disabled: Color::from_hex("#8D93AB"),
-    accent: Color::from_hex("#B9A5FF"),
-    accent_hover: Color::from_hex("#CBB9FF"),
-    accent_active: Color::from_hex("#A590F2"),
-    accent_muted: Color::from_hex("#352D55"),
-    selection: Color::from_hex("#38315F"),
-    selection_inactive: Color::from_hex("#353A4E"),
-    focus_ring: Color::from_hex("#CCB9FF"),
-    tooltip_bg: Color::from_hex("#363B56"),
-    skeleton_base: Color::from_hex("#222739"),
-    skeleton_shine: Color::from_hex("#30354F"),
-    ..DARK
+/// Independent profile for saved legacy accent overrides.
+pub const DARK_LEGACY: Palette = DARK;
+
+/// White and raspberry preset.
+pub const LIGHT_ROSE: Palette = Palette {
+    bg: Color::from_hex("#FFFFFF"),
+    surface: Color::from_hex("#F6F5F4"),
+    surface_hover: Color::from_hex("#F1EBEF"),
+    surface_active: Color::from_hex("#ECE0E7"),
+    surface_inset: Color::from_hex("#FFFFFF"),
+    border_subtle: Color::from_hex("#E6E3E2"),
+    border: Color::from_hex("#D7D3D3"),
+    border_strong: Color::from_hex("#B9B4B6"),
+    text_primary: Color::from_hex("#29272B"),
+    text_secondary: Color::from_hex("#554F55"),
+    text_muted: Color::from_hex("#696369"),
+    accent: Color::from_hex("#D70082"),
+    accent_hover: Color::from_hex("#B60063"),
+    accent_active: Color::from_hex("#990052"),
+    accent_muted: Color::from_hex("#F9E4EE"),
+    selection: Color::from_hex("#FDE2F0"),
+    selection_inactive: Color::from_hex("#ECE9EA"),
+    focus_ring: Color::from_hex("#D70082"),
+    scrollbar_thumb: Color::from_hex("#332F338C"),
+    scrollbar_thumb_hover: Color::from_hex("#332F33A6"),
+    ..LIGHT
 };
 
 /// User color customizations applied on top of the base theme palette.
@@ -486,7 +486,7 @@ impl Palette {
             self.accent_hover = accent_hover;
             self.accent_active = accent_active;
             self.text_on_accent = text_on_accent;
-            // The base hover and pressed fills carry the default rose. Rebuild them from
+            // The base hover and pressed fills carry the default lavender. Rebuild them from
             // the chosen accent, below `accent_muted` so drop targets still stand out.
             let (hover_t, active_t) = if is_dark { (0.12, 0.18) } else { (0.05, 0.10) };
             self.surface_hover = self.surface.mix(accent, hover_t);
@@ -604,18 +604,20 @@ pub const SCRIM_STRONG: f32 = 0.55;
 // Theme selection
 // ---------------------------------------------------------------------------
 
-/// The user's theme setting: Light (default), Dark, Dark Gray, Dark Legacy or follow the system.
+/// The user's theme setting: Dark (default), Light, Light Rose, Dark Gray, Dark Legacy or follow the system.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeMode {
     /// "Cajonera Dark".
+    #[default]
     Dark,
     /// "Cajonera Dark Gray" - neutral charcoal dark theme.
     DarkGray,
     /// Original ink and lavender theme.
     DarkLegacy,
     /// "Cajonera Light".
-    #[default]
     Light,
+    /// White surfaces with a raspberry accent.
+    LightRose,
     /// Follow the OS appearance.
     System,
 }
@@ -623,7 +625,7 @@ pub enum ThemeMode {
 /// The resolved appearance after applying the system preference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Appearance {
-    /// Dark palette (graphite).
+    /// Dark palette (ink).
     Dark,
     /// Dark gray palette (neutral charcoal).
     DarkGray,
@@ -631,6 +633,8 @@ pub enum Appearance {
     DarkLegacy,
     /// Light palette (ivory).
     Light,
+    /// White surfaces with a raspberry accent.
+    LightRose,
 }
 
 impl Appearance {
@@ -646,6 +650,7 @@ impl Appearance {
             Self::DarkGray => &DARK_GRAY,
             Self::DarkLegacy => &DARK_LEGACY,
             Self::Light => &LIGHT,
+            Self::LightRose => &LIGHT_ROSE,
         }
     }
 
@@ -663,6 +668,7 @@ impl From<cajonera_core::config::Theme> for ThemeMode {
             Theme::DarkGray => Self::DarkGray,
             Theme::DarkLegacy => Self::DarkLegacy,
             Theme::Light => Self::Light,
+            Theme::LightRose => Self::LightRose,
             Theme::System => Self::System,
         }
     }
@@ -676,6 +682,7 @@ impl ThemeMode {
             Self::DarkGray => Appearance::DarkGray,
             Self::DarkLegacy => Appearance::DarkLegacy,
             Self::Light => Appearance::Light,
+            Self::LightRose => Appearance::LightRose,
             Self::System if system_dark => Appearance::Dark,
             Self::System => Appearance::Light,
         }
@@ -708,7 +715,7 @@ mod tests {
     fn full_opacity_leaves_window_fills_untouched() {
         let custom = ThemeCustom::default();
         assert!(!custom.translucent());
-        for palette in [DARK, DARK_GRAY, DARK_LEGACY, LIGHT] {
+        for palette in [DARK, DARK_GRAY, DARK_LEGACY, LIGHT, LIGHT_ROSE] {
             assert_eq!(custom.window_fill(palette.bg), palette.bg);
             assert_eq!(custom.window_fill(palette.surface), palette.surface);
         }
@@ -775,26 +782,27 @@ mod tests {
 
     #[test]
     fn design_values_are_exact() {
-        assert_eq!(DARK.bg, Color::from_hex("#19181C"));
-        assert_eq!(DARK.surface, Color::from_hex("#222126"));
-        assert_eq!(DARK.accent, Color::from_hex("#FF78C2"));
+        assert_eq!(DARK.bg, Color::from_hex("#141724"));
+        assert_eq!(DARK.surface, Color::from_hex("#1B1F30"));
+        assert_eq!(DARK.accent, Color::from_hex("#B9A5FF"));
         assert_eq!(DARK.scrollbar_thumb, Color::from_hex("#FFFFFF66"));
-        assert_eq!(LIGHT.bg, Color::from_hex("#FFFFFF"));
-        assert_eq!(LIGHT.surface, Color::from_hex("#F6F5F4"));
-        assert_eq!(LIGHT.accent, Color::from_hex("#D70082"));
-        assert_eq!(format!("{}", DARK.bg), "#19181C");
+        assert_eq!(LIGHT.bg, Color::from_hex("#FFFDF9"));
+        assert_eq!(LIGHT.surface, Color::from_hex("#F5F2ED"));
+        assert_eq!(LIGHT.accent, Color::from_hex("#5542BA"));
+        assert_eq!(format!("{}", DARK.bg), "#141724");
         assert_eq!(format!("{}", DARK.scrollbar_thumb), "#FFFFFF66");
         assert_eq!(TYPE_BODY.rune().line_px(), TYPE_BODY.line_height);
     }
 
     #[test]
-    fn theme_mode_defaults_to_light_and_supports_system() {
-        assert_eq!(ThemeMode::default(), ThemeMode::Light);
+    fn theme_mode_defaults_to_dark_and_supports_system() {
+        assert_eq!(ThemeMode::default(), ThemeMode::Dark);
         assert_eq!(ThemeMode::Dark.resolve(false), Appearance::Dark);
         assert_eq!(ThemeMode::Light.resolve(true), Appearance::Light);
         assert_eq!(ThemeMode::System.resolve(true), Appearance::Dark);
         assert_eq!(ThemeMode::System.resolve(false), Appearance::Light);
-        assert_eq!(ThemeMode::System.resolve(false), Appearance::Light);
+        assert_eq!(ThemeMode::LightRose.resolve(true), Appearance::LightRose);
+        assert_eq!(LIGHT_ROSE.accent, Color::from_hex("#D70082"));
     }
 
     #[test]
@@ -814,6 +822,7 @@ mod tests {
             ("dark_gray", DARK_GRAY),
             ("dark_legacy", DARK_LEGACY),
             ("light", LIGHT),
+            ("light_rose", LIGHT_ROSE),
         ] {
             for (token, color) in [
                 ("text.primary", palette.text_primary),
@@ -888,7 +897,7 @@ mod tests {
         };
         let light = LIGHT.with_custom(blue, false);
         for fill in [light.surface_hover, light.surface_active] {
-            // The default rose has less green than red; a blue accent has more.
+            // The default lavender has less green than red; a blue accent has more.
             assert!(fill.g > fill.r, "{fill} is not blue");
         }
         // Without an accent the design values stay.
@@ -904,6 +913,7 @@ mod tests {
             ("dark_gray", DARK_GRAY, true),
             ("dark_legacy", DARK_LEGACY, true),
             ("light", LIGHT, false),
+            ("light_rose", LIGHT_ROSE, false),
         ] {
             for hue in (0..360).step_by(15) {
                 for (s, l) in [(1.0, 0.5), (1.0, 0.1), (1.0, 0.9), (0.4, 0.5), (0.0, 0.5)] {

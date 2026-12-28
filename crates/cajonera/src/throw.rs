@@ -1293,7 +1293,7 @@ fn view(game: &ThrowGame, cx: &mut Cx<ThrowGame>) -> El {
     game.viewport.set((width, height));
     let paper = match game.appearance {
         Appearance::Dark | Appearance::DarkGray | Appearance::DarkLegacy => p.text_primary,
-        Appearance::Light => p.surface_overlay,
+        Appearance::Light | Appearance::LightRose => p.surface_overlay,
     };
     let ball_d = ball_diameter(width, height);
 
