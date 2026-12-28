@@ -6,6 +6,30 @@ published from tags matching the workspace version (0.7.1 is being prepared; v1 
 still in development). The product target remains Arch Linux + KDE Plasma +
 Wayland.
 
+## Experimental macOS bundles
+
+Run on a Mac with Xcode command line tools and the pinned Rust toolchain.
+Build on the target architecture. The package uses the repository product icon.
+
+```sh
+cargo build --locked -p cajonera --bin cajonera
+bash packaging/macos/build.sh target/debug/cajonera
+bash packaging/macos/smoke.sh "packaging/out/Cajonera-0.7.0-macos-$(uname -m).zip"
+```
+
+The smoke test extracts a fresh copy, verifies the ad-hoc signature, renders
+the demo file list and waits up to 60 seconds for the first window frame.
+It needs a graphical session. CI retains each test ZIP for three days.
+The bundles have no Developer ID signature or notarization. Gatekeeper can
+block downloaded copies. They are for testing and have no update feed.
+
+Before distributing a build, check Finder reveal, Trash, Terminal, user
+permission prompts and a removable drive interactively with disposable data.
+The managed updater requires a stable, notarized bundle in `~/Applications`,
+an HTTPS feed, a public update key, `RUNE_UPDATE_MAC_BUNDLE=Cajonera.app`
+and a Developer ID team in `RUNE_UPDATE_MAC_TEAM` at compile time. Test
+upgrade and rollback with two signed versions before enabling a feed.
+
 ## Artifacts
 
 | Artifact | Platform and channel | Updates |

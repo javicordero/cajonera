@@ -238,3 +238,13 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 ## 11. Proposed Vim-style preset (later, not v1)
 
 For planning only: `j/k` move, `h/l` back/forward, `Enter` open, `gg/G` first/last, `v` toggle selection, `V` select all, `y` copy, `x` cut, `p` paste, `dd` trash, `D` permanent delete, `r` rename, `/` search, `n/N` next/prev result (once result stepping exists), `t` new tab, `q` close tab, `J/K` next/prev tab, `1..9` tabs, `Ctrl+W h/l` pane focus, `u` undo, `Y` copy paths, `:` command line (command palette is later). The preset will be reviewed against the default map before implementation.
+
+## Experimental macOS shortcuts
+
+Rune uses Command for the primary modifier on macOS. With the file list
+focused, Command-Up opens the parent, Command-Down or Command-O opens the
+selection, Command-I opens properties and Command-R reveals the cursor item
+in Finder. Command-Delete (backspace) moves the selection to Trash.
+Shift-Command-Period toggles hidden files. Command-H is reserved for macOS.
+F4 uses Terminal when no terminal override is configured. The Trash sidebar
+entry opens the system Trash in Finder, where items can be put back.
