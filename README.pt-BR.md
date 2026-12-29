@@ -72,6 +72,7 @@
 
 - **Início**: uma nova aba mostra arquivos e pastas fixados, favoritos, layouts, itens recentes e discos, com um campo para ir a qualquer pasta.
 - **Pesquisa por categoria**: sem índice, com miniaturas e navegação pelo teclado; pasta atual ou subpastas.
+- **Um menu de contexto com pesquisa**: clique com o botão direito e digite para encontrar uma ação, e fixe no topo as que você mais usa.
 - **Marcadores da web**: guarde links em coleções ao lado das suas pastas.
 - **Dispositivos conectados**: envie arquivos com o KDE Connect e navegue por dispositivos SFTP pareados quando disponíveis.
 - **Locais de rede**: abra pela barra lateral as montagens de rede existentes no sistema e as conexões do Windows memorizadas; o Cajonera não procura servidores nem cria conexões.

@@ -515,6 +515,7 @@ All primitives below exist in the pinned Rune revision; nothing else is assumed.
 | Tabs | `rune_kit::shell::TabStrip` | Reorder + close; tear-out deferred (single window) |
 | Split panes | `rune_kit::SplitPane` | Recursive split of a tab; ratios persisted |
 | Context menu | `rune::PopupHost` (`views/shell/floating_menu.rs`) | `OverlayView::open_menu` stores the menu and its point; `poll` mirrors it into a native popup, and the shell draws it in the window when there is none |
+| Context menu search | `views/shell/menu_search.rs` | `MenuSearch` holds the query, the selected entry and the pinned ids. One `surface` and one `key` serve the popup and the window. On Windows a popup never receives letters, so the window keeps the focus in an invisible text field and `floating_menu` copies the search both ways. Popups have no accessibility tree: with a system screen reader on, this menu is drawn in the window |
 | Drag and drop | `on_drag`, payload handlers, `accepts_drag`, `on_drop_*`, `El::drag_out` | Internal pane-to-pane drag; OS file drop in; drag out to other apps |
 | Clipboard | `Tx::copy_rich(ClipboardContent::with_files(...))`, `Tx::paste` | Internal copy/cut plus OS file clipboard |
 | Shortcuts | `Keybind`, `App::on_key_capture`, `AppSpec::on_key`, `El::on_key_preview` | One central keymap |

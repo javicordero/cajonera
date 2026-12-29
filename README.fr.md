@@ -72,6 +72,7 @@
 
 - **Accueil** : un nouvel onglet affiche vos fichiers et dossiers épinglés, favoris, dispositions, éléments récents et disques, avec un champ pour aller à n’importe quel dossier.
 - **Recherche par catégorie** : sans index, avec miniatures et navigation au clavier ; dossier actuel ou sous-dossiers.
+- **Un menu contextuel avec recherche** : faites un clic droit et tapez pour trouver une action, et épinglez en haut celles que vous utilisez le plus.
 - **Marque-pages web** : gardez des liens en collections à côté de vos dossiers.
 - **Appareils connectés** : envoyez des fichiers avec KDE Connect et parcourez les appareils SFTP associés lorsqu’ils sont disponibles.
 - **Emplacements réseau** : ouvrez depuis la barre latérale les montages réseau existants et les connexions Windows mémorisées ; Cajonera ne recherche pas de serveurs et ne crée pas de connexions.

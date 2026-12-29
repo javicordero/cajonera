@@ -72,6 +72,7 @@
 
 - **Home page**: a new tab opens your pinned files and folders, favorites, layouts, recent items and disks, with a field to jump to any folder.
 - **Search by category**: no index, with thumbnails and keyboard navigation; current folder or subfolders.
+- **A context menu you can search**: right-click and type to find an action, and pin the ones you use most to the top.
 - **Web bookmarks**: keep links in collections next to your folders.
 - **Connected devices**: send files with KDE Connect and browse paired SFTP devices when available.
 - **Network locations**: open existing system network mounts and remembered Windows connections from the sidebar; Cajonera does not discover servers or create connections.

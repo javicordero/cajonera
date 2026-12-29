@@ -72,6 +72,7 @@
 
 - **Pagina iniziale**: una nuova scheda mostra file e cartelle fissati, preferiti, layout, elementi recenti e dischi, con un campo per andare a qualsiasi cartella.
 - **Ricerca per categoria**: senza indice, con miniature e navigazione da tastiera; cartella corrente o sottocartelle.
+- **Un menu contestuale con ricerca**: fai clic destro e digita per trovare un’azione, e fissa in alto quelle che usi di più.
 - **Segnalibri web**: conserva i link in raccolte accanto alle tue cartelle.
 - **Dispositivi connessi**: invia file con KDE Connect e sfoglia i dispositivi SFTP associati, quando disponibili.
 - **Posizioni di rete**: apri dalla barra laterale i montaggi di rete già presenti nel sistema e le connessioni memorizzate da Windows; Cajonera non rileva server né crea connessioni.

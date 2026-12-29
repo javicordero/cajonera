@@ -869,6 +869,9 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 - Surface `surface.overlay`, 1px `border`, radius 8, padding 4, shadow.1, width 240–320.
 - Floats in its own native popup, so it may extend past the window; it is drawn inside the window only when the platform offers no popup.
 - Item 28px, padding 0 12 0 8 (the end side clears the scrollbar), radius 4, gap 8, icon 16, label 13/18, shortcut 12/16 `text.muted` right.
+- Search field (file and folder-background menus): 30px row on top with the search glyph and no box of its own, then a 1px `border` line. The menu is at least 296px wide and keeps the width and height it opened with; a short list ends the surface earlier.
+- Match: `accent` at 28% behind the letters and an `accent` underline; never bold, which would change the width.
+- Pin: 13px star in a 20px slot at the row's end, on hover and on the selected row; filled `accent` and always visible when pinned. Pinned entries sit above a separator.
 - Separator 1px `border.subtle`, margin 4 0.
 - Submenu arrow 12 right; submenu opens after 120ms hover, offset 2px, clamped to viewport.
 
@@ -876,6 +879,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 |---|---|
 | Default | Transparent; label `text.primary`; icon `text.secondary`. |
 | Hover / keyboard focus | `surface.hover`; icon `text.primary`. |
+| Selected by the search field | `selection` fill and focus ring. |
 | Pressed | `surface.active`. |
 | Checked | Check icon `accent` in the leading slot; label unchanged. |
 | Disabled | Label and icon `text.disabled`; no hover. |

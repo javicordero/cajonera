@@ -23,6 +23,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - `Ctrl+D` duplicate, `Ctrl+Shift+C` copy path, `Ctrl+Alt+B` add to the drawer (with nothing selected, focus the drawer), `Ctrl+Shift+1..5` views, `Ctrl+Shift+S` folder view menu, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` opens Trash for review on Windows and Linux.
 - Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection, mouse buttons 8/9 (Back/Forward) navigate the pane under the pointer, or the active pane outside any pane.
 - Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh. On a focused command bar button they open its own menu instead: remove, show text, customize.
+- Context menu search: typing filters the file and folder-background menus, `Ctrl+P` pins the selected entry and `Alt+↑/↓` moves a pinned one (§4.1).
 - Toolbar overflow menu: switch Details/List/Icons, toggle hidden files, and open/close the split.
 
 **Not wired yet**
@@ -139,6 +140,18 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Sort by column | not bound | header click | — | later | Clicking a column header sorts in v1; a keyboard sort menu is later. |
 
 > Notes for the Vim preset column: it is a **proposal for a later preset**, not part of v1. The final preset will be specified when it is scheduled.
+
+### 4.1 Context menu
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| Filter | any printable key | — | — | fixed | File and folder-background menus, which have a search field. Other menus jump to the next entry starting with the letter. |
+| Previous / next entry | `↑` / `↓` | `Shift+Tab` / `Tab` | — | fixed | Wraps around and skips disabled entries. |
+| First / last entry | `Home` / `End` | — | — | fixed | `PageUp` / `PageDown` move eight entries. |
+| Run the selected entry | `Enter` | click | — | fixed | |
+| Clear the text, then close | `Esc` | click outside | — | fixed | |
+| Pin / unpin | `Ctrl+P` | star at the end of the row | — | fixed | |
+| Move a pinned entry | `Alt+↑` / `Alt+↓` | — | — | fixed | With no text typed. |
 
 ## 5. Split panes
 

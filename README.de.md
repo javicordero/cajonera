@@ -72,6 +72,7 @@
 
 - **Startseite**: Ein neuer Tab zeigt angeheftete Dateien und Ordner, Favoriten, Layouts, zuletzt verwendete Elemente und Laufwerke, mit einem Feld, um zu jedem Ordner zu springen.
 - **Suche nach Kategorien**: ohne Index, mit Miniaturansichten und Tastaturnavigation; aktueller Ordner oder Unterordner.
+- **Ein durchsuchbares Kontextmenü**: Klicken Sie mit der rechten Maustaste und tippen Sie, um eine Aktion zu finden, und heften Sie die meistgenutzten oben an.
 - **Web-Lesezeichen**: Bewahren Sie Links in Sammlungen neben Ihren Ordnern auf.
 - **Verbundene Geräte**: Senden Sie Dateien mit KDE Connect und durchsuchen Sie gekoppelte SFTP-Geräte, sofern verfügbar.
 - **Netzwerkorte**: Öffnen Sie vorhandene Netzwerkeinhängungen des Systems und gespeicherte Windows-Verbindungen aus der Seitenleiste; Cajonera sucht keine Server und erstellt keine Verbindungen.

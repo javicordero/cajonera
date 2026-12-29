@@ -30,7 +30,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files and search defaults; asynchronous atomic save. |
 | Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with submenu (including setting the default app) and the confirmed default-file-manager action in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
-| i18n | **Partial** | 982 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
+| i18n | **Partial** | 1024 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
 
 ---
 
@@ -628,7 +628,7 @@ Error surfacing: a toast for single-item errors, a summary dialog for jobs with 
 ### 4.15 Open with default / another app
 
 - Enter or double-click: folders navigate in-app; files are handed to the OS default app (`xdg-open`/GIO on Linux, `open` on Windows). Cajonera itself never executes a file.
-- Context menu **Open with…** (single file): a submenu listing the installed applications that declare the file's MIME type (from `.desktop` files on Linux), default handler first. A trailing **Set as Default Application…** entry opens the same list; choosing there writes the user association (`mimeapps.list`, through the core `mimeapps` writer, which backs up the previous file) and then opens the file with that app. No filter field or per-app icons in the submenu in this release.
+- Context menu **Open with…** (single file): a submenu listing the installed applications that declare the file's MIME type (from `.desktop` files on Linux), default handler first. A trailing **Set as Default Application…** entry opens the same list; choosing there writes the user association (`mimeapps.list`, through the core `mimeapps` writer, which backs up the previous file) and then opens the file with that app. With more than eight applications the list has the search field of §4.21, without pinning. No per-app icons in this release.
 - MIME detection: extension (`mime_guess`) then magic bytes (`infer`); unknown → `application/octet-stream` → "Unknown file type" with the Open With dialog.
 - If no app is found: message with "Open with…" and "Open containing folder".
 - Multi-selection: each file opens with its own default app; Open With applies only to a single file (multiple → "Select one file").
@@ -716,6 +716,22 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Files of equal size, or with an equal first block, but different content never share a set.
 - The last copy of a set cannot be chosen, and a request that includes every copy is refused by the core.
 - A copy edited between the search and Move to Trash leaves its whole set untouched.
+
+### 4.21 Context menu search and pinned entries
+
+- The file and folder-background menus open with a search field that already has the keyboard: typing filters, with no click. Sidebar, tab and toolbar menus are short and have no field.
+- **Matching:** case and accents are ignored ("anadir" finds "Añadir"). Every word has to appear, in any order. A whole label comes before its start, then the start of a word, then any other place. Matches are marked in the text.
+- The best match is selected and `Enter` runs it. Disabled matches are listed after the ones that can run and are never selected. **Delete Permanently** is always the last match, is selected only when nothing else can run, and still asks for confirmation.
+- With no match the menu says so. `Escape` clears the text; with no text it closes the menu.
+- **Open With applications** (Linux) are searched too and shown as "Open With › Application", after an entry of the menu that matches as well. They never take the selection when they arrive. The list starts loading with the first letter typed, so opening the menu never waits for it. On Windows the system shows its own dialog, so there is no list to search. KDE Connect devices are not searched.
+- **Pinned entries:** the star at the end of a row, or `Ctrl+P` on the selected one, pins it to the top of the menu or unpins it. `Alt+↑/↓` moves it among the pinned ones. An entry is pinned only where it applies: when the selection does not allow it, it stays in its usual place, disabled. No entry appears twice. The order is saved in `context-menu.pinned` (§10).
+- The menu keeps its place and width while the list changes. When it opens above the pointer, short lists leave the space next to the pointer empty.
+- A menu opened with the pointer selects nothing until a key moves; one opened with the keyboard selects its first entry.
+
+**Acceptance criteria**
+- Typing right after a right-click filters the menu, dead keys included.
+- Pinning an entry and restarting keeps it first; an unknown id in `config.toml` survives saving.
+- No query puts permanent delete before another entry that can run.
 
 ---
 
@@ -851,6 +867,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `toolbar.items` | array of action ids | the default bar | Command bar buttons in order; `"separator"` draws a divider and may repeat (see §1.8). Absent while the bar is the default one. `[]` leaves only the More menu. |
 | `toolbar.labels` | array of action ids | `["command_bar.new", "command_bar.sort"]` | Buttons that show their text. Order does not matter. |
 | `icon-overrides.*` | string map | `{}` | Custom sidebar icons: target key -> file name inside `<state_dir>/icons/`. Keys are `path:<normalized absolute folder>`, `uuid:<filesystem UUID>` or `mount:<mount point>`; values must be plain file names. Hand-editable; path-like values are ignored on load (see §1.1). |
+| `context-menu.pinned` | array of strings | `[]` | Context menu entries shown first (§4.21), by id, in order. Ids that no menu offers are kept and ignored; anything that is not a string is dropped with a warning. |
 | `keymap.override` | table | `{}` | Action → chord overrides (docs/shortcuts.md). |
 
 - Changes apply immediately where safe; language changes apply after the dialog closes (no restart).
