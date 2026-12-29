@@ -458,6 +458,25 @@ fn conflict_waits_for_the_ui_decision() {
     let events = collect_until(
         &core.events,
         TIMEOUT,
+        |event| matches!(event, UiEvent::OpConflictBatch(batch) if batch.id == id),
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, UiEvent::OpConflictBatch(batch) if batch.id == id && batch.conflicts.len() == 1)),
+        "no OpConflictBatch: {events:?}"
+    );
+
+    core.commands
+        .send(Command::ResolveConflictBatch {
+            id,
+            decision: crate::events::ConflictBatchDecision::ReviewOneByOne,
+        })
+        .unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
         |event| matches!(event, UiEvent::OpConflict(conflict) if conflict.id == id),
     );
     assert!(

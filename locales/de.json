@@ -1286,5 +1286,21 @@
   "settings.actions.template.convert-png": "%f in PNG umwandeln",
   "settings.actions.template.git-status": "Git-Status in %p",
   "settings.actions.template.archive-tar": "tar.gz-Archiv erstellen",
-  "settings.actions.issue.interpreter_code": "Ein Dateiname darf nicht im Code von {{program}} stehen. Setze den Platzhalter als Argument hinter den Code."
+  "settings.actions.issue.interpreter_code": "Ein Dateiname darf nicht im Code von {{program}} stehen. Setze den Platzhalter als Argument hinter den Code.",
+  "conflict.newer_only": "Nur neuere",
+  "conflict.newer_only_desc": "Nur überschreiben, wenn die Quelle neuer als das Ziel ist",
+  "conflict.rename_existing": "Vorhandene umbenennen",
+  "conflict.rename_existing_desc": "Das vorhandene Ziel umbenennen, um es zu behalten, und die Quelle hier ablegen",
+  "conflict.batch.title.one": "1 Konflikt gefunden",
+  "conflict.batch.title.other": "{{count}} Konflikte gefunden",
+  "conflict.batch.subtitle": "Wählen Sie eine Aktion für alle Konflikte oder prüfen Sie sie einzeln.",
+  "conflict.batch.summary": "{{newer}} neuer · {{older}} älter · {{same}} gleiches Datum",
+  "conflict.batch.truncated": "Die ersten {{count}} Konflikte werden angezeigt. Es können weitere vorliegen.",
+  "conflict.batch.review_each": "Einzeln prüfen",
+  "conflict.age.newer": "Quelle neuer",
+  "conflict.age.older": "Quelle älter",
+  "conflict.age.same": "Gleiches Datum",
+  "conflict.meta_line": "{{size}} · {{date}}",
+  "settings.verify_after_copy": "Dateien nach dem Kopieren prüfen",
+  "tasks.verify_after_copy": "Nach Kopie prüfen"
 }

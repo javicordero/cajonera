@@ -9,12 +9,15 @@ use std::time::{Duration, SystemTime};
 use proptest::prelude::*;
 
 use crate::events::{
-    ConflictDecision, ConflictPolicy, Destination, FsOpRequest, OpKind, OpOptions, OpOutcome,
-    OpProgress, OpStatus,
+    ConflictAge, ConflictBatchDecision, ConflictDecision, ConflictPolicy, Destination, FsOpRequest,
+    OpKind, OpOptions, OpOutcome, OpProgress, OpStatus,
 };
 use crate::ids::{CancelToken, OpId};
 
-use super::{ConflictResolver, FsOpsError, Journal, OpContext, ScriptedResolver, run, validate};
+use super::{
+    ConflictResolver, FsOpsError, Journal, OpContext, ScriptedResolver, prescan_conflicts, run,
+    validate,
+};
 
 struct Run {
     outcome: OpOutcome,
@@ -27,6 +30,7 @@ fn options(conflict: ConflictPolicy) -> OpOptions {
         conflict,
         preserve_metadata: true,
         follow_symlinks: false,
+        verify_after_copy: false,
     }
 }
 
@@ -71,6 +75,7 @@ fn run_configured(
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
+            fail_hash_verify: false,
         };
         configure(&mut ctx);
         outcome = run(request, &mut ctx);
@@ -441,6 +446,7 @@ fn cancel_mid_copy_leaves_no_partial_final_file() {
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
+            fail_hash_verify: false,
         };
         run(
             request(
@@ -862,6 +868,7 @@ fn journal_records_start_temps_and_end() {
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
+            fail_hash_verify: false,
         };
         outcome = run(
             request(
@@ -1076,6 +1083,7 @@ fn cancelled_overwrite_copy_keeps_the_old_directory() {
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
+            fail_hash_verify: false,
         };
         run(
             request(
@@ -1197,6 +1205,317 @@ fn delete_reports_the_bytes_it_removes() {
     ));
     assert_eq!(run.outcome.status, OpStatus::Completed);
     assert_eq!(run.outcome.bytes_done, 8);
+}
+
+// ---------------------------------------------------------------------------------------
+// Pre-scan, NewerOnly, RenameExisting, and Verify-after-copy
+// ---------------------------------------------------------------------------------------
+
+fn set_mtime(path: &Path, time: SystemTime) {
+    fs::set_times(path, fs::FileTimes::new().set_modified(time)).unwrap();
+}
+
+#[test]
+fn prescan_detects_conflicts_with_age_metadata_and_respects_cancel() {
+    let root = tempfile::tempdir().unwrap();
+    let src_dir = root.path().join("src");
+    let dst_dir = root.path().join("dst");
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let older = base - Duration::from_secs(120);
+    let newer = base + Duration::from_secs(120);
+
+    write(&src_dir.join("newer.txt"), "new content");
+    write(&dst_dir.join("newer.txt"), "old");
+    set_mtime(&src_dir.join("newer.txt"), newer);
+    set_mtime(&dst_dir.join("newer.txt"), base);
+
+    write(&src_dir.join("older.txt"), "stale");
+    write(&dst_dir.join("older.txt"), "fresh content");
+    set_mtime(&src_dir.join("older.txt"), older);
+    set_mtime(&dst_dir.join("older.txt"), base);
+
+    write(&src_dir.join("same.txt"), "same");
+    write(&dst_dir.join("same.txt"), "same");
+    set_mtime(&src_dir.join("same.txt"), base);
+    set_mtime(&dst_dir.join("same.txt"), base);
+
+    write(&src_dir.join("unique.txt"), "unique");
+
+    let req = request(
+        OpKind::Copy,
+        vec![
+            src_dir.join("newer.txt"),
+            src_dir.join("older.txt"),
+            src_dir.join("same.txt"),
+            src_dir.join("unique.txt"),
+        ],
+        Destination::IntoDir(dst_dir.clone()),
+        ConflictPolicy::Ask,
+    );
+    let plan = validate(&req).unwrap();
+    let batch = prescan_conflicts(OpId(1), OpKind::Copy, &plan.pairs, &CancelToken::default());
+    assert!(!batch.truncated);
+    assert_eq!(batch.conflicts.len(), 3);
+    assert_eq!(
+        batch.conflicts[0].metadata.age_comparison(),
+        ConflictAge::SourceNewer
+    );
+    assert_eq!(batch.conflicts[0].metadata.source_size, Some(11));
+    assert_eq!(batch.conflicts[0].metadata.destination_size, Some(3));
+    assert_eq!(
+        batch.conflicts[1].metadata.age_comparison(),
+        ConflictAge::SourceOlder
+    );
+    assert_eq!(
+        batch.conflicts[2].metadata.age_comparison(),
+        ConflictAge::SameTime
+    );
+
+    // Pre-cancelled token returns immediately with no conflicts and transfers nothing.
+    let cancelled = CancelToken::default();
+    cancelled.cancel();
+    let cancelled_batch = prescan_conflicts(OpId(2), OpKind::Copy, &plan.pairs, &cancelled);
+    assert!(cancelled_batch.conflicts.is_empty());
+}
+
+#[test]
+fn prescan_batch_cancel_stops_before_transferring_any_file() {
+    let root = tempfile::tempdir().unwrap();
+    let src_dir = root.path().join("src");
+    let dst_dir = root.path().join("dst");
+    write(&src_dir.join("first_unique.txt"), "must not be copied");
+    write(&src_dir.join("conflict.txt"), "new");
+    write(&dst_dir.join("conflict.txt"), "existing");
+
+    let mut resolver = ScriptedResolver::new([]).with_batch_decision(ConflictBatchDecision::Cancel);
+    let run = run_with(
+        request(
+            OpKind::Copy,
+            vec![
+                src_dir.join("first_unique.txt"),
+                src_dir.join("conflict.txt"),
+            ],
+            Destination::IntoDir(dst_dir.clone()),
+            ConflictPolicy::Ask,
+        ),
+        &mut resolver,
+    );
+    assert_eq!(run.outcome.status, OpStatus::Cancelled);
+    assert_eq!(resolver.batch_asked.len(), 1);
+    assert!(resolver.asked.is_empty());
+    assert!(!dst_dir.join("first_unique.txt").exists());
+    assert_eq!(read(&dst_dir.join("conflict.txt")), "existing");
+}
+
+#[test]
+fn prescan_batch_apply_all_newer_only_skips_per_item_prompts() {
+    let root = tempfile::tempdir().unwrap();
+    let src_dir = root.path().join("src");
+    let dst_dir = root.path().join("dst");
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let newer = base + Duration::from_secs(60);
+    let older = base - Duration::from_secs(60);
+
+    write(&src_dir.join("a.txt"), "newer-a");
+    write(&dst_dir.join("a.txt"), "old-a");
+    set_mtime(&src_dir.join("a.txt"), newer);
+    set_mtime(&dst_dir.join("a.txt"), base);
+
+    write(&src_dir.join("b.txt"), "older-b");
+    write(&dst_dir.join("b.txt"), "fresh-b");
+    set_mtime(&src_dir.join("b.txt"), older);
+    set_mtime(&dst_dir.join("b.txt"), base);
+
+    let mut resolver = ScriptedResolver::new([])
+        .with_batch_decision(ConflictBatchDecision::ApplyAll(ConflictDecision::NewerOnly));
+    let run = run_with(
+        request(
+            OpKind::Copy,
+            vec![src_dir.join("a.txt"), src_dir.join("b.txt")],
+            Destination::IntoDir(dst_dir.clone()),
+            ConflictPolicy::Ask,
+        ),
+        &mut resolver,
+    );
+    assert_eq!(run.outcome.status, OpStatus::Completed);
+    assert_eq!(resolver.batch_asked.len(), 1);
+    assert!(resolver.asked.is_empty());
+    assert_eq!(read(&dst_dir.join("a.txt")), "newer-a");
+    assert_eq!(read(&dst_dir.join("b.txt")), "fresh-b");
+}
+
+#[test]
+fn newer_only_policy_merges_folders_and_preserves_source_when_older_files_remain_on_move() {
+    let root = tempfile::tempdir().unwrap();
+    let src_folder = root.path().join("src/project");
+    let dst_root = root.path().join("dst");
+    let dst_folder = dst_root.join("project");
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let newer = base + Duration::from_secs(120);
+    let older = base - Duration::from_secs(120);
+
+    write(&src_folder.join("newer.txt"), "from-src-new");
+    write(&dst_folder.join("newer.txt"), "from-dst-old");
+    set_mtime(&src_folder.join("newer.txt"), newer);
+    set_mtime(&dst_folder.join("newer.txt"), base);
+
+    write(&src_folder.join("older.txt"), "from-src-old");
+    write(&dst_folder.join("older.txt"), "from-dst-fresh");
+    set_mtime(&src_folder.join("older.txt"), older);
+    set_mtime(&dst_folder.join("older.txt"), base);
+
+    write(&src_folder.join("equal.txt"), "from-src-eq");
+    write(&dst_folder.join("equal.txt"), "from-dst-eq");
+    set_mtime(&src_folder.join("equal.txt"), base);
+    set_mtime(&dst_folder.join("equal.txt"), base);
+
+    write(&src_folder.join("only_in_src.txt"), "brand-new");
+
+    let run = run_default(request(
+        OpKind::Move,
+        vec![src_folder.clone()],
+        Destination::IntoDir(dst_root),
+        ConflictPolicy::NewerOnly,
+    ));
+
+    assert_eq!(
+        run.outcome.status,
+        OpStatus::Completed,
+        "{:?}",
+        run.outcome.errors
+    );
+    assert_eq!(read(&dst_folder.join("newer.txt")), "from-src-new");
+    assert!(!src_folder.join("newer.txt").exists());
+    assert_eq!(read(&dst_folder.join("only_in_src.txt")), "brand-new");
+    assert!(!src_folder.join("only_in_src.txt").exists());
+
+    // Older and equal files stay in destination untouched AND remain in source folder.
+    assert_eq!(read(&dst_folder.join("older.txt")), "from-dst-fresh");
+    assert_eq!(read(&src_folder.join("older.txt")), "from-src-old");
+    assert_eq!(read(&dst_folder.join("equal.txt")), "from-dst-eq");
+    assert_eq!(read(&src_folder.join("equal.txt")), "from-src-eq");
+    assert!(src_folder.is_dir());
+}
+
+#[test]
+fn newer_only_skips_file_dir_type_mismatch() {
+    let root = tempfile::tempdir().unwrap();
+    let src_file = root.path().join("item");
+    let dst_dir = root.path().join("dst");
+    write(&src_file, "file-data");
+    write(&dst_dir.join("item/inside.txt"), "dir-data");
+
+    let run = run_default(request(
+        OpKind::Copy,
+        vec![src_file],
+        Destination::IntoDir(dst_dir.clone()),
+        ConflictPolicy::NewerOnly,
+    ));
+    assert_eq!(run.outcome.status, OpStatus::Completed);
+    assert!(dst_dir.join("item").is_dir());
+    assert_eq!(read(&dst_dir.join("item/inside.txt")), "dir-data");
+}
+
+#[test]
+fn rename_existing_relocates_existing_file_and_directory_and_places_incoming_at_target() {
+    let root = tempfile::tempdir().unwrap();
+    let src_dir = root.path().join("src");
+    let dst_dir = root.path().join("dst");
+
+    write(&src_dir.join("report.txt"), "incoming-report");
+    write(&dst_dir.join("report.txt"), "existing-report");
+    write(&dst_dir.join("report (2).txt"), "already-taken");
+
+    write(&src_dir.join("docs.v1/a.txt"), "incoming-dir");
+    write(&dst_dir.join("docs.v1/old.txt"), "existing-dir");
+
+    let run = run_default(request(
+        OpKind::Copy,
+        vec![src_dir.join("report.txt"), src_dir.join("docs.v1")],
+        Destination::IntoDir(dst_dir.clone()),
+        ConflictPolicy::RenameExisting,
+    ));
+    assert_eq!(
+        run.outcome.status,
+        OpStatus::Completed,
+        "{:?}",
+        run.outcome.errors
+    );
+    assert_eq!(read(&dst_dir.join("report.txt")), "incoming-report");
+    assert_eq!(read(&dst_dir.join("report (2).txt")), "already-taken");
+    assert_eq!(read(&dst_dir.join("report (3).txt")), "existing-report");
+    assert_eq!(read(&dst_dir.join("docs.v1/a.txt")), "incoming-dir");
+    assert_eq!(read(&dst_dir.join("docs.v1 (2)/old.txt")), "existing-dir");
+}
+
+#[test]
+fn verify_after_copy_succeeds_and_preserves_contents() {
+    let root = tempfile::tempdir().unwrap();
+    let src_file = root.path().join("payload.bin");
+    let dst_dir = root.path().join("dst");
+    fs::create_dir(&dst_dir).unwrap();
+    let payload: Vec<u8> = (0..150_000).map(|i| (i % 251) as u8).collect();
+    fs::write(&src_file, &payload).unwrap();
+
+    let mut req = request(
+        OpKind::Copy,
+        vec![src_file.clone()],
+        Destination::IntoDir(dst_dir.clone()),
+        ConflictPolicy::Ask,
+    );
+    req.options.verify_after_copy = true;
+    let run = run_default(req);
+    assert_eq!(
+        run.outcome.status,
+        OpStatus::Completed,
+        "{:?}",
+        run.outcome.errors
+    );
+    assert_eq!(fs::read(dst_dir.join("payload.bin")).unwrap(), payload);
+    assert!(temp_entries(&dst_dir).is_empty());
+}
+
+#[test]
+fn verify_after_copy_mismatch_removes_corrupt_dest_and_never_deletes_move_source() {
+    let root = tempfile::tempdir().unwrap();
+    let src_file = root.path().join("important.dat");
+    let dst_dir = root.path().join("dst");
+    fs::create_dir(&dst_dir).unwrap();
+    write(&src_file, "precious original data");
+
+    // Copy with injected hash mismatch: error reported, no corrupt file or temp left behind.
+    let mut copy_req = request(
+        OpKind::Copy,
+        vec![src_file.clone()],
+        Destination::IntoDir(dst_dir.clone()),
+        ConflictPolicy::Ask,
+    );
+    copy_req.options.verify_after_copy = true;
+    let mut resolver = ScriptedResolver::new([]);
+    let copy_run = run_configured(copy_req, &mut resolver, |ctx| {
+        ctx.fail_hash_verify = true;
+    });
+    assert_eq!(copy_run.outcome.errors.len(), 1);
+    assert!(!dst_dir.join("important.dat").exists());
+    assert!(temp_entries(&dst_dir).is_empty());
+
+    // Cross-device move with injected hash mismatch: corrupt dest removed, source intact!
+    let mut move_req = request(
+        OpKind::Move,
+        vec![src_file.clone()],
+        Destination::IntoDir(dst_dir.clone()),
+        ConflictPolicy::Ask,
+    );
+    move_req.options.verify_after_copy = true;
+    let mut move_resolver = ScriptedResolver::new([]);
+    let move_run = run_configured(move_req, &mut move_resolver, |ctx| {
+        ctx.force_cross_device = true;
+        ctx.fail_hash_verify = true;
+    });
+    assert_eq!(move_run.outcome.errors.len(), 1);
+    assert_eq!(read(&src_file), "precious original data");
+    assert!(!dst_dir.join("important.dat").exists());
+    assert!(temp_entries(&dst_dir).is_empty());
 }
 
 // ---------------------------------------------------------------------------------------

@@ -76,6 +76,9 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
             p.text_secondary.ink(),
         ));
     }
+    body = body
+        .child(super::hairline(p.border_subtle.ink()))
+        .child(verify_after_copy_toggle(s, appearance));
     if let Some(journal) = journal_section(s, appearance) {
         body = body
             .child(super::hairline(p.border_subtle.ink()))
@@ -125,6 +128,58 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
                 ),
         )
         .child(body)
+}
+
+/// Compact toggle inside the Task Center for post-copy SHA-256 verification.
+fn verify_after_copy_toggle(s: &AppState, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let checked = s.verify_after_copy;
+    let label = t("tasks.verify_after_copy");
+    row()
+        .key("tasks/verify-after-copy")
+        .w_full()
+        .h(26.0)
+        .px(4.0)
+        .gap(8.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .focusable(true)
+        .role("checkbox")
+        .label(label.clone())
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .cursor(rune::Cursor::Pointer)
+        .on_press(|s: &mut AppState, _: &mut Tx| s.toggle_verify_after_copy())
+        .child(
+            row()
+                .size(14.0, 14.0)
+                .center()
+                .radius(theme::RADIUS_XS)
+                .fill(if checked {
+                    p.accent.ink()
+                } else {
+                    p.surface_inset.ink()
+                })
+                .border(
+                    1.0,
+                    if checked {
+                        p.accent.ink()
+                    } else {
+                        p.border.ink()
+                    },
+                )
+                .child(if checked {
+                    txt("✓", TYPE_MICRO, p.text_on_accent.ink())
+                } else {
+                    el()
+                }),
+        )
+        .child(
+            txt(label, TYPE_SMALL, p.text_secondary.ink())
+                .grow(1.0)
+                .truncate(),
+        )
 }
 // ---- operations, dialogs and the context menu ---------------------------------------
 
@@ -2022,6 +2077,396 @@ pub(super) fn dialog_overlay(dialog: &DialogView, appearance: theme::Appearance)
         )
 }
 
+fn format_conflict_time(time: Option<std::time::SystemTime>) -> String {
+    let Some(time) = time else {
+        return "–".to_owned();
+    };
+    match jiff::Timestamp::try_from(time) {
+        Ok(ts) => ts
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime(i18n::current().date_time_format())
+            .to_string(),
+        Err(_) => "–".to_owned(),
+    }
+}
+
+fn format_conflict_meta(
+    size: Option<u64>,
+    modified: Option<std::time::SystemTime>,
+    kind: Option<cajonera_core::EntryKind>,
+) -> String {
+    let date = format_conflict_time(modified);
+    if kind == Some(cajonera_core::EntryKind::Dir) {
+        return date;
+    }
+    let size_text = size.map(i18n::size).unwrap_or_else(|| "–".to_owned());
+    t_args("conflict.meta_line", &[("size", size_text), ("date", date)])
+}
+
+fn conflict_age_badge(
+    age: cajonera_core::ConflictAge,
+    appearance: theme::Appearance,
+) -> Option<El> {
+    let p = appearance.palette();
+    let (label, fg, bg) = match age {
+        cajonera_core::ConflictAge::SourceNewer => (
+            t("conflict.age.newer"),
+            p.success.ink(),
+            p.success.ink().alpha(0.14),
+        ),
+        cajonera_core::ConflictAge::SourceOlder => (
+            t("conflict.age.older"),
+            p.warning.ink(),
+            p.warning.ink().alpha(0.14),
+        ),
+        cajonera_core::ConflictAge::SameTime => (
+            t("conflict.age.same"),
+            p.text_muted.ink(),
+            p.surface_active.ink(),
+        ),
+        cajonera_core::ConflictAge::Unknown => return None,
+    };
+    Some(
+        row()
+            .h(20.0)
+            .px(7.0)
+            .center_y()
+            .radius(theme::RADIUS_SM)
+            .fill(bg)
+            .child(txt(label, TYPE_MICRO, fg)),
+    )
+}
+
+/// Modal grouped conflict dialog shown after pre-scanning conflicts before a copy/move.
+pub(super) fn conflict_batch_overlay(s: &AppState, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let Some(batch) = &s.conflict_batch else {
+        return el();
+    };
+    let count = batch.conflicts.len() as u64;
+    let title = i18n::plural("conflict.batch.title", count);
+    let subtitle = t("conflict.batch.subtitle");
+
+    let mut newer_count = 0usize;
+    let mut older_count = 0usize;
+    let mut same_count = 0usize;
+    let mut any_dir_merge = false;
+    let mut any_replaceable = false;
+    for item in &batch.conflicts {
+        match item.metadata.age_comparison() {
+            cajonera_core::ConflictAge::SourceNewer => newer_count += 1,
+            cajonera_core::ConflictAge::SourceOlder => older_count += 1,
+            cajonera_core::ConflictAge::SameTime => same_count += 1,
+            cajonera_core::ConflictAge::Unknown => {}
+        }
+        if matches!(
+            (item.metadata.source_kind, item.metadata.destination_kind),
+            (
+                Some(cajonera_core::EntryKind::Dir),
+                Some(cajonera_core::EntryKind::Dir)
+            )
+        ) {
+            any_dir_merge = true;
+        }
+        let replaceable = match (item.metadata.source_kind, item.metadata.destination_kind) {
+            (Some(src), Some(dst)) => src.is_dir() == dst.is_dir(),
+            _ => true,
+        };
+        if replaceable {
+            any_replaceable = true;
+        }
+    }
+
+    let summary = t_args(
+        "conflict.batch.summary",
+        &[
+            ("newer", newer_count.to_string()),
+            ("older", older_count.to_string()),
+            ("same", same_count.to_string()),
+        ],
+    );
+
+    let mut list = col().w_full().gap(6.0);
+    for (idx, item) in batch.conflicts.iter().enumerate() {
+        let name = item
+            .destination
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| item.destination.display().to_string());
+        let src_meta = format_conflict_meta(
+            item.metadata.source_size,
+            item.metadata.source_modified,
+            item.metadata.source_kind,
+        );
+        let dst_meta = format_conflict_meta(
+            item.metadata.destination_size,
+            item.metadata.destination_modified,
+            item.metadata.destination_kind,
+        );
+        let mut header = row().w_full().gap(8.0).center_y().child(
+            txt(name, TYPE_SMALL_MEDIUM, p.text_primary.ink())
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+        if let Some(badge) = conflict_age_badge(item.metadata.age_comparison(), appearance) {
+            header = header.child(badge);
+        }
+        list = list.child(
+            col()
+                .key(format!("conflict-batch/item/{idx}"))
+                .w_full()
+                .px(10.0)
+                .py(7.0)
+                .gap(3.0)
+                .radius(theme::RADIUS_MD)
+                .fill(p.surface.ink())
+                .border(1.0, p.border_subtle.ink())
+                .child(header)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(12.0)
+                        .child(
+                            txt(
+                                t_args("conflict.source", &[("path", src_meta)]),
+                                TYPE_MICRO,
+                                p.text_muted.ink(),
+                            )
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                        )
+                        .child(
+                            txt(
+                                t_args("conflict.destination", &[("path", dst_meta)]),
+                                TYPE_MICRO,
+                                p.text_muted.ink(),
+                            )
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                        ),
+                ),
+        );
+    }
+
+    let list_scroll = col()
+        .key("conflict-batch/list")
+        .w_full()
+        .max_h(220.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(list);
+
+    let batch_btn = |key: &'static str,
+                     label: String,
+                     desc: String,
+                     decision: cajonera_core::ConflictBatchDecision,
+                     primary: bool| {
+        let btn = row()
+            .key(format!("conflict-batch/{key}"))
+            .h(30.0)
+            .px(12.0)
+            .center_y()
+            .radius(theme::RADIUS_MD)
+            .fill(if primary {
+                p.accent.ink()
+            } else {
+                p.surface.ink()
+            })
+            .focusable(true)
+            .role("button")
+            .label(label.clone())
+            .help(desc)
+            .hover_fill(if primary {
+                p.accent_hover.ink()
+            } else {
+                p.surface_hover.ink()
+            })
+            .press_fill(if primary {
+                p.accent_active.ink()
+            } else {
+                p.surface_active.ink()
+            })
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(move |s: &mut AppState, _: &mut Tx| {
+                s.resolve_conflict_batch(decision);
+            })
+            .child(txt(
+                label,
+                TYPE_SMALL_MEDIUM,
+                if primary {
+                    p.text_on_accent.ink()
+                } else {
+                    p.text_primary.ink()
+                },
+            ));
+        if primary {
+            btn
+        } else {
+            btn.border(1.0, p.border_subtle.ink())
+        }
+    };
+
+    let mut actions_row_1 = row()
+        .key("conflict-batch/actions-1")
+        .w_full()
+        .gap(8.0)
+        .child(batch_btn(
+            "newer-only",
+            t("conflict.newer_only"),
+            t("conflict.newer_only_desc"),
+            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::NewerOnly),
+            true,
+        ))
+        .child(batch_btn(
+            "skip",
+            t("common.skip"),
+            t("conflict.skip_desc"),
+            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::Skip),
+            false,
+        ))
+        .child(batch_btn(
+            "keep-both",
+            t("common.keep_both"),
+            t("conflict.keep_both_desc"),
+            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::KeepBoth),
+            false,
+        ));
+    if any_replaceable {
+        actions_row_1 = actions_row_1.child(batch_btn(
+            "replace",
+            t("common.replace"),
+            t("conflict.replace_desc"),
+            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::Overwrite),
+            false,
+        ));
+    }
+
+    let mut actions_row_2 = row()
+        .key("conflict-batch/actions-2")
+        .w_full()
+        .gap(8.0)
+        .child(batch_btn(
+            "rename-existing",
+            t("conflict.rename_existing"),
+            t("conflict.rename_existing_desc"),
+            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::RenameExisting),
+            false,
+        ));
+    if any_dir_merge {
+        actions_row_2 = actions_row_2.child(batch_btn(
+            "merge",
+            t("common.merge"),
+            t("conflict.merge_desc"),
+            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::Merge),
+            false,
+        ));
+    }
+
+    let review_each = batch_btn(
+        "review-each",
+        t("conflict.batch.review_each"),
+        subtitle.clone(),
+        cajonera_core::ConflictBatchDecision::ReviewOneByOne,
+        false,
+    );
+
+    let cancel = row()
+        .key("conflict-batch/cancel")
+        .h(30.0)
+        .px(12.0)
+        .center_y()
+        .radius(theme::RADIUS_MD)
+        .focusable(true)
+        .role("button")
+        .label(t("common.cancel"))
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .on_press(|s: &mut AppState, _: &mut Tx| {
+            s.cancel_conflict_batch();
+        })
+        .child(txt(
+            t("common.cancel"),
+            TYPE_BODY_MEDIUM,
+            p.text_secondary.ink(),
+        ));
+
+    let mut dialog = col()
+        .key("conflict-batch-dialog")
+        .w(580.0)
+        .padding(20.0)
+        .gap(12.0)
+        .radius(theme::RADIUS_XL)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .role("dialog")
+        .label(title.clone())
+        .modal(true, |s: &mut AppState| s.cancel_conflict_batch())
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .child(
+                    row()
+                        .size(28.0, 28.0)
+                        .center()
+                        .radius(theme::RADIUS_MD)
+                        .fill(p.warning.ink().alpha(0.14))
+                        .child(super::glyph(&icons::WARNING, 15.0, p.warning.ink())),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(txt(title, TYPE_HEADING, p.text_primary.ink()).wrap())
+                        .child(txt(summary, TYPE_SMALL, p.text_muted.ink()).wrap()),
+                ),
+        )
+        .child(
+            txt(subtitle, TYPE_BODY, p.text_secondary.ink())
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+        )
+        .child(list_scroll);
+
+    if batch.truncated {
+        dialog = dialog.child(txt(
+            t_args("conflict.batch.truncated", &[("count", count.to_string())]),
+            TYPE_SMALL,
+            p.text_muted.ink(),
+        ));
+    }
+
+    dialog = dialog
+        .child(actions_row_1)
+        .child(actions_row_2)
+        .child(hairline(p.border_subtle.ink()))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(review_each)
+                .child(el().grow(1.0))
+                .child(cancel),
+        );
+
+    el().key("overlay/conflict-batch")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .child(
+            el().key("overlay/conflict-batch/scrim")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG)),
+        )
+        .child(dialog)
+}
+
 /// Modal conflict dialog for the running operation.
 ///
 /// Every button answers the core with a real [`ConflictDecision`] through
@@ -2046,6 +2491,16 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
     let destination = t_args(
         "conflict.destination",
         &[("path", conflict.destination.display().to_string())],
+    );
+    let source_meta = format_conflict_meta(
+        conflict.metadata.source_size,
+        conflict.metadata.source_modified,
+        conflict.source_kind,
+    );
+    let destination_meta = format_conflict_meta(
+        conflict.metadata.destination_size,
+        conflict.metadata.destination_modified,
+        conflict.destination_kind,
     );
     let can_merge = matches!(
         (conflict.source_kind, conflict.destination_kind),
@@ -2081,7 +2536,7 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
             .child(txt(label, TYPE_SMALL_MEDIUM, p.text_primary.ink()))
     };
 
-    let mut choices = row()
+    let choices_row_1 = row()
         .key("conflict/options")
         .w_full()
         .gap(8.0)
@@ -2103,8 +2558,27 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
             t("conflict.keep_both_desc"),
             ConflictDecision::KeepBoth,
         ));
+
+    let mut choices_row_2 = row()
+        .key("conflict/options-extra")
+        .w_full()
+        .gap(8.0)
+        .child(secondary(
+            "rename-existing",
+            t("conflict.rename_existing"),
+            t("conflict.rename_existing_desc"),
+            ConflictDecision::RenameExisting,
+        ));
+    if can_replace {
+        choices_row_2 = choices_row_2.child(secondary(
+            "newer-only",
+            t("conflict.newer_only"),
+            t("conflict.newer_only_desc"),
+            ConflictDecision::NewerOnly,
+        ));
+    }
     if can_merge {
-        choices = choices.child(secondary(
+        choices_row_2 = choices_row_2.child(secondary(
             "merge",
             t("common.merge"),
             t("conflict.merge_desc"),
@@ -2159,7 +2633,7 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
             ))
     });
 
-    let paths_card = col()
+    let mut paths_card = col()
         .w_full()
         .px(12.0)
         .py(10.0)
@@ -2174,11 +2648,26 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
                 .truncate(),
         )
         .child(
+            txt(source_meta, TYPE_MICRO, p.text_secondary.ink())
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
             txt(destination, TYPE_MONO, p.text_muted.ink())
                 .w_full()
                 .min_w(0.0)
                 .truncate(),
+        )
+        .child(
+            txt(destination_meta, TYPE_MICRO, p.text_secondary.ink())
+                .w_full()
+                .min_w(0.0)
+                .truncate(),
         );
+    if let Some(badge) = conflict_age_badge(conflict.metadata.age_comparison(), appearance) {
+        paths_card = paths_card.child(row().pt(2.0).child(badge));
+    }
 
     let mut footer = row().w_full().center_y().gap(8.0);
     if conflict.multiple {
@@ -2202,7 +2691,7 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
         .child(
             col()
                 .key("conflict-dialog")
-                .w(520.0)
+                .w(540.0)
                 .padding(20.0)
                 .gap(14.0)
                 .radius(theme::RADIUS_XL)
@@ -2238,7 +2727,8 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
                         .wrap(),
                 )
                 .child(paths_card)
-                .child(choices)
+                .child(choices_row_1)
+                .child(choices_row_2)
                 .child(hairline(p.border_subtle.ink()))
                 .child(footer),
         )

@@ -356,10 +356,12 @@ fn apply_runtime_options(state: &mut AppState) {
     let icon_size = config.appearance.icon_size;
     let recursive = config.search.recursive_default;
     let default_layout_action = config.views.default_layout_action;
+    let verify_after_copy = config.operations.verify_after_copy;
     state.set_file_density(config.appearance.file_density);
     state.set_icon_size(icon_size);
     state.recursive_search = recursive;
     state.default_layout_action = default_layout_action;
+    state.verify_after_copy = verify_after_copy;
 }
 
 /// Apply `general.language` only when the user wrote it: the schema default (English)
@@ -702,7 +704,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 destination: conflict.destination,
                 source_kind,
                 destination_kind,
+                metadata: conflict.metadata,
                 multiple,
+                from_batch: false,
             });
             state.conflict_apply_to_all = false;
             true
@@ -718,6 +722,31 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 state.pending_select.insert(pane, path);
             }
             false
+        }
+        UiEvent::OpConflictBatch(mut batch) => {
+            if batch.conflicts.len() == 1 && !batch.truncated {
+                let conflict = batch.conflicts.remove(0);
+                let source_kind = conflict.metadata.source_kind;
+                let destination_kind = conflict.metadata.destination_kind;
+                state.conflict = Some(crate::state::ConflictUi {
+                    id: batch.id,
+                    source: conflict.source,
+                    destination: conflict.destination,
+                    source_kind,
+                    destination_kind,
+                    metadata: conflict.metadata,
+                    multiple: false,
+                    from_batch: true,
+                });
+                state.conflict_apply_to_all = false;
+            } else {
+                state.conflict_batch = Some(crate::state::ConflictBatchUi {
+                    id: batch.id,
+                    conflicts: batch.conflicts,
+                    truncated: batch.truncated,
+                });
+            }
+            true
         }
         UiEvent::OpFinished(outcome) => {
             let created_image = state.created_image_paths.remove(&outcome.id.0);
@@ -743,6 +772,13 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 .is_some_and(|conflict| conflict.id == outcome.id)
             {
                 state.conflict = None;
+            }
+            if state
+                .conflict_batch
+                .as_ref()
+                .is_some_and(|batch| batch.id == outcome.id)
+            {
+                state.conflict_batch = None;
             }
             let label = state
                 .ops

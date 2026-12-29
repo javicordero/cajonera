@@ -1286,5 +1286,21 @@
   "settings.actions.template.convert-png": "%f을(를) PNG로 변환",
   "settings.actions.template.git-status": "%p의 Git 상태",
   "settings.actions.template.archive-tar": "tar.gz 압축 파일 만들기",
-  "settings.actions.issue.interpreter_code": "파일 이름은 {{program}} 코드 안에 넣을 수 없습니다. 자리표시자를 코드 뒤에 인수로 넣으세요."
+  "settings.actions.issue.interpreter_code": "파일 이름은 {{program}} 코드 안에 넣을 수 없습니다. 자리표시자를 코드 뒤에 인수로 넣으세요.",
+  "conflict.newer_only": "최신 파일만",
+  "conflict.newer_only_desc": "원본이 대상보다 더 최신인 경우에만 덮어씁니다",
+  "conflict.rename_existing": "기존 항목 이름 변경",
+  "conflict.rename_existing_desc": "기존 대상의 이름을 변경해 보존하고 원본을 이 위치에 둡니다",
+  "conflict.batch.title.one": "충돌 1건 발견",
+  "conflict.batch.title.other": "충돌 {{count}}건 발견",
+  "conflict.batch.subtitle": "모든 충돌에 같은 작업을 적용하거나 하나씩 검토하세요.",
+  "conflict.batch.summary": "최신 {{newer}}건 · 이전 {{older}}건 · 같은 날짜 {{same}}건",
+  "conflict.batch.truncated": "처음 {{count}}건의 충돌만 표시합니다. 더 있을 수 있습니다.",
+  "conflict.batch.review_each": "하나씩 검토",
+  "conflict.age.newer": "원본이 최신",
+  "conflict.age.older": "원본이 이전",
+  "conflict.age.same": "같은 날짜",
+  "conflict.meta_line": "{{size}} · {{date}}",
+  "settings.verify_after_copy": "복사 후 파일 검증",
+  "tasks.verify_after_copy": "복사 후 검증"
 }

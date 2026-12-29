@@ -518,6 +518,14 @@ impl Dispatcher {
                     }));
                 }
             }
+            Command::ResolveConflictBatch { id, decision } => {
+                if !self.ops.registry().resolve_batch(id, decision) {
+                    self.shared.try_send(UiEvent::Toast(Toast {
+                        level: ToastLevel::Warning,
+                        message: "the operation is no longer waiting for a decision".to_owned(),
+                    }));
+                }
+            }
             Command::CancelOp { id } => {
                 self.ops.registry().cancel(id);
             }

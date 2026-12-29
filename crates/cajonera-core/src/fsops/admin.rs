@@ -1092,6 +1092,7 @@ fn run_request(
             conflict: ConflictPolicy::Ask,
             preserve_metadata,
             follow_symlinks: false,
+            verify_after_copy: false,
         },
     };
     let mut resolver = DecidedResolver::new(existing);

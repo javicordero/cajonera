@@ -217,9 +217,25 @@ pub struct ConflictUi {
     pub source_kind: Option<cajonera_core::EntryKind>,
     /// Destination entry kind when reported by the core.
     pub destination_kind: Option<cajonera_core::EntryKind>,
+    /// Size and modified timestamp metadata for source and destination.
+    pub metadata: cajonera_core::ConflictMetadata,
     /// Whether further conflicts can still occur in this operation (multiple
     /// top-level sources or a directory).
     pub multiple: bool,
+    /// True when this single conflict came from a 1-item pre-scan batch and must
+    /// answer via `Command::ResolveConflictBatch`.
+    pub from_batch: bool,
+}
+
+/// Pre-scanned batch of destination conflicts shown before a copy or move starts.
+#[derive(Clone, Debug)]
+pub struct ConflictBatchUi {
+    /// Operation waiting for a batch decision.
+    pub id: cajonera_core::OpId,
+    /// Conflicts detected during pre-scan.
+    pub conflicts: Vec<cajonera_core::OpConflict>,
+    /// True when the scan hit its entry cap and additional conflicts may exist.
+    pub truncated: bool,
 }
 
 /// The shell's filesystem clipboard: paths plus whether a paste moves them.
@@ -600,6 +616,10 @@ pub struct AppState {
     pub conflict: Option<ConflictUi>,
     /// "Apply to all" toggle of the conflict dialog.
     pub conflict_apply_to_all: bool,
+    /// Grouped pre-scan conflicts waiting for a batch decision before transfer starts.
+    pub conflict_batch: Option<ConflictBatchUi>,
+    /// Whether copy/move operations flush, re-read and hash-verify copied files.
+    pub verify_after_copy: bool,
     /// Operations recovered from the previous run's journals.
     pub journal_recovery: Option<JournalRecovery>,
     /// A cleanup of recovered leftovers is waiting for the user's confirmation.
@@ -809,17 +829,64 @@ impl AppState {
         let Some(conflict) = self.conflict.take() else {
             return;
         };
-        self.send(Command::ResolveConflict {
-            id: conflict.id,
-            decision,
-            apply_to_all: self.conflict_apply_to_all,
-        });
+        if conflict.from_batch {
+            let batch_decision = if decision == cajonera_core::ConflictDecision::Cancel {
+                cajonera_core::ConflictBatchDecision::Cancel
+            } else {
+                cajonera_core::ConflictBatchDecision::ApplyAll(decision)
+            };
+            self.send(Command::ResolveConflictBatch {
+                id: conflict.id,
+                decision: batch_decision,
+            });
+        } else {
+            self.send(Command::ResolveConflict {
+                id: conflict.id,
+                decision,
+                apply_to_all: self.conflict_apply_to_all,
+            });
+        }
         self.conflict_apply_to_all = false;
     }
 
     /// Dismiss the conflict dialog by cancelling the operation.
     pub fn cancel_conflict(&mut self) {
         self.resolve_conflict(cajonera_core::ConflictDecision::Cancel);
+    }
+
+    /// Answer the grouped pre-scan conflict dialog and let the operation continue.
+    pub fn resolve_conflict_batch(&mut self, decision: cajonera_core::ConflictBatchDecision) {
+        let Some(batch) = self.conflict_batch.take() else {
+            return;
+        };
+        self.send(Command::ResolveConflictBatch {
+            id: batch.id,
+            decision,
+        });
+    }
+
+    /// Dismiss the grouped pre-scan conflict dialog by cancelling the operation.
+    pub fn cancel_conflict_batch(&mut self) {
+        self.resolve_conflict_batch(cajonera_core::ConflictBatchDecision::Cancel);
+    }
+
+    /// Toggle post-copy hash verification from the operations panel and keep config in sync.
+    pub fn toggle_verify_after_copy(&mut self) {
+        self.verify_after_copy = !self.verify_after_copy;
+        let enabled = self.verify_after_copy;
+        if let Some(file) = self.config.as_mut() {
+            let mut updated = file.config().clone();
+            updated.operations.verify_after_copy = enabled;
+            file.set(updated);
+            let mut file_to_save = file.clone();
+            let _ = std::thread::Builder::new()
+                .name("save-verify-setting".to_owned())
+                .spawn(move || {
+                    if let Err(error) = file_to_save.save() {
+                        tracing::warn!(%error, "could not persist operations.verify_after_copy");
+                    }
+                });
+        }
     }
 
     /// The active panel's active pane.
@@ -2125,7 +2192,13 @@ impl AppState {
         self.windows.set_busy(true);
     }
 
-    fn run_op_inner(&mut self, request: FsOpRequest, quiet: bool) -> Option<u64> {
+    fn run_op_inner(&mut self, mut request: FsOpRequest, quiet: bool) -> Option<u64> {
+        if matches!(
+            request.kind,
+            OpKind::Copy | OpKind::Move | OpKind::Duplicate
+        ) {
+            request.options.verify_after_copy |= self.verify_after_copy;
+        }
         let id = self.allocate_operation();
         self.track_operation(id, request.kind);
         if request.sources.len() > 1 {

@@ -1286,5 +1286,21 @@
   "settings.actions.template.convert-png": "Convertir %f a PNG",
   "settings.actions.template.git-status": "Estado de Git en %p",
   "settings.actions.template.archive-tar": "Crear archivo tar.gz",
-  "settings.actions.issue.interpreter_code": "Un nombre de archivo no puede ir dentro del código de {{program}}. Pon el marcador detrás del código, como argumento."
+  "settings.actions.issue.interpreter_code": "Un nombre de archivo no puede ir dentro del código de {{program}}. Pon el marcador detrás del código, como argumento.",
+  "conflict.newer_only": "Solo más nuevos",
+  "conflict.newer_only_desc": "Sobrescribir solo si el origen es más reciente que el destino",
+  "conflict.rename_existing": "Renombrar existente",
+  "conflict.rename_existing_desc": "Renombrar el destino existente para conservarlo y colocar aquí el origen",
+  "conflict.batch.title.one": "1 conflicto encontrado",
+  "conflict.batch.title.other": "{{count}} conflictos encontrados",
+  "conflict.batch.subtitle": "Elige una acción para todos los conflictos o revísalos uno por uno.",
+  "conflict.batch.summary": "{{newer}} más nuevos · {{older}} más antiguos · {{same}} misma fecha",
+  "conflict.batch.truncated": "Mostrando los primeros {{count}} conflictos. Puede haber más.",
+  "conflict.batch.review_each": "Revisar uno por uno",
+  "conflict.age.newer": "Origen más nuevo",
+  "conflict.age.older": "Origen más antiguo",
+  "conflict.age.same": "Misma fecha",
+  "conflict.meta_line": "{{size}} · {{date}}",
+  "settings.verify_after_copy": "Verificar archivos tras copiar",
+  "tasks.verify_after_copy": "Verificar tras copiar"
 }

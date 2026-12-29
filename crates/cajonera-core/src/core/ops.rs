@@ -16,7 +16,8 @@ use parking_lot::Mutex;
 
 use crate::clean::CleanMode;
 use crate::events::{
-    ConflictDecision, FsOpRequest, OpConflict, OpKind, OpOutcome, OpProgress, OpStatus, UiEvent,
+    ConflictBatchDecision, ConflictDecision, FsOpRequest, OpConflict, OpConflictBatch, OpKind,
+    OpOutcome, OpProgress, OpStatus, UiEvent,
 };
 use crate::fsops::{ConflictAnswer, ConflictResolver, Journal, OpContext, ProgressSink, run};
 use crate::ids::{CancelToken, OpId};
@@ -34,6 +35,7 @@ const CONFLICT_POLL: Duration = Duration::from_millis(50);
 struct OpControl {
     cancel: CancelToken,
     decisions: Sender<ConflictAnswer>,
+    batch_decisions: Sender<ConflictBatchDecision>,
 }
 
 /// The control blocks of the running (and queued) operations. Shared with the
@@ -66,6 +68,19 @@ impl OpRegistry {
                     apply_to_all,
                 })
                 .is_ok(),
+            None => false,
+        }
+    }
+
+    /// Answer one pending pre-scan conflict batch; returns whether the operation is waiting.
+    pub(crate) fn resolve_batch(&self, id: OpId, decision: ConflictBatchDecision) -> bool {
+        let sender = self
+            .controls
+            .lock()
+            .get(&id)
+            .map(|op| op.batch_decisions.clone());
+        match sender {
+            Some(sender) => sender.try_send(decision).is_ok(),
             None => false,
         }
     }
@@ -540,17 +555,20 @@ fn with_context<T>(
 ) -> T {
     let cancel = CancelToken::default();
     let (decisions_tx, decisions_rx) = bounded(4);
+    let (batch_decisions_tx, batch_decisions_rx) = bounded(2);
     registry.controls.lock().insert(
         id,
         OpControl {
             cancel: cancel.clone(),
             decisions: decisions_tx,
+            batch_decisions: batch_decisions_tx,
         },
     );
 
     let mut resolver = UiResolver {
         shared,
         decisions: decisions_rx,
+        batch_decisions: batch_decisions_rx,
     };
     let mut progress = UiProgress { shared };
     // Journaling is best effort: an unwritable state directory must never block the
@@ -590,6 +608,7 @@ fn with_context<T>(
 struct UiResolver<'a> {
     shared: &'a Arc<Shared>,
     decisions: Receiver<ConflictAnswer>,
+    batch_decisions: Receiver<ConflictBatchDecision>,
 }
 
 impl ConflictResolver for UiResolver<'_> {
@@ -613,6 +632,30 @@ impl ConflictResolver for UiResolver<'_> {
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return give_up(),
+            }
+        }
+    }
+
+    fn decide_batch(
+        &mut self,
+        batch: &OpConflictBatch,
+        cancel: &CancelToken,
+    ) -> ConflictBatchDecision {
+        if cancel.is_cancelled() || self.shared.cancelled() {
+            return ConflictBatchDecision::Cancel;
+        }
+        if !self.shared.send(UiEvent::OpConflictBatch(batch.clone())) {
+            return ConflictBatchDecision::Cancel;
+        }
+        loop {
+            match self.batch_decisions.recv_timeout(CONFLICT_POLL) {
+                Ok(decision) => return decision,
+                Err(RecvTimeoutError::Timeout) => {
+                    if cancel.is_cancelled() || self.shared.cancelled() {
+                        return ConflictBatchDecision::Cancel;
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return ConflictBatchDecision::Cancel,
             }
         }
     }

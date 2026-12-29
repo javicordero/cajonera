@@ -1,15 +1,22 @@
 //! Conflict resolution: the resolver interface the UI implements, the policy resolver and
 //! automatic unique naming.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 
-use crate::events::{ConflictDecision, ConflictPolicy, OpConflict};
-use crate::ids::CancelToken;
+use crate::events::{
+    ConflictBatchDecision, ConflictDecision, ConflictMetadata, ConflictPolicy, OpConflict,
+    OpConflictBatch, OpKind,
+};
+use crate::ids::{CancelToken, OpId};
+use crate::model::EntryKind;
+
+use super::{PlanPair, kind_of};
 
 /// The answer to one conflict: what to do and whether it applies to the rest of the job.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,6 +48,17 @@ impl ConflictAnswer {
 /// active, and it never overwrites without the returned decision.
 pub trait ConflictResolver {
     fn decide(&mut self, conflict: &OpConflict, cancel: &CancelToken) -> ConflictAnswer;
+
+    /// Called before transferring files when pre-scan detects destination conflicts
+    /// under `ConflictPolicy::Ask`. Defaults to reviewing conflicts one by one.
+    fn decide_batch(
+        &mut self,
+        batch: &OpConflictBatch,
+        cancel: &CancelToken,
+    ) -> ConflictBatchDecision {
+        let _ = (batch, cancel);
+        ConflictBatchDecision::ReviewOneByOne
+    }
 }
 
 /// Answers conflicts from a fixed policy, without asking anyone.
@@ -63,6 +81,8 @@ impl ConflictResolver for PolicyResolver {
             ConflictPolicy::Rename => ConflictDecision::Rename,
             ConflictPolicy::KeepBoth => ConflictDecision::KeepBoth,
             ConflictPolicy::Merge => ConflictDecision::Merge,
+            ConflictPolicy::NewerOnly => ConflictDecision::NewerOnly,
+            ConflictPolicy::RenameExisting => ConflictDecision::RenameExisting,
         };
         ConflictAnswer::once(decision)
     }
@@ -74,6 +94,8 @@ pub struct ScriptedResolver {
     answers: VecDeque<ConflictAnswer>,
     pub asked: Vec<OpConflict>,
     pub apply_to_all: bool,
+    pub batch_decision: Option<ConflictBatchDecision>,
+    pub batch_asked: Vec<OpConflictBatch>,
 }
 
 impl ScriptedResolver {
@@ -82,11 +104,18 @@ impl ScriptedResolver {
             answers: decisions.into_iter().map(ConflictAnswer::once).collect(),
             asked: Vec::new(),
             apply_to_all: false,
+            batch_decision: None,
+            batch_asked: Vec::new(),
         }
     }
 
     pub fn with_apply_to_all(mut self, apply: bool) -> Self {
         self.apply_to_all = apply;
+        self
+    }
+
+    pub fn with_batch_decision(mut self, decision: ConflictBatchDecision) -> Self {
+        self.batch_decision = Some(decision);
         self
     }
 }
@@ -102,6 +131,19 @@ impl ConflictResolver for ScriptedResolver {
             answer.apply_to_all = true;
         }
         answer
+    }
+
+    fn decide_batch(
+        &mut self,
+        batch: &OpConflictBatch,
+        cancel: &CancelToken,
+    ) -> ConflictBatchDecision {
+        if cancel.is_cancelled() {
+            return ConflictBatchDecision::Cancel;
+        }
+        self.batch_asked.push(batch.clone());
+        self.batch_decision
+            .unwrap_or(ConflictBatchDecision::ReviewOneByOne)
     }
 }
 
@@ -158,6 +200,123 @@ impl ConflictResolver for ChannelResolver {
                     return ConflictAnswer::once(ConflictDecision::Cancel);
                 }
             }
+        }
+    }
+}
+
+/// Maximum number of conflicts collected during a pre-scan so huge overlapping trees
+/// stay bounded in memory.
+pub const MAX_PRESCAN_CONFLICTS: usize = 1_000;
+
+/// Pre-scan `pairs` for destination conflicts before starting a copy or move.
+///
+/// Respects cancellation at every entry, never follows symlinks, breaks directory loops
+/// via `(dev, ino)` file IDs, and ignores same-inode pairs (copy auto-suffixes, move is a
+/// no-op).
+pub fn prescan_conflicts(
+    id: OpId,
+    kind: OpKind,
+    pairs: &[PlanPair],
+    cancel: &CancelToken,
+) -> OpConflictBatch {
+    let mut conflicts = Vec::new();
+    let mut truncated = false;
+    let mut visited = HashSet::new();
+
+    for pair in pairs {
+        if cancel.is_cancelled() || truncated {
+            break;
+        }
+        prescan_pair(
+            id,
+            &pair.source,
+            &pair.target,
+            cancel,
+            &mut visited,
+            &mut conflicts,
+            &mut truncated,
+        );
+    }
+
+    OpConflictBatch {
+        id,
+        kind,
+        conflicts,
+        truncated,
+    }
+}
+
+fn prescan_pair(
+    id: OpId,
+    source: &Path,
+    target: &Path,
+    cancel: &CancelToken,
+    visited: &mut HashSet<file_id::FileId>,
+    conflicts: &mut Vec<OpConflict>,
+    truncated: &mut bool,
+) {
+    if cancel.is_cancelled() || *truncated {
+        return;
+    }
+    let Ok(target_meta) = fs::symlink_metadata(target) else {
+        return;
+    };
+    let Ok(source_meta) = fs::symlink_metadata(source) else {
+        return;
+    };
+    if same_file::is_same_file(source, target).unwrap_or(false) {
+        return;
+    }
+
+    let source_kind = kind_of(&source_meta);
+    let destination_kind = kind_of(&target_meta);
+
+    if conflicts.len() >= MAX_PRESCAN_CONFLICTS {
+        *truncated = true;
+        return;
+    }
+    conflicts.push(OpConflict {
+        id,
+        source: source.to_path_buf(),
+        destination: target.to_path_buf(),
+        kind: source_kind,
+        metadata: ConflictMetadata {
+            source_kind: Some(source_kind),
+            source_size: Some(source_meta.len()),
+            source_modified: source_meta.modified().ok(),
+            destination_kind: Some(destination_kind),
+            destination_size: Some(target_meta.len()),
+            destination_modified: target_meta.modified().ok(),
+        },
+    });
+
+    if source_kind == EntryKind::Dir && destination_kind == EntryKind::Dir {
+        let visited_id = file_id::get_file_id(source).ok();
+        if let Some(fid) = visited_id
+            && !visited.insert(fid)
+        {
+            return;
+        }
+        if let Ok(entries) = fs::read_dir(source) {
+            for entry in entries.flatten() {
+                if cancel.is_cancelled() || *truncated {
+                    break;
+                }
+                let child_source = entry.path();
+                let child_target = target.join(entry.file_name());
+                prescan_pair(
+                    id,
+                    &child_source,
+                    &child_target,
+                    cancel,
+                    visited,
+                    conflicts,
+                    truncated,
+                );
+            }
+        }
+        if let Some(fid) = visited_id {
+            visited.remove(&fid);
         }
     }
 }

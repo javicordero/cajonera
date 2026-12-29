@@ -123,6 +123,10 @@ pub enum ConflictPolicy {
     Rename,
     KeepBoth,
     Merge,
+    /// Overwrite only when the source is newer than the destination; merge folders file by file.
+    NewerOnly,
+    /// Move/rename the existing destination to `name (2).ext` so the source takes its place.
+    RenameExisting,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -132,6 +136,30 @@ pub enum ConflictDecision {
     Rename,
     KeepBoth,
     Merge,
+    /// Overwrite only when the source is newer than the destination; merge folders file by file.
+    NewerOnly,
+    /// Move/rename the existing destination to `name (2).ext` so the source takes its place.
+    RenameExisting,
+    Cancel,
+}
+
+/// Relative modification time of source vs destination in a conflict.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConflictAge {
+    SourceNewer,
+    SourceOlder,
+    SameTime,
+    Unknown,
+}
+
+/// Decision for a grouped pre-scan conflict batch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConflictBatchDecision {
+    /// Apply one decision to every conflict in the operation.
+    ApplyAll(ConflictDecision),
+    /// Ask the user one conflict at a time as they are encountered.
+    ReviewOneByOne,
+    /// Cancel the operation before transferring any files.
     Cancel,
 }
 
@@ -142,6 +170,8 @@ pub struct OpOptions {
     pub preserve_metadata: bool,
     /// False by default: symlinks are copied as symlinks.
     pub follow_symlinks: bool,
+    /// Flush, re-read from disk and compare SHA-256 hashes after copying each file.
+    pub verify_after_copy: bool,
 }
 
 impl Default for OpOptions {
@@ -150,6 +180,7 @@ impl Default for OpOptions {
             conflict: ConflictPolicy::Ask,
             preserve_metadata: true,
             follow_symlinks: false,
+            verify_after_copy: false,
         }
     }
 }
@@ -192,6 +223,20 @@ pub struct ConflictMetadata {
     pub destination_modified: Option<SystemTime>,
 }
 
+impl ConflictMetadata {
+    /// Compare source and destination modification timestamps.
+    pub fn age_comparison(&self) -> ConflictAge {
+        match (self.source_modified, self.destination_modified) {
+            (Some(src), Some(dst)) => match src.cmp(&dst) {
+                std::cmp::Ordering::Greater => ConflictAge::SourceNewer,
+                std::cmp::Ordering::Less => ConflictAge::SourceOlder,
+                std::cmp::Ordering::Equal => ConflictAge::SameTime,
+            },
+            _ => ConflictAge::Unknown,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OpConflict {
     pub id: OpId,
@@ -199,6 +244,16 @@ pub struct OpConflict {
     pub destination: PathBuf,
     pub kind: EntryKind,
     pub metadata: ConflictMetadata,
+}
+
+/// Conflicts discovered during pre-scan before starting a copy or move.
+#[derive(Clone, Debug)]
+pub struct OpConflictBatch {
+    pub id: OpId,
+    pub kind: OpKind,
+    pub conflicts: Vec<OpConflict>,
+    /// True when the pre-scan hit its entry cap and additional conflicts may exist.
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -431,6 +486,10 @@ pub enum Command {
         decision: ConflictDecision,
         apply_to_all: bool,
     },
+    ResolveConflictBatch {
+        id: OpId,
+        decision: ConflictBatchDecision,
+    },
     CancelOp {
         id: OpId,
     },
@@ -568,6 +627,7 @@ pub enum UiEvent {
     },
     OpProgress(OpProgress),
     OpConflict(OpConflict),
+    OpConflictBatch(OpConflictBatch),
     OpFinished(OpOutcome),
     /// A clipboard image (or similar generated file) was saved at `path` by operation `id`.
     /// Sent immediately before [`Self::OpFinished`].

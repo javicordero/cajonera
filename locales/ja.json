@@ -1286,5 +1286,21 @@
   "settings.actions.template.convert-png": "%f を PNG に変換",
   "settings.actions.template.git-status": "%p の Git ステータス",
   "settings.actions.template.archive-tar": "tar.gz アーカイブを作成",
-  "settings.actions.issue.interpreter_code": "ファイル名を {{program}} のコードの中に置くことはできません。プレースホルダーは引数としてコードの後に置いてください。"
+  "settings.actions.issue.interpreter_code": "ファイル名を {{program}} のコードの中に置くことはできません。プレースホルダーは引数としてコードの後に置いてください。",
+  "conflict.newer_only": "新しい場合のみ",
+  "conflict.newer_only_desc": "コピー元がコピー先より新しい場合のみ上書きします",
+  "conflict.rename_existing": "既存の名前を変更",
+  "conflict.rename_existing_desc": "既存のコピー先の名前を変更して残し、コピー元をここに配置します",
+  "conflict.batch.title.one": "1 件の競合が見つかりました",
+  "conflict.batch.title.other": "{{count}} 件の競合が見つかりました",
+  "conflict.batch.subtitle": "すべての競合に同じ操作を適用するか、1 件ずつ確認してください。",
+  "conflict.batch.summary": "新しい {{newer}} 件 · 古い {{older}} 件 · 同じ日時 {{same}} 件",
+  "conflict.batch.truncated": "最初の {{count}} 件の競合を表示しています。さらに存在する可能性があります。",
+  "conflict.batch.review_each": "1 件ずつ確認",
+  "conflict.age.newer": "コピー元が新しい",
+  "conflict.age.older": "コピー元が古い",
+  "conflict.age.same": "同じ日時",
+  "conflict.meta_line": "{{size}} · {{date}}",
+  "settings.verify_after_copy": "コピー後にファイルを検証",
+  "tasks.verify_after_copy": "コピー後に検証"
 }
