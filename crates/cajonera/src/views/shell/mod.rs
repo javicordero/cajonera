@@ -101,7 +101,7 @@ pub enum MenuCmd {
     Cut,
     /// Paste the clipboard into the active pane.
     Paste,
-    /// Rename the single selected entry.
+    /// Rename the selected entry, or all of them with one pattern.
     Rename,
     /// Open the system share sheet for the selected files (Windows).
     Share,
@@ -622,6 +622,8 @@ pub struct OverlayView {
     pub dialog: Option<DialogView>,
     /// Rename / new folder / new file dialog, if open.
     pub name_dialog: Option<NameDialog>,
+    /// Batch rename modal dialog, if open.
+    pub batch_rename: Option<batch_rename::BatchRenameDialog>,
     /// Confirmation dialog with a real consequence, if open.
     pub confirm: Option<ConfirmDialog>,
     /// Connect to Server (SMB) modal dialog, if open.
@@ -920,6 +922,7 @@ impl ShellView {
 
 /// The user's home directory, from the platform environment variable.
 mod actions;
+pub(crate) mod batch_rename;
 pub(crate) mod bookmarks;
 pub(crate) mod cascade;
 pub mod clean;
@@ -3680,7 +3683,7 @@ mod tests {
         });
     }
     #[test]
-    fn multi_selection_disables_rename_but_keeps_open_enabled() {
+    fn multi_selection_keeps_open_and_rename_enabled() {
         on_big_stack(|| {
             let (mut state, pane, root) = state_with_files();
             state
@@ -3692,7 +3695,7 @@ mod tests {
                 .set_paths([root.join("a.txt"), root.join("b.txt")], false);
             let menu = super::keys::context_menu_model(&state);
             assert!(menu_item(&menu, "open").enabled);
-            assert!(!menu_item(&menu, "rename").enabled);
+            assert!(menu_item(&menu, "rename").enabled);
             assert!(!menu_item(&menu, "open-with").enabled);
             assert!(menu_item(&menu, "copy").enabled);
             assert!(menu_item(&menu, "trash").enabled);
@@ -3701,6 +3704,82 @@ mod tests {
     }
 
     // ---- in-app drag, spring-loaded cascade and favorite drops -----------------
+
+    /// F2 on several files, from the keyboard only: preview, conflict, apply and undo entry.
+    #[test]
+    fn several_files_are_renamed_from_the_batch_dialog() {
+        on_big_stack(|| {
+            let tree = TempTree::new("batch-rename");
+            let names = ["a.txt", "b.txt"];
+            let paths = names.map(|name| tree.path().join(name));
+            for path in &paths {
+                std::fs::write(path, path.file_name().unwrap().as_encoded_bytes()).unwrap();
+            }
+            // The listing does not show this one.
+            std::fs::write(tree.path().join(".taken_2.txt"), "").unwrap();
+            let entries = vec![entry(0, paths[0].clone()), entry(1, paths[1].clone())];
+            let mut state = drag_state(tree.path(), entries);
+            let pane = state.active_pane_id().unwrap();
+            let files = state.files.get_mut(&pane).unwrap().files_mut();
+            files.selection.set_paths(paths.clone(), false);
+            let mut rt = runtime_with(state);
+            rt.update(|s, tx| super::keys::focus_file_view(s, tx));
+            let _ = rt.frame(0.0);
+
+            press(&mut rt, Key::Function(2), rune::Mods::NONE);
+            let _ = rt.frame(0.0);
+            assert!(rt.state.shell.overlays.name_dialog.is_none());
+            wait_for("the folder names", Duration::from_secs(10), || {
+                rt.update(|s, _| {
+                    super::batch_rename::poll(s);
+                });
+                rt.state.batch_rename_names.is_none()
+            });
+            // The field is focused with its text selected, so typing replaces it.
+            let preview = |rt: &Runtime<AppState>| {
+                let dialog = rt.state.shell.overlays.batch_rename.as_ref();
+                dialog.expect("the dialog is open").preview()
+            };
+            press(
+                &mut rt,
+                Key::Text(".taken_{n}.{ext}".into()),
+                rune::Mods::NONE,
+            );
+            assert_eq!(preview(&rt).items[0].new_name, ".taken_1.txt");
+            assert_eq!(preview(&rt).error_count(), 1, "a hidden file has that name");
+            press(&mut rt, Key::Enter, rune::Mods::NONE);
+            assert!(rt.state.ops.is_empty(), "nothing runs with a conflict");
+
+            press(&mut rt, Key::Text("x".into()), rune::Mods::NONE);
+            assert!(preview(&rt).can_apply());
+            press(&mut rt, Key::Enter, rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.batch_rename.is_none());
+            let renamed = [".taken_1.txtx", ".taken_2.txtx"].map(|name| tree.path().join(name));
+            wait_for("the renames", Duration::from_secs(10), || {
+                renamed.iter().all(|path| path.exists())
+            });
+            assert_eq!(std::fs::read(&renamed[1]).unwrap(), b"b.txt");
+            assert!(paths.iter().all(|path| !path.exists()));
+        });
+    }
+
+    #[test]
+    fn escape_closes_the_batch_dialog_and_renames_nothing() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            let files = state.files.get_mut(&pane).unwrap().files_mut();
+            let both = [root.join("a.txt"), root.join("b.txt")];
+            files.selection.set_paths(both.clone(), false);
+            let mut rt = runtime_with(state);
+            rt.update(super::batch_rename::open);
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text("x{orig}".into()), rune::Mods::NONE);
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.batch_rename.is_none());
+            assert!(rt.state.ops.is_empty());
+            assert_eq!(rt.state.selection_in_order(), both);
+        });
+    }
 
     struct TestWake;
 

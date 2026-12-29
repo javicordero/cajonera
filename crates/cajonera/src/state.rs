@@ -548,6 +548,8 @@ pub struct AppState {
     pub clipboard_revision: u64,
     /// Background workers and Cajonera-owned SMB connections.
     pub network_runtime: crate::views::shell::network_connect::NetworkConnectRuntime,
+    /// Reads the names of the folders of an open batch rename.
+    pub batch_rename_names: Option<rune::task::Reply<cajonera_core::fsops::SiblingNames>>,
     /// Running operations by id, with the kind that labels progress.
     pub ops: HashMap<u64, OpKind>,
     /// Throw-to-Trash operations that stay out of the status bar, task count,
@@ -2548,6 +2550,20 @@ impl AppState {
         self.run_op(rename_request(path, name))
     }
 
+    /// Rename multiple entries in one atomic batch operation.
+    pub fn batch_rename_entries(&mut self, pairs: Vec<(PathBuf, PathBuf)>) -> Option<u64> {
+        if pairs.is_empty() {
+            return None;
+        }
+        let (sources, targets): (Vec<PathBuf>, Vec<PathBuf>) = pairs.into_iter().unzip();
+        self.run_op(FsOpRequest {
+            sources,
+            destination: Destination::Targets(targets),
+            kind: OpKind::Rename,
+            options: Default::default(),
+        })
+    }
+
     /// Create a folder in the active pane.
     pub fn create_folder(&mut self, name: &str) -> Option<u64> {
         self.create_entry(name, OpKind::CreateDir)
@@ -3760,7 +3776,7 @@ impl FilesHost for AppState {
     }
 
     fn quick_preview(&mut self, tx: &mut Tx) -> bool {
-        if self.shell.overlays.name_dialog.is_some() {
+        if self.shell.overlays.name_dialog.is_some() || self.shell.overlays.batch_rename.is_some() {
             return false;
         }
         let Some(entry) = self.selected_entry() else {
@@ -4065,6 +4081,19 @@ fn op_roots(request: &FsOpRequest) -> Vec<PathBuf> {
                 .unwrap_or(path)
                 .to_path_buf(),
         ],
+        Destination::Targets(targets) => {
+            let mut roots: Vec<PathBuf> = Vec::new();
+            for path in request.sources.iter().chain(targets.iter()) {
+                if let Some(parent) = path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    && !roots.iter().any(|root| root == parent)
+                {
+                    roots.push(parent.to_path_buf());
+                }
+            }
+            roots
+        }
     }
 }
 

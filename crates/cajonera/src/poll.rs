@@ -36,6 +36,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     let mut changed = crate::startup::poll(state);
     changed |= crate::windows::poll(state, tx);
     changed |= crate::views::shell::network_connect::poll(state, tx);
+    changed |= crate::views::shell::batch_rename::poll(state);
     // The clipboard worker wakes us when another application replaces our offer.
     if state
         .clipboard_owner

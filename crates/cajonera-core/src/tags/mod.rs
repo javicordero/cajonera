@@ -358,31 +358,49 @@ impl TagLibrary {
     /// Updates exact matches as well as any descendant paths inside a moved folder.
     /// Returns `true` if any assignment path changed.
     pub fn relocate_path(&mut self, from: &Path, to: &Path) -> bool {
-        let from_norm = normalize_absolute(from).unwrap_or_else(|| from.to_path_buf());
-        let to_norm = normalize_absolute(to).unwrap_or_else(|| to.to_path_buf());
-        if same_recent_path(&from_norm, &to_norm) {
-            return false;
-        }
+        self.relocate_paths(&[(from.to_path_buf(), to.to_path_buf())])
+    }
+
+    /// Like [`Self::relocate_path`] for moves that happened together: when a batch swaps two
+    /// names, each entry keeps its own tags.
+    pub fn relocate_paths(&mut self, moves: &[(PathBuf, PathBuf)]) -> bool {
+        let moves: Vec<(PathBuf, PathBuf)> = moves
+            .iter()
+            .map(|(from, to)| {
+                let normal = |path: &Path| normalize_absolute(path).unwrap_or_else(|| path.into());
+                (normal(from), normal(to))
+            })
+            .filter(|(from, to)| !same_recent_path(from, to))
+            .collect();
         let mut updates: Vec<(String, String)> = Vec::new();
         for key in self.assignments.keys() {
             let key_path = Path::new(key);
-            if same_recent_path(key_path, &from_norm) {
-                updates.push((key.clone(), to_norm.to_string_lossy().into_owned()));
-            } else if let Some(rel) = strip_path_prefix(key_path, &from_norm) {
-                let next = to_norm.join(rel);
-                updates.push((key.clone(), next.to_string_lossy().into_owned()));
+            let exact = moves
+                .iter()
+                .find(|(from, _)| same_recent_path(key_path, from))
+                .map(|(_, to)| to.clone());
+            let target = exact.or_else(|| {
+                moves
+                    .iter()
+                    .find_map(|(from, to)| Some(to.join(strip_path_prefix(key_path, from)?)))
+            });
+            if let Some(target) = target {
+                updates.push((key.clone(), target.to_string_lossy().into_owned()));
             }
         }
         if updates.is_empty() {
             return false;
         }
-        for (old_key, new_key) in updates {
-            if let Some(ids) = self.assignments.remove(&old_key) {
-                let target = self.assignments.entry(new_key).or_default();
-                for id in ids {
-                    if !target.contains(&id) {
-                        target.push(id);
-                    }
+        // Take every old key out first: one entry's new path may be another's old one.
+        let moved: Vec<_> = updates
+            .into_iter()
+            .filter_map(|(old, new)| Some((new, self.assignments.remove(&old)?)))
+            .collect();
+        for (new_key, ids) in moved {
+            let target = self.assignments.entry(new_key).or_default();
+            for id in ids {
+                if !target.contains(&id) {
+                    target.push(id);
                 }
             }
         }
@@ -886,6 +904,17 @@ mod tests {
         assert!(!lib.toggle_tag_batch(&[a.clone(), b.clone()], &id));
         assert!(!lib.has_tag(&a, &id));
         assert!(!lib.has_tag(&b, &id));
+    }
+
+    #[test]
+    fn entries_that_swap_names_keep_their_own_tags() {
+        let mut lib = TagLibrary::with_defaults();
+        let (a, b) = (absolute_base().join("a.txt"), absolute_base().join("b.txt"));
+        lib.set_tag(&a, "blue", true);
+        lib.set_tag(&b, "green", true);
+        assert!(lib.relocate_paths(&[(a.clone(), b.clone()), (b.clone(), a.clone())]));
+        assert!(lib.has_tag(&b, "blue") && !lib.has_tag(&b, "green"));
+        assert!(lib.has_tag(&a, "green") && !lib.has_tag(&a, "blue"));
     }
 
     #[test]

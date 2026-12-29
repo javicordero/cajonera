@@ -94,6 +94,7 @@ pub(super) fn open_filter_menu(s: &mut AppState, tx: &mut Tx) {
     let overlays = &s.shell.overlays;
     if !super::filter_menu::available(s)
         || overlays.name_dialog.is_some()
+        || overlays.batch_rename.is_some()
         || overlays.confirm.is_some()
     {
         return;

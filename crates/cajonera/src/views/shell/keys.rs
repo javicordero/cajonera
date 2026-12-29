@@ -38,6 +38,7 @@ pub(super) fn cursor_path(s: &AppState) -> Option<PathBuf> {
 /// field and the path field, which are plain rows with on_key handlers.)
 pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
     if s.shell.overlays.name_dialog.is_some()
+        || s.shell.overlays.batch_rename.is_some()
         || s.shell.overlays.confirm.is_some()
         || s.shell.overlays.sidebar_properties.is_some()
         || (s.shell.overlays.toolbar_editor.is_some() && !s.shell.overlays.toolbar_editor_window)
@@ -355,7 +356,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             "rename",
             t("ops.rename"),
             Some(&sc(SA::Rename)),
-            single,
+            selection > 0,
             false,
             false,
             MenuCmd::Rename,
@@ -1357,8 +1358,12 @@ pub(super) fn open_in_new_tab(s: &mut AppState, path: PathBuf) {
 }
 
 pub(super) fn open_rename_dialog(s: &mut AppState, tx: &mut Tx) {
+    let selection = s.selection_in_order();
+    if selection.len() > 1 {
+        super::batch_rename::open(s, tx);
+        return;
+    }
     let Some(entry) = s.selected_entry() else {
-        s.set_status(t("ops.rename_multi"));
         return;
     };
     let path = entry.path.clone();
@@ -1645,6 +1650,7 @@ fn shortcut_blocked(state: &AppState) -> bool {
     state.quick_open.open
         || state.undo.open
         || overlays.name_dialog.is_some()
+        || overlays.batch_rename.is_some()
         || overlays.properties.is_some()
         || (overlays.preferences.is_some() && !overlays.window.visible)
         || overlays.confirm.is_some()
@@ -2157,6 +2163,10 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.shell.overlays.confirm.is_some() {
         state.shell.overlays.confirm = None;
         focus_file_view(state, tx);
+        return true;
+    }
+    if state.shell.overlays.batch_rename.is_some() {
+        super::batch_rename::close(state, tx);
         return true;
     }
     if state.shell.overlays.name_dialog.is_some() {

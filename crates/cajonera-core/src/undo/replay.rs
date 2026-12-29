@@ -1,10 +1,12 @@
 //! Taking one step back, or doing it again.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::events::{Destination, FsError, FsOpRequest, OpKind, OpOptions, OpPhase, OpStatus};
+use crate::fsops::rename::{folded, vacated};
 use crate::fsops::{FlowError, Job, JournalRecord, OpContext, Stop, map_io};
 
 use super::{
@@ -85,6 +87,10 @@ impl Problems {
 
 impl Job<'_> {
     fn replay_step(&mut self, mut step: UndoStep, direction: UndoDirection) -> Replayed {
+        if step.view().kind == OpKind::Rename && step.items.len() > 1 {
+            return self.replay_batch(step, direction);
+        }
+
         let journaled = self.start_replay(&step, direction);
         let total = step.items.len();
         let mut done = vec![false; total];
@@ -196,6 +202,97 @@ impl Job<'_> {
         };
         self.finish_replay(&outcome, journaled);
         let (done, left) = split(step, &done);
+        Replayed {
+            done,
+            left,
+            outcome,
+        }
+    }
+
+    /// Take back or redo a batch rename: all of it, or nothing. Every entry is checked before
+    /// the first one moves, because undoing half of a swap would mix up the names.
+    fn replay_batch(&mut self, mut step: UndoStep, direction: UndoDirection) -> Replayed {
+        let journaled = self.start_replay(&step, direction);
+        let moves: Vec<(PathBuf, PathBuf)> = net_paths(&step.items)
+            .into_iter()
+            .filter_map(|(from, to)| Some((from, to?)))
+            .map(|(from, to)| match direction {
+                UndoDirection::Undo => (to, from),
+                UndoDirection::Redo => (from, to),
+            })
+            .collect();
+        // Every rename of an entry holds the same witness, whatever name it had then.
+        let witnesses: HashMap<&Path, &Witness> = step
+            .items
+            .iter()
+            .filter_map(|item| match (&item.change, direction) {
+                (Change::Moved { to, .. }, UndoDirection::Undo) => Some((to, &item.witness)),
+                (Change::Moved { from, .. }, UndoDirection::Redo) => Some((from, &item.witness)),
+                _ => None,
+            })
+            .map(|(path, witness)| (path.as_path(), witness))
+            .collect();
+        let mut problems = Problems {
+            listed: Vec::new(),
+            count: 0,
+        };
+        let leaving = vacated(&moves);
+        for (current, target) in &moves {
+            let witness = witnesses.get(current.as_path());
+            if let Err(reason) = require_unchanged(current, witness.unwrap_or(&&Witness::Nothing)) {
+                problems.add(current, reason);
+            } else if let Err(reason) = require_parent(target) {
+                problems.add(target, reason);
+            } else if fs::symlink_metadata(target).is_ok() && !leaving.contains(&folded(target)) {
+                problems.add(target, UndoRefusal::Occupied);
+            }
+        }
+
+        let mut all = problems.count == 0;
+        if all && let Err(failure) = self.move_all(&moves) {
+            all = false;
+            match failure.flow {
+                FlowError::Io(error) | FlowError::Fatal(error) => {
+                    problems.add(&moves[failure.index].0, UndoRefusal::Failed(error));
+                }
+                FlowError::Cancel => {}
+            }
+            // What could not go back to its place is reported with the reason.
+            for error in std::mem::take(&mut self.errors) {
+                problems.add(&error.path, UndoRefusal::Failed(error.error));
+            }
+        }
+        self.progress.errors = problems.count as u32;
+        if all {
+            let now: HashMap<PathBuf, Option<Stamp>> = moves
+                .iter()
+                .map(|(_, target)| (target.clone(), Stamp::of(target)))
+                .collect();
+            for (item, target) in last_names(&step.items, direction) {
+                step.items[item].witness = Witness::Item(now.get(&target).cloned().flatten());
+            }
+        }
+
+        let status = match self.stopped {
+            Some(Stop::Cancelled) => OpStatus::Cancelled,
+            _ if all => OpStatus::Completed,
+            _ => OpStatus::Failed,
+        };
+        let outcome = UndoOutcome {
+            id: self.id,
+            direction,
+            step: Some(step.view().clone()),
+            status,
+            done: if all { moves.len() } else { 0 },
+            refused: problems.count,
+            problems: problems.listed,
+        };
+        self.finish_replay(&outcome, journaled);
+        let (done, left) = if all {
+            (Some(step), None)
+        } else {
+            (None, Some(step))
+        };
         Replayed {
             done,
             left,
@@ -425,6 +522,32 @@ fn is_taken(target: &Path, renames_case: bool) -> bool {
         Ok(entries) => entries.flatten().any(|entry| entry.file_name() == name),
         Err(_) => true,
     }
+}
+
+/// For every rename of a batch, the name its entry has once the batch ran in `direction`.
+fn last_names(items: &[ChangeItem], direction: UndoDirection) -> Vec<(usize, PathBuf)> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    if direction == UndoDirection::Redo {
+        order.reverse();
+    }
+    // Walk against the direction it ran in: the last rename of an entry comes first.
+    let mut names: HashMap<&Path, PathBuf> = HashMap::new();
+    let mut last = Vec::with_capacity(items.len());
+    for index in order {
+        let Change::Moved { from, to } = &items[index].change else {
+            continue;
+        };
+        let (current, target) = match direction {
+            UndoDirection::Undo => (to, from),
+            UndoDirection::Redo => (from, to),
+        };
+        let name = names
+            .remove(target.as_path())
+            .unwrap_or_else(|| target.clone());
+        names.insert(current, name.clone());
+        last.push((index, name));
+    }
+    last
 }
 
 fn case_only(a: &Path, b: &Path) -> bool {

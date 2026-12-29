@@ -105,6 +105,7 @@ impl JournalRecord {
         let destination = match &request.destination {
             Destination::IntoDir(dir) => Some(dir.display().to_string()),
             Destination::Replace(path) => Some(path.display().to_string()),
+            Destination::Targets(targets) => targets.first().map(|p| p.display().to_string()),
         };
         Self::Start {
             id: id.0,

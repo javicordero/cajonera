@@ -285,10 +285,7 @@ pub fn reset_defaults(s: &mut AppState) {
 
 /// Relocate tag assignments when files or folders are moved or renamed.
 pub fn paths_moved(s: &mut AppState, moves: &[(PathBuf, PathBuf)]) -> bool {
-    let mut changed = false;
-    for (from, to) in moves {
-        changed |= s.tags.library.relocate_path(from, to);
-    }
+    let changed = s.tags.library.relocate_paths(moves);
     if changed {
         library_changed(s);
         rebuild_sections(s);

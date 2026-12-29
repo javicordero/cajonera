@@ -1,18 +1,151 @@
-//! Rename with conflict handling and case-only renames through a temporary name.
+//! Rename with conflict handling, case-only renames through a temporary name, and
+//! all-or-nothing batches.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use super::{FlowError, Job, PlanPair, TargetAction, map_io, same_path};
 
 impl Job<'_> {
-    pub(crate) fn rename_pair(&mut self, pairs: &[PlanPair]) {
-        let Some(pair) = pairs.first() else {
-            return;
-        };
-        if let Err(flow) = self.rename_one(&pair.source, &pair.target) {
-            self.handle(flow);
+    pub(crate) fn rename_pairs(&mut self, pairs: &[PlanPair]) {
+        match pairs {
+            [] => {}
+            [pair] => {
+                if let Err(flow) = self.rename_one(&pair.source, &pair.target) {
+                    self.handle(flow);
+                }
+            }
+            many => {
+                if let Err(flow) = self.rename_batch(many) {
+                    self.handle(flow);
+                }
+            }
         }
+    }
+
+    /// Rename every pair or none, and record what was done as one undo step.
+    fn rename_batch(&mut self, pairs: &[PlanPair]) -> Result<(), FlowError> {
+        let moves: Vec<(PathBuf, PathBuf)> = pairs
+            .iter()
+            .filter(|pair| pair.source != pair.target)
+            .map(|pair| (pair.source.clone(), pair.target.clone()))
+            .collect();
+        let leaving = vacated(&moves);
+        let mut bytes = 0;
+        for (source, target) in &moves {
+            bytes += fs::symlink_metadata(source)
+                .map_err(|error| FlowError::Fatal(map_io(source, error)))?
+                .len();
+            if fs::symlink_metadata(target).is_ok() && !leaving.contains(&folded(target)) {
+                return Err(FlowError::Fatal(occupied(target)));
+            }
+        }
+        self.move_all(&moves)
+            .map_err(|failure| match failure.flow {
+                // Nothing was renamed, so the batch as a whole failed.
+                FlowError::Io(error) => FlowError::Fatal(error),
+                flow => flow,
+            })?;
+        self.progress.bytes_done += bytes;
+        Ok(())
+    }
+
+    /// Give every entry its new name, or leave all of them as they were.
+    ///
+    /// Entries whose name is also a target of the batch (swaps, chains, a change of case)
+    /// first step aside to a journaled temporary name. On the first error, or when the job is
+    /// cancelled, the renames already made are taken back in reverse order. An existing entry
+    /// is never replaced. The steps really made go to `self.changes`, temporary names
+    /// included, so that they read as a plain sequence of renames.
+    pub(crate) fn move_all(&mut self, moves: &[(PathBuf, PathBuf)]) -> Result<(), BatchFailure> {
+        let sources = vacated(moves);
+        let targets: HashSet<PathBuf> = moves.iter().map(|(_, to)| folded(to)).collect();
+        // `(move, from, to)` in the order they ran.
+        let mut steps: Vec<(usize, PathBuf, PathBuf)> = Vec::new();
+        let mut staged: Vec<Option<PathBuf>> = vec![None; moves.len()];
+
+        let mut failed = None;
+        for (index, (from, to)) in moves.iter().enumerate() {
+            if !targets.contains(&folded(from)) && !sources.contains(&folded(to)) {
+                continue;
+            }
+            match self.step_aside(from, to) {
+                Ok(temp) => {
+                    steps.push((index, from.clone(), temp.clone()));
+                    staged[index] = Some(temp);
+                }
+                Err(flow) => {
+                    failed = Some((index, flow));
+                    break;
+                }
+            }
+        }
+        if failed.is_none() {
+            for (index, (from, to)) in moves.iter().enumerate() {
+                let current = staged[index].as_ref().unwrap_or(from);
+                self.set_current(to);
+                let renamed = self.check_cancel().and_then(|()| {
+                    rename_to_free(current, to).map_err(|error| FlowError::Io(map_io(to, error)))
+                });
+                match renamed {
+                    Ok(()) => {
+                        steps.push((index, current.clone(), to.clone()));
+                        self.progress.files_done += 1;
+                        self.emit(false);
+                    }
+                    Err(flow) => {
+                        failed = Some((index, flow));
+                        break;
+                    }
+                }
+            }
+        }
+
+        if failed.is_some() {
+            // In reverse every name is free again when its turn comes. What cannot go back
+            // stays where it is and is recorded, so undo can still reach it.
+            steps.reverse();
+            steps.retain(|(_, from, to)| match rename_to_free(to, from) {
+                Ok(()) => false,
+                Err(error) => {
+                    self.record(map_io(to, error));
+                    true
+                }
+            });
+            steps.reverse();
+            self.progress.files_done = 0;
+        }
+        let mut last: HashMap<usize, PathBuf> = HashMap::new();
+        for (index, _, to) in &steps {
+            last.insert(*index, to.clone());
+        }
+        if failed.is_some() {
+            self.progress.files_done = last.len() as u64;
+        }
+        for (index, from, to) in &steps {
+            self.changes.stepped(from, to, &last[index]);
+        }
+        self.emit(true);
+        match failed {
+            Some((index, flow)) => Err(BatchFailure { index, flow }),
+            None => Ok(()),
+        }
+    }
+
+    /// Move `from` to a temporary name beside it, on its way to `to`.
+    fn step_aside(&mut self, from: &Path, to: &Path) -> Result<PathBuf, FlowError> {
+        self.check_cancel()?;
+        self.set_current(from);
+        let parent = from.parent().unwrap_or_else(|| Path::new("."));
+        let temp = super::reserved_temp_path(parent, ".cajonera-rename-", ".tmp")
+            .map_err(|error| FlowError::Io(map_io(parent, error)))?;
+        if let Some(journal) = self.journal.as_deref_mut() {
+            journal.rename_temp(from, &temp, to);
+        }
+        fs::rename(from, &temp).map_err(|error| FlowError::Io(map_io(from, error)))?;
+        Ok(temp)
     }
 
     fn rename_one(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
@@ -104,6 +237,40 @@ impl Job<'_> {
             }
         }
     }
+}
+
+/// Why a batch did not happen.
+pub(crate) struct BatchFailure {
+    /// The move that failed.
+    pub index: usize,
+    pub flow: FlowError,
+}
+
+/// The names a batch leaves, to compare with [`folded`] targets.
+pub(crate) fn vacated(moves: &[(PathBuf, PathBuf)]) -> HashSet<PathBuf> {
+    moves.iter().map(|(from, _)| folded(from)).collect()
+}
+
+/// One spelling per entry, ignoring case: any platform can mount a volume that does. Two
+/// names that only look equal cost a needless temporary name, never a wrong result, because
+/// every rename checks that its target is free.
+pub(crate) fn folded(path: &Path) -> PathBuf {
+    match path.file_name().and_then(|name| name.to_str()) {
+        Some(name) => path.with_file_name(name.to_lowercase()),
+        None => path.to_path_buf(),
+    }
+}
+
+/// Rename without replacing: `fs::rename` overwrites silently on every platform.
+fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
+}
+
+fn occupied(path: &Path) -> crate::events::FsError {
+    map_io(path, io::ErrorKind::AlreadyExists.into())
 }
 
 fn case_only(a: &Path, b: &Path) -> bool {

@@ -18,6 +18,7 @@
 //! - per-file errors are aggregated, fatal errors (`ENOSPC`, destination vanished) abort;
 //! - cancellation is cooperative: between entries and inside every 64 KiB copy chunk.
 
+mod batch_rename;
 pub mod bin;
 mod conflict;
 mod copy;
@@ -26,7 +27,7 @@ mod delete;
 mod journal;
 mod move_op;
 mod progress;
-mod rename;
+pub(crate) mod rename;
 #[cfg(test)]
 mod tests;
 mod trash;
@@ -46,11 +47,15 @@ use crate::ids::{CancelToken, OpId};
 use crate::model::EntryKind;
 use crate::undo::{ChangeLog, SystemTrash, TrashBin};
 
+pub use batch_rename::{
+    BatchRenameEntry, BatchRenameItem, BatchRenamePreview, BatchRenameSpec, BatchRenameStatus,
+    CaseTransform, SiblingNames, preview_batch_rename,
+};
 pub use conflict::{
     ChannelResolver, ConflictAnswer, ConflictResolver, NameStyle, PolicyResolver, ScriptedResolver,
     unique_name,
 };
-pub use create::save_clipboard_image;
+pub use create::{NameError, save_clipboard_image, validate_name};
 pub use journal::{Journal, JournalRecord, JournalRecovery, PendingRename, RecoveredOp};
 pub use progress::{ProgressReporter, ProgressSink};
 pub use trash::TrashError;
@@ -306,7 +311,7 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
         OpKind::Trash => job.trash_pairs(&plan.pairs),
         OpKind::Delete => job.delete_pairs(&plan.pairs),
         OpKind::RestoreTrash => job.restore_pairs(&plan.pairs),
-        OpKind::Rename => job.rename_pair(&plan.pairs),
+        OpKind::Rename => job.rename_pairs(&plan.pairs),
         OpKind::CreateDir | OpKind::CreateFile => job.create_pair(&plan.pairs, kind),
     }
 

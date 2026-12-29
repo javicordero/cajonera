@@ -33,6 +33,7 @@
 //! - `filter` (and `-light`) the `files` scene filtered by two tags and an extension;
 //!   `filter-menu` and `filter-tags-light` with the menu and its Type or Tags submenu open;
 //! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window;
+//! - `batch-rename` (and `-light`) the batch rename dialog with one name already taken;
 //! - `context-menu` (and `-light`) the file menu with its search field and two
 //!   pinned entries; `context-menu-search` (and `-light`) after typing "co", and
 //!   `context-menu-empty` when nothing matches.
@@ -129,6 +130,8 @@ pub const ALL: &[Scene] = &[
     ("toolbar-custom-light", toolbar_custom_light),
     ("toolbar-editor", toolbar_editor),
     ("toolbar-editor-light", toolbar_editor_light),
+    ("batch-rename", |s| batch_rename(s, Appearance::Dark)),
+    ("batch-rename-light", |s| batch_rename(s, Appearance::Light)),
     ("context-menu", |s| context_menu(s, Appearance::Dark, "")),
     ("context-menu-light", |s| {
         context_menu(s, Appearance::Light, "")
@@ -1164,6 +1167,21 @@ fn toasts_with(state: &mut AppState, appearance: Appearance) {
     if let Some(toast) = state.shell.overlays.toasts.last_mut() {
         toast.offer_undo(cajonera_core::UndoStepId(4));
     }
+}
+
+fn batch_rename(state: &mut AppState, appearance: Appearance) {
+    files_with(state, appearance);
+    let root = fixture_root().join("cajonera-scene-files");
+    let names = ["notes.txt", "photo.png", "archive.zip"];
+    let selected = names.map(|name| root.join(name));
+    let selection = &mut state.files_pane_mut().files_mut().selection;
+    selection.set_paths(selected, false);
+    let mut dialog = crate::views::shell::batch_rename::dialog(state).expect("a selection");
+    dialog.template = rune::TextEdit::new("{name}.{ext}");
+    dialog.find = rune::TextEdit::new("notes.txt");
+    dialog.replace = rune::TextEdit::new("README.md");
+    dialog.include_extension = true;
+    state.shell.overlays.batch_rename = Some(dialog);
 }
 
 fn context_menu(state: &mut AppState, appearance: Appearance, query: &str) {

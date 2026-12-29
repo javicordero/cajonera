@@ -811,6 +811,212 @@ fn many_renames_in_one_step_undo_and_redo_together() {
 }
 
 #[test]
+fn batch_rename_swap_chain_and_case_only_undo_redo_atomically() {
+    let mut lab = Lab::new();
+    let a = lab.write("a.txt", "alpha");
+    let b = lab.write("b.txt", "beta");
+    let c = lab.write("c.txt", "gamma");
+    let d = lab.write("d.txt", "delta");
+    let before = lab.tree();
+
+    // Swap a <-> b, chain c -> e, d -> c
+    let targets = vec![
+        lab.path("b.txt"),
+        lab.path("a.txt"),
+        lab.path("e.txt"),
+        lab.path("c.txt"),
+    ];
+    let outcome = lab.op(
+        OpKind::Rename,
+        &[&a, &b, &c, &d],
+        Destination::Targets(targets),
+    );
+    assert_eq!(outcome.status, OpStatus::Completed);
+    assert_eq!(outcome.files_done, 4);
+    assert!(outcome.errors.is_empty());
+
+    assert_eq!(fs::read_to_string(lab.path("b.txt")).unwrap(), "alpha");
+    assert_eq!(fs::read_to_string(lab.path("a.txt")).unwrap(), "beta");
+    assert_eq!(fs::read_to_string(lab.path("e.txt")).unwrap(), "gamma");
+    assert_eq!(fs::read_to_string(lab.path("c.txt")).unwrap(), "delta");
+    assert!(!lab.path("d.txt").exists());
+
+    // Recorded as one atomic undo step with 4 items.
+    let step = lab.stack.view().undo[0].clone();
+    assert_eq!((step.kind, step.items), (OpKind::Rename, 4));
+
+    // Full round-trip undo -> redo -> undo.
+    lab.assert_round_trip(&before);
+    let undone = lab.undo();
+    assert_eq!(undone.status, OpStatus::Completed);
+    assert_eq!(undone.done, 4);
+    assert_eq!(lab.tree(), before);
+}
+
+#[test]
+fn batch_rename_undo_refuses_atomically_when_target_changed() {
+    let mut lab = Lab::new();
+    let a = lab.write("a.txt", "alpha");
+    let b = lab.write("b.txt", "beta");
+
+    // Swap a <-> b
+    let outcome = lab.op(
+        OpKind::Rename,
+        &[&a, &b],
+        Destination::Targets(vec![lab.path("b.txt"), lab.path("a.txt")]),
+    );
+    assert_eq!(outcome.status, OpStatus::Completed);
+
+    // Externally delete one of the renamed targets before undo.
+    fs::remove_file(lab.path("a.txt")).unwrap();
+    let snapshot_after_delete = lab.tree();
+
+    let undone = lab.undo();
+    assert_eq!(undone.status, OpStatus::Failed);
+    assert_eq!(undone.done, 0);
+    assert_eq!(undone.refused, 1);
+    assert!(matches!(undone.problems[0].reason, UndoRefusal::Missing));
+    // Nothing was moved and no temp files were left behind.
+    assert_eq!(lab.tree(), snapshot_after_delete);
+}
+
+#[test]
+fn a_batch_that_fails_or_is_cancelled_changes_nothing() {
+    use crate::fsops::Job;
+
+    let mut lab = Lab::new();
+    for name in ["a", "b", "c", "taken"] {
+        lab.write(name, name);
+    }
+    let before = lab.tree();
+    let moves = |lab: &Lab, last: &str| {
+        [("a", "b"), ("b", "a"), ("c", last)].map(|(from, to)| (lab.path(from), lab.path(to)))
+    };
+
+    // The last rename fails, by itself or because another entry took the name.
+    for last in ["missing/c", "taken"] {
+        let moves = moves(&lab, last);
+        let (failed_at, recorded) = lab.with_ctx(|ctx| {
+            let mut bin = SystemTrash::default();
+            let mut job = Job::new(ctx, OpOptions::default(), &mut bin);
+            let failure = job.move_all(&moves).expect_err("the batch fails");
+            (failure.index, !job.changes.is_empty())
+        });
+        assert_eq!(failed_at, 2, "{last}");
+        assert!(!recorded, "nothing to undo");
+        assert_eq!(lab.tree(), before, "{last}");
+    }
+
+    let moves = moves(&lab, "d");
+    let sources = moves.each_ref().map(|(from, _)| from.as_path());
+    let targets = moves.iter().map(|(_, to)| to.clone()).collect();
+    lab.setup.cancel_after = Some(1);
+    let outcome = lab.op(OpKind::Rename, &sources, Destination::Targets(targets));
+    assert_eq!(
+        (outcome.status, outcome.files_done),
+        (OpStatus::Cancelled, 0)
+    );
+    assert_eq!(lab.tree(), before);
+    assert_eq!(lab.depth(), (0, 0));
+}
+
+#[test]
+fn a_batch_never_replaces_an_entry_outside_it() {
+    let mut lab = Lab::new();
+    let a = lab.write("a", "a");
+    let b = lab.write("b", "b");
+    lab.write("taken", "taken");
+    let before = lab.tree();
+    let targets = vec![lab.path("c"), lab.path("taken")];
+    let outcome = lab.op(OpKind::Rename, &[&a, &b], Destination::Targets(targets));
+    assert_eq!(
+        (outcome.status, outcome.errors.len()),
+        (OpStatus::Failed, 1)
+    );
+    assert_eq!(lab.tree(), before);
+}
+
+#[test]
+fn undoing_a_batch_is_refused_whole_when_an_old_name_is_taken() {
+    let mut lab = Lab::new();
+    let a = lab.write("a", "a");
+    let b = lab.write("b", "b");
+    let targets = vec![lab.path("x"), lab.path("y")];
+    lab.op(OpKind::Rename, &[&a, &b], Destination::Targets(targets));
+    lab.write("b", "newer");
+    let now = lab.tree();
+    let undone = lab.undo();
+    assert_eq!((undone.status, undone.done), (OpStatus::Failed, 0));
+    assert_eq!(reasons(&undone), ["b: Occupied"]);
+    assert_eq!(lab.tree(), now);
+
+    // Once the name is free the same step works.
+    fs::remove_file(&b).unwrap();
+    assert_eq!(lab.undo().status, OpStatus::Completed);
+    assert_eq!(fs::read_to_string(&b).unwrap(), "b");
+}
+
+#[test]
+fn a_batch_reports_where_each_entry_went() {
+    let mut lab = Lab::new();
+    let (a, b) = (lab.write("a", "a"), lab.write("b", "b"));
+    let request = FsOpRequest {
+        sources: vec![a.clone(), b.clone()],
+        destination: Destination::Targets(vec![b.clone(), a.clone()]),
+        kind: OpKind::Rename,
+        options: OpOptions::default(),
+    };
+    let changes = lab.with_ctx(|ctx| {
+        run(request, ctx);
+        std::mem::take(&mut ctx.changes)
+    });
+    assert_eq!(
+        moved_files(&changes.items),
+        [(a.clone(), b.clone()), (b, a)]
+    );
+}
+
+#[test]
+fn batch_requests_that_make_no_sense_are_refused() {
+    let mut lab = Lab::new();
+    let folder = lab.mkdir("folder");
+    let inside = lab.write("folder/a", "a");
+    let b = lab.write("b", "b");
+    let before = lab.tree();
+    let refused: [(&[&Path], &[&str]); 5] = [
+        (&[&folder, &inside], &["other", "folder/x"]),
+        (&[&inside, &b], &["folder/x", "folder/b"]),
+        (&[&inside, &b], &["folder/x"]),
+        (&[&b, &b], &["x", "y"]),
+        (&[&folder, &b], &["same", "same"]),
+    ];
+    for (sources, targets) in refused {
+        let targets = targets.iter().map(|name| lab.path(name)).collect();
+        let outcome = lab.op(OpKind::Rename, sources, Destination::Targets(targets));
+        assert_eq!(outcome.status, OpStatus::Failed);
+        assert_eq!(lab.tree(), before);
+    }
+}
+
+#[test]
+fn batch_rename_case_only_round_trips() {
+    let mut lab = Lab::new();
+    let a = lab.write("alpha.txt", "one");
+    let b = lab.write("beta.txt", "two");
+    let before = lab.tree();
+
+    let outcome = lab.op(
+        OpKind::Rename,
+        &[&a, &b],
+        Destination::Targets(vec![lab.path("ALPHA.txt"), lab.path("BETA.txt")]),
+    );
+    assert_eq!(outcome.status, OpStatus::Completed);
+    assert_eq!(outcome.files_done, 2);
+
+    lab.assert_round_trip(&before);
+}
+
+#[test]
 fn a_step_past_the_item_limit_is_refused_as_a_whole() {
     let mut log = ChangeLog::default();
     let path = Path::new("missing");
