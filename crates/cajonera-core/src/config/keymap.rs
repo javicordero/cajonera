@@ -334,6 +334,7 @@ pub enum ShortcutAction {
     Search,
     SearchRecursive,
     QuickOpen,
+    CommandPalette,
 
     // Files & Editing
     Copy,
@@ -531,6 +532,14 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
         ShortcutGroup::Navigation,
         KeyMods::CTRL,
         KeyCode::Char('p'),
+        false,
+    ),
+    def(
+        ShortcutAction::CommandPalette,
+        "command_palette.title",
+        ShortcutGroup::Navigation,
+        KeyMods::CTRL,
+        KeyCode::Char('j'),
         false,
     ),
     // Files & Editing
@@ -991,15 +1000,20 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
 
 impl ShortcutAction {
     /// Static definition for this action.
-    pub fn def(self) -> &'static ShortcutDef {
-        SHORTCUTS
-            .iter()
-            .find(|entry| entry.action == self)
-            .expect("every ShortcutAction has a SHORTCUTS entry")
+    pub const fn def(self) -> &'static ShortcutDef {
+        let mut index = 0;
+        while index < SHORTCUTS.len() {
+            // `==` is not available in a `const fn`.
+            if SHORTCUTS[index].action as u8 == self as u8 {
+                return &SHORTCUTS[index];
+            }
+            index += 1;
+        }
+        panic!("every ShortcutAction has a SHORTCUTS entry")
     }
 
     /// Stable config id and i18n catalog key.
-    pub fn id(self) -> &'static str {
+    pub const fn id(self) -> &'static str {
         self.def().id
     }
 
@@ -1105,13 +1119,16 @@ impl ResolvedKeymap {
 
     /// Resolve a pressed `chord` to a matching action.
     ///
-    /// Primary bindings (including user overrides) are checked first, followed by
-    /// secondary default aliases (e.g. `Ctrl+R` for Reload) when their action has not
-    /// been overridden.
+    /// The user's own bindings are checked first, so a default added by a later version
+    /// never takes a chord they already use. The other primary bindings come next,
+    /// followed by secondary default aliases (e.g. `Ctrl+R` for Reload) when their action
+    /// has not been overridden.
     pub fn resolve(&self, chord: KeyChord) -> Option<ShortcutAction> {
-        for (idx, entry) in SHORTCUTS.iter().enumerate() {
-            if self.bindings[idx] == chord {
-                return Some(entry.action);
+        for overridden in [true, false] {
+            for (idx, entry) in SHORTCUTS.iter().enumerate() {
+                if self.overridden[idx] == overridden && self.bindings[idx] == chord {
+                    return Some(entry.action);
+                }
             }
         }
         for (idx, entry) in SHORTCUTS.iter().enumerate() {
@@ -1245,6 +1262,24 @@ mod tests {
         ResolvedKeymap::set_override(&mut overrides, ShortcutAction::Rename, ctrl_r);
         let custom_map = ResolvedKeymap::from_overrides(&overrides);
         assert_eq!(custom_map.resolve(ctrl_r), Some(ShortcutAction::Rename));
+    }
+
+    #[test]
+    fn a_new_default_does_not_take_a_chord_the_user_already_assigned() {
+        let palette = ShortcutAction::CommandPalette.default_chord();
+        assert_eq!(
+            ResolvedKeymap::default().resolve(palette),
+            Some(ShortcutAction::CommandPalette)
+        );
+        // Written before the palette existed, on an action listed after it.
+        let overrides = BTreeMap::from([(
+            ShortcutAction::OpenTerminal.id().to_owned(),
+            palette.to_config_string(),
+        )]);
+        assert_eq!(
+            ResolvedKeymap::from_overrides(&overrides).resolve(palette),
+            Some(ShortcutAction::OpenTerminal)
+        );
     }
 
     #[test]

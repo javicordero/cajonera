@@ -540,6 +540,16 @@ pub mod icons {
         r#"<path d="M10.8 2.6l2.6 2.6-7.6 7.6-3.1.5.5-3.1 7.6-7.6Z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
     );
     icon!(
+        UNDO,
+        "undo",
+        r#"<path d="M5.4 2.8L2.4 5.8L5.4 8.8M2.4 5.8H9.8Q13.6 5.8 13.6 9.4T9.8 13H6.4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        REDO,
+        "redo",
+        r#"<path d="M10.6 2.8L13.6 5.8L10.6 8.8M13.6 5.8H6.2Q2.4 5.8 2.4 9.4T6.2 13H9.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
         TAB_LEFT,
         "tab-left",
         r#"<path d="M0 16Q16 16 16 0V16Z" fill="currentColor"/>"#

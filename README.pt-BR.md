@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P na pasta Design: ao digitar Luna aparece uma foto guardada em Arquivo, Agosto, e vai direto até ela"><br><b>Pesquise no PC inteiro com <code>Ctrl+P</code></b><br>Onde quer que você esteja, ele encontra arquivos e pastas em qualquer lugar do computador e leva você até lá.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J abre a paleta: digitar split r divide a janela e digitar photos muda a visualização"><br><b>Qualquer ação com <code>Ctrl+J</code></b><br>Digite o que você quer fazer, como dividir o painel, ordenar por tamanho ou criar uma pasta, e pressione <code>Enter</code>. O atalho aparece ao lado.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Uma aba arrastada para fora da janela vira uma nova janela e depois volta"><br><b>Abas entre janelas</b><br>Arraste uma para fora e ela abre em sua própria janela. Traga de volta quando quiser.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Três fotos arrastadas em pilha, trocando de aba antes de soltar"><br><b>Arraste arquivos em pilha</b><br>Mova vários de uma vez e troque de aba sem soltar.</td>
   </tr>
@@ -232,6 +235,7 @@ Diga como abri-lo ou o que está faltando.
 | 1, 2 verticais, 2 horizontais, 3 ou 4 painéis | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Focar painel 1–4 / fechar painel | `Alt+1…4` / `Alt+Shift+W` |
 | Pesquisar no PC inteiro | `Ctrl+P` |
+| Encontrar e executar qualquer ação | `Ctrl+J` |
 | Editar local / pesquisar | `Ctrl+L` / `Ctrl+F` |
 | Pesquisar em subpastas | `Ctrl+Shift+F` |
 | Arquivos ocultos | `Ctrl+H` |

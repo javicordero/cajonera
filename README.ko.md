@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="디자인 폴더에서 Ctrl+P를 누르고 Luna를 입력해 보관, 8월에 있는 사진을 찾아 이동하는 모습"><br><b><code>Ctrl+P</code>로 PC 전체 검색</b><br>어디에 있든 컴퓨터 어느 곳의 파일과 폴더든 찾아 바로 데려다 줍니다.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J로 팔레트를 열고 split r을 입력해 창을 나누고 photos를 입력해 보기를 바꾸는 모습"><br><b><code>Ctrl+J</code>로 모든 작업 실행</b><br>창 나누기, 크기순 정렬, 폴더 만들기처럼 하고 싶은 일을 입력하고 <code>Enter</code>를 누르세요. 단축키도 옆에 표시됩니다.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="탭을 윈도우 밖으로 끌면 새 윈도우가 되고 다시 돌아오는 모습"><br><b>윈도우를 오가는 탭</b><br>밖으로 끌면 별도의 윈도우에서 열립니다. 언제든 다시 가져올 수 있습니다.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="사진 세 장을 한 묶음으로 끌고, 놓기 전에 탭을 바꾸는 모습"><br><b>파일을 묶음으로 드래그</b><br>여러 개를 한 번에 옮기고, 손을 떼지 않은 채 탭을 바꾸세요.</td>
   </tr>
@@ -232,6 +235,7 @@ test -f ~/.local/share/applications/cajonera.desktop
 | 창 1개, 좌우 2개, 상하 2개, 3개 또는 4개 | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | 창 1–4로 이동 / 창 닫기 | `Alt+1…4` / `Alt+Shift+W` |
 | PC 전체 검색 | `Ctrl+P` |
+| 작업을 찾아 실행 | `Ctrl+J` |
 | 위치 편집 / 검색 | `Ctrl+L` / `Ctrl+F` |
 | 하위 폴더 검색 | `Ctrl+Shift+F` |
 | 숨김 파일 | `Ctrl+H` |

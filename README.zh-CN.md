@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="在“设计”文件夹中按 Ctrl+P，输入 Luna 找到存放在“归档/八月”中的照片并跳转过去"><br><b>按 <code>Ctrl+P</code> 搜索整台电脑</b><br>无论身在何处，都能找到电脑上任意位置的文件和文件夹，并直接带您过去。</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="按 Ctrl+J 打开命令面板：输入 split r 拆分窗口，输入 photos 切换视图"><br><b>按 <code>Ctrl+J</code> 执行任何操作</b><br>输入您想做的事，例如拆分窗格、按大小排序或新建文件夹，然后按 <code>Enter</code>。旁边还会显示对应的快捷键。</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="把标签页拖出窗口变成新窗口，再拖回去"><br><b>跨窗口的标签页</b><br>拖出去就在独立窗口中打开，想拖回来随时可以。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="三张照片叠成一摞拖动，放下前先切换标签页"><br><b>成摞拖动文件</b><br>一次移动多个文件，不松手就能切换标签页。</td>
   </tr>
@@ -232,6 +235,7 @@ test -f ~/.local/share/applications/cajonera.desktop
 | 1 个、左右 2 个、上下 2 个、3 个或 4 个窗格 | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | 聚焦窗格 1–4 / 关闭窗格 | `Alt+1…4` / `Alt+Shift+W` |
 | 搜索整台电脑 | `Ctrl+P` |
+| 查找并执行任何操作 | `Ctrl+J` |
 | 编辑位置 / 搜索 | `Ctrl+L` / `Ctrl+F` |
 | 搜索子文件夹 | `Ctrl+Shift+F` |
 | 隐藏文件 | `Ctrl+H` |

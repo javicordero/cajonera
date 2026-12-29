@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P im Ordner Design: Beim Tippen von Luna erscheint ein Foto aus Archiv, August, und man springt direkt dorthin"><br><b>Den ganzen PC mit <code>Ctrl+P</code> durchsuchen</b><br>Egal wo Sie sind: Dateien und Ordner werden überall auf dem Computer gefunden, und Sie springen direkt dorthin.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J öffnet die Palette: split r teilt das Fenster, photos wechselt die Ansicht"><br><b>Jede Aktion mit <code>Ctrl+J</code></b><br>Tippen Sie, was Sie tun möchten, etwa den Bereich teilen, nach Größe sortieren oder einen Ordner anlegen, und drücken Sie <code>Enter</code>. Das Tastenkürzel steht gleich daneben.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Ein aus dem Fenster gezogener Tab wird zu einem neuen Fenster und kehrt dann zurück"><br><b>Tabs zwischen Fenstern</b><br>Ziehen Sie einen heraus und er öffnet sich in einem eigenen Fenster. Holen Sie ihn zurück, wann Sie möchten.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Drei Fotos werden als Stapel gezogen, dabei wird vor dem Ablegen der Tab gewechselt"><br><b>Dateien als Stapel ziehen</b><br>Verschieben Sie mehrere auf einmal und wechseln Sie den Tab, ohne loszulassen.</td>
   </tr>
@@ -233,6 +236,7 @@ Sag mir, wie ich es öffne oder was fehlt.
 | 1, 2 vertikale, 2 horizontale, 3 oder 4 Bereiche | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Bereich 1–4 aktivieren / Bereich schließen | `Alt+1…4` / `Alt+Shift+W` |
 | Den ganzen PC durchsuchen | `Ctrl+P` |
+| Beliebige Aktion finden und ausführen | `Ctrl+J` |
 | Ort bearbeiten / suchen | `Ctrl+L` / `Ctrl+F` |
 | Unterordner durchsuchen | `Ctrl+Shift+F` |
 | Versteckte Dateien | `Ctrl+H` |

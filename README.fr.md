@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P depuis le dossier Design : en tapant Luna, une photo rangée dans Archives, Août apparaît et on y accède directement"><br><b>Cherchez sur tout le PC avec <code>Ctrl+P</code></b><br>Où que vous soyez, il trouve les fichiers et les dossiers partout sur l’ordinateur et vous y emmène.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J ouvre la palette : taper split r divise la fenêtre et taper photos change la vue"><br><b>Toutes les actions avec <code>Ctrl+J</code></b><br>Tapez ce que vous voulez faire, comme diviser le panneau, trier par taille ou créer un dossier, puis appuyez sur <code>Entrée</code>. Le raccourci s’affiche à côté.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Un onglet glissé hors de la fenêtre devient une nouvelle fenêtre, puis revient"><br><b>Des onglets entre les fenêtres</b><br>Sortez-en un et il s’ouvre dans sa propre fenêtre. Ramenez-le quand vous voulez.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Trois photos glissées en pile, avec changement d’onglet avant de les déposer"><br><b>Glissez les fichiers en pile</b><br>Déplacez-en plusieurs à la fois et changez d’onglet sans les lâcher.</td>
   </tr>
@@ -232,6 +235,7 @@ Dis-moi comment l’ouvrir ou ce qui manque.
 | 1, 2 verticaux, 2 horizontaux, 3 ou 4 volets | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Activer le volet 1–4 / fermer le volet | `Alt+1…4` / `Alt+Shift+W` |
 | Chercher sur tout le PC | `Ctrl+P` |
+| Trouver et lancer une action | `Ctrl+J` |
 | Modifier l’emplacement / rechercher | `Ctrl+L` / `Ctrl+F` |
 | Rechercher dans les sous-dossiers | `Ctrl+Shift+F` |
 | Fichiers masqués | `Ctrl+H` |

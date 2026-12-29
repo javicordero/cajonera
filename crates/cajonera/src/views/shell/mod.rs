@@ -84,6 +84,8 @@ impl PaneView {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MenuCmd {
     Filter(filter_menu::FilterCommand),
+    /// Do what a configurable shortcut does.
+    Shortcut(cajonera_core::config::ShortcutAction),
     /// Informational entry only.
     #[default]
     None,
@@ -957,6 +959,7 @@ pub(crate) mod bookmarks;
 pub(crate) mod cascade;
 pub mod clean;
 mod command_bar;
+pub(crate) mod command_palette;
 pub(crate) mod custom_actions;
 pub(crate) mod devices;
 mod drawer;

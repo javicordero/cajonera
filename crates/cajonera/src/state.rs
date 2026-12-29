@@ -558,6 +558,8 @@ pub struct AppState {
     pub search: Option<SearchUi>,
     /// PC-wide `Ctrl+P` quick-open global search overlay state.
     pub quick_open: crate::views::shell::quick_open::QuickOpenState,
+    /// The command palette and the actions it ran lately.
+    pub palette: crate::views::shell::command_palette::Palette,
     /// Next search id.
     pub next_search: u64,
     /// `search.recursive_default`: initial scope shown by the search field.

@@ -91,6 +91,19 @@ pub(super) fn selected_index(s: &AppState) -> Option<usize> {
     s.trash.selected.filter(|&i| i < s.trash.items.len())
 }
 
+/// Identity of the selected item, which outlives a reload; its position does not.
+pub(super) fn selected_id(s: &AppState) -> Option<std::ffi::OsString> {
+    selected_index(s).map(|index| s.trash.items[index].item.id.clone())
+}
+
+pub(super) fn select_id(s: &mut AppState, id: Option<&std::ffi::OsStr>) {
+    s.trash.selected = s
+        .trash
+        .items
+        .iter()
+        .position(|entry| Some(entry.item.id.as_os_str()) == id);
+}
+
 pub(super) fn restore(s: &mut AppState, index: usize) {
     start(s, Action::Restore(index));
 }

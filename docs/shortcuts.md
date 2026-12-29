@@ -16,7 +16,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 - `Ctrl+N` (`⌘N` on macOS) opens the active location in a new window. To move a tab, focus it, press `Menu` or `Shift+F10` and choose **Move Tab to New Window**.
 - Drag a tab to reorder it or move the active tab with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`. With a tab focused, `Menu` or `Shift+F10` opens its menu. Settings → Shortcuts lets you reassign both moves.
-- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+P` PC-wide quick search, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home folder, `Alt+Shift+Home` home page, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
+- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+P` PC-wide quick search, `Ctrl+J` command palette, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home folder, `Alt+Shift+Home` home page, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
 - **Ctrl+Shift+L** opens the Filter menu for the active file pane. Use **Ctrl+H** to include hidden entries in the listing before filtering by the hidden attribute.
@@ -53,7 +53,8 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - **fixed**: not rebindable (text editing, dialog semantics, OS conventions).
 - **later**: binding depends on a feature or preset that is not in v1 (Vim preset).
 - The in-app shortcut editor, keymap presets, and per-context profiles are **later**.
-- A shortcut never fires while a text field has focus except `Ctrl+L`, `Ctrl+F`, `Ctrl+Shift+F`, `Ctrl+Q` and `Escape`; typing always wins.
+- A shortcut never fires while a text field has focus except `Ctrl+L`, `Ctrl+F`, `Ctrl+Shift+F`, `Ctrl+J`, `Ctrl+Q` and `Escape`; typing always wins.
+- A chord the user assigned wins over the default of any other action, so a default added in a later version never takes it.
 - If two actions are bound to the same chord, the more specific context wins (dialog > search > file view > global), and a conflict warning is logged.
 
 ---
@@ -76,6 +77,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Search in folder | `Ctrl+F` | — | `/` | v1 | Opens the search bar. |
 | Search incl. subfolders | `Ctrl+Shift+F` | — | — | v1 | Opens search with recursion on; toggles scope when the search bar is open. |
 | Search across PC | `Ctrl+P` | — | — | v1 | Opens the PC-wide indexed quick-search overlay (`↑/↓`, `Tab` filter, `Enter` open, `Ctrl+Enter` new tab, `Shift+Enter` reveal folder, `Ctrl+R` re-index). |
+| Command palette | `Ctrl+J` | — | — | v1 | Finds and runs any action by its name (§2.1). |
 | Toggle hidden files | `Ctrl+H` | — | — | v1 | All panes. |
 | Toggle sidebar | `Ctrl+B` | — | — | v1 | |
 | Toggle split view | `F3` | — | — | v1 | Closes the inactive pane when split is active. |
@@ -87,6 +89,15 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Cycle focus regions | `F6` | `Shift+F6` (reverse) | — | v1 | Path bar → sidebar → view → second pane → status. |
 | Dismiss / close transient UI | `Escape` | — | — | fixed | Closes the topmost transient UI (menu, then search, then clears selection). |
 
+### 2.1 Command palette
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| Filter | typing | — | — | fixed | |
+| Previous / next action | `↑` / `↓` | `Shift+Tab` / `Tab` | — | fixed | Wraps around and skips unavailable actions. |
+| First / last action | `Home` / `End` | — | — | fixed | `PageUp` / `PageDown` move eight actions. |
+| Run the selected action | `Enter` | click | — | fixed | Destructive actions still ask. |
+| Close | `Esc` | `Ctrl+J`, click outside | — | fixed | The focus returns to where it was. |
 
 ## 3. Tabs
 
@@ -278,7 +289,7 @@ Paste, new file, new folder and terminal need a folder: on the home page their s
 
 ## 12. Proposed Vim-style preset (later, not v1)
 
-For planning only: `j/k` move, `h/l` back/forward, `Enter` open, `gg/G` first/last, `v` toggle selection, `V` select all, `y` copy, `x` cut, `p` paste, `dd` trash, `D` permanent delete, `r` rename, `/` search, `n/N` next/prev result (once result stepping exists), `t` new tab, `q` close tab, `J/K` next/prev tab, `1..9` tabs, `Ctrl+W h/l` pane focus, `u` undo, `Y` copy paths, `:` command line (command palette is later). The preset will be reviewed against the default map before implementation.
+For planning only: `j/k` move, `h/l` back/forward, `Enter` open, `gg/G` first/last, `v` toggle selection, `V` select all, `y` copy, `x` cut, `p` paste, `dd` trash, `D` permanent delete, `r` rename, `/` search, `n/N` next/prev result (once result stepping exists), `t` new tab, `q` close tab, `J/K` next/prev tab, `1..9` tabs, `Ctrl+W h/l` pane focus, `u` undo, `Y` copy paths, `:` command palette. The preset will be reviewed against the default map before implementation.
 
 ## Experimental macOS shortcuts
 
@@ -287,6 +298,6 @@ focused, Command-Up opens the parent, Command-Down or Command-O opens the
 selection, Command-I opens properties and Command-R reveals the cursor item
 in Finder. Command-Delete (backspace) moves the selection to Trash.
 Shift-Command-Period toggles hidden files. Command-H is reserved for macOS.
-Command-P opens the search across the PC.
+Command-P opens the search across the PC and Command-J the command palette.
 F4 uses Terminal when no terminal override is configured. The Trash sidebar
 entry opens the system Trash in Finder, where items can be put back.

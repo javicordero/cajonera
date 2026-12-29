@@ -1,8 +1,9 @@
 //! The action catalog: one entry per user action with its stable id, name, icon,
 //! shortcut and the situations where it can run.
 //!
-//! The command bar and its menus are built from it, so a name or a shortcut is written
-//! once. Ids are the ones `docs/shortcuts.md` reserves for `[keymap.override]` and are
+//! The command bar, its menus and the command palette are built from it, so a name or a
+//! shortcut is written once. Actions that only had a shortcut take their id, name and
+//! chord from `cajonera_core::config::SHORTCUTS`. Ids are the ones `docs/shortcuts.md` reserves for `[keymap.override]` and are
 //! stored in `config.toml`: never rename or reuse one.
 
 use super::command_bar::CommandMenu;
@@ -10,7 +11,12 @@ use super::keys::menu_entry;
 use super::{MenuCmd, MenuItemView, icons};
 use crate::i18n::t;
 use crate::state::AppState;
-use cajonera_core::{EntryKind, PaneId, SortBy, SortSpec};
+use cajonera_core::config::{ResolvedKeymap, ShortcutAction, ShortcutGroup};
+use cajonera_core::session::{LayoutPreset, MAX_PANES_PER_TAB};
+use cajonera_core::{EntryKind, PaneId, SortBy, SortSpec, ViewMode};
+
+/// Between the name of a menu and the one of its entry.
+pub(super) const PATH_SEPARATOR: &str = " › ";
 
 /// What the pane shows, which decides the actions that make sense in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +51,57 @@ pub(super) struct Context {
     pub(super) trash_items: usize,
     pub(super) trash_selected: bool,
     pub(super) trash_loading: bool,
+    /// The window and its panes, for the actions that do not need a folder.
+    pub(super) window: Window,
+}
+
+/// What the actions on the window, its tabs and its panes need to know.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Window {
+    /// The window only chooses files for another program.
+    pub(super) picker: bool,
+    pub(super) back: bool,
+    pub(super) forward: bool,
+    pub(super) up: bool,
+    /// Tabs of the active pane, and which one is active.
+    pub(super) tabs: usize,
+    pub(super) tab: usize,
+    pub(super) closed_tabs: bool,
+    pub(super) panes: usize,
+    pub(super) layout: Option<LayoutPreset>,
+    pub(super) view: ViewMode,
+    pub(super) sidebar: bool,
+    pub(super) preview: bool,
+    pub(super) subfolders: bool,
+    pub(super) undo: bool,
+    pub(super) redo: bool,
+}
+
+impl Window {
+    fn of(s: &AppState) -> Self {
+        let toolbar = s.shell.active_toolbar();
+        Self {
+            picker: s.is_picker(),
+            back: toolbar.is_some_and(|toolbar| toolbar.back),
+            forward: toolbar.is_some_and(|toolbar| toolbar.forward),
+            up: toolbar.is_some_and(|toolbar| toolbar.up),
+            tabs: s.workspace.tab_count(),
+            tab: s.workspace.active_index(),
+            closed_tabs: s.workspace.can_reopen_tab(),
+            panes: s.workspace.group_count(),
+            layout: s.workspace.root().and_then(LayoutPreset::detect),
+            view: s
+                .workspace
+                .active_pane()
+                .map(|pane| pane.view)
+                .unwrap_or_default(),
+            sidebar: !s.shell.sidebar_collapsed,
+            preview: s.shell.inspector_open,
+            subfolders: s.recursive_search,
+            undo: !s.undo.history.undo.is_empty(),
+            redo: !s.undo.history.redo.is_empty(),
+        }
+    }
 }
 
 impl Context {
@@ -52,6 +109,7 @@ impl Context {
         let mut context = Self {
             show_hidden: s.show_hidden,
             kde_connect: s.kdeconnect_available,
+            window: Window::of(s),
             ..Self::default()
         };
         let pane_id = PaneId(pane_id);
@@ -99,10 +157,30 @@ impl Context {
     }
 }
 
-/// When an action can run. Except for the ones that name another place, all of them
-/// need a folder on screen.
+/// When an action can run. Except for the ones that name another place or act on the
+/// window, all of them need a folder on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum When {
+    /// Whatever is on screen.
+    Always,
+    /// Not in a window that only chooses files.
+    Explorer,
+    Back,
+    Forward,
+    Up,
+    /// There is another tab in the pane.
+    OtherTab,
+    TabBefore,
+    TabAfter,
+    ClosedTab,
+    /// There is room for one more pane.
+    SplitRoom,
+    /// The window has at least this many panes.
+    Panes(usize),
+    Undo,
+    Redo,
+    /// A folder shown as icons.
+    Icons,
     Folder,
     /// The folder is not empty.
     Entries,
@@ -163,6 +241,12 @@ impl Action {
         }
     }
 
+    /// An action whose id, name and chord are those of its configurable shortcut.
+    const fn bound(shortcut: ShortcutAction, icon: &'static rune::Icon, when: When) -> Self {
+        let id = shortcut.id();
+        Self::new(id, id, icon, MenuCmd::Shortcut(shortcut), when).fixed()
+    }
+
     const fn shortcut(mut self, shortcut: &'static str) -> Self {
         self.shortcut = Some(shortcut);
         self
@@ -187,6 +271,97 @@ impl Action {
     /// Its name, regardless of the current state.
     pub(super) fn title(&self) -> String {
         t(self.label)
+    }
+
+    /// The menu or control it belongs to, for a name that says too little on its own.
+    fn family(&self) -> Option<&'static str> {
+        use ShortcutAction as SA;
+        Some(match self.command {
+            MenuCmd::SortBy(_) => "view.sort.menu",
+            MenuCmd::SortReverse(_) => "command_bar.sort",
+            MenuCmd::Shortcut(
+                SA::ViewDetails | SA::ViewList | SA::ViewIcons | SA::ViewColumns | SA::ViewPhotos,
+            ) => "view.mode.menu",
+            MenuCmd::Shortcut(
+                SA::PresetSingle
+                | SA::PresetDualVertical
+                | SA::PresetDualHorizontal
+                | SA::PresetThree
+                | SA::PresetQuad,
+            ) => "layouts.title",
+            MenuCmd::Shortcut(SA::SearchRecursive) => "search.open",
+            _ => return None,
+        })
+    }
+
+    /// Its name away from its menu ("Sort By › Size"), and how many of its bytes come
+    /// before its own.
+    pub(super) fn full_name(&self, context: &Context) -> (String, usize) {
+        let name = self.name(context);
+        match self.family() {
+            Some(family) => {
+                let path = format!("{}{PATH_SEPARATOR}", t(family));
+                (format!("{path}{name}"), path.len())
+            }
+            None => (name, 0),
+        }
+    }
+
+    /// The configurable shortcut that does the same.
+    pub(super) fn binding(&self) -> Option<ShortcutAction> {
+        match self.command {
+            MenuCmd::Shortcut(shortcut) => Some(shortcut),
+            MenuCmd::CommandMenu(CommandMenu::Filter) => Some(ShortcutAction::FilterMenu),
+            _ => ShortcutAction::from_id(self.id),
+        }
+    }
+
+    /// Its chord as the user has it now.
+    pub(super) fn chord(&self, keymap: &ResolvedKeymap) -> Option<String> {
+        match self.binding() {
+            Some(shortcut) => Some(keymap.display(shortcut)),
+            // Selecting everything is not configurable.
+            None => self.shortcut.map(str::to_owned),
+        }
+    }
+
+    /// Where a list of every action puts it.
+    pub(super) fn group(&self) -> ShortcutGroup {
+        match (self.binding(), self.command) {
+            (Some(shortcut), _) => shortcut.def().group,
+            (
+                None,
+                MenuCmd::SortBy(_) | MenuCmd::SortReverse(_) | MenuCmd::ToggleCalculateFolderSizes,
+            ) => ShortcutGroup::View,
+            (None, _) => ShortcutGroup::Files,
+        }
+    }
+
+    pub(super) fn is_danger(&self) -> bool {
+        self.danger
+    }
+
+    /// Whether what it does depends on the folder or the files on screen.
+    pub(super) fn needs_pane(&self) -> bool {
+        !matches!(self.when, When::Always | When::Explorer)
+    }
+
+    /// Whether a list of every action offers it in `context`. It leaves out the menus
+    /// whose rows are already in the catalog, what another place owns and what this
+    /// system can never do; the rest is listed even while it cannot run.
+    pub(super) fn listed(&self, context: &Context) -> bool {
+        match self.when {
+            When::Shareable => cfg!(windows),
+            When::KdeConnect => context.kde_connect,
+            When::TrashIdle | When::TrashNotEmpty | When::TrashSelection => {
+                context.place == Place::Trash
+            }
+            When::Bookmarks => context.place == Place::Bookmarks,
+            _ => !matches!(
+                self.command,
+                MenuCmd::CommandMenu(CommandMenu::New | CommandMenu::Sort)
+            ),
+        }
     }
 
     /// Its name right now: actions that switch something say what pressing them does.
@@ -217,7 +392,22 @@ impl Action {
 
     pub(super) fn enabled(&self, context: &Context) -> bool {
         let selection = context.count > 0;
+        let window = &context.window;
         let here = match self.when {
+            When::Always => return true,
+            When::Explorer => return !window.picker,
+            When::Back => return window.back,
+            When::Forward => return window.forward,
+            When::Up => return window.up,
+            When::OtherTab => return window.tabs > 1,
+            When::TabBefore => return window.tab > 0,
+            When::TabAfter => return window.tab + 1 < window.tabs,
+            When::ClosedTab => return window.closed_tabs,
+            When::SplitRoom => return window.panes < MAX_PANES_PER_TAB,
+            When::Panes(panes) => return window.panes >= panes,
+            When::Undo => return window.undo,
+            When::Redo => return window.redo,
+            When::Icons => window.view == ViewMode::Grid,
             When::Folder => true,
             When::Entries => context.entries > 0,
             When::Selection => selection,
@@ -244,7 +434,28 @@ impl Action {
 
     /// Whether what it switches is on.
     pub(super) fn checked(&self, context: &Context) -> bool {
+        use ShortcutAction as SA;
+        let window = &context.window;
+        let view = |mode| context.place == Place::Folder && window.view == mode;
+        let layout = |preset| window.layout == Some(preset);
         match self.command {
+            MenuCmd::Shortcut(shortcut) => match shortcut {
+                SA::ToggleSidebar => window.sidebar,
+                SA::TogglePreview => window.preview,
+                SA::ToggleSplit => window.panes > 1,
+                SA::SearchRecursive => window.subfolders,
+                SA::ViewDetails => view(ViewMode::Details),
+                SA::ViewList => view(ViewMode::List),
+                SA::ViewIcons => view(ViewMode::Grid),
+                SA::ViewColumns => view(ViewMode::Columns),
+                SA::ViewPhotos => view(ViewMode::Photos),
+                SA::PresetSingle => layout(LayoutPreset::Single),
+                SA::PresetDualVertical => layout(LayoutPreset::DualVertical),
+                SA::PresetDualHorizontal => layout(LayoutPreset::DualHorizontal),
+                SA::PresetThree => layout(LayoutPreset::ThreePanes),
+                SA::PresetQuad => layout(LayoutPreset::QuadGrid),
+                _ => false,
+            },
             MenuCmd::ToggleHidden => context.show_hidden,
             MenuCmd::CommandMenu(CommandMenu::Filter) => context.filters > 0,
             MenuCmd::SortBy(by) => context.sort.by == by,
@@ -573,7 +784,77 @@ const fn sort_reverse(id: &'static str, key: &'static str, reverse: bool) -> Act
     .fixed()
 }
 
-/// Every action, in the order the user is offered them.
+/// The actions of the window, its tabs and its panes, in the order of
+/// [`cajonera_core::config::SHORTCUTS`]. Together with the ones above they cover every
+/// configurable shortcut except the palette's own.
+static WINDOW_ACTIONS: &[Action] = {
+    use ShortcutAction as SA;
+    &[
+        Action::bound(SA::Back, &icons::ARROW_LEFT, When::Back),
+        Action::bound(SA::Forward, &icons::ARROW_RIGHT, When::Forward),
+        Action::bound(SA::Up, &icons::ARROW_UP, When::Up),
+        Action::bound(SA::Home, &icons::FOLDER, When::Always),
+        Action::bound(SA::HomePage, &icons::HOME, When::Always),
+        Action::bound(SA::EditLocation, &icons::EDIT, When::Always),
+        Action::bound(SA::Search, &icons::SEARCH, When::Folder),
+        Action::bound(SA::SearchRecursive, &icons::SEARCH, When::Folder),
+        Action::bound(SA::QuickOpen, &icons::SEARCH, When::Always),
+        Action::bound(SA::Undo, &icons::UNDO, When::Undo),
+        Action::bound(SA::Redo, &icons::REDO, When::Redo),
+        Action::bound(SA::UndoHistory, &icons::CLOCK, When::Always),
+        Action::bound(SA::OpenTrash, &icons::TRASH, When::Always),
+        Action::bound(SA::ToggleSidebar, &icons::SIDEBAR, When::Always),
+        Action::bound(SA::TogglePreview, &icons::PHOTO, When::Always),
+        Action::bound(SA::FolderViewMenu, &icons::FOLDER_VIEW, When::Folder),
+        Action::bound(SA::ViewDetails, &icons::DETAILS, When::Folder),
+        Action::bound(SA::ViewList, &icons::LIST, When::Folder),
+        Action::bound(SA::ViewIcons, &icons::GRID, When::Folder),
+        Action::bound(SA::ViewColumns, &icons::COLUMNS, When::Folder),
+        Action::bound(SA::ViewPhotos, &icons::PHOTOS, When::Folder),
+        Action::bound(SA::ZoomIn, &icons::GRID, When::Icons),
+        Action::bound(SA::ZoomOut, &icons::GRID, When::Icons),
+        Action::bound(SA::ZoomReset, &icons::GRID, When::Icons),
+        Action::bound(SA::Settings, &rune_settings::GEAR, When::Explorer),
+        Action::bound(SA::Shortcuts, &icons::DETAILS, When::Always),
+        Action::bound(SA::NewWindow, &icons::NEW_WINDOW, When::Explorer),
+        Action::bound(SA::NewTab, &icons::NEW_TAB, When::Always),
+        Action::bound(SA::CloseTab, &icons::CLOSE, When::Always),
+        Action::bound(SA::ReopenTab, &icons::NEW_TAB, When::ClosedTab),
+        Action::bound(SA::MoveTabLeft, &icons::ARROW_LEFT, When::TabBefore),
+        Action::bound(SA::MoveTabRight, &icons::ARROW_RIGHT, When::TabAfter),
+        Action::bound(SA::NextTab, &icons::ARROW_RIGHT, When::OtherTab),
+        Action::bound(SA::PrevTab, &icons::ARROW_LEFT, When::OtherTab),
+        Action::bound(SA::ToggleSplit, &icons::LAYOUT_DUAL_V, When::Always),
+        Action::bound(
+            SA::ToggleSplitOrientation,
+            &icons::LAYOUT_DUAL_H,
+            When::Panes(2),
+        ),
+        Action::bound(SA::SplitRight, &icons::DOCK_RIGHT, When::SplitRoom),
+        Action::bound(SA::SplitDown, &icons::DOCK_BOTTOM, When::SplitRoom),
+        Action::bound(SA::ClosePane, &icons::CLOSE, When::Panes(2)),
+        Action::bound(SA::PresetSingle, &icons::LAYOUT_SINGLE, When::Always),
+        Action::bound(SA::PresetDualVertical, &icons::LAYOUT_DUAL_V, When::Always),
+        Action::bound(
+            SA::PresetDualHorizontal,
+            &icons::LAYOUT_DUAL_H,
+            When::Always,
+        ),
+        Action::bound(SA::PresetThree, &icons::LAYOUT_THREE, When::Always),
+        Action::bound(SA::PresetQuad, &icons::LAYOUT_QUAD, When::Always),
+        Action::bound(SA::FocusPane1, &icons::DOCK_CENTER, When::Panes(2)),
+        Action::bound(SA::FocusPane2, &icons::DOCK_CENTER, When::Panes(2)),
+        Action::bound(SA::FocusPane3, &icons::DOCK_CENTER, When::Panes(3)),
+        Action::bound(SA::FocusPane4, &icons::DOCK_CENTER, When::Panes(4)),
+    ]
+};
+
+/// Every action of the catalog, the window's included.
+pub(super) fn all() -> impl Iterator<Item = &'static Action> {
+    CATALOG.iter().copied().chain(WINDOW_ACTIONS)
+}
+
+/// The actions on files, folders and listings, in the order the user is offered them.
 pub(super) static CATALOG: &[&Action] = &[
     &NEW,
     &NEW_FOLDER,
@@ -699,7 +980,7 @@ mod tests {
     #[test]
     fn ids_are_unique_and_every_name_is_translated() {
         let mut ids = HashSet::new();
-        for action in CATALOG {
+        for action in all() {
             assert!(ids.insert(action.id), "repeated id {}", action.id);
             assert_ne!(
                 action.title(),
@@ -726,6 +1007,84 @@ mod tests {
         let offers = |kde| offered(kde).any(|action| action.id == SEND_KDE_CONNECT.id);
         assert!(offers(true) && !offers(false));
         assert!(offered(true).all(|action| action.placeable));
+    }
+
+    /// A shortcut added without its action would be missing from the palette.
+    #[test]
+    fn every_configurable_shortcut_has_one_action() {
+        for def in cajonera_core::config::SHORTCUTS {
+            let actions = all()
+                .filter(|action| action.binding() == Some(def.action))
+                .count();
+            let expected = usize::from(def.action != ShortcutAction::CommandPalette);
+            assert_eq!(actions, expected, "{}", def.id);
+        }
+    }
+
+    /// The bar writes default chords by hand; they must be the configurable ones.
+    #[test]
+    fn written_shortcuts_are_the_default_ones() {
+        let keymap = ResolvedKeymap::default();
+        for action in all() {
+            if let (Some(written), Some(shortcut)) = (action.shortcut, action.binding()) {
+                // This one never changes its text to `⌘`.
+                if cfg!(target_os = "macos") && shortcut == ShortcutAction::DiskUsageMap {
+                    continue;
+                }
+                assert_eq!(written, keymap.display(shortcut), "{}", action.id);
+            }
+        }
+    }
+
+    #[test]
+    fn window_actions_follow_the_tabs_and_panes() {
+        let context = |window| Context {
+            window,
+            ..Context::default()
+        };
+        let enabled = |shortcut, window| {
+            all()
+                .find(|action| action.binding() == Some(shortcut))
+                .unwrap()
+                .enabled(&context(window))
+        };
+        use ShortcutAction as SA;
+        let one = Window {
+            tabs: 1,
+            panes: 1,
+            ..Window::default()
+        };
+        let many = Window {
+            tabs: 3,
+            tab: 2,
+            panes: MAX_PANES_PER_TAB,
+            closed_tabs: true,
+            ..Window::default()
+        };
+        for (shortcut, alone, crowded) in [
+            (SA::NextTab, false, true),
+            (SA::MoveTabLeft, false, true),
+            (SA::MoveTabRight, false, false),
+            (SA::ReopenTab, false, true),
+            (SA::SplitRight, true, false),
+            (SA::ClosePane, false, true),
+            (SA::FocusPane4, false, true),
+            (SA::NewTab, true, true),
+            (SA::ZoomIn, false, false),
+        ] {
+            assert_eq!(enabled(shortcut, one), alone, "{shortcut:?}");
+            assert_eq!(enabled(shortcut, many), crowded, "{shortcut:?}");
+        }
+        let picker = Window {
+            picker: true,
+            ..one
+        };
+        assert!(enabled(SA::Settings, one) && !enabled(SA::Settings, picker));
+        let icons = Window {
+            view: ViewMode::Grid,
+            ..one
+        };
+        assert!(enabled(SA::ZoomIn, icons));
     }
 
     /// Two icon-only buttons side by side must not look the same.

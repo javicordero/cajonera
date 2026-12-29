@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="在「設計」資料夾按 Ctrl+P，輸入 Luna 找到收在「封存／八月」的相片並直接跳過去"><br><b>按 <code>Ctrl+P</code> 搜尋整台電腦</b><br>不管您在哪裡，都能找到電腦上任何位置的檔案和資料夾，直接帶您過去。</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="按 Ctrl+J 開啟命令面板：輸入 split r 分割視窗，輸入 photos 切換檢視"><br><b>按 <code>Ctrl+J</code> 執行任何動作</b><br>輸入您想做的事，例如分割窗格、依大小排序或新增資料夾，然後按 <code>Enter</code>。旁邊也會顯示對應的快速鍵。</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="把分頁拖出視窗變成新視窗，再拖回去"><br><b>跨視窗的分頁</b><br>拖出去就會在獨立視窗開啟，想拖回來隨時都行。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="三張相片疊成一疊拖曳，放下前先切換分頁"><br><b>整疊拖曳檔案</b><br>一次移動多個檔案，不用放開就能切換分頁。</td>
   </tr>
@@ -232,6 +235,7 @@ test -f ~/.local/share/applications/cajonera.desktop
 | 1 個、左右 2 個、上下 2 個、3 個或 4 個窗格 | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | 切換到窗格 1–4 / 關閉窗格 | `Alt+1…4` / `Alt+Shift+W` |
 | 搜尋整台電腦 | `Ctrl+P` |
+| 尋找並執行任何動作 | `Ctrl+J` |
 | 編輯位置 / 搜尋 | `Ctrl+L` / `Ctrl+F` |
 | 搜尋子資料夾 | `Ctrl+Shift+F` |
 | 隱藏檔 | `Ctrl+H` |

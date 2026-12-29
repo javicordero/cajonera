@@ -24,6 +24,7 @@ pub struct Launch {
     pub recents: cajonera_core::tags::RecentFolders,
     pub folder_views: cajonera_core::folder_views::LoadedFolderViews,
     pub recent_files: cajonera_core::tags::RecentFiles,
+    pub recent_actions: cajonera_core::config::RecentActions,
     pub custom_actions: cajonera_core::custom_actions::ActionLibrary,
     pub kdeconnect_available: bool,
     /// Where a `--pick` window starts.
@@ -63,6 +64,7 @@ fn load(
     let mut recents = cajonera_core::tags::RecentFolders::default();
     let mut folder_views = cajonera_core::folder_views::LoadedFolderViews::default();
     let mut recent_files = cajonera_core::tags::RecentFiles::default();
+    let mut recent_actions = cajonera_core::config::RecentActions::default();
     let mut picker_dirs = cajonera_core::picker::PickerDirs::default();
     let mut picker_start = None;
     let mut custom_actions = cajonera_core::custom_actions::ActionLibrary::default();
@@ -115,6 +117,7 @@ fn load(
         folder_views =
             cajonera_core::folder_views::FolderViewStore::new(paths.folder_views_file()).load();
         recent_files = cajonera_core::tags::RecentsStore::new(paths.recent_files_file()).load();
+        recent_actions = cajonera_core::config::RecentActions::load(&paths.recent_actions_file());
         custom_actions =
             cajonera_core::custom_actions::ActionStore::new(paths.actions_dir()).load();
         if picker.is_some() {
@@ -199,6 +202,7 @@ fn load(
         recents,
         folder_views,
         recent_files,
+        recent_actions,
         custom_actions,
         kdeconnect_available,
         picker: picker_start,

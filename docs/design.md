@@ -431,6 +431,7 @@ Grid container padding 12, gap 4, cell padding 5. Grid names use two 12/16 lines
 | Conflict dialog | 560 wide | Side-by-side file comparison. |
 | Batch rename dialog | 760 wide, max 680 high | Preview rows 28; in a small window it keeps 24 to each edge and the part between the title and the buttons scrolls. |
 | Context menu | 240–320 wide | Padding 4, item 28. |
+| Search across the PC, command palette | 760x580, less in a small window | Centered horizontally near the top, over a scrim. Search field on top, key hints at the foot. Palette rows 34. |
 | Task center popover | 360 wide, max 420 high | Anchored above the status bar, right. |
 | Toast | Fits its text, max 360 wide | Bottom-right, 16 margin, gap 8, max 3. |
 | Tooltip | max 320 wide | 12/16, padding 6 8. |
@@ -972,6 +973,13 @@ Status-bar button: activity icon 12 + count badge (16px pill, `accent.muted` bg,
 | Focus | 2px ring. |
 | Disabled | `text.disabled`, border `border.subtle`. |
 
+**Command palette**: same card, field and footer as the search across the PC, so both read as one family. Row: icon 16, name 13/18, shortcut at the right end in the monospaced face, a check in `accent` when the setting is on. The menu an action belongs to goes before its name in `text.secondary` ("Sort By › Size"). Group headings show only while nothing is typed.
+| State | Spec |
+|---|---|
+| Selected | `selection`, 1.5px inset focus ring. |
+| Match | Highlighted and underlined, never by color alone. |
+| Unavailable | `text.disabled`, no hover and no press; a tooltip says why. Dimmed instead of hidden, so an action never looks missing. |
+
 ## 5.18 Empty, error and loading states
 
 - Empty state: centered, icon 48 `text.muted`, headline 16/22 600, body 13/18 `text.secondary` max width 360, optional primary action 8px below.
@@ -1130,6 +1138,7 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 | New folder | Ctrl+Shift+N |
 | Edit location | Ctrl+L |
 | Search | Ctrl+F |
+| Command palette | Ctrl+J |
 | Back / forward / up | Alt+Left / Alt+Right / Alt+Up (also Backspace for up when not editing) |
 | Reload | F5 |
 | Open / open in new tab | Enter / Ctrl+Enter |
@@ -1454,7 +1463,7 @@ Known implementation risks: the icon grid is app-assembled, not a kit widget; fi
 
 **In v1:** List / Details / Icons views with configurable icon size; tabs; split view (side-by-side default, stacked allowed); sidebar with places, bookmarks, devices, trash; breadcrumbs + editable path; on-demand search (this folder, optionally subfolders); context menus; preview/info panel; status bar + task center + toasts; trash; settings; properties; English and Spanish; dark and light themes.
 
-**Out of v1 (P1/P2):** gallery view, archive browsing, tags, command palette, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, cross-window tab dragging.
+**Out of v1 (P1/P2):** gallery view, archive browsing, tags, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, cross-window tab dragging.
 
 **Open decisions to validate with prototypes:**
 1. Preview panel on by default for the first run, or off? (Current spec: off, remembered.)

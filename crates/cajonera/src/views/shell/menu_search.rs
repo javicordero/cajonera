@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::{Color, LiveRegion, Span};
 
+use super::actions::PATH_SEPARATOR;
 use super::keys::run_menu_cmd_on;
 use super::overlays::{
     MENU_GAP, MENU_ITEM_PAD, MENU_ITEM_PAD_END, MENU_PAD, MENU_SEPARATOR_H, menu_row, menu_size,
@@ -37,8 +38,6 @@ const PIN_TRIM: f32 = 3.0;
 const MIN_W: f32 = 296.0;
 /// Entries Page Up and Page Down step over.
 const PAGE: usize = 8;
-/// Between a submenu's name and its entry.
-const PATH_SEPARATOR: &str = " › ";
 
 /// One line of the menu as it is shown now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,12 +175,7 @@ impl MenuSearch {
     /// The lines to show: the whole menu with its pinned entries on top, or the
     /// matches from best to worst.
     pub(super) fn rows(&self, menu: &MenuView) -> Vec<Row> {
-        let query = fold(&self.query.text);
-        let words: Vec<Vec<char>> = query
-            .split(|c| c.ch.is_whitespace())
-            .filter(|word| !word.is_empty())
-            .map(|word| word.iter().map(|c| c.ch).collect())
-            .collect();
+        let words = words(&self.query.text);
         if words.is_empty() {
             return self.browse(menu);
         }
@@ -415,6 +409,15 @@ fn fold(text: &str) -> Vec<Folded> {
     out
 }
 
+/// The words of a query, without case or accents.
+pub(super) fn words(query: &str) -> Vec<Vec<char>> {
+    fold(query)
+        .split(|c| c.ch.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .map(|word| word.iter().map(|c| c.ch).collect())
+        .collect()
+}
+
 /// The unaccented form of a lowercase Latin letter; two letters for a ligature.
 fn base_letters(ch: char) -> (char, Option<char>) {
     let base = match ch {
@@ -447,7 +450,11 @@ fn base_letters(ch: char) -> (char, Option<char>) {
 
 /// How well `label` matches every word (lower is better) and which bytes to highlight.
 /// The first `path` bytes are the submenu's name: matching only there counts least.
-fn match_label(label: &str, path: usize, words: &[Vec<char>]) -> Option<(u8, Vec<(usize, usize)>)> {
+pub(super) fn match_label(
+    label: &str,
+    path: usize,
+    words: &[Vec<char>],
+) -> Option<(u8, Vec<(usize, usize)>)> {
     let folded = fold(label);
     let name = folded.partition_point(|c| c.start < path);
     let mut matched = Vec::with_capacity(words.len());
