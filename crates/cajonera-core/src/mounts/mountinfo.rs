@@ -253,6 +253,9 @@ pub fn is_local_mount(path: &Path, mounts: &str) -> bool {
 }
 
 /// User-facing mounts, one per mount point (the last, topmost entry wins) and sorted.
+///
+/// Bind mounts of a subdirectory are dropped when the same filesystem is already
+/// listed from its root, so one disk is not repeated once per bind mount.
 pub fn user_facing_mounts(mounts: &[MountRecord]) -> Vec<&MountRecord> {
     let mut seen: Vec<(&Path, &MountRecord)> = Vec::new();
     for record in mounts {
@@ -265,10 +268,28 @@ pub fn user_facing_mounts(mounts: &[MountRecord]) -> Vec<&MountRecord> {
         }
     }
     seen.sort_by(|a, b| a.0.cmp(b.0));
-    seen.into_iter()
+    let facing: Vec<&MountRecord> = seen
+        .into_iter()
         .map(|(_, record)| record)
         .filter(|record| is_user_facing(record))
+        .collect();
+    facing
+        .iter()
+        .copied()
+        .filter(|record| !is_bind_of_listed_filesystem(record, &facing))
         .collect()
+}
+
+/// Whether `record` exposes a subdirectory of a filesystem that `listed` already
+/// shows from its root (a bind mount, e.g. a container volume).
+///
+/// Subdirectory mounts stay when no entry mounts the filesystem root, so btrfs
+/// subvolumes (`/@`, `/@home`) keep their own entries.
+fn is_bind_of_listed_filesystem(record: &MountRecord, listed: &[&MountRecord]) -> bool {
+    record.root != "/"
+        && listed
+            .iter()
+            .any(|other| other.root == "/" && other.device == record.device)
 }
 
 #[cfg(test)]
@@ -429,6 +450,43 @@ mod tests {
             "1 1 8:1 / /mnt/x rw - ext4 /dev/sda1 rw\n2 1 0:2 / /mnt/x rw - cifs //server/share rw\n",
         );
         assert!(user_facing_mounts(&mounts).is_empty());
+    }
+
+    #[test]
+    fn bind_mounts_of_a_listed_filesystem_are_hidden() {
+        let mounts = parse(
+            "\
+22 1 8:2 / / rw - ext4 /dev/sda2 rw
+40 22 8:33 / /home/me/apps rw - ext4 /dev/sdc1 rw
+41 22 8:33 /models/loras /home/me/comfy/models/loras rw - ext4 /dev/sdc1 rw
+42 22 8:33 /proxy/data /var/lib/docker/volumes/proxy/_data rw - ext4 /dev/sdc1 rw
+",
+        );
+
+        let points: Vec<&Path> = user_facing_mounts(&mounts)
+            .iter()
+            .map(|m| m.mount_point.as_path())
+            .collect();
+
+        assert_eq!(points, vec![Path::new("/"), Path::new("/home/me/apps")]);
+    }
+
+    #[test]
+    fn subdirectory_mounts_stay_when_the_filesystem_root_is_not_listed() {
+        // btrfs subvolumes share one device and none of them is mounted from `/`.
+        let mounts = parse(
+            "\
+22 1 0:30 /@ / rw - btrfs /dev/sda2 rw,subvol=/@
+23 22 0:30 /@home /home rw - btrfs /dev/sda2 rw,subvol=/@home
+",
+        );
+
+        let points: Vec<&Path> = user_facing_mounts(&mounts)
+            .iter()
+            .map(|m| m.mount_point.as_path())
+            .collect();
+
+        assert_eq!(points, vec![Path::new("/"), Path::new("/home")]);
     }
 
     #[test]
