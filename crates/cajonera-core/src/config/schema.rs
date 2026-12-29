@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use super::context_menu::ContextMenu;
 use super::favorites::{Favorites, normalize_absolute};
 use super::home::HomeConfig;
 use super::icon_overrides::IconOverrides;
@@ -93,6 +94,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ),
     ("toolbar", &["items", "labels"]),
     ("icon-overrides", &[]),
+    ("context-menu", &["pinned"]),
     ("layouts", &[]),
 ];
 
@@ -377,6 +379,9 @@ pub struct Config {
     /// `[icon-overrides]` per-target custom sidebar icon file names.
     #[serde(rename = "icon-overrides")]
     pub icon_overrides: IconOverrides,
+    /// `[context-menu]` pinned file-menu entries.
+    #[serde(rename = "context-menu")]
+    pub context_menu: ContextMenu,
     /// `[[layouts]]` named multi-pane layouts.
     pub layouts: Vec<SavedLayout>,
     pub general: General,
@@ -518,6 +523,9 @@ impl Config {
 
         let icon_overrides = section(document, "icon-overrides", &mut issues);
         config.icon_overrides = take_icon_overrides(icon_overrides, &mut issues);
+
+        let context_menu = section(document, "context-menu", &mut issues);
+        config.context_menu = take_context_menu(context_menu, &mut issues);
 
         config.layouts = take_layouts(document, &mut issues);
 
@@ -1216,6 +1224,34 @@ fn take_toolbar(section: Option<&Table>, issues: &mut Vec<Issue>) -> ToolbarConf
     ToolbarConfig::new(items, labels)
 }
 
+/// Unknown ids are kept without a warning: the menu decides what it can show.
+fn take_context_menu(section: Option<&Table>, issues: &mut Vec<Issue>) -> ContextMenu {
+    match section.and_then(|table| table.get("pinned")) {
+        None => ContextMenu::default(),
+        Some(Value::Array(items)) => {
+            let ids = items.iter().filter_map(Value::as_str).map(str::to_owned);
+            let dropped = items.iter().filter(|item| !item.is_str()).count();
+            if dropped > 0 {
+                issues.push(Issue::warning(
+                    "context-menu.pinned",
+                    format!("ignoring {dropped} non-string id(s); expected strings"),
+                ));
+            }
+            ContextMenu::from_ids(ids)
+        }
+        Some(other) => {
+            issues.push(Issue::warning(
+                "context-menu.pinned",
+                format!(
+                    "expected an array of strings, found {}; using none",
+                    describe(other)
+                ),
+            ));
+            ContextMenu::default()
+        }
+    }
+}
+
 fn take_keymap(section: Option<&Table>, issues: &mut Vec<Issue>) -> BTreeMap<String, String> {
     let Some(value) = section.and_then(|table| table.get("override")) else {
         return BTreeMap::new();
@@ -1556,6 +1592,32 @@ mod tests {
             1,
             "the path-like value is reported: {issues:?}"
         );
+    }
+
+    #[test]
+    fn pinned_menu_entries_keep_their_order_and_tolerate_unknown_ids() {
+        let (config, issues) =
+            parse("[context-menu]\npinned = [\"rename\", \"from-the-future\", \"copy\", \"copy\"]");
+        assert!(
+            issues.is_empty(),
+            "unknown ids are not a problem: {issues:?}"
+        );
+        assert_eq!(
+            config.context_menu.pinned,
+            ["rename", "from-the-future", "copy"]
+        );
+        let document = config.to_document().unwrap();
+        assert_eq!(Config::from_document(&document).0, config);
+    }
+
+    #[test]
+    fn broken_pinned_menu_entries_warn_and_keep_the_rest() {
+        let (config, issues) = parse("[context-menu]\npinned = [\"copy\", 3]");
+        assert_eq!(config.context_menu.pinned, ["copy"]);
+        assert_eq!(issues.len(), 1);
+        let (config, issues) = parse("[context-menu]\npinned = \"copy\"");
+        assert!(config.context_menu.pinned.is_empty());
+        assert_eq!(issues.len(), 1);
     }
 
     #[test]
