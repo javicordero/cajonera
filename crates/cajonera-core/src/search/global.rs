@@ -21,7 +21,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -470,7 +470,7 @@ impl GlobalIndex {
             std::fs::create_dir_all(parent)?;
         }
         let shards = self.shards.read().clone();
-        let total_entries = self.indexed_entries.load(Ordering::Relaxed);
+        let total_entries: u64 = shards.iter().map(|s| s.entries.len() as u64).sum();
         let tmp = path.with_extension("bin.tmp");
         {
             let file = File::create(&tmp)?;
@@ -505,30 +505,37 @@ impl GlobalIndex {
         Ok(())
     }
 
-    /// Load a previously saved flat binary cache into this index in milliseconds.
+    /// Publish only after the entire CAJIDX01 snapshot has been validated.
     pub fn load_from_file(&self, path: &Path) -> io::Result<u64> {
-        let bytes = std::fs::read(path)?;
-        let mut cur = ByteCursor::new(&bytes);
-        let magic = cur.take(8)?;
-        if magic != CACHE_MAGIC {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid global index cache header",
-            ));
+        let file = File::open(path)?;
+        let len = file.metadata()?.len();
+        if len > 1024 * 1024 * 1024 {
+            return Err(invalid_cache());
         }
-        let shard_count = cur.read_u32()? as usize;
-        let _declared_total = cur.read_u64()?;
-        let mut shards = Vec::with_capacity(shard_count.min(4096));
+        let mut cur = CacheReader(BufReader::with_capacity(64 * 1024, file).take(len));
+        if &cur.read_array::<8>()? != CACHE_MAGIC {
+            return Err(invalid_cache());
+        }
+        let shard_count = cur.read_count(12)?;
+        let declared_total = cur.read_u64()?;
+        if shard_count > 65_536 || declared_total > cur.0.limit() / 20 {
+            return Err(invalid_cache());
+        }
+        let mut shards = Vec::with_capacity(shard_count);
         let mut total = 0u64;
 
         for _ in 0..shard_count {
-            let dirs_len = cur.read_u32()? as usize;
+            let dirs_len = cur.read_count(12)?;
             let mut dirs = Vec::with_capacity(dirs_len);
             for _ in 0..dirs_len {
                 let parent = cur.read_u32()?;
                 let name_off = cur.read_u32()?;
                 let name_len = cur.read_u16()?;
                 let depth = cur.read_u16()?;
+                // Parents must precede children so path reconstruction terminates.
+                if parent != u32::MAX && parent as usize >= dirs.len() {
+                    return Err(invalid_cache());
+                }
                 dirs.push(DirNode {
                     parent,
                     name_off,
@@ -537,7 +544,7 @@ impl GlobalIndex {
                 });
             }
 
-            let entries_len = cur.read_u32()? as usize;
+            let entries_len = cur.read_count(20)?;
             let mut entries = Vec::with_capacity(entries_len);
             for _ in 0..entries_len {
                 let char_mask = cur.read_u64()?;
@@ -545,6 +552,9 @@ impl GlobalIndex {
                 let name_off = cur.read_u32()?;
                 let name_len = cur.read_u16()?;
                 let flags = cur.read_u16()?;
+                if parent_dir as usize >= dirs_len {
+                    return Err(invalid_cache());
+                }
                 entries.push(IndexEntry {
                     char_mask,
                     parent_dir,
@@ -554,8 +564,21 @@ impl GlobalIndex {
                 });
             }
 
-            let names_len = cur.read_u32()? as usize;
-            let names = cur.take(names_len)?.to_vec();
+            let mut names = vec![0; cur.read_count(1)?];
+            cur.0.read_exact(&mut names)?;
+            let pool = std::str::from_utf8(&names).map_err(|_| invalid_cache())?;
+            let valid_name = |off: u32, len: u16| {
+                let start = off as usize;
+                len != 0
+                    && pool
+                        .get(start..start.saturating_add(len as usize))
+                        .is_some()
+            };
+            if dirs.iter().any(|d| !valid_name(d.name_off, d.name_len))
+                || entries.iter().any(|e| !valid_name(e.name_off, e.name_len))
+            {
+                return Err(invalid_cache());
+            }
             total += entries.len() as u64;
             shards.push(Arc::new(IndexShard {
                 dirs,
@@ -564,6 +587,9 @@ impl GlobalIndex {
             }));
         }
 
+        if total != declared_total || cur.0.limit() != 0 {
+            return Err(invalid_cache());
+        }
         *self.shards.write() = shards;
         self.indexed_entries.store(total, Ordering::Relaxed);
         self.complete.store(true, Ordering::Release);
@@ -755,47 +781,39 @@ impl GlobalIndex {
     }
 }
 
-struct ByteCursor<'a> {
-    data: &'a [u8],
-    pos: usize,
+fn invalid_cache() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid global index cache")
 }
 
-impl<'a> ByteCursor<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0 }
+struct CacheReader(io::Take<BufReader<File>>);
+
+impl CacheReader {
+    fn read_array<const N: usize>(&mut self) -> io::Result<[u8; N]> {
+        let mut bytes = [0; N];
+        self.0.read_exact(&mut bytes)?;
+        Ok(bytes)
     }
 
-    fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
-        let end = self
-            .pos
-            .checked_add(n)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "truncated index cache"))?;
-        if end > self.data.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "truncated index cache",
-            ));
+    // Bound each allocation even for sparse files. Widths are on-disk bytes,
+    // independent of Rust padding. A single large directory can exceed a flush.
+    fn read_count(&mut self, width: u64) -> io::Result<usize> {
+        let count = self.read_u32()?;
+        if u64::from(count) * width > self.0.limit().min(64 * 1024 * 1024) {
+            return Err(invalid_cache());
         }
-        let slice = &self.data[self.pos..end];
-        self.pos = end;
-        Ok(slice)
+        Ok(count as usize)
     }
 
     fn read_u16(&mut self) -> io::Result<u16> {
-        let b = self.take(2)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
+        Ok(u16::from_le_bytes(self.read_array()?))
     }
 
     fn read_u32(&mut self) -> io::Result<u32> {
-        let b = self.take(4)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        Ok(u32::from_le_bytes(self.read_array()?))
     }
 
     fn read_u64(&mut self) -> io::Result<u64> {
-        let b = self.take(8)?;
-        Ok(u64::from_le_bytes([
-            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
-        ]))
+        Ok(u64::from_le_bytes(self.read_array()?))
     }
 }
 
@@ -1079,6 +1097,8 @@ fn worker_loop(
     #[cfg(windows)]
     let mut win_scratch = cajonera_winshare::fast_scan::ScanScratch::new();
 
+    #[cfg(target_os = "linux")]
+    let mut linux_buf = Vec::with_capacity(32_768);
     while queue.pop_batch(&mut local, cancel) {
         while let Some(item) = local.pop_front() {
             if cancel.is_cancelled() {
@@ -1158,7 +1178,7 @@ fn worker_loop(
 
             #[cfg(target_os = "linux")]
             {
-                read_dir_linux(&item.path, &mut on_child);
+                read_dir_linux(&item.path, linux_buf.spare_capacity_mut(), &mut on_child);
             }
 
             #[cfg(not(any(windows, target_os = "linux")))]
@@ -1244,7 +1264,11 @@ fn is_hot_home_folder(name: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn read_dir_linux(dir: &Path, on_child: &mut impl FnMut(&str, EntryKind, bool) -> bool) {
+fn read_dir_linux(
+    dir: &Path,
+    buf: &mut [std::mem::MaybeUninit<u8>],
+    on_child: &mut impl FnMut(&str, EntryKind, bool) -> bool,
+) {
     use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
 
     const FLAGS: OFlags = OFlags::RDONLY
@@ -1255,8 +1279,7 @@ fn read_dir_linux(dir: &Path, on_child: &mut impl FnMut(&str, EntryKind, bool) -
     let Ok(fd) = open(dir, FLAGS, Mode::empty()) else {
         return;
     };
-    let mut buf = Vec::with_capacity(32_768);
-    let mut raw_dir = RawDir::new(&fd, buf.spare_capacity_mut());
+    let mut raw_dir = RawDir::new(&fd, buf);
     while let Some(Ok(entry)) = raw_dir.next() {
         let bytes = entry.file_name().to_bytes();
         if bytes == b"." || bytes == b".." || bytes.is_empty() {
@@ -1561,6 +1584,68 @@ mod tests {
         std::fs::write(root.join("GPUCache/junk-budget.bin"), b"junk").unwrap();
         std::fs::write(root.join(".secret-budget.txt"), b"hidden").unwrap();
         root
+    }
+
+    #[test]
+    fn rejects_corrupt_cache_without_replacing_live_snapshot() {
+        let root = make_tree("invalid-cache");
+        let path = root.join("index.bin");
+        let index = GlobalIndex::new();
+        let mut builder = ShardBuilder::new();
+        let parent = builder.add_root_dir("/", 0).unwrap();
+        builder.add_entry(parent, "é", EntryKind::File, false, true);
+        index.publish_shard(builder.take_shard());
+        index.save_to_file(&path).unwrap();
+        let valid = std::fs::read(&path).unwrap();
+        assert_eq!(index.load_from_file(&path).unwrap(), 1);
+        let original = index.shards.read()[0].clone();
+        let generation = index.generation.load(Ordering::Relaxed);
+        let reject = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(index.load_from_file(&path).is_err());
+            assert!(Arc::ptr_eq(&original, &index.shards.read()[0]));
+            assert_eq!(index.indexed_entries.load(Ordering::Relaxed), 1);
+            assert_eq!(index.generation.load(Ordering::Relaxed), generation);
+        };
+        // CAJIDX01 with one directory, one entry and a three-byte name pool.
+        for end in [0, 7, 19, 30, 55, 66] {
+            reject(&valid[..end]);
+        }
+        for offset in [8, 20, 28, 36, 48, 52, 60] {
+            let mut bad = valid.clone();
+            bad[offset..offset + 4].fill(0xff);
+            reject(&bad);
+        }
+        for (offset, value) in [(0, 0), (12, 2), (56, 1), (65, 0xff)] {
+            let mut bad = valid.clone();
+            bad[offset] = value;
+            reject(&bad);
+        }
+        let mut cycle = valid.clone();
+        cycle[24..28].fill(0);
+        reject(&cycle);
+        reject(&[valid.as_slice(), &[0]].concat());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cache_roundtrip_across_buffer_and_shard_boundaries() {
+        let root = make_tree("multiple-shards");
+        let path = root.join("index.bin");
+        let index = GlobalIndex::new();
+        let mut builder = ShardBuilder::new();
+        for _ in 0..2 {
+            let parent = builder.add_root_dir("/", 0).unwrap();
+            for _ in 0..4096 {
+                builder.add_entry(parent, "report.pdf", EntryKind::File, false, true);
+            }
+            index.publish_shard(builder.take_shard());
+        }
+        index.save_to_file(&path).unwrap();
+        let loaded = GlobalIndex::new();
+        assert_eq!(loaded.load_from_file(&path).unwrap(), 8192);
+        assert_eq!(loaded.shards.read().len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
