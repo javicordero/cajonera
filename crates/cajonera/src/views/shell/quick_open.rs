@@ -8,7 +8,6 @@
 
 use std::borrow::Cow;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use cajonera_core::{
     Command, EntryKind, FileEntry, Generation, GlobalFilter, GlobalHit, GlobalIndexStatus,
@@ -55,8 +54,6 @@ pub struct QuickOpenState {
     pub selected: usize,
     pub results_version: u64,
     pub last_query_text: String,
-    pub warmup_scheduled: Option<Instant>,
-    pub warmup_sent: bool,
 }
 
 impl QuickOpenState {
@@ -84,7 +81,6 @@ pub(crate) fn open(s: &mut AppState, tx: &mut Tx) {
     s.shell.overlays.task_center = false;
     s.shell.overlays.layouts_open = false;
     s.quick_open.open = true;
-    s.quick_open.warmup_sent = true;
     s.quick_open.query.anchor = 0;
     s.quick_open.query.focus = s.quick_open.query.text.len();
     s.send(Command::EnsureGlobalIndex {
@@ -1068,35 +1064,10 @@ const fn filter_id(filter: GlobalFilter) -> &'static str {
     }
 }
 
-/// Detect edits in `quick_open.query.text` and schedule a one-shot idle
-/// background index warm-up 2 seconds after live startup (0 ms startup impact).
-///
-/// macOS waits for the first use instead: walking Desktop, Documents or
-/// Downloads there raises system permission prompts nobody asked for.
-pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) {
+/// Only opening Quick Open or running a search should start the PC index.
+pub(crate) fn poll(s: &mut AppState) {
     if s.quick_open.open && s.quick_open.query.text != s.quick_open.last_query_text {
         dispatch_query(s);
-    }
-    if !cfg!(target_os = "macos")
-        && !s.quick_open.warmup_sent
-        && s.core.is_some()
-        && s.startup == crate::state::Startup::Ready
-    {
-        let now = Instant::now();
-        match s.quick_open.warmup_scheduled {
-            None => {
-                let target = now + Duration::from_secs(2);
-                s.quick_open.warmup_scheduled = Some(target);
-                tx.wake_after(Duration::from_secs(2));
-            }
-            Some(target) if now >= target => {
-                s.quick_open.warmup_sent = true;
-                s.send(Command::EnsureGlobalIndex {
-                    force_rebuild: false,
-                });
-            }
-            Some(_) => {}
-        }
     }
 }
 
@@ -1104,6 +1075,21 @@ pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn poll_only_dispatches_changed_queries_while_open() {
+        let mut s = AppState::default();
+        s.quick_open.query.text = "report".into();
+        poll(&mut s);
+        assert!(s.quick_open.last_query_text.is_empty());
+
+        s.quick_open.open = true;
+        poll(&mut s);
+        assert_eq!(s.quick_open.last_query_text, "report");
+        let generation = s.quick_open.generation;
+        poll(&mut s);
+        assert_eq!(s.quick_open.generation, generation);
+    }
 
     #[test]
     fn format_elapsed_and_count_are_readable() {
