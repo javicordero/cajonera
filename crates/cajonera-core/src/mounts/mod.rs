@@ -10,6 +10,7 @@
 
 pub mod mountinfo;
 pub mod network;
+pub mod smart;
 
 #[cfg(target_os = "linux")]
 pub mod udisks2;
@@ -117,6 +118,7 @@ pub fn snapshot() -> Vec<Volume> {
                 removable: false,
                 uuid: None,
                 source: None,
+                health: None,
             }]
         } else {
             let records = mountinfo::user_facing_mounts(&mounts);
@@ -198,6 +200,7 @@ where
                     .source
                     .starts_with("/dev/")
                     .then(|| PathBuf::from(&record.source)),
+                health: None,
             }
         })
         .collect()
@@ -217,6 +220,7 @@ pub fn volumes_from_disks(disks: &[DiskSpace]) -> Vec<Volume> {
             removable: disk.removable,
             uuid: None,
             source: None,
+            health: None,
         })
         .collect()
 }
@@ -272,6 +276,7 @@ pub fn windows_local_snapshot() -> Vec<Volume> {
             removable: d.removable,
             uuid: None,
             source: None,
+            health: None,
         })
         .collect()
 }
@@ -377,9 +382,15 @@ fn fill_missing_capacity(volumes: &mut [Volume], mounts: &[MountRecord]) {
 /// Whether udisks2 is reachable on the system bus (never assumed).
 #[cfg(target_os = "linux")]
 pub use udisks2::{
-    Listener as Udisks2Listener, available as udisks2_available, eject, mount, spawn_listener,
-    unmount,
+    Listener as Udisks2Listener, available as udisks2_available, eject,
+    enrich_volumes_health as enrich_health, mount, spawn_listener, unmount,
 };
+
+/// Enrich volumes with SMART disk health (no-op on platforms without udisks2).
+#[cfg(not(target_os = "linux"))]
+pub fn enrich_health(_volumes: &mut [Volume]) -> bool {
+    false
+}
 
 /// Handle of a running udisks2 signal listener (non-Linux stub).
 #[cfg(not(target_os = "linux"))]

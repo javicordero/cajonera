@@ -300,8 +300,28 @@ fn volume_monitor(shared: Arc<Shared>, requests: Receiver<()>) {
             }
             refreshed = std::time::Instant::now();
         }
-        let next = crate::mounts::snapshot();
+        let mut next = crate::mounts::snapshot();
+        // Preserve previously known SMART health across fast mount snapshots so the
+        // sidebar never flickers while D-Bus is queried asynchronously below.
+        if let Some(prev) = &previous {
+            for volume in &mut next {
+                if volume.health.is_none()
+                    && let Some(old) = prev
+                        .iter()
+                        .find(|p| p.id == volume.id && p.source == volume.source)
+                {
+                    volume.health = old.health.clone();
+                }
+            }
+        }
         if previous.as_ref() != Some(&next) || requested {
+            if !shared.send(UiEvent::VolumesChanged(next.clone())) {
+                break;
+            }
+            previous = Some(next.clone());
+        }
+        #[cfg(target_os = "linux")]
+        if crate::mounts::enrich_health(&mut next) && previous.as_ref() != Some(&next) {
             if !shared.send(UiEvent::VolumesChanged(next.clone())) {
                 break;
             }

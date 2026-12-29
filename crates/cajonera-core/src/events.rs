@@ -293,6 +293,8 @@ pub struct Volume {
     pub uuid: Option<String>,
     /// Backing device path (`/dev/...`) when the mount comes from one.
     pub source: Option<PathBuf>,
+    /// Optional disk SMART health and temperature (Linux via udisks2).
+    pub health: Option<crate::mounts::smart::DiskHealth>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

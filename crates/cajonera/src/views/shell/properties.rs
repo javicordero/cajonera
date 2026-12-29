@@ -432,6 +432,24 @@ fn build(mut v: PropertiesView) -> PropertiesView {
         if let Some(id) = &vol.uuid {
             v.details.push(("UUID".into(), id.clone()));
         }
+        if let Some(health) = &vol.health {
+            if let Some(model) = &health.model {
+                v.details.push((label("disk_model"), model.clone()));
+            }
+            let status_key = match health.status {
+                cajonera_core::mounts::smart::SmartStatus::Ok => "smart_ok",
+                cajonera_core::mounts::smart::SmartStatus::Warning => "smart_warning",
+                cajonera_core::mounts::smart::SmartStatus::Failing => "smart_failing",
+            };
+            v.details.push((label("smart_status"), label(status_key)));
+            if let Some(temp) = health.temperature_c {
+                v.details.push((label("temperature"), format!("{temp} °C")));
+            }
+            if let Some(hours) = health.power_on_hours {
+                v.details
+                    .push((label("power_on_hours"), format!("{hours} h")));
+            }
+        }
         if let Some(fs) = &vol.fs_type {
             v.rows.push((label("filesystem"), fs.clone()));
         }

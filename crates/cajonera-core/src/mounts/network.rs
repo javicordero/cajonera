@@ -118,6 +118,7 @@ fn volume(path: &Path, fs: &str) -> Volume {
         removable: false,
         uuid: None,
         source: None,
+        health: None,
     }
 }
 

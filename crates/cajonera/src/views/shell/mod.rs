@@ -3286,6 +3286,7 @@ mod tests {
                 removable: true,
                 uuid: None,
                 source: None,
+                health: None,
             });
             properties::open_volume(&mut state, &path);
             let mut rt = runtime_with(state);

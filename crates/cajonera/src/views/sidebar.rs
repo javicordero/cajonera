@@ -88,6 +88,8 @@ pub struct SidebarRowView {
     pub color_dot: Option<String>,
     /// Optional 0.0..=1.0 used capacity ratio for device rows to render a mini progress bar.
     pub capacity_ratio: Option<f32>,
+    /// Optional SMART health state for device rows (renders warning/danger dot when not `Ok`).
+    pub health_status: Option<cajonera_core::mounts::smart::SmartStatus>,
     /// When `show_hidden_devices` is enabled and a device is hidden, render slightly dimmed.
     pub hidden_dimmed: bool,
 }
@@ -1351,7 +1353,7 @@ fn row_view(
     };
 
     if icons_only {
-        line = line.help(r.label.clone());
+        line = line.help(r.tooltip.clone().unwrap_or_else(|| r.label.clone()));
     } else {
         line = line.child(
             txt(r.label.clone(), TYPE_BODY, fg.ink())
@@ -1359,6 +1361,22 @@ fn row_view(
                 .truncate(),
         );
         line = line.child(el().grow(1.0));
+
+        if let Some(status) = r.health_status
+            && status != cajonera_core::mounts::smart::SmartStatus::Ok
+        {
+            let dot_color = match status {
+                cajonera_core::mounts::smart::SmartStatus::Warning => p.warning.ink(),
+                cajonera_core::mounts::smart::SmartStatus::Failing => p.danger.ink(),
+                cajonera_core::mounts::smart::SmartStatus::Ok => unreachable!(),
+            };
+            line = line.child(
+                el().key(format!("{}/health-dot", r.id))
+                    .size(6.0, 6.0)
+                    .radius(3.0)
+                    .fill(dot_color),
+            );
+        }
 
         if show_device_bars && let Some(used_ratio) = r.capacity_ratio {
             let used = used_ratio.clamp(0.0, 1.0);
