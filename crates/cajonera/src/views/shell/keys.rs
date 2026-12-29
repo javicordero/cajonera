@@ -101,6 +101,19 @@ fn find_duplicates_entry() -> MenuItemView {
     MenuItemView::new("find-duplicates", t("ops.find_duplicates")).action(MenuCmd::FindDuplicates)
 }
 
+fn disk_usage_map_entry(s: &AppState) -> MenuItemView {
+    let hint = s.shortcut_label(cajonera_core::config::ShortcutAction::DiskUsageMap);
+    menu_entry(
+        "disk-usage-map",
+        t("ops.disk_usage_map"),
+        Some(&hint),
+        true,
+        false,
+        false,
+        MenuCmd::DiskUsageMap,
+    )
+}
+
 fn properties_entry(s: &AppState) -> MenuItemView {
     let hint = s.shortcut_label(cajonera_core::config::ShortcutAction::Properties);
     menu_entry(
@@ -191,6 +204,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     MenuCmd::OpenTerminal,
                 ),
                 find_duplicates_entry(),
+                disk_usage_map_entry(s),
                 menu_entry(
                     "refresh",
                     t("nav.reload"),
@@ -400,6 +414,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     ]);
     if single && cursor_dir {
         items.push(find_duplicates_entry());
+        items.push(disk_usage_map_entry(s));
     }
     items.push(home::pin_entry(home::all_pinned(
         s,
@@ -795,6 +810,18 @@ pub(super) fn run_menu_cmd_on(
             };
             if let Some(folder) = folder {
                 super::clean::duplicates::open_in(s, folder);
+            }
+        }
+        MenuCmd::DiskUsageMap => {
+            // The command bar runs this with a file selected too: then it is the open folder.
+            let selected = s
+                .selection_in_order()
+                .into_iter()
+                .next()
+                .filter(|path| s.entry_kind(path).is_some_and(|kind| kind.is_dir()));
+            match target.map(Path::to_path_buf).or(selected) {
+                Some(folder) => super::clean::disk_usage::open_in(s, folder),
+                None => super::clean::disk_usage::open_for_active(s),
             }
         }
         MenuCmd::ClearClipboard => s.clear_clipboard(),
@@ -1943,6 +1970,7 @@ fn run_shortcut_action(
         SA::Redo => undo::run(state, UndoDirection::Redo),
         SA::UndoHistory => undo::open(state, tx),
         SA::OpenTrash => trash::open(state),
+        SA::DiskUsageMap => super::clean::disk_usage::open_for_active(state),
         SA::FilterMenu => super::command_bar::open_filter_menu(state, tx),
         SA::ToggleHidden => state.toggle_show_hidden(),
         SA::ToggleSidebar => state.toggle_sidebar(),

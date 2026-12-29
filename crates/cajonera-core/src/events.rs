@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crate::clean::{
-    CleanItem, CleanMode, CleanScanOutcome, CleanScanProgress, DuplicateCheck, DuplicateChoice,
-    DuplicateProgress, DuplicateSet, DuplicateSummary, HeavyItem,
+    CleanItem, CleanMode, CleanScanOutcome, CleanScanProgress, DiskUsageOutcome, DiskUsageProgress,
+    DuplicateCheck, DuplicateChoice, DuplicateProgress, DuplicateSet, DuplicateSummary, HeavyItem,
 };
 use crate::ids::{CleanScanId, Generation, OpId, PaneId, SearchId};
 use crate::model::{DirStats, EntryId, EntryKind, FileEntry, MetaState, MimeInfo, SortSpec};
@@ -434,6 +434,16 @@ pub enum Command {
     CancelDuplicates {
         id: CleanScanId,
     },
+    /// Recursively scan disk usage under `root` for the Disk Usage Map view.
+    StartDiskUsageScan {
+        id: CleanScanId,
+        generation: Generation,
+        root: PathBuf,
+    },
+    /// Stop an in-flight disk usage scan.
+    CancelDiskUsageScan {
+        id: CleanScanId,
+    },
     /// Clean the contents of the selected cache/temp directories through `fsops`,
     /// collecting children off the UI thread with progress and cancellation.
     CleanTargets {
@@ -584,6 +594,16 @@ pub enum UiEvent {
         id: CleanScanId,
         generation: Generation,
         check: DuplicateCheck,
+    },
+    DiskUsageProgress {
+        id: CleanScanId,
+        generation: Generation,
+        progress: DiskUsageProgress,
+    },
+    DiskUsageDone {
+        id: CleanScanId,
+        generation: Generation,
+        outcome: DiskUsageOutcome,
     },
     VolumesChanged(Vec<Volume>),
     Toast(Toast),

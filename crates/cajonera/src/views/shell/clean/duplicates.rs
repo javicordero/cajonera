@@ -359,7 +359,7 @@ fn show_more(s: &mut AppState, set: &str) {
 }
 
 /// Open the copy's folder with the copy selected. The results stay for the way back.
-fn reveal(s: &mut AppState, path: &Path) {
+pub(super) fn reveal(s: &mut AppState, path: &Path) {
     let Some(folder) = path.parent().map(Path::to_path_buf) else {
         return;
     };

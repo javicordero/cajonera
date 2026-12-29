@@ -86,6 +86,13 @@ pub const ALL: &[Scene] = &[
     ("clean-duplicates", clean_duplicates),
     ("clean-duplicates-light", clean_duplicates_light),
     ("clean-duplicates-start", clean_duplicates_start),
+    ("clean-disk-usage", clean_disk_usage),
+    ("clean-disk-usage-light", clean_disk_usage_light),
+    ("clean-disk-usage-sunburst", clean_disk_usage_sunburst),
+    (
+        "clean-disk-usage-sunburst-light",
+        clean_disk_usage_sunburst_light,
+    ),
     ("toasts", toasts),
     ("toasts-light", toasts_light),
     ("undo-history", undo_history),
@@ -1383,6 +1390,67 @@ fn clean_duplicates_start(state: &mut AppState) {
     state.clean.open = true;
     state.clean.tab = crate::views::shell::clean::CleanTab::Duplicates;
     state.clean.duplicates.root = Some(PathBuf::from("/home/demo/Downloads"));
+}
+
+fn clean_disk_usage_with(state: &mut AppState, appearance: Appearance, sunburst: bool) {
+    use crate::views::shell::clean::{CleanTab, disk_usage::DiskUsageChartMode};
+    use cajonera_core::clean::DiskUsageTree;
+
+    files_with(state, appearance);
+    state.clean.open = true;
+    state.clean.tab = CleanTab::DiskUsage;
+    const MB: u64 = 1_000_000;
+    let mut tree = DiskUsageTree::from_files(
+        "/home/demo",
+        [
+            ("Videos/2026/Lisbon.mov", 21_400 * MB),
+            ("Videos/2026/Concert.mkv", 9_800 * MB),
+            ("Videos/Family/Birthday.mp4", 7_300 * MB),
+            ("Videos/Family/Beach.mp4", 3_100 * MB),
+            ("Virtual machines/windows-11.qcow2", 26_500 * MB),
+            ("Virtual machines/fedora.qcow2", 8_900 * MB),
+            ("Pictures/2026/raw.zip", 6_200 * MB),
+            ("Pictures/2025/raw.zip", 5_700 * MB),
+            ("Pictures/Wallpapers/set.zip", 1_600 * MB),
+            ("Projects/cajonera/target.tar", 7_900 * MB),
+            ("Projects/website/node_modules.tar", 2_400 * MB),
+            ("Downloads/archlinux.iso", 4_300 * MB),
+            (
+                "Downloads/Backup of the old laptop, to sort some day.zip",
+                3_800 * MB,
+            ),
+            ("Music/library.flac", 4_900 * MB),
+            ("Documents/scans.pdf", 1_900 * MB),
+            ("Games/save.dat", 640 * MB),
+            ("notes.txt", 120 * MB),
+            ("todo.md", 80 * MB),
+        ],
+    );
+    tree.cloud_only_skipped = 36;
+    tree.unreadable = 2;
+    let ui = &mut state.clean.disk_usage;
+    ui.root = Some(PathBuf::from("/home/demo"));
+    ui.selected = tree.find_by_path(Path::new("/home/demo/Pictures"));
+    ui.tree = Some(tree);
+    if sunburst {
+        ui.mode = DiskUsageChartMode::Sunburst;
+    }
+}
+
+fn clean_disk_usage(state: &mut AppState) {
+    clean_disk_usage_with(state, Appearance::Dark, false);
+}
+
+fn clean_disk_usage_light(state: &mut AppState) {
+    clean_disk_usage_with(state, Appearance::Light, false);
+}
+
+fn clean_disk_usage_sunburst(state: &mut AppState) {
+    clean_disk_usage_with(state, Appearance::Dark, true);
+}
+
+fn clean_disk_usage_sunburst_light(state: &mut AppState) {
+    clean_disk_usage_with(state, Appearance::Light, true);
 }
 
 fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog: bool) {

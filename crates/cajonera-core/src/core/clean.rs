@@ -4,13 +4,15 @@
 //! progress and discovered items through the bounded UI event channel, followed
 //! by a terminal `CleanScanDone` event.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use parking_lot::Mutex;
 
 use crate::clean::{
-    CleanScanOutcome, HeavyScanOptions, default_targets, scan_heavy_items, scan_targets,
+    CleanScanOutcome, DiskUsageOutcome, HeavyScanOptions, default_targets, scan_disk_usage,
+    scan_heavy_items, scan_targets,
 };
 use crate::events::UiEvent;
 use crate::ids::{CancelToken, CleanScanId, Generation};
@@ -23,11 +25,12 @@ struct ActiveCleanScan {
     cancel: CancelToken,
 }
 
-/// Cancellation slots of the running clean and heavy scans, shared with [`super::CoreHandle`].
+/// Cancellation slots of the running clean, heavy, and disk-usage scans, shared with [`super::CoreHandle`].
 #[derive(Default)]
 pub(crate) struct CleanGate {
     current: Mutex<Option<ActiveCleanScan>>,
     heavy: Mutex<Option<ActiveCleanScan>>,
+    disk_usage: Mutex<Option<ActiveCleanScan>>,
 }
 
 impl CleanGate {
@@ -36,6 +39,9 @@ impl CleanGate {
             active.cancel.cancel();
         }
         if let Some(active) = self.heavy.lock().take() {
+            active.cancel.cancel();
+        }
+        if let Some(active) = self.disk_usage.lock().take() {
             active.cancel.cancel();
         }
     }
@@ -64,6 +70,21 @@ impl CleanGate {
         }
     }
 
+    pub(crate) fn cancel_disk_usage(&self) {
+        if let Some(active) = self.disk_usage.lock().take() {
+            active.cancel.cancel();
+        }
+    }
+
+    pub(crate) fn cancel_disk_usage_id(&self, id: CleanScanId) {
+        let mut current = self.disk_usage.lock();
+        if current.as_ref().is_some_and(|scan| scan.id == id)
+            && let Some(active) = current.take()
+        {
+            active.cancel.cancel();
+        }
+    }
+
     fn begin(&self, id: CleanScanId, generation: Generation, cancel: CancelToken) {
         *self.current.lock() = Some(ActiveCleanScan {
             id,
@@ -74,6 +95,14 @@ impl CleanGate {
 
     fn begin_heavy(&self, id: CleanScanId, generation: Generation, cancel: CancelToken) {
         *self.heavy.lock() = Some(ActiveCleanScan {
+            id,
+            generation,
+            cancel,
+        });
+    }
+
+    fn begin_disk_usage(&self, id: CleanScanId, generation: Generation, cancel: CancelToken) {
+        *self.disk_usage.lock() = Some(ActiveCleanScan {
             id,
             generation,
             cancel,
@@ -92,6 +121,16 @@ impl CleanGate {
 
     fn clear_heavy_if_current(&self, id: CleanScanId, generation: Generation) {
         let mut current = self.heavy.lock();
+        if current
+            .as_ref()
+            .is_some_and(|scan| scan.id == id && scan.generation == generation)
+        {
+            *current = None;
+        }
+    }
+
+    fn clear_disk_usage_if_current(&self, id: CleanScanId, generation: Generation) {
+        let mut current = self.disk_usage.lock();
         if current
             .as_ref()
             .is_some_and(|scan| scan.id == id && scan.generation == generation)
@@ -127,6 +166,55 @@ impl CleanController {
 
     pub(crate) fn cancel_heavy_id(&self, id: CleanScanId) {
         self.gate.cancel_heavy_id(id);
+    }
+
+    pub(crate) fn cancel_disk_usage_id(&self, id: CleanScanId) {
+        self.gate.cancel_disk_usage_id(id);
+    }
+
+    /// Start a new recursive disk usage scan rooted at `root`, cancelling any prior one.
+    pub(crate) fn start_disk_usage(
+        &mut self,
+        id: CleanScanId,
+        generation: Generation,
+        root: PathBuf,
+    ) {
+        self.gate.cancel_disk_usage();
+        self.prune();
+
+        let cancel = CancelToken::default();
+        self.gate.begin_disk_usage(id, generation, cancel.clone());
+
+        let shared = Arc::clone(&self.shared);
+        let gate = Arc::clone(&self.gate);
+        match std::thread::Builder::new()
+            .name("cajonera-disk-usage".to_owned())
+            .spawn(move || {
+                let outcome = scan_disk_usage(&root, &cancel, |progress| {
+                    shared.try_send(UiEvent::DiskUsageProgress {
+                        id,
+                        generation,
+                        progress,
+                    });
+                });
+                gate.clear_disk_usage_if_current(id, generation);
+                shared.send(UiEvent::DiskUsageDone {
+                    id,
+                    generation,
+                    outcome,
+                });
+            }) {
+            Ok(thread) => self.threads.push(thread),
+            Err(error) => {
+                tracing::warn!(%error, "could not start the disk usage scan worker");
+                self.gate.clear_disk_usage_if_current(id, generation);
+                self.shared.send(UiEvent::DiskUsageDone {
+                    id,
+                    generation,
+                    outcome: DiskUsageOutcome::Cancelled,
+                });
+            }
+        }
     }
 
     /// Start a new heavy-items review scan, cancelling any previous heavy scan first.
