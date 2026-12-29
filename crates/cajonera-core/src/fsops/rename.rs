@@ -6,6 +6,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::events::StepAction;
+
 use super::{FlowError, Job, PlanPair, TargetAction, map_io, same_path};
 
 impl Job<'_> {
@@ -149,6 +151,7 @@ impl Job<'_> {
     }
 
     fn rename_one(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+        self.begin_step(source, target, StepAction::Create);
         let source_meta =
             fs::symlink_metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
         if same_path(source, target) {
@@ -163,7 +166,9 @@ impl Job<'_> {
             if same_file && case_only(source, &target) {
                 return self.case_only_rename(source, &target);
             }
-            match self.resolve_target(source, &target)? {
+            let action = self.resolve_target(source, &target)?;
+            self.begin_decided_step(source, &action);
+            match action {
                 TargetAction::Skip | TargetAction::Merge(_) => return Ok(()),
                 TargetAction::Create(new_target) => target = new_target,
                 TargetAction::Overwrite(_) => {

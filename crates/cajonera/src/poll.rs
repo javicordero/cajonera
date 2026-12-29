@@ -751,6 +751,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 .copied()
                 .map(AppState::op_label)
                 .unwrap_or_else(|| i18n::t("app.name"));
+            let original_request = state.op_requests.remove(&outcome.id.0);
             // A suppressed watcher event cannot be relied on for reconciliation.
             if state.ops.contains_key(&outcome.id.0) {
                 state.dirty_panes.extend(state.visible_panes());
@@ -771,6 +772,34 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                         files.restore_paths(&failed);
                     }
                 }
+            }
+            if !outcome.errors.is_empty() {
+                let retry_requests = original_request
+                    .as_ref()
+                    .map(|req| cajonera_core::fsops::admin::build_normal_retry(req, &outcome))
+                    .unwrap_or_default();
+                let admin_plan = if cajonera_core::fsops::admin::pkexec_available() {
+                    original_request.as_ref().and_then(|req| {
+                        cajonera_core::fsops::admin::build_admin_retry(req, &outcome)
+                    })
+                } else {
+                    None
+                };
+                let errors = outcome
+                    .errors
+                    .iter()
+                    .map(|error| crate::views::shell::OpErrorEntry {
+                        path: error.path.clone(),
+                        message: error.error.to_string(),
+                    })
+                    .collect();
+                state.shell.overlays.op_error_summary = Some(crate::views::shell::OpErrorSummary {
+                    operation: label.clone(),
+                    completed: outcome.files_done,
+                    errors,
+                    retry_requests,
+                    admin_plan,
+                });
             }
             if !quiet {
                 state.shell.status.operation = None;
@@ -824,6 +853,84 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             if !silent {
                 state.push_toast(level, message);
                 crate::views::shell::undo::offer(state, outcome.id);
+            }
+            true
+        }
+        UiEvent::AdminOpFinished { id, result } => {
+            if let Some(roots) = state.op_roots.remove(&id.0) {
+                for root in &roots {
+                    state.folder_sizes.changed(root);
+                    for files in state.files.values_mut() {
+                        files.invalidate_thumb(root);
+                    }
+                }
+                state.send(Command::UnregisterOpRoots { id });
+            }
+            let label = state
+                .finish_admin_op(id.0)
+                .unwrap_or_else(|| i18n::t("app.name"));
+            state.dirty_panes.extend(state.visible_panes());
+            match result {
+                Ok(response) => {
+                    let outcome = cajonera_core::fsops::admin::response_to_op_outcome(
+                        id,
+                        &response,
+                        Duration::ZERO,
+                    );
+                    if outcome.errors.is_empty() {
+                        state.push_toast(
+                            ToastLevel::Success,
+                            i18n::t_args(
+                                "ops.admin.done",
+                                &[("completed", outcome.files_done.to_string())],
+                            ),
+                        );
+                    } else {
+                        let level = if outcome.files_done > 0 {
+                            ToastLevel::Warning
+                        } else {
+                            ToastLevel::Error
+                        };
+                        state.push_toast(
+                            level,
+                            i18n::t_args(
+                                "ops.progress.done",
+                                &[
+                                    ("completed", outcome.files_done.to_string()),
+                                    ("failed", outcome.errors.len().to_string()),
+                                ],
+                            ),
+                        );
+                        let errors = outcome
+                            .errors
+                            .iter()
+                            .map(|error| crate::views::shell::OpErrorEntry {
+                                path: error.path.clone(),
+                                message: error.error.to_string(),
+                            })
+                            .collect();
+                        state.shell.overlays.op_error_summary =
+                            Some(crate::views::shell::OpErrorSummary {
+                                operation: label,
+                                completed: outcome.files_done,
+                                errors,
+                                retry_requests: Vec::new(),
+                                admin_plan: None,
+                            });
+                    }
+                }
+                Err(cajonera_core::fsops::admin::AdminInvokeError::Cancelled) => {
+                    state.push_toast(ToastLevel::Info, i18n::t("ops.admin.cancelled"));
+                }
+                Err(cajonera_core::fsops::admin::AdminInvokeError::NotAuthorized { .. }) => {
+                    state.push_toast(ToastLevel::Error, i18n::t("ops.admin.not_authorized"));
+                }
+                Err(error) => {
+                    state.push_toast(
+                        ToastLevel::Error,
+                        i18n::t_args("ops.admin.failed", &[("error", error.to_string())]),
+                    );
+                }
             }
             true
         }
@@ -2635,5 +2742,101 @@ mod tests {
             .selected()
             .collect();
         assert_eq!(selected, vec![created.as_path()]);
+    }
+
+    #[test]
+    fn admin_op_cancelled_shows_info_toast() {
+        let mut state = state_with_pane();
+        let id = cajonera_core::OpId(77);
+        state.admin_ops.insert(id.0, "Copy".to_owned());
+        apply_event(
+            &mut state,
+            UiEvent::AdminOpFinished {
+                id,
+                result: Err(cajonera_core::fsops::admin::AdminInvokeError::Cancelled),
+            },
+        );
+        assert!(!state.admin_ops.contains_key(&id.0));
+        let toast = state.shell.overlays.toasts.last().expect("toast");
+        assert_eq!(toast.level, ToastLevel::Info);
+        assert_eq!(toast.message, i18n::t("ops.admin.cancelled"));
+    }
+
+    #[test]
+    fn admin_op_success_shows_success_toast() {
+        let mut state = state_with_pane();
+        let id = cajonera_core::OpId(78);
+        state.admin_ops.insert(id.0, "Delete".to_owned());
+        apply_event(
+            &mut state,
+            UiEvent::AdminOpFinished {
+                id,
+                result: Ok(cajonera_core::fsops::admin::AdminResponse {
+                    version: cajonera_core::fsops::admin::PROTOCOL_VERSION,
+                    results: vec![cajonera_core::fsops::admin::AdminItemResult {
+                        index: 0,
+                        path: PathBuf::from("/etc/protected"),
+                        ok: true,
+                        entries: 1,
+                        error_kind: None,
+                        error_message: None,
+                    }],
+                }),
+            },
+        );
+        let toast = state.shell.overlays.toasts.last().expect("toast");
+        assert_eq!(toast.level, ToastLevel::Success);
+        assert!(state.shell.overlays.op_error_summary.is_none());
+    }
+
+    #[test]
+    fn op_finished_with_permission_error_opens_error_summary() {
+        let mut state = state_with_pane();
+        let id = cajonera_core::OpId(79);
+        let src = if cfg!(windows) {
+            PathBuf::from(r"C:\src\file.txt")
+        } else {
+            PathBuf::from("/src/file.txt")
+        };
+        let dst = if cfg!(windows) {
+            PathBuf::from(r"C:\dst")
+        } else {
+            PathBuf::from("/dst")
+        };
+        state.ops.insert(id.0, cajonera_core::OpKind::Copy);
+        state.op_requests.insert(
+            id.0,
+            cajonera_core::FsOpRequest {
+                sources: vec![src.clone()],
+                destination: cajonera_core::Destination::IntoDir(dst),
+                kind: cajonera_core::OpKind::Copy,
+                options: cajonera_core::OpOptions::default(),
+            },
+        );
+        apply_event(
+            &mut state,
+            UiEvent::OpFinished(cajonera_core::OpOutcome {
+                id,
+                status: OpStatus::Failed,
+                files_done: 0,
+                bytes_done: 0,
+                errors: vec![cajonera_core::OpError::new(
+                    src.clone(),
+                    cajonera_core::FsError::PermissionDenied { path: src.clone() },
+                )],
+                elapsed: Duration::from_millis(1),
+            }),
+        );
+        let summary = state
+            .shell
+            .overlays
+            .op_error_summary
+            .as_ref()
+            .expect("error summary dialog");
+        assert_eq!(summary.errors.len(), 1);
+        assert_eq!(summary.errors[0].path, src);
+        assert_eq!(summary.retry_requests.len(), 1);
+        #[cfg(not(target_os = "linux"))]
+        assert!(summary.admin_plan.is_none());
     }
 }

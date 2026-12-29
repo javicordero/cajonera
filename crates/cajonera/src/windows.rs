@@ -884,7 +884,10 @@ fn fulfill_cross_window_transfer(s: &mut AppState, tx: &mut Tx, transfer_id: u64
         }
         let history = s.histories.remove(&pane);
         let deferred = s.deferred_network_panes.contains(&pane);
-        let close_source = s.workspace.is_empty() && s.ops.is_empty() && s.windows.can_detach();
+        let close_source = s.workspace.is_empty()
+            && s.ops.is_empty()
+            && s.admin_ops.is_empty()
+            && s.windows.can_detach();
         if close_source {
             s.send(Command::ReleasePane { pane });
             s.pane_generations.remove(&pane);
@@ -1108,6 +1111,7 @@ pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
 
 pub(crate) fn request_close(s: &mut AppState, _: &mut Tx) -> CloseResponse {
     if !s.ops.is_empty()
+        || !s.admin_ops.is_empty()
         || s.windows.outgoing.is_some()
         || s.windows
             .incoming

@@ -1216,5 +1216,15 @@
   "settings.portal_picker_restore_confirm": "Vorherige Portal-Konfiguration der Dateiauswahl aus der Sicherung wiederherstellen?",
   "integration.portal_picker_restored": "Die vorherige Konfiguration der Dateiauswahl wurde wiederhergestellt.",
   "integration.portal_picker_failed": "Portal der Dateiauswahl konnte nicht konfiguriert werden: {{error}}",
-  "integration.portal_picker_restore_failed": "Vorherige Konfiguration der Dateiauswahl konnte nicht wiederhergestellt werden: {{error}}"
+  "integration.portal_picker_restore_failed": "Vorherige Konfiguration der Dateiauswahl konnte nicht wiederhergestellt werden: {{error}}",
+  "ops.error.summary_title": "{{operation}} — Fehler",
+  "ops.admin.retry_as_admin": "Als Administrator wiederholen",
+  "ops.admin.delete_as_admin": "Als Administrator löschen…",
+  "ops.admin.delete_confirm_title": "Dauerhaft als Administrator löschen?",
+  "ops.admin.delete_confirm_message": "Der Papierkorb ist für {{count}} geschützte(s) Element(e) nicht verfügbar. Das Löschen als Administrator kann nicht rückgängig gemacht werden:\n{{items}}",
+  "ops.admin.delete_confirm_button": "Als Administrator löschen",
+  "ops.admin.done": "Als Administrator abgeschlossen: {{completed}} erledigt",
+  "ops.admin.cancelled": "Administrator-Authentifizierung abgebrochen",
+  "ops.admin.not_authorized": "Administrator-Authentifizierung fehlgeschlagen",
+  "ops.admin.failed": "Wiederholung als Administrator fehlgeschlagen: {{error}}"
 }

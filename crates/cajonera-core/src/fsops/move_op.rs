@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::events::FsError;
+use crate::events::{FsError, StepAction};
 use crate::model::EntryKind;
 
 use super::{
@@ -36,6 +36,7 @@ impl Job<'_> {
         target: &Path,
         planned: Option<(u64, u64)>,
     ) -> Result<(), FlowError> {
+        self.begin_step(source, target, StepAction::Create);
         let source_meta =
             fs::symlink_metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
         if same_path(source, target) {
@@ -47,7 +48,9 @@ impl Job<'_> {
             return Ok(()); // already in place (e.g. cut/paste into the same folder)
         }
 
-        match self.resolve_target(source, target)? {
+        let action = self.resolve_target(source, target)?;
+        self.begin_decided_step(source, &action);
+        match action {
             TargetAction::Skip => Ok(()),
             TargetAction::Merge(target) => {
                 if source_meta.is_dir()
@@ -159,6 +162,9 @@ impl Job<'_> {
 
         // The staged tree is not at its final name: only the finished move is recorded.
         self.changes.enter();
+        // The move is one step: a failure inside the staged tree undoes all of it.
+        self.step_pinned = true;
+        self.keep_owner = self.privileged;
         let copied = match kind {
             EntryKind::Dir => self.copy_dir_new(source, &staging),
             // A move always moves the link itself, never what it points at.
@@ -166,6 +172,8 @@ impl Job<'_> {
             _ => self.copy_file(source, &staging, false),
         };
         self.changes.leave();
+        self.keep_owner = false;
+        self.step_pinned = false;
         let installed = match copied {
             Ok(()) => self.install_staged(source, &staging, target, overwrite, &prefix),
             Err(flow) => Err(flow),
@@ -213,6 +221,7 @@ impl Job<'_> {
         };
         match installed {
             Ok(()) => {
+                self.begin_step(source, target, StepAction::RemoveSource);
                 self.remove_source_after_copy(source);
                 if fs::symlink_metadata(source).is_err() {
                     self.changes.moved(source, target, overwrite);
@@ -249,6 +258,7 @@ impl Job<'_> {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
+                    self.begin_step(source, target, StepAction::Merge);
                     self.record(map_io(source, error));
                     continue;
                 }
@@ -269,6 +279,7 @@ impl Job<'_> {
                 }
             }
         }
+        self.begin_step(source, target, StepAction::Merge);
         let permissions = fs::symlink_metadata(source)
             .map(|meta| meta.permissions())
             .ok();

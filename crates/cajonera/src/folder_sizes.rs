@@ -298,6 +298,7 @@ pub fn remember(s: &mut AppState, pane: PaneId, stats: cajonera_core::DirStats) 
     if !stats.complete_bytes
         || mode(s) == FolderSizes::Off
         || !s.ops.is_empty()
+        || !s.admin_ops.is_empty()
         || stats.dirs > 64
         || (stats.dirs != 0 && stats.entries > 512)
     {
@@ -376,7 +377,7 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
             version: s.files().rows_version,
             mode,
         });
-    let busy = !s.ops.is_empty();
+    let busy = !s.ops.is_empty() || !s.admin_ops.is_empty();
     let sizes = &mut s.folder_sizes;
     let mut changed = sizes.collect();
     if sizes.window != window {

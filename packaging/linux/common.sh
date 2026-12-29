@@ -81,6 +81,8 @@ install_metadata() {
     root=$1
     install -Dm644 "$REPO_ROOT/assets/linux/$APP_DESKTOP" \
         "$root/usr/share/applications/$APP_DESKTOP"
+    install -Dm644 "$REPO_ROOT/packaging/linux/org.cajonera.fileops.policy" \
+        "$root/usr/share/polkit-1/actions/org.cajonera.fileops.policy"
     install -Dm644 "$REPO_ROOT/assets/icons/$APP_NAME.svg" \
         "$root/usr/share/icons/hicolor/scalable/apps/$APP_NAME.svg"
     if [ -f "$REPO_ROOT/assets/icons/$APP_NAME-symbolic.svg" ]; then

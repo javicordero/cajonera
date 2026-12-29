@@ -648,6 +648,7 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
         ConfirmCmd::DeleteSelection
             | ConfirmCmd::DeleteSidebarSection
             | ConfirmCmd::PickerOverwrite
+            | ConfirmCmd::AdminPermanentDelete
     );
     let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
         let was_picker = s
@@ -700,6 +701,11 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
                     }
                     return;
                 }
+                ConfirmCmd::AdminPermanentDelete => {
+                    if let Some(request) = dialog.admin_request {
+                        s.run_admin_op(t("ops.delete"), request);
+                    }
+                }
                 ConfirmCmd::None => {}
             }
         }
@@ -745,6 +751,178 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
                 )
                 .child(txt(dialog.message.clone(), TYPE_BODY, p.text_secondary.ink()).wrap())
                 .child(row().justify_end().gap(8.0).child(cancel).child(confirm)),
+        )
+}
+
+// ---- operation error summary ---------------------------------------------------------
+
+/// Modal summary shown when a file operation finishes with errors. Offers normal retry of
+/// failed items and, on Linux when `pkexec` is available and items failed with
+/// `EACCES`/`EPERM`, punctual administrator retry (or confirmed permanent delete when
+/// Move to Trash failed on system files).
+pub(super) fn op_error_summary_overlay(
+    summary: &OpErrorSummary,
+    appearance: theme::Appearance,
+) -> El {
+    let p = appearance.palette();
+    let title = t_args(
+        "ops.error.summary_title",
+        &[("operation", summary.operation.clone())],
+    );
+    let counts = t_args(
+        "ops.progress.done",
+        &[
+            ("completed", summary.completed.to_string()),
+            ("failed", summary.errors.len().to_string()),
+        ],
+    );
+
+    let mut list = col()
+        .key("op-error-summary/list")
+        .w_full()
+        .gap(6.0)
+        .max_h(220.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    for (idx, item) in summary.errors.iter().take(50).enumerate() {
+        let path_text = item.path.display().to_string();
+        list = list.child(
+            col()
+                .key(format!("op-error-summary/item-{idx}"))
+                .w_full()
+                .gap(2.0)
+                .px(8.0)
+                .py(6.0)
+                .radius(theme::RADIUS_SM)
+                .fill(p.surface.ink())
+                .child(
+                    mono(path_text, TYPE_MONO, p.text_primary.ink())
+                        .w_full()
+                        .wrap_anywhere(),
+                )
+                .child(
+                    txt(item.message.clone(), TYPE_SMALL, p.danger.ink())
+                        .w_full()
+                        .wrap(),
+                ),
+        );
+    }
+    if summary.errors.len() > 50 {
+        list = list.child(txt(
+            format!("+{}", summary.errors.len() - 50),
+            TYPE_MICRO,
+            p.text_muted.ink(),
+        ));
+    }
+
+    let mut actions = row().justify_end().gap(8.0).child(
+        text_button(t("common.close"), appearance, false, |s, tx| {
+            s.shell.overlays.op_error_summary = None;
+            focus_file_view(s, tx);
+        })
+        .key("op-error-summary/close")
+        .autofocus(),
+    );
+
+    if !summary.retry_requests.is_empty() {
+        actions = actions.child(
+            text_button(
+                t("ops.progress.retry_failed"),
+                appearance,
+                false,
+                |s, tx| {
+                    if let Some(summary) = s.shell.overlays.op_error_summary.take() {
+                        for request in summary.retry_requests {
+                            s.run_op(request);
+                        }
+                    }
+                    focus_file_view(s, tx);
+                },
+            )
+            .key("op-error-summary/retry"),
+        );
+    }
+
+    if let Some(plan) = &summary.admin_plan {
+        if plan.requires_permanent_delete_confirm {
+            let delete_btn =
+                text_button(t("ops.admin.delete_as_admin"), appearance, true, |s, tx| {
+                    if let Some(summary) = s.shell.overlays.op_error_summary.take()
+                        && let Some(plan) = summary.admin_plan
+                    {
+                        let count = plan.affected_paths.len();
+                        let preview: Vec<String> = plan
+                            .affected_paths
+                            .iter()
+                            .take(3)
+                            .map(|p| p.display().to_string())
+                            .collect();
+                        let message = t_args(
+                            "ops.admin.delete_confirm_message",
+                            &[("count", count.to_string()), ("items", preview.join("\n"))],
+                        );
+                        s.shell.overlays.confirm = Some(ConfirmDialog {
+                            title: t("ops.admin.delete_confirm_title"),
+                            message,
+                            confirm: t("ops.admin.delete_confirm_button"),
+                            action: ConfirmCmd::AdminPermanentDelete,
+                            targets: plan.affected_paths,
+                            arg: None,
+                            admin_request: Some(plan.request),
+                        });
+                        tx.focus_when_shown("confirm/cancel", true);
+                    }
+                })
+                .key("op-error-summary/delete-admin");
+            actions = actions.child(super::layout::danger_style(delete_btn, appearance));
+        } else {
+            actions = actions.child(
+                text_button(t("ops.admin.retry_as_admin"), appearance, true, |s, tx| {
+                    if let Some(summary) = s.shell.overlays.op_error_summary.take()
+                        && let Some(plan) = summary.admin_plan
+                    {
+                        s.run_admin_op(summary.operation, plan.request);
+                    }
+                    focus_file_view(s, tx);
+                })
+                .key("op-error-summary/retry-admin"),
+            );
+        }
+    }
+
+    el().key("overlay/op-error-summary")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .child(
+            el().key("overlay/op-error-summary/scrim")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG)),
+        )
+        .child(
+            col()
+                .key("op-error-summary-dialog")
+                .w(500.0)
+                .padding(20.0)
+                .gap(12.0)
+                .radius(theme::RADIUS_XL)
+                .fill(p.surface_overlay.ink())
+                .border(1.0, p.border.ink())
+                .role("dialog")
+                .label(title.clone())
+                .modal(true, |s: &mut AppState| {
+                    s.shell.overlays.op_error_summary = None
+                })
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(super::glyph(&icons::WARNING, 16.0, p.danger.ink()))
+                        .child(txt(title, TYPE_HEADING, p.text_primary.ink())),
+                )
+                .child(txt(counts, TYPE_BODY, p.text_secondary.ink()))
+                .child(list)
+                .child(actions),
         )
 }
 

@@ -205,6 +205,41 @@ pub struct OpConflict {
 pub struct OpError {
     pub path: PathBuf,
     pub error: FsError,
+    /// The step of a copy, move or rename that failed, so a retry repeats only that one.
+    /// `None` when the operation stopped before its first step, and for other kinds.
+    pub step: Option<FailedStep>,
+}
+
+impl OpError {
+    pub fn new(path: PathBuf, error: FsError) -> Self {
+        Self {
+            path,
+            error,
+            step: None,
+        }
+    }
+}
+
+/// One failed step, with the final target name and what was already decided about it.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct FailedStep {
+    pub source: PathBuf,
+    pub target: PathBuf,
+    pub action: StepAction,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum StepAction {
+    /// The target was free.
+    Create,
+    /// The user or the policy accepted replacing the target.
+    Replace,
+    /// The target folder exists and receives the contents.
+    Merge,
+    /// The operation created the target folder but could not read what goes inside.
+    Fill,
+    /// A move across devices left a complete, verified copy; only the source remains.
+    RemoveSource,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -348,6 +383,11 @@ pub enum Command {
         directory: PathBuf,
         stem: String,
         png: Vec<u8>,
+    },
+    /// Retry failed permission-denied items through `pkexec` on Linux.
+    AdminFsOp {
+        id: OpId,
+        request: crate::fsops::admin::AdminRequest,
     },
     /// Undo or redo `step`, only if it is still the next one of its list. Runs in the
     /// operations queue under its own id and answers with UndoFinished.
@@ -534,6 +574,11 @@ pub enum UiEvent {
     ClipboardImageSaved {
         id: OpId,
         path: PathBuf,
+    },
+    /// Result of a punctual elevated retry via `pkexec`.
+    AdminOpFinished {
+        id: OpId,
+        result: Result<crate::fsops::admin::AdminResponse, crate::fsops::admin::AdminInvokeError>,
     },
     /// Folders an operation, an undo or a redo renamed or moved, as `(from, to)`. Sent
     /// before the event that ends it.

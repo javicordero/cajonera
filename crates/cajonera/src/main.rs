@@ -34,6 +34,10 @@ mod views;
 mod windows;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if let Some(code) = admin_helper_entry() {
+        std::process::exit(code);
+    }
     #[cfg(any(target_os = "linux", windows))]
     if let Some(code) = preview_worker::entry() {
         std::process::exit(code);
@@ -127,6 +131,27 @@ fn picker_app(request: picker::PickerRequest) -> rune::App<state::AppState> {
             }
         });
     })
+}
+
+/// Dispatch before Rune, the updater, logging or any application threads start.
+///
+/// Invoked strictly as `pkexec <cajonera> --cajonera-admin-helper` with a single JSON
+/// request on stdin and a single JSON response on stdout. Rejects any extra arguments.
+#[cfg(target_os = "linux")]
+fn admin_helper_entry() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != cajonera_core::fsops::admin::HELPER_FLAG {
+        return None;
+    }
+    if args.next().is_some() {
+        return Some(2);
+    }
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    Some(cajonera_core::fsops::admin::run_helper_stdio(
+        stdin.lock(),
+        stdout.lock(),
+    ))
 }
 
 /// Each explorer owns a Rune state and event queue, even after its opener closes.

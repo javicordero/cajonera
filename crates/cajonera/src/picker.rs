@@ -599,6 +599,7 @@ fn settle(s: &mut AppState, check: Check) {
                 action: crate::views::shell::ConfirmCmd::PickerOverwrite,
                 targets: vec![first],
                 arg: None,
+                admin_request: None,
             });
         }
         _ => {

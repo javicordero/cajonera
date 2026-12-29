@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use crate::events::FsError;
+use crate::events::{FsError, StepAction};
 use crate::model::EntryKind;
 
 use super::{
@@ -50,6 +50,7 @@ impl Job<'_> {
     /// Copy one top-level entry. `auto_name` skips the conflict dialog and picks a
     /// `name (copy)` variant (Duplicate).
     fn copy_one(&mut self, source: &Path, target: &Path, auto_name: bool) -> Result<(), FlowError> {
+        self.begin_step(source, target, StepAction::Create);
         let source_meta =
             fs::symlink_metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
         let source_kind = kind_of(&source_meta);
@@ -70,6 +71,7 @@ impl Job<'_> {
         } else {
             self.resolve_target(source, target)?
         };
+        self.begin_decided_step(source, &action);
 
         match action {
             TargetAction::Skip => Ok(()),
@@ -136,6 +138,8 @@ impl Job<'_> {
         self.progress.files_done += 1;
         self.set_current(target);
         self.emit(false);
+        // The folder exists from here on: repeating this step has to fill it.
+        self.begin_step(source, target, StepAction::Fill);
 
         let entries = fs::read_dir(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
 
@@ -153,6 +157,7 @@ impl Job<'_> {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
+                    self.begin_step(source, target, StepAction::Fill);
                     self.record(map_io(source, error));
                     continue;
                 }
@@ -199,6 +204,7 @@ impl Job<'_> {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
+                    self.begin_step(source, target, StepAction::Merge);
                     self.record(map_io(source, error));
                     continue;
                 }
@@ -280,8 +286,9 @@ impl Job<'_> {
             .sync_all()
             .map_err(|error| fatal_io(target, error))?;
 
+        let trusted = self.keep_owner(temp.path(), meta);
         if self.options.preserve_metadata {
-            let _ = fs::set_permissions(temp.path(), meta.permissions());
+            let _ = fs::set_permissions(temp.path(), copied_permissions(meta, trusted));
             if let Ok(modified) = meta.modified() {
                 let _ = std::fs::set_times(
                     temp.path(),
@@ -289,7 +296,7 @@ impl Job<'_> {
                 );
             }
             #[cfg(unix)]
-            copy_xattrs(source, temp.path());
+            copy_xattrs(source, temp.path(), trusted);
         }
 
         let temp_path = temp.into_temp_path();
@@ -374,6 +381,11 @@ impl Job<'_> {
         }
         // From here on a drop removes the temporary link, never the target.
         create_symlink(&link_target, &temp_path, source)?;
+        if self.keep_owner
+            && let Ok(meta) = fs::symlink_metadata(source)
+        {
+            self.keep_owner(&temp_path, &meta);
+        }
 
         let renamed = if overwrite {
             super::atomic_replace_file(&temp_path, target)
@@ -410,8 +422,11 @@ impl Job<'_> {
             journal.temp_file(&staging);
         }
         self.changes.enter();
+        self.staged = Some((staging.clone(), target.to_path_buf()));
         let staged = self.copy_dir_new(source, &staging);
+        self.staged = None;
         self.changes.leave();
+        self.begin_step(source, target, StepAction::Replace);
         if let Err(flow) = staged {
             super::remove_path_best_effort(&staging);
             self.journal_temp_removed(&staging);
@@ -443,20 +458,40 @@ impl Job<'_> {
         }
     }
 
-    fn apply_dir_metadata(&mut self, source: &Path, target: &Path) {
-        if !self.options.preserve_metadata {
-            return;
+    /// Whether the copy may keep the special mode bits and security attributes of its
+    /// source: always as the user, and as root only once it has the same owner.
+    fn keep_owner(&self, path: &Path, meta: &fs::Metadata) -> bool {
+        #[cfg(unix)]
+        if self.privileged {
+            use std::os::unix::fs::MetadataExt;
+            return self.keep_owner
+                && std::os::unix::fs::lchown(path, Some(meta.uid()), Some(meta.gid())).is_ok();
         }
-        if let Ok(meta) = fs::metadata(source) {
-            let _ = fs::set_permissions(target, meta.permissions());
-            if let Ok(modified) = meta.modified() {
-                let _ =
-                    std::fs::set_times(target, std::fs::FileTimes::new().set_modified(modified));
-            }
-            #[cfg(unix)]
-            copy_xattrs(source, target);
+        let _ = (path, meta);
+        true
+    }
+
+    fn apply_dir_metadata(&mut self, source: &Path, target: &Path) {
+        let Ok(meta) = fs::metadata(source) else {
+            return;
+        };
+        let trusted = self.keep_owner(target, &meta);
+        if self.options.preserve_metadata {
+            copy_dir_metadata(source, target, &meta, trusted);
         }
     }
+}
+
+/// Mode, mtime and attributes of a folder, for the copy that just received its contents.
+pub(super) fn copy_dir_metadata(source: &Path, target: &Path, meta: &fs::Metadata, trusted: bool) {
+    let _ = fs::set_permissions(target, copied_permissions(meta, trusted));
+    if let Ok(modified) = meta.modified() {
+        let _ = std::fs::set_times(target, std::fs::FileTimes::new().set_modified(modified));
+    }
+    #[cfg(unix)]
+    copy_xattrs(source, target, trusted);
+    #[cfg(not(unix))]
+    let _ = source;
 }
 
 /// An IO failure while writing the destination: disk full, a vanished destination or a
@@ -522,12 +557,31 @@ fn create_symlink(target: &Path, link: &Path, original: &Path) -> Result<(), Flo
     }
 }
 
+/// The mode a copy takes. A file copied by root now belongs to root: keeping `setuid` or
+/// `setgid` would turn any user's file into a privileged program.
+fn copied_permissions(meta: &fs::Metadata, trusted: bool) -> fs::Permissions {
+    let permissions = meta.permissions();
+    #[cfg(unix)]
+    if !trusted {
+        use std::os::unix::fs::PermissionsExt;
+        return fs::Permissions::from_mode(permissions.mode() & 0o1777);
+    }
+    let _ = trusted;
+    permissions
+}
+
 #[cfg(unix)]
-fn copy_xattrs(source: &Path, target: &Path) {
+fn copy_xattrs(source: &Path, target: &Path, trusted: bool) {
     let Ok(names) = xattr::list(source) else {
         return;
     };
     for name in names {
+        if !trusted {
+            let name = name.to_string_lossy();
+            if name.starts_with("security.") || name.starts_with("trusted.") {
+                continue;
+            }
+        }
         if let Ok(Some(value)) = xattr::get(source, &name) {
             let _ = xattr::set(target, &name, &value);
         }

@@ -212,9 +212,11 @@ fn outcome(op: u64, status: OpStatus, files_done: u64, failed: &[PathBuf]) -> Op
         bytes_done: 0,
         errors: failed
             .iter()
-            .map(|path| cajonera_core::OpError {
-                path: path.clone(),
-                error: cajonera_core::FsError::Busy { path: path.clone() },
+            .map(|path| {
+                cajonera_core::OpError::new(
+                    path.clone(),
+                    cajonera_core::FsError::Busy { path: path.clone() },
+                )
             })
             .collect(),
         elapsed: Duration::ZERO,

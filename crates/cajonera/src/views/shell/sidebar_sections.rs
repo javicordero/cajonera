@@ -1370,6 +1370,7 @@ pub(crate) fn request_delete_section(s: &mut AppState, raw: &str) {
         action: ConfirmCmd::DeleteSidebarSection,
         targets: Vec::new(),
         arg: Some(raw.to_owned()),
+        admin_request: None,
     });
 }
 

@@ -73,7 +73,7 @@ sysinfo.workspace = true
 freedesktop-desktop-entry.workspace = true
 freedesktop-icons.workspace = true
 open.workspace = true
-rustix = { workspace = true, features = ["event"] }
+rustix = { workspace = true, features = ["event", "fs"] }
 xattr.workspace = true
 xdg.workspace = true
 

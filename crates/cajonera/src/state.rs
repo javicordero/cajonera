@@ -555,6 +555,11 @@ pub struct AppState {
     pub batch_rename_names: Option<rune::task::Reply<cajonera_core::fsops::SiblingNames>>,
     /// Running operations by id, with the kind that labels progress.
     pub ops: HashMap<u64, OpKind>,
+    /// Original filesystem operation request by id, retained until completion so
+    /// failed items can be retried normally or via `pkexec` on Linux.
+    pub op_requests: HashMap<u64, FsOpRequest>,
+    /// Labels of the running administrator retries (`pkexec`) by id.
+    pub admin_ops: HashMap<u64, String>,
     /// Throw-to-Trash operations that stay out of the status bar, task count,
     /// tab busy mark and completion toast; their errors still surface.
     pub quiet_ops: HashSet<u64>,
@@ -2138,6 +2143,7 @@ impl AppState {
                 roots,
             });
         }
+        self.op_requests.insert(id, request.clone());
         if !self.send(Command::FsOp {
             id: cajonera_core::OpId(id),
             request,
@@ -2147,6 +2153,7 @@ impl AppState {
             if !quiet {
                 self.push_toast(ToastLevel::Error, t("ops.error.unknown"));
             }
+            self.op_requests.remove(&id);
             self.op_roots.remove(&id);
             self.finish_op(id);
             return None;
@@ -2154,10 +2161,53 @@ impl AppState {
         Some(id)
     }
 
+    /// Retry only the permission-denied items of an operation via `pkexec` on Linux.
+    pub fn run_admin_op(
+        &mut self,
+        label: String,
+        request: cajonera_core::fsops::admin::AdminRequest,
+    ) -> Option<u64> {
+        let id = self.allocate_operation();
+        let roots = request.affected_roots();
+        if !roots.is_empty() {
+            self.op_roots.insert(id, roots.clone());
+            self.send(Command::RegisterOpRoots {
+                id: cajonera_core::OpId(id),
+                roots,
+            });
+        }
+        self.admin_ops.insert(id, label);
+        self.refresh_busy();
+        if !self.send(Command::AdminFsOp {
+            id: cajonera_core::OpId(id),
+            request,
+        }) {
+            self.finish_admin_op(id);
+            self.op_roots.remove(&id);
+            self.push_toast(ToastLevel::Error, t("ops.error.unknown"));
+            return None;
+        }
+        Some(id)
+    }
+
+    /// Keep this window open and the app from restarting while an operation runs.
+    fn refresh_busy(&self) {
+        self.windows
+            .set_busy(!self.ops.is_empty() || !self.admin_ops.is_empty());
+    }
+
+    /// Forget one finished administrator retry. Returns its label.
+    pub fn finish_admin_op(&mut self, id: u64) -> Option<String> {
+        let label = self.admin_ops.remove(&id);
+        self.refresh_busy();
+        label
+    }
+
     /// Forget one finished operation and refresh the tab busy marks.
     pub fn finish_op(&mut self, id: u64) {
         self.ops.remove(&id);
-        self.windows.set_busy(!self.ops.is_empty());
+        self.op_requests.remove(&id);
+        self.refresh_busy();
         self.op_multi.remove(&id);
         self.quiet_ops.remove(&id);
         self.op_tabs.remove(&id);

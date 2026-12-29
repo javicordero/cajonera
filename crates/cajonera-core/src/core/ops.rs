@@ -211,6 +211,30 @@ pub(crate) fn open_with_default(shared: &Arc<Shared>, path: PathBuf) {
     launch(shared, path, crate::desktop::open_path)
 }
 
+/// Run a punctual elevated retry via `pkexec` on its own thread so waiting on the polkit
+/// prompt never blocks the UI or the normal operations queue.
+pub(crate) fn run_admin(
+    shared: &Arc<Shared>,
+    id: OpId,
+    request: crate::fsops::admin::AdminRequest,
+) {
+    let worker_shared = Arc::clone(shared);
+    let spawned = std::thread::Builder::new()
+        .name("cajonera-admin".to_owned())
+        .spawn(move || {
+            let result = crate::fsops::admin::invoke_pkexec(&request);
+            worker_shared.send(UiEvent::AdminOpFinished { id, result });
+        });
+    if let Err(error) = spawned {
+        shared.send(UiEvent::AdminOpFinished {
+            id,
+            result: Err(crate::fsops::admin::AdminInvokeError::Spawn(
+                error.to_string(),
+            )),
+        });
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn finder(shared: &Arc<Shared>, reveal: Option<PathBuf>) {
     if let Some(path) = reveal {

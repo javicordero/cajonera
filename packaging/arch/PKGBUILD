@@ -27,7 +27,8 @@ arch=('x86_64')
 url="https://github.com/javicordero/cajonera"
 license=('MIT')
 depends=('libxkbcommon' 'wayland')
-optdepends=('ffmpeg: video thumbnails')
+optdepends=('ffmpeg: video thumbnails'
+            'polkit: retry a denied file operation as administrator')
 makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP') # TODO: replace via `makepkg -g` (see header)
@@ -48,6 +49,8 @@ package() {
 
   install -Dm644 assets/linux/cajonera.desktop \
     "$pkgdir/usr/share/applications/cajonera.desktop"
+  install -Dm644 packaging/linux/org.cajonera.fileops.policy \
+    "$pkgdir/usr/share/polkit-1/actions/org.cajonera.fileops.policy"
 
   install -Dm644 assets/icons/cajonera.svg \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/cajonera.svg"

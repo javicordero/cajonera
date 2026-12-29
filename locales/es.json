@@ -1216,5 +1216,15 @@
   "settings.portal_picker_restore_confirm": "¿Restaurar la configuración anterior del selector de archivos desde la copia de seguridad?",
   "integration.portal_picker_restored": "Se ha restaurado la configuración anterior del selector de archivos.",
   "integration.portal_picker_failed": "No se pudo configurar el portal del selector de archivos: {{error}}",
-  "integration.portal_picker_restore_failed": "No se pudo restaurar la configuración anterior del selector: {{error}}"
+  "integration.portal_picker_restore_failed": "No se pudo restaurar la configuración anterior del selector: {{error}}",
+  "ops.error.summary_title": "{{operation}} — errores",
+  "ops.admin.retry_as_admin": "Reintentar como administrador",
+  "ops.admin.delete_as_admin": "Eliminar como administrador…",
+  "ops.admin.delete_confirm_title": "¿Eliminar permanentemente como administrador?",
+  "ops.admin.delete_confirm_message": "La papelera no está disponible para {{count}} elemento(s) protegido(s). Eliminar como administrador no se puede deshacer:\n{{items}}",
+  "ops.admin.delete_confirm_button": "Eliminar como administrador",
+  "ops.admin.done": "Completado como administrador: {{completed}}",
+  "ops.admin.cancelled": "Se canceló la autenticación de administrador",
+  "ops.admin.not_authorized": "Error de autenticación de administrador",
+  "ops.admin.failed": "Error al reintentar como administrador: {{error}}"
 }

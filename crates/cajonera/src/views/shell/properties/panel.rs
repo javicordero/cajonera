@@ -780,6 +780,20 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
     };
     if let Some(error) = &v.error {
         body = body.child(txt(error.clone(), TYPE_BODY, p.danger.ink()).wrap());
+        if v.permission_denied
+            && v.tab == Tab::Permissions
+            && cajonera_core::fsops::admin::pkexec_available()
+        {
+            body = body.child(
+                row().w_full().justify_end().child(
+                    text_button(t("ops.admin.retry_as_admin"), a, true, |s, _| {
+                        save_mode_as_admin(s)
+                    })
+                    .key("properties/apply-admin")
+                    .disabled(busy),
+                ),
+            );
+        }
     }
     let copy_label = if paths.len() > 1 {
         label("copy_paths")

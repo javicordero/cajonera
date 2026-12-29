@@ -147,7 +147,7 @@ pub fn save_clipboard_image(
                 status: OpStatus::Failed,
                 files_done: 0,
                 bytes_done: 0,
-                errors: vec![OpError { path, error }],
+                errors: vec![OpError::new(path, error)],
                 elapsed: start.elapsed(),
             },
             None,

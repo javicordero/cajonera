@@ -1216,5 +1216,15 @@
   "settings.portal_picker_restore_confirm": "バックアップから以前のファイル選択ポータル設定を復元しますか？",
   "integration.portal_picker_restored": "以前のファイル選択ダイアログ設定を復元しました。",
   "integration.portal_picker_failed": "ファイル選択ポータルを設定できませんでした: {{error}}",
-  "integration.portal_picker_restore_failed": "以前のファイル選択設定を復元できませんでした: {{error}}"
+  "integration.portal_picker_restore_failed": "以前のファイル選択設定を復元できませんでした: {{error}}",
+  "ops.error.summary_title": "{{operation}} — エラー",
+  "ops.admin.retry_as_admin": "管理者として再試行",
+  "ops.admin.delete_as_admin": "管理者として削除…",
+  "ops.admin.delete_confirm_title": "管理者として完全に削除しますか？",
+  "ops.admin.delete_confirm_message": "{{count}} 件の保護された項目ではゴミ箱を使用できません。管理者として削除すると元に戻せません:\n{{items}}",
+  "ops.admin.delete_confirm_button": "管理者として削除",
+  "ops.admin.done": "管理者として完了: {{completed}} 件完了",
+  "ops.admin.cancelled": "管理者認証がキャンセルされました",
+  "ops.admin.not_authorized": "管理者認証に失敗しました",
+  "ops.admin.failed": "管理者としての再試行に失敗しました: {{error}}"
 }
