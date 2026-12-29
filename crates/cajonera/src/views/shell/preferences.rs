@@ -73,13 +73,9 @@ pub fn settle_default_file_manager(s: &mut AppState) -> bool {
     match result {
         Ok((action, Ok(current))) => {
             s.default_file_manager.current = Some(current);
-            if action != DefaultFmAction::Query {
-                let key = if action == DefaultFmAction::Set {
-                    "integration.default_fm_done"
-                } else {
-                    "integration.default_fm_restored"
-                };
-                s.default_file_manager.message = Some((true, t(key)));
+            // Setting it is already reflected by the active status line.
+            if action == DefaultFmAction::Restore {
+                s.default_file_manager.message = Some((true, t("integration.default_fm_restored")));
             }
         }
         Ok((action, Err(error))) => {
@@ -110,21 +106,41 @@ fn default_fm_group(look: rune_settings::Look, state: &DefaultFileManagerUi) -> 
         (false, Some(false)) => t("settings.default_fm_inactive"),
         _ => t("settings.default_fm_unknown"),
     };
-    group = group.child(
+    let line = |key: &'static str, child: El| {
+        rune_settings::field()
+            .key(key)
+            .py(4.)
+            .child(child.min_w(0.).grow(1.))
+    };
+    let actions = |key: &'static str, child: El| {
+        rune_settings::field()
+            .key(key)
+            .py(4.)
+            .justify_end()
+            .child(child)
+    };
+    group = group.child(line(
+        "default-fm/status-row",
         txt(status, TYPE_BODY, look.text)
             .key("default-fm/status")
             .wrap(),
-    );
+    ));
     if let Some((_, message)) = &state.message {
-        group = group.child(
+        group = group.child(line(
+            "default-fm/message-row",
             txt(message.clone(), TYPE_SMALL, look.muted)
                 .key("default-fm/message")
                 .wrap(),
-        );
+        ));
     }
     #[cfg(target_os = "linux")]
     if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.to_ascii_lowercase().contains("kde")) {
-        group = group.child(txt(t("settings.default_fm_kde"), TYPE_SMALL, look.muted).wrap());
+        group = group.child(line(
+            "default-fm/kde-row",
+            txt(t("settings.default_fm_kde"), TYPE_SMALL, look.muted)
+                .key("default-fm/kde")
+                .wrap(),
+        ));
     }
     if state.job.is_none() {
         if let Some(current) = state.current {
@@ -139,13 +155,16 @@ fn default_fm_group(look: rune_settings::Look, state: &DefaultFileManagerUi) -> 
                 } else {
                     "settings.default_file_manager_confirm"
                 };
-                group = group.child(
+                group = group.child(line(
+                    "default-fm/confirm-row",
                     txt(t(question), TYPE_BODY, look.text)
                         .key("default-fm/confirm")
                         .wrap(),
-                );
-                group = group.child(
-                    rune_settings::field()
+                ));
+                group = group.child(actions(
+                    "default-fm/confirm-actions",
+                    row()
+                        .gap(8.0)
                         .child(
                             look.button(&t("common.cancel"), false)
                                 .key("default-fm/cancel")
@@ -167,20 +186,22 @@ fn default_fm_group(look: rune_settings::Look, state: &DefaultFileManagerUi) -> 
                                     )
                                 }),
                         ),
-                );
+                ));
             } else {
-                group = group.child(
+                group = group.child(actions(
+                    "default-fm/action-row",
                     look.button(&label, false)
                         .key("default-fm/action")
                         .on_press(|s: &mut AppState| s.default_file_manager.confirming = true),
-                );
+                ));
             }
         } else {
-            group = group.child(
+            group = group.child(actions(
+                "default-fm/retry-row",
                 look.button(&t("settings.default_fm_retry"), false)
                     .key("default-fm/retry")
                     .on_press(|s: &mut AppState| start_default_fm(s, DefaultFmAction::Query)),
-            );
+            ));
         }
     }
     group
