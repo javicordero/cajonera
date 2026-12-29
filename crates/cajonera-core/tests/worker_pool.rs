@@ -31,6 +31,7 @@ const PANIC: u8 = 9;
 const REQUESTS: u32 = 20;
 const LIMITS: PoolLimits = PoolLimits {
     request: Duration::from_secs(20),
+    cancel_grace: Duration::from_millis(50),
     idle: Duration::from_secs(60),
     kept: 4,
     processes: 12,
@@ -151,11 +152,21 @@ fn a_request_has_a_time_limit() {
 }
 
 fn a_cancelled_request_that_ends_soon_keeps_its_worker() {
-    let pool = pool(LIMITS);
+    let pool = pool(PoolLimits {
+        cancel_grace: Duration::from_secs(2),
+        ..LIMITS
+    });
     let first = ask(&pool, ECHO).unwrap();
     let calls = Cell::new(0);
     // Not cancelled when it starts, cancelled the next time it is asked.
-    let _ = pool.request(SLOW, Path::new("x"), &|| calls.replace(calls.get() + 1) > 0);
+    let reply = pool
+        .request(SLOW, Path::new("x"), &|| calls.replace(calls.get() + 1) > 0)
+        .expect("ends within cancel_grace");
+    assert_eq!(reply.status, 0);
+    assert!(
+        calls.get() >= 2,
+        "cancellation must be observed while waiting"
+    );
     assert_eq!(ask(&pool, ECHO).unwrap(), first);
     assert!(matches!(
         pool.request(ECHO, Path::new("x"), &|| true),

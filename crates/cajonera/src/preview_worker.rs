@@ -30,6 +30,7 @@ const UNSUPPORTED: u8 = 4;
 
 const POOL_LIMITS: PoolLimits = PoolLimits {
     request: Duration::from_secs(8),
+    cancel_grace: Duration::from_millis(50),
     idle: Duration::from_secs(30),
     kept: 4,
     processes: 12,

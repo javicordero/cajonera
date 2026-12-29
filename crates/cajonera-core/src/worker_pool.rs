@@ -24,8 +24,6 @@ pub const MAX_REPLY: usize = 2 * 1024 * 1024;
 const MAX_PATH: usize = 64 * 1024;
 /// How often a waiting request looks at its cancellation.
 const POLL: Duration = Duration::from_millis(5);
-/// A cancelled request that ends within this time does not cost its worker.
-const CANCEL_GRACE: Duration = Duration::from_millis(50);
 /// How long to wait for a killed process before leaving that to another thread.
 const REAP: Duration = Duration::from_millis(50);
 /// Opens every answer, so stray output from a library is not read as one.
@@ -36,6 +34,8 @@ const MAGIC: [u8; 2] = *b"CJ";
 pub struct PoolLimits {
     /// Time for one request, including the start of its process.
     pub request: Duration,
+    /// A cancelled request that ends within this time does not cost its worker.
+    pub cancel_grace: Duration,
     /// An unused worker is closed after this time.
     pub idle: Duration,
     /// Unused workers kept at most.
@@ -98,6 +98,7 @@ impl Worker {
         kind: u8,
         path: &[u8],
         deadline: Instant,
+        cancel_grace: Duration,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Answer, PoolError> {
         write_request(&mut self.requests, kind, path).map_err(|_| PoolError::Died)?;
@@ -112,7 +113,7 @@ impl Worker {
             if cancelled_at.is_none() && cancelled() {
                 cancelled_at = Some(now);
             }
-            if cancelled_at.is_some_and(|at| now.duration_since(at) >= CANCEL_GRACE) {
+            if cancelled_at.is_some_and(|at| now.duration_since(at) >= cancel_grace) {
                 return Err(PoolError::Cancelled);
             }
             if now >= deadline {
@@ -205,7 +206,7 @@ impl Pool {
             None => shared.start()?,
         };
         loop {
-            match worker.exchange(kind, &path, deadline, cancelled) {
+            match worker.exchange(kind, &path, deadline, shared.limits.cancel_grace, cancelled) {
                 Ok(answer) => {
                     if !answer.last {
                         shared.keep(worker);

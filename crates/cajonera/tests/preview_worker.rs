@@ -20,6 +20,7 @@ fn pool() -> Pool {
         vec![FLAG.into(), PROTOCOL.into()],
         PoolLimits {
             request: Duration::from_secs(60),
+            cancel_grace: Duration::from_millis(50),
             idle: Duration::from_secs(60),
             kept: 1,
             processes: 1,

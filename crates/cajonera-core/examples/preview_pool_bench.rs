@@ -39,6 +39,7 @@ fn run(name: &str, kept: usize, program: &str, file: &Path, requests: usize, thr
         vec!["--cajonera-preview-worker".into(), "2".into()],
         PoolLimits {
             request: Duration::from_secs(8),
+            cancel_grace: Duration::from_millis(50),
             idle: Duration::from_secs(30),
             kept,
             processes: 12,
