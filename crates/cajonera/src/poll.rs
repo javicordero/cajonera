@@ -1174,6 +1174,42 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     true
 }
 
+pub(crate) fn format_volume_tooltip(volume: &cajonera_core::Volume) -> Option<String> {
+    let health = volume.health.as_ref()?;
+    let mut lines = Vec::new();
+    if let Some(model) = &health.model {
+        lines.push(model.clone());
+    }
+    if let Some(status) = health.status {
+        use cajonera_core::mounts::smart::SmartStatus;
+        let status_key = match status {
+            SmartStatus::Ok => "dialog.properties.smart_ok",
+            SmartStatus::Warning => "dialog.properties.smart_warning",
+            SmartStatus::Failing => "dialog.properties.smart_failing",
+        };
+        lines.push(format!(
+            "{}: {}",
+            i18n::t("dialog.properties.smart_status"),
+            i18n::t(status_key)
+        ));
+    }
+    if let Some(temp) = health.temperature_c {
+        lines.push(format!(
+            "{}: {} °C",
+            i18n::t("dialog.properties.temperature"),
+            temp
+        ));
+    }
+    if let Some(hours) = health.power_on_hours {
+        lines.push(format!(
+            "{}: {} h",
+            i18n::t("dialog.properties.power_on_hours"),
+            hours
+        ));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volume]) {
     state.volumes = volumes.to_vec();
     let sidebar_cfg = state.config.as_ref().map(|file| &file.config().sidebar);
@@ -1238,10 +1274,20 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
                     } else {
                         volume.free_bytes.map(i18n::size)
                     },
+                    tooltip: if network {
+                        None
+                    } else {
+                        format_volume_tooltip(volume)
+                    },
                     custom_icon,
                     icon_key: Some(icon_key),
                     device_source: volume.source.clone(),
                     capacity_ratio,
+                    health_status: if network {
+                        None
+                    } else {
+                        volume.health.as_ref().and_then(|h| h.status)
+                    },
                     hidden_dimmed: is_hidden,
                     ..SidebarRowView::default()
                 },
@@ -2222,6 +2268,7 @@ mod tests {
                 removable: true,
                 uuid: uuid.map(str::to_owned),
                 source: source.map(PB::from),
+                health: None,
             };
         let volumes = vec![
             volume("/run/media/me/USB", Some("AB12-CD34"), Some("/dev/sdb1")),
@@ -2258,6 +2305,7 @@ mod tests {
             removable: false,
             uuid: None,
             source: None,
+            health: None,
         };
         let network = cajonera_core::Volume {
             id: "/mnt/nas".into(),
@@ -2269,6 +2317,7 @@ mod tests {
             removable: false,
             uuid: None,
             source: None,
+            health: None,
         };
         let mut state = AppState {
             config: Some(ConfigFile::from_source(
@@ -2387,5 +2436,69 @@ mod tests {
         state.start_listing(pane, path);
         assert!(!state.deferred_network_panes.contains(&pane));
         assert_eq!(state.pane(pane).unwrap().dir.state, ListingState::Loading);
+    }
+
+    #[test]
+    fn volume_tooltip_and_health_dot_propagate_and_degrade_cleanly() {
+        use cajonera_core::mounts::smart::{DiskHealth, SmartStatus};
+        let mut state = state_with_pane();
+        let plain = cajonera_core::Volume {
+            id: "C:\\".into(),
+            label: "OS".into(),
+            mount_point: "C:\\".into(),
+            fs_type: Some("NTFS".into()),
+            total_bytes: Some(1000),
+            free_bytes: Some(500),
+            removable: false,
+            uuid: None,
+            source: None,
+            health: None,
+        };
+        let hot = cajonera_core::Volume {
+            id: "/".into(),
+            label: "Root".into(),
+            mount_point: "/".into(),
+            fs_type: Some("ext4".into()),
+            total_bytes: Some(1000),
+            free_bytes: Some(400),
+            removable: false,
+            uuid: None,
+            source: Some("/dev/nvme0n1p2".into()),
+            health: Some(DiskHealth {
+                model: Some("Samsung SSD 980 PRO".into()),
+                temperature_c: Some(61),
+                power_on_hours: Some(1200),
+                status: Some(SmartStatus::Warning),
+            }),
+        };
+        assert_eq!(format_volume_tooltip(&plain), None);
+        let tip = format_volume_tooltip(&hot).expect("tooltip present");
+        assert!(tip.contains("Samsung SSD 980 PRO"));
+        assert!(tip.contains("61 °C"));
+        assert!(tip.contains("1200 h"));
+
+        // Without a SMART reading only the model is shown, never a health claim.
+        let mut model_only = hot.clone();
+        model_only.health = Some(DiskHealth {
+            model: Some("Kingston DataTraveler".into()),
+            ..DiskHealth::default()
+        });
+        assert_eq!(
+            format_volume_tooltip(&model_only).as_deref(),
+            Some("Kingston DataTraveler")
+        );
+
+        apply_volumes(&mut state, &[plain, hot]);
+        let devices = state
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .find(|s| s.id == "devices")
+            .expect("devices section");
+        assert_eq!(devices.rows[0].tooltip, None);
+        assert_eq!(devices.rows[0].health_status, None);
+        assert!(devices.rows[1].tooltip.is_some());
+        assert_eq!(devices.rows[1].health_status, Some(SmartStatus::Warning));
     }
 }

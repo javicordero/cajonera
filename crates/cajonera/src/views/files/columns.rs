@@ -224,6 +224,13 @@ impl ColumnsState {
         });
     }
 
+    /// Counts the last press from now, so a test that waits for a listing between two
+    /// clicks does not depend on how busy the machine is.
+    #[cfg(test)]
+    pub fn renew_press(&mut self) {
+        self.press.as_mut().expect("a side entry was pressed").at = Instant::now();
+    }
+
     /// The entry of a side column this press double-clicks. The first press may have moved
     /// the columns, so whatever is under the pointer now is not what was clicked.
     pub fn second_press(&mut self, point: Option<PointerEvent>) -> Option<(PathBuf, bool)> {
