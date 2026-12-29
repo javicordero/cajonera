@@ -72,9 +72,10 @@ Windows (needs Inno Setup 6 and the MSVC x64 toolchain):
 The installer output lands in `packaging\out\`. It installs per user (no UAC)
 into `%LOCALAPPDATA%\Programs\cajonera`, which matches the managed path
 expected by `vendor/rune-updater` for the app string `cajonera`. Start menu
-shortcuts are created; the desktop shortcut is optional. No file associations
-or PATH entries are changed. The installer is unsigned (no Authenticode
-certificate), so SmartScreen may warn.
+shortcuts are created; the desktop shortcut and setting Cajonera as the default
+file manager are optional tasks (both unchecked by default). No PATH entries
+are changed. The installer is unsigned (no Authenticode certificate), so
+SmartScreen may warn.
 
 It asks for one of the ten languages of the app and preselects the Windows
 display language, or English when it is not among them. The Chinese setup
@@ -186,16 +187,32 @@ real Plasma session before adding it.
 
 Only on explicit user action, never silently:
 
+### Linux
+
 ```bash
 # Back up first; this file holds your current associations.
 cp ~/.config/mimeapps.list ~/.config/mimeapps.list.bak
 xdg-mime default cajonera.desktop inode/directory
 ```
 
-`install.sh` asks interactively (default: No) and backs up `mimeapps.list`
-before writing. KDE Plasma may still use its own component chooser; check
-**System Settings > Applications > Default Applications** instead of
-overriding it. No system-wide defaults are touched.
+`install.sh` (both `packaging/install.sh` and the tarball's `install.sh`) asks
+interactively (default: No), supports `--default-file-manager` and
+`--no-default-file-manager`, backs up `mimeapps.list` before writing, uses
+`xdg-mime` (falling back to `gio mime`) and refreshes `kbuildsycoca6` when
+present. KDE Plasma may still use its own component chooser; check **System
+Settings > Applications > Default Applications** instead of overriding it. No
+system-wide defaults are touched.
+
+### Windows
+
+The Inno Setup installer offers an optional task (unchecked by default) to set
+Cajonera as the default file manager for the current user. When selected, it
+registers a dedicated `cajonera` verb under
+`HKCU\Software\Classes\Directory\shell` and
+`HKCU\Software\Classes\Drive\shell` (leaving virtual shell folders such as
+Control Panel and Recycle Bin on Explorer), backs up any previous default verb
+under `HKCU\Software\Cajonera\Installer`, and restores it on uninstall. No UAC
+elevation or system-wide registry writes are performed.
 
 ## Validation performed
 
