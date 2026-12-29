@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P dalla cartella Design: digitando Luna compare una foto salvata in Archivio, Agosto, e ci si arriva subito"><br><b>Cerca in tutto il PC con <code>Ctrl+P</code></b><br>Ovunque ti trovi, trova file e cartelle in qualsiasi punto del computer e ti ci porta.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J apre la tavolozza: digitando split r la finestra si divide e digitando photos cambia la vista"><br><b>Qualsiasi azione con <code>Ctrl+J</code></b><br>Scrivi cosa vuoi fare, come dividere il pannello, ordinare per dimensione o creare una cartella, e premi <code>Invio</code>. Ti mostra anche la scorciatoia.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Una scheda trascinata fuori dalla finestra diventa una nuova finestra e poi torna indietro"><br><b>Schede tra finestre</b><br>Trascinane una fuori e si apre in una finestra propria. Riportala indietro quando vuoi.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Tre foto trascinate in pila, cambiando scheda prima di rilasciarle"><br><b>Trascina i file in pila</b><br>Spostane diversi insieme e cambia scheda senza lasciarli.</td>
   </tr>
@@ -232,6 +235,7 @@ Dimmi come aprirlo o che cosa manca.
 | 1, 2 verticali, 2 orizzontali, 3 o 4 riquadri | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Vai al riquadro 1–4 / chiudi riquadro | `Alt+1…4` / `Alt+Shift+W` |
 | Cerca in tutto il PC | `Ctrl+P` |
+| Trovare ed eseguire qualsiasi azione | `Ctrl+J` |
 | Modifica posizione / cerca | `Ctrl+L` / `Ctrl+F` |
 | Cerca nelle sottocartelle | `Ctrl+Shift+F` |
 | File nascosti | `Ctrl+H` |

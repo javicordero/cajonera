@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="「デザイン」フォルダーで Ctrl+P を押して Luna と入力し、「アーカイブ」の「8月」にある写真を見つけて移動する様子"><br><b><code>Ctrl+P</code> で PC 全体を検索</b><br>どこにいても、コンピューター内のどこにあるファイルやフォルダーでも見つけて、その場所へ移動します。</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J でパレットを開き、split r と入力してウィンドウを分割し、photos と入力して表示を切り替える様子"><br><b><code>Ctrl+J</code> であらゆる操作を</b><br>ペインの分割、サイズ順の並べ替え、フォルダーの作成など、したいことを入力して <code>Enter</code> を押すだけ。ショートカットも横に表示されます。</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="タブをウィンドウの外にドラッグすると新しいウィンドウになり、また元に戻る様子"><br><b>ウィンドウ間のタブ</b><br>外にドラッグすると別ウィンドウで開きます。いつでも元に戻せます。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="3 枚の写真を重ねてドラッグし、ドロップする前にタブを切り替える様子"><br><b>ファイルを重ねてドラッグ</b><br>複数のファイルをまとめて移動でき、離さずにタブを切り替えられます。</td>
   </tr>
@@ -232,6 +235,7 @@ test -f ~/.local/share/applications/cajonera.desktop
 | 1、左右 2、上下 2、3、4 ペイン | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | ペイン 1–4 に移動 / ペインを閉じる | `Alt+1…4` / `Alt+Shift+W` |
 | PC 全体を検索 | `Ctrl+P` |
+| 操作を検索して実行 | `Ctrl+J` |
 | 場所を編集 / 検索 | `Ctrl+L` / `Ctrl+F` |
 | サブフォルダーを検索 | `Ctrl+Shift+F` |
 | 隠しファイル | `Ctrl+H` |

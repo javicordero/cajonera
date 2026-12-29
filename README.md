@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P pressed inside the Design folder: typing Luna finds a photo stored in Archive, August, and jumps to it"><br><b>Search the whole PC with <code>Ctrl+P</code></b><br>Wherever you are, it finds files and folders anywhere on the computer and takes you there.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J opens the palette: typing split r divides the window and typing photos changes the view"><br><b>Any action with <code>Ctrl+J</code></b><br>Type what you want to do, such as splitting the pane, sorting by size or creating a folder, and press <code>Enter</code>. It also shows you its shortcut.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="A tab dragged out of the window becomes a new window and then goes back"><br><b>Tabs between windows</b><br>Drag one outside and it opens in its own window. Drag it back whenever you like.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Three photos dragged as a stack, switching tabs before dropping them"><br><b>Drag files as a stack</b><br>Move several at once, and switch tabs without letting go.</td>
   </tr>
@@ -232,6 +235,7 @@ Tell me how to open it or what is missing.
 | 1, 2 vertical, 2 horizontal, 3 or 4 panes | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Focus pane 1–4 / close pane | `Alt+1…4` / `Alt+Shift+W` |
 | Search the whole PC | `Ctrl+P` |
+| Find and run any action | `Ctrl+J` |
 | Edit location / search | `Ctrl+L` / `Ctrl+F` |
 | Search subfolders | `Ctrl+Shift+F` |
 | Hidden files | `Ctrl+H` |

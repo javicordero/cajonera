@@ -59,6 +59,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/search-es.webp" width="100%" alt="Ctrl+P desde la carpeta Diseño: al escribir Luna aparece una foto guardada en Archivo, Agosto, y salta hasta ella"><br><b>Busca en todo el PC con <code>Ctrl+P</code></b><br>Estés donde estés, encuentra archivos y carpetas en cualquier sitio del ordenador y te lleva hasta ellos.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/palette-es.webp" width="100%" alt="Ctrl+J abre la paleta: al escribir dividir se parte la ventana y al escribir fotos cambia la vista"><br><b>Cualquier acción con <code>Ctrl+J</code></b><br>Escribe lo que quieres hacer, como dividir el panel, ordenar por tamaño o crear una carpeta, y pulsa <code>Intro</code>. De paso te enseña su atajo.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows-es.webp" width="100%" alt="Una pestaña que sale de la ventana, se abre en la suya y vuelve"><br><b>Pestañas entre ventanas</b><br>Sácala y se abre en su propia ventana. Devuélvela cuando quieras.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack-es.webp" width="100%" alt="Tres fotos arrastradas en pila que cambian de pestaña antes de soltarse"><br><b>Arrastra archivos en pila</b><br>Mueve varios a la vez y cambia de pestaña sin soltarlos.</td>
   </tr>
@@ -232,6 +235,7 @@ Dime cómo abrirlo o qué falta.
 | 1, 2 verticales, 2 horizontales, 3 o 4 paneles | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Ir al panel 1–4 / cerrar panel | `Alt+1…4` / `Alt+Shift+W` |
 | Buscar en todo el PC | `Ctrl+P` |
+| Buscar y ejecutar cualquier acción | `Ctrl+J` |
 | Editar la ruta / buscar | `Ctrl+L` / `Ctrl+F` |
 | Buscar en subcarpetas | `Ctrl+Shift+F` |
 | Archivos ocultos | `Ctrl+H` |
