@@ -21,6 +21,7 @@ pub mod icon_overrides;
 mod issue;
 pub mod keymap;
 pub mod layouts;
+mod recent_actions;
 mod schema;
 mod session;
 pub mod sidebar;
@@ -38,6 +39,7 @@ pub use keymap::{
     ShortcutGroup,
 };
 pub use layouts::{SavedLayout, SavedLayoutNode};
+pub use recent_actions::RecentActions;
 pub use schema::{
     Appearance, ClickMode, Config, DEFAULT_ICON_SIZE, DefaultLayoutAction, DefaultView,
     FileDensity, FolderSizes, General, HomeBlock, ICON_SIZE_MAX, ICON_SIZE_MIN, Keymap, Language,
@@ -204,6 +206,12 @@ impl Paths {
     /// leaves this computer.
     pub fn recent_files_file(&self) -> PathBuf {
         self.state_dir.join("recent-files.json")
+    }
+
+    /// `$XDG_STATE_HOME/cajonera/recent-actions.json`: actions run lately from the
+    /// command palette.
+    pub fn recent_actions_file(&self) -> PathBuf {
+        self.state_dir.join("recent-actions.json")
     }
 
     /// `$XDG_STATE_HOME/cajonera/picker-dirs.json`: last save directory per file extension.

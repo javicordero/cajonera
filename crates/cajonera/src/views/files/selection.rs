@@ -96,7 +96,6 @@ impl SelectionModel {
     }
 
     /// The selected paths, in path order.
-    #[cfg(test)]
     pub fn selected(&self) -> impl Iterator<Item = &Path> {
         self.selected.iter().map(PathBuf::as_path)
     }

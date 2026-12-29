@@ -33,6 +33,8 @@
 //! - `filter` (and `-light`) the `files` scene filtered by two tags and an extension;
 //!   `filter-menu` and `filter-tags-light` with the menu and its Type or Tags submenu open;
 //! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window;
+//! - `command-palette` (and `-light`) the `files` scene with the command palette open and
+//!   three recent actions; `command-palette-search` after typing "sort";
 //! - `batch-rename` (and `-light`) the batch rename dialog with one name already taken;
 //! - `context-menu` (and `-light`) the file menu with its search field and two
 //!   pinned entries; `context-menu-search` (and `-light`) after typing "co", and
@@ -69,6 +71,15 @@ pub const ALL: &[Scene] = &[
     ("quick-open", quick_open),
     ("quick-open-light", quick_open_light),
     ("quick-open-empty", quick_open_empty),
+    ("command-palette", |s| {
+        command_palette(s, Appearance::Dark, "")
+    }),
+    ("command-palette-light", |s| {
+        command_palette(s, Appearance::Light, "")
+    }),
+    ("command-palette-search", |s| {
+        command_palette(s, Appearance::Dark, "sort")
+    }),
     ("preferences", preferences),
     ("preferences-updates", preferences_updates),
     ("drag-cascade", drag_cascade),
@@ -2000,6 +2011,12 @@ fn quick_open_light(state: &mut AppState) {
 
 fn quick_open_empty(state: &mut AppState) {
     quick_open_with(state, Appearance::Dark, false);
+}
+
+fn command_palette(state: &mut AppState, appearance: Appearance, query: &str) {
+    files_with(state, appearance);
+    let recent = ["ops.new_folder", "layouts.split_right", "view.sort.size"];
+    crate::views::shell::command_palette::scene(state, &recent, query);
 }
 
 fn quick_look_markdown(state: &mut AppState, appearance: Appearance) {

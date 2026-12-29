@@ -309,19 +309,29 @@ fn handle_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// Render the `Ctrl+P` PC-wide search modal overlay.
-pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
-    let p = appearance.palette();
+/// Width, height and distance from the top of the card, which the command palette shares.
+pub(super) fn card_size(s: &AppState) -> (f32, f32, f32) {
     let (win_w, win_h) = s.window_size.get();
-    let card_w = (win_w - 64.0).clamp(520.0, 760.0);
-    let card_h = (win_h - 112.0).clamp(380.0, 580.0);
-    let top_offset = ((win_h - card_h) * 0.28).clamp(36.0, 96.0);
+    let height = (win_h - 112.0).clamp(380.0, 580.0);
+    (
+        (win_w - 64.0).clamp(520.0, 760.0),
+        height,
+        ((win_h - height) * 0.28).clamp(36.0, 96.0),
+    )
+}
 
-    let scrim_alpha = if appearance.is_dark() {
+pub(super) fn scrim_alpha(appearance: theme::Appearance) -> f32 {
+    if appearance.is_dark() {
         theme::SCRIM_STRONG
     } else {
         0.40
-    };
+    }
+}
+
+/// Render the `Ctrl+P` PC-wide search modal overlay.
+pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let (card_w, card_h, top_offset) = card_size(s);
 
     let card = col()
         .key("overlay/quick-open/card")
@@ -348,7 +358,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .child(
             el().key("overlay/quick-open/scrim")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .fill(p.scrim.ink().alpha(scrim_alpha))
+                .fill(p.scrim.ink().alpha(scrim_alpha(appearance)))
                 .on_press(|s: &mut AppState, tx: &mut Tx| close(s, tx)),
         )
         .child(row().w_full().h_full().justify_center().child(card))
@@ -938,7 +948,7 @@ fn footer_bar(appearance: theme::Appearance) -> El {
         ))
 }
 
-fn shortcut_hint(keys: &str, label: String, appearance: theme::Appearance) -> El {
+pub(super) fn shortcut_hint(keys: &str, label: String, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     row()
         .gap(5.0)
@@ -947,7 +957,7 @@ fn shortcut_hint(keys: &str, label: String, appearance: theme::Appearance) -> El
         .child(txt(label, TYPE_MICRO, p.text_muted.ink()))
 }
 
-fn keycap(label: &str, appearance: theme::Appearance) -> El {
+pub(super) fn keycap(label: &str, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     row()
         .px(5.0)

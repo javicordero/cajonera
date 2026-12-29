@@ -212,6 +212,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         recents,
         folder_views,
         recent_files,
+        recent_actions,
         custom_actions,
         kdeconnect_available,
         picker,
@@ -258,6 +259,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     crate::views::shell::tags::install(state, tags, recents);
     crate::folder_views::install(state, folder_views);
     crate::views::shell::home::install(state, recent_files);
+    state.palette.recent = recent_actions;
     state.custom_actions.library = custom_actions;
     crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
     state.shell.localize_sidebar();

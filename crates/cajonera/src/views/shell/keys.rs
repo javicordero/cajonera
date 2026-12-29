@@ -679,6 +679,9 @@ pub(super) fn run_menu_cmd_on(
 ) {
     match cmd {
         MenuCmd::Filter(command) => command.run(s, arg, tx),
+        MenuCmd::Shortcut(action) => {
+            run_shortcut_action(s, action, tx);
+        }
         MenuCmd::None => {}
         MenuCmd::Open => {
             // Every selected entry opens: the first folder navigates the
@@ -1672,6 +1675,7 @@ pub(crate) fn poll_terminal_job(s: &mut AppState) -> bool {
 fn shortcut_blocked(state: &AppState) -> bool {
     let overlays = &state.shell.overlays;
     state.quick_open.open
+        || state.palette.open
         || state.undo.open
         || overlays.name_dialog.is_some()
         || overlays.batch_rename.is_some()
@@ -1987,6 +1991,7 @@ fn run_shortcut_action(
             tx.focus("toolbar/search", true);
         }
         SA::QuickOpen => super::quick_open::toggle(state, tx),
+        SA::CommandPalette => super::command_palette::open(state, tx),
         SA::SearchRecursive => {
             state.recursive_search = true;
             let query = state
@@ -2175,6 +2180,10 @@ pub(super) fn focus_active_tab(state: &AppState, tx: &mut Tx) {
 pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.quick_open.open {
         super::quick_open::close(state, tx);
+        return true;
+    }
+    if state.palette.open {
+        super::command_palette::close(state);
         return true;
     }
     if state.bookmarks.dismiss_dialog() {

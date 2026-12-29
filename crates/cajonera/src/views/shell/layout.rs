@@ -338,6 +338,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if s.quick_open.open {
         root = root.child(super::quick_open::view(s, appearance));
     }
+    if s.palette.open {
+        root = root.child(super::command_palette::view(s, appearance));
+    }
     // Journal cleanup only exists after the user asked for it; the confirm
     // dialog is the only path that ever deletes anything.
     if s.journal_cleanup_pending {
