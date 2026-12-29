@@ -1490,7 +1490,7 @@ pub(super) fn request_delete(s: &mut AppState) {
 
 /// Open a terminal in the active pane's directory through the core's real terminal
 /// module (detect + spawn with the directory as cwd). No terminal is faked: when
-/// none is installed the status line says so.
+/// none is installed a message says so and leads to the setting.
 pub(super) fn open_terminal(s: &mut AppState) {
     open_terminal_at(s, None);
 }
@@ -1582,7 +1582,10 @@ pub(crate) fn poll_terminal_job(s: &mut AppState) -> bool {
     match result {
         Ok(crate::state::TerminalOutcome::Launched) => {}
         Ok(crate::state::TerminalOutcome::Missing) => {
-            s.set_status(t("integration.terminal_missing"));
+            s.push_toast(ToastLevel::Error, t("integration.terminal_missing"));
+            if let Some(toast) = s.shell.overlays.toasts.last_mut() {
+                toast.offer_action(super::ToastAction::TerminalSettings);
+            }
         }
         Ok(crate::state::TerminalOutcome::Failed(error)) => {
             s.push_toast(

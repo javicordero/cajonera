@@ -529,6 +529,7 @@
   "settings.terminal": "Commande du terminal",
   "settings.terminal.auto": "Détecter automatiquement",
   "settings.terminal.detect": "Détecter",
+  "settings.terminal.hint": "%d est remplacé par le dossier. Laissez vide pour détecter le terminal automatiquement.",
   "settings.theme": "Thème",
   "settings.theme.dark": "Sombre",
   "settings.theme.light": "Clair",

@@ -529,6 +529,7 @@
   "settings.terminal": "终端命令",
   "settings.terminal.auto": "自动检测",
   "settings.terminal.detect": "检测",
+  "settings.terminal.hint": "%d 会替换为文件夹。留空则自动检测终端。",
   "settings.theme": "主题",
   "settings.theme.dark": "深色",
   "settings.theme.light": "浅色",

@@ -543,6 +543,8 @@ pub use properties::PropertiesView;
 pub enum ToastAction {
     /// Open the task center to review interrupted operations.
     ReviewJournal,
+    /// Open the settings where the terminal is chosen.
+    TerminalSettings,
 }
 
 /// A toast.
@@ -2886,6 +2888,40 @@ mod tests {
             assert!(rt.find("overlay/journal").is_none());
             assert!(rt.state.journal_recovery.is_none());
             assert!(!rt.state.shell.overlays.task_center);
+        });
+    }
+
+    #[test]
+    fn missing_terminal_toast_opens_the_files_settings() {
+        on_big_stack(|| {
+            let mut state = AppState {
+                shell: ShellView::sample(),
+                ..AppState::default()
+            };
+            state.shell.overlays.toasts.clear();
+            state.terminal_job = Some(
+                rune::task::spawn_reply("test-terminal", state.wake.clone(), || {
+                    crate::state::TerminalOutcome::Missing
+                })
+                .expect("worker"),
+            );
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !keys::poll_terminal_job(&mut state) {
+                assert!(Instant::now() < deadline, "the worker never answered");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let mut rt = runtime_with(state);
+            rt.update(|_, tx| tx.focus("toast/terminal-settings", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.toasts.is_empty());
+            assert!(matches!(
+                rt.state.shell.overlays.preferences,
+                Some(preferences::Panel::Settings {
+                    tab: preferences::SettingsTab::Files,
+                    ..
+                })
+            ));
         });
     }
 

@@ -529,6 +529,7 @@
   "settings.terminal": "終端機命令",
   "settings.terminal.auto": "自動偵測",
   "settings.terminal.detect": "偵測",
+  "settings.terminal.hint": "%d 會替換為資料夾。留空則自動偵測終端機。",
   "settings.theme": "佈景主題",
   "settings.theme.dark": "深色",
   "settings.theme.light": "淺色",

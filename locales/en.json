@@ -529,6 +529,7 @@
   "settings.terminal": "Terminal Command",
   "settings.terminal.auto": "Detect automatically",
   "settings.terminal.detect": "Detect",
+  "settings.terminal.hint": "%d is replaced with the folder. Leave it empty to detect the terminal automatically.",
   "settings.theme": "Theme",
   "settings.theme.dark": "Dark",
   "settings.theme.light": "Light",

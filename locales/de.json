@@ -529,6 +529,7 @@
   "settings.terminal": "Terminal-Befehl",
   "settings.terminal.auto": "Automatisch erkennen",
   "settings.terminal.detect": "Erkennen",
+  "settings.terminal.hint": "%d wird durch den Ordner ersetzt. Leer lassen, um das Terminal automatisch zu erkennen.",
   "settings.theme": "Design",
   "settings.theme.dark": "Dunkel",
   "settings.theme.light": "Hell",

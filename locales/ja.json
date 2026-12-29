@@ -529,6 +529,7 @@
   "settings.terminal": "ターミナルのコマンド",
   "settings.terminal.auto": "自動検出",
   "settings.terminal.detect": "検出",
+  "settings.terminal.hint": "%d はフォルダーに置き換えられます。空欄にするとターミナルを自動検出します。",
   "settings.theme": "テーマ",
   "settings.theme.dark": "ダーク",
   "settings.theme.light": "ライト",

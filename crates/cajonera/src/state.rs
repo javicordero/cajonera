@@ -478,6 +478,8 @@ pub struct AppState {
     pub kdeconnect_unmount_job: Option<KdeConnectSendJob>,
     /// Running off-thread terminal detection and spawn request.
     pub terminal_job: Option<rune::task::Reply<TerminalOutcome>>,
+    /// Running search for the terminal that the Settings window offers.
+    pub terminal_detect_job: Option<rune::task::Reply<Option<String>>>,
     /// Last volume snapshot, kept so device rows can be rebuilt after an icon change.
     pub volumes: Vec<cajonera_core::Volume>,
     #[cfg(target_os = "linux")]
@@ -583,6 +585,8 @@ pub struct AppState {
     pub accent_hex_edit: rune::TextEdit,
     /// Draft custom background tint hex input in the Settings window.
     pub tint_hex_edit: rune::TextEdit,
+    /// Draft terminal command in the Settings window. Empty means automatic.
+    pub terminal_edit: rune::TextEdit,
     /// Active keyboard shortcuts resolved from `config.toml` + defaults.
     pub keymap: cajonera_core::config::ResolvedKeymap,
     /// Search/filter query in the Shortcuts view.

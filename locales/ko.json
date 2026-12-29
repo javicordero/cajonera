@@ -529,6 +529,7 @@
   "settings.terminal": "터미널 명령",
   "settings.terminal.auto": "자동 감지",
   "settings.terminal.detect": "감지",
+  "settings.terminal.hint": "%d는 폴더로 바뀝니다. 비워 두면 터미널을 자동으로 감지합니다.",
   "settings.theme": "테마",
   "settings.theme.dark": "어둡게",
   "settings.theme.light": "밝게",

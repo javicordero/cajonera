@@ -529,6 +529,7 @@
   "settings.terminal": "Comando de terminal",
   "settings.terminal.auto": "Detectar automáticamente",
   "settings.terminal.detect": "Detectar",
+  "settings.terminal.hint": "%d se sustituye por la carpeta. Déjalo vacío para detectar la terminal automáticamente.",
   "settings.theme": "Tema",
   "settings.theme.dark": "Oscuro",
   "settings.theme.light": "Claro",

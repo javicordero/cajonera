@@ -359,6 +359,9 @@ fn open_at(s: &mut AppState, settings: bool, initial_tab: SettingsTab) {
             .unwrap_or_default();
         s.accent_hex_edit = rune::TextEdit::new(initial_accent);
         s.tint_hex_edit = rune::TextEdit::new(initial_tint);
+        let terminal = config.navigation.terminal_command().unwrap_or_default();
+        s.terminal_edit = rune::TextEdit::new(terminal.to_owned());
+        s.terminal_detect_job = None;
         Panel::Settings {
             config: Box::new(config),
             tab: initial_tab,
@@ -618,6 +621,89 @@ fn launch_at(s: &mut AppState, tx: &mut Tx, settings: bool, initial_tab: Setting
     if window.is_some() {
         s.settings_window = window;
     }
+}
+
+/// Copy the terminal field to the draft. An empty field means automatic detection.
+fn sync_terminal_draft(s: &mut AppState) {
+    let command = s.terminal_edit.text.trim();
+    let command = if command.is_empty() {
+        cajonera_core::config::TERMINAL_AUTO
+    } else {
+        command
+    }
+    .to_owned();
+    if let Some(Panel::Settings { config: d, .. }) = &mut s.shell.overlays.preferences {
+        d.navigation.terminal = command;
+    }
+}
+
+/// Look for the terminal that automatic detection would use, off the UI thread.
+fn detect_terminal(s: &mut AppState) {
+    if s.terminal_detect_job.is_some() {
+        return;
+    }
+    match rune::task::spawn_reply("detect-terminal", s.wake.clone(), || {
+        let terminal_env = std::env::var("TERMINAL").ok();
+        if cfg!(target_os = "macos") && terminal_env.is_none() {
+            return Some("open -b com.apple.Terminal %d".to_owned());
+        }
+        let path_env = std::env::var("PATH").unwrap_or_default();
+        cajonera_core::terminal::detect(None, terminal_env.as_deref(), &path_env)
+            .map(|terminal| terminal.program)
+    }) {
+        Ok(job) => s.terminal_detect_job = Some(job),
+        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
+    }
+}
+
+/// Fill the terminal field in with what [`detect_terminal`] found.
+pub(crate) fn settle_terminal_detection(s: &mut AppState) -> bool {
+    let Some(result) = s.terminal_detect_job.as_mut().and_then(|job| job.take()) else {
+        return false;
+    };
+    s.terminal_detect_job = None;
+    match result {
+        Ok(Some(command)) => {
+            s.terminal_edit = rune::TextEdit::new(command);
+            sync_terminal_draft(s);
+        }
+        Ok(None) => s.push_toast(ToastLevel::Warning, t("integration.terminal_missing")),
+        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
+    }
+    true
+}
+
+/// The command that opens a terminal, and the button that looks for an installed one.
+fn terminal_row(s: &AppState, look: rune_settings::Look, p: &theme::Palette) -> El {
+    let title = t("settings.terminal");
+    let field = row()
+        .w(210.0)
+        .h(28.0)
+        .px(8.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .fill(p.surface_inset.ink())
+        .border(1.0, look.border)
+        .child(
+            rune::text_input(&s.terminal_edit, TYPE_MONO.rune())
+                .key("settings.terminal")
+                .label(title.clone())
+                .help(t("settings.terminal.hint"))
+                .single_line()
+                .w_full()
+                .h(18.0)
+                .pt(1.0)
+                .color(look.text)
+                .placeholder(t("settings.terminal.auto"), look.muted)
+                .on_edit(|s: &mut AppState| &mut s.terminal_edit)
+                .on_input_change(|s: &mut AppState, _| sync_terminal_draft(s)),
+        );
+    let detect = look
+        .button(&t("settings.terminal.detect"), false)
+        .key("settings.terminal.detect")
+        .h(28.0)
+        .on_press(|s: &mut AppState| detect_terminal(s));
+    look.row(&title, row().gap(8.0).center_y().child(field).child(detect))
 }
 
 /// How many folders keep a view of their own, and the button that forgets them all. It acts
@@ -2472,6 +2558,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .py(4.)
                         .child(look.row(&click_mode_title, click_mode))
                         .child(rune_settings::divider(look.border))
+                        .child(terminal_row(s, look, &p))
+                        .child(rune_settings::divider(look.border))
                         .child(option(
                             "settings.confirm_trash",
                             c.operations.confirm_trash,
@@ -2927,6 +3015,8 @@ mod tests {
             "settings-default-sort-direction-value",
             "settings.folders_first",
             "settings-click-mode-value",
+            "settings.terminal",
+            "settings.terminal.detect",
             "settings.confirm_trash",
             "settings.show_hidden",
             "settings.search_recursive",
@@ -2954,6 +3044,28 @@ mod tests {
             panic!("expected settings panel");
         };
         assert!(config.operations.confirm_trash);
+    }
+
+    #[test]
+    fn terminal_field_edits_the_draft_and_empty_means_automatic() {
+        fn terminal(s: &AppState) -> &str {
+            let Some(Panel::Settings { config, .. }) = &s.shell.overlays.preferences else {
+                panic!("expected settings panel");
+            };
+            &config.navigation.terminal
+        }
+        let mut s = AppState::default();
+        open_at(&mut s, true, SettingsTab::Files);
+        assert_eq!(s.terminal_edit.text, "");
+        assert_eq!(terminal(&s), "auto");
+
+        s.terminal_edit = rune::TextEdit::new("  wt -d %d ".to_owned());
+        sync_terminal_draft(&mut s);
+        assert_eq!(terminal(&s), "wt -d %d");
+
+        s.terminal_edit = rune::TextEdit::new("  ".to_owned());
+        sync_terminal_draft(&mut s);
+        assert_eq!(terminal(&s), "auto");
     }
 
     #[test]

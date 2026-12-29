@@ -2120,6 +2120,20 @@ fn toast_card(index: usize, toast: &ToastView, appearance: theme::Appearance) ->
                     },
                 )
                 .key("toast/journal"),
+                ToastAction::TerminalSettings => text_button(
+                    t("app.settings"),
+                    appearance,
+                    false,
+                    move |s: &mut AppState, tx: &mut Tx| {
+                        s.dismiss_toast(index);
+                        super::preferences::launch_tab(
+                            s,
+                            tx,
+                            super::preferences::SettingsTab::Files,
+                        );
+                    },
+                )
+                .key("toast/terminal-settings"),
             }
         }))
         .child(

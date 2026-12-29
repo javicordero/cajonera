@@ -529,6 +529,7 @@
   "settings.terminal": "Comando del terminale",
   "settings.terminal.auto": "Rileva automaticamente",
   "settings.terminal.detect": "Rileva",
+  "settings.terminal.hint": "%d viene sostituito dalla cartella. Lascia vuoto per rilevare il terminale automaticamente.",
   "settings.theme": "Tema",
   "settings.theme.dark": "Scuro",
   "settings.theme.light": "Chiaro",
