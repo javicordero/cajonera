@@ -137,6 +137,8 @@ pub enum MenuCmd {
     Refresh,
     /// Search the selected folder, or the open one, for duplicate files.
     FindDuplicates,
+    /// Analyze disk usage (Treemap / Sunburst) for the selected folder or drive.
+    DiskUsageMap,
     /// Empty the internal clipboard.
     ClearClipboard,
     /// Open the dialog to create a new custom sidebar section.
@@ -510,6 +512,8 @@ pub enum ConfirmCmd {
     None,
     /// Move the active pane's selection to the Trash after confirmation.
     TrashSelection,
+    /// Move the item chosen in the disk usage map to the Trash.
+    TrashDiskUsage,
     /// Permanently delete the active pane's selection.
     DeleteSelection,
     /// Unmount the device mounted at each target.
@@ -3152,6 +3156,7 @@ mod tests {
                     "",
                     "terminal",
                     "find-duplicates",
+                    "disk-usage-map",
                     "refresh",
                     "hidden",
                     "folder-view",

@@ -29,6 +29,7 @@ use rune_kit::ScrollBar as _;
 use super::layout::text_button;
 use super::*;
 
+pub(crate) mod disk_usage;
 pub(crate) mod duplicates;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -37,6 +38,7 @@ pub enum CleanTab {
     Caches,
     Heavy,
     Duplicates,
+    DiskUsage,
 }
 
 #[derive(Default)]
@@ -61,6 +63,7 @@ pub struct CleanUi {
     pub heavy_selected: HashSet<String>,
 
     pub duplicates: duplicates::DuplicatesUi,
+    pub disk_usage: disk_usage::DiskUsageUi,
 
     // --- Shared policy & cleanup state ---
     pub mode: CleanMode,
@@ -85,6 +88,7 @@ impl CleanUi {
                 .iter()
                 .fold(0u64, |acc, item| acc.saturating_add(item.bytes)),
             CleanTab::Duplicates => self.duplicates.reclaimable(),
+            CleanTab::DiskUsage => self.disk_usage.focused_bytes(),
         }
     }
 
@@ -111,6 +115,7 @@ impl CleanUi {
                     )
                 }),
             CleanTab::Duplicates => self.duplicates.selected_totals(),
+            CleanTab::DiskUsage => (0, 0),
         }
     }
 
@@ -119,6 +124,7 @@ impl CleanUi {
             CleanTab::Caches => !self.selected.is_empty(),
             CleanTab::Heavy => !self.heavy_selected.is_empty(),
             CleanTab::Duplicates => self.duplicates.has_selection(),
+            CleanTab::DiskUsage => self.disk_usage.has_selection(),
         }
     }
 
@@ -134,7 +140,7 @@ impl CleanUi {
                         || self.mode == CleanMode::PermanentDelete
                 }),
             CleanTab::Heavy => self.mode == CleanMode::PermanentDelete,
-            CleanTab::Duplicates => false,
+            CleanTab::Duplicates | CleanTab::DiskUsage => false,
         }
     }
 
@@ -143,6 +149,7 @@ impl CleanUi {
             CleanTab::Caches => self.scanning,
             CleanTab::Heavy => self.heavy_scanning,
             CleanTab::Duplicates => self.duplicates.is_scanning(),
+            CleanTab::DiskUsage => self.disk_usage.is_scanning(),
         }
     }
 
@@ -168,6 +175,7 @@ pub fn close(s: &mut AppState) {
         s.send(Command::CancelHeavyScan { id });
     }
     duplicates::cancel(s);
+    disk_usage::cancel(s);
     s.clean.scanning = false;
     s.clean.heavy_scanning = false;
     s.clean.open = false;
@@ -190,6 +198,9 @@ pub fn set_tab(s: &mut AppState, tab: CleanTab) {
     }
     if tab == CleanTab::Duplicates {
         duplicates::prepare(s);
+    }
+    if tab == CleanTab::DiskUsage {
+        disk_usage::prepare(s);
     }
 }
 
@@ -234,6 +245,7 @@ pub fn rescan_active(s: &mut AppState) {
         CleanTab::Caches => start_scan(s),
         CleanTab::Heavy => start_heavy_scan(s),
         CleanTab::Duplicates => duplicates::start(s),
+        CleanTab::DiskUsage => disk_usage::start(s),
     }
 }
 
@@ -252,6 +264,7 @@ pub fn cancel_active_scan(s: &mut AppState) {
             s.clean.heavy_scanning = false;
         }
         CleanTab::Duplicates => duplicates::cancel(s),
+        CleanTab::DiskUsage => disk_usage::cancel(s),
     }
 }
 
@@ -289,7 +302,7 @@ pub fn toggle_select_all(s: &mut AppState) {
             }
         }
         // Choosing every copy is never offered.
-        CleanTab::Duplicates => {}
+        CleanTab::Duplicates | CleanTab::DiskUsage => {}
     }
 }
 
@@ -506,14 +519,15 @@ pub fn on_op_finished(s: &mut AppState, outcome: &OpOutcome) -> bool {
     }
     s.clean.active_op = None;
     s.clean.op_progress = None;
-    if !duplicates::on_trashed(s, outcome) && s.clean.open {
+    let handled_in_place = duplicates::on_trashed(s, outcome) || disk_usage::on_trashed(s, outcome);
+    if !handled_in_place && s.clean.open {
         rescan_active(s);
     }
     true
 }
 
 pub fn poll(s: &mut AppState) -> bool {
-    duplicates::poll(s) | poll_trash(s)
+    duplicates::poll(s) | disk_usage::poll(s) | poll_trash(s)
 }
 
 fn poll_trash(s: &mut AppState) -> bool {
@@ -566,11 +580,25 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         CleanTab::Caches => t("clean.subtitle"),
         CleanTab::Heavy => t("clean.heavy.subtitle"),
         CleanTab::Duplicates => t("clean.duplicates.subtitle"),
+        CleanTab::DiskUsage => t("clean.disk_usage.subtitle"),
+    };
+    let card_width = if clean.tab == CleanTab::DiskUsage {
+        disk_usage::card_width(s)
+    } else {
+        680.0
+    };
+    let header_size = if clean.tab == CleanTab::DiskUsage {
+        t_args(
+            "clean.disk_usage.total_size",
+            &[("size", i18n::size(total_bytes))],
+        )
+    } else {
+        t_args("clean.reclaimable", &[("size", i18n::size(total_bytes))])
     };
 
     let mut card = col()
         .key("clean")
-        .w(680.0)
+        .w(card_width)
         .padding(20.0)
         .gap(12.0)
         .radius(theme::RADIUS_XL)
@@ -586,11 +614,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 .gap(8.0)
                 .child(glyph(&icons::CLEAN, 18.0, p.accent.ink()))
                 .child(txt(t("clean.title"), TYPE_HEADING, p.text_primary.ink()).grow(1.0))
-                .child(mono(
-                    t_args("clean.reclaimable", &[("size", i18n::size(total_bytes))]),
-                    TYPE_MONO,
-                    p.accent.ink(),
-                )),
+                .child(mono(header_size, TYPE_MONO, p.accent.ink())),
         )
         .child(
             row()
@@ -620,6 +644,16 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     clean.tab == CleanTab::Duplicates,
                     a,
                     |s, _| set_tab(s, CleanTab::Duplicates),
+                ))
+                .child(tab_button(
+                    "clean/tab/disk-usage",
+                    t("clean.tab.disk_usage"),
+                    clean.tab == CleanTab::DiskUsage,
+                    a,
+                    |s, tx| {
+                        set_tab(s, CleanTab::DiskUsage);
+                        disk_usage::focus(tx);
+                    },
                 )),
         )
         .child(
@@ -630,6 +664,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
 
     if clean.tab == CleanTab::Duplicates {
         card = duplicates::body(card, s, a);
+    } else if clean.tab == CleanTab::DiskUsage {
+        card = disk_usage::body(card, s, a);
     } else if clean.confirm_open {
         let confirm_msg = t_args(
             &i18n::plural_key("clean.confirm.message", selected_items),
@@ -729,7 +765,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 !clean.heavy_items.is_empty(),
                 clean.heavy_selected.len() == clean.heavy_items.len(),
             ),
-            CleanTab::Duplicates => (false, false),
+            CleanTab::Duplicates | CleanTab::DiskUsage => (false, false),
         };
         if has_items && !cleaning {
             controls = controls.child(
@@ -758,7 +794,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             card = match clean.tab {
                 CleanTab::Caches => render_caches_body(card, clean, a, list_height(s, 310.0)),
                 CleanTab::Heavy => render_heavy_body(card, clean, a, list_height(s, 310.0)),
-                CleanTab::Duplicates => card,
+                CleanTab::Duplicates | CleanTab::DiskUsage => card,
             };
         }
 
@@ -781,7 +817,9 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             // when the list is empty the body already displays the scanning state.
             let scan_text = match clean.tab {
                 CleanTab::Caches => t("clean.scanning"),
-                CleanTab::Heavy | CleanTab::Duplicates => t("clean.heavy.scanning"),
+                CleanTab::Heavy | CleanTab::Duplicates | CleanTab::DiskUsage => {
+                    t("clean.heavy.scanning")
+                }
             };
             footer = footer.child(txt(scan_text, TYPE_SMALL, p.text_muted.ink()));
         }

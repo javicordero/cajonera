@@ -649,7 +649,11 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
     );
     let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
         s.shell.overlays.confirm = None;
-        focus_file_view(s, tx);
+        if s.clean.open {
+            super::clean::disk_usage::focus(tx);
+        } else {
+            focus_file_view(s, tx);
+        }
     })
     .key("confirm/cancel");
     let cancel = if danger {
@@ -662,6 +666,13 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
             match dialog.action {
                 ConfirmCmd::TrashSelection => {
                     s.trash_targets(dialog.targets);
+                }
+                ConfirmCmd::TrashDiskUsage => {
+                    for path in dialog.targets {
+                        super::clean::disk_usage::trash(s, path);
+                    }
+                    super::clean::disk_usage::focus(tx);
+                    return;
                 }
                 ConfirmCmd::DeleteSelection => {
                     s.delete_targets(dialog.targets);

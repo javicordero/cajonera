@@ -104,6 +104,13 @@ pub(crate) fn open_device_menu(
     }
     if !data.network {
         items.push(MenuItemView::separator());
+        if data.mounted {
+            items.push(
+                MenuItemView::new("disk-usage-map", t("ops.disk_usage_map"))
+                    .action(MenuCmd::DiskUsageMap)
+                    .target(mount.clone()),
+            );
+        }
         items.push(
             MenuItemView::new("properties", t("ops.properties"))
                 .action(MenuCmd::VolumeProperties)

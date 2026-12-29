@@ -884,6 +884,16 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             generation,
             check,
         } => crate::views::shell::clean::duplicates::on_checked(state, id, generation, check),
+        UiEvent::DiskUsageProgress {
+            id,
+            generation,
+            progress,
+        } => crate::views::shell::clean::disk_usage::on_progress(state, id, generation, progress),
+        UiEvent::DiskUsageDone {
+            id,
+            generation,
+            outcome,
+        } => crate::views::shell::clean::disk_usage::on_done(state, id, generation, outcome),
         UiEvent::VolumesChanged(volumes) => {
             state.folder_sizes.invalidate();
             apply_volumes(state, &volumes);

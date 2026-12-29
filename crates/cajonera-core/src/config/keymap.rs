@@ -353,6 +353,7 @@ pub enum ShortcutAction {
     Redo,
     UndoHistory,
     OpenTrash,
+    DiskUsageMap,
 
     // View & Interface
     FilterMenu,
@@ -668,6 +669,14 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
         KeyMods::CTRL_SHIFT,
         KeyCode::Delete,
         true,
+    ),
+    def(
+        ShortcutAction::DiskUsageMap,
+        "ops.disk_usage_map",
+        ShortcutGroup::Files,
+        KeyMods::CTRL_SHIFT,
+        KeyCode::Char('u'),
+        false,
     ),
     // View & Interface
     def(

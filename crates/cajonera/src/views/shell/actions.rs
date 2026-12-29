@@ -462,6 +462,14 @@ pub(super) static FIND_DUPLICATES: Action = Action::new(
     MenuCmd::FindDuplicates,
     When::Folder,
 );
+pub(super) static DISK_USAGE_MAP: Action = Action::new(
+    "ops.disk_usage_map",
+    "disk-usage-map",
+    &icons::CLEAN,
+    MenuCmd::DiskUsageMap,
+    When::Folder,
+)
+.shortcut("Ctrl+Shift+U");
 pub(super) static SEND_KDE_CONNECT: Action = Action::new(
     "ops.send_kde_connect",
     "kde-connect",
@@ -577,6 +585,7 @@ pub(super) static CATALOG: &[&Action] = &[
     &TOGGLE_HIDDEN,
     &RELOAD,
     &FIND_DUPLICATES,
+    &DISK_USAGE_MAP,
     &PROPERTIES,
     &SORT_NAME,
     &SORT_SIZE,

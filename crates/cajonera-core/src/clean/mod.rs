@@ -8,6 +8,7 @@
 //! - Cleanup runs through [`crate::fsops`] with progress and cancellation; nothing is destroyed
 //!   without an explicit [`CleanPolicy`] / [`CleanMode`].
 
+pub mod disk_usage;
 pub mod duplicates;
 pub mod heavy;
 
@@ -23,6 +24,12 @@ use crate::events::{Destination, FsOpRequest, OpKind, OpOptions, OpOutcome};
 use crate::fsops::{self, OpContext};
 use crate::ids::CancelToken;
 
+pub use disk_usage::{
+    DEFAULT_SMALL_THRESHOLD, DiskUsageNode, DiskUsageNodeId, DiskUsageNodeKind, DiskUsageOutcome,
+    DiskUsageProgress, DiskUsageTree, DisplayItem, SUNBURST_CENTER_R, SUNBURST_MAX_DEPTH,
+    SunburstArc, SunburstHit, TreemapRect, hit_test_sunburst, layout_sunburst, layout_treemap,
+    scan_disk_usage,
+};
 pub use duplicates::{
     DuplicateCheck, DuplicateChoice, DuplicateCopy, DuplicateOptions, DuplicateOutcome,
     DuplicateProgress, DuplicateRefusal, DuplicateSet, DuplicateSummary, KeepRule,

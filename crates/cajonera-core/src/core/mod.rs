@@ -541,6 +541,12 @@ impl Dispatcher {
                 choices,
             } => self.duplicates.check(id, generation, choices),
             Command::CancelDuplicates { id } => self.duplicates.cancel_id(id),
+            Command::StartDiskUsageScan {
+                id,
+                generation,
+                root,
+            } => self.clean.start_disk_usage(id, generation, root),
+            Command::CancelDiskUsageScan { id } => self.clean.cancel_disk_usage_id(id),
             Command::CleanTargets { id, targets, mode } => {
                 self.ops.clean(&self.shared, id, targets, mode)
             }
