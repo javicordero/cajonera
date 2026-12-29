@@ -5773,6 +5773,7 @@ mod tests {
                 rt.state.selection_in_order() == [two.join("deep")]
             });
             // The columns may have moved: the second press still belongs to `deep`.
+            rt.state.files_pane_mut().files_mut().columns.renew_press();
             click_at(&mut rt, point);
             assert_eq!(location(&rt), two.join("deep"));
 
