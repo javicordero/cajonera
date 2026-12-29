@@ -59,15 +59,14 @@ pub fn run(s: &mut AppState, direction: UndoDirection) {
             }),
         );
     };
-    let id = s.next_op.max(1);
-    s.next_op = id.saturating_add(1);
+    let id = s.allocate_operation();
     let sent = s.send(Command::Undo {
         id: OpId(id),
         direction,
         step,
     });
     if sent {
-        s.ops.insert(id, kind);
+        s.track_operation(id, kind);
         s.undo.running = Some((id, direction));
         s.shell.status.tasks = s.visible_tasks();
     } else {

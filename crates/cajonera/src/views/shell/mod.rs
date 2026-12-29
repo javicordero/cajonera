@@ -42,13 +42,17 @@ pub struct PaneContent {
     pub error: Option<String>,
 }
 
-/// One pane: its toolbar, its file area and whether it owns the keyboard.
+/// One visible panel: its tab strip, toolbar, file area and whether it owns the keyboard.
 #[derive(Clone, Debug, Default)]
 pub struct PaneView {
-    /// Pane id.
+    /// Active tab's pane id.
     pub id: u32,
-    /// Active pane (accent cues, keyboard shortcuts).
+    /// Owning split panel id (`GroupId::0`).
+    pub group_id: u32,
+    /// Active panel (accent cues, keyboard shortcuts).
     pub active: bool,
+    /// Per-panel tab strip.
+    pub tabs: tabs::TabStripView,
     /// Per-pane toolbar.
     pub toolbar: toolbar::ToolbarView,
     /// File area.
@@ -61,7 +65,12 @@ impl PaneView {
     pub fn sample(id: u32, active: bool) -> Self {
         Self {
             id,
+            group_id: id,
             active,
+            tabs: tabs::TabStripView {
+                group_id: id,
+                ..tabs::TabStripView::default()
+            },
             toolbar: toolbar::ToolbarView::sample(),
             content: PaneContent {
                 state: PaneLoadState::Ready,
@@ -191,6 +200,13 @@ pub enum MenuCmd {
     DuplicateTab,
     /// Reopen the most recently closed tab.
     ReopenTab,
+    /// Move the tab named by the item argument one slot along the strip.
+    MoveTabLeft,
+    MoveTabRight,
+    /// Move the tab named by the item argument into a new split panel.
+    DockTabRight,
+    DockTabDown,
+    DetachTab,
     /// Mount the device behind the item target.
     MountDevice,
     /// Ask to unmount the device mounted at the item target.
@@ -726,9 +742,11 @@ impl ShellView {
         self.active_pane_mut().map(|pane| &mut pane.toolbar)
     }
 
-    /// The active tab, if any.
+    /// The active panel's active tab, if any.
     pub fn active_tab(&self) -> Option<&tabs::TabView> {
-        self.tabs.active_tab()
+        self.active_pane()
+            .and_then(|pane| pane.tabs.active_tab())
+            .or_else(|| self.tabs.active_tab())
     }
 
     /// Fill the shell model from the live app state.
@@ -786,6 +804,7 @@ impl ShellView {
             .map(folder_label)
             .unwrap_or_else(|| t("nav.sidebar.home"));
         v.tabs = tabs::TabStripView {
+            group_id: 1,
             tabs: vec![tabs::TabView {
                 id: "home".into(),
                 title: title.clone(),
@@ -797,10 +816,13 @@ impl ShellView {
             }],
             active: 0,
             narrow: false,
+            insertion: None,
         };
         let pane = PaneView {
             id: 0,
+            group_id: 1,
             active: true,
+            tabs: v.tabs.clone(),
             toolbar: toolbar::ToolbarView {
                 first_pane: true,
                 active: true,
@@ -1574,8 +1596,7 @@ mod tests {
             .split_active(SplitAxis::Horizontal, 0.5, &root, ViewMode::List)
             .expect("the split opens a second pane");
         let first = {
-            let tab = workspace.active_tab().expect("one tab");
-            let leaves = cajonera_core::session::pane_leaves(&tab.root);
+            let leaves = workspace.visible_panes();
             leaves
                 .into_iter()
                 .find(|id| *id != second)
@@ -1587,10 +1608,7 @@ mod tests {
         };
         state.sync_shell();
         keys::activate_pane(&mut state, first.0);
-        assert_eq!(
-            state.workspace.active_tab().map(|tab| tab.active_pane),
-            Some(first)
-        );
+        assert_eq!(state.active_pane_id(), Some(first));
         assert!(
             state
                 .shell
@@ -4194,9 +4212,8 @@ mod tests {
             rt.click("toolbar/layouts");
             let _ = rt.frame(0.016);
             assert_eq!(rt.state.visible_panes().len(), 2);
-            let tab = rt.state.workspace.active_tab().unwrap();
             assert_eq!(
-                LayoutPreset::detect(&tab.root),
+                LayoutPreset::detect(rt.state.workspace.root().unwrap()),
                 Some(LayoutPreset::DualVertical)
             );
             assert!(rt.find("layouts-popover").is_none());
@@ -4361,7 +4378,7 @@ mod tests {
     }
 
     #[test]
-    fn split_overflow_menu_stays_anchored_and_drag_handle_swaps_panes() {
+    fn split_overflow_menu_stays_anchored_and_tab_drag_docks_the_pane() {
         on_big_stack(|| {
             let tree = TempTree::new("split-overflow-swap");
             let root = tree.path().to_path_buf();
@@ -4386,7 +4403,7 @@ mod tests {
             assert_eq!(leaves.len(), 2);
             let (p1, p2) = (leaves[0], leaves[1]);
 
-            let tabs_before = rt.presented("tab-strip").expect("tab-strip").0;
+            let tabs_before = rt.presented("window-titlebar").expect("window-titlebar").0;
             let p1_before = rt.presented(&format!("pane/{}", p1.0)).expect("p1").0;
             let p2_before = rt.presented(&format!("pane/{}", p2.0)).expect("p2").0;
             let btn_key = format!("pane/{}/toolbar/overflow", p1.0);
@@ -4398,12 +4415,15 @@ mod tests {
             let _ = rt.frame(0.0);
             let _ = rt.frame(0.2);
 
-            let tabs_after = rt.presented("tab-strip").expect("tab-strip after").0;
+            let tabs_after = rt
+                .presented("window-titlebar")
+                .expect("window-titlebar after")
+                .0;
             let p1_after = rt.presented(&format!("pane/{}", p1.0)).expect("p1 after").0;
             let p2_after = rt.presented(&format!("pane/{}", p2.0)).expect("p2 after").0;
             let menu_rect = rt.presented("overflow-menu").expect("overflow menu").0;
 
-            assert_eq!(tabs_before, tabs_after, "tab-strip must not move");
+            assert_eq!(tabs_before, tabs_after, "window-titlebar must not move");
             assert_eq!(p1_before, p1_after, "left pane must not move");
             assert_eq!(p2_before, p2_after, "right pane must not move");
             assert!(
@@ -4411,27 +4431,28 @@ mod tests {
                 "overflow menu ({menu_rect:?}) must anchor under left pane button ({btn_rect:?})"
             );
 
-            // Close overflow menu via Escape, then drag pane 1's grip handle onto pane 2.
+            // Close overflow menu via Escape, then dock pane 1's tab onto the right edge of pane 2.
             press(&mut rt, Key::Escape, rune::Mods::NONE);
             let _ = rt.frame(0.2);
             assert!(rt.find("overflow-menu").is_none());
 
-            let grip_key = format!("pane/{}/drag", p1.0);
-            let (gx, gy) = element_center(&rt, &grip_key).expect("pane 1 grip");
-            let (tx, ty) = element_center(&rt, &format!("pane/{}", p2.0)).expect("pane 2");
-            rt.pointer_down(gx, gy);
+            let tab1 = rt.state.workspace.groups()[0].active_tab().unwrap().id.0;
+            let [tx, ty, tw, th] = rt
+                .presented(&format!("pane/{}", p2.0))
+                .expect("pane 2 rect")
+                .0;
+            start_drag_from(&mut rt, &format!("tab/{tab1}"));
+            let drop_x = tx + tw - 24.0;
+            let drop_y = ty + th * 0.5;
+            rt.pointer_move(drop_x, drop_y);
             let _ = rt.frame(0.016);
-            rt.pointer_move(gx + 16.0, gy);
-            let _ = rt.frame(0.016);
-            rt.pointer_move(tx, ty);
-            let _ = rt.frame(0.016);
-            rt.pointer_up(tx, ty);
+            rt.pointer_up(drop_x, drop_y);
             let _ = rt.frame(0.016);
 
             assert_eq!(
                 rt.state.visible_panes(),
                 vec![p2, p1],
-                "dragging pane 1 grip onto pane 2 must swap them"
+                "docking pane 1's tab onto the right edge of pane 2 must place pane 1 on the right"
             );
         });
     }
@@ -5787,7 +5808,350 @@ mod tests {
         });
     }
 
-    // ---- a file drag that waits on a tab ---------------------------------------
+    // ---- tab reordering and file drags that wait on a tab ---------------------
+
+    #[test]
+    fn tab_drag_previews_then_commits_without_activating_or_closing_a_tab() {
+        on_big_stack(|| {
+            let tree = TempTree::new("tab-reorder");
+            let (mut state, _, [here, other]) = two_tabs(tree.path(), &["a.txt"]);
+            let pane = state.active_pane_id();
+            state.session_dirty = false;
+            let mut rt = runtime_with(state);
+            let source = format!("tab/{other}");
+            let target = format!("tab/{here}");
+            let (x, y) = element_center(&rt, &target).unwrap();
+            for cancel in [true, false] {
+                start_drag_from(&mut rt, &source);
+                rt.pointer_move(x - 20.0, y);
+                let _ = rt.frame(0.016);
+                assert_eq!(rt.state.shell.tabs.insertion, Some(0));
+                assert!(has_key(&rt, "tabs/insertion"));
+                assert!(rt.state.drag.pending_tab.is_none());
+                assert_eq!(rt.state.shell.tabs.tabs[0].id, here);
+                if cancel {
+                    press(&mut rt, Key::Escape, rune::Mods::NONE);
+                }
+                rt.pointer_up(x - 20.0, y);
+                let _ = rt.frame(0.016);
+                assert!(rt.state.shell.tabs.insertion.is_none());
+                assert_eq!(rt.state.session_dirty, !cancel);
+                assert_eq!(active_tab(&rt), here);
+                assert_eq!(rt.state.active_pane_id(), pane);
+                assert_eq!(rt.state.files_pane().unwrap().entries().len(), 1);
+                assert!(!rt.state.workspace.can_reopen_tab());
+                assert_eq!(
+                    rt.state.shell.tabs.tabs[0].id,
+                    if cancel { &here } else { &other }.as_str()
+                );
+            }
+
+            // Moving right uses the gap after the target, accounting for removal.
+            start_drag_from(&mut rt, &source);
+            let (x, y) = element_center(&rt, &target).unwrap();
+            rt.pointer_move(x + 20.0, y);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.shell.tabs.insertion, Some(2));
+            rt.pointer_up(x + 20.0, y);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.shell.tabs.tabs[1].id, other);
+            assert_eq!(active_tab(&rt), here);
+        });
+    }
+
+    #[test]
+    fn tab_drag_scrolls_to_the_last_gap_and_preserves_the_active_tab() {
+        on_big_stack(|| {
+            let tree = TempTree::new("tab-scroll");
+            let (mut state, _, [here, _]) = two_tabs(tree.path(), &[]);
+            for i in 2..9 {
+                state.workspace.open_tab(
+                    tree.path().join(i.to_string()),
+                    cajonera_core::ViewMode::Details,
+                );
+            }
+            state.workspace.activate_tab(0);
+            state.sync_shell();
+            let mut rt = runtime_with(state);
+            let [x, y, w, h] = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("tab-scroll"))
+                .unwrap()
+                .target;
+            start_drag_from(&mut rt, &format!("tab/{here}"));
+            let (x, y) = (x + w - 3.0, y + h * 0.5);
+            rt.pointer_move(x, y);
+            for _ in 0..180 {
+                let _ = rt.frame(1.0 / 60.0);
+                if rt.state.shell.tabs.insertion == Some(9) {
+                    break;
+                }
+            }
+            assert_eq!(rt.state.shell.tabs.insertion, Some(9));
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.active_index(), 8);
+            assert_eq!(active_tab(&rt), here);
+        });
+    }
+
+    #[test]
+    fn tab_drag_outside_cancels_and_spacer_appends() {
+        on_big_stack(|| {
+            let tree = TempTree::new("tab-spacer");
+            let (state, _, [here, _]) = two_tabs(tree.path(), &[]);
+            let mut rt = runtime_with(state);
+            for outside in [true, false] {
+                start_drag_from(&mut rt, &format!("tab/{here}"));
+                let (x, y) = hover_row(&mut rt, "tabs/spacer");
+                assert_eq!(rt.state.shell.tabs.insertion, Some(2));
+                let y = if outside { y + 300.0 } else { y };
+                rt.pointer_move(x, y);
+                rt.pointer_up(x, y);
+                let _ = rt.frame(0.016);
+                assert!(rt.state.shell.tabs.insertion.is_none());
+                assert_eq!(rt.state.workspace.active_index(), usize::from(!outside));
+                assert_eq!(active_tab(&rt), here);
+            }
+        });
+    }
+
+    #[test]
+    fn tab_reorder_shortcuts_and_context_menu_act_on_the_active_panel() {
+        on_big_stack(|| {
+            use cajonera_core::config::{ResolvedKeymap, ShortcutAction};
+            let tree = TempTree::new("tab-keys");
+            let (state, _, [here, _other]) = two_tabs(tree.path(), &[]);
+            let pane = state.active_pane_id();
+            let mut rt = runtime_with(state);
+            let key = format!("tab/{here}");
+            let mods = rune::Mods::CMD | rune::Mods::SHIFT;
+            press(&mut rt, Key::PageDown, mods);
+            assert_eq!(rt.state.workspace.active_index(), 1);
+            assert_eq!(rt.state.active_pane_id(), pane);
+            rt.update(|s, tx| {
+                assert!(tx.focus_within(&key));
+                s.keymap = ResolvedKeymap::from_overrides(
+                    &[("tabs.move_left".into(), "ctrl+f8".into())].into(),
+                );
+            });
+            press(&mut rt, Key::PageUp, mods);
+            assert_eq!(rt.state.workspace.active_index(), 1);
+            press(&mut rt, Key::Function(10), rune::Mods::SHIFT);
+            let menu = rt.state.shell.overlays.menu.as_ref().unwrap();
+            assert!(!menu_item(menu, "move-right").enabled);
+            assert_eq!(
+                menu_item(menu, "move-left").shortcut,
+                Some(rt.state.shortcut_label(ShortcutAction::MoveTabLeft))
+            );
+            rt.click("menu/move-left");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.active_index(), 0);
+            press(&mut rt, Key::PageDown, mods);
+            assert_eq!(rt.state.workspace.active_index(), 1);
+            press(&mut rt, Key::Function(8), rune::Mods::CMD);
+            assert_eq!(rt.state.workspace.active_index(), 0);
+            assert_eq!(active_tab(&rt), here);
+            assert_eq!(rt.state.active_pane_id(), pane);
+        });
+    }
+
+    #[test]
+    fn split_panels_have_independent_tab_strips_and_cross_panel_drag() {
+        on_big_stack(|| {
+            let tree = TempTree::new("panel-tabs");
+            let (mut state, _, [left_a, left_b]) = two_tabs(tree.path(), &["a.txt"]);
+            let left_group = state.workspace.active_group_id().unwrap();
+            assert!(state.split_pane(cajonera_core::SplitAxis::Horizontal));
+            let right_group = state.workspace.active_group_id().unwrap();
+            let right_first = state.workspace.active_tab().unwrap().id.0.to_string();
+            let mut rt = runtime_with(state);
+
+            // Split view replaces the shared top tab strip with a slim window titlebar
+            // and gives each panel its own independent tab strip.
+            assert!(has_key(&rt, "window-titlebar"));
+            assert!(!has_key(&rt, "tab-strip"));
+            assert!(has_key(&rt, &format!("pane/{}/tab-strip", left_group.0)));
+            assert!(has_key(&rt, &format!("pane/{}/tab-strip", right_group.0)));
+
+            // Clicking the right panel's `+` button opens a tab only in the right panel.
+            rt.click(&format!("pane/{}/tabs/new", right_group.0));
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.group(left_group).unwrap().tabs.len(), 2);
+            assert_eq!(rt.state.workspace.group(right_group).unwrap().tabs.len(), 2);
+            let right_second = rt.state.workspace.active_tab().unwrap().id.0.to_string();
+            let right_pane = rt.state.active_pane_id().unwrap();
+            let right_gen = rt.state.pane_generations.get(&right_pane).copied();
+
+            // Switching tabs on the left panel leaves the right panel's active tab,
+            // pane id, and listing generation untouched.
+            rt.click(&format!("tab/{left_b}"));
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.active_group_id(), Some(left_group));
+            assert_eq!(active_tab(&rt), left_b);
+            assert_eq!(
+                rt.state
+                    .workspace
+                    .group(right_group)
+                    .unwrap()
+                    .active_tab()
+                    .unwrap()
+                    .id
+                    .0
+                    .to_string(),
+                right_second
+            );
+            assert_eq!(
+                rt.state.pane_generations.get(&right_pane).copied(),
+                right_gen
+            );
+
+            // Dragging a tab from the right panel onto the left panel's spacer moves it
+            // across panels without recording it as closed.
+            start_drag_from(&mut rt, &format!("tab/{right_second}"));
+            let (x, y) = hover_row(&mut rt, &format!("pane/{}/tabs/spacer", left_group.0));
+            assert_eq!(rt.state.shell.panes[0].tabs.insertion, Some(2));
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert!(!rt.state.workspace.can_reopen_tab());
+            assert_eq!(rt.state.workspace.group(left_group).unwrap().tabs.len(), 3);
+            assert_eq!(rt.state.workspace.group(right_group).unwrap().tabs.len(), 1);
+            assert_eq!(rt.state.workspace.active_group_id(), Some(left_group));
+            assert_eq!(active_tab(&rt), right_second);
+            assert_eq!(
+                rt.state.workspace.group(left_group).unwrap().tabs[0]
+                    .id
+                    .0
+                    .to_string(),
+                left_a
+            );
+
+            // Closing the sole remaining tab in the right panel collapses the split and
+            // restores the integrated top tab strip.
+            rt.click(&format!("tab/{right_first}/close"));
+            let _ = rt.frame(0.016);
+            let _ = rt.frame(0.5);
+            assert_eq!(rt.state.workspace.group_count(), 1);
+            assert!(has_key(&rt, "tab-strip"));
+            assert!(!has_key(&rt, "window-titlebar"));
+        });
+    }
+
+    #[test]
+    fn tab_drag_docks_onto_panel_edges_shows_guides_and_supports_ctrl_copy() {
+        on_big_stack(|| {
+            use crate::views::tabs::TabDockZone;
+            use cajonera_core::session::DockSide;
+
+            let tree = TempTree::new("tab-dock");
+            let (state, _, [here, other]) = two_tabs(tree.path(), &["a.txt"]);
+            let group1 = state.workspace.active_group_id().unwrap();
+            let mut rt = runtime_with(state);
+            let [px, py, pw, ph] = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("main"))
+                .expect("main area")
+                .target;
+
+            // 1. Center of the same panel is neutral (shows guides, no shaded preview, no-op on release).
+            start_drag_from(&mut rt, &format!("tab/{other}"));
+            rt.pointer_move(px + pw * 0.5, py + ph * 0.5);
+            let _ = rt.frame(0.016);
+            assert!(has_key(&rt, "dock/guides"));
+            assert!(!has_key(&rt, "dock/guide/center"));
+            assert!(!has_key(&rt, "dock/preview"));
+            assert_eq!(rt.state.tab_dock.zone, None);
+            rt.pointer_up(px + pw * 0.5, py + ph * 0.5);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.group_count(), 1);
+
+            // 2. Right edge of the panel lights up the preview and splits on release.
+            start_drag_from(&mut rt, &format!("tab/{other}"));
+            let right_x = px + pw - 30.0;
+            let mid_y = py + ph * 0.5;
+            rt.pointer_move(right_x, mid_y);
+            let _ = rt.frame(0.016);
+            assert_eq!(
+                rt.state.tab_dock.zone,
+                Some(TabDockZone::PanelEdge {
+                    group: group1,
+                    side: DockSide::Right,
+                })
+            );
+            assert!(has_key(&rt, "dock/preview"));
+            rt.pointer_up(right_x, mid_y);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.group_count(), 2);
+            assert!(!rt.state.workspace.can_reopen_tab());
+            assert_eq!(active_tab(&rt), other);
+            assert_eq!(
+                rt.state.workspace.groups()[0]
+                    .active_tab()
+                    .unwrap()
+                    .id
+                    .0
+                    .to_string(),
+                here
+            );
+
+            // 3. Ctrl+drag onto the bottom edge copies the tab into a 3rd panel.
+            let right_pane_id = rt.state.active_pane_id().unwrap().0;
+            let [rx, ry, rw, rh] = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(format!("pane/{right_pane_id}").as_str()))
+                .expect("right pane")
+                .target;
+            start_drag_from(&mut rt, &format!("tab/{other}"));
+            rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::CTRL));
+            let drop_x = rx + rw * 0.5;
+            let drop_y = ry + rh - 24.0;
+            rt.pointer_move(drop_x, drop_y);
+            let _ = rt.frame(0.016);
+            assert!(rt.state.tab_dock.copy);
+            assert!(has_key(&rt, "dock/preview"));
+            rt.pointer_up(drop_x, drop_y);
+            rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::NONE));
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.group_count(), 3);
+            assert_eq!(rt.state.workspace.total_tab_count(), 3);
+
+            // 4. Hovering the center of another panel shows the center merge guide and merges on drop.
+            let [lx, ly, lw, lh] = rt
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    e.key.as_deref()
+                        == Some(format!("pane/{}", rt.state.visible_panes()[0].0).as_str())
+                })
+                .expect("left pane")
+                .target;
+            let third_tab = active_tab(&rt);
+            start_drag_from(&mut rt, &format!("tab/{third_tab}"));
+            let center_x = lx + lw * 0.5;
+            let center_y = ly + metrics::PANE_TAB_STRIP + (lh - metrics::PANE_TAB_STRIP) * 0.5;
+            rt.pointer_move(center_x, center_y);
+            let _ = rt.frame(0.016);
+            assert!(has_key(&rt, "dock/guide/center"));
+            assert_eq!(
+                rt.state.tab_dock.zone,
+                Some(TabDockZone::PanelCenter { group: group1 })
+            );
+            rt.pointer_up(center_x, center_y);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.group_count(), 2);
+            assert_eq!(rt.state.workspace.group(group1).unwrap().tabs.len(), 2);
+
+            // 5. Context menu "Move to Right Split" splits the tab from the keyboard/menu.
+            secondary_click(&mut rt, &format!("tab/{third_tab}"));
+            let _ = rt.frame(0.016);
+            rt.click("menu/dock-right");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.workspace.group_count(), 3);
+        });
+    }
 
     /// Two tabs, `here` (active, holding the files) and `other`; the drag tests start
     /// from the first one. Returns the ids of both tabs.

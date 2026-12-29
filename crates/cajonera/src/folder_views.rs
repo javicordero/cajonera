@@ -201,11 +201,7 @@ pub fn normal_icon_size_changed(s: &mut AppState, size: u16) {
 // ---- commands -------------------------------------------------------------------------
 
 fn all_panes(s: &AppState) -> Vec<PaneId> {
-    s.workspace
-        .tabs()
-        .iter()
-        .flat_map(|tab| session::pane_leaves(&tab.root))
-        .collect()
+    s.workspace.all_pane_ids()
 }
 
 /// The folder on screen. `None` while the pane shows Trash, bookmarks, a tag or Home.
@@ -318,6 +314,15 @@ fn library_changed(s: &mut AppState) {
     if let Some(saver) = &s.folder_views.saver {
         saver.save(&s.folder_views.library);
     }
+    s.windows
+        .broadcast(&s.folder_views.library, |other, library| {
+            other.folder_views.library = library;
+            apply_library(other);
+        });
+    apply_library(s);
+}
+
+fn apply_library(s: &mut AppState) {
     for id in all_panes(s) {
         let Some(pane) = s.pane(id) else { continue };
         let Some(path) = pane.nav.current.folder() else {

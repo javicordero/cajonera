@@ -383,6 +383,11 @@ pub(super) fn clear_recents(s: &mut AppState) {
 
 /// Save the library and update the panes filtered by tag.
 fn library_changed(s: &mut AppState) {
+    s.windows.broadcast(&s.tags.library, |other, library| {
+        other.tags.library = library;
+        other.refresh_tag_filters();
+        rebuild_sections(other);
+    });
     s.refresh_tag_filters();
     if let Some(paths) = &s.paths {
         let store = TagStore::new(paths.tags_file());
@@ -393,6 +398,10 @@ fn library_changed(s: &mut AppState) {
 }
 
 fn persist_recents(s: &mut AppState) {
+    s.windows.broadcast(&s.tags.recents, |other, recents| {
+        other.tags.recents = recents;
+        rebuild_sections(other);
+    });
     if let Some(paths) = &s.paths {
         let store = RecentsStore::new(paths.recents_file());
         if let Err(err) = store.save(&s.tags.recents) {

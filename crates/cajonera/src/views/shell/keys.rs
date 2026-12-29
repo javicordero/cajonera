@@ -968,6 +968,26 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::ReopenTab => {
             s.reopen_closed_tab();
         }
+        MenuCmd::MoveTabLeft | MenuCmd::MoveTabRight => {
+            if let Some(id) = arg {
+                tabs::move_one(s, id, cmd == MenuCmd::MoveTabRight, tx);
+            }
+        }
+        MenuCmd::DetachTab => {
+            if let Some(id) = arg.and_then(|id| id.parse().ok()) {
+                crate::windows::detach(s, cajonera_core::TabId(id));
+            }
+        }
+        MenuCmd::DockTabRight | MenuCmd::DockTabDown => {
+            if let Some(id) = arg {
+                let side = if cmd == MenuCmd::DockTabRight {
+                    cajonera_core::session::DockSide::Right
+                } else {
+                    cajonera_core::session::DockSide::Bottom
+                };
+                tabs::dock_tab_from_menu(s, id, side, tx);
+            }
+        }
         MenuCmd::MountDevice => {
             let source = target.and_then(|mount| {
                 s.volumes
@@ -1827,9 +1847,13 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             state.forward();
             true
         }
-        // The command bar has a menu of its own, which the focused button opens.
-        Key::ContextMenu if tx.focus_within("command-bar") => false,
-        Key::Function(10) if mods.shift && tx.focus_within("command-bar") => false,
+        // Let Rune dispatch the focused button's or tab's own secondary press.
+        Key::ContextMenu if tx.focus_within("command-bar") || tx.focus_within("tabs") => false,
+        Key::Function(10)
+            if mods.shift && (tx.focus_within("command-bar") || tx.focus_within("tabs")) =>
+        {
+            false
+        }
         Key::ContextMenu => {
             open_context_menu(state, None, tx);
             true
@@ -1951,6 +1975,7 @@ fn run_shortcut_action(
         SA::ZoomReset => crate::folder_views::reset_icon_size(state),
         SA::Settings => preferences::launch(state, tx, true),
         SA::Shortcuts => preferences::launch(state, tx, false),
+        SA::NewWindow => crate::windows::new_window(state),
         SA::NewTab => {
             state.new_tab();
             focus_new_tab(state, tx);
@@ -1964,6 +1989,11 @@ fn run_shortcut_action(
         SA::ReopenTab => {
             if state.reopen_closed_tab() {
                 focus_active_tab(state, tx);
+            }
+        }
+        SA::MoveTabLeft | SA::MoveTabRight => {
+            if let Some(id) = state.shell.active_tab().map(|tab| tab.id.clone()) {
+                tabs::move_one(state, &id, action == SA::MoveTabRight, tx);
             }
         }
         SA::NextTab => {
@@ -2171,11 +2201,8 @@ pub(crate) fn activate_pane(state: &mut AppState, id: u32) {
     if state.active_pane_id() == Some(pane) {
         return;
     }
-    {
-        let Some(tab) = state.workspace.active_tab_mut() else {
-            return;
-        };
-        tab.active_pane = pane;
+    if !state.workspace.focus_pane_id(pane) {
+        return;
     }
     state.cancel_results();
     for (id, files) in &mut state.files {

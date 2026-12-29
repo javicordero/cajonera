@@ -30,6 +30,7 @@ mod theme;
 mod theme_icons;
 mod throw;
 mod views;
+mod windows;
 
 fn main() {
     #[cfg(any(target_os = "linux", windows))]
@@ -40,6 +41,20 @@ fn main() {
         return;
     }
     init_tracing();
+    // Window icon (title bar, taskbar, Alt+Tab): Rune does not load the
+    // executable's icon on its own, so pass the embedded 256px product PNG
+    // before `run` opens any window.
+    if let Err(error) =
+        rune::set_app_icon(include_bytes!("../../../assets/icons/png/cajonera-256.png").as_slice())
+    {
+        eprintln!("cajonera: could not apply the application icon: {error}");
+    }
+    rune_updater::watch_boot!(explorer_app(true)).run();
+    report_launch_marks();
+}
+
+/// Each explorer owns a Rune state and event queue, even after its opener closes.
+fn explorer_app(primary: bool) -> rune::App<state::AppState> {
     let spec = rune::AppSpec::<state::AppState> {
         setup: Some(app::setup),
         poll: Some(poll::poll),
@@ -51,14 +66,6 @@ fn main() {
             app::view,
         )
     };
-    // Window icon (title bar, taskbar, Alt+Tab): Rune does not load the
-    // executable's icon on its own, so pass the embedded 256px product PNG
-    // before `run` opens any window.
-    if let Err(error) =
-        rune::set_app_icon(include_bytes!("../../../assets/icons/png/cajonera-256.png").as_slice())
-    {
-        eprintln!("cajonera: could not apply the application icon: {error}");
-    }
     let app = rune::App::new(spec)
         // Open immediately on the CPU renderer for first-frame speed, then always
         // hand over to the GPU in the background (including WARP / lavapipe on
@@ -92,44 +99,59 @@ fn main() {
             let wake = menus.clone();
             menus.update(move |state, _| {
                 state.window = Some(window.clone());
+                state.windows.register_window(window.clone());
                 state.floating_menu.bind(window, move || wake.wake());
                 state.raise_settings();
             });
         })
         .on_window_released(move |_| {
             menus_released.update(|state, _| {
+                state.windows.unregister_window();
                 state.floating_menu.parent_closed();
             });
         })
+        .on_window_event(windows::on_window_event)
         .on_focus(|state, focused, _| state.floating_menu.parent_focus_changed(focused))
-        .on_close(|state, _| state.floating_menu.parent_closed());
+        .on_modifiers(|state, mods, tx| {
+            if state
+                .tab_dock
+                .dragging
+                .is_some_and(|d| d.window == state.windows.id)
+            {
+                let copy = mods.ctrl || mods.cmd;
+                if state.tab_dock.copy != copy {
+                    state.tab_dock.copy = copy;
+                    state.windows.set_tab_drag_copy(
+                        copy,
+                        copy || state.workspace.total_tab_count() > 1,
+                        state.appearance(),
+                    );
+                    tx.instant();
+                }
+            }
+        })
+        .on_close_request(windows::request_close)
+        .on_close(windows::closed);
     // Runs once after the first frame: config, session and the thumbnail pool
     // never gate the window opening.
     let updates = handle.clone();
-    rune_updater::watch_boot!(app)
-        .on_quit(|state, _| {
-            if let Some(mut core) = state.core.take() {
-                core.shutdown();
-            }
-            state.folder_views.finish();
-            rune_updater::on_quit();
-        })
-        .on_ready(move |window| {
-            let window = window.clone();
+    app.on_quit(windows::quit).on_ready(move |window| {
+        let window = window.clone();
+        if primary {
             let updates = updates.clone();
             rune_updater::start(move || updates.update(|_, _| {}));
-            let app_for_throw = handle.clone();
-            handle.update(move |state, tx| {
-                state.window = Some(window);
-                state.throw.app = Some(app_for_throw);
-                if state.startup == state::Startup::Pending {
-                    startup::start(state);
-                    tx.request_poll();
-                }
-            });
-        })
-        .run();
-    report_launch_marks();
+        }
+        let app_for_throw = handle.clone();
+        handle.update(move |state, tx| {
+            state.window = Some(window);
+            state.windows.register(app_for_throw.clone());
+            state.throw.app = Some(app_for_throw);
+            if state.startup == state::Startup::Pending {
+                startup::start(state);
+                tx.request_poll();
+            }
+        });
+    })
 }
 
 /// Install the local log subscriber: `RUST_LOG` when set, `warn` otherwise.

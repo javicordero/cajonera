@@ -16,6 +16,7 @@ pub struct Launch {
     pub recovery: Option<JournalRecovery>,
     pub restored: bool,
     pub outcome: RestoreOutcome,
+    pub windows: Vec<cajonera_core::WindowSnapshot>,
     pub notices: Vec<String>,
     pub places: crate::views::sidebar::SidebarView,
     pub bookmarks: cajonera_core::bookmarks::BookmarkLibrary,
@@ -26,11 +27,18 @@ pub struct Launch {
     pub kdeconnect_available: bool,
 }
 
+/// Only the initial explorer reads the process session and recovers the journal.
+pub(crate) enum SessionStart {
+    Detach,
+    Restore(Box<cajonera_core::WindowSnapshot>),
+}
+
 fn load(
     home: Option<PathBuf>,
     paths: Option<Paths>,
     wake: Option<rune::Waker>,
     requested: Option<PathBuf>,
+    initial: Option<SessionStart>,
 ) -> Result<Launch, String> {
     let home = home
         .or_else(home_dir)
@@ -97,19 +105,36 @@ fn load(
         folder_views =
             cajonera_core::folder_views::FolderViewStore::new(paths.folder_views_file()).load();
         recent_files = cajonera_core::tags::RecentsStore::new(paths.recent_files_file()).load();
-        match Journal::recover(paths.state_dir()) {
-            Ok(journal) => recovery = Some(journal),
-            Err(error) => notices.push(format!("Could not read the operation journal: {error}")),
+        if initial.is_none() {
+            match Journal::recover(paths.state_dir()) {
+                Ok(journal) => recovery = Some(journal),
+                Err(error) => {
+                    notices.push(format!("Could not read the operation journal: {error}"))
+                }
+            }
+            let loaded = SessionStore::new(paths.session_file()).load();
+            if let Some(notice) = loaded.notice {
+                notices.push(notice.to_string());
+            }
+            snapshot = loaded.snapshot;
         }
-        let loaded = SessionStore::new(paths.session_file()).load();
-        if let Some(notice) = loaded.notice {
-            notices.push(notice.to_string());
-        }
-        snapshot = loaded.snapshot;
     } else {
         notices.push("Configuration directory unavailable; using defaults".into());
     }
+    match initial {
+        Some(SessionStart::Restore(window)) => {
+            mode = SessionRestoreMode::Last;
+            snapshot = Some((*window).into());
+        }
+        Some(SessionStart::Detach) => mode = SessionRestoreMode::Home,
+        None => {}
+    }
     let restored = snapshot.is_some() && matches!(mode, SessionRestoreMode::Last);
+    let windows = snapshot
+        .as_mut()
+        .filter(|_| restored)
+        .map(|session| std::mem::take(&mut session.windows))
+        .unwrap_or_default();
     let mut outcome = match snapshot {
         Some(snapshot) => session::restore(&snapshot, mode, &home),
         None => session::restore_from_toml(None, mode, &home),
@@ -136,6 +161,7 @@ fn load(
         recovery,
         restored,
         outcome,
+        windows,
         notices,
         places,
         bookmarks,
@@ -163,12 +189,18 @@ pub fn start(s: &mut AppState) {
     let home = s.home.clone();
     let paths = s.paths.clone();
     let wake = s.wake.clone();
+    let initial = s.windows.start.take();
     match rune::task::spawn_reply("cajonera-start", wake.clone(), move || {
         load(
             home,
             paths,
             wake,
-            requested_folder_from_args(std::env::args_os()),
+            if initial.is_none() {
+                requested_folder_from_args(std::env::args_os())
+            } else {
+                None
+            },
+            initial,
         )
     }) {
         Ok(job) => s.launch = Some(job),
@@ -178,6 +210,11 @@ pub fn start(s: &mut AppState) {
 
 fn failed(s: &mut AppState, error: String) {
     s.startup = Startup::Pending;
+    if !s.windows.primary()
+        && let Some(window) = &s.window
+    {
+        window.close();
+    }
     s.set_status(error.clone());
     if let Some(pane) = s.shell.panes.first_mut() {
         pane.content.state = crate::views::shell::PaneLoadState::Failed;
@@ -191,7 +228,7 @@ pub fn poll(s: &mut AppState) -> bool {
     };
     s.launch = None;
     match reply.unwrap_or_else(|e| Err(e.to_string())) {
-        Ok(data) => crate::poll::install(s, data),
+        Ok(data) => crate::windows::loaded(s, data),
         Err(error) => failed(s, error),
     }
     true
@@ -199,7 +236,7 @@ pub fn poll(s: &mut AppState) -> bool {
 
 #[cfg(test)]
 pub fn load_fixture(s: &AppState) -> Launch {
-    load(s.home.clone(), s.paths.clone(), None, None).unwrap()
+    load(s.home.clone(), s.paths.clone(), None, None, None).unwrap()
 }
 
 // %f / %1 supplies one absolute local path (or a file:// URI). Skip macOS

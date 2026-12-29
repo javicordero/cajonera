@@ -417,54 +417,63 @@ pub fn settle(s: &mut AppState) -> bool {
     match result.unwrap_or_else(|e| Err(e.to_string())) {
         Err(error) => s.push_toast(ToastLevel::Error, error),
         Ok(file) => {
-            let config = file.config();
-            i18n::init(Some(config.general.language.name()));
-            // Saving an unrelated setting must preserve the session's zoom and spacing.
-            let previous = s.config.as_ref().map(|old| &old.config().appearance);
-            let density_changed =
-                previous.is_none_or(|a| a.file_density != config.appearance.file_density);
-            let zoom_changed = previous.is_none_or(|a| a.icon_size != config.appearance.icon_size);
-            let folders_first_changed =
-                previous.is_some_and(|a| a.folders_first != config.appearance.folders_first);
-            if density_changed {
-                s.set_file_density(config.appearance.file_density);
-            }
-            if zoom_changed {
-                s.set_icon_size(config.appearance.icon_size);
-            }
-            s.recursive_search = config.search.recursive_default;
-            let hidden = config.appearance.show_hidden;
-            let folders_first = config.appearance.folders_first;
-            s.config = Some(file);
-            s.sync_keymap();
-            crate::poll::apply_theme(s);
-            let appearance = s.appearance();
-            for files in s.files.values_mut() {
-                files.set_appearance(appearance);
-            }
-            s.shell.localize_sidebar();
-            super::tags::rebuild_sections(s);
-            if folders_first_changed
-                && let Some(pane) = s.active_pane_id()
-                && let Some(current) = s.pane(pane).map(|p| p.dir.sort)
-            {
-                s.request_sort(
-                    pane,
-                    cajonera_core::SortSpec {
-                        dirs_first: folders_first,
-                        ..current
-                    },
-                );
-            }
-            if hidden != s.show_hidden {
-                s.set_show_hidden(hidden);
-            } else {
-                s.sync_shell();
-            }
+            apply_saved_config(s, file);
             s.push_toast(ToastLevel::Success, t("settings.saved"));
         }
     }
     true
+}
+
+pub(crate) fn apply_saved_config(s: &mut AppState, file: cajonera_core::config::ConfigFile) {
+    let config = file.config();
+    i18n::init(Some(config.general.language.name()));
+    // Saving an unrelated setting must preserve the session's zoom and spacing.
+    let previous = s.config.as_ref().map(|old| &old.config().appearance);
+    let density_changed = previous.is_none_or(|a| a.file_density != config.appearance.file_density);
+    let zoom_changed = previous.is_none_or(|a| a.icon_size != config.appearance.icon_size);
+    let folders_first_changed =
+        previous.is_some_and(|a| a.folders_first != config.appearance.folders_first);
+    let hidden_changed = previous.is_none_or(|a| a.show_hidden != config.appearance.show_hidden);
+    if density_changed {
+        s.set_file_density(config.appearance.file_density);
+    }
+    if zoom_changed {
+        s.set_icon_size(config.appearance.icon_size);
+    }
+    if s.config
+        .as_ref()
+        .is_none_or(|old| old.config().search.recursive_default != config.search.recursive_default)
+    {
+        s.recursive_search = config.search.recursive_default;
+    }
+    let hidden = config.appearance.show_hidden;
+    let folders_first = config.appearance.folders_first;
+    s.config = Some(file);
+    s.sync_keymap();
+    crate::poll::apply_theme(s);
+    let appearance = s.appearance();
+    for files in s.files.values_mut() {
+        files.set_appearance(appearance);
+    }
+    s.shell.localize_sidebar();
+    super::tags::rebuild_sections(s);
+    if folders_first_changed
+        && let Some(pane) = s.active_pane_id()
+        && let Some(current) = s.pane(pane).map(|p| p.dir.sort)
+    {
+        s.request_sort(
+            pane,
+            cajonera_core::SortSpec {
+                dirs_first: folders_first,
+                ..current
+            },
+        );
+    }
+    if hidden_changed && hidden != s.show_hidden {
+        s.set_show_hidden(hidden);
+    } else {
+        s.sync_shell();
+    }
 }
 
 fn pick_language(s: &mut AppState, index: usize) {
@@ -1054,7 +1063,7 @@ fn updates_group(
         )
         .on_press(|s: &mut AppState, tx: &mut Tx| {
             // Checked again here: an operation may have started since the last frame.
-            if s.ops.is_empty() && rune_updater::restart() {
+            if s.windows.can_restart() && rune_updater::restart() {
                 tx.quit();
             }
         })
@@ -2493,7 +2502,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     &section_title,
                     rune_updater::status(),
                     rune_updater::ready().map(|version| version.to_string()),
-                    s.ops.is_empty(),
+                    s.windows.can_restart(),
                 ),
             };
 

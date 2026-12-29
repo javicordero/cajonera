@@ -313,7 +313,7 @@ mod tests {
         let en_keys: BTreeSet<&String> = en.keys().collect();
         assert_eq!(
             en.len(),
-            1107,
+            1119,
             "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, toolbar editor, photos and columns views, color theme, window opacity, drawer, updates, undo history, journal recovery, folder view, home page, shortcut editor, context menu search, click mode, trash confirmation, tag management, quick-open and structured filter keys"
         );
         for key in en.keys() {
@@ -402,6 +402,17 @@ mod tests {
             "search.open",
             "search.placeholder",
             "tabs.close",
+            "tabs.copied",
+            "tabs.detach",
+            "tabs.window_failed",
+            "tabs.dock_down",
+            "tabs.dock_right",
+            "tabs.docked",
+            "tabs.drag.copy_hint",
+            "tabs.drag.move_hint",
+            "tabs.move_left",
+            "tabs.move_right",
+            "tabs.moved",
             "tabs.new",
             "tabs.next",
             "tabs.previous",

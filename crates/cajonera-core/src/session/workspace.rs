@@ -1,5 +1,6 @@
-//! Live tab/pane workspace: tab operations and a recursive multi-pane split tree
-//! (up to [`MAX_PANES_PER_TAB`] panes per tab).
+//! Live tab/pane workspace: a recursive multi-pane split tree (up to
+//! [`MAX_PANES_PER_TAB`] split panels per window) where each panel holds its own
+//! independent tab strip.
 //!
 //! The workspace owns the layout only. Directory contents live in `PaneState.dir` and are
 //! filled by the listing layer; this module never reads a directory.
@@ -10,17 +11,17 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::config::SavedLayoutNode;
-use crate::ids::{Generation, PaneId, TabId};
+use crate::ids::{Generation, GroupId, PaneId, TabId};
 use crate::model::{
-    DirStats, DirectoryModel, ListingState, NavigationState, PaneNode, PaneSnapshot, PaneState,
-    SortSpec, SplitAxis, TabSnapshot, TabState, ViewMode,
+    DirStats, DirectoryModel, ListingState, NavigationState, PaneGroup, PaneNode, PaneState,
+    SortSpec, SplitAxis, TabLeafSnapshot, TabState, ViewMode,
 };
 use crate::nav::{Location, nearest_existing_dir, normalize_path};
 
-use super::restore::{RestoreIssue, restore_tab};
-use super::snapshot::tab_snapshot;
+use super::restore::{RestoreIssue, restore_tab_leaf};
+use super::snapshot::tab_leaf_snapshot;
 
-/// Maximum number of panes a single tab can hold.
+/// Maximum number of split panels a single window can hold.
 pub const MAX_PANES_PER_TAB: usize = 4;
 /// Maximum number of closed tabs kept in memory for reopening during a session.
 pub const MAX_CLOSED_TABS: usize = 20;
@@ -28,19 +29,41 @@ pub const MIN_SPLIT_RATIO: f32 = 0.1;
 pub const MAX_SPLIT_RATIO: f32 = 0.9;
 pub const DEFAULT_SPLIT_RATIO: f32 = 0.5;
 
-/// Built-in multi-pane layout presets for a tab.
+/// Side of a panel (or outer workspace edge) where a dragged tab can dock to create a split.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DockSide {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl DockSide {
+    pub const fn axis(self) -> SplitAxis {
+        match self {
+            Self::Left | Self::Right => SplitAxis::Horizontal,
+            Self::Top | Self::Bottom => SplitAxis::Vertical,
+        }
+    }
+
+    pub const fn places_first(self) -> bool {
+        matches!(self, Self::Left | Self::Top)
+    }
+}
+
+/// Built-in multi-pane layout presets for a window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LayoutPreset {
-    /// One full-size pane.
+    /// One full-size panel.
     Single,
-    /// Two panes side by side (vertical divider).
+    /// Two panels side by side (vertical divider).
     DualVertical,
-    /// Two panes stacked (horizontal divider).
+    /// Two panels stacked (horizontal divider).
     DualHorizontal,
-    /// Three panes: one large left pane and two stacked on the right.
+    /// Three panels: one large left panel and two stacked on the right.
     ThreePanes,
-    /// Four panes arranged in a 2×2 grid.
+    /// Four panels arranged in a 2×2 grid.
     QuadGrid,
 }
 
@@ -54,7 +77,7 @@ impl LayoutPreset {
         Self::QuadGrid,
     ];
 
-    /// Number of leaf panes in this preset.
+    /// Number of leaf panels in this preset.
     pub const fn pane_count(self) -> usize {
         match self {
             Self::Single => 1,
@@ -64,7 +87,7 @@ impl LayoutPreset {
         }
     }
 
-    /// Detect which preset matches a live pane tree's structure, if any.
+    /// Detect which preset matches a live panel tree's structure, if any.
     pub fn detect(node: &PaneNode) -> Option<Self> {
         match node {
             PaneNode::Leaf(_) => Some(Self::Single),
@@ -134,9 +157,9 @@ impl LayoutPreset {
 pub enum WorkspaceError {
     #[error("no active tab")]
     NoActiveTab,
-    #[error("a tab can hold at most {MAX_PANES_PER_TAB} panes")]
+    #[error("a window can hold at most {MAX_PANES_PER_TAB} panes")]
     PaneLimit,
-    #[error("pane {0:?} is not part of the active tab")]
+    #[error("pane {0:?} is not part of the workspace")]
     PaneNotFound(PaneId),
 }
 
@@ -149,57 +172,204 @@ pub fn clamp_ratio(ratio: f32) -> f32 {
     }
 }
 
-/// Pane ids in depth-first (visual) order.
-pub fn pane_leaves(node: &PaneNode) -> Vec<PaneId> {
+/// Group ids in depth-first (visual) order.
+pub fn group_leaves(node: &PaneNode) -> Vec<GroupId> {
     let mut leaves = Vec::new();
-    collect_leaves(node, &mut leaves);
+    collect_group_leaves(node, &mut leaves);
     leaves
 }
 
-fn collect_leaves(node: &PaneNode, out: &mut Vec<PaneId>) {
+fn collect_group_leaves(node: &PaneNode, out: &mut Vec<GroupId>) {
     match node {
-        PaneNode::Leaf(pane) => out.push(pane.id),
+        PaneNode::Leaf(group) => out.push(group.id),
         PaneNode::Split { first, second, .. } => {
-            collect_leaves(first, out);
-            collect_leaves(second, out);
+            collect_group_leaves(first, out);
+            collect_group_leaves(second, out);
         }
     }
 }
 
-fn collect_pane_states(node: &PaneNode, out: &mut Vec<PaneState>) {
+/// Visible active pane ids (one per leaf panel) in depth-first (visual) order.
+pub fn pane_leaves(node: &PaneNode) -> Vec<PaneId> {
+    let mut leaves = Vec::new();
+    collect_active_pane_leaves(node, &mut leaves);
+    leaves
+}
+
+fn collect_active_pane_leaves(node: &PaneNode, out: &mut Vec<PaneId>) {
     match node {
-        PaneNode::Leaf(pane) => out.push(pane.as_ref().clone()),
+        PaneNode::Leaf(group) => {
+            if let Some(id) = group.active_pane_id() {
+                out.push(id);
+            }
+        }
         PaneNode::Split { first, second, .. } => {
-            collect_pane_states(first, out);
-            collect_pane_states(second, out);
+            collect_active_pane_leaves(first, out);
+            collect_active_pane_leaves(second, out);
         }
     }
 }
 
-fn split_leaf_in_place(
+fn collect_groups<'a>(node: &'a PaneNode, out: &mut Vec<&'a PaneGroup>) {
+    match node {
+        PaneNode::Leaf(group) => out.push(group.as_ref()),
+        PaneNode::Split { first, second, .. } => {
+            collect_groups(first, out);
+            collect_groups(second, out);
+        }
+    }
+}
+
+fn collect_groups_owned(node: PaneNode, out: &mut Vec<PaneGroup>) {
+    match node {
+        PaneNode::Leaf(group) => out.push(*group),
+        PaneNode::Split { first, second, .. } => {
+            collect_groups_owned(*first, out);
+            collect_groups_owned(*second, out);
+        }
+    }
+}
+
+fn collect_all_pane_ids(node: &PaneNode, out: &mut Vec<PaneId>) {
+    match node {
+        PaneNode::Leaf(group) => {
+            for tab in &group.tabs {
+                out.push(tab.pane.id);
+            }
+        }
+        PaneNode::Split { first, second, .. } => {
+            collect_all_pane_ids(first, out);
+            collect_all_pane_ids(second, out);
+        }
+    }
+}
+
+/// Number of leaf panels in a split tree.
+pub fn pane_count(node: &PaneNode) -> usize {
+    match node {
+        PaneNode::Leaf(_) => 1,
+        PaneNode::Split { first, second, .. } => pane_count(first) + pane_count(second),
+    }
+}
+
+pub(crate) fn contains_group(node: &PaneNode, id: GroupId) -> bool {
+    match node {
+        PaneNode::Leaf(group) => group.id == id,
+        PaneNode::Split { first, second, .. } => {
+            contains_group(first, id) || contains_group(second, id)
+        }
+    }
+}
+
+pub(crate) fn find_group(node: &PaneNode, id: GroupId) -> Option<&PaneGroup> {
+    match node {
+        PaneNode::Leaf(group) => (group.id == id).then_some(group.as_ref()),
+        PaneNode::Split { first, second, .. } => {
+            find_group(first, id).or_else(|| find_group(second, id))
+        }
+    }
+}
+
+pub(crate) fn find_group_mut(node: &mut PaneNode, id: GroupId) -> Option<&mut PaneGroup> {
+    match node {
+        PaneNode::Leaf(group) => (group.id == id).then_some(group.as_mut()),
+        PaneNode::Split { first, second, .. } => {
+            if let Some(group) = find_group_mut(first, id) {
+                Some(group)
+            } else {
+                find_group_mut(second, id)
+            }
+        }
+    }
+}
+
+pub(crate) fn find_pane(node: &PaneNode, id: PaneId) -> Option<&PaneState> {
+    match node {
+        PaneNode::Leaf(group) => group
+            .tabs
+            .iter()
+            .find(|tab| tab.pane.id == id)
+            .map(|tab| &tab.pane),
+        PaneNode::Split { first, second, .. } => {
+            find_pane(first, id).or_else(|| find_pane(second, id))
+        }
+    }
+}
+
+pub(crate) fn find_pane_mut(node: &mut PaneNode, id: PaneId) -> Option<&mut PaneState> {
+    match node {
+        PaneNode::Leaf(group) => group
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.pane.id == id)
+            .map(|tab| &mut tab.pane),
+        PaneNode::Split { first, second, .. } => {
+            if let Some(pane) = find_pane_mut(first, id) {
+                Some(pane)
+            } else {
+                find_pane_mut(second, id)
+            }
+        }
+    }
+}
+
+pub(crate) fn find_tab(node: &PaneNode, id: TabId) -> Option<(GroupId, usize, &TabState)> {
+    match node {
+        PaneNode::Leaf(group) => group
+            .tabs
+            .iter()
+            .enumerate()
+            .find(|(_, tab)| tab.id == id)
+            .map(|(index, tab)| (group.id, index, tab)),
+        PaneNode::Split { first, second, .. } => {
+            find_tab(first, id).or_else(|| find_tab(second, id))
+        }
+    }
+}
+
+pub(crate) fn find_group_for_pane(node: &PaneNode, id: PaneId) -> Option<(GroupId, usize)> {
+    match node {
+        PaneNode::Leaf(group) => group
+            .tabs
+            .iter()
+            .position(|tab| tab.pane.id == id)
+            .map(|index| (group.id, index)),
+        PaneNode::Split { first, second, .. } => {
+            find_group_for_pane(first, id).or_else(|| find_group_for_pane(second, id))
+        }
+    }
+}
+
+fn split_group_on_side(
     node: &mut PaneNode,
-    target: PaneId,
-    axis: SplitAxis,
+    target: GroupId,
+    side: DockSide,
     ratio: f32,
-    new_pane: PaneState,
+    new_group: PaneGroup,
 ) -> bool {
     match node {
-        PaneNode::Leaf(pane) if pane.id == target => {
-            let old = pane.as_ref().clone();
+        PaneNode::Leaf(group) if group.id == target => {
+            let old = PaneNode::Leaf(Box::new(group.as_ref().clone()));
+            let incoming = PaneNode::Leaf(Box::new(new_group));
+            let (first, second) = if side.places_first() {
+                (incoming, old)
+            } else {
+                (old, incoming)
+            };
             *node = PaneNode::Split {
-                axis,
+                axis: side.axis(),
                 ratio,
-                first: Box::new(PaneNode::Leaf(Box::new(old))),
-                second: Box::new(PaneNode::Leaf(Box::new(new_pane))),
+                first: Box::new(first),
+                second: Box::new(second),
             };
             true
         }
         PaneNode::Leaf(_) => false,
         PaneNode::Split { first, second, .. } => {
-            if contains_pane(first, target) {
-                split_leaf_in_place(first, target, axis, ratio, new_pane)
-            } else if contains_pane(second, target) {
-                split_leaf_in_place(second, target, axis, ratio, new_pane)
+            if contains_group(first, target) {
+                split_group_on_side(first, target, side, ratio, new_group)
+            } else if contains_group(second, target) {
+                split_group_on_side(second, target, side, ratio, new_group)
             } else {
                 false
             }
@@ -207,19 +377,33 @@ fn split_leaf_in_place(
     }
 }
 
-fn collapse_parent_split(node: &mut PaneNode, target: PaneId) -> bool {
+fn split_group_in_place(
+    node: &mut PaneNode,
+    target: GroupId,
+    axis: SplitAxis,
+    ratio: f32,
+    new_group: PaneGroup,
+) -> bool {
+    let side = match axis {
+        SplitAxis::Horizontal => DockSide::Right,
+        SplitAxis::Vertical => DockSide::Bottom,
+    };
+    split_group_on_side(node, target, side, ratio, new_group)
+}
+
+fn collapse_parent_split(node: &mut PaneNode, target: GroupId) -> bool {
     match node {
         PaneNode::Leaf(_) => false,
         PaneNode::Split { first, second, .. } => {
-            if matches!(first.as_ref(), PaneNode::Leaf(pane) if pane.id == target) {
+            if matches!(first.as_ref(), PaneNode::Leaf(group) if group.id == target) {
                 *node = first.as_ref().clone();
                 true
-            } else if matches!(second.as_ref(), PaneNode::Leaf(pane) if pane.id == target) {
+            } else if matches!(second.as_ref(), PaneNode::Leaf(group) if group.id == target) {
                 *node = second.as_ref().clone();
                 true
-            } else if contains_pane(first, target) {
+            } else if contains_group(first, target) {
                 collapse_parent_split(first, target)
-            } else if contains_pane(second, target) {
+            } else if contains_group(second, target) {
                 collapse_parent_split(second, target)
             } else {
                 false
@@ -228,24 +412,32 @@ fn collapse_parent_split(node: &mut PaneNode, target: PaneId) -> bool {
     }
 }
 
-fn remove_pane_keep_sibling(node: &mut PaneNode, target: PaneId) -> Option<PaneId> {
+fn remove_group_keep_sibling(node: &mut PaneNode, target: GroupId) -> Option<(PaneGroup, GroupId)> {
     match node {
         PaneNode::Leaf(_) => None,
         PaneNode::Split { first, second, .. } => {
-            if matches!(first.as_ref(), PaneNode::Leaf(pane) if pane.id == target) {
+            if matches!(first.as_ref(), PaneNode::Leaf(group) if group.id == target) {
+                let removed = match first.as_ref() {
+                    PaneNode::Leaf(group) => group.as_ref().clone(),
+                    PaneNode::Split { .. } => unreachable!(),
+                };
                 let sibling = second.as_ref().clone();
-                let focus = pane_leaves(&sibling).first().copied()?;
+                let focus = group_leaves(&sibling).first().copied()?;
                 *node = sibling;
-                Some(focus)
-            } else if matches!(second.as_ref(), PaneNode::Leaf(pane) if pane.id == target) {
+                Some((removed, focus))
+            } else if matches!(second.as_ref(), PaneNode::Leaf(group) if group.id == target) {
+                let removed = match second.as_ref() {
+                    PaneNode::Leaf(group) => group.as_ref().clone(),
+                    PaneNode::Split { .. } => unreachable!(),
+                };
                 let sibling = first.as_ref().clone();
-                let focus = pane_leaves(&sibling).first().copied()?;
+                let focus = group_leaves(&sibling).first().copied()?;
                 *node = sibling;
-                Some(focus)
-            } else if contains_pane(first, target) {
-                remove_pane_keep_sibling(first, target)
-            } else if contains_pane(second, target) {
-                remove_pane_keep_sibling(second, target)
+                Some((removed, focus))
+            } else if contains_group(first, target) {
+                remove_group_keep_sibling(first, target)
+            } else if contains_group(second, target) {
+                remove_group_keep_sibling(second, target)
             } else {
                 None
             }
@@ -253,29 +445,29 @@ fn remove_pane_keep_sibling(node: &mut PaneNode, target: PaneId) -> Option<PaneI
     }
 }
 
-fn swap_leaves(
+fn swap_group_leaves(
     node: &mut PaneNode,
-    id_a: PaneId,
-    replacement_for_a: &PaneState,
-    id_b: PaneId,
-    replacement_for_b: &PaneState,
+    id_a: GroupId,
+    replacement_for_a: &PaneGroup,
+    id_b: GroupId,
+    replacement_for_b: &PaneGroup,
 ) {
     match node {
-        PaneNode::Leaf(pane) => {
-            if pane.id == id_a {
-                **pane = replacement_for_a.clone();
-            } else if pane.id == id_b {
-                **pane = replacement_for_b.clone();
+        PaneNode::Leaf(group) => {
+            if group.id == id_a {
+                **group = replacement_for_a.clone();
+            } else if group.id == id_b {
+                **group = replacement_for_b.clone();
             }
         }
         PaneNode::Split { first, second, .. } => {
-            swap_leaves(first, id_a, replacement_for_a, id_b, replacement_for_b);
-            swap_leaves(second, id_a, replacement_for_a, id_b, replacement_for_b);
+            swap_group_leaves(first, id_a, replacement_for_a, id_b, replacement_for_b);
+            swap_group_leaves(second, id_a, replacement_for_a, id_b, replacement_for_b);
         }
     }
 }
 
-fn toggle_parent_split_axis(node: &mut PaneNode, target: PaneId) -> Option<SplitAxis> {
+fn toggle_parent_split_axis(node: &mut PaneNode, target: GroupId) -> Option<SplitAxis> {
     match node {
         PaneNode::Leaf(_) => None,
         PaneNode::Split {
@@ -284,55 +476,20 @@ fn toggle_parent_split_axis(node: &mut PaneNode, target: PaneId) -> Option<Split
             second,
             ..
         } => {
-            let direct_child = matches!(first.as_ref(), PaneNode::Leaf(pane) if pane.id == target)
-                || matches!(second.as_ref(), PaneNode::Leaf(pane) if pane.id == target);
+            let direct_child = matches!(first.as_ref(), PaneNode::Leaf(group) if group.id == target)
+                || matches!(second.as_ref(), PaneNode::Leaf(group) if group.id == target);
             if direct_child {
                 *axis = match *axis {
                     SplitAxis::Horizontal => SplitAxis::Vertical,
                     SplitAxis::Vertical => SplitAxis::Horizontal,
                 };
                 Some(*axis)
-            } else if contains_pane(first, target) {
+            } else if contains_group(first, target) {
                 toggle_parent_split_axis(first, target)
-            } else if contains_pane(second, target) {
+            } else if contains_group(second, target) {
                 toggle_parent_split_axis(second, target)
             } else {
                 None
-            }
-        }
-    }
-}
-
-pub fn pane_count(node: &PaneNode) -> usize {
-    pane_leaves(node).len()
-}
-
-pub(crate) fn contains_pane(node: &PaneNode, id: PaneId) -> bool {
-    match node {
-        PaneNode::Leaf(pane) => pane.id == id,
-        PaneNode::Split { first, second, .. } => {
-            contains_pane(first, id) || contains_pane(second, id)
-        }
-    }
-}
-
-pub(crate) fn find_pane(node: &PaneNode, id: PaneId) -> Option<&PaneState> {
-    match node {
-        PaneNode::Leaf(pane) => (pane.id == id).then(|| pane.as_ref()),
-        PaneNode::Split { first, second, .. } => {
-            find_pane(first, id).or_else(|| find_pane(second, id))
-        }
-    }
-}
-
-fn find_pane_mut(node: &mut PaneNode, id: PaneId) -> Option<&mut PaneState> {
-    match node {
-        PaneNode::Leaf(pane) => (pane.id == id).then(|| pane.as_mut()),
-        PaneNode::Split { first, second, .. } => {
-            if let Some(pane) = find_pane_mut(first, id) {
-                Some(pane)
-            } else {
-                find_pane_mut(second, id)
             }
         }
     }
@@ -379,23 +536,15 @@ pub(crate) fn new_pane(id: PaneId, location: impl Into<Location>, view: ViewMode
     }
 }
 
-fn collect_snapshot_paths<'a>(node: &'a PaneSnapshot, out: &mut Vec<&'a Path>) {
-    match node {
-        PaneSnapshot::Leaf(leaf) => out.push(leaf.path.as_path()),
-        PaneSnapshot::Split { first, second, .. } => {
-            collect_snapshot_paths(first, out);
-            collect_snapshot_paths(second, out);
-        }
-    }
-}
-
 /// A tab closed during the current session, kept in memory so it can be reopened.
 #[derive(Clone, Debug)]
 pub struct ClosedTab {
+    /// Group where the tab lived right before it was closed.
+    pub group: GroupId,
     /// Strip index where the tab lived right before it was closed.
     pub index: usize,
-    /// Layout, pane paths, view modes, sort flags and active pane index.
-    pub snapshot: TabSnapshot,
+    /// Pane path, view mode, sort flags and hidden flag.
+    pub snapshot: TabLeafSnapshot,
 }
 
 impl ClosedTab {
@@ -404,23 +553,19 @@ impl ClosedTab {
         &self.snapshot.title
     }
 
-    /// Active pane path of the closed tab, if it has one. The home page has none.
+    /// Path of the closed tab, if it has one. The home page has none.
     pub fn active_path(&self) -> Option<&Path> {
-        let mut paths = Vec::new();
-        collect_snapshot_paths(&self.snapshot.root, &mut paths);
-        paths
-            .get(self.snapshot.active_pane)
-            .or_else(|| paths.first())
-            .copied()
-            .filter(|path| !path.as_os_str().is_empty())
+        (!self.snapshot.pane.home && !self.snapshot.pane.path.as_os_str().is_empty())
+            .then_some(self.snapshot.pane.path.as_path())
     }
 }
 
-/// Tabs and panes of one window.
+/// Split panels and per-panel tabs of one window.
 #[derive(Clone, Debug)]
 pub struct Workspace {
-    tabs: Vec<TabState>,
-    active_tab: usize,
+    root: Option<PaneNode>,
+    active_group: GroupId,
+    next_group_id: u32,
     next_tab_id: u32,
     next_pane_id: u32,
     closed_tabs: Vec<ClosedTab>,
@@ -435,35 +580,73 @@ impl Default for Workspace {
 impl Workspace {
     pub fn new() -> Self {
         Self {
-            tabs: Vec::new(),
-            active_tab: 0,
+            root: None,
+            active_group: GroupId(0),
+            next_group_id: 1,
             next_tab_id: 1,
             next_pane_id: 1,
             closed_tabs: Vec::new(),
         }
     }
 
-    /// Builds a workspace from already constructed tabs (used by session restore).
-    pub fn from_tabs(tabs: Vec<TabState>, active_tab: usize) -> Self {
-        let max_tab = tabs.iter().map(|tab| tab.id.0).max().unwrap_or(0);
-        let max_pane = tabs
-            .iter()
-            .flat_map(|tab| pane_leaves(&tab.root))
-            .map(|id| id.0)
-            .max()
-            .unwrap_or(0);
-        let active_tab = if tabs.is_empty() {
-            0
+    /// Builds a workspace from a split tree of already constructed pane groups
+    /// (used by session restore).
+    pub fn from_root(mut root: PaneNode, active_group: GroupId) -> Self {
+        let mut max_group = 0u32;
+        let mut max_tab = 0u32;
+        let mut max_pane = 0u32;
+        fn scan(node: &mut PaneNode, max_group: &mut u32, max_tab: &mut u32, max_pane: &mut u32) {
+            match node {
+                PaneNode::Leaf(group) => {
+                    *max_group = (*max_group).max(group.id.0);
+                    if !group.tabs.is_empty() {
+                        group.active_tab = group.active_tab.min(group.tabs.len() - 1);
+                    } else {
+                        group.active_tab = 0;
+                    }
+                    for tab in &group.tabs {
+                        *max_tab = (*max_tab).max(tab.id.0);
+                        *max_pane = (*max_pane).max(tab.pane.id.0);
+                    }
+                }
+                PaneNode::Split { first, second, .. } => {
+                    scan(first, max_group, max_tab, max_pane);
+                    scan(second, max_group, max_tab, max_pane);
+                }
+            }
+        }
+        scan(&mut root, &mut max_group, &mut max_tab, &mut max_pane);
+        let active_group = if contains_group(&root, active_group) {
+            active_group
         } else {
-            active_tab.min(tabs.len() - 1)
+            group_leaves(&root).first().copied().unwrap_or(GroupId(1))
         };
         Self {
-            tabs,
-            active_tab,
+            root: Some(root),
+            active_group,
+            next_group_id: max_group.saturating_add(1),
             next_tab_id: max_tab.saturating_add(1),
             next_pane_id: max_pane.saturating_add(1),
             closed_tabs: Vec::new(),
         }
+    }
+
+    /// Builds a single-panel workspace from already constructed tabs.
+    pub fn from_tabs(tabs: Vec<TabState>, active_tab: usize) -> Self {
+        if tabs.is_empty() {
+            return Self::new();
+        }
+        let active_tab = active_tab.min(tabs.len() - 1);
+        let group = PaneGroup {
+            id: GroupId(1),
+            tabs,
+            active_tab,
+        };
+        Self::from_root(PaneNode::Leaf(Box::new(group)), GroupId(1))
+    }
+
+    pub fn root(&self) -> Option<&PaneNode> {
+        self.root.as_ref()
     }
 
     /// Closed tabs kept in memory for this session, most recently closed first.
@@ -476,47 +659,134 @@ impl Workspace {
         !self.closed_tabs.is_empty()
     }
 
-    pub fn tabs(&self) -> &[TabState] {
-        &self.tabs
-    }
-
-    pub fn tab_count(&self) -> usize {
-        self.tabs.len()
-    }
-
     pub fn is_empty(&self) -> bool {
-        self.tabs.is_empty()
+        self.root.is_none()
     }
 
+    /// Number of split panels currently in the window.
+    pub fn group_count(&self) -> usize {
+        self.root.as_ref().map_or(0, pane_count)
+    }
+
+    /// All split panels in depth-first (visual) order.
+    pub fn groups(&self) -> Vec<&PaneGroup> {
+        let mut out = Vec::new();
+        if let Some(root) = &self.root {
+            collect_groups(root, &mut out);
+        }
+        out
+    }
+
+    pub fn active_group_id(&self) -> Option<GroupId> {
+        self.root.as_ref().map(|_| self.active_group)
+    }
+
+    pub fn active_group(&self) -> Option<&PaneGroup> {
+        let root = self.root.as_ref()?;
+        find_group(root, self.active_group)
+    }
+
+    pub fn active_group_mut(&mut self) -> Option<&mut PaneGroup> {
+        let active = self.active_group;
+        let root = self.root.as_mut()?;
+        find_group_mut(root, active)
+    }
+
+    pub fn group(&self, id: GroupId) -> Option<&PaneGroup> {
+        self.root.as_ref().and_then(|root| find_group(root, id))
+    }
+
+    pub fn group_mut(&mut self, id: GroupId) -> Option<&mut PaneGroup> {
+        self.root.as_mut().and_then(|root| find_group_mut(root, id))
+    }
+
+    /// Tabs of the active panel.
+    pub fn tabs(&self) -> &[TabState] {
+        self.active_group()
+            .map_or(&[], |group| group.tabs.as_slice())
+    }
+
+    /// Number of tabs in the active panel.
+    pub fn tab_count(&self) -> usize {
+        self.active_group().map_or(0, |group| group.tabs.len())
+    }
+
+    /// Total number of tabs across every panel in the window.
+    pub fn total_tab_count(&self) -> usize {
+        self.groups().iter().map(|group| group.tabs.len()).sum()
+    }
+
+    /// Active tab index within the active panel.
     pub fn active_index(&self) -> usize {
-        self.active_tab
+        self.active_group().map_or(0, |group| group.active_tab)
     }
 
     pub fn active_tab(&self) -> Option<&TabState> {
-        self.tabs.get(self.active_tab)
+        self.active_group()?.active_tab()
     }
 
     pub fn active_tab_mut(&mut self) -> Option<&mut TabState> {
-        self.tabs.get_mut(self.active_tab)
+        self.active_group_mut()?.active_tab_mut()
     }
 
     pub fn tab(&self, index: usize) -> Option<&TabState> {
-        self.tabs.get(index)
+        self.active_group()?.tabs.get(index)
     }
 
     pub fn tab_mut(&mut self, index: usize) -> Option<&mut TabState> {
-        self.tabs.get_mut(index)
+        self.active_group_mut()?.tabs.get_mut(index)
+    }
+
+    /// Locate a tab anywhere in the window.
+    pub fn find_tab(&self, id: TabId) -> Option<(GroupId, usize, &TabState)> {
+        self.root.as_ref().and_then(|root| find_tab(root, id))
+    }
+
+    /// Whether `id` is currently the active (visible) tab of its owning panel.
+    pub fn is_tab_visible(&self, id: TabId) -> bool {
+        let Some((group_id, index, _)) = self.find_tab(id) else {
+            return false;
+        };
+        self.group(group_id)
+            .is_some_and(|group| group.active_tab == index)
     }
 
     pub fn active_pane(&self) -> Option<&PaneState> {
-        let tab = self.active_tab()?;
-        find_pane(&tab.root, tab.active_pane)
+        self.active_group()?.active_pane()
     }
 
     pub fn active_pane_mut(&mut self) -> Option<&mut PaneState> {
-        let tab = self.tabs.get_mut(self.active_tab)?;
-        let active = tab.active_pane;
-        find_pane_mut(&mut tab.root, active)
+        self.active_group_mut()?.active_pane_mut()
+    }
+
+    /// One pane of any tab in any panel.
+    pub fn pane(&self, id: PaneId) -> Option<&PaneState> {
+        self.root.as_ref().and_then(|root| find_pane(root, id))
+    }
+
+    /// One pane of any tab in any panel, mutably.
+    pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut PaneState> {
+        self.root.as_mut().and_then(|root| find_pane_mut(root, id))
+    }
+
+    /// Every pane id currently alive across all tabs and panels.
+    pub fn all_pane_ids(&self) -> Vec<PaneId> {
+        let mut out = Vec::new();
+        if let Some(root) = &self.root {
+            collect_all_pane_ids(root, &mut out);
+        }
+        out
+    }
+
+    /// Visible active panes (one per split panel) in depth-first visual order.
+    pub fn visible_panes(&self) -> Vec<PaneId> {
+        self.root.as_ref().map_or_else(Vec::new, pane_leaves)
+    }
+
+    fn alloc_group_id(&mut self) -> GroupId {
+        let id = GroupId(self.next_group_id);
+        self.next_group_id = self.next_group_id.saturating_add(1);
+        id
     }
 
     fn alloc_tab_id(&mut self) -> TabId {
@@ -531,91 +801,190 @@ impl Workspace {
         id
     }
 
-    /// Opens a single-pane tab at `location` and activates it.
-    pub fn open_tab(&mut self, location: impl Into<Location>, view: ViewMode) -> TabId {
+    fn make_tab(&mut self, location: impl Into<Location>, view: ViewMode) -> TabState {
         let pane_id = self.alloc_pane_id();
         let tab_id = self.alloc_tab_id();
         let pane = new_pane(pane_id, location, view);
-        let tab = TabState {
+        TabState {
             id: tab_id,
             title: tab_title(&pane.nav.current),
-            root: PaneNode::Leaf(Box::new(pane)),
-            active_pane: pane_id,
-        };
-        self.tabs.push(tab);
-        self.active_tab = self.tabs.len() - 1;
+            pane,
+        }
+    }
+
+    /// Opens a tab at `location` in the active panel (creating the first panel if empty)
+    /// and activates it.
+    pub fn open_tab(&mut self, location: impl Into<Location>, view: ViewMode) -> TabId {
+        let tab = self.make_tab(location, view);
+        let tab_id = tab.id;
+        if let Some(group) = self.active_group_mut() {
+            group.tabs.push(tab);
+            group.active_tab = group.tabs.len() - 1;
+        } else {
+            let group_id = self.alloc_group_id();
+            let group = PaneGroup {
+                id: group_id,
+                tabs: vec![tab],
+                active_tab: 0,
+            };
+            self.root = Some(PaneNode::Leaf(Box::new(group)));
+            self.active_group = group_id;
+        }
         tab_id
     }
 
+    /// Opens a tab at `location` in `group_id`, activates it and focuses `group_id`.
+    pub fn open_tab_in_group(
+        &mut self,
+        group_id: GroupId,
+        location: impl Into<Location>,
+        view: ViewMode,
+    ) -> Option<TabId> {
+        self.group(group_id)?;
+        let tab = self.make_tab(location, view);
+        let tab_id = tab.id;
+        let group = self.group_mut(group_id)?;
+        group.tabs.push(tab);
+        group.active_tab = group.tabs.len() - 1;
+        self.active_group = group_id;
+        Some(tab_id)
+    }
+
+    /// Activates tab `index` within the active panel.
     pub fn activate_tab(&mut self, index: usize) -> bool {
-        if index < self.tabs.len() {
-            self.active_tab = index;
+        let Some(group) = self.active_group_mut() else {
+            return false;
+        };
+        if index < group.tabs.len() {
+            group.active_tab = index;
             true
         } else {
             false
         }
     }
 
+    /// Activates tab `id` in whichever panel owns it and focuses that panel.
     pub fn activate_tab_id(&mut self, id: TabId) -> bool {
-        match self.tabs.iter().position(|tab| tab.id == id) {
-            Some(index) => {
-                self.active_tab = index;
-                true
-            }
-            None => false,
+        let Some((group_id, index, _)) = self.find_tab(id) else {
+            return false;
+        };
+        if let Some(group) = self.group_mut(group_id) {
+            group.active_tab = index;
+            self.active_group = group_id;
+            true
+        } else {
+            false
         }
     }
 
-    /// Activates the next tab, wrapping around. Returns the new index.
+    /// Activates tab `id` in its owning panel without changing which panel is focused.
+    pub fn activate_tab_id_in_place(&mut self, id: TabId) -> bool {
+        let Some((group_id, index, _)) = self.find_tab(id) else {
+            return false;
+        };
+        if let Some(group) = self.group_mut(group_id) {
+            group.active_tab = index;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Activates the next tab in the active panel, wrapping around.
     pub fn next_tab(&mut self) -> Option<usize> {
-        if self.tabs.is_empty() {
+        let group = self.active_group_mut()?;
+        if group.tabs.is_empty() {
             return None;
         }
-        self.active_tab = (self.active_tab + 1) % self.tabs.len();
-        Some(self.active_tab)
+        group.active_tab = (group.active_tab + 1) % group.tabs.len();
+        Some(group.active_tab)
     }
 
-    /// Activates the previous tab, wrapping around. Returns the new index.
+    /// Activates the previous tab in the active panel, wrapping around.
     pub fn prev_tab(&mut self) -> Option<usize> {
-        if self.tabs.is_empty() {
+        let group = self.active_group_mut()?;
+        if group.tabs.is_empty() {
             return None;
         }
-        self.active_tab = (self.active_tab + self.tabs.len() - 1) % self.tabs.len();
-        Some(self.active_tab)
+        group.active_tab = (group.active_tab + group.tabs.len() - 1) % group.tabs.len();
+        Some(group.active_tab)
     }
 
-    pub fn close_tab(&mut self, index: usize) -> Option<TabState> {
-        if index >= self.tabs.len() {
-            return None;
-        }
-        let removed = self.tabs.remove(index);
+    fn record_closed_tab(&mut self, group: GroupId, index: usize, tab: &TabState) {
         self.closed_tabs.insert(
             0,
             ClosedTab {
+                group,
                 index,
-                snapshot: tab_snapshot(&removed),
+                snapshot: tab_leaf_snapshot(tab),
             },
         );
         self.closed_tabs.truncate(MAX_CLOSED_TABS);
-        if self.tabs.is_empty() {
-            self.active_tab = 0;
-        } else if index < self.active_tab {
-            self.active_tab -= 1;
-        } else if index == self.active_tab {
-            self.active_tab = self.active_tab.min(self.tabs.len() - 1);
+    }
+
+    fn close_tab_in_group(&mut self, group_id: GroupId, index: usize) -> Option<TabState> {
+        let removed = self.remove_tab(group_id, index)?;
+        self.record_closed_tab(group_id, index, &removed);
+        Some(removed)
+    }
+
+    /// Hand off a live tab without adding it to the closed-tab history.
+    pub fn detach_tab(&mut self, id: TabId) -> Option<TabState> {
+        let (group, index, _) = self.find_tab(id)?;
+        self.remove_tab(group, index)
+    }
+
+    fn remove_tab(&mut self, group_id: GroupId, index: usize) -> Option<TabState> {
+        let group = self.group_mut(group_id)?;
+        if index >= group.tabs.len() {
+            return None;
+        }
+        let removed = group.tabs.remove(index);
+        let emptied = group.tabs.is_empty();
+        if !emptied {
+            if index < group.active_tab {
+                group.active_tab -= 1;
+            } else if index == group.active_tab {
+                group.active_tab = group.active_tab.min(group.tabs.len() - 1);
+            }
+        }
+        if emptied {
+            if self.group_count() > 1 {
+                if let Some(root) = self.root.as_mut()
+                    && let Some((_, next_focus)) = remove_group_keep_sibling(root, group_id)
+                    && self.active_group == group_id
+                {
+                    self.active_group = next_focus;
+                }
+            } else {
+                self.root = None;
+                self.active_group = GroupId(0);
+            }
         }
         Some(removed)
     }
 
-    /// Reopens the most recently closed tab at its former position (clamped to the
-    /// current strip length), resolving missing or deferred paths the same way as
-    /// session restore. Returns the reopened tab id and any restore issues.
+    /// Closes tab `index` in the active panel. If it was the panel's last tab and
+    /// another panel exists, collapses the panel and promotes its sibling.
+    pub fn close_tab(&mut self, index: usize) -> Option<TabState> {
+        let group_id = self.active_group_id()?;
+        self.close_tab_in_group(group_id, index)
+    }
+
+    /// Closes tab `id` in whichever panel owns it.
+    pub fn close_tab_id(&mut self, id: TabId) -> Option<TabState> {
+        let (group_id, index, _) = self.find_tab(id)?;
+        self.close_tab_in_group(group_id, index)
+    }
+
+    /// Reopens the most recently closed tab at its former panel and position (falling
+    /// back to the active panel when its former panel no longer exists).
     pub fn reopen_closed_tab(&mut self, home: &Path) -> Option<(TabId, Vec<RestoreIssue>)> {
         let home = normalize_path(home);
         while !self.closed_tabs.is_empty() {
             let closed = self.closed_tabs.remove(0);
             let mut report = Vec::new();
-            if let Some(tab) = restore_tab(
+            if let Some(tab) = restore_tab_leaf(
                 &closed.snapshot,
                 closed.index,
                 &home,
@@ -624,34 +993,424 @@ impl Workspace {
                 &mut self.next_pane_id,
             ) {
                 let id = tab.id;
-                let target = closed.index.min(self.tabs.len());
-                self.tabs.insert(target, tab);
-                self.active_tab = target;
+                let target_group = self
+                    .root
+                    .as_ref()
+                    .and_then(|root| contains_group(root, closed.group).then_some(closed.group))
+                    .or_else(|| self.active_group_id());
+                if let Some(group_id) = target_group
+                    && let Some(group) = self.group_mut(group_id)
+                {
+                    let target = closed.index.min(group.tabs.len());
+                    group.tabs.insert(target, tab);
+                    group.active_tab = target;
+                    self.active_group = group_id;
+                } else {
+                    let group_id = self.alloc_group_id();
+                    let group = PaneGroup {
+                        id: group_id,
+                        tabs: vec![tab],
+                        active_tab: 0,
+                    };
+                    self.root = Some(PaneNode::Leaf(Box::new(group)));
+                    self.active_group = group_id;
+                }
                 return Some((id, report));
             }
         }
         None
     }
 
-    /// Moves a tab, keeping the active tab active.
+    /// Moves a tab within the active panel, keeping the active tab active.
     pub fn move_tab(&mut self, from: usize, to: usize) -> bool {
-        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+        let Some(group_id) = self.active_group_id() else {
+            return false;
+        };
+        self.move_tab_in_group(group_id, from, to)
+    }
+
+    /// Moves a tab within `group_id`, keeping that panel's active tab active and
+    /// leaving `active_group` unchanged.
+    pub fn move_tab_in_group(&mut self, group_id: GroupId, from: usize, to: usize) -> bool {
+        let Some(group) = self.group_mut(group_id) else {
+            return false;
+        };
+        if from >= group.tabs.len() || to >= group.tabs.len() || from == to {
             return false;
         }
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        if self.active_tab == from {
-            self.active_tab = to;
-        } else if from < self.active_tab && to >= self.active_tab {
-            self.active_tab -= 1;
-        } else if from > self.active_tab && to <= self.active_tab {
-            self.active_tab += 1;
+        let tab = group.tabs.remove(from);
+        group.tabs.insert(to, tab);
+        if group.active_tab == from {
+            group.active_tab = to;
+        } else if from < group.active_tab && to >= group.active_tab {
+            group.active_tab -= 1;
+        } else if from > group.active_tab && to <= group.active_tab {
+            group.active_tab += 1;
         }
         true
     }
 
-    /// Splits the active pane in two (up to [`MAX_PANES_PER_TAB`] panes per tab) and
-    /// focuses the new pane.
+    /// Moves tab `id` to insertion gap `gap` (`0..=len`) in `target_group`.
+    ///
+    /// Within the same panel this reorders without changing the active tab or focus.
+    /// Across panels this transfers the tab, activates it in `target_group`, focuses
+    /// `target_group`, and collapses the source panel if it became empty (without
+    /// recording the moved tab as closed).
+    pub fn move_tab_to_group(&mut self, id: TabId, target_group: GroupId, gap: usize) -> bool {
+        let Some((source_group, from, _)) = self.find_tab(id) else {
+            return false;
+        };
+        if self.group(target_group).is_none() {
+            return false;
+        }
+        if source_group == target_group {
+            let len = self.group(source_group).map_or(0, |g| g.tabs.len());
+            if len < 2 {
+                return false;
+            }
+            let at = gap.min(len);
+            let to = at.saturating_sub(usize::from(from < at));
+            return self.move_tab_in_group(source_group, from, to);
+        }
+        let removed = {
+            let Some(group) = self.group_mut(source_group) else {
+                return false;
+            };
+            let tab = group.tabs.remove(from);
+            if !group.tabs.is_empty() {
+                if from < group.active_tab {
+                    group.active_tab -= 1;
+                } else if from == group.active_tab {
+                    group.active_tab = group.active_tab.min(group.tabs.len() - 1);
+                }
+            }
+            (tab, group.tabs.is_empty())
+        };
+        let (tab, emptied) = removed;
+        if emptied && let Some(root) = self.root.as_mut() {
+            let _ = remove_group_keep_sibling(root, source_group);
+        }
+        let Some(dest) = self.group_mut(target_group) else {
+            return false;
+        };
+        let index = gap.min(dest.tabs.len());
+        dest.tabs.insert(index, tab);
+        dest.active_tab = index;
+        self.active_group = target_group;
+        true
+    }
+
+    /// Creates a fresh copy of `id` (cloning its location, normal view, sort and hidden
+    /// flags) and inserts it into `target_group` at insertion gap `gap`. Activates the
+    /// copy and focuses `target_group`.
+    pub fn copy_tab_to_group(
+        &mut self,
+        id: TabId,
+        target_group: GroupId,
+        gap: usize,
+    ) -> Option<TabId> {
+        let (_, _, source) = self.find_tab(id)?;
+        let location = source.pane.nav.current.clone();
+        let (view, sort) = source.pane.normal_view();
+        let show_hidden = source.pane.dir.show_hidden;
+        self.group(target_group)?;
+
+        let mut tab = self.make_tab(location, view);
+        tab.pane.dir.sort = sort;
+        tab.pane.dir.show_hidden = show_hidden;
+        let new_id = tab.id;
+        let dest = self.group_mut(target_group)?;
+        let index = gap.min(dest.tabs.len());
+        dest.tabs.insert(index, tab);
+        dest.active_tab = index;
+        self.active_group = target_group;
+        Some(new_id)
+    }
+
+    /// Whether docking `id` onto an edge of `target_group` is valid (respecting the
+    /// 4-panel cap and disallowing a no-op move of a panel's sole tab onto itself).
+    pub fn can_dock_to_group(&self, id: TabId, target_group: GroupId, copy: bool) -> bool {
+        let Some((source_group, _, _)) = self.find_tab(id) else {
+            return false;
+        };
+        let Some(source) = self.group(source_group) else {
+            return false;
+        };
+        if self.group(target_group).is_none() {
+            return false;
+        }
+        if !copy && source_group == target_group && source.tabs.len() <= 1 {
+            return false;
+        }
+        let collapses_source = !copy && source.tabs.len() <= 1;
+        collapses_source || self.group_count() < MAX_PANES_PER_TAB
+    }
+
+    /// Whether docking `id` onto an outer edge of the entire workspace is valid.
+    pub fn can_dock_to_outer(&self, id: TabId, copy: bool) -> bool {
+        let Some((source_group, _, _)) = self.find_tab(id) else {
+            return false;
+        };
+        let Some(source) = self.group(source_group) else {
+            return false;
+        };
+        let groups = self.group_count();
+        if !copy && groups <= 1 && source.tabs.len() <= 1 {
+            return false;
+        }
+        let collapses_source = !copy && source.tabs.len() <= 1;
+        collapses_source || groups < MAX_PANES_PER_TAB
+    }
+
+    fn take_or_clone_tab_for_dock(&mut self, id: TabId, copy: bool) -> Option<(TabState, bool)> {
+        let (source_group, from, source) = self.find_tab(id)?;
+        if copy {
+            let location = source.pane.nav.current.clone();
+            let (view, sort) = source.pane.normal_view();
+            let show_hidden = source.pane.dir.show_hidden;
+            let mut tab = self.make_tab(location, view);
+            tab.pane.dir.sort = sort;
+            tab.pane.dir.show_hidden = show_hidden;
+            return Some((tab, false));
+        }
+        let (tab, emptied) = {
+            let group = self.group_mut(source_group)?;
+            let tab = group.tabs.remove(from);
+            if !group.tabs.is_empty() {
+                if from < group.active_tab {
+                    group.active_tab -= 1;
+                } else if from == group.active_tab {
+                    group.active_tab = group.active_tab.min(group.tabs.len() - 1);
+                }
+            }
+            (tab, group.tabs.is_empty())
+        };
+        if emptied && let Some(root) = self.root.as_mut() {
+            let _ = remove_group_keep_sibling(root, source_group);
+        }
+        Some((tab, emptied))
+    }
+
+    /// Docks `id` onto `side` of `target_group`, creating a new split panel (or copying
+    /// the tab into one when `copy` is true). Never records the tab in `closed_tabs`.
+    pub fn dock_tab_to_group(
+        &mut self,
+        id: TabId,
+        target_group: GroupId,
+        side: DockSide,
+        copy: bool,
+    ) -> Result<TabId, WorkspaceError> {
+        if self.root.is_none() {
+            return Err(WorkspaceError::NoActiveTab);
+        }
+        if !self.can_dock_to_group(id, target_group, copy) {
+            let collapses_source = !copy
+                && self
+                    .find_tab(id)
+                    .and_then(|(g, _, _)| self.group(g))
+                    .is_some_and(|g| g.tabs.len() <= 1);
+            if !collapses_source && self.group_count() >= MAX_PANES_PER_TAB {
+                return Err(WorkspaceError::PaneLimit);
+            }
+            return Err(WorkspaceError::PaneNotFound(PaneId(id.0)));
+        }
+        let (tab, _) = self
+            .take_or_clone_tab_for_dock(id, copy)
+            .ok_or(WorkspaceError::NoActiveTab)?;
+        let docked_id = tab.id;
+        let new_group_id = self.alloc_group_id();
+        let new_group = PaneGroup {
+            id: new_group_id,
+            tabs: vec![tab],
+            active_tab: 0,
+        };
+        let root = self.root.as_mut().ok_or(WorkspaceError::NoActiveTab)?;
+        if !split_group_on_side(root, target_group, side, DEFAULT_SPLIT_RATIO, new_group) {
+            return Err(WorkspaceError::NoActiveTab);
+        }
+        self.active_group = new_group_id;
+        Ok(docked_id)
+    }
+
+    /// Docks `id` onto `side` of the entire workspace (full-height left/right or
+    /// full-width top/bottom root split). Never records the tab in `closed_tabs`.
+    pub fn dock_tab_to_outer(
+        &mut self,
+        id: TabId,
+        side: DockSide,
+        copy: bool,
+    ) -> Result<TabId, WorkspaceError> {
+        if self.root.is_none() {
+            return Err(WorkspaceError::NoActiveTab);
+        }
+        if !self.can_dock_to_outer(id, copy) {
+            let collapses_source = !copy
+                && self
+                    .find_tab(id)
+                    .and_then(|(g, _, _)| self.group(g))
+                    .is_some_and(|g| g.tabs.len() <= 1);
+            if !collapses_source && self.group_count() >= MAX_PANES_PER_TAB {
+                return Err(WorkspaceError::PaneLimit);
+            }
+            return Err(WorkspaceError::PaneNotFound(PaneId(id.0)));
+        }
+        let (tab, _) = self
+            .take_or_clone_tab_for_dock(id, copy)
+            .ok_or(WorkspaceError::NoActiveTab)?;
+        let docked_id = tab.id;
+        let new_group_id = self.alloc_group_id();
+        let incoming = PaneNode::Leaf(Box::new(PaneGroup {
+            id: new_group_id,
+            tabs: vec![tab],
+            active_tab: 0,
+        }));
+        let old_root = self.root.take().ok_or(WorkspaceError::NoActiveTab)?;
+        let (first, second) = if side.places_first() {
+            (incoming, old_root)
+        } else {
+            (old_root, incoming)
+        };
+        self.root = Some(PaneNode::Split {
+            axis: side.axis(),
+            ratio: DEFAULT_SPLIT_RATIO,
+            first: Box::new(first),
+            second: Box::new(second),
+        });
+        self.active_group = new_group_id;
+        Ok(docked_id)
+    }
+
+    /// Clones a tab's navigation, view and sort state for transfer to another window
+    /// (for example `Ctrl`-drag copy to a new or existing window) without mutating this one.
+    pub fn clone_tab_for_export(&self, id: TabId) -> Option<TabState> {
+        let (_, _, source) = self.find_tab(id)?;
+        let (view, sort) = source.pane.normal_view();
+        let mut pane = new_pane(source.pane.id, source.pane.nav.current.clone(), view);
+        pane.nav = source.pane.nav.clone();
+        pane.dir.sort = sort;
+        pane.dir.show_hidden = source.pane.dir.show_hidden;
+        pane.view = source.pane.view;
+        pane.folder_view = source.pane.folder_view.clone();
+        Some(TabState {
+            id: source.id,
+            title: source.title.clone(),
+            pane,
+        })
+    }
+
+    fn adopt_external_tab(&mut self, mut tab: TabState) -> TabState {
+        tab.id = self.alloc_tab_id();
+        tab.pane.id = self.alloc_pane_id();
+        tab.pane.dir.generation = Generation(0);
+        tab
+    }
+
+    /// Inserts a tab transferred from another window into `target_group` at `gap`,
+    /// assigning fresh tab and pane IDs so they never collide with local ones.
+    /// Falls back to the active group if `target_group` no longer exists.
+    pub fn insert_external_tab(
+        &mut self,
+        tab: TabState,
+        target_group: GroupId,
+        gap: usize,
+    ) -> Option<(TabId, PaneId)> {
+        let tab = self.adopt_external_tab(tab);
+        let ids = (tab.id, tab.pane.id);
+        if self.root.is_none() {
+            let group_id = self.alloc_group_id();
+            self.root = Some(PaneNode::Leaf(Box::new(PaneGroup {
+                id: group_id,
+                tabs: vec![tab],
+                active_tab: 0,
+            })));
+            self.active_group = group_id;
+            return Some(ids);
+        }
+        let dest_id = if self.group(target_group).is_some() {
+            target_group
+        } else {
+            self.active_group_id()?
+        };
+        let dest = self.group_mut(dest_id)?;
+        let index = gap.min(dest.tabs.len());
+        dest.tabs.insert(index, tab);
+        dest.active_tab = index;
+        self.active_group = dest_id;
+        Some(ids)
+    }
+
+    /// Docks a tab transferred from another window onto `side` of `target_group`,
+    /// creating a new split panel with fresh tab and pane IDs.
+    pub fn dock_external_tab_to_group(
+        &mut self,
+        tab: TabState,
+        target_group: GroupId,
+        side: DockSide,
+    ) -> Result<(TabId, PaneId), WorkspaceError> {
+        if self.root.is_none() {
+            return Err(WorkspaceError::NoActiveTab);
+        }
+        if self.group_count() >= MAX_PANES_PER_TAB {
+            return Err(WorkspaceError::PaneLimit);
+        }
+        if self.group(target_group).is_none() {
+            return Err(WorkspaceError::PaneNotFound(PaneId(target_group.0)));
+        }
+        let tab = self.adopt_external_tab(tab);
+        let ids = (tab.id, tab.pane.id);
+        let new_group_id = self.alloc_group_id();
+        let new_group = PaneGroup {
+            id: new_group_id,
+            tabs: vec![tab],
+            active_tab: 0,
+        };
+        let root = self.root.as_mut().ok_or(WorkspaceError::NoActiveTab)?;
+        if !split_group_on_side(root, target_group, side, DEFAULT_SPLIT_RATIO, new_group) {
+            return Err(WorkspaceError::NoActiveTab);
+        }
+        self.active_group = new_group_id;
+        Ok(ids)
+    }
+
+    /// Docks a tab transferred from another window onto `side` of the entire workspace
+    /// (full-height left/right or full-width top/bottom root split).
+    pub fn dock_external_tab_to_outer(
+        &mut self,
+        tab: TabState,
+        side: DockSide,
+    ) -> Result<(TabId, PaneId), WorkspaceError> {
+        if self.root.is_none() {
+            return Err(WorkspaceError::NoActiveTab);
+        }
+        if self.group_count() >= MAX_PANES_PER_TAB {
+            return Err(WorkspaceError::PaneLimit);
+        }
+        let tab = self.adopt_external_tab(tab);
+        let ids = (tab.id, tab.pane.id);
+        let new_group_id = self.alloc_group_id();
+        let incoming = PaneNode::Leaf(Box::new(PaneGroup {
+            id: new_group_id,
+            tabs: vec![tab],
+            active_tab: 0,
+        }));
+        let old_root = self.root.take().ok_or(WorkspaceError::NoActiveTab)?;
+        let (first, second) = if side.places_first() {
+            (incoming, old_root)
+        } else {
+            (old_root, incoming)
+        };
+        self.root = Some(PaneNode::Split {
+            axis: side.axis(),
+            ratio: DEFAULT_SPLIT_RATIO,
+            first: Box::new(first),
+            second: Box::new(second),
+        });
+        self.active_group = new_group_id;
+        Ok(ids)
+    }
+
+    /// Splits the active panel in two (up to [`MAX_PANES_PER_TAB`] panels per window)
+    /// and focuses the new panel.
     pub fn split_active(
         &mut self,
         axis: SplitAxis,
@@ -659,93 +1418,121 @@ impl Workspace {
         location: impl Into<Location>,
         view: ViewMode,
     ) -> Result<PaneId, WorkspaceError> {
-        if self.tabs.is_empty() {
+        if self.root.is_none() {
             return Err(WorkspaceError::NoActiveTab);
         }
-        if pane_count(&self.tabs[self.active_tab].root) >= MAX_PANES_PER_TAB {
+        if self.group_count() >= MAX_PANES_PER_TAB {
             return Err(WorkspaceError::PaneLimit);
         }
-        let active = self.tabs[self.active_tab].active_pane;
-        let pane_id = self.alloc_pane_id();
-        let tab = &mut self.tabs[self.active_tab];
-        let new_pane = new_pane(pane_id, location, view);
-        let title = tab_title(&new_pane.nav.current);
-        if !split_leaf_in_place(&mut tab.root, active, axis, clamp_ratio(ratio), new_pane) {
-            return Err(WorkspaceError::PaneNotFound(active));
+        let active_group = self.active_group;
+        let active_pane = self.active_pane().map(|pane| pane.id).unwrap_or(PaneId(0));
+        let tab = self.make_tab(location, view);
+        let pane_id = tab.pane.id;
+        let new_group_id = self.alloc_group_id();
+        let new_group = PaneGroup {
+            id: new_group_id,
+            tabs: vec![tab],
+            active_tab: 0,
+        };
+        let root = self.root.as_mut().ok_or(WorkspaceError::NoActiveTab)?;
+        if !split_group_in_place(root, active_group, axis, clamp_ratio(ratio), new_group) {
+            return Err(WorkspaceError::PaneNotFound(active_pane));
         }
-        tab.active_pane = pane_id;
-        tab.title = title;
+        self.active_group = new_group_id;
         Ok(pane_id)
     }
 
-    /// Closes the split containing the focused pane, keeping the focused pane.
-    /// Returns the kept pane id.
+    /// Closes the split containing the focused panel, keeping the focused panel (and
+    /// all its tabs). Returns the kept panel's active pane id.
     pub fn close_split_active(&mut self) -> Option<PaneId> {
-        let tab = self.tabs.get_mut(self.active_tab)?;
-        let active = tab.active_pane;
-        if !collapse_parent_split(&mut tab.root, active) {
+        let active = self.active_group;
+        let root = self.root.as_mut()?;
+        if !collapse_parent_split(root, active) {
             return None;
         }
-        Some(active)
+        self.active_pane().map(|pane| pane.id)
     }
 
-    /// Closes the focused pane itself, promoting its sibling in place and focusing
-    /// the sibling's first leaf. Returns the closed pane id, or `None` if this is the
-    /// only pane in the tab.
+    /// Closes the focused panel itself, promoting its sibling in place and focusing
+    /// the sibling's first panel. Returns the closed panel's active pane id, or `None`
+    /// if this is the only panel in the window.
     pub fn close_active_pane(&mut self) -> Option<PaneId> {
-        let tab = self.tabs.get_mut(self.active_tab)?;
-        let active = tab.active_pane;
-        let next_focus = remove_pane_keep_sibling(&mut tab.root, active)?;
-        tab.active_pane = next_focus;
-        self.refresh_active_title();
-        Some(active)
+        let active = self.active_group;
+        let root = self.root.as_mut()?;
+        let (removed, next_focus) = remove_group_keep_sibling(root, active)?;
+        let closed_pane = removed.active_pane_id()?;
+        self.active_group = next_focus;
+        // Push inactive tabs first, then the active tab last so Ctrl+Alt+W restores
+        // the focused tab first.
+        for (index, tab) in removed.tabs.iter().enumerate() {
+            if index != removed.active_tab {
+                self.record_closed_tab(removed.id, index, tab);
+            }
+        }
+        if let Some(tab) = removed.tabs.get(removed.active_tab) {
+            self.record_closed_tab(removed.id, removed.active_tab, tab);
+        }
+        Some(closed_pane)
     }
 
-    /// Swaps two panes' positions in the active tab's split tree, preserving both
-    /// panes' ids and states. Focuses `a`.
+    /// Swaps the two split panels owning panes `a` and `b`, preserving all tabs,
+    /// ids and states in both panels. Focuses `a`'s panel.
     pub fn swap_panes(&mut self, a: PaneId, b: PaneId) -> bool {
         if a == b {
             return false;
         }
-        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+        let Some(root) = self.root.as_ref() else {
             return false;
         };
+        let (Some((group_a, _)), Some((group_b, _))) =
+            (find_group_for_pane(root, a), find_group_for_pane(root, b))
+        else {
+            return false;
+        };
+        if group_a == group_b {
+            return false;
+        }
         let (Some(state_a), Some(state_b)) = (
-            find_pane(&tab.root, a).cloned(),
-            find_pane(&tab.root, b).cloned(),
+            find_group(root, group_a).cloned(),
+            find_group(root, group_b).cloned(),
         ) else {
             return false;
         };
-        swap_leaves(&mut tab.root, a, &state_b, b, &state_a);
-        tab.active_pane = a;
-        self.refresh_active_title();
+        if let Some(root) = self.root.as_mut() {
+            swap_group_leaves(root, group_a, &state_b, group_b, &state_a);
+        }
+        self.active_group = group_a;
         true
     }
 
-    /// Applies a layout preset to the active tab while preserving existing pane states
-    /// (and always keeping the active pane intact when shrinking).
+    /// Applies a layout preset to the window while preserving existing panels and
+    /// their tabs (and always keeping the focused panel intact when shrinking).
     pub fn apply_preset_active(
         &mut self,
         preset: LayoutPreset,
         fallback_path: impl AsRef<Path>,
         fallback_view: ViewMode,
     ) -> bool {
-        if self.tabs.is_empty() {
+        let Some(old_root) = self.root.take() else {
             return false;
-        }
-        let tab_index = self.active_tab;
-        let active_id = self.tabs[tab_index].active_pane;
+        };
+        let active_id = self.active_group;
         let mut existing = Vec::new();
-        collect_pane_states(&self.tabs[tab_index].root, &mut existing);
+        collect_groups_owned(old_root, &mut existing);
         if existing.is_empty() {
             return false;
         }
         let active_pos = existing
             .iter()
-            .position(|pane| pane.id == active_id)
+            .position(|group| group.id == active_id)
             .unwrap_or(0);
-        let active_location = existing[active_pos].nav.current.clone();
-        let active_view = existing[active_pos].normal_view().0;
+        let active_pane = existing[active_pos].active_pane();
+        let active_location = active_pane
+            .map(|pane| pane.nav.current.clone())
+            .unwrap_or_else(|| fallback_path.as_ref().into());
+        let active_view = active_pane
+            .map(|pane| pane.normal_view().0)
+            .unwrap_or(fallback_view);
         let target = preset.pane_count();
 
         let mut kept = if existing.len() >= target {
@@ -753,9 +1540,9 @@ impl Workspace {
                 existing.truncate(target);
                 existing
             } else {
-                let active_pane = existing.remove(active_pos);
-                let mut kept: Vec<PaneState> = existing.into_iter().take(target - 1).collect();
-                kept.push(active_pane);
+                let active_group = existing.remove(active_pos);
+                let mut kept: Vec<PaneGroup> = existing.into_iter().take(target - 1).collect();
+                kept.push(active_group);
                 kept
             }
         } else {
@@ -773,12 +1560,17 @@ impl Workspace {
         };
 
         while kept.len() < target {
-            let pane_id = self.alloc_pane_id();
-            kept.push(new_pane(pane_id, spawn_location.clone(), spawn_view));
+            let tab = self.make_tab(spawn_location.clone(), spawn_view);
+            let group_id = self.alloc_group_id();
+            kept.push(PaneGroup {
+                id: group_id,
+                tabs: vec![tab],
+                active_tab: 0,
+            });
         }
 
         let mut iter = kept.into_iter();
-        let leaf = |pane: PaneState| Box::new(PaneNode::Leaf(Box::new(pane)));
+        let leaf = |group: PaneGroup| Box::new(PaneNode::Leaf(Box::new(group)));
         let new_root = match preset {
             LayoutPreset::Single => PaneNode::Leaf(Box::new(iter.next().unwrap())),
             LayoutPreset::DualVertical => PaneNode::Split {
@@ -822,42 +1614,40 @@ impl Workspace {
             },
         };
 
-        let tab = &mut self.tabs[tab_index];
-        tab.root = new_root;
-        if !contains_pane(&tab.root, tab.active_pane)
-            && let Some(first) = pane_leaves(&tab.root).first().copied()
+        if !contains_group(&new_root, self.active_group)
+            && let Some(first) = group_leaves(&new_root).first().copied()
         {
-            tab.active_pane = first;
+            self.active_group = first;
         }
-        self.refresh_active_title();
+        self.root = Some(new_root);
         true
     }
 
-    /// Replaces the active tab's layout with a saved layout tree.
+    /// Replaces the window's split layout with a saved layout tree.
     pub fn apply_saved_layout_active(
         &mut self,
         layout: &SavedLayoutNode,
         fallback_dir: &Path,
         view: ViewMode,
     ) -> bool {
-        if self.tabs.is_empty() {
+        if self.root.is_none() {
             return false;
         }
         let Some(sanitized) = layout.sanitized() else {
             return false;
         };
-        let root = self.build_node_from_saved(&sanitized, fallback_dir, view);
-        let Some(first_pane) = pane_leaves(&root).first().copied() else {
+        let root = self.build_node_from_saved(&sanitized, fallback_dir, view, &mut Vec::new());
+        let Some(first_group) = group_leaves(&root).first().copied() else {
             return false;
         };
-        let tab = &mut self.tabs[self.active_tab];
-        tab.root = root;
-        tab.active_pane = first_pane;
-        self.refresh_active_title();
+        self.root = Some(root);
+        self.active_group = first_group;
         true
     }
 
-    /// Opens a saved layout tree in a brand-new tab and activates it.
+    /// Opens a saved layout without discarding existing tabs: a single-pane layout
+    /// opens as a new tab in the active panel, while a multi-pane layout arranges
+    /// its panels and appends each saved location as a new active tab.
     pub fn open_saved_layout_tab(
         &mut self,
         layout: &SavedLayoutNode,
@@ -865,20 +1655,27 @@ impl Workspace {
         view: ViewMode,
     ) -> Option<TabId> {
         let sanitized = layout.sanitized()?;
-        let root = self.build_node_from_saved(&sanitized, fallback_dir, view);
-        let first_pane = pane_leaves(&root).first().copied()?;
-        let title = find_pane(&root, first_pane)
-            .map(|pane| tab_title(&pane.nav.current))
-            .unwrap_or_default();
-        let tab_id = self.alloc_tab_id();
-        self.tabs.push(TabState {
-            id: tab_id,
-            title,
-            root,
-            active_pane: first_pane,
-        });
-        self.active_tab = self.tabs.len() - 1;
-        Some(tab_id)
+        match &sanitized {
+            SavedLayoutNode::Leaf { path } => {
+                let location = resolve_saved_path(path, fallback_dir);
+                Some(self.open_tab(location, view))
+            }
+            SavedLayoutNode::Home => Some(self.open_tab(Location::Home, view)),
+            SavedLayoutNode::Split { .. } => {
+                let mut existing = Vec::new();
+                if let Some(old_root) = self.root.take() {
+                    collect_groups_owned(old_root, &mut existing);
+                }
+                existing.reverse();
+                let root =
+                    self.build_node_from_saved(&sanitized, fallback_dir, view, &mut existing);
+                let first_group = group_leaves(&root).first().copied()?;
+                let active_tab_id = find_group(&root, first_group)?.active_tab()?.id;
+                self.root = Some(root);
+                self.active_group = first_group;
+                Some(active_tab_id)
+            }
+        }
     }
 
     fn build_node_from_saved(
@@ -886,22 +1683,39 @@ impl Workspace {
         node: &SavedLayoutNode,
         fallback_dir: &Path,
         view: ViewMode,
+        reuse: &mut Vec<PaneGroup>,
     ) -> PaneNode {
         match node {
             SavedLayoutNode::Leaf { path } => {
-                let normalized = normalize_path(path);
-                let resolved = if normalized.is_dir() {
-                    normalized
+                let resolved = resolve_saved_path(path, fallback_dir);
+                let tab = self.make_tab(resolved, view);
+                let group = if let Some(mut existing) = reuse.pop() {
+                    existing.tabs.push(tab);
+                    existing.active_tab = existing.tabs.len() - 1;
+                    existing
                 } else {
-                    nearest_existing_dir(&normalized)
-                        .unwrap_or_else(|| normalize_path(fallback_dir))
+                    PaneGroup {
+                        id: self.alloc_group_id(),
+                        tabs: vec![tab],
+                        active_tab: 0,
+                    }
                 };
-                let pane_id = self.alloc_pane_id();
-                PaneNode::Leaf(Box::new(new_pane(pane_id, resolved, view)))
+                PaneNode::Leaf(Box::new(group))
             }
             SavedLayoutNode::Home => {
-                let pane_id = self.alloc_pane_id();
-                PaneNode::Leaf(Box::new(new_pane(pane_id, Location::Home, view)))
+                let tab = self.make_tab(Location::Home, view);
+                let group = if let Some(mut existing) = reuse.pop() {
+                    existing.tabs.push(tab);
+                    existing.active_tab = existing.tabs.len() - 1;
+                    existing
+                } else {
+                    PaneGroup {
+                        id: self.alloc_group_id(),
+                        tabs: vec![tab],
+                        active_tab: 0,
+                    }
+                };
+                PaneNode::Leaf(Box::new(group))
             }
             SavedLayoutNode::Split {
                 axis,
@@ -911,64 +1725,85 @@ impl Workspace {
             } => PaneNode::Split {
                 axis: *axis,
                 ratio: clamp_ratio(*ratio),
-                first: Box::new(self.build_node_from_saved(first, fallback_dir, view)),
-                second: Box::new(self.build_node_from_saved(second, fallback_dir, view)),
+                first: Box::new(self.build_node_from_saved(first, fallback_dir, view, reuse)),
+                second: Box::new(self.build_node_from_saved(second, fallback_dir, view, reuse)),
             },
         }
     }
 
-    /// Focuses the pane at `index` in depth-first visual order (0-based).
+    /// Focuses `group_id` and returns its active pane id.
+    pub fn focus_group(&mut self, group_id: GroupId) -> Option<PaneId> {
+        let pane = self.group(group_id)?.active_pane_id()?;
+        self.active_group = group_id;
+        Some(pane)
+    }
+
+    /// Focuses the panel owning `pane` (and activates its tab if inactive).
+    pub fn focus_pane_id(&mut self, pane: PaneId) -> bool {
+        let Some((group_id, tab_index)) = self
+            .root
+            .as_ref()
+            .and_then(|root| find_group_for_pane(root, pane))
+        else {
+            return false;
+        };
+        if let Some(group) = self.group_mut(group_id) {
+            group.active_tab = tab_index;
+            self.active_group = group_id;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Focuses the panel at `index` in depth-first visual order (0-based).
     pub fn focus_pane_index(&mut self, index: usize) -> Option<PaneId> {
-        let tab = self.tabs.get_mut(self.active_tab)?;
-        let leaves = pane_leaves(&tab.root);
+        let root = self.root.as_ref()?;
+        let leaves = group_leaves(root);
         let target = *leaves.get(index)?;
-        tab.active_pane = target;
-        self.refresh_active_title();
-        Some(target)
+        self.focus_group(target)
     }
 
     pub fn focus_next_pane(&mut self) -> Option<PaneId> {
-        self.focus_pane(1)
+        self.focus_pane_step(1)
     }
 
     pub fn focus_prev_pane(&mut self) -> Option<PaneId> {
-        self.focus_pane(-1)
+        self.focus_pane_step(-1)
     }
 
-    fn focus_pane(&mut self, step: isize) -> Option<PaneId> {
-        let tab = self.tabs.get_mut(self.active_tab)?;
-        let leaves = pane_leaves(&tab.root);
+    fn focus_pane_step(&mut self, step: isize) -> Option<PaneId> {
+        let root = self.root.as_ref()?;
+        let leaves = group_leaves(root);
         if leaves.is_empty() {
             return None;
         }
         let current = leaves
             .iter()
-            .position(|id| *id == tab.active_pane)
+            .position(|id| *id == self.active_group)
             .unwrap_or(0);
         let len = leaves.len() as isize;
         let next = (current as isize + step).rem_euclid(len) as usize;
-        tab.active_pane = leaves[next];
-        Some(tab.active_pane)
+        self.focus_group(leaves[next])
     }
 
-    /// Flips horizontal/vertical for the split containing the active pane.
+    /// Flips horizontal/vertical for the split containing the active panel.
     pub fn toggle_orientation_active(&mut self) -> Option<SplitAxis> {
-        let tab = self.tabs.get_mut(self.active_tab)?;
-        let active = tab.active_pane;
-        toggle_parent_split_axis(&mut tab.root, active)
+        let active = self.active_group;
+        let root = self.root.as_mut()?;
+        toggle_parent_split_axis(root, active)
     }
 
     pub fn split_ratio(&self) -> Option<f32> {
-        match &self.active_tab()?.root {
+        match self.root.as_ref()? {
             PaneNode::Split { ratio, .. } => Some(*ratio),
             PaneNode::Leaf(_) => None,
         }
     }
 
-    /// Sets the split ratio on the active tab, clamped. Returns the stored ratio.
+    /// Sets the root split ratio, clamped. Returns the stored ratio.
     pub fn set_split_ratio(&mut self, ratio: f32) -> Option<f32> {
-        let tab = self.tabs.get_mut(self.active_tab)?;
-        match &mut tab.root {
+        match self.root.as_mut()? {
             PaneNode::Split { ratio: current, .. } => {
                 *current = clamp_ratio(ratio);
                 Some(*current)
@@ -977,44 +1812,59 @@ impl Workspace {
         }
     }
 
-    /// Changes the active pane location (the caller owns the history) and refreshes the
+    /// Changes the active pane location (the caller owns the history) and refreshes its
     /// tab title. Returns the previous location.
-    ///
-    /// The directory model is superseded: entries and their path index are cleared, the
-    /// state goes back to `Loading` and `generation` tags the new listing, so a stale
-    /// batch from the old location is dropped by the UI.
     pub fn navigate_active_pane(
         &mut self,
         location: impl Into<Location>,
         generation: Generation,
     ) -> Option<Location> {
-        let active = self.tabs.get(self.active_tab)?.active_pane;
-        let tab = self.tabs.get_mut(self.active_tab)?;
+        let tab = self.active_tab_mut()?;
         let location = location.into().normalized();
-        let (previous, title) = {
-            let pane = find_pane_mut(&mut tab.root, active)?;
-            let previous = std::mem::replace(&mut pane.nav.current, location);
-            pane.dir.entries.clear();
-            pane.dir.by_path.clear();
-            pane.dir.stats = DirStats::default();
-            pane.dir.error = None;
-            pane.dir.state = ListingState::Loading;
-            pane.dir.generation = generation;
-            let title = tab_title(&pane.nav.current);
-            (previous, title)
-        };
-        tab.title = title;
+        let previous = std::mem::replace(&mut tab.pane.nav.current, location);
+        tab.pane.dir.entries.clear();
+        tab.pane.dir.by_path.clear();
+        tab.pane.dir.stats = DirStats::default();
+        tab.pane.dir.error = None;
+        tab.pane.dir.state = ListingState::Loading;
+        tab.pane.dir.generation = generation;
+        tab.title = tab_title(&tab.pane.nav.current);
         Some(previous)
     }
 
-    /// Recomputes the active tab title from its active pane.
+    /// Recomputes the active tab title from its pane.
     pub fn refresh_active_title(&mut self) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            let active = tab.active_pane;
-            if let Some(pane) = find_pane(&tab.root, active) {
-                tab.title = tab_title(&pane.nav.current);
-            }
+        if let Some(tab) = self.active_tab_mut() {
+            tab.title = tab_title(&tab.pane.nav.current);
         }
+    }
+
+    /// Recomputes the title of the tab owning `pane`.
+    pub fn refresh_tab_title(&mut self, pane: PaneId) {
+        let Some((group_id, index)) = self
+            .root
+            .as_ref()
+            .and_then(|root| find_group_for_pane(root, pane))
+        else {
+            return;
+        };
+        if let Some(tab) = self
+            .group_mut(group_id)
+            .and_then(|group| group.tabs.get_mut(index))
+        {
+            tab.title = tab_title(&tab.pane.nav.current);
+        }
+    }
+}
+
+fn resolve_saved_path(path: &Path, fallback_dir: &Path) -> Location {
+    let normalized = normalize_path(path);
+    if normalized.is_dir() {
+        normalized.into()
+    } else {
+        nearest_existing_dir(&normalized)
+            .unwrap_or_else(|| normalize_path(fallback_dir))
+            .into()
     }
 }
 
@@ -1044,26 +1894,26 @@ mod tests {
         let home = temp_home();
         let mut workspace = Workspace::new();
         workspace.open_tab(home.path(), ViewMode::Details);
-        let first = workspace.active_tab().unwrap().active_pane;
+        let first = workspace.active_pane().unwrap().id;
 
         let second = workspace
             .split_active(SplitAxis::Vertical, 0.5, home.path(), ViewMode::List)
             .unwrap();
         assert_ne!(first, second);
-        assert_eq!(workspace.active_tab().unwrap().active_pane, second);
-        assert_eq!(pane_count(&workspace.active_tab().unwrap().root), 2);
+        assert_eq!(workspace.active_pane().unwrap().id, second);
+        assert_eq!(workspace.group_count(), 2);
 
         let third = workspace
             .split_active(SplitAxis::Horizontal, 0.5, home.path(), ViewMode::Grid)
             .unwrap();
-        assert_eq!(workspace.active_tab().unwrap().active_pane, third);
-        assert_eq!(pane_count(&workspace.active_tab().unwrap().root), 3);
+        assert_eq!(workspace.active_pane().unwrap().id, third);
+        assert_eq!(workspace.group_count(), 3);
 
         let fourth = workspace
             .split_active(SplitAxis::Vertical, 0.5, home.path(), ViewMode::Details)
             .unwrap();
-        assert_eq!(workspace.active_tab().unwrap().active_pane, fourth);
-        assert_eq!(pane_count(&workspace.active_tab().unwrap().root), 4);
+        assert_eq!(workspace.active_pane().unwrap().id, fourth);
+        assert_eq!(workspace.group_count(), 4);
 
         assert_eq!(
             workspace.split_active(SplitAxis::Horizontal, 0.5, home.path(), ViewMode::Grid),
@@ -1072,33 +1922,151 @@ mod tests {
     }
 
     #[test]
+    fn per_panel_tabs_are_independent_across_split_panels() {
+        let home = temp_home();
+        let a = home.path().join("a");
+        let b = home.path().join("b");
+        let c = home.path().join("c");
+        for dir in [&a, &b, &c] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut workspace = Workspace::new();
+        let tab_a = workspace.open_tab(&a, ViewMode::Details);
+        let tab_b = workspace.open_tab(&b, ViewMode::List);
+        let left_group = workspace.active_group_id().unwrap();
+
+        workspace
+            .split_active(SplitAxis::Horizontal, 0.5, &c, ViewMode::Grid)
+            .unwrap();
+        let right_group = workspace.active_group_id().unwrap();
+        let right_pane = workspace.active_pane().unwrap().id;
+
+        // Switching tabs on the left leaves the right panel's active pane intact.
+        assert!(workspace.activate_tab_id(tab_a));
+        assert_eq!(workspace.active_group_id(), Some(left_group));
+        assert_eq!(workspace.visible_panes()[1], right_pane);
+        assert_eq!(workspace.group(left_group).unwrap().tabs.len(), 2);
+        assert_eq!(workspace.group(right_group).unwrap().tabs.len(), 1);
+        assert_eq!(workspace.active_tab().unwrap().id, tab_a);
+
+        // Moving a tab from the left panel into the right panel transfers it cleanly
+        // without adding it to closed_tabs.
+        assert!(workspace.move_tab_to_group(tab_b, right_group, 1));
+        assert!(!workspace.can_reopen_tab());
+        assert_eq!(workspace.group(left_group).unwrap().tabs.len(), 1);
+        assert_eq!(workspace.group(right_group).unwrap().tabs.len(), 2);
+        assert_eq!(workspace.active_group_id(), Some(right_group));
+        assert_eq!(workspace.active_tab().unwrap().id, tab_b);
+
+        // Closing the sole remaining tab in the left panel collapses the left panel.
+        assert!(workspace.close_tab_id(tab_a).is_some());
+        assert_eq!(workspace.group_count(), 1);
+        assert_eq!(workspace.active_group_id(), Some(right_group));
+    }
+
+    #[test]
+    fn docking_tabs_splits_moves_copies_and_respects_four_panel_limit() {
+        let home = temp_home();
+        let a = home.path().join("a");
+        let b = home.path().join("b");
+        let c = home.path().join("c");
+        let d = home.path().join("d");
+        for dir in [&a, &b, &c, &d] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut workspace = Workspace::new();
+        let tab_a = workspace.open_tab(&a, ViewMode::Details);
+        let group1 = workspace.active_group_id().unwrap();
+
+        // A sole tab cannot move-dock onto its own edge, but Ctrl+copy can.
+        assert!(!workspace.can_dock_to_group(tab_a, group1, false));
+        assert!(workspace.can_dock_to_group(tab_a, group1, true));
+        let copy_id = workspace
+            .dock_tab_to_group(tab_a, group1, DockSide::Right, true)
+            .unwrap();
+        assert_ne!(copy_id, tab_a);
+        assert_eq!(workspace.group_count(), 2);
+        assert!(!workspace.can_reopen_tab());
+
+        // Add two more tabs to group1 and dock the active tab to the Left of group1.
+        let tab_b = workspace
+            .open_tab_in_group(group1, &b, ViewMode::List)
+            .unwrap();
+        let tab_c = workspace
+            .open_tab_in_group(group1, &c, ViewMode::Grid)
+            .unwrap();
+        let docked = workspace
+            .dock_tab_to_group(tab_c, group1, DockSide::Left, false)
+            .unwrap();
+        assert_eq!(docked, tab_c);
+        assert_eq!(workspace.group_count(), 3);
+        assert_eq!(workspace.groups()[0].active_tab().unwrap().id, tab_c);
+        // group1 falls back to its remaining neighbor tab_b.
+        assert_eq!(
+            workspace.group(group1).unwrap().active_tab().unwrap().id,
+            tab_b
+        );
+
+        // Outer-edge dock wraps the full workspace into a 4th panel at the bottom.
+        let docked_outer = workspace
+            .dock_tab_to_outer(tab_b, DockSide::Bottom, false)
+            .unwrap();
+        assert_eq!(docked_outer, tab_b);
+        assert_eq!(workspace.group_count(), 4);
+        assert!(matches!(
+            workspace.root(),
+            Some(PaneNode::Split {
+                axis: SplitAxis::Vertical,
+                ..
+            })
+        ));
+
+        // At 4 panels, adding a 5th panel is refused, but moving a 1-tab panel onto
+        // another panel's edge collapses the source so net count stays 4!
+        let tab_d = workspace
+            .open_tab_in_group(group1, &d, ViewMode::Details)
+            .unwrap();
+        assert!(!workspace.can_dock_to_group(tab_d, group1, false));
+        assert_eq!(
+            workspace.dock_tab_to_group(tab_d, group1, DockSide::Top, false),
+            Err(WorkspaceError::PaneLimit)
+        );
+        let right_group = workspace.find_tab(copy_id).unwrap().0;
+        assert!(workspace.can_dock_to_group(tab_b, right_group, false));
+        assert_eq!(
+            workspace.dock_tab_to_group(tab_b, right_group, DockSide::Top, false),
+            Ok(tab_b)
+        );
+        assert_eq!(workspace.group_count(), 4);
+
+        // Ctrl+copy onto a tab strip inserts a copy at the requested gap.
+        let copied_tab = workspace.copy_tab_to_group(tab_a, right_group, 0).unwrap();
+        assert_ne!(copied_tab, tab_a);
+        assert_eq!(workspace.group(right_group).unwrap().tabs[0].id, copied_tab);
+    }
+
+    #[test]
     fn close_split_keeps_the_focused_pane() {
         let home = temp_home();
         let mut workspace = Workspace::new();
         workspace.open_tab(home.path(), ViewMode::Details);
-        let first = workspace.active_tab().unwrap().active_pane;
+        let first = workspace.active_pane().unwrap().id;
         let second = workspace
             .split_active(SplitAxis::Vertical, 0.5, home.path(), ViewMode::List)
             .unwrap();
 
-        // Focus the first pane, then close the split: the first pane must survive.
         assert_eq!(workspace.focus_prev_pane(), Some(first));
         assert_eq!(workspace.close_split_active(), Some(first));
-        match &workspace.active_tab().unwrap().root {
-            PaneNode::Leaf(pane) => assert_eq!(pane.id, first),
-            PaneNode::Split { .. } => panic!("split should be collapsed"),
-        }
+        assert_eq!(workspace.group_count(), 1);
+        assert_eq!(workspace.active_pane().unwrap().id, first);
 
-        // Split again and close while the new pane is focused.
         let third = workspace
             .split_active(SplitAxis::Horizontal, 0.3, home.path(), ViewMode::Grid)
             .unwrap();
         assert_ne!(third, second);
         assert_eq!(workspace.close_split_active(), Some(third));
-        match &workspace.active_tab().unwrap().root {
-            PaneNode::Leaf(pane) => assert_eq!(pane.id, third),
-            PaneNode::Split { .. } => panic!("split should be collapsed"),
-        }
+        assert_eq!(workspace.group_count(), 1);
+        assert_eq!(workspace.active_pane().unwrap().id, third);
     }
 
     #[test]
@@ -1106,7 +2074,7 @@ mod tests {
         let home = temp_home();
         let mut workspace = Workspace::new();
         workspace.open_tab(home.path(), ViewMode::Details);
-        let first = workspace.active_tab().unwrap().active_pane;
+        let first = workspace.active_pane().unwrap().id;
         let second = workspace
             .split_active(SplitAxis::Vertical, 0.5, home.path(), ViewMode::List)
             .unwrap();
@@ -1262,21 +2230,18 @@ mod tests {
         let tab = TabState {
             id: TabId(3),
             title: "restored".to_owned(),
-            root: PaneNode::Leaf(Box::new(pane)),
-            active_pane: PaneId(7),
+            pane,
         };
 
         let mut workspace = Workspace::from_tabs(vec![tab], 9);
-        // A stale active index from the file is clamped instead of panicking.
         assert_eq!(workspace.active_index(), 0);
 
-        // Restored ids are never handed out again.
         let tab_id = workspace.open_tab(home.path(), ViewMode::Details);
         assert!(
             tab_id.0 > 3,
             "tab id {tab_id:?} must not reuse a restored id"
         );
-        let pane_id = workspace.active_tab().unwrap().active_pane;
+        let pane_id = workspace.active_pane().unwrap().id;
         assert!(
             pane_id.0 > 7,
             "pane id {pane_id:?} must not reuse a restored id"
@@ -1291,7 +2256,7 @@ mod tests {
         workspace
             .split_active(SplitAxis::Horizontal, 0.5, home.path(), ViewMode::List)
             .unwrap();
-        let root = &workspace.tabs()[0].root;
+        let root = workspace.root().unwrap();
         assert_eq!(pane_count(root), 2);
         assert_eq!(pane_leaves(root).len(), 2);
     }
@@ -1301,7 +2266,7 @@ mod tests {
         let home = temp_home();
         let mut workspace = Workspace::new();
         workspace.open_tab(home.path(), ViewMode::Details);
-        let p1 = workspace.active_tab().unwrap().active_pane;
+        let p1 = workspace.active_pane().unwrap().id;
         let p2 = workspace
             .split_active(SplitAxis::Horizontal, 0.5, home.path(), ViewMode::List)
             .unwrap();
@@ -1312,26 +2277,18 @@ mod tests {
             .split_active(SplitAxis::Horizontal, 0.5, home.path(), ViewMode::Details)
             .unwrap();
 
-        assert_eq!(
-            pane_leaves(&workspace.active_tab().unwrap().root),
-            vec![p1, p2, p3, p4]
-        );
+        assert_eq!(workspace.visible_panes(), vec![p1, p2, p3, p4]);
         assert_eq!(workspace.focus_pane_index(0), Some(p1));
         assert_eq!(workspace.focus_pane_index(2), Some(p3));
         assert_eq!(workspace.focus_pane_index(3), Some(p4));
         assert_eq!(workspace.focus_pane_index(4), None);
 
-        // Toggle orientation flips only p3/p4's parent split.
         assert_eq!(
             workspace.toggle_orientation_active(),
             Some(SplitAxis::Vertical)
         );
-        // Closing split while p4 is active collapses p3/p4 to p4, leaving 3 panes.
         assert_eq!(workspace.close_split_active(), Some(p4));
-        assert_eq!(
-            pane_leaves(&workspace.active_tab().unwrap().root),
-            vec![p1, p2, p4]
-        );
+        assert_eq!(workspace.visible_panes(), vec![p1, p2, p4]);
     }
 
     #[test]
@@ -1345,12 +2302,11 @@ mod tests {
 
         for preset in LayoutPreset::ALL {
             assert!(workspace.apply_preset_active(preset, home.path(), ViewMode::Details));
-            let root = &workspace.active_tab().unwrap().root;
+            let root = workspace.root().unwrap();
             assert_eq!(pane_count(root), preset.pane_count());
             assert_eq!(LayoutPreset::detect(root), Some(preset));
         }
 
-        // In QuadGrid, customize pane 3 (index 2) and keep it focused while shrinking.
         let p3 = workspace.focus_pane_index(2).unwrap();
         workspace.navigate_active_pane(&special, Generation(3));
         workspace.active_pane_mut().unwrap().view = ViewMode::Grid;
@@ -1360,8 +2316,8 @@ mod tests {
             home.path(),
             ViewMode::Details
         ));
-        assert_eq!(workspace.active_tab().unwrap().active_pane, p3);
-        assert_eq!(pane_count(&workspace.active_tab().unwrap().root), 2);
+        assert_eq!(workspace.active_pane().unwrap().id, p3);
+        assert_eq!(workspace.group_count(), 2);
         assert_eq!(workspace.active_pane().unwrap().nav.current, special);
         assert_eq!(workspace.active_pane().unwrap().view, ViewMode::Grid);
 
@@ -1370,14 +2326,14 @@ mod tests {
             home.path(),
             ViewMode::Details
         ));
-        assert_eq!(workspace.active_tab().unwrap().active_pane, p3);
-        assert_eq!(pane_count(&workspace.active_tab().unwrap().root), 1);
+        assert_eq!(workspace.active_pane().unwrap().id, p3);
+        assert_eq!(workspace.group_count(), 1);
         assert_eq!(workspace.active_pane().unwrap().nav.current, special);
         assert_eq!(workspace.active_pane().unwrap().view, ViewMode::Grid);
     }
 
     #[test]
-    fn saved_layout_applies_to_current_or_new_tab() {
+    fn saved_layout_applies_to_current_or_appends_tabs() {
         let home = temp_home();
         let a = home.path().join("a");
         let b = home.path().join("b");
@@ -1401,10 +2357,9 @@ mod tests {
         let mut workspace = Workspace::new();
         workspace.open_tab(home.path(), ViewMode::Details);
         assert!(workspace.apply_saved_layout_active(&layout, home.path(), ViewMode::List));
-        assert_eq!(workspace.tab_count(), 1);
-        assert_eq!(pane_count(&workspace.active_tab().unwrap().root), 3);
+        assert_eq!(workspace.group_count(), 3);
         assert_eq!(
-            LayoutPreset::detect(&workspace.active_tab().unwrap().root),
+            LayoutPreset::detect(workspace.root().unwrap()),
             Some(LayoutPreset::ThreePanes)
         );
         assert_eq!(workspace.active_pane().unwrap().nav.current, a);
@@ -1412,9 +2367,9 @@ mod tests {
         let new_tab = workspace
             .open_saved_layout_tab(&layout, home.path(), ViewMode::Grid)
             .unwrap();
-        assert_eq!(workspace.tab_count(), 2);
         assert_eq!(workspace.active_tab().unwrap().id, new_tab);
-        assert_eq!(pane_count(&workspace.active_tab().unwrap().root), 3);
+        assert_eq!(workspace.group_count(), 3);
+        assert_eq!(workspace.tab_count(), 2);
     }
 
     #[test]
@@ -1430,7 +2385,7 @@ mod tests {
         let mut workspace = Workspace::new();
         workspace.open_tab(&a, ViewMode::Details);
         workspace.apply_preset_active(LayoutPreset::ThreePanes, home.path(), ViewMode::Details);
-        let leaves = pane_leaves(&workspace.active_tab().unwrap().root);
+        let leaves = workspace.visible_panes();
         let (p1, p2, p3) = (leaves[0], leaves[1], leaves[2]);
         workspace.focus_pane_index(1);
         workspace.navigate_active_pane(&b, Generation(1));
@@ -1438,20 +2393,13 @@ mod tests {
         workspace.navigate_active_pane(&c, Generation(2));
 
         assert!(workspace.swap_panes(p1, p3));
-        assert_eq!(
-            pane_leaves(&workspace.active_tab().unwrap().root),
-            vec![p3, p2, p1]
-        );
-        assert_eq!(workspace.active_tab().unwrap().active_pane, p1);
+        assert_eq!(workspace.visible_panes(), vec![p3, p2, p1]);
+        assert_eq!(workspace.active_pane().unwrap().id, p1);
         assert_eq!(workspace.active_pane().unwrap().nav.current, a);
 
-        // Closing p1 promotes its sibling p2, leaving [p3, p2].
         assert_eq!(workspace.close_active_pane(), Some(p1));
-        assert_eq!(
-            pane_leaves(&workspace.active_tab().unwrap().root),
-            vec![p3, p2]
-        );
-        assert_eq!(workspace.active_tab().unwrap().active_pane, p2);
+        assert_eq!(workspace.visible_panes(), vec![p3, p2]);
+        assert_eq!(workspace.active_pane().unwrap().id, p2);
     }
 
     #[test]
@@ -1468,62 +2416,37 @@ mod tests {
     }
 
     #[test]
-    fn reopen_closed_tab_restores_position_layout_and_views() {
+    fn reopen_closed_tab_restores_panel_position_and_views() {
         let home = temp_home();
         let a = home.path().join("a");
         let b = home.path().join("b");
         let c = home.path().join("c");
-        let d = home.path().join("d");
-        for dir in [&a, &b, &c, &d] {
+        for dir in [&a, &b, &c] {
             std::fs::create_dir_all(dir).unwrap();
         }
 
         let mut workspace = Workspace::new();
         workspace.open_tab(&a, ViewMode::Details);
         workspace.open_tab(&b, ViewMode::Grid);
-        workspace
-            .split_active(SplitAxis::Horizontal, 0.35, &c, ViewMode::List)
-            .unwrap();
-        workspace.open_tab(&d, ViewMode::Columns);
+        workspace.open_tab(&c, ViewMode::Columns);
 
         assert!(!workspace.can_reopen_tab());
         assert!(workspace.reopen_closed_tab(home.path()).is_none());
 
-        // Close middle tab (index 1, split b | c with ratio 0.35).
         workspace.close_tab(1);
         assert_eq!(workspace.tab_count(), 2);
         assert!(workspace.can_reopen_tab());
         assert_eq!(workspace.closed_tabs().len(), 1);
-        assert_eq!(workspace.closed_tabs()[0].title(), "c");
-        assert_eq!(workspace.closed_tabs()[0].active_path(), Some(c.as_path()));
+        assert_eq!(workspace.closed_tabs()[0].title(), "b");
+        assert_eq!(workspace.closed_tabs()[0].active_path(), Some(b.as_path()));
 
-        // Reopen puts it back at index 1 with its split, ratio, paths and views intact.
         let (reopened_id, issues) = workspace.reopen_closed_tab(home.path()).unwrap();
         assert!(issues.is_empty());
         assert_eq!(workspace.tab_count(), 3);
         assert_eq!(workspace.active_index(), 1);
         assert_eq!(workspace.tabs()[1].id, reopened_id);
-        match &workspace.tabs()[1].root {
-            PaneNode::Split {
-                axis,
-                ratio,
-                first,
-                second,
-            } => {
-                assert_eq!(*axis, SplitAxis::Horizontal);
-                assert!((*ratio - 0.35).abs() < 1e-4);
-                match (first.as_ref(), second.as_ref()) {
-                    (PaneNode::Leaf(left), PaneNode::Leaf(right)) => {
-                        assert_eq!(left.nav.current, b);
-                        assert_eq!(left.view, ViewMode::Grid);
-                        assert_eq!(right.nav.current, c);
-                        assert_eq!(right.view, ViewMode::List);
-                    }
-                    _ => panic!("expected two leaf panes"),
-                }
-            }
-            PaneNode::Leaf(_) => panic!("expected split layout"),
-        }
+        assert_eq!(workspace.tabs()[1].pane.nav.current, b);
+        assert_eq!(workspace.tabs()[1].pane.view, ViewMode::Grid);
         assert!(!workspace.can_reopen_tab());
     }
 
@@ -1537,16 +2460,13 @@ mod tests {
             workspace.open_tab(&dir, ViewMode::Details);
         }
 
-        // Close every tab from the front, mimicking close_other_tabs.
         for _ in 0..(MAX_CLOSED_TABS + 5) {
             workspace.close_tab(0);
         }
 
         assert_eq!(workspace.closed_tabs().len(), MAX_CLOSED_TABS);
-        // Most recently closed first.
         let newest = format!("dir-{}", MAX_CLOSED_TABS + 4);
         assert_eq!(workspace.closed_tabs()[0].title(), newest);
-        // Oldest retained is index 5 (0..5 were dropped).
         assert_eq!(
             workspace.closed_tabs()[MAX_CLOSED_TABS - 1].title(),
             "dir-5"
@@ -1577,5 +2497,71 @@ mod tests {
             RestoreIssue::MissingPath { original, replacement, .. }
             if original == &gone && replacement == &parent
         )));
+    }
+
+    #[test]
+    fn external_tab_insert_and_dock_reassign_ids_and_respect_pane_limit() {
+        let home = temp_home();
+        let alpha = home.path().join("alpha");
+        let beta = home.path().join("beta");
+        let dest_one = home.path().join("dest-one");
+        std::fs::create_dir_all(&alpha).unwrap();
+        std::fs::create_dir_all(&beta).unwrap();
+        std::fs::create_dir_all(&dest_one).unwrap();
+
+        let mut source = Workspace::new();
+        let src_tab = source.open_tab(&alpha, ViewMode::Grid);
+        source.open_tab(&beta, ViewMode::List);
+
+        let mut dest = Workspace::new();
+        let dest_tab = dest.open_tab(&dest_one, ViewMode::Details);
+        let dest_group = dest.active_group_id().unwrap();
+        assert_eq!(src_tab, dest_tab, "both workspaces start from the same id");
+
+        let exported = source.clone_tab_for_export(src_tab).unwrap();
+        assert_eq!(source.total_tab_count(), 2);
+
+        let orig_dest_pane = dest.active_pane().unwrap().id;
+        let (new_tab, new_pane) = dest.insert_external_tab(exported, dest_group, 0).unwrap();
+        assert_ne!(new_tab, dest_tab);
+        assert_ne!(new_pane, orig_dest_pane);
+        assert_eq!(dest.group(dest_group).unwrap().tabs.len(), 2);
+        assert_eq!(dest.active_tab().unwrap().id, new_tab);
+        assert_eq!(dest.active_pane().unwrap().nav.current, alpha);
+
+        let detached = source.detach_tab(src_tab).unwrap();
+        let (docked_tab, _) = dest
+            .dock_external_tab_to_group(detached, dest_group, DockSide::Right)
+            .unwrap();
+        assert_eq!(dest.group_count(), 2);
+        assert_eq!(dest.active_tab().unwrap().id, docked_tab);
+
+        let third = source
+            .clone_tab_for_export(source.active_tab().unwrap().id)
+            .unwrap();
+        let (outer_tab, _) = dest
+            .dock_external_tab_to_outer(third, DockSide::Bottom)
+            .unwrap();
+        assert_eq!(dest.group_count(), 3);
+        assert_eq!(dest.active_tab().unwrap().id, outer_tab);
+
+        let fourth = source
+            .clone_tab_for_export(source.active_tab().unwrap().id)
+            .unwrap();
+        dest.dock_external_tab_to_outer(fourth, DockSide::Left)
+            .unwrap();
+        assert_eq!(dest.group_count(), MAX_PANES_PER_TAB);
+
+        let fifth = source
+            .clone_tab_for_export(source.active_tab().unwrap().id)
+            .unwrap();
+        assert_eq!(
+            dest.dock_external_tab_to_group(fifth.clone(), dest_group, DockSide::Top),
+            Err(WorkspaceError::PaneLimit)
+        );
+        assert_eq!(
+            dest.dock_external_tab_to_outer(fifth, DockSide::Right),
+            Err(WorkspaceError::PaneLimit)
+        );
     }
 }

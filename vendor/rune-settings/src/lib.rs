@@ -754,7 +754,7 @@ pub fn window_controls<S: 'static>(ink: Color, maximized: bool) -> El {
             rune::Tx::toggle_maximized,
             false,
         ))
-        .child(button(&CLOSE, "Cerrar", rune::Tx::close_window, true))
+        .child(button(&CLOSE, "Cerrar", rune::Tx::request_user_close, true))
 }
 
 /// Wraps a settings view with a draggable titlebar strip when Rune draws its own frame.

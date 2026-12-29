@@ -51,30 +51,48 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         );
     }
 
-    // The tab strip is always visible in v1, even with one tab (design §2.1).
     let locale = crate::i18n::current();
     let chrome = s.chrome_insets.get();
-    let idle = s.ops.is_empty();
+    let idle = s.windows.can_restart();
     let update_ready = rune_updater::ready();
     let drag_over = s.drag.pending_tab.as_ref().map(|tab| tab.id.as_str());
-    root = root.child(rune::memo(
-        "tab-strip",
-        (
-            &m.tabs,
-            appearance,
-            custom,
-            locale,
-            chrome.0.to_bits(),
-            chrome.1.to_bits(),
-            chrome.2,
-            idle,
-            update_ready,
-            drag_over,
-        ),
-        || tabs::tab_strip(&m.tabs, appearance, chrome, idle, drag_over),
-    ));
+    let lift_chrome = m.panes.len() <= 1;
+    if lift_chrome {
+        root = root.child(rune::memo(
+            "tab-strip",
+            (
+                &m.tabs,
+                appearance,
+                custom,
+                locale,
+                chrome.0.to_bits(),
+                chrome.1.to_bits(),
+                chrome.2,
+                idle,
+                update_ready,
+                drag_over,
+            ),
+            || tabs::tab_strip(&m.tabs, appearance, chrome, idle, drag_over),
+        ));
+    } else {
+        let title = s.window_title();
+        root = root.child(rune::memo(
+            "window-titlebar",
+            (
+                &title,
+                appearance,
+                custom,
+                locale,
+                chrome.0.to_bits(),
+                chrome.1.to_bits(),
+                chrome.2,
+                idle,
+                update_ready,
+            ),
+            || window_titlebar(&title, appearance, chrome, idle),
+        ));
+    }
 
-    let lift_chrome = m.panes.len() == 1;
     if lift_chrome && let Some(pane) = m.panes.first() {
         let id = pane.id;
         let mut chrome_top = col()
@@ -220,7 +238,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             appearance,
         ));
     }
-    if m.overlays.layouts_open || s.layouts_hover.visible() {
+    if (m.overlays.layouts_open || s.layouts_hover.visible()) && s.tab_dock.dragging.is_none() {
         root = root.child(toolbar::layouts_popover(s, appearance));
     }
     if let Some(menu) = &m.overlays.menu
@@ -326,6 +344,56 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     root
 }
 
+/// Slim window titlebar shown when the window is split into multiple panels, each
+/// with its own per-panel tab strip. Carries the window drag surface, update pill,
+/// and OS window controls.
+fn window_titlebar(
+    title: &str,
+    appearance: theme::Appearance,
+    chrome: (f32, f32, Option<bool>),
+    idle: bool,
+) -> El {
+    let p = appearance.palette();
+    let mut bar = row()
+        .key("window-titlebar")
+        .w_full()
+        .h(metrics::WINDOW_TITLEBAR)
+        .shrink()
+        .pl(chrome.0 + 12.0)
+        .pr(chrome.1 + 8.0)
+        .gap(8.0)
+        .center_y()
+        .window_drag()
+        .fill(crate::theme::window_fill(p.surface).ink())
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
+        .child(
+            txt(title.to_owned(), TYPE_SMALL_MEDIUM, p.text_secondary.ink())
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(el().grow(1.0).h_full());
+    bar = rune_updater::pill!(
+        @label on_press,
+        bar,
+        t("settings.updates.update"),
+        p.accent.ink(),
+        idle,
+        |s: &mut AppState, tx: &mut Tx| {
+            if s.windows.can_restart() && rune_updater::restart() {
+                tx.quit();
+            }
+        }
+    );
+    if let Some(maximized) = chrome.2 {
+        bar.child(rune_settings::window_controls::<AppState>(
+            p.text_primary.to_rune(),
+            maximized,
+        ))
+    } else {
+        bar
+    }
+}
+
 pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
     if s.bookmarks.active {
@@ -338,12 +406,12 @@ pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearan
         return main.child(trash::view(s, appearance));
     }
     let show_chrome = m.panes.len() != 1;
-    if let Some(tab) = s.workspace.active_tab()
-        && pane_tree_matches(&tab.root, &m.panes)
+    if let Some(root) = s.workspace.root()
+        && pane_tree_matches(root, &m.panes)
     {
         main = main.child(render_pane_node(
             s,
-            &tab.root,
+            root,
             &m.panes,
             appearance,
             m.narrow,
@@ -361,6 +429,9 @@ pub(super) fn main_area(s: &AppState, m: &ShellView, appearance: theme::Appearan
         main = main.child(panes);
     } else if let Some(pane) = m.panes.first() {
         main = main.child(pane_view(s, pane, appearance, m.narrow, show_chrome));
+    }
+    for outer in tabs::outer_dock_targets(s, appearance) {
+        main = main.child(outer);
     }
     main
 }
@@ -383,7 +454,10 @@ fn render_pane_node(
     path: &str,
 ) -> El {
     match node {
-        cajonera_core::PaneNode::Leaf(pane) => match panes.iter().find(|p| p.id == pane.id.0) {
+        cajonera_core::PaneNode::Leaf(group) => match group
+            .active_pane_id()
+            .and_then(|id| panes.iter().find(|p| p.id == id.0))
+        {
             Some(pv) => pane_view(s, pv, appearance, narrow, show_chrome),
             None => el().grow(1.0),
         },
@@ -566,10 +640,15 @@ pub(super) fn pane_view(
 ) -> El {
     let p = appearance.palette();
     let id = pane.id;
+    let group_id = pane.group_id;
+    let dock_top_offset = if show_chrome {
+        metrics::PANE_TAB_STRIP
+    } else {
+        0.0
+    };
     // Clip the pane content to its own box: a toolbar wider than the pane
     // (the inspector can shrink it faster than its fixed-width search field)
     // must never paint over the neighbouring divider or inspector panel.
-    let is_swap_target = s.drag_pane_hover == Some(cajonera_core::PaneId(id));
     let mut view = col()
         .key(format!("pane/{}", pane.id))
         .grow(1.0)
@@ -590,31 +669,18 @@ pub(super) fn pane_view(
             rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
             rune::Curve::tween(0.10, rune::Easing::EASE_IN),
         )
-        .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
-            payload
-                .downcast_ref::<toolbar::PaneDrag>()
-                .is_some_and(|drag| drag.0 != id)
-        })
+        .accepts_payload(tabs::accepts_tab)
         .on_payload_hover(
-            move |s: &mut AppState, hover: &rune::PayloadHover, _tx: &mut Tx| {
-                let target = cajonera_core::PaneId(id);
-                if hover.over() {
-                    s.drag_pane_hover = Some(target);
-                } else if s.drag_pane_hover == Some(target) {
-                    s.drag_pane_hover = None;
-                }
+            move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                tabs::handle_panel_dock_hover(s, group_id, dock_top_offset, hover, tx);
             },
         )
-        .on_payload_drop(
+        .on_payload_drop_as(
             move |s: &mut AppState,
-                  payload: &rune::DragPayload,
-                  _: rune::PointerEvent,
+                  drag: &tabs::TabDrag,
+                  point: rune::PointerEvent,
                   tx: &mut Tx| {
-                s.drag_pane_hover = None;
-                if let Some(drag) = payload.downcast_ref::<toolbar::PaneDrag>() {
-                    tx.animated();
-                    s.swap_panes(cajonera_core::PaneId(drag.0), cajonera_core::PaneId(id));
-                }
+                tabs::handle_panel_dock_drop(s, group_id, dock_top_offset, drag, point, tx);
             },
         )
         // A press anywhere inside switches the keyboard to this pane before the
@@ -625,15 +691,22 @@ pub(super) fn pane_view(
             // Activating swaps an inactive pane's file view for the live one,
             // which would drop the element under the pointer mid-gesture. A
             // primary press there waits for the release (or becomes a drag).
+            // Presses inside a split panel's own tab strip are handled directly
+            // by its tabs and new-tab button so dragging an inactive tab does
+            // not steal focus.
+            let in_tab_strip = show_chrome && press.y <= metrics::PANE_TAB_STRIP;
             let top_chrome = if show_chrome {
-                metrics::TOOLBAR + metrics::COMMAND_BAR
+                metrics::PANE_TAB_STRIP + metrics::TOOLBAR + metrics::COMMAND_BAR
             } else {
                 0.0
             };
             let in_files = button == rune::PointerButton::Primary
                 && press.y > top_chrome
                 && s.files.contains_key(&cajonera_core::PaneId(id));
-            if inside && !(in_files && s.active_pane_id() != Some(cajonera_core::PaneId(id))) {
+            if inside
+                && !in_tab_strip
+                && !(in_files && s.active_pane_id() != Some(cajonera_core::PaneId(id)))
+            {
                 if s.active_pane_id() != Some(cajonera_core::PaneId(id)) {
                     tx.animated();
                 }
@@ -653,10 +726,14 @@ pub(super) fn pane_view(
     if !translucent {
         view = view.fill(p.bg.ink());
     }
-    if is_swap_target {
-        view = view.border(2.0, p.accent.ink());
-    }
     if show_chrome {
+        let drag_over = s.drag.pending_tab.as_ref().map(|tab| tab.id.as_str());
+        view = view.child(tabs::pane_tab_strip(
+            &pane.tabs,
+            pane.active,
+            appearance,
+            drag_over,
+        ));
         view = view.child(toolbar::toolbar(
             &pane.toolbar,
             s.recursive_search,
@@ -671,18 +748,24 @@ pub(super) fn pane_view(
     } else {
         content.opacity(theme::OPACITY_INACTIVE)
     };
-    if !translucent {
-        return view.child(content);
+    let view = if !translucent {
+        view.child(content)
+    } else {
+        // The fill goes outside the inactive-pane dimming, so both panes match.
+        view.child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .fill(theme::window_fill(p.bg).ink())
+                .child(content),
+        )
+    };
+    if let Some(overlay) = tabs::panel_dock_overlay(s, group_id, dock_top_offset, appearance) {
+        view.child(overlay)
+    } else {
+        view
     }
-    // The fill goes outside the inactive-pane dimming, so both panes match.
-    view.child(
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .fill(theme::window_fill(p.bg).ink())
-            .child(content),
-    )
 }
 
 pub(super) fn pane_content(

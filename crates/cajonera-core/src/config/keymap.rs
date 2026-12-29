@@ -372,9 +372,12 @@ pub enum ShortcutAction {
     Shortcuts,
 
     // Tabs
+    NewWindow,
     NewTab,
     CloseTab,
     ReopenTab,
+    MoveTabLeft,
+    MoveTabRight,
     NextTab,
     PrevTab,
 
@@ -799,6 +802,14 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
     ),
     // Tabs
     def(
+        ShortcutAction::NewWindow,
+        "app.new_window",
+        ShortcutGroup::Tabs,
+        KeyMods::CTRL,
+        KeyCode::Char('n'),
+        false,
+    ),
+    def(
         ShortcutAction::NewTab,
         "tabs.new",
         ShortcutGroup::Tabs,
@@ -820,6 +831,22 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
         ShortcutGroup::Tabs,
         KeyMods::CTRL_ALT,
         KeyCode::Char('w'),
+        false,
+    ),
+    def(
+        ShortcutAction::MoveTabLeft,
+        "tabs.move_left",
+        ShortcutGroup::Tabs,
+        KeyMods::CTRL_SHIFT,
+        KeyCode::PageUp,
+        false,
+    ),
+    def(
+        ShortcutAction::MoveTabRight,
+        "tabs.move_right",
+        ShortcutGroup::Tabs,
+        KeyMods::CTRL_SHIFT,
+        KeyCode::PageDown,
         false,
     ),
     def(

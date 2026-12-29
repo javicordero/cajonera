@@ -382,13 +382,12 @@ fn execute_clean(s: &mut AppState) {
 }
 
 fn dispatch_cache_clean(s: &mut AppState, targets: Vec<PathBuf>) {
-    s.next_op = s.next_op.saturating_add(1);
-    let id = OpId(s.next_op);
+    let id = OpId(s.allocate_operation());
     let kind = match s.clean.mode {
         CleanMode::MoveToTrash => OpKind::Trash,
         CleanMode::PermanentDelete => OpKind::Delete,
     };
-    s.ops.insert(id.0, kind);
+    s.track_operation(id.0, kind);
     s.clean.active_op = Some(id);
     s.clean.op_progress = None;
     s.send(Command::CleanTargets {
@@ -399,13 +398,12 @@ fn dispatch_cache_clean(s: &mut AppState, targets: Vec<PathBuf>) {
 }
 
 fn dispatch_heavy_clean(s: &mut AppState, sources: Vec<PathBuf>) {
-    s.next_op = s.next_op.saturating_add(1);
-    let id = OpId(s.next_op);
+    let id = OpId(s.allocate_operation());
     let kind = match s.clean.mode {
         CleanMode::MoveToTrash => OpKind::Trash,
         CleanMode::PermanentDelete => OpKind::Delete,
     };
-    s.ops.insert(id.0, kind);
+    s.track_operation(id.0, kind);
     s.clean.active_op = Some(id);
     s.clean.op_progress = None;
     s.send(Command::FsOp {

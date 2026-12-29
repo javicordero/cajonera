@@ -203,22 +203,50 @@ pub enum SplitAxis {
 }
 
 #[derive(Clone, Debug)]
+pub struct TabState {
+    pub id: crate::ids::TabId,
+    pub title: String,
+    pub pane: PaneState,
+}
+
+#[derive(Clone, Debug)]
+pub struct PaneGroup {
+    pub id: crate::ids::GroupId,
+    pub tabs: Vec<TabState>,
+    pub active_tab: usize,
+}
+
+impl PaneGroup {
+    pub fn active_tab(&self) -> Option<&TabState> {
+        self.tabs.get(self.active_tab)
+    }
+
+    pub fn active_tab_mut(&mut self) -> Option<&mut TabState> {
+        self.tabs.get_mut(self.active_tab)
+    }
+
+    pub fn active_pane(&self) -> Option<&PaneState> {
+        self.active_tab().map(|tab| &tab.pane)
+    }
+
+    pub fn active_pane_mut(&mut self) -> Option<&mut PaneState> {
+        self.active_tab_mut().map(|tab| &mut tab.pane)
+    }
+
+    pub fn active_pane_id(&self) -> Option<crate::ids::PaneId> {
+        self.active_pane().map(|pane| pane.id)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub enum PaneNode {
-    Leaf(Box<PaneState>),
+    Leaf(Box<PaneGroup>),
     Split {
         axis: SplitAxis,
         ratio: f32,
         first: Box<PaneNode>,
         second: Box<PaneNode>,
     },
-}
-
-#[derive(Clone, Debug)]
-pub struct TabState {
-    pub id: crate::ids::TabId,
-    pub title: String,
-    pub root: PaneNode,
-    pub active_pane: crate::ids::PaneId,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,33 +264,96 @@ pub struct SidebarSnapshot {
     pub visible: bool,
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+/// Another explorer in the same process, stored alongside the first layout.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WindowSnapshot {
+    pub window: WindowGeometry,
+    pub sidebar: SidebarSnapshot,
+    pub layout: GroupSnapshot,
+    pub active_group: usize,
+}
+
+impl From<WindowSnapshot> for SessionSnapshot {
+    fn from(other: WindowSnapshot) -> Self {
+        Self {
+            window: other.window,
+            sidebar: other.sidebar,
+            layout: Some(other.layout),
+            active_group: other.active_group,
+            ..Self::default()
+        }
+    }
+}
+
 /// Serializable session state. It stores paths, view/sort and split ratios, never entries.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionSnapshot {
-    /// Schema version; currently 1.
+    /// Schema version; currently 2 (v1 files are migrated on load).
     pub schema: u32,
     pub window: WindowGeometry,
     pub sidebar: SidebarSnapshot,
+    /// v2: split tree of pane groups, each holding its own tab strip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<GroupSnapshot>,
+    /// v2: depth-first index of the focused pane group.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub active_group: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<WindowSnapshot>,
+    /// Legacy v1 fields, only read when migrating a schema-1 file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tabs: Vec<TabSnapshot>,
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub active_tab: usize,
 }
 
 impl SessionSnapshot {
-    pub const SCHEMA: u32 = 1;
+    pub const SCHEMA: u32 = 2;
 }
 
 impl Default for SessionSnapshot {
     fn default() -> Self {
         Self {
             schema: Self::SCHEMA,
+            windows: Vec::new(),
             window: WindowGeometry::default(),
             sidebar: SidebarSnapshot::default(),
+            layout: None,
+            active_group: 0,
             tabs: Vec::new(),
             active_tab: 0,
         }
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TabLeafSnapshot {
+    pub title: String,
+    pub pane: PaneLeafSnapshot,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PaneGroupSnapshot {
+    pub tabs: Vec<TabLeafSnapshot>,
+    pub active_tab: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum GroupSnapshot {
+    Leaf(PaneGroupSnapshot),
+    Split {
+        axis: SplitAxis,
+        ratio: f32,
+        first: Box<GroupSnapshot>,
+        second: Box<GroupSnapshot>,
+    },
+}
+
+/// Legacy v1 tab snapshot (kept for migrating schema-1 session files).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TabSnapshot {
     pub title: String,
@@ -271,6 +362,7 @@ pub struct TabSnapshot {
     pub active_pane: usize,
 }
 
+/// Legacy v1 pane tree snapshot (kept for migrating schema-1 session files).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PaneSnapshot {
     Leaf(PaneLeafSnapshot),

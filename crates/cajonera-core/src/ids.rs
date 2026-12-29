@@ -26,6 +26,9 @@ pub struct PaneId(pub u32);
 pub struct TabId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct GroupId(pub u32);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct OpId(pub u64);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

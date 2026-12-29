@@ -1,0 +1,1754 @@
+//! Independent explorer hosts on Rune's UI thread. The family coordinates session
+//! writes, operation IDs, settings and library notifications, and live tab handoffs.
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+
+use cajonera_core::{
+    Command, GroupId, SessionSnapshot, SidebarSnapshot, TabId, TabState, ToastLevel,
+    WindowSnapshot,
+    nav::History,
+    session::{DockSide, Workspace, snapshot_from_workspace},
+};
+use rune::{CloseResponse, El, Tx, WindowHandle, WindowOptions, WindowSpec, col, el, row};
+
+use crate::{
+    i18n::t,
+    startup::{Launch, SessionStart},
+    state::{AppState, SessionSaver, Startup},
+    theme::{self, TYPE_BODY_MEDIUM, TYPE_CAPTION},
+    views::{
+        Ink as _,
+        files::FilesPane,
+        glyph, icons,
+        tabs::{DraggingTab, TabDockUi},
+        txt,
+    },
+};
+
+const TEAR_OUT_GHOST_W: f32 = 268.0;
+const TEAR_OUT_GHOST_H: f32 = 108.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TearOutGhostState {
+    title: String,
+    home: bool,
+    copy: bool,
+    appearance: theme::Appearance,
+}
+
+impl Default for TearOutGhostState {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            home: false,
+            copy: false,
+            appearance: theme::Appearance::Dark,
+        }
+    }
+}
+
+struct TearOutGhost {
+    app: rune::AppHandle<TearOutGhostState>,
+    window: WindowHandle,
+    visible: bool,
+    last_position: (i32, i32),
+    state: TearOutGhostState,
+}
+
+fn tear_out_ghost_view(g: &TearOutGhostState, _: &mut rune::Cx<TearOutGhostState>) -> El {
+    let p = g.appearance.palette();
+    let accent = p.accent.ink();
+    let tab_icon = if g.home {
+        &icons::HOME
+    } else {
+        &icons::FOLDER_SOLID
+    };
+    let action_icon = if g.copy {
+        &icons::PLUS
+    } else {
+        &icons::NEW_WINDOW
+    };
+    let hint = t(if g.copy {
+        "tabs.drag.copy_window_hint"
+    } else {
+        "tabs.drag.new_window_hint"
+    });
+    let card = col()
+        .w_full()
+        .h_full()
+        .padding(7.0)
+        .gap(6.0)
+        .radius(theme::RADIUS_LG)
+        .fill(p.surface_overlay.ink())
+        .border(2.0, accent)
+        .shadow(6.0, 16.0, accent.alpha(0.36))
+        .child(
+            row()
+                .w_full()
+                .h(32.0)
+                .px(8.0)
+                .gap(7.0)
+                .center_y()
+                .radius(theme::RADIUS_MD)
+                .fill(accent.alpha(0.18))
+                .child(glyph(tab_icon, 15.0, accent))
+                .child(
+                    txt(g.title.clone(), TYPE_BODY_MEDIUM, p.text_primary.ink())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .px(4.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    row()
+                        .size(22.0, 22.0)
+                        .center()
+                        .radius(theme::RADIUS_SM)
+                        .fill(accent)
+                        .child(glyph(action_icon, 13.0, p.bg.ink())),
+                )
+                .child(
+                    txt(hint, TYPE_CAPTION, p.text_primary.ink())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
+        );
+    el().size(TEAR_OUT_GHOST_W, TEAR_OUT_GHOST_H)
+        .padding(12.0)
+        .child(card)
+}
+
+fn open_tear_out_ghost(
+    key: String,
+    state: TearOutGhostState,
+    position: (i32, i32),
+) -> TearOutGhost {
+    let app = rune::App::new(rune::AppSpec::new(
+        "Cajonera",
+        (TEAR_OUT_GHOST_W, TEAR_OUT_GHOST_H),
+        TearOutGhostState::default,
+        tear_out_ghost_view,
+    ));
+    let app_handle = app.handle();
+    let options = WindowOptions::default()
+        .transparent(true)
+        .borderless(true)
+        .click_through(true)
+        .always_on_top(true)
+        .resizable(false)
+        .min_size((0.0, 0.0))
+        .position(position)
+        .windows(|w| w.no_activate(true).tool_window(true).skip_taskbar(true))
+        .linux(|l| l.skip_taskbar(true))
+        .macos(|m| m.nonactivating_panel(true).shadow(false));
+    let spec = WindowSpec::from_app(key, app)
+        .state(state.clone())
+        .inactive()
+        .options(options);
+    let window = rune::open_window(spec);
+    TearOutGhost {
+        app: app_handle,
+        window,
+        visible: true,
+        last_position: position,
+        state,
+    }
+}
+
+/// Where a tab dragged from another explorer window should land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CrossDropTarget {
+    Strip { group: GroupId, gap: usize },
+    PanelCenter { group: GroupId },
+    PanelEdge { group: GroupId, side: DockSide },
+    OuterEdge { side: DockSide },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveTabDrag {
+    window: u64,
+    tab: TabId,
+    title: String,
+    home: bool,
+    copy: bool,
+    last_outside: Option<(i32, i32, u32)>,
+}
+
+struct CrossTransferRequest {
+    tab: TabId,
+    target_window: u64,
+    destination: CrossDropTarget,
+    copy: bool,
+}
+
+struct CrossTransferDelivery {
+    tab: TabState,
+    files: Option<FilesPane>,
+    history: Option<History>,
+    deferred: bool,
+    destination: CrossDropTarget,
+    copy: bool,
+}
+
+#[derive(Default)]
+struct Family {
+    next_window: u64,
+    next_operation: u64,
+    next_transfer: u64,
+    next_ghost: u64,
+    busy: BTreeSet<u64>,
+    hosts: BTreeMap<u64, rune::AppHandle<AppState>>,
+    window_handles: BTreeMap<u64, WindowHandle>,
+    snapshots: BTreeMap<u64, SessionSnapshot>,
+    saver: Option<SessionSaver>,
+    active_drag: Option<ActiveTabDrag>,
+    tear_out_ghost: Option<TearOutGhost>,
+    cross_requests: BTreeMap<u64, CrossTransferRequest>,
+    cross_deliveries: BTreeMap<u64, CrossTransferDelivery>,
+    quitting: bool,
+}
+
+impl Family {
+    fn contains_screen_point(&self, sx: i32, sy: i32) -> bool {
+        self.window_handles.values().any(|handle| {
+            let Some(p) = handle.placement() else {
+                return false;
+            };
+            let x0 = p.content_position.0;
+            let y0 = p.content_position.1;
+            let x1 = x0.saturating_add(p.content_size.0 as i32);
+            let y1 = y0.saturating_add(p.content_size.1 as i32);
+            sx >= x0 && sx < x1 && sy >= y0 && sy < y1
+        })
+    }
+
+    fn close_tear_out_ghost(&mut self) {
+        if let Some(ghost) = self.tear_out_ghost.take() {
+            ghost.window.close();
+        }
+    }
+
+    fn hide_tear_out_ghost(&mut self) {
+        if let Some(ghost) = &mut self.tear_out_ghost
+            && ghost.visible
+        {
+            ghost.window.hide();
+            ghost.visible = false;
+        }
+    }
+
+    fn show_or_move_tear_out_ghost(
+        &mut self,
+        sx: i32,
+        sy: i32,
+        scale_milli: u32,
+        next: TearOutGhostState,
+    ) {
+        let scale = f64::from(scale_milli.max(100)) / 1000.0;
+        let offset_x = (f64::from(TEAR_OUT_GHOST_W) * 0.5 * scale).round() as i32;
+        let offset_y = (16.0 * scale).round() as i32;
+        let pos = (sx.saturating_sub(offset_x), sy.saturating_add(offset_y));
+        if let Some(ghost) = &mut self.tear_out_ghost
+            && !ghost.window.is_closed()
+        {
+            if ghost.state != next {
+                ghost.state = next.clone();
+                ghost.app.update(move |state, _| *state = next);
+            }
+            if ghost.last_position != pos {
+                ghost.last_position = pos;
+                ghost.window.set_position(pos);
+            }
+            if !ghost.visible {
+                ghost.window.show();
+                ghost.visible = true;
+            }
+        } else {
+            self.next_ghost += 1;
+            let key = format!("tear-out-ghost-{}", self.next_ghost);
+            self.tear_out_ghost = Some(open_tear_out_ghost(key, next, pos));
+        }
+    }
+
+    fn snapshot(&self) -> Option<SessionSnapshot> {
+        let mut iter = self.snapshots.values();
+        let mut first = iter.next()?.clone();
+        first.windows = iter
+            .filter_map(|s| {
+                Some(WindowSnapshot {
+                    window: s.window,
+                    sidebar: s.sidebar.clone(),
+                    layout: s.layout.clone()?,
+                    active_group: s.active_group,
+                })
+            })
+            .collect();
+        Some(first)
+    }
+
+    fn save(&self) {
+        if let Some(saver) = &self.saver
+            && let Some(snapshot) = self.snapshot()
+        {
+            saver.schedule(snapshot);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Explorer {
+    pub id: u64,
+    family: Rc<RefCell<Family>>,
+    pub start: Option<SessionStart>,
+    config_revision: u64,
+    outgoing: Option<Outgoing>,
+    incoming: Option<Transfer>,
+    launch: Option<Box<Launch>>,
+}
+
+impl Explorer {
+    pub fn register(&self, handle: rune::AppHandle<AppState>) {
+        self.family.borrow_mut().hosts.insert(self.id, handle);
+    }
+
+    pub fn register_window(&self, window: WindowHandle) {
+        self.family
+            .borrow_mut()
+            .window_handles
+            .insert(self.id, window);
+    }
+
+    pub fn unregister_window(&self) {
+        self.family.borrow_mut().window_handles.remove(&self.id);
+    }
+
+    /// The receiving hook only applies the change, never persists it again.
+    pub fn broadcast<T: Clone + Send + 'static>(&self, data: &T, apply: fn(&mut AppState, T)) {
+        for (&id, host) in &self.family.borrow().hosts {
+            if id != self.id {
+                let value = data.clone();
+                host.update(move |s, _| apply(s, value));
+            }
+        }
+    }
+
+    pub fn use_config_hidden(&self) -> bool {
+        self.incoming.is_none()
+    }
+
+    pub fn primary(&self) -> bool {
+        self.id == 0
+    }
+
+    fn child(&self, start: SessionStart) -> Self {
+        let mut family = self.family.borrow_mut();
+        family.next_window += 1;
+        Self {
+            id: family.next_window,
+            family: self.family.clone(),
+            start: Some(start),
+            ..Self::default()
+        }
+    }
+
+    pub fn set_saver(&self, saver: SessionSaver) {
+        self.family.borrow_mut().saver = Some(saver);
+    }
+
+    pub fn record(&self, snapshot: SessionSnapshot) {
+        let mut family = self.family.borrow_mut();
+        family.snapshots.insert(self.id, snapshot);
+        family.save();
+    }
+
+    pub fn seed_operations(&self, next: u64) {
+        let mut family = self.family.borrow_mut();
+        family.next_operation = family.next_operation.max(next);
+    }
+
+    pub fn allocate_operation(&self, minimum: u64) -> u64 {
+        let mut family = self.family.borrow_mut();
+        let id = family.next_operation.max(minimum).max(1);
+        family.next_operation = id.saturating_add(1);
+        id
+    }
+
+    pub fn set_busy(&self, busy: bool) {
+        let mut family = self.family.borrow_mut();
+        if busy {
+            family.busy.insert(self.id);
+        } else {
+            family.busy.remove(&self.id);
+        }
+    }
+
+    pub fn can_restart(&self) -> bool {
+        self.family.borrow().busy.is_empty()
+    }
+
+    pub fn can_detach(&self) -> bool {
+        self.outgoing.is_none() && self.incoming.is_none()
+    }
+
+    pub fn has_host(&self, id: u64) -> bool {
+        self.family.borrow().hosts.contains_key(&id)
+    }
+
+    pub fn drag_copy(&self) -> bool {
+        self.family
+            .borrow()
+            .active_drag
+            .as_ref()
+            .is_some_and(|d| d.copy)
+    }
+
+    pub fn begin_tab_drag(&self, tab: TabId, title: String, home: bool, copy: bool) {
+        self.family.borrow_mut().active_drag = Some(ActiveTabDrag {
+            window: self.id,
+            tab,
+            title,
+            home,
+            copy,
+            last_outside: None,
+        });
+        let info = (self.id, tab, copy);
+        self.broadcast(&info, |other, (window, tab, copy)| {
+            crate::views::tabs::clear_insertions_for_window(other);
+            other.tab_dock = TabDockUi {
+                dragging: Some(DraggingTab { window, tab }),
+                copy,
+                hovered_group: None,
+                zone: None,
+            };
+            other.close_layouts();
+        });
+    }
+
+    pub fn set_tab_drag_copy(&self, copy: bool, can_tear_out: bool, appearance: theme::Appearance) {
+        let mut family = self.family.borrow_mut();
+        let outside = if let Some(active) = &mut family.active_drag
+            && active.window == self.id
+        {
+            active.copy = copy;
+            active
+                .last_outside
+                .map(|(sx, sy, scale)| (sx, sy, scale, active.title.clone(), active.home))
+        } else {
+            None
+        };
+        if let Some((sx, sy, scale, title, home)) = outside {
+            if can_tear_out {
+                family.show_or_move_tear_out_ghost(
+                    sx,
+                    sy,
+                    scale,
+                    TearOutGhostState {
+                        title,
+                        home,
+                        copy,
+                        appearance,
+                    },
+                );
+            } else {
+                family.hide_tear_out_ghost();
+            }
+        }
+        drop(family);
+        self.broadcast(&copy, |other, copy| {
+            if other.tab_dock.dragging.is_some() && other.tab_dock.copy != copy {
+                other.tab_dock.copy = copy;
+            }
+        });
+    }
+
+    pub fn end_tab_drag(&self) {
+        let owned = {
+            let mut family = self.family.borrow_mut();
+            if family
+                .active_drag
+                .as_ref()
+                .is_some_and(|d| d.window == self.id)
+            {
+                family.active_drag = None;
+                family.close_tear_out_ghost();
+                true
+            } else {
+                false
+            }
+        };
+        if owned {
+            self.broadcast(&(), |other, ()| {
+                crate::views::tabs::clear_insertions_for_window(other);
+                other.tab_dock = TabDockUi::default();
+            });
+        }
+    }
+}
+
+fn cursor_screen_position() -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    {
+        cajonera_winshare::cursor_screen_position()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn update_tear_out_ghost_at(s: &AppState, sx: i32, sy: i32, scale: f64, copy: bool) {
+    let scale_milli = (scale * 1000.0).round().clamp(100.0, 8000.0) as u32;
+    let can_tear_out = copy || s.workspace.total_tab_count() > 1;
+    let appearance = s.appearance();
+    let mut family = s.windows.family.borrow_mut();
+    let inside = family.contains_screen_point(sx, sy);
+    let info = if let Some(active) = &mut family.active_drag
+        && active.window == s.windows.id
+    {
+        active.last_outside = (!inside).then_some((sx, sy, scale_milli));
+        Some((active.title.clone(), active.home))
+    } else {
+        None
+    };
+    if inside || !can_tear_out {
+        family.hide_tear_out_ghost();
+    } else if let Some((title, home)) = info {
+        family.show_or_move_tear_out_ghost(
+            sx,
+            sy,
+            scale_milli,
+            TearOutGhostState {
+                title,
+                home,
+                copy,
+                appearance,
+            },
+        );
+    }
+}
+
+/// Polls the desktop cursor while this window owns an active tab drag so the
+/// floating tear-out preview keeps following smoothly even when Rune routes
+/// outside-window pointer moves away from `on_window_event`.
+pub(crate) fn poll_tear_out_ghost(s: &AppState, tx: &mut Tx) {
+    if !s
+        .tab_dock
+        .dragging
+        .is_some_and(|d| d.window == s.windows.id)
+    {
+        return;
+    }
+    if s.window.is_none() {
+        return;
+    }
+    if let Some((sx, sy)) = cursor_screen_position() {
+        let scale = s.window.as_ref().and_then(|w| w.scale()).unwrap_or(1.0);
+        update_tear_out_ghost_at(s, sx, sy, scale, s.tab_dock.copy);
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
+}
+
+/// Tracks the pointer while dragging a tab so leaving every Cajonera window shows a
+/// floating desktop preview card right under the cursor (Windows, macOS and X11).
+pub(crate) fn on_window_event(s: &mut AppState, ev: &rune::WindowEvent, tx: &mut Tx) -> bool {
+    if !s
+        .tab_dock
+        .dragging
+        .is_some_and(|d| d.window == s.windows.id)
+    {
+        return false;
+    }
+    let rune::WindowEvent::PointerMoved {
+        physical_x,
+        physical_y,
+        mods,
+        ..
+    } = ev
+    else {
+        return false;
+    };
+    let copy = mods.ctrl || mods.cmd;
+    if s.tab_dock.copy != copy {
+        s.tab_dock.copy = copy;
+        s.windows.set_tab_drag_copy(
+            copy,
+            copy || s.workspace.total_tab_count() > 1,
+            s.appearance(),
+        );
+        tx.instant();
+    }
+    let Some(placement) = s.window.as_ref().and_then(|w| w.placement()) else {
+        return false;
+    };
+    let sx = placement
+        .content_position
+        .0
+        .saturating_add(physical_x.round() as i32);
+    let sy = placement
+        .content_position
+        .1
+        .saturating_add(physical_y.round() as i32);
+    update_tear_out_ghost_at(s, sx, sy, placement.scale, copy);
+    false
+}
+
+// Both hosts run on the UI thread. Workers never touch the live file view.
+struct LiveTab {
+    workspace: Workspace,
+    files: Option<FilesPane>,
+    history: Option<History>,
+    show_hidden: bool,
+    deferred: bool,
+}
+
+enum Stage {
+    Starting,
+    Ready(rune::Waker),
+    Delivered(Box<LiveTab>),
+    Cancelled,
+}
+
+struct Handoff {
+    source: Option<rune::Waker>,
+    stage: Stage,
+}
+
+type Transfer = Rc<RefCell<Handoff>>;
+
+struct Outgoing {
+    tab: TabId,
+    target: u64,
+    copy: bool,
+    handle: WindowHandle,
+    transfer: Transfer,
+}
+
+fn open(s: &AppState, windows: Explorer, position: Option<(i32, i32)>) -> WindowHandle {
+    let key = format!("explorer-{}", windows.id);
+    let child = AppState {
+        windows,
+        paths: s.paths.clone(),
+        home: s.home.clone(),
+        ..AppState::default()
+    };
+    let mut spec = WindowSpec::from_app(key, crate::explorer_app(false)).state(child);
+    if let Some(pos) = position {
+        let options = spec.options.clone().position(pos);
+        spec = spec.options(options);
+    }
+    rune::open_window(spec)
+}
+
+pub(crate) fn new_window(s: &AppState) {
+    let Some(pane) = s.workspace.active_pane() else {
+        return;
+    };
+    let mut workspace = Workspace::new();
+    workspace.open_tab(pane.nav.current.clone(), pane.normal_view().0);
+    let snapshot = snapshot_from_workspace(
+        &workspace,
+        Default::default(),
+        SidebarSnapshot {
+            width: s.shell.sidebar.resolved_width(),
+            visible: !s.shell.sidebar_collapsed,
+        },
+    );
+    let window = WindowSnapshot {
+        window: snapshot.window,
+        sidebar: snapshot.sidebar,
+        layout: snapshot.layout.expect("new tab"),
+        active_group: 0,
+    };
+    open(
+        s,
+        s.windows.child(SessionStart::Restore(Box::new(window))),
+        None,
+    );
+}
+
+pub(crate) fn restore(s: &AppState, snapshot: WindowSnapshot) {
+    let child = s
+        .windows
+        .child(SessionStart::Restore(Box::new(snapshot.clone())));
+    // Keep the saved layout while its native host and workers are starting.
+    child
+        .family
+        .borrow_mut()
+        .snapshots
+        .insert(child.id, snapshot.into());
+    open(s, child, None);
+}
+
+pub(crate) fn detach(s: &mut AppState, tab: TabId) {
+    detach_at(s, tab, None, false);
+}
+
+pub(crate) fn detach_at(s: &mut AppState, tab: TabId, position: Option<(i32, i32)>, copy: bool) {
+    if !s.windows.can_detach() || s.workspace.find_tab(tab).is_none() {
+        return;
+    }
+    let transfer = Rc::new(RefCell::new(Handoff {
+        source: s.wake.clone(),
+        stage: Stage::Starting,
+    }));
+    let mut child = s.windows.child(SessionStart::Detach);
+    child.incoming = Some(transfer.clone());
+    let target = child.id;
+    let handle = open(s, child, position);
+    s.windows.outgoing = Some(Outgoing {
+        tab,
+        target,
+        copy,
+        handle,
+        transfer,
+    });
+}
+
+/// Native creation and worker startup have both succeeded. Only now may
+/// the source release its live tab. A failed launch never takes ownership.
+pub(crate) fn loaded(s: &mut AppState, launch: Launch) {
+    if let Some(transfer) = &s.windows.incoming {
+        let mut handoff = transfer.borrow_mut();
+        if matches!(handoff.stage, Stage::Starting)
+            && let Some(wake) = &s.wake
+        {
+            s.windows.launch = Some(Box::new(launch));
+            handoff.stage = Stage::Ready(wake.clone());
+            if let Some(source) = &handoff.source {
+                source();
+            }
+        }
+    } else {
+        crate::poll::install(s, launch);
+    }
+}
+
+fn take_tab(s: &mut AppState, tab: TabId, target: u64) -> Option<Box<LiveTab>> {
+    let active = s.workspace.active_tab().is_some_and(|t| t.id == tab);
+    let tab = s.workspace.detach_tab(tab)?;
+    let pane = tab.pane.id;
+    let mut files = s.files.remove(&pane);
+    if let Some(files) = &mut files {
+        files.change_window();
+    }
+    let live = Box::new(LiveTab {
+        workspace: Workspace::from_tabs(vec![tab], 0),
+        files,
+        history: s.histories.remove(&pane),
+        show_hidden: s.show_hidden,
+        deferred: s.deferred_network_panes.contains(&pane),
+    });
+    let snapshot = snapshot_from_workspace(
+        &live.workspace,
+        Default::default(),
+        SidebarSnapshot {
+            width: s.shell.sidebar.resolved_width(),
+            visible: !s.shell.sidebar_collapsed,
+        },
+    );
+    // Record both sides together, even if the process quits before the next poll.
+    s.windows
+        .family
+        .borrow_mut()
+        .snapshots
+        .insert(target, snapshot);
+    s.forget_tab(pane, active);
+    s.schedule_session_save();
+    Some(live)
+}
+
+fn clone_tab(s: &mut AppState, tab: TabId, target: u64) -> Option<Box<LiveTab>> {
+    let cloned = s.workspace.clone_tab_for_export(tab)?;
+    let pane = cloned.pane.id;
+    let live = Box::new(LiveTab {
+        workspace: Workspace::from_tabs(vec![cloned], 0),
+        files: None,
+        history: s.histories.get(&pane).cloned(),
+        show_hidden: s.show_hidden,
+        deferred: s.deferred_network_panes.contains(&pane),
+    });
+    let snapshot = snapshot_from_workspace(
+        &live.workspace,
+        Default::default(),
+        SidebarSnapshot {
+            width: s.shell.sidebar.resolved_width(),
+            visible: !s.shell.sidebar_collapsed,
+        },
+    );
+    s.windows
+        .family
+        .borrow_mut()
+        .snapshots
+        .insert(target, snapshot);
+    s.schedule_session_save();
+    Some(live)
+}
+
+/// Ask another open explorer window to transfer or copy `tab` into this window.
+pub(crate) fn request_cross_window_transfer(
+    s: &mut AppState,
+    source_window: u64,
+    tab: TabId,
+    destination: CrossDropTarget,
+    copy: bool,
+) -> bool {
+    if source_window == s.windows.id {
+        return false;
+    }
+    let (source_host, transfer_id) = {
+        let mut family = s.windows.family.borrow_mut();
+        let Some(host) = family.hosts.get(&source_window).cloned() else {
+            return false;
+        };
+        family.next_transfer += 1;
+        let id = family.next_transfer;
+        family.cross_requests.insert(
+            id,
+            CrossTransferRequest {
+                tab,
+                target_window: s.windows.id,
+                destination,
+                copy,
+            },
+        );
+        (host, id)
+    };
+    source_host.update(move |source, tx| fulfill_cross_window_transfer(source, tx, transfer_id));
+    true
+}
+
+fn fulfill_cross_window_transfer(s: &mut AppState, tx: &mut Tx, transfer_id: u64) {
+    let Some(req) = s
+        .windows
+        .family
+        .borrow_mut()
+        .cross_requests
+        .remove(&transfer_id)
+    else {
+        return;
+    };
+    let Some(target_host) = s
+        .windows
+        .family
+        .borrow()
+        .hosts
+        .get(&req.target_window)
+        .cloned()
+    else {
+        return;
+    };
+    if s.workspace.find_tab(req.tab).is_none() {
+        return;
+    }
+
+    let (delivery, close_source) = if req.copy {
+        let Some(tab) = s.workspace.clone_tab_for_export(req.tab) else {
+            return;
+        };
+        let pane = tab.pane.id;
+        (
+            CrossTransferDelivery {
+                tab,
+                files: None,
+                history: s.histories.get(&pane).cloned(),
+                deferred: s.deferred_network_panes.contains(&pane),
+                destination: req.destination,
+                copy: true,
+            },
+            false,
+        )
+    } else {
+        let active = s.workspace.active_tab().is_some_and(|t| t.id == req.tab);
+        let Some(tab) = s.workspace.detach_tab(req.tab) else {
+            return;
+        };
+        let pane = tab.pane.id;
+        let mut files = s.files.remove(&pane);
+        if let Some(files) = &mut files {
+            files.change_window();
+        }
+        let history = s.histories.remove(&pane);
+        let deferred = s.deferred_network_panes.contains(&pane);
+        let close_source = s.workspace.is_empty() && s.ops.is_empty() && s.windows.can_detach();
+        if close_source {
+            s.send(Command::ReleasePane { pane });
+            s.pane_generations.remove(&pane);
+            s.pending_recent.remove(&pane);
+            s.deferred_network_panes.remove(&pane);
+            s.dirty_panes.remove(&pane);
+            s.folder_highlights.invalidate_pane(pane);
+        } else {
+            s.forget_tab(pane, active);
+            s.schedule_session_save();
+        }
+        (
+            CrossTransferDelivery {
+                tab,
+                files,
+                history,
+                deferred,
+                destination: req.destination,
+                copy: false,
+            },
+            close_source,
+        )
+    };
+
+    let delivery_id = {
+        let mut family = s.windows.family.borrow_mut();
+        family.next_transfer += 1;
+        let id = family.next_transfer;
+        family.cross_deliveries.insert(id, delivery);
+        id
+    };
+    target_host.update(move |dest, dest_tx| receive_cross_window_tab(dest, dest_tx, delivery_id));
+    if close_source {
+        tx.close_window();
+    }
+}
+
+fn receive_cross_window_tab(s: &mut AppState, tx: &mut Tx, delivery_id: u64) {
+    let Some(delivery) = s
+        .windows
+        .family
+        .borrow_mut()
+        .cross_deliveries
+        .remove(&delivery_id)
+    else {
+        return;
+    };
+    let copy = delivery.copy;
+    let tab_backup = delivery.tab.clone();
+    let (ids, docked) =
+        match delivery.destination {
+            CrossDropTarget::Strip { group, gap } => (
+                s.workspace.insert_external_tab(delivery.tab, group, gap),
+                false,
+            ),
+            CrossDropTarget::PanelCenter { group } => {
+                let end = s
+                    .workspace
+                    .group(group)
+                    .map_or(usize::MAX, |g| g.tabs.len());
+                (
+                    s.workspace.insert_external_tab(delivery.tab, group, end),
+                    false,
+                )
+            }
+            CrossDropTarget::PanelEdge { group, side } => match s
+                .workspace
+                .dock_external_tab_to_group(delivery.tab, group, side)
+            {
+                Ok(ids) => (Some(ids), true),
+                Err(_) => {
+                    let end = s
+                        .workspace
+                        .group(group)
+                        .map_or(usize::MAX, |g| g.tabs.len());
+                    (
+                        s.workspace.insert_external_tab(tab_backup, group, end),
+                        false,
+                    )
+                }
+            },
+            CrossDropTarget::OuterEdge { side } => {
+                match s.workspace.dock_external_tab_to_outer(delivery.tab, side) {
+                    Ok(ids) => (Some(ids), true),
+                    Err(_) => {
+                        let group = s.workspace.active_group_id().unwrap_or(GroupId(0));
+                        let end = s
+                            .workspace
+                            .group(group)
+                            .map_or(usize::MAX, |g| g.tabs.len());
+                        (
+                            s.workspace.insert_external_tab(tab_backup, group, end),
+                            false,
+                        )
+                    }
+                }
+            }
+        };
+    let Some((new_tab, new_pane)) = ids else {
+        return;
+    };
+    if let Some(mut files) = delivery.files {
+        files.set_appearance(s.appearance());
+        s.files.insert(new_pane, files);
+    }
+    if let Some(history) = delivery.history {
+        s.histories.insert(new_pane, history);
+    }
+    if delivery.deferred {
+        s.deferred_network_panes.insert(new_pane);
+    }
+    s.exit_virtual_views();
+    for (pane_id, files) in &mut s.files {
+        files.set_focused(*pane_id == new_pane);
+    }
+    s.mark_session_dirty();
+    s.sync_shell();
+    s.activate_visible_panes();
+    s.schedule_session_save();
+    if let Some(window) = &s.window {
+        window.focus();
+    }
+    tx.animated();
+    if docked {
+        crate::views::tabs::announce_tab_dock_public(s, new_tab, copy, tx);
+    } else {
+        crate::views::tabs::announce_tab_move_public(s, new_tab, tx);
+    }
+}
+
+fn receive(s: &mut AppState, mut launch: Launch, live: LiveTab) {
+    let pane = live.workspace.active_pane().expect("detached tab").id;
+    launch.outcome.workspace = live.workspace;
+    launch.outcome.report.clear();
+    launch.restored = true;
+    if let Some(snapshot) = s.windows.family.borrow().snapshots.get(&s.windows.id) {
+        launch.outcome.sidebar = snapshot.sidebar.clone();
+    }
+    if let Some(files) = live.files {
+        s.files.insert(pane, files);
+    }
+    if let Some(history) = live.history {
+        s.histories.insert(pane, history);
+    }
+    if live.deferred
+        && let Some(path) = launch
+            .outcome
+            .workspace
+            .active_pane()
+            .and_then(|p| p.nav.current.folder())
+    {
+        s.startup_deferred_paths.insert(path.to_owned());
+    }
+    s.show_hidden = live.show_hidden;
+    crate::poll::install(s, launch);
+}
+
+fn publish_config(s: &mut AppState) {
+    let Some(file) = &s.config else { return };
+    if file.saved_revision() <= s.windows.config_revision {
+        return;
+    }
+    s.windows.config_revision = file.saved_revision();
+    s.windows.broadcast(file, |other, file| {
+        if other
+            .config
+            .as_ref()
+            .is_some_and(|previous| previous.saved_revision() < file.saved_revision())
+        {
+            other.windows.config_revision = file.saved_revision();
+            crate::views::shell::preferences::apply_saved_config(other, file);
+            crate::views::shell::sidebar_sections::rebuild_sections(other);
+            crate::views::shell::icon_overrides::refresh_folder_icons(other);
+        }
+    });
+}
+
+pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
+    publish_config(s);
+    if let Some(transfer) = s.windows.incoming.clone() {
+        let mut handoff = transfer.borrow_mut();
+        if matches!(handoff.stage, Stage::Cancelled) {
+            tx.close_window();
+            return false;
+        }
+        if matches!(handoff.stage, Stage::Delivered(_)) {
+            let Stage::Delivered(live) = std::mem::replace(&mut handoff.stage, Stage::Cancelled)
+            else {
+                unreachable!()
+            };
+            let launch = s.windows.launch.take().expect("ready explorer");
+            receive(s, *launch, *live);
+            s.windows.incoming = None;
+            return true;
+        }
+    }
+    let Some(out) = s.windows.outgoing.take() else {
+        return false;
+    };
+    if out.handle.is_closed() || matches!(out.transfer.borrow().stage, Stage::Cancelled) {
+        s.push_toast(ToastLevel::Error, t("tabs.window_failed"));
+        return true;
+    }
+    let transfer = out.transfer.clone();
+    let mut handoff = transfer.borrow_mut();
+    if let Stage::Ready(wake) = &handoff.stage {
+        let wake = wake.clone();
+        let live = if out.copy {
+            clone_tab(s, out.tab, out.target)
+        } else {
+            take_tab(s, out.tab, out.target)
+        };
+        handoff.stage = live.map_or(Stage::Cancelled, Stage::Delivered);
+        wake();
+        return true;
+    }
+    s.windows.outgoing = Some(out);
+    tx.wake_after(std::time::Duration::from_millis(150));
+    false
+}
+
+pub(crate) fn request_close(s: &mut AppState, _: &mut Tx) -> CloseResponse {
+    if !s.ops.is_empty()
+        || s.windows.outgoing.is_some()
+        || s.windows
+            .incoming
+            .as_ref()
+            .is_some_and(|t| matches!(t.borrow().stage, Stage::Delivered(_)))
+    {
+        s.push_toast(ToastLevel::Warning, t("undo.busy"));
+        CloseResponse::Defer
+    } else {
+        CloseResponse::Close
+    }
+}
+
+fn shutdown(s: &mut AppState) {
+    if let Some(mut core) = s.core.take() {
+        core.shutdown();
+    }
+    s.folder_views.finish();
+}
+
+pub(crate) fn closed(s: &mut AppState, _: &mut Tx) {
+    s.floating_menu.parent_closed();
+    publish_config(s);
+    s.windows.end_tab_drag();
+    {
+        let mut family = s.windows.family.borrow_mut();
+        family.hosts.remove(&s.windows.id);
+        family.window_handles.remove(&s.windows.id);
+    }
+    s.windows.set_busy(false);
+    if let Some(transfer) = s.windows.incoming.take() {
+        let mut handoff = transfer.borrow_mut();
+        handoff.stage = Stage::Cancelled;
+        if let Some(source) = &handoff.source {
+            source();
+        }
+    }
+    if !s.workspace.is_empty() {
+        s.schedule_session_save();
+    }
+    let mut family = s.windows.family.borrow_mut();
+    if !rune::quitting()
+        && !family.quitting
+        && s.startup == Startup::Ready
+        && family.snapshots.len() > 1
+    {
+        family.snapshots.remove(&s.windows.id);
+        family.save();
+    }
+    drop(family);
+    shutdown(s);
+}
+
+pub(crate) fn quit(s: &mut AppState, _: &mut Tx) {
+    s.schedule_session_save();
+    shutdown(s);
+    let mut family = s.windows.family.borrow_mut();
+    family.close_tear_out_ghost();
+    if !family.quitting {
+        family.quitting = true;
+        // Rune can end the process before dropping the retained trees. Join the
+        // single writer here so a fast last-window close cannot resurrect a sibling.
+        drop(family.saver.take());
+        rune_updater::on_quit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::views::files::FilesHost;
+    use cajonera_core::{
+        EntryKind, FileEntry, MetaState, OpKind, SplitAxis, ViewMode,
+        config::{Paths, SessionStore},
+        nav::Location,
+        session::{SessionRestoreMode, restore as restore_session},
+    };
+    use std::{sync::Arc, time::Duration};
+
+    fn on_ui(f: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(12 * 1024 * 1024)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn pair(root: &std::path::Path) -> (AppState, AppState, TabId) {
+        let paths = Paths::with_roots(root.join("config"), root.join("state"), root.join("cache"));
+        let mut source = AppState {
+            startup: Startup::Ready,
+            home: Some(root.into()),
+            paths: Some(paths.clone()),
+            ..AppState::default()
+        };
+        source.workspace.open_tab(root, ViewMode::Details);
+        source
+            .workspace
+            .split_active(SplitAxis::Horizontal, 0.4, root, ViewMode::List)
+            .unwrap();
+        source.sync_shell();
+        source.activate_visible_panes();
+        let tab = source.workspace.active_tab().unwrap().id;
+        let mut windows = source.windows.child(SessionStart::Detach);
+        let transfer = Rc::new(RefCell::new(Handoff {
+            source: None,
+            stage: Stage::Starting,
+        }));
+        windows.incoming = Some(transfer.clone());
+        source.windows.outgoing = Some(Outgoing {
+            tab,
+            target: windows.id,
+            copy: false,
+            handle: WindowHandle::new("test"),
+            transfer,
+        });
+        let destination = AppState {
+            windows,
+            startup: Startup::Running,
+            wake: Some(Arc::new(|| {})),
+            paths: Some(paths),
+            home: Some(root.into()),
+            ..AppState::default()
+        };
+        (source, destination, tab)
+    }
+
+    #[test]
+    fn failed_window_never_removes_the_source_tab() {
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut source, _destination, tab) = pair(dir.path());
+            let mut tx = Tx::default();
+            assert!(!poll(&mut source, &mut tx));
+            source
+                .windows
+                .outgoing
+                .as_ref()
+                .unwrap()
+                .handle
+                .mark_closed(Some("failed".into()));
+            assert!(poll(&mut source, &mut tx));
+            assert!(source.workspace.find_tab(tab).is_some());
+            assert_eq!(source.workspace.group_count(), 2);
+            assert!(!source.workspace.can_reopen_tab());
+            assert!(source.windows.can_detach());
+        });
+    }
+
+    #[test]
+    fn ready_window_gets_the_live_tab_and_keeps_the_other_listing_intact() {
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut source, mut destination, tab) = pair(dir.path());
+            let left = source.visible_panes()[0];
+            let generation = source.pane_generations[&left];
+            let pane = source.active_pane_id().unwrap();
+            let folder = dir.path().join("second");
+            std::fs::create_dir(&folder).unwrap();
+            source.open_path(pane, &folder, true);
+            let path = folder.join("item.txt");
+            let files = source.files_pane_mut();
+            files.change_directory(
+                &folder,
+                vec![FileEntry {
+                    id: 1,
+                    name: "item.txt".into(),
+                    path: path.clone(),
+                    kind: EntryKind::File,
+                    readonly: false,
+                    hidden: false,
+                    size: Some(2),
+                    modified: None,
+                    mime: None,
+                    icon: String::new(),
+                    meta: MetaState::Ready,
+                }],
+            );
+            files.files_mut().selection.select_only(&path);
+            let launch = crate::startup::load_fixture(&destination);
+            loaded(&mut destination, launch);
+            assert!(source.workspace.find_tab(tab).is_some());
+            let mut tx = Tx::default();
+            assert!(poll(&mut source, &mut tx));
+            assert_eq!(source.workspace.group_count(), 1);
+            assert_eq!(source.pane_generations[&left], generation);
+            assert!(!source.pane_generations.contains_key(&pane));
+            assert!(!source.files.contains_key(&pane));
+            assert!(!source.workspace.can_reopen_tab());
+            assert!(matches!(
+                request_close(&mut destination, &mut tx),
+                CloseResponse::Defer
+            ));
+            assert!(poll(&mut destination, &mut tx));
+            assert_eq!(destination.workspace.active_tab().unwrap().id, tab);
+            assert_eq!(destination.active_folder(), Some(folder.as_path()));
+            assert!(destination.histories[&pane].can_back());
+            assert_eq!(destination.selection_in_order(), vec![path]);
+            assert!(destination.pane_generations.contains_key(&pane));
+            destination.new_tab();
+            assert_eq!(destination.workspace.total_tab_count(), 2);
+            assert_eq!(source.workspace.total_tab_count(), 1);
+        });
+    }
+
+    #[test]
+    fn saved_preferences_reach_the_other_host_without_resetting_its_location() {
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let config = cajonera_core::config::ConfigFile::load(dir.path().join("config.toml"));
+            let mut source = AppState {
+                config: Some(config.clone()),
+                ..Default::default()
+            };
+            let mut other = AppState {
+                windows: source.windows.child(SessionStart::Detach),
+                config: Some(config),
+                show_hidden: true,
+                ..Default::default()
+            };
+            other.workspace.open_tab(dir.path(), ViewMode::List);
+            let app = rune::App::new(rune::AppSpec::new(
+                "other",
+                (640., 480.),
+                AppState::default,
+                |_, _| rune::el(),
+            ));
+            other.windows.register(app.handle());
+            let mut runtime = app
+                .init(move || other)
+                .headless_runtime((640., 480.), rune::Env::new(true, 1.));
+            let file = source.config.as_mut().unwrap();
+            file.config_mut().appearance.icon_size = 96;
+            file.save().unwrap();
+            publish_config(&mut source);
+            let _ = runtime.frame(0.);
+            assert_eq!(
+                runtime
+                    .state
+                    .config
+                    .as_ref()
+                    .unwrap()
+                    .config()
+                    .appearance
+                    .icon_size,
+                96
+            );
+            assert_eq!(runtime.state.active_folder(), Some(dir.path()));
+            assert!(runtime.state.show_hidden);
+        });
+    }
+
+    #[test]
+    fn windows_share_journal_ids_and_only_the_busy_window_blocks_close() {
+        on_ui(|| {
+            let mut a = AppState::default();
+            let mut b = AppState {
+                windows: a.windows.child(SessionStart::Detach),
+                ..Default::default()
+            };
+            a.seed_operation_ids(51);
+            let id = a.allocate_operation();
+            assert_eq!(id, 51);
+            assert_eq!(b.allocate_operation(), 52);
+            assert_eq!(a.allocate_operation(), 53);
+            a.track_operation(id, OpKind::Copy);
+            let mut tx = Tx::default();
+            assert!(!b.windows.can_restart());
+            assert!(matches!(
+                request_close(&mut a, &mut tx),
+                CloseResponse::Defer
+            ));
+            assert!(matches!(
+                request_close(&mut b, &mut tx),
+                CloseResponse::Close
+            ));
+            a.finish_op(id);
+            assert!(b.windows.can_restart());
+            assert!(matches!(
+                request_close(&mut a, &mut tx),
+                CloseResponse::Close
+            ));
+        });
+    }
+
+    #[test]
+    fn session_restores_splits_then_promotes_the_survivor_on_fast_close() {
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let store = SessionStore::new(dir.path().join("session.toml"));
+            let mut a = AppState {
+                startup: Startup::Ready,
+                ..Default::default()
+            };
+            let mut b = AppState {
+                startup: Startup::Ready,
+                windows: a.windows.child(SessionStart::Detach),
+                ..Default::default()
+            };
+            a.workspace.open_tab(dir.path(), ViewMode::Details);
+            b.workspace.open_tab(Location::Home, ViewMode::List);
+            b.workspace
+                .split_active(SplitAxis::Vertical, 0.35, dir.path(), ViewMode::Grid)
+                .unwrap();
+            b.workspace.open_tab(Location::Home, ViewMode::Details);
+            a.windows
+                .set_saver(SessionSaver::start(store.clone(), Duration::from_secs(60)));
+            for state in [&mut a, &mut b] {
+                state.mark_session_dirty();
+                state.schedule_session_save();
+            }
+            let snapshot = a.windows.family.borrow().snapshot().unwrap();
+            let encoded = toml::to_string(&snapshot).unwrap();
+            let mut decoded: SessionSnapshot = toml::from_str(&encoded).unwrap();
+            assert_eq!(decoded.windows.len(), 1);
+            let second = restore_session(
+                &decoded.windows.remove(0).into(),
+                SessionRestoreMode::Last,
+                dir.path(),
+            );
+            assert_eq!(second.workspace.group_count(), 2);
+            assert_eq!(second.workspace.total_tab_count(), 3);
+            let mut tx = Tx::default();
+            closed(&mut a, &mut tx);
+            closed(&mut b, &mut tx);
+            drop(b.windows.family.borrow_mut().saver.take());
+            let saved = store.load().snapshot.unwrap();
+            assert!(saved.windows.is_empty());
+            let restored = restore_session(&saved, SessionRestoreMode::Last, dir.path());
+            assert_eq!(restored.workspace.total_tab_count(), 3);
+            assert!(
+                restored
+                    .workspace
+                    .active_pane()
+                    .unwrap()
+                    .nav
+                    .current
+                    .is_home()
+            );
+        });
+    }
+
+    #[test]
+    fn copy_detach_clones_tab_to_new_window_and_keeps_source_intact() {
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut source, mut destination, tab) = pair(dir.path());
+            source.windows.outgoing.as_mut().unwrap().copy = true;
+            let folder = dir.path().join("cloned");
+            std::fs::create_dir(&folder).unwrap();
+            let pane = source.active_pane_id().unwrap();
+            source.open_path(pane, &folder, true);
+
+            let launch = crate::startup::load_fixture(&destination);
+            loaded(&mut destination, launch);
+            let mut tx = Tx::default();
+            assert!(poll(&mut source, &mut tx));
+            assert!(source.workspace.find_tab(tab).is_some());
+            assert_eq!(source.workspace.group_count(), 2);
+
+            assert!(poll(&mut destination, &mut tx));
+            assert_eq!(destination.active_folder(), Some(folder.as_path()));
+            let dest_pane = destination.active_pane_id().unwrap();
+            assert!(destination.histories[&dest_pane].can_back());
+        });
+    }
+
+    #[test]
+    fn cross_window_move_and_dock_transfer_live_tab_with_fresh_ids() {
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let folder_a = dir.path().join("alpha");
+            let folder_b = dir.path().join("beta");
+            std::fs::create_dir(&folder_a).unwrap();
+            std::fs::create_dir(&folder_b).unwrap();
+
+            let mut a_state = AppState {
+                startup: Startup::Ready,
+                home: Some(dir.path().into()),
+                ..Default::default()
+            };
+            let tab_keep = a_state.workspace.open_tab(dir.path(), ViewMode::Details);
+            let tab_move = a_state.workspace.open_tab(&folder_a, ViewMode::Grid);
+            a_state.sync_shell();
+            a_state.activate_visible_panes();
+            let moved_pane = a_state.active_pane_id().unwrap();
+            let item_path = folder_a.join("doc.txt");
+            let files = a_state.files_pane_mut();
+            files.change_directory(
+                &folder_a,
+                vec![FileEntry {
+                    id: 1,
+                    name: "doc.txt".into(),
+                    path: item_path.clone(),
+                    kind: EntryKind::File,
+                    readonly: false,
+                    hidden: false,
+                    size: Some(4),
+                    modified: None,
+                    mime: None,
+                    icon: String::new(),
+                    meta: MetaState::Ready,
+                }],
+            );
+            files.files_mut().selection.select_only(&item_path);
+            a_state.open_path(moved_pane, &folder_b, true);
+            // Keep selection on the moved pane after history step.
+            a_state.files_pane_mut().change_directory(
+                &folder_b,
+                vec![FileEntry {
+                    id: 2,
+                    name: "note.txt".into(),
+                    path: folder_b.join("note.txt"),
+                    kind: EntryKind::File,
+                    readonly: false,
+                    hidden: false,
+                    size: Some(8),
+                    modified: None,
+                    mime: None,
+                    icon: String::new(),
+                    meta: MetaState::Ready,
+                }],
+            );
+            let note_path = folder_b.join("note.txt");
+            a_state
+                .files_pane_mut()
+                .files_mut()
+                .selection
+                .select_only(&note_path);
+
+            let mut b_state = AppState {
+                startup: Startup::Ready,
+                windows: a_state.windows.child(SessionStart::Detach),
+                home: Some(dir.path().into()),
+                ..Default::default()
+            };
+            let b_existing = b_state.workspace.open_tab(dir.path(), ViewMode::Details);
+            let b_group = b_state.workspace.active_group_id().unwrap();
+            b_state.sync_shell();
+            b_state.activate_visible_panes();
+            let b_existing_pane = b_state.active_pane_id().unwrap();
+            let b_existing_gen = b_state.pane_generations[&b_existing_pane];
+
+            let app_a = rune::App::new(rune::AppSpec::new(
+                "a",
+                (640., 480.),
+                AppState::default,
+                |_, _| rune::el(),
+            ));
+            let app_b = rune::App::new(rune::AppSpec::new(
+                "b",
+                (640., 480.),
+                AppState::default,
+                |_, _| rune::el(),
+            ));
+            a_state.windows.register(app_a.handle());
+            b_state.windows.register(app_b.handle());
+            let a_id = a_state.windows.id;
+
+            let mut rt_a = app_a
+                .init(move || a_state)
+                .headless_runtime((640., 480.), rune::Env::new(true, 1.));
+            let mut rt_b = app_b
+                .init(move || b_state)
+                .headless_runtime((640., 480.), rune::Env::new(true, 1.));
+
+            assert!(request_cross_window_transfer(
+                &mut rt_b.state,
+                a_id,
+                tab_move,
+                CrossDropTarget::PanelEdge {
+                    group: b_group,
+                    side: DockSide::Right,
+                },
+                false,
+            ));
+            let _ = rt_a.frame(0.0);
+            let _ = rt_b.frame(0.0);
+
+            assert_eq!(rt_a.state.workspace.total_tab_count(), 1);
+            assert_eq!(rt_a.state.workspace.active_tab().unwrap().id, tab_keep);
+            assert!(!rt_a.state.workspace.can_reopen_tab());
+
+            assert_eq!(rt_b.state.workspace.group_count(), 2);
+            assert_eq!(rt_b.state.workspace.total_tab_count(), 2);
+            let new_tab = rt_b.state.workspace.active_tab().unwrap().id;
+            let new_pane = rt_b.state.active_pane_id().unwrap();
+            assert_ne!(new_tab, b_existing);
+            assert_ne!(new_pane, b_existing_pane);
+            assert_eq!(
+                rt_b.state.pane_generations[&b_existing_pane],
+                b_existing_gen
+            );
+            assert_eq!(rt_b.state.active_folder(), Some(folder_b.as_path()));
+            assert!(rt_b.state.histories[&new_pane].can_back());
+            assert_eq!(rt_b.state.selection_in_order(), vec![note_path]);
+        });
+    }
+
+    #[test]
+    fn cross_window_copy_and_sole_tab_move_respect_busy_state() {
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("only");
+            std::fs::create_dir(&folder).unwrap();
+
+            let mut a_state = AppState {
+                startup: Startup::Ready,
+                home: Some(dir.path().into()),
+                ..Default::default()
+            };
+            let sole_tab = a_state.workspace.open_tab(&folder, ViewMode::List);
+            a_state.sync_shell();
+            a_state.activate_visible_panes();
+
+            let mut b_state = AppState {
+                startup: Startup::Ready,
+                windows: a_state.windows.child(SessionStart::Detach),
+                home: Some(dir.path().into()),
+                ..Default::default()
+            };
+            b_state.workspace.open_tab(dir.path(), ViewMode::Details);
+            let b_group = b_state.workspace.active_group_id().unwrap();
+            b_state.sync_shell();
+            b_state.activate_visible_panes();
+
+            let app_a = rune::App::new(rune::AppSpec::new(
+                "a",
+                (640., 480.),
+                AppState::default,
+                |_, _| rune::el(),
+            ));
+            let app_b = rune::App::new(rune::AppSpec::new(
+                "b",
+                (640., 480.),
+                AppState::default,
+                |_, _| rune::el(),
+            ));
+            a_state.windows.register(app_a.handle());
+            b_state.windows.register(app_b.handle());
+            let a_id = a_state.windows.id;
+
+            let mut rt_a = app_a
+                .init(move || a_state)
+                .headless_runtime((640., 480.), rune::Env::new(true, 1.));
+            let mut rt_b = app_b
+                .init(move || b_state)
+                .headless_runtime((640., 480.), rune::Env::new(true, 1.));
+
+            // 1. Copy keeps the source window intact and adds a second tab in B.
+            assert!(request_cross_window_transfer(
+                &mut rt_b.state,
+                a_id,
+                sole_tab,
+                CrossDropTarget::Strip {
+                    group: b_group,
+                    gap: 1,
+                },
+                true,
+            ));
+            let _ = rt_a.frame(0.0);
+            let _ = rt_b.frame(0.0);
+            assert_eq!(rt_a.state.workspace.total_tab_count(), 1);
+            assert_eq!(rt_a.state.active_folder(), Some(folder.as_path()));
+            assert_eq!(rt_b.state.workspace.total_tab_count(), 2);
+            assert_eq!(rt_b.state.active_folder(), Some(folder.as_path()));
+
+            // 2. Moving the sole tab while an operation runs keeps A open on Home.
+            let op_id = rt_a.state.allocate_operation();
+            rt_a.state.track_operation(op_id, OpKind::Copy);
+            assert!(request_cross_window_transfer(
+                &mut rt_b.state,
+                a_id,
+                sole_tab,
+                CrossDropTarget::PanelCenter { group: b_group },
+                false,
+            ));
+            let _ = rt_a.frame(0.0);
+            let _ = rt_b.frame(0.0);
+            assert_eq!(rt_a.state.workspace.total_tab_count(), 1);
+            assert_eq!(rt_a.state.active_folder(), Some(dir.path()));
+            assert_eq!(rt_b.state.workspace.total_tab_count(), 3);
+
+            // 3. Moving the sole tab when idle empties A so it can close cleanly.
+            rt_a.state.finish_op(op_id);
+            let fallback_tab = rt_a.state.workspace.active_tab().unwrap().id;
+            assert!(request_cross_window_transfer(
+                &mut rt_b.state,
+                a_id,
+                fallback_tab,
+                CrossDropTarget::PanelCenter { group: b_group },
+                false,
+            ));
+            let _ = rt_a.frame(0.0);
+            let _ = rt_b.frame(0.0);
+            assert!(rt_a.state.workspace.is_empty());
+            assert_eq!(rt_b.state.workspace.total_tab_count(), 4);
+        });
+    }
+
+    #[test]
+    fn drag_state_broadcast_syncs_and_clears_sibling_windows() {
+        on_ui(|| {
+            let mut a_state = AppState::default();
+            let tab = a_state.workspace.open_tab("/a", ViewMode::Details);
+            let b_state = AppState {
+                windows: a_state.windows.child(SessionStart::Detach),
+                ..Default::default()
+            };
+            let app_b = rune::App::new(rune::AppSpec::new(
+                "b",
+                (640., 480.),
+                AppState::default,
+                |_, _| rune::el(),
+            ));
+            b_state.windows.register(app_b.handle());
+            let mut rt_b = app_b
+                .init(move || b_state)
+                .headless_runtime((640., 480.), rune::Env::new(true, 1.));
+
+            a_state
+                .windows
+                .begin_tab_drag(tab, "a".into(), false, false);
+            let _ = rt_b.frame(0.0);
+            assert_eq!(
+                rt_b.state.tab_dock.dragging,
+                Some(DraggingTab {
+                    window: a_state.windows.id,
+                    tab,
+                })
+            );
+            assert!(!rt_b.state.tab_dock.copy);
+
+            a_state
+                .windows
+                .set_tab_drag_copy(true, true, theme::Appearance::Dark);
+            let _ = rt_b.frame(0.0);
+            assert!(rt_b.state.tab_dock.copy);
+            assert!(rt_b.state.windows.drag_copy());
+
+            a_state.windows.end_tab_drag();
+            let _ = rt_b.frame(0.0);
+            assert_eq!(rt_b.state.tab_dock, TabDockUi::default());
+            assert!(!rt_b.state.windows.drag_copy());
+        });
+    }
+}

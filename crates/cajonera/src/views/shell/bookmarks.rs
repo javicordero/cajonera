@@ -342,6 +342,7 @@ pub fn delete_collection(s: &mut AppState, name: &str) {
 }
 
 fn persist(s: &mut AppState) {
+    s.windows.broadcast(&s.bookmarks.library, install);
     if let Some(paths) = &s.paths {
         let store = BookmarkStore::new(paths.bookmarks_file());
         if let Err(err) = store.save(&s.bookmarks.library) {

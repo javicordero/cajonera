@@ -34,6 +34,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     // Deferred startup runs from App::on_ready (see main.rs), after the first
     // frame: AppSpec has no on_ready field, so the app builder installs it.
     let mut changed = crate::startup::poll(state);
+    changed |= crate::windows::poll(state, tx);
     changed |= crate::views::shell::network_connect::poll(state, tx);
     // The clipboard worker wakes us when another application replaces our offer.
     if state
@@ -75,6 +76,23 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::columns::poll(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible());
     changed |= crate::files_drag::poll(state, tx);
+    if state
+        .tab_dock
+        .dragging
+        .is_some_and(|d| d.window == state.windows.id)
+    {
+        let copy = tx.mods().ctrl || tx.mods().cmd;
+        if state.tab_dock.copy != copy {
+            state.tab_dock.copy = copy;
+            state.windows.set_tab_drag_copy(
+                copy,
+                copy || state.workspace.total_tab_count() > 1,
+                state.appearance(),
+            );
+            changed = true;
+        }
+        crate::windows::poll_tear_out_ghost(state, tx);
+    }
     changed |= crate::drawer::poll(state, tx);
     changed |= crate::folder_highlights::poll(state, tx);
     #[cfg(target_os = "linux")]
@@ -179,6 +197,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         recovery,
         restored,
         outcome,
+        windows,
         notices,
         places,
         bookmarks,
@@ -200,7 +219,9 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     }
     if let Some(file) = &config {
         apply_language(file);
-        state.show_hidden = file.config().appearance.show_hidden;
+        if state.windows.use_config_hidden() {
+            state.show_hidden = file.config().appearance.show_hidden;
+        }
     }
     state.config = config;
     state.sync_keymap();
@@ -226,8 +247,10 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     state.shell.sidebar.width = outcome.sidebar.width;
     state.shell.sidebar_collapsed = !outcome.sidebar.visible;
     state.shell.sidebar.collapsed = state.shell.sidebar_collapsed;
-    if let Some(paths) = &state.paths {
-        state.session = Some(SessionSaver::start(
+    if state.windows.primary()
+        && let Some(paths) = &state.paths
+    {
+        state.windows.set_saver(SessionSaver::start(
             SessionStore::new(paths.session_file()),
             SAVER_DEBOUNCE,
         ));
@@ -244,15 +267,17 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     // Build the per-pane history stacks from the restored navigation state.
     let panes: Vec<(PaneId, cajonera_core::NavigationState)> = state
         .workspace
-        .tabs()
-        .iter()
-        .flat_map(|tab| pane_states(&tab.root))
+        .root()
+        .map(pane_states)
+        .unwrap_or_default()
+        .into_iter()
         .map(|pane| (pane.id, pane.nav.clone()))
         .collect();
     for (id, navigation) in panes {
         state
             .histories
-            .insert(id, History::from_navigation_state(navigation));
+            .entry(id)
+            .or_insert_with(|| History::from_navigation_state(navigation));
     }
 
     state.send(Command::SetShowHidden {
@@ -266,11 +291,16 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     state.sync_shell();
     state.activate_visible_panes();
     state.startup = Startup::Ready;
+    state.mark_session_dirty();
+    for window in windows {
+        crate::windows::restore(state, window);
+    }
+    state.schedule_session_save();
 }
 
 fn pane_states(node: &cajonera_core::PaneNode) -> Vec<&cajonera_core::PaneState> {
     match node {
-        cajonera_core::PaneNode::Leaf(pane) => vec![pane.as_ref()],
+        cajonera_core::PaneNode::Leaf(group) => group.tabs.iter().map(|tab| &tab.pane).collect(),
         cajonera_core::PaneNode::Split { first, second, .. } => {
             let mut states = pane_states(first);
             states.extend(pane_states(second));
@@ -293,13 +323,7 @@ fn apply_config_defaults(state: &mut AppState) {
     };
     let sort = sort_from_config(config);
     let hidden = config.appearance.show_hidden;
-    let panes: Vec<PaneId> = state
-        .workspace
-        .tabs()
-        .iter()
-        .flat_map(|tab| pane_states(&tab.root))
-        .map(|pane| pane.id)
-        .collect();
+    let panes: Vec<PaneId> = state.workspace.all_pane_ids();
     for pane in panes {
         if let Some(pane) = state.pane_mut(pane) {
             pane.view = view;

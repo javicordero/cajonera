@@ -5,11 +5,11 @@
 //! snapshot lives in [`super::restore`].
 
 use crate::model::{
-    PaneLeafSnapshot, PaneNode, PaneSnapshot, SessionSnapshot, SidebarSnapshot, TabSnapshot,
-    TabState, WindowGeometry,
+    GroupSnapshot, PaneGroupSnapshot, PaneLeafSnapshot, PaneNode, PaneState, SessionSnapshot,
+    SidebarSnapshot, TabLeafSnapshot, TabState, WindowGeometry,
 };
 
-use super::workspace::{Workspace, clamp_ratio, pane_leaves};
+use super::workspace::{Workspace, clamp_ratio, group_leaves};
 
 pub const MIN_WINDOW_WIDTH: u32 = 640;
 pub const MIN_WINDOW_HEIGHT: u32 = 400;
@@ -27,56 +27,69 @@ pub fn snapshot_from_workspace(
     window: WindowGeometry,
     sidebar: SidebarSnapshot,
 ) -> SessionSnapshot {
+    let (layout, active_group) = match workspace.root() {
+        Some(root) => {
+            let active = workspace
+                .active_group_id()
+                .and_then(|id| group_leaves(root).iter().position(|leaf| *leaf == id))
+                .unwrap_or(0);
+            (Some(group_snapshot(root)), active)
+        }
+        None => (None, 0),
+    };
     SessionSnapshot {
         schema: SessionSnapshot::SCHEMA,
+        windows: Vec::new(),
         window,
         sidebar,
-        tabs: workspace.tabs().iter().map(tab_snapshot).collect(),
-        active_tab: workspace.active_index(),
+        layout,
+        active_group,
+        tabs: Vec::new(),
+        active_tab: 0,
     }
 }
 
-pub(crate) fn tab_snapshot(tab: &TabState) -> TabSnapshot {
-    let active_pane = pane_leaves(&tab.root)
-        .iter()
-        .position(|id| *id == tab.active_pane)
-        .unwrap_or(0);
-    TabSnapshot {
+pub(crate) fn tab_leaf_snapshot(tab: &TabState) -> TabLeafSnapshot {
+    TabLeafSnapshot {
         title: tab.title.clone(),
-        root: pane_snapshot(&tab.root),
-        active_pane,
+        pane: pane_leaf_snapshot(&tab.pane),
     }
 }
 
-fn pane_snapshot(node: &PaneNode) -> PaneSnapshot {
+fn pane_leaf_snapshot(pane: &PaneState) -> PaneLeafSnapshot {
+    // A folder's saved view is applied again on restore; the session keeps the
+    // normal one.
+    let (view, sort) = pane.normal_view();
+    PaneLeafSnapshot {
+        path: pane
+            .nav
+            .current
+            .folder()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default(),
+        home: pane.nav.current.is_home(),
+        view,
+        sort,
+        show_hidden: pane.dir.show_hidden,
+    }
+}
+
+fn group_snapshot(node: &PaneNode) -> GroupSnapshot {
     match node {
-        PaneNode::Leaf(pane) => {
-            // A folder's saved view is applied again on restore; the session keeps the
-            // normal one.
-            let (view, sort) = pane.normal_view();
-            PaneSnapshot::Leaf(PaneLeafSnapshot {
-                path: pane
-                    .nav
-                    .current
-                    .folder()
-                    .map(std::path::Path::to_path_buf)
-                    .unwrap_or_default(),
-                home: pane.nav.current.is_home(),
-                view,
-                sort,
-                show_hidden: pane.dir.show_hidden,
-            })
-        }
+        PaneNode::Leaf(group) => GroupSnapshot::Leaf(PaneGroupSnapshot {
+            tabs: group.tabs.iter().map(tab_leaf_snapshot).collect(),
+            active_tab: group.active_tab.min(group.tabs.len().saturating_sub(1)),
+        }),
         PaneNode::Split {
             axis,
             ratio,
             first,
             second,
-        } => PaneSnapshot::Split {
+        } => GroupSnapshot::Split {
             axis: *axis,
             ratio: clamp_ratio(*ratio),
-            first: Box::new(pane_snapshot(first)),
-            second: Box::new(pane_snapshot(second)),
+            first: Box::new(group_snapshot(first)),
+            second: Box::new(group_snapshot(second)),
         },
     }
 }
@@ -271,9 +284,9 @@ mod tests {
             crate::session::store::snapshot_to_toml(&with_history).unwrap(),
             crate::session::store::snapshot_to_toml(&without_history).unwrap()
         );
-        match &with_history.tabs[0].root {
-            PaneSnapshot::Leaf(leaf) => assert_eq!(leaf.path, home),
-            PaneSnapshot::Split { .. } => panic!("expected a single leaf"),
+        match with_history.layout.as_ref().unwrap() {
+            GroupSnapshot::Leaf(group) => assert_eq!(group.tabs[0].pane.path, home),
+            GroupSnapshot::Split { .. } => panic!("expected a single leaf"),
         }
     }
 
@@ -284,8 +297,8 @@ mod tests {
             WindowGeometry::default(),
             SidebarSnapshot::default(),
         );
-        assert!(snapshot.tabs.is_empty());
-        assert_eq!(snapshot.active_tab, 0);
+        assert!(snapshot.layout.is_none());
+        assert_eq!(snapshot.active_group, 0);
         assert_eq!(snapshot.schema, SessionSnapshot::SCHEMA);
     }
 }

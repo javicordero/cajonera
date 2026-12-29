@@ -24,6 +24,24 @@ pub fn share_paths(_paths: &[PathBuf]) -> io::Result<()> {
     ))
 }
 
+/// Current physical desktop cursor position on Windows, even while dragging
+/// outside every application window.
+#[cfg(windows)]
+pub fn cursor_screen_position() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    // SAFETY: `pt` is a valid out-pointer to a stack-allocated `POINT`.
+    unsafe { GetCursorPos(&mut pt).ok()? };
+    Some((pt.x, pt.y))
+}
+
+/// Non-Windows stub (Wayland hides global pointer coordinates).
+#[cfg(not(windows))]
+pub fn cursor_screen_position() -> Option<(i32, i32)> {
+    None
+}
+
 /// The shell's thumbnail for `path` (the one Explorer shows), as `(width, height, rgba)`
 /// fitting a `max_edge` square. Fails when no thumbnail provider handles the file.
 ///

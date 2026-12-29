@@ -838,6 +838,7 @@ pub(crate) fn record_file(s: &mut AppState, path: &Path) {
 }
 
 fn save_recent_files(s: &mut AppState) {
+    s.windows.broadcast(&s.home_page.recent_files, install);
     let Some(paths) = &s.paths else { return };
     let store = RecentsStore::new(paths.recent_files_file());
     if let Err(error) = store.save(&s.home_page.recent_files) {

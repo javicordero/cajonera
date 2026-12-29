@@ -47,10 +47,16 @@ pub mod metrics {
     pub const SECTION_HEADER_COMPACT: f32 = 22.0;
     /// Sidebar width in icons-only rail mode.
     pub const SIDEBAR_ICON_RAIL: f32 = 52.0;
-    /// Tab strip height.
+    /// Window titlebar height when the window is split into multiple panels.
+    pub const WINDOW_TITLEBAR: f32 = 36.0;
+    /// Tab strip height (integrated into the window titlebar for a single panel).
     pub const TAB_STRIP: f32 = 42.0;
-    /// Tab height.
+    /// Tab height in the integrated window tab strip.
     pub const TAB_HEIGHT: f32 = 36.0;
+    /// Per-panel tab strip height in split layouts.
+    pub const PANE_TAB_STRIP: f32 = 36.0;
+    /// Per-panel tab height in split layouts.
+    pub const PANE_TAB_HEIGHT: f32 = 30.0;
     /// Tab minimum width.
     pub const TAB_MIN: f32 = 180.0;
     /// Tab maximum width.
@@ -472,6 +478,36 @@ pub mod icons {
         LAYOUT_QUAD,
         "layout-quad",
         r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M8 2.5v11M2 8h12" stroke="currentColor" stroke-width="1.1"/>"#
+    );
+    icon!(
+        DOCK_LEFT,
+        "dock-left",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="2" y="2.5" width="5.5" height="11" rx="1" fill="currentColor"/>"#
+    );
+    icon!(
+        DOCK_RIGHT,
+        "dock-right",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="8.5" y="2.5" width="5.5" height="11" rx="1" fill="currentColor"/>"#
+    );
+    icon!(
+        DOCK_TOP,
+        "dock-top",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="2" y="2.5" width="12" height="5" rx="1" fill="currentColor"/>"#
+    );
+    icon!(
+        DOCK_BOTTOM,
+        "dock-bottom",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="2" y="8.5" width="12" height="5" rx="1" fill="currentColor"/>"#
+    );
+    icon!(
+        DOCK_CENTER,
+        "dock-center",
+        r#"<rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><rect x="4.5" y="5" width="7" height="6" rx="1" fill="currentColor"/>"#
+    );
+    icon!(
+        NEW_WINDOW,
+        "new-window",
+        r#"<rect x="2" y="3" width="12" height="10" rx="1.75" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M2 6h12" stroke="currentColor" stroke-width="1.1"/><path d="M8.5 8.5h3v3M11.5 8.5L7.5 12.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#
     );
     icon!(
         GRIP,

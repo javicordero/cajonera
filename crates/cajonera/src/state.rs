@@ -21,8 +21,9 @@ use cajonera_core::nav::{self, History, Location};
 use cajonera_core::session::{self, SessionRestoreMode, Workspace, snapshot_from_workspace};
 use cajonera_core::{
     Command, CoreHandle, Destination, FileEntry, FsOpRequest, Generation, GenerationSource,
-    ListingState, OpKind, PaneId, PaneNode, PaneState, SearchId, SearchOutcome, SearchQuery,
-    SessionSnapshot, SidebarSnapshot, SortBy, SortSpec, TabId, ThumbKey, ViewMode, WindowGeometry,
+    GroupId, ListingState, OpKind, PaneGroup, PaneId, PaneState, SearchId, SearchOutcome,
+    SearchQuery, SessionSnapshot, SidebarSnapshot, SortBy, SortSpec, TabId, ThumbKey, ViewMode,
+    WindowGeometry,
 };
 
 use rune::{Pixels, Tx};
@@ -35,7 +36,7 @@ use crate::views::files::{FilesHost, FilesPane, FilesState, ListingUi};
 use crate::views::shell::{
     PaneContent, PaneLoadState, PaneView, ShellView, ToastAction, ToastView,
 };
-use crate::views::tabs::{TabStatus, TabView};
+use crate::views::tabs::{TabStatus, TabStripView, TabView};
 use crate::views::toolbar::{SearchField, SearchState, ToolbarView, ViewMode as ToolbarViewMode};
 
 /// Where the deferred startup is in its lifecycle.
@@ -421,8 +422,8 @@ pub struct AppState {
     pub drag: crate::files_drag::DragCascade,
     /// Items gathered from any folder to copy or move together.
     pub drawer: crate::drawer::Drawer,
-    /// Target pane currently hovered while dragging another pane to swap.
-    pub drag_pane_hover: Option<PaneId>,
+    /// Active tab drag and split-docking preview state.
+    pub tab_dock: crate::views::tabs::TabDockUi,
     /// How much of its toolbar each pane has room for, from its last layout.
     pub pane_room: HashMap<u32, crate::views::toolbar::Room>,
     /// Width each command bar has for its buttons, from its last layout.
@@ -527,8 +528,8 @@ pub struct AppState {
     pub visible: Option<bool>,
     /// Window title last sent to the OS window (see [`Self::sync_window_title`]).
     pub last_window_title: Option<String>,
-    /// Debounced, off-thread session writer.
-    pub session: Option<SessionSaver>,
+    /// Native explorer identity and process-wide session coordination.
+    pub windows: crate::windows::Explorer,
     /// The workspace changed since the last snapshot was handed to the saver.
     pub session_dirty: bool,
     /// Running search, if any.
@@ -784,9 +785,9 @@ impl AppState {
         self.resolve_conflict(cajonera_core::ConflictDecision::Cancel);
     }
 
-    /// The active tab's focused pane.
+    /// The active panel's active pane.
     pub fn active_pane_id(&self) -> Option<PaneId> {
-        self.workspace.active_tab().map(|tab| tab.active_pane)
+        self.workspace.active_pane().map(|pane| pane.id)
     }
 
     /// Title Rune shows for this window (title bar, Alt-Tab, taskbar): the
@@ -835,31 +836,14 @@ impl AppState {
         true
     }
 
-    /// One pane of any tab.
+    /// One pane of any tab in any panel.
     pub fn pane(&self, id: PaneId) -> Option<&PaneState> {
-        self.workspace
-            .tabs()
-            .iter()
-            .find_map(|tab| find_pane(&tab.root, id))
+        self.workspace.pane(id)
     }
 
-    /// One pane of any tab, mutably.
+    /// One pane of any tab in any panel, mutably.
     pub fn pane_mut(&mut self, id: PaneId) -> Option<&mut PaneState> {
-        // Find the tab first: returning a reference from inside the loop would keep
-        // the workspace borrowed across iterations.
-        let mut target = None;
-        for index in 0..self.workspace.tab_count() {
-            if self
-                .workspace
-                .tab(index)
-                .is_some_and(|tab| contains_pane(&tab.root, id))
-            {
-                target = Some(index);
-                break;
-            }
-        }
-        let tab = self.workspace.tab_mut(target?)?;
-        find_pane_mut(&mut tab.root, id)
+        self.workspace.pane_mut(id)
     }
 
     /// The mounted file view of the active pane, if any.
@@ -952,12 +936,9 @@ impl AppState {
         }
     }
 
-    /// Panes of the active tab (the visible ones).
+    /// Visible panes (the active tab of each split panel).
     pub fn visible_panes(&self) -> Vec<PaneId> {
-        self.workspace
-            .active_tab()
-            .map(|tab| session::pane_leaves(&tab.root))
-            .unwrap_or_default()
+        self.workspace.visible_panes()
     }
 
     fn ensure_history(&mut self, pane: PaneId) {
@@ -1111,9 +1092,7 @@ impl AppState {
                 state.nav = navigation;
             }
         }
-        if let Some(tab) = self.workspace.active_tab_mut() {
-            tab.title = session::tab_title(&target);
-        }
+        self.workspace.refresh_tab_title(pane);
         self.start_listing(pane, target);
         self.sync_shell();
         self.session_dirty = true;
@@ -1257,12 +1236,7 @@ impl AppState {
     pub fn set_show_hidden(&mut self, show_hidden: bool) {
         self.show_hidden = show_hidden;
         self.send(Command::SetShowHidden { show_hidden });
-        let panes: Vec<PaneId> = self
-            .workspace
-            .tabs()
-            .iter()
-            .flat_map(|tab| session::pane_leaves(&tab.root))
-            .collect();
+        let panes: Vec<PaneId> = self.workspace.all_pane_ids();
         for pane in panes {
             if let Some(pane_state) = self.pane_mut(pane) {
                 pane_state.dir.show_hidden = show_hidden;
@@ -1421,15 +1395,19 @@ impl AppState {
         changed
     }
 
-    pub fn sync_shell(&mut self) {
-        let busy: HashSet<TabId> = self.op_tabs.values().copied().collect();
-        let mut tabs: Vec<TabView> = self
-            .workspace
-            .tabs()
+    fn project_group_tabs(
+        &self,
+        group: &PaneGroup,
+        busy: &HashSet<TabId>,
+        total_tabs: usize,
+        insertion: Option<usize>,
+    ) -> TabStripView {
+        let mut tabs: Vec<TabView> = group
+            .tabs
             .iter()
             .map(|tab| {
-                let location = find_pane(&tab.root, tab.active_pane).map(|pane| &pane.nav.current);
-                let home = location.is_some_and(Location::is_home);
+                let location = &tab.pane.nav.current;
+                let home = location.is_home();
                 TabView {
                     id: tab.id.0.to_string(),
                     title: if home {
@@ -1439,36 +1417,106 @@ impl AppState {
                     },
                     home,
                     context: None,
-                    tooltip: location
-                        .and_then(Location::folder)
-                        .map(|path| path.display().to_string()),
+                    tooltip: location.folder().map(|path| path.display().to_string()),
                     status: if busy.contains(&tab.id) {
                         TabStatus::Busy
                     } else {
                         TabStatus::None
                     },
-                    closable: self.workspace.tab_count() > 1,
+                    closable: total_tabs > 1,
                 }
             })
             .collect();
         crate::views::tabs::distinguish_folders(&mut tabs);
-        self.shell.tabs.tabs = tabs;
-        self.shell.tabs.active = self.workspace.active_index();
+        TabStripView {
+            group_id: group.id.0,
+            tabs,
+            active: group.active_tab,
+            narrow: self.shell.narrow,
+            insertion,
+        }
+    }
 
+    fn sync_tabs(&mut self) {
+        let busy: HashSet<TabId> = self.op_tabs.values().copied().collect();
+        let total_tabs = self.workspace.total_tab_count();
+        let active_group = self.workspace.active_group_id();
+        let insertions: HashMap<u32, Option<usize>> = self
+            .shell
+            .panes
+            .iter()
+            .map(|pane| (pane.group_id, pane.tabs.insertion))
+            .collect();
+        let strips: Vec<(u32, TabStripView)> = self
+            .workspace
+            .groups()
+            .into_iter()
+            .map(|group| {
+                let insertion = insertions.get(&group.id.0).copied().flatten().or_else(|| {
+                    (self.shell.tabs.group_id == group.id.0)
+                        .then_some(self.shell.tabs.insertion)
+                        .flatten()
+                });
+                (
+                    group.id.0,
+                    self.project_group_tabs(group, &busy, total_tabs, insertion),
+                )
+            })
+            .collect();
+        for pane in &mut self.shell.panes {
+            if let Some((_, strip)) = strips.iter().find(|(id, _)| *id == pane.group_id) {
+                pane.tabs = strip.clone();
+            }
+        }
+        if let Some(active) = active_group
+            && let Some((_, strip)) = strips.into_iter().find(|(id, _)| *id == active.0)
+        {
+            self.shell.tabs = strip;
+        } else {
+            self.shell.tabs = TabStripView::default();
+        }
+    }
+
+    pub fn sync_shell(&mut self) {
+        let busy: HashSet<TabId> = self.op_tabs.values().copied().collect();
+        let total_tabs = self.workspace.total_tab_count();
         let old: HashMap<u32, PaneView> = std::mem::take(&mut self.shell.panes)
             .into_iter()
             .map(|pane| (pane.id, pane))
             .collect();
-        let leaves = self.visible_panes();
-        let active = self.workspace.active_tab().map(|tab| tab.active_pane);
-        let mut panes = Vec::with_capacity(leaves.len());
-        for (index, id) in leaves.iter().enumerate() {
-            let Some(pane) = self.pane(*id) else {
+        let old_insertions: HashMap<u32, Option<usize>> = old
+            .values()
+            .map(|pane| (pane.group_id, pane.tabs.insertion))
+            .collect();
+        let active_group = self.workspace.active_group_id();
+        let groups = self.workspace.groups();
+        let mut panes = Vec::with_capacity(groups.len());
+        let mut active_tabs = None;
+        for (index, group) in groups.iter().enumerate() {
+            let Some(pane) = group.active_pane() else {
                 continue;
             };
-            panes.push(self.project_pane(pane, index, active == Some(*id), old.get(&id.0)));
+            let is_active = active_group == Some(group.id);
+            let insertion = old_insertions
+                .get(&group.id.0)
+                .copied()
+                .flatten()
+                .or_else(|| {
+                    (self.shell.tabs.group_id == group.id.0)
+                        .then_some(self.shell.tabs.insertion)
+                        .flatten()
+                });
+            let tabs = self.project_group_tabs(group, &busy, total_tabs, insertion);
+            if is_active {
+                active_tabs = Some(tabs.clone());
+            }
+            let mut view = self.project_pane(pane, index, is_active, old.get(&pane.id.0));
+            view.group_id = group.id.0;
+            view.tabs = tabs;
+            panes.push(view);
         }
         self.shell.panes = panes;
+        self.shell.tabs = active_tabs.unwrap_or_default();
         self.shell.sidebar.width = self.shell.sidebar.resolved_width();
         let trash_open = self.trash.open;
         if self.bookmarks.active {
@@ -1524,7 +1572,9 @@ impl AppState {
         }
         PaneView {
             id: pane.id.0,
+            group_id: 0,
             active,
+            tabs: TabStripView::default(),
             toolbar: ToolbarView {
                 pane_id: pane.id.0,
                 first_pane: index == 0,
@@ -1978,22 +2028,36 @@ impl AppState {
     /// Seed the operation counter with the first id the new process may use
     /// (`JournalRecovery::next_op_id`), so ids never repeat across launches.
     pub fn seed_operation_ids(&mut self, next_op_id: u64) {
+        self.windows.seed_operations(next_op_id);
         self.next_op = self.next_op.max(next_op_id);
     }
 
-    /// Project the running operations onto the tab strip's busy marks.
+    /// Journal files use operation IDs as names across all explorer windows.
+    pub(crate) fn allocate_operation(&mut self) -> u64 {
+        let id = self.windows.allocate_operation(self.next_op);
+        self.next_op = id.saturating_add(1);
+        id
+    }
+
+    /// Project the running operations onto every tab strip's busy marks.
     fn refresh_tab_status(&mut self) {
         let busy: Vec<TabId> = self.op_tabs.values().copied().collect();
-        for view in &mut self.shell.tabs.tabs {
-            let Ok(id) = view.id.parse::<u32>() else {
-                continue;
-            };
-            let id = TabId(id);
-            view.status = if busy.contains(&id) {
-                TabStatus::Busy
-            } else {
-                TabStatus::None
-            };
+        let apply = |tabs: &mut [TabView]| {
+            for view in tabs {
+                let Ok(id) = view.id.parse::<u32>() else {
+                    continue;
+                };
+                let id = TabId(id);
+                view.status = if busy.contains(&id) {
+                    TabStatus::Busy
+                } else {
+                    TabStatus::None
+                };
+            }
+        };
+        apply(&mut self.shell.tabs.tabs);
+        for pane in &mut self.shell.panes {
+            apply(&mut pane.tabs.tabs);
         }
     }
 
@@ -2009,10 +2073,14 @@ impl AppState {
         self.run_op_inner(request, true)
     }
 
+    pub(crate) fn track_operation(&mut self, id: u64, kind: OpKind) {
+        self.ops.insert(id, kind);
+        self.windows.set_busy(true);
+    }
+
     fn run_op_inner(&mut self, request: FsOpRequest, quiet: bool) -> Option<u64> {
-        let id = self.next_op.max(1);
-        self.next_op = id.saturating_add(1);
-        self.ops.insert(id, request.kind);
+        let id = self.allocate_operation();
+        self.track_operation(id, request.kind);
         if request.sources.len() > 1 {
             self.op_multi.insert(id);
         }
@@ -2052,12 +2120,8 @@ impl AppState {
             if !quiet {
                 self.push_toast(ToastLevel::Error, t("ops.error.unknown"));
             }
-            self.ops.remove(&id);
-            self.op_multi.remove(&id);
-            self.quiet_ops.remove(&id);
-            self.op_tabs.remove(&id);
             self.op_roots.remove(&id);
-            self.refresh_tab_status();
+            self.finish_op(id);
             return None;
         }
         Some(id)
@@ -2066,6 +2130,7 @@ impl AppState {
     /// Forget one finished operation and refresh the tab busy marks.
     pub fn finish_op(&mut self, id: u64) {
         self.ops.remove(&id);
+        self.windows.set_busy(!self.ops.is_empty());
         self.op_multi.remove(&id);
         self.quiet_ops.remove(&id);
         self.op_tabs.remove(&id);
@@ -2602,9 +2667,9 @@ impl AppState {
             return;
         }
         self.session_dirty = false;
-        let Some(saver) = &self.session else {
+        if self.workspace.is_empty() {
             return;
-        };
+        }
         let snapshot = snapshot_from_workspace(
             &self.workspace,
             WindowGeometry::default(),
@@ -2613,7 +2678,7 @@ impl AppState {
                 visible: !self.shell.sidebar_collapsed,
             },
         );
-        saver.schedule(snapshot);
+        self.windows.record(snapshot);
     }
 
     // ---- shell actions ----------------------------------------------------------------
@@ -2763,18 +2828,47 @@ impl AppState {
         }
     }
 
-    /// Open a tab where `home.new_tab` says: the home page unless the user chose the
-    /// current folder or another one.
+    /// Open a tab in the active panel where `home.new_tab` says.
     pub fn new_tab(&mut self) {
+        if let Some(group) = self.workspace.active_group_id() {
+            self.new_tab_in_group(group);
+            return;
+        }
         self.exit_virtual_views();
-        let current = self.workspace.active_pane().map(|pane| &pane.nav.current);
+        let location = self.home_config().new_tab_location(None);
+        self.workspace.open_tab(location, ViewMode::Details);
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+    }
+
+    /// Open a tab in `group`, activate it and focus `group`.
+    pub fn new_tab_in_group(&mut self, group: GroupId) {
+        self.exit_virtual_views();
+        let current = self
+            .workspace
+            .group(group)
+            .and_then(PaneGroup::active_pane)
+            .map(|pane| &pane.nav.current);
         let location = self.home_config().new_tab_location(current);
         let view = self
-            .active_pane_id()
-            .and_then(|id| self.pane(id))
+            .workspace
+            .group(group)
+            .and_then(PaneGroup::active_pane)
             .map(|pane| pane.normal_view().0)
             .unwrap_or(ViewMode::Details);
-        self.workspace.open_tab(location, view);
+        if self
+            .workspace
+            .open_tab_in_group(group, location.clone(), view)
+            .is_none()
+        {
+            self.workspace.open_tab(location, view);
+        }
+        if let Some(active) = self.active_pane_id() {
+            for (id, files) in &mut self.files {
+                files.set_focused(*id == active);
+            }
+        }
         self.mark_session_dirty();
         self.sync_shell();
         self.activate_visible_panes();
@@ -2797,9 +2891,9 @@ impl AppState {
     }
 
     /// Stop watching and discard UI state for any pane in `before` that is no longer
-    /// part of the active tab.
+    /// part of the workspace.
     fn cleanup_removed_panes(&mut self, before: Vec<PaneId>) {
-        let after = self.visible_panes();
+        let after = self.workspace.all_pane_ids();
         for pane in before {
             if after.contains(&pane) {
                 continue;
@@ -2814,11 +2908,11 @@ impl AppState {
         }
     }
 
-    /// Split the active pane in two, or close the split. Keeps per-pane state in
-    /// step with the workspace so the closed pane stops watching and listing.
+    /// Split the active panel in two, or close the split. Keeps per-pane state in
+    /// step with the workspace so closed panels stop watching and listing.
     pub fn toggle_split(&mut self) {
-        let before = self.visible_panes();
-        if before.len() >= 2 {
+        let before = self.workspace.all_pane_ids();
+        if self.workspace.group_count() >= 2 {
             self.workspace.close_split_active();
         } else if let Some(pane) = self.workspace.active_pane() {
             let path = pane.nav.current.clone();
@@ -2833,8 +2927,8 @@ impl AppState {
         self.mark_session_dirty();
     }
 
-    /// Split the active pane along `axis` (Horizontal = right, Vertical = down), up to
-    /// [`cajonera_core::session::MAX_PANES_PER_TAB`] panes per tab.
+    /// Split the active panel along `axis` (Horizontal = right, Vertical = down), up to
+    /// [`cajonera_core::session::MAX_PANES_PER_TAB`] panels per window.
     pub fn split_pane(&mut self, axis: cajonera_core::SplitAxis) -> bool {
         let Some(pane) = self.workspace.active_pane() else {
             return false;
@@ -2850,9 +2944,9 @@ impl AppState {
         true
     }
 
-    /// Close the active pane, promoting its sibling in the split tree.
+    /// Close the active panel, promoting its sibling in the split tree.
     pub fn close_active_pane(&mut self) -> bool {
-        let before = self.visible_panes();
+        let before = self.workspace.all_pane_ids();
         if self.workspace.close_active_pane().is_none() {
             return false;
         }
@@ -2863,23 +2957,10 @@ impl AppState {
         true
     }
 
-    /// Swap two panes' positions in the active tab's split tree.
-    pub fn swap_panes(&mut self, a: PaneId, b: PaneId) -> bool {
-        if !self.workspace.swap_panes(a, b) {
-            return false;
-        }
-        for (id, files) in &mut self.files {
-            files.set_focused(*id == a);
-        }
-        self.sync_shell();
-        self.mark_session_dirty();
-        true
-    }
-
-    /// Apply one of the built-in multi-pane presets to the active tab, preserving
-    /// active pane state when shrinking.
+    /// Apply one of the built-in multi-pane presets to the window, preserving
+    /// existing panels and their tabs when shrinking.
     pub fn apply_layout_preset(&mut self, preset: cajonera_core::session::LayoutPreset) {
-        let before = self.visible_panes();
+        let before = self.workspace.all_pane_ids();
         let fallback_path = self.home.clone().unwrap_or_default();
         let fallback_view = self
             .workspace
@@ -2919,17 +3000,16 @@ impl AppState {
             .map_or_else(Vec::new, |file| file.config().layouts.clone())
     }
 
-    /// Save the active tab's split tree, ratios and folder paths under `name`.
+    /// Save the window's split tree, ratios and active folder paths under `name`.
     pub fn save_current_layout(&mut self, name: &str) -> bool {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return false;
         }
-        let Some(tab) = self.workspace.active_tab() else {
+        let Some(root) = self.workspace.root() else {
             return false;
         };
-        let Some(layout) = cajonera_core::config::SavedLayout::from_pane_node(trimmed, &tab.root)
-        else {
+        let Some(layout) = cajonera_core::config::SavedLayout::from_pane_node(trimmed, root) else {
             return false;
         };
         let Some(file) = self.config.as_mut() else {
@@ -3011,7 +3091,7 @@ impl AppState {
                 return false;
             }
         } else {
-            let before = self.visible_panes();
+            let before = self.workspace.all_pane_ids();
             if !self
                 .workspace
                 .apply_saved_layout_active(&layout.root, &fallback_dir, view)
@@ -3027,12 +3107,116 @@ impl AppState {
         true
     }
 
+    /// Reorder a tab inside `group` without changing focus or listings.
+    pub fn move_tab_in_group(&mut self, group: GroupId, from: usize, to: usize) -> bool {
+        if !self.workspace.move_tab_in_group(group, from, to) {
+            return false;
+        }
+        self.mark_session_dirty();
+        self.sync_tabs();
+        true
+    }
+
+    /// Move tab `id` to insertion gap `gap` in `target_group`.
+    pub fn move_tab_to_group(&mut self, id: TabId, target_group: GroupId, gap: usize) -> bool {
+        let Some((source_group, _, _)) = self.workspace.find_tab(id) else {
+            return false;
+        };
+        if !self.workspace.move_tab_to_group(id, target_group, gap) {
+            return false;
+        }
+        self.mark_session_dirty();
+        if source_group == target_group {
+            self.sync_tabs();
+        } else {
+            self.exit_virtual_views();
+            if let Some(active) = self.active_pane_id() {
+                for (pane_id, files) in &mut self.files {
+                    files.set_focused(*pane_id == active);
+                }
+            }
+            self.sync_shell();
+            self.activate_visible_panes();
+        }
+        true
+    }
+
+    /// Copy tab `id` into `target_group` at insertion gap `gap` (Ctrl+drop).
+    pub fn copy_tab_to_group(
+        &mut self,
+        id: TabId,
+        target_group: GroupId,
+        gap: usize,
+    ) -> Option<TabId> {
+        let new_id = self.workspace.copy_tab_to_group(id, target_group, gap)?;
+        self.exit_virtual_views();
+        if let Some(active) = self.active_pane_id() {
+            for (pane_id, files) in &mut self.files {
+                files.set_focused(*pane_id == active);
+            }
+        }
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+        Some(new_id)
+    }
+
+    /// Dock tab `id` onto `side` of `target_group` (splitting that panel), moving or
+    /// copying (`Ctrl`) the tab into the new split panel.
+    pub fn dock_tab_to_group(
+        &mut self,
+        id: TabId,
+        target_group: GroupId,
+        side: session::DockSide,
+        copy: bool,
+    ) -> Option<TabId> {
+        let docked = self
+            .workspace
+            .dock_tab_to_group(id, target_group, side, copy)
+            .ok()?;
+        self.exit_virtual_views();
+        if let Some(active) = self.active_pane_id() {
+            for (pane_id, files) in &mut self.files {
+                files.set_focused(*pane_id == active);
+            }
+        }
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+        Some(docked)
+    }
+
+    /// Dock tab `id` onto `side` of the entire workspace (full-height or full-width split).
+    pub fn dock_tab_to_outer(
+        &mut self,
+        id: TabId,
+        side: session::DockSide,
+        copy: bool,
+    ) -> Option<TabId> {
+        let docked = self.workspace.dock_tab_to_outer(id, side, copy).ok()?;
+        self.exit_virtual_views();
+        if let Some(active) = self.active_pane_id() {
+            for (pane_id, files) in &mut self.files {
+                files.set_focused(*pane_id == active);
+            }
+        }
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+        Some(docked)
+    }
+
     pub fn select_tab(&mut self, id: String) {
         let Ok(number) = id.parse::<u32>() else {
             return;
         };
         if self.workspace.activate_tab_id(TabId(number)) {
             self.exit_virtual_views();
+            if let Some(active) = self.active_pane_id() {
+                for (pane_id, files) in &mut self.files {
+                    files.set_focused(*pane_id == active);
+                }
+            }
             self.mark_session_dirty();
             self.sync_shell();
             self.activate_visible_panes();
@@ -3043,107 +3227,117 @@ impl AppState {
         let Ok(number) = id.parse::<u32>() else {
             return;
         };
-        let Some(index) = self
+        let tab_id = TabId(number);
+        let was_active_tab = self
             .workspace
-            .tabs()
-            .iter()
-            .position(|tab| tab.id == TabId(number))
-        else {
+            .active_tab()
+            .is_some_and(|tab| tab.id == tab_id);
+        let Some(removed) = self.workspace.close_tab_id(tab_id) else {
             return;
         };
-        let closed_panes: Vec<PaneId> = self
-            .workspace
-            .tab(index)
-            .map(|tab| session::pane_leaves(&tab.root))
-            .unwrap_or_default();
-        let was_active = self.workspace.active_index() == index;
-        if self.workspace.close_tab(index).is_none() {
-            return;
-        }
-        for pane in closed_panes {
-            self.send(Command::ReleasePane { pane });
-            self.histories.remove(&pane);
-            self.pane_generations.remove(&pane);
-            self.pending_recent.remove(&pane);
-            self.deferred_network_panes.remove(&pane);
-            self.files.remove(&pane);
-        }
+        self.forget_tab(removed.pane.id, was_active_tab);
+    }
+
+    pub(crate) fn forget_tab(&mut self, pane: PaneId, was_active_tab: bool) {
+        self.send(Command::ReleasePane { pane });
+        self.histories.remove(&pane);
+        self.pane_generations.remove(&pane);
+        self.pending_recent.remove(&pane);
+        self.deferred_network_panes.remove(&pane);
+        self.dirty_panes.remove(&pane);
+        self.files.remove(&pane);
+        self.folder_highlights.invalidate_pane(pane);
         if self.workspace.is_empty() {
             let home = self.home.clone().unwrap_or_default();
             self.workspace.open_tab(&home, ViewMode::Details);
         }
-        if was_active {
+        if was_active_tab {
             self.exit_virtual_views();
+        }
+        if let Some(active) = self.active_pane_id() {
+            for (pane_id, files) in &mut self.files {
+                files.set_focused(*pane_id == active);
+            }
         }
         self.mark_session_dirty();
         self.sync_shell();
         self.activate_visible_panes();
     }
 
-    /// Close every tab except `id` (the kept tab is activated).
+    /// Close every tab except `id` in the same panel (the kept tab is activated).
     pub fn close_other_tabs(&mut self, id: &str) {
         let Ok(number) = id.parse::<u32>() else {
             return;
         };
         let keep = TabId(number);
+        let Some((group_id, _, _)) = self.workspace.find_tab(keep) else {
+            return;
+        };
         let others: Vec<String> = self
             .workspace
-            .tabs()
-            .iter()
-            .filter(|tab| tab.id != keep)
-            .map(|tab| tab.id.0.to_string())
-            .collect();
+            .group(group_id)
+            .map(|group| {
+                group
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.id != keep)
+                    .map(|tab| tab.id.0.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
         for other in others {
             self.close_tab(other);
         }
         self.select_tab(keep.0.to_string());
     }
 
-    /// Close every tab after `id`.
+    /// Close every tab after `id` in the same panel.
     pub fn close_tabs_right(&mut self, id: &str) {
         let Ok(number) = id.parse::<u32>() else {
             return;
         };
-        let Some(index) = self
-            .workspace
-            .tabs()
-            .iter()
-            .position(|tab| tab.id == TabId(number))
-        else {
+        let Some((group_id, index, _)) = self.workspace.find_tab(TabId(number)) else {
             return;
         };
         let right: Vec<String> = self
             .workspace
-            .tabs()
-            .iter()
-            .skip(index + 1)
-            .map(|tab| tab.id.0.to_string())
-            .collect();
+            .group(group_id)
+            .map(|group| {
+                group
+                    .tabs
+                    .iter()
+                    .skip(index + 1)
+                    .map(|tab| tab.id.0.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
         for tab in right {
             self.close_tab(tab);
         }
     }
 
-    /// Duplicate the tab `id`: same directory and view, opened as a new tab.
+    /// Duplicate the tab `id` in its panel: same directory and view.
     pub fn duplicate_tab(&mut self, id: &str) {
         let Ok(number) = id.parse::<u32>() else {
             return;
         };
-        let Some(tab) = self
-            .workspace
-            .tabs()
-            .iter()
-            .find(|tab| tab.id == TabId(number))
-        else {
+        let Some((group_id, _, tab)) = self.workspace.find_tab(TabId(number)) else {
             return;
         };
-        let pane_id = tab.active_pane;
-        let Some(pane) = self.pane(pane_id) else {
-            return;
-        };
-        let (path, view) = (pane.nav.current.clone(), pane.normal_view().0);
+        let (path, view) = (tab.pane.nav.current.clone(), tab.pane.normal_view().0);
         self.exit_virtual_views();
-        self.workspace.open_tab(&path, view);
+        if self
+            .workspace
+            .open_tab_in_group(group_id, &path, view)
+            .is_none()
+        {
+            self.workspace.open_tab(&path, view);
+        }
+        if let Some(active) = self.active_pane_id() {
+            for (pane_id, files) in &mut self.files {
+                files.set_focused(*pane_id == active);
+            }
+        }
         self.mark_session_dirty();
         self.sync_shell();
         self.activate_visible_panes();
@@ -3359,28 +3553,19 @@ impl AppState {
             }
             DefaultLayoutAction::Single => self.apply_layout_preset(LayoutPreset::Single),
             DefaultLayoutAction::DualVertical => {
-                let current = self
-                    .workspace
-                    .active_tab()
-                    .and_then(|tab| LayoutPreset::detect(&tab.root));
+                let current = self.workspace.root().and_then(LayoutPreset::detect);
                 if current != Some(LayoutPreset::DualVertical) {
                     self.apply_layout_preset(LayoutPreset::DualVertical);
                 }
             }
             DefaultLayoutAction::ThreePanes => {
-                let current = self
-                    .workspace
-                    .active_tab()
-                    .and_then(|tab| LayoutPreset::detect(&tab.root));
+                let current = self.workspace.root().and_then(LayoutPreset::detect);
                 if current != Some(LayoutPreset::ThreePanes) {
                     self.apply_layout_preset(LayoutPreset::ThreePanes);
                 }
             }
             DefaultLayoutAction::QuadGrid => {
-                let current = self
-                    .workspace
-                    .active_tab()
-                    .and_then(|tab| LayoutPreset::detect(&tab.root));
+                let current = self.workspace.root().and_then(LayoutPreset::detect);
                 if current != Some(LayoutPreset::QuadGrid) {
                     self.apply_layout_preset(LayoutPreset::QuadGrid);
                 }
@@ -3739,37 +3924,6 @@ impl FilesHost for AppState {
 }
 // ---- helpers -------------------------------------------------------------------------
 
-fn contains_pane(node: &PaneNode, id: PaneId) -> bool {
-    match node {
-        PaneNode::Leaf(pane) => pane.id == id,
-        PaneNode::Split { first, second, .. } => {
-            contains_pane(first, id) || contains_pane(second, id)
-        }
-    }
-}
-
-fn find_pane(node: &PaneNode, id: PaneId) -> Option<&PaneState> {
-    match node {
-        PaneNode::Leaf(pane) => (pane.id == id).then_some(pane.as_ref()),
-        PaneNode::Split { first, second, .. } => {
-            find_pane(first, id).or_else(|| find_pane(second, id))
-        }
-    }
-}
-
-fn find_pane_mut(node: &mut PaneNode, id: PaneId) -> Option<&mut PaneState> {
-    match node {
-        PaneNode::Leaf(pane) => (pane.id == id).then_some(pane.as_mut()),
-        PaneNode::Split { first, second, .. } => {
-            if let Some(pane) = find_pane_mut(first, id) {
-                Some(pane)
-            } else {
-                find_pane_mut(second, id)
-            }
-        }
-    }
-}
-
 /// Clipboard paste into `directory`: a copy, or a move for a cut.
 fn paste_request(clipboard: &ClipboardState, directory: PathBuf) -> Option<FsOpRequest> {
     if clipboard.is_empty() {
@@ -4001,10 +4155,8 @@ impl SessionSaver {
     pub fn schedule(&self, snapshot: SessionSnapshot) {
         let (lock, condvar) = &*self.slot;
         let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
-        let fingerprint = fingerprint(&snapshot);
-        if fingerprint.is_some() && state.last_saved == fingerprint {
-            return;
-        }
+        // Replace even a pending change that takes us back to the last saved
+        // snapshot. Fingerprinting and deduplication happen on the writer.
         state.pending = Some(snapshot);
         state.revision = state.revision.wrapping_add(1);
         condvar.notify_one();
@@ -4963,12 +5115,8 @@ mod tests {
             .map(|tab| tab.title.as_str())
             .collect();
         assert_eq!(titles, vec!["a", "b", "c"]);
-        let view_of = |tab: &cajonera_core::TabState| match &tab.root {
-            cajonera_core::PaneNode::Leaf(pane) => pane.view,
-            cajonera_core::PaneNode::Split { .. } => panic!("expected single pane"),
-        };
-        assert_eq!(view_of(&state.workspace.tabs()[1]), ViewMode::Grid);
-        assert_eq!(view_of(&state.workspace.tabs()[2]), ViewMode::List);
+        assert_eq!(state.workspace.tabs()[1].pane.view, ViewMode::Grid);
+        assert_eq!(state.workspace.tabs()[2].pane.view, ViewMode::List);
 
         // Close other tabs keeping the middle tab (b), then reopen both.
         let keep = state.workspace.tabs()[1].id.0.to_string();

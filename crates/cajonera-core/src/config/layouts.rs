@@ -85,9 +85,9 @@ impl SavedLayoutNode {
     /// Converts a live [`PaneNode`] tree into a [`SavedLayoutNode`] tree.
     pub fn from_pane_node(node: &PaneNode) -> Self {
         match node {
-            PaneNode::Leaf(pane) => match &pane.nav.current {
-                Location::Home => Self::Home,
-                Location::Folder(path) => Self::Leaf { path: path.clone() },
+            PaneNode::Leaf(group) => match group.active_pane().map(|pane| &pane.nav.current) {
+                Some(Location::Folder(path)) => Self::Leaf { path: path.clone() },
+                Some(Location::Home) | None => Self::Home,
             },
             PaneNode::Split {
                 axis,

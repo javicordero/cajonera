@@ -20,7 +20,9 @@ impl Wake for RuneWake {
 /// Nothing heavy runs here: the core only spawns its (blocked) workers, and config /
 /// session files are read from `App::on_ready`, after the first frame.
 pub fn setup(state: &mut AppState, waker: Waker) {
-    crate::i18n::init(None);
+    if state.windows.primary() {
+        crate::i18n::init(None);
+    }
     if state.startup != Startup::Pending {
         // A headless scene already built its shell, home and listing data and
         // marked startup Ready. Do not read user config/session or start core
@@ -46,7 +48,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         rune_settings::show_controls(insets, cx.is_full_screen()).then(|| cx.is_maximized()),
     ));
     crate::theme::set_custom(state.active_theme_custom());
-    cx.titlebar_height(crate::views::metrics::TAB_STRIP);
+    cx.titlebar_height(if state.shell.panes.len() > 1 {
+        crate::views::metrics::WINDOW_TITLEBAR
+    } else {
+        crate::views::metrics::TAB_STRIP
+    });
     cx.caption_color(state.appearance().palette().text_primary.to_rune());
     // Hover enters instantly (Rune's default) and must also leave instantly:
     // a fading-out element would still be dimming while the pointer already

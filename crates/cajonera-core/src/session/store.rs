@@ -89,12 +89,14 @@ mod tests {
 
     use super::*;
     use crate::model::{
-        PaneLeafSnapshot, PaneSnapshot, SidebarSnapshot, TabSnapshot, ViewMode, WindowGeometry,
+        GroupSnapshot, PaneGroupSnapshot, PaneLeafSnapshot, SidebarSnapshot, TabLeafSnapshot,
+        ViewMode, WindowGeometry,
     };
 
     fn sample_snapshot() -> SessionSnapshot {
         SessionSnapshot {
             schema: SessionSnapshot::SCHEMA,
+            windows: Vec::new(),
             window: WindowGeometry {
                 x: 1,
                 y: 2,
@@ -106,17 +108,21 @@ mod tests {
                 width: 240.0,
                 visible: true,
             },
-            tabs: vec![TabSnapshot {
-                title: "home".to_owned(),
-                root: PaneSnapshot::Leaf(PaneLeafSnapshot {
-                    path: PathBuf::from("/tmp"),
-                    view: ViewMode::List,
-                    sort: Default::default(),
-                    home: false,
-                    show_hidden: true,
-                }),
-                active_pane: 0,
-            }],
+            layout: Some(GroupSnapshot::Leaf(PaneGroupSnapshot {
+                tabs: vec![TabLeafSnapshot {
+                    title: "home".to_owned(),
+                    pane: PaneLeafSnapshot {
+                        path: PathBuf::from("/tmp"),
+                        view: ViewMode::List,
+                        sort: Default::default(),
+                        home: false,
+                        show_hidden: true,
+                    },
+                }],
+                active_tab: 0,
+            })),
+            active_group: 0,
+            tabs: Vec::new(),
             active_tab: 0,
         }
     }
@@ -131,7 +137,7 @@ mod tests {
         store.save(&sample_snapshot()).unwrap();
         let loaded = store.load().unwrap().unwrap();
         assert_eq!(loaded.schema, SessionSnapshot::SCHEMA);
-        assert_eq!(loaded.tabs.len(), 1);
+        assert!(loaded.layout.is_some());
         assert_eq!(loaded.window.width, 1280);
         assert!(loaded.sidebar.visible);
     }
@@ -208,11 +214,16 @@ mod tests {
         store.save(&sample_snapshot()).unwrap();
 
         let mut changed = sample_snapshot();
-        changed.tabs[0].title = "other".to_owned();
+        if let Some(GroupSnapshot::Leaf(group)) = &mut changed.layout {
+            group.tabs[0].title = "other".to_owned();
+        }
         store.save(&changed).unwrap();
 
         let loaded = store.load().unwrap().unwrap();
-        assert_eq!(loaded.tabs[0].title, "other");
+        match loaded.layout.as_ref().unwrap() {
+            GroupSnapshot::Leaf(group) => assert_eq!(group.tabs[0].title, "other"),
+            GroupSnapshot::Split { .. } => panic!("expected leaf"),
+        }
         // Atomic replacement leaves no temporary file behind.
         let entries: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
@@ -243,14 +254,14 @@ mod tests {
     fn unicode_paths_roundtrip() {
         let mut snapshot = sample_snapshot();
         let unicode = PathBuf::from("C:/Users/Usuario/Descargas/ñandú 🗂");
-        if let PaneSnapshot::Leaf(leaf) = &mut snapshot.tabs[0].root {
-            leaf.path = unicode.clone();
+        if let Some(GroupSnapshot::Leaf(group)) = &mut snapshot.layout {
+            group.tabs[0].pane.path = unicode.clone();
         }
         let text = snapshot_to_toml(&snapshot).unwrap();
         let parsed = snapshot_from_toml(&text).unwrap();
-        match &parsed.tabs[0].root {
-            PaneSnapshot::Leaf(leaf) => assert_eq!(leaf.path, unicode),
-            PaneSnapshot::Split { .. } => panic!("expected leaf"),
+        match parsed.layout.as_ref().unwrap() {
+            GroupSnapshot::Leaf(group) => assert_eq!(group.tabs[0].pane.path, unicode),
+            GroupSnapshot::Split { .. } => panic!("expected leaf"),
         }
     }
 }

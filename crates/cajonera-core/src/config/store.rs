@@ -28,6 +28,7 @@ pub struct ConfigFile {
     last_saved: Option<Table>,
     /// The loaded file could not be interpreted: back it up before the first save.
     preserve_original: bool,
+    saved_revision: u64,
 }
 
 impl ConfigFile {
@@ -45,6 +46,7 @@ impl ConfigFile {
                     document: Table::new(),
                     config: Config::default(),
                     issues: vec![issue],
+                    saved_revision: 0,
                     last_saved: None,
                     preserve_original: true,
                 }
@@ -69,6 +71,7 @@ impl ConfigFile {
                     document: document.clone(),
                     config,
                     issues,
+                    saved_revision: 0,
                     last_saved: Some(document),
                     preserve_original: false,
                 }
@@ -85,11 +88,17 @@ impl ConfigFile {
                     document: Table::new(),
                     config: Config::default(),
                     issues: vec![issue],
+                    saved_revision: 0,
                     last_saved: None,
                     preserve_original: true,
                 }
             }
         }
+    }
+
+    /// Process-local change token. Loading or editing a draft does not publish a save.
+    pub fn saved_revision(&self) -> u64 {
+        self.saved_revision
     }
 
     pub fn path(&self) -> &Path {
@@ -152,6 +161,8 @@ impl ConfigFile {
             path: self.path.clone(),
             source,
         })?;
+        static NEXT_SAVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.saved_revision = NEXT_SAVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.last_saved = Some(self.document.clone());
         self.preserve_original = false;
         Ok(())

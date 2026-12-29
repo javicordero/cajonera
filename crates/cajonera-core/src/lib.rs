@@ -39,7 +39,7 @@ pub mod watch;
 pub use core::{Config, CoreError, CoreHandle, Wake};
 pub use events::*;
 pub use ids::{
-    CancelToken, CleanScanId, Generation, GenerationSource, OpId, PaneId, SearchId, TabId,
+    CancelToken, CleanScanId, Generation, GenerationSource, GroupId, OpId, PaneId, SearchId, TabId,
 };
 pub use model::*;
 pub use search::{

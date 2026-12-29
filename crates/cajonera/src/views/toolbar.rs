@@ -11,11 +11,6 @@ use cajonera_core::session::LayoutPreset;
 use rune::{El, ScrollSpec, Tx, el, row};
 use rune_kit::ScrollBar as _;
 
-/// Drag payload for swapping two split panes by dragging one pane's toolbar
-/// onto another pane.
-#[derive(Clone, Debug)]
-pub(crate) struct PaneDrag(pub u32);
-
 /// The file view modes, in the order the segmented switcher shows them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewMode {
@@ -234,43 +229,6 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
         .role("toolbar");
 
-    if m.split_active {
-        let drag_id = m.pane_id;
-        let drag_label = m
-            .path
-            .segments
-            .last()
-            .map(|seg| seg.label.clone())
-            .unwrap_or_else(|| t("layouts.title"));
-        bar = bar.child(
-            row()
-                .key(format!("pane/{}/drag", m.pane_id))
-                .size(20.0, metrics::TOOLBAR_BUTTON)
-                .center()
-                .radius(theme::RADIUS_SM)
-                .hover_fill(p.surface_hover.ink())
-                .press_fill(p.surface_active.ink())
-                .help(t("layouts.drag_swap"))
-                .label(t("layouts.drag_swap"))
-                .on_drag_payload(move |_s: &AppState| {
-                    Some(rune::DragPayload::new(PaneDrag(drag_id)))
-                })
-                .drag_preview(move |_s: &AppState| {
-                    row()
-                        .px(10.0)
-                        .py(6.0)
-                        .gap(6.0)
-                        .center_y()
-                        .radius(theme::RADIUS_MD)
-                        .fill(p.surface_overlay.ink())
-                        .border(1.0, p.accent.ink())
-                        .child(super::glyph(&icons::LAYOUT_DUAL_V, 14.0, p.accent.ink()))
-                        .child(txt(drag_label.clone(), TYPE_BODY, p.text_primary.ink()))
-                })
-                .child(super::glyph(&icons::GRIP, 14.0, p.text_muted.ink())),
-        );
-    }
-
     if m.first_pane {
         bar = bar.child(
             super::icon_button(
@@ -466,6 +424,10 @@ pub(super) fn trailing_controls(
             .key(layouts_key)
             .hover_delays(std::time::Duration::from_millis(260), PICKER_GRACE)
             .on_hover_change(move |s: &mut AppState, inside, _| {
+                if s.tab_dock.dragging.is_some() {
+                    s.layouts_hover.clear();
+                    return;
+                }
                 if inside {
                     s.layouts_hover.trigger = Some(pane_id);
                     s.layouts_hover.pane = Some(pane_id);

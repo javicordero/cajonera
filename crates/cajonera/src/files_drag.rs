@@ -452,12 +452,19 @@ pub fn hover_tab(state: &mut AppState, id: &str, over: bool, tx: &mut Tx) {
     }
     state.drag.close_panels();
     sync_hover(state);
-    let active = state.shell.active_tab().is_some_and(|tab| tab.id == id);
-    state.drag.pending_tab = (!active).then(|| PendingTab {
+    let visible = id
+        .parse::<u32>()
+        .ok()
+        .map(cajonera_core::TabId)
+        .map_or_else(
+            || state.shell.active_tab().is_some_and(|tab| tab.id == id),
+            |tab_id| state.workspace.is_tab_visible(tab_id),
+        );
+    state.drag.pending_tab = (!visible).then(|| PendingTab {
         id: id.to_owned(),
         deadline: Instant::now() + TAB_DELAY,
     });
-    if !active {
+    if !visible {
         tx.wake_after(TAB_DELAY);
     }
 }

@@ -865,6 +865,16 @@ fn entry_visible(
 }
 
 impl FilesPane {
+    /// Keep the rows, selection and decoded images. Pending requests belong to
+    /// the old window's generation counter and cannot complete in the new one.
+    pub(crate) fn change_window(&mut self) {
+        self.cancel_refresh();
+        self.files.thumb_class = None;
+        self.files.thumb_pending.clear();
+        self.files.visible_dirty = true;
+        self.set_focused(true);
+    }
+
     pub fn summary(&self) -> selection::Summary {
         self.files.selection.summary(self.entries())
     }

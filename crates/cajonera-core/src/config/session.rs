@@ -136,9 +136,9 @@ impl SessionStore {
                 supported: SessionSnapshot::SCHEMA,
             });
         }
-        if found != supported {
+        if !(1..=supported).contains(&found) {
             return Err(self.corrupt_notice(format!(
-                "missing or invalid schema (found {found}, expected {supported})"
+                "missing or invalid schema (found {found}, expected 1..={supported})"
             )));
         }
 
@@ -274,8 +274,8 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::model::{
-        PaneLeafSnapshot, PaneSnapshot, SidebarSnapshot, SortSpec, TabSnapshot, ViewMode,
-        WindowGeometry,
+        GroupSnapshot, PaneGroupSnapshot, PaneLeafSnapshot, SidebarSnapshot, SortSpec,
+        TabLeafSnapshot, ViewMode, WindowGeometry,
     };
 
     use super::*;
@@ -283,6 +283,7 @@ mod tests {
     fn sample_snapshot() -> SessionSnapshot {
         SessionSnapshot {
             schema: SessionSnapshot::SCHEMA,
+            windows: Vec::new(),
             window: WindowGeometry {
                 x: 10,
                 y: 20,
@@ -294,17 +295,21 @@ mod tests {
                 width: 220.0,
                 visible: true,
             },
-            tabs: vec![TabSnapshot {
-                title: "Home".to_owned(),
-                root: PaneSnapshot::Leaf(PaneLeafSnapshot {
-                    path: PathBuf::from("/home/user"),
-                    view: ViewMode::Details,
-                    sort: SortSpec::default(),
-                    home: false,
-                    show_hidden: false,
-                }),
-                active_pane: 0,
-            }],
+            layout: Some(GroupSnapshot::Leaf(PaneGroupSnapshot {
+                tabs: vec![TabLeafSnapshot {
+                    title: "Home".to_owned(),
+                    pane: PaneLeafSnapshot {
+                        path: PathBuf::from("/home/user"),
+                        view: ViewMode::Details,
+                        sort: SortSpec::default(),
+                        home: false,
+                        show_hidden: false,
+                    },
+                }],
+                active_tab: 0,
+            })),
+            active_group: 0,
+            tabs: Vec::new(),
             active_tab: 0,
         }
     }
