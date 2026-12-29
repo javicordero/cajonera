@@ -12,13 +12,18 @@ use serde::{Deserialize, Serialize};
 use crate::config::SavedLayoutNode;
 use crate::ids::{Generation, PaneId, TabId};
 use crate::model::{
-    DirStats, DirectoryModel, ListingState, NavigationState, PaneNode, PaneState, SortSpec,
-    SplitAxis, TabState, ViewMode,
+    DirStats, DirectoryModel, ListingState, NavigationState, PaneNode, PaneSnapshot, PaneState,
+    SortSpec, SplitAxis, TabSnapshot, TabState, ViewMode,
 };
 use crate::nav::{nearest_existing_dir, normalize_path};
 
+use super::restore::{RestoreIssue, restore_tab};
+use super::snapshot::tab_snapshot;
+
 /// Maximum number of panes a single tab can hold.
 pub const MAX_PANES_PER_TAB: usize = 4;
+/// Maximum number of closed tabs kept in memory for reopening during a session.
+pub const MAX_CLOSED_TABS: usize = 20;
 pub const MIN_SPLIT_RATIO: f32 = 0.1;
 pub const MAX_SPLIT_RATIO: f32 = 0.9;
 pub const DEFAULT_SPLIT_RATIO: f32 = 0.5;
@@ -365,6 +370,42 @@ pub(crate) fn new_pane(id: PaneId, path: PathBuf, view: ViewMode) -> PaneState {
     }
 }
 
+fn collect_snapshot_paths<'a>(node: &'a PaneSnapshot, out: &mut Vec<&'a Path>) {
+    match node {
+        PaneSnapshot::Leaf(leaf) => out.push(leaf.path.as_path()),
+        PaneSnapshot::Split { first, second, .. } => {
+            collect_snapshot_paths(first, out);
+            collect_snapshot_paths(second, out);
+        }
+    }
+}
+
+/// A tab closed during the current session, kept in memory so it can be reopened.
+#[derive(Clone, Debug)]
+pub struct ClosedTab {
+    /// Strip index where the tab lived right before it was closed.
+    pub index: usize,
+    /// Layout, pane paths, view modes, sort flags and active pane index.
+    pub snapshot: TabSnapshot,
+}
+
+impl ClosedTab {
+    /// Title of the closed tab.
+    pub fn title(&self) -> &str {
+        &self.snapshot.title
+    }
+
+    /// Active pane path of the closed tab, if it has one.
+    pub fn active_path(&self) -> Option<&Path> {
+        let mut paths = Vec::new();
+        collect_snapshot_paths(&self.snapshot.root, &mut paths);
+        paths
+            .get(self.snapshot.active_pane)
+            .or_else(|| paths.first())
+            .copied()
+    }
+}
+
 /// Tabs and panes of one window.
 #[derive(Clone, Debug)]
 pub struct Workspace {
@@ -372,6 +413,7 @@ pub struct Workspace {
     active_tab: usize,
     next_tab_id: u32,
     next_pane_id: u32,
+    closed_tabs: Vec<ClosedTab>,
 }
 
 impl Default for Workspace {
@@ -387,6 +429,7 @@ impl Workspace {
             active_tab: 0,
             next_tab_id: 1,
             next_pane_id: 1,
+            closed_tabs: Vec::new(),
         }
     }
 
@@ -409,7 +452,18 @@ impl Workspace {
             active_tab,
             next_tab_id: max_tab.saturating_add(1),
             next_pane_id: max_pane.saturating_add(1),
+            closed_tabs: Vec::new(),
         }
+    }
+
+    /// Closed tabs kept in memory for this session, most recently closed first.
+    pub fn closed_tabs(&self) -> &[ClosedTab] {
+        &self.closed_tabs
+    }
+
+    /// Whether there is at least one closed tab available to reopen.
+    pub fn can_reopen_tab(&self) -> bool {
+        !self.closed_tabs.is_empty()
     }
 
     pub fn tabs(&self) -> &[TabState] {
@@ -526,6 +580,14 @@ impl Workspace {
             return None;
         }
         let removed = self.tabs.remove(index);
+        self.closed_tabs.insert(
+            0,
+            ClosedTab {
+                index,
+                snapshot: tab_snapshot(&removed),
+            },
+        );
+        self.closed_tabs.truncate(MAX_CLOSED_TABS);
         if self.tabs.is_empty() {
             self.active_tab = 0;
         } else if index < self.active_tab {
@@ -534,6 +596,32 @@ impl Workspace {
             self.active_tab = self.active_tab.min(self.tabs.len() - 1);
         }
         Some(removed)
+    }
+
+    /// Reopens the most recently closed tab at its former position (clamped to the
+    /// current strip length), resolving missing or deferred paths the same way as
+    /// session restore. Returns the reopened tab id and any restore issues.
+    pub fn reopen_closed_tab(&mut self, home: &Path) -> Option<(TabId, Vec<RestoreIssue>)> {
+        let home = normalize_path(home);
+        while !self.closed_tabs.is_empty() {
+            let closed = self.closed_tabs.remove(0);
+            let mut report = Vec::new();
+            if let Some(tab) = restore_tab(
+                &closed.snapshot,
+                closed.index,
+                &home,
+                &mut report,
+                &mut self.next_tab_id,
+                &mut self.next_pane_id,
+            ) {
+                let id = tab.id;
+                let target = closed.index.min(self.tabs.len());
+                self.tabs.insert(target, tab);
+                self.active_tab = target;
+                return Some((id, report));
+            }
+        }
+        None
     }
 
     /// Moves a tab, keeping the active tab active.
@@ -1353,5 +1441,117 @@ mod tests {
             vec![p3, p2]
         );
         assert_eq!(workspace.active_tab().unwrap().active_pane, p2);
+    }
+
+    #[test]
+    fn reopen_closed_tab_restores_position_layout_and_views() {
+        let home = temp_home();
+        let a = home.path().join("a");
+        let b = home.path().join("b");
+        let c = home.path().join("c");
+        let d = home.path().join("d");
+        for dir in [&a, &b, &c, &d] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+
+        let mut workspace = Workspace::new();
+        workspace.open_tab(&a, ViewMode::Details);
+        workspace.open_tab(&b, ViewMode::Grid);
+        workspace
+            .split_active(SplitAxis::Horizontal, 0.35, &c, ViewMode::List)
+            .unwrap();
+        workspace.open_tab(&d, ViewMode::Columns);
+
+        assert!(!workspace.can_reopen_tab());
+        assert!(workspace.reopen_closed_tab(home.path()).is_none());
+
+        // Close middle tab (index 1, split b | c with ratio 0.35).
+        workspace.close_tab(1);
+        assert_eq!(workspace.tab_count(), 2);
+        assert!(workspace.can_reopen_tab());
+        assert_eq!(workspace.closed_tabs().len(), 1);
+        assert_eq!(workspace.closed_tabs()[0].title(), "c");
+        assert_eq!(workspace.closed_tabs()[0].active_path(), Some(c.as_path()));
+
+        // Reopen puts it back at index 1 with its split, ratio, paths and views intact.
+        let (reopened_id, issues) = workspace.reopen_closed_tab(home.path()).unwrap();
+        assert!(issues.is_empty());
+        assert_eq!(workspace.tab_count(), 3);
+        assert_eq!(workspace.active_index(), 1);
+        assert_eq!(workspace.tabs()[1].id, reopened_id);
+        match &workspace.tabs()[1].root {
+            PaneNode::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => {
+                assert_eq!(*axis, SplitAxis::Horizontal);
+                assert!((*ratio - 0.35).abs() < 1e-4);
+                match (first.as_ref(), second.as_ref()) {
+                    (PaneNode::Leaf(left), PaneNode::Leaf(right)) => {
+                        assert_eq!(left.nav.current, b);
+                        assert_eq!(left.view, ViewMode::Grid);
+                        assert_eq!(right.nav.current, c);
+                        assert_eq!(right.view, ViewMode::List);
+                    }
+                    _ => panic!("expected two leaf panes"),
+                }
+            }
+            PaneNode::Leaf(_) => panic!("expected split layout"),
+        }
+        assert!(!workspace.can_reopen_tab());
+    }
+
+    #[test]
+    fn reopen_closed_tabs_is_lifo_and_bounded() {
+        let home = temp_home();
+        let mut workspace = Workspace::new();
+        for i in 0..(MAX_CLOSED_TABS + 5) {
+            let dir = home.path().join(format!("dir-{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            workspace.open_tab(&dir, ViewMode::Details);
+        }
+
+        // Close every tab from the front, mimicking close_other_tabs.
+        for _ in 0..(MAX_CLOSED_TABS + 5) {
+            workspace.close_tab(0);
+        }
+
+        assert_eq!(workspace.closed_tabs().len(), MAX_CLOSED_TABS);
+        // Most recently closed first.
+        let newest = format!("dir-{}", MAX_CLOSED_TABS + 4);
+        assert_eq!(workspace.closed_tabs()[0].title(), newest);
+        // Oldest retained is index 5 (0..5 were dropped).
+        assert_eq!(
+            workspace.closed_tabs()[MAX_CLOSED_TABS - 1].title(),
+            "dir-5"
+        );
+
+        let (_, _) = workspace.reopen_closed_tab(home.path()).unwrap();
+        assert_eq!(workspace.active_tab().unwrap().title, newest);
+        assert_eq!(workspace.closed_tabs().len(), MAX_CLOSED_TABS - 1);
+    }
+
+    #[test]
+    fn reopen_closed_tab_falls_back_when_folder_is_missing() {
+        let home = temp_home();
+        let parent = home.path().join("parent");
+        let gone = parent.join("gone");
+        std::fs::create_dir_all(&gone).unwrap();
+
+        let mut workspace = Workspace::new();
+        workspace.open_tab(&gone, ViewMode::Grid);
+        workspace.close_tab(0);
+
+        std::fs::remove_dir_all(&gone).unwrap();
+        let (_, issues) = workspace.reopen_closed_tab(home.path()).unwrap();
+        assert_eq!(workspace.active_pane().unwrap().nav.current, parent);
+        assert_eq!(workspace.active_pane().unwrap().view, ViewMode::Grid);
+        assert!(issues.iter().any(|issue| matches!(
+            issue,
+            RestoreIssue::MissingPath { original, replacement, .. }
+            if original == &gone && replacement == &parent
+        )));
     }
 }

@@ -429,7 +429,7 @@ fn resolve_home(home: &Path, report: &mut Vec<RestoreIssue>) -> Option<PathBuf> 
     replacement
 }
 
-fn restore_tab(
+pub(crate) fn restore_tab(
     tab: &TabSnapshot,
     index: usize,
     home: &Path,

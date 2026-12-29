@@ -188,6 +188,8 @@ pub enum MenuCmd {
     CloseTabsRight,
     /// Duplicate the tab named by the item argument.
     DuplicateTab,
+    /// Reopen the most recently closed tab.
+    ReopenTab,
     /// Mount the device behind the item target.
     MountDevice,
     /// Ask to unmount the device mounted at the item target.
@@ -1260,6 +1262,57 @@ mod tests {
                 Some("toolbar/search"),
                 "Ctrl+F focuses the search entry"
             );
+        });
+    }
+
+    #[test]
+    fn reopen_closed_tab_shortcut_uses_ctrl_alt_w() {
+        on_big_stack(|| {
+            let temp = tempfile::tempdir().unwrap();
+            let a = temp.path().join("a");
+            let b = temp.path().join("b");
+            let c = temp.path().join("c");
+            for dir in [&a, &b, &c] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            let mut rt = app_runtime(ShellView::sample());
+            rt.state.home = Some(temp.path().to_path_buf());
+            rt.state
+                .workspace
+                .open_tab(&a, cajonera_core::ViewMode::Details);
+            rt.state
+                .workspace
+                .open_tab(&b, cajonera_core::ViewMode::Grid);
+            rt.state
+                .workspace
+                .open_tab(&c, cajonera_core::ViewMode::List);
+            rt.state.workspace.activate_tab(1);
+            rt.state.sync_shell();
+
+            // Close tab "b" (index 1) with Ctrl+W.
+            press(&mut rt, Key::Command('w'), rune::Mods::CMD);
+            assert_eq!(rt.state.workspace.tab_count(), 2);
+            assert!(rt.state.workspace.can_reopen_tab());
+
+            // Ctrl+Shift+T must NOT reopen it.
+            press(
+                &mut rt,
+                Key::Command('t'),
+                rune::Mods::CMD | rune::Mods::SHIFT,
+            );
+            assert_eq!(rt.state.workspace.tab_count(), 2);
+            assert!(rt.state.workspace.can_reopen_tab());
+
+            // Ctrl+Alt+W reopens tab "b" back at index 1.
+            press(
+                &mut rt,
+                Key::Command('w'),
+                rune::Mods::CMD | rune::Mods::ALT,
+            );
+            assert_eq!(rt.state.workspace.tab_count(), 3);
+            assert_eq!(rt.state.workspace.active_index(), 1);
+            assert_eq!(rt.state.workspace.tabs()[1].title, "b");
+            assert!(!rt.state.workspace.can_reopen_tab());
         });
     }
 

@@ -236,7 +236,7 @@ pub fn tab_strip(
     }
 }
 
-/// The tab context menu (close, close others/right, duplicate).
+/// The tab context menu (close, close others/right, duplicate, reopen closed).
 fn open_tab_menu(
     s: &mut AppState,
     id: String,
@@ -255,11 +255,16 @@ fn open_tab_menu(
                 "close" => "tabs.close",
                 "close-others" => "tabs.close_others",
                 "close-right" => "tabs.close_right",
+                "reopen" => "tabs.reopen",
                 _ => "tabs.duplicate",
             }),
         )
         .action(cmd)
         .arg(id.clone())
+    };
+    let reopen = MenuItemView {
+        shortcut: Some("Ctrl+Alt+W".into()),
+        ..item("reopen", MenuCmd::ReopenTab, s.workspace.can_reopen_tab())
     };
     let menu = MenuView {
         title: None,
@@ -269,6 +274,7 @@ fn open_tab_menu(
             item("close-right", MenuCmd::CloseTabsRight, index + 1 < total),
             MenuItemView::separator(),
             item("duplicate", MenuCmd::DuplicateTab, true),
+            reopen,
         ],
     };
     tx.focus_when_shown("menu/close", true);

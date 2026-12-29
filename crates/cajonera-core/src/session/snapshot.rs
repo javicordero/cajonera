@@ -36,7 +36,7 @@ pub fn snapshot_from_workspace(
     }
 }
 
-fn tab_snapshot(tab: &TabState) -> TabSnapshot {
+pub(crate) fn tab_snapshot(tab: &TabState) -> TabSnapshot {
     let active_pane = pane_leaves(&tab.root)
         .iter()
         .position(|id| *id == tab.active_pane)

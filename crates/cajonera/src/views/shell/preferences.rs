@@ -329,6 +329,7 @@ fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
     let mut body = look.group(title).key("preferences/shortcuts").py(4.);
     for (key, chord) in [
         ("app.settings", "Ctrl+,"),
+        ("tabs.reopen", "Ctrl+Alt+W"),
         ("panes.split", "F3"),
         ("panes.focus_pane", "Alt+1..4"),
         ("layouts.split_right", "Alt+Shift+→"),

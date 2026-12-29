@@ -926,6 +926,9 @@ pub(super) fn run_menu_cmd_on(
                 s.duplicate_tab(id);
             }
         }
+        MenuCmd::ReopenTab => {
+            s.reopen_closed_tab();
+        }
         MenuCmd::MountDevice => {
             let source = target.and_then(|mount| {
                 s.volumes
@@ -1636,7 +1639,13 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             focus_active_tab(state, tx);
             true
         }
-        Key::Command('w') if mods.cmd && !mods.shift => {
+        Key::Command('w') if mods.cmd && mods.alt && !mods.shift => {
+            if state.reopen_closed_tab() {
+                focus_active_tab(state, tx);
+            }
+            true
+        }
+        Key::Command('w') if mods.cmd && !mods.shift && !mods.alt => {
             if let Some(id) = state.shell.active_tab().map(|tab| tab.id.clone()) {
                 state.close_tab(id);
                 focus_active_tab(state, tx);

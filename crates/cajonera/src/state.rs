@@ -2888,6 +2888,26 @@ impl AppState {
         self.activate_visible_panes();
     }
 
+    /// Reopen the most recently closed tab at its former position.
+    pub fn reopen_closed_tab(&mut self) -> bool {
+        let home = self.home.clone().unwrap_or_default();
+        let Some((_id, report)) = self.workspace.reopen_closed_tab(&home) else {
+            return false;
+        };
+        for issue in report {
+            if let session::RestoreIssue::DeferredNetwork { original, .. } = &issue {
+                self.startup_deferred_paths.insert(original.clone());
+            } else {
+                self.push_toast(ToastLevel::Warning, issue.to_string());
+            }
+        }
+        self.exit_virtual_views();
+        self.mark_session_dirty();
+        self.sync_shell();
+        self.activate_visible_panes();
+        true
+    }
+
     pub fn set_view_mode(&mut self, mode: ToolbarViewMode) {
         let Some(pane_id) = self.active_pane_id() else {
             return;
@@ -4502,5 +4522,59 @@ mod tests {
         state.close_other_tabs(&ids[0]);
         assert_eq!(state.workspace.tab_count(), 1);
         assert_eq!(state.workspace.tabs()[0].id.0.to_string(), ids[0]);
+    }
+
+    #[test]
+    fn reopen_restores_tabs_from_close_right_and_close_others() {
+        let temp = tempfile::tempdir().unwrap();
+        let a = temp.path().join("a");
+        let b = temp.path().join("b");
+        let c = temp.path().join("c");
+        for dir in [&a, &b, &c] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let (mut state, _pane) = state_with_pane(&a);
+        state.home = Some(temp.path().to_path_buf());
+        state.workspace.open_tab(&b, ViewMode::Grid);
+        state.workspace.open_tab(&c, ViewMode::List);
+        let ids: Vec<String> = state
+            .workspace
+            .tabs()
+            .iter()
+            .map(|tab| tab.id.0.to_string())
+            .collect();
+
+        // Close tabs to the right (b, c), then reopen both in reverse order.
+        state.close_tabs_right(&ids[0]);
+        assert_eq!(state.workspace.tab_count(), 1);
+        assert!(state.reopen_closed_tab());
+        assert!(state.reopen_closed_tab());
+        let titles: Vec<&str> = state
+            .workspace
+            .tabs()
+            .iter()
+            .map(|tab| tab.title.as_str())
+            .collect();
+        assert_eq!(titles, vec!["a", "b", "c"]);
+        let view_of = |tab: &cajonera_core::TabState| match &tab.root {
+            cajonera_core::PaneNode::Leaf(pane) => pane.view,
+            cajonera_core::PaneNode::Split { .. } => panic!("expected single pane"),
+        };
+        assert_eq!(view_of(&state.workspace.tabs()[1]), ViewMode::Grid);
+        assert_eq!(view_of(&state.workspace.tabs()[2]), ViewMode::List);
+
+        // Close other tabs keeping the middle tab (b), then reopen both.
+        let keep = state.workspace.tabs()[1].id.0.to_string();
+        state.close_other_tabs(&keep);
+        assert_eq!(state.workspace.tab_count(), 1);
+        assert!(state.reopen_closed_tab());
+        assert!(state.reopen_closed_tab());
+        let titles: Vec<&str> = state
+            .workspace
+            .tabs()
+            .iter()
+            .map(|tab| tab.title.as_str())
+            .collect();
+        assert_eq!(titles, vec!["a", "b", "c"]);
     }
 }
