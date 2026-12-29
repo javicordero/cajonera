@@ -27,10 +27,11 @@ This is a status note, not part of the normative specification: the sections bel
 | Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into the pane's main file area in place of the listing, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
 | Session (9) | **Partial** | Session restore and debounced atomic save work. Window geometry is not captured yet and preview state is not restored. |
-| Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files and search defaults; asynchronous atomic save. |
+| Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files, search defaults, tags, custom actions (`.action` / `.nemo_action` manager with live command preview) and shortcuts; asynchronous atomic save. |
+| Custom actions (11.8) | **Implemented** | `.action` / `.nemo_action` loader from user data directory, selection/extension/MIME/dependency matching, safe shell-free execution (`Command`), explicit shell quoting, context-menu integration (with `Group` submenus) above Properties, and Settings → Actions editor. |
 | Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer, per-extension picker directory store (`picker-dirs.json`) and optional Linux `xdg-desktop-portal-termfilechooser` config/backup writer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu), dedicated `--pick` file-picker mode (`file\|files\|dir\|save`). Open-with submenu (including setting the default app), confirmed default-file-manager action and optional `termfilechooser` portal integration in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
-| i18n | **Partial** | 1218 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
+| i18n | **Partial** | 1283 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
 
 ---
 
@@ -1003,6 +1004,22 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 - F4 opens a terminal in the active pane's folder; from an entry's context menu it opens in that entry's folder (or parent folder for a file).
 - With no terminal installed, F4 shows the error with a Settings link.
 - Unplugging a browsed USB drive shows an error panel and Home is one click away.
+
+### 11.8 Custom actions (`.action` / `.nemo_action`)
+
+- **Storage:** `*.action` and `*.nemo_action` INI files in the user data directory (`~/.local/share/cajonera/actions/` on Linux, `%APPDATA%\cajonera\actions\` on Windows, `~/Library/Application Support/cajonera/actions/` on macOS), with display order stored in `order.txt`.
+- **Keys:** `Name`, `Exec`, `Selection` (`s`/`single`, `m`/`multiple`, exact integer count, `any`/`notnone`, `none` for background menu), `Extensions` (`dir`, `nodirs`, `none`, `any`, or semicolon-separated extensions), `Mimetypes` (exact and wildcards such as `image/*`), `Dependencies` (binaries on `PATH` or paths, plus `!prog` negated checks), `Terminal` (`true`/`false`), `Group` (submenu), `Icon`, and `Active` (`true`/`false`).
+- **Placeholders** in `Exec` and `Name`: `%F` (selected paths), `%U` (percent-encoded `file://` URIs), `%f` (first item name), `%e` (first item name without extension), `%P` (current folder path), `%p` (current folder name), `%%` (literal `%`).
+- **Matching:** extensions compare by suffix without case, so `tar.gz` works. MIME types and extensions must match every selected item. An action with an error in its file or a missing dependency is not offered.
+- **Safe execution:** `Exec` is tokenized and spawned directly via `Command` without a shell, expanding `%F` / `%U` to one argument per selected item. On Windows backslashes in `Exec` are literal and programs are also found as `.cmd` and `.bat`.
+- **Explicit shells:** in `sh -c` (also `bash`, `zsh`, `dash`, `ksh`, `fish`) and PowerShell `-Command`, each value is assigned to a variable before the script and the placeholder becomes a reference to it, so a name is never read as code. In `cmd /C` values go inside double quotes. A name with `%` is only refused there when the script uses `%` too. Shells used without their command option or behind another program (`start cmd /C ...`, `wsl` without `--exec`) are refused with an explanation.
+- **Other interpreters:** a placeholder inside the code of `python -c`, `perl -e`, `ruby -e`, `node -e`, `php -r`, `lua -e` or `osascript -e` is refused. After the code, as an argument, it works: `python -c "import sys; print(sys.argv[1])" %F`.
+- **Scripts next to the action:** `Exec=<script.sh %F>` runs a program from the folder of the action file, as in Nemo.
+- **Terminal:** `Terminal=true` uses the terminal of the settings. macOS falls back to Terminal.app. On Windows it works with Windows Terminal and Alacritty; other terminals, shell scripts and batch files open in a new console, which Windows shows in the default terminal. The window closes when the command ends.
+- **Live filtering and errors:** dependencies are checked every time a menu opens. Actions are never shown in Trash, Home, Bookmarks, tag views or virtual locations without a backing local folder. An error toast reports the exit code and the first line of stderr, or why the command did not start.
+- **Files:** changing an action in Settings only rewrites the keys that changed; comments, translated names and unknown keys stay. Files edited by hand are read again when the Actions section opens or with **Reload**. In portable mode the folder is `data/actions`.
+- **Icons:** `Icon` accepts freedesktop names and shows the closest of the app's own icons (terminal, image, archive, code, folder...); a name with nothing alike shows none.
+- **Context menu & Settings:** Applicable actions (and `Group` submenus) appear in file and empty-folder context menus directly above **Properties**. **Settings → Actions** lists, toggles, reorders, creates (blank or from template), edits and deletes actions with a live command preview and syntax/dependency warnings.
 
 ---
 
