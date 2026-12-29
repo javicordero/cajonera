@@ -902,5 +902,15 @@
   "tags.toggle_menu": "Etiqueta: {{name}}",
   "tags.count.one": "{{count}} item",
   "tags.count.other": "{{count}} itens",
-  "recents.remove": "Remover dos recentes"
+  "recents.remove": "Remover dos recentes",
+  "settings.system_integration": "Integração com o sistema",
+  "settings.default_fm_active": "O Cajonera é o gerenciador de arquivos padrão.",
+  "settings.default_fm_inactive": "O Cajonera não é o gerenciador de arquivos padrão.",
+  "settings.default_fm_unknown": "Não foi possível determinar o gerenciador de arquivos padrão.",
+  "settings.default_fm_restore": "Restaurar o gerenciador de arquivos anterior",
+  "settings.default_fm_restore_confirm": "Restaurar o gerenciador de arquivos padrão anterior da sua conta?",
+  "settings.default_fm_retry": "Verificar novamente",
+  "settings.default_fm_kde": "No KDE Plasma, confira em Configurações do sistema → Aplicativos → Aplicativos padrão.",
+  "integration.default_fm_restored": "A associação do gerenciador de arquivos foi atualizada.",
+  "integration.default_fm_restore_failed": "Não foi possível restaurar o gerenciador de arquivos anterior: {{error}}"
 }

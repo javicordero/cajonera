@@ -902,5 +902,15 @@
   "tags.toggle_menu": "Etichetta: {{name}}",
   "tags.count.one": "{{count}} elemento",
   "tags.count.other": "{{count}} elementi",
-  "recents.remove": "Rimuovi dai recenti"
+  "recents.remove": "Rimuovi dai recenti",
+  "settings.system_integration": "Integrazione di sistema",
+  "settings.default_fm_active": "Cajonera è il gestore di file predefinito.",
+  "settings.default_fm_inactive": "Cajonera non è il gestore di file predefinito.",
+  "settings.default_fm_unknown": "Impossibile determinare il gestore di file predefinito.",
+  "settings.default_fm_restore": "Ripristina il gestore di file precedente",
+  "settings.default_fm_restore_confirm": "Ripristinare il gestore di file predefinito precedente per il tuo account?",
+  "settings.default_fm_retry": "Verifica di nuovo",
+  "settings.default_fm_kde": "In KDE Plasma puoi controllare in Impostazioni di sistema → Applicazioni → Applicazioni predefinite.",
+  "integration.default_fm_restored": "L’associazione del gestore di file è stata aggiornata.",
+  "integration.default_fm_restore_failed": "Impossibile ripristinare il gestore di file precedente: {{error}}"
 }

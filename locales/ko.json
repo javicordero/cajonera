@@ -902,5 +902,15 @@
   "tags.toggle_menu": "태그: {{name}}",
   "tags.count.one": "항목 {{count}}개",
   "tags.count.other": "항목 {{count}}개",
-  "recents.remove": "최근 항목에서 제거"
+  "recents.remove": "최근 항목에서 제거",
+  "settings.system_integration": "시스템 통합",
+  "settings.default_fm_active": "Cajonera가 기본 파일 관리자입니다.",
+  "settings.default_fm_inactive": "Cajonera가 기본 파일 관리자가 아닙니다.",
+  "settings.default_fm_unknown": "현재 기본 파일 관리자를 확인할 수 없습니다.",
+  "settings.default_fm_restore": "이전 파일 관리자 복원",
+  "settings.default_fm_restore_confirm": "사용자 계정의 이전 기본 파일 관리자를 복원할까요?",
+  "settings.default_fm_retry": "다시 확인",
+  "settings.default_fm_kde": "KDE Plasma에서는 시스템 설정 → 애플리케이션 → 기본 애플리케이션에서 확인할 수 있습니다.",
+  "integration.default_fm_restored": "파일 관리자 연결을 업데이트했습니다.",
+  "integration.default_fm_restore_failed": "이전 파일 관리자를 복원할 수 없습니다: {{error}}"
 }

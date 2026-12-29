@@ -902,5 +902,15 @@
   "tags.toggle_menu": "Étiquette : {{name}}",
   "tags.count.one": "{{count}} élément",
   "tags.count.other": "{{count}} éléments",
-  "recents.remove": "Retirer des récents"
+  "recents.remove": "Retirer des récents",
+  "settings.system_integration": "Intégration système",
+  "settings.default_fm_active": "Cajonera est le gestionnaire de fichiers par défaut.",
+  "settings.default_fm_inactive": "Cajonera n’est pas le gestionnaire de fichiers par défaut.",
+  "settings.default_fm_unknown": "Impossible de déterminer le gestionnaire de fichiers par défaut.",
+  "settings.default_fm_restore": "Restaurer le gestionnaire de fichiers précédent",
+  "settings.default_fm_restore_confirm": "Restaurer le gestionnaire de fichiers par défaut précédent pour votre compte ?",
+  "settings.default_fm_retry": "Vérifier à nouveau",
+  "settings.default_fm_kde": "Sur KDE Plasma, vérifiez ce réglage dans Configuration du système → Applications → Applications par défaut.",
+  "integration.default_fm_restored": "L’association du gestionnaire de fichiers a été mise à jour.",
+  "integration.default_fm_restore_failed": "Impossible de restaurer le gestionnaire de fichiers précédent : {{error}}"
 }

@@ -902,5 +902,15 @@
   "tags.toggle_menu": "タグ：{{name}}",
   "tags.count.one": "{{count}} 個の項目",
   "tags.count.other": "{{count}} 個の項目",
-  "recents.remove": "最近使った項目から削除"
+  "recents.remove": "最近使った項目から削除",
+  "settings.system_integration": "システム連携",
+  "settings.default_fm_active": "Cajonera は既定のファイルマネージャーです。",
+  "settings.default_fm_inactive": "Cajonera は既定のファイルマネージャーではありません。",
+  "settings.default_fm_unknown": "現在の既定のファイルマネージャーを確認できませんでした。",
+  "settings.default_fm_restore": "以前のファイルマネージャーに戻す",
+  "settings.default_fm_restore_confirm": "ユーザーアカウントの既定のファイルマネージャーを以前の設定に戻しますか？",
+  "settings.default_fm_retry": "再確認",
+  "settings.default_fm_kde": "KDE Plasma では、システム設定 → アプリケーション → 既定のアプリケーションで確認できます。",
+  "integration.default_fm_restored": "ファイルマネージャーの関連付けを更新しました。",
+  "integration.default_fm_restore_failed": "以前のファイルマネージャーに戻せませんでした：{{error}}"
 }

@@ -443,3 +443,11 @@ pub mod volumes;
 /// Native Windows SMB connections, Credential Manager, and WNet discovery.
 #[cfg(windows)]
 pub mod network;
+
+/// Tell the Windows shell that per-user file associations changed.
+#[cfg(windows)]
+pub fn notify_associations_changed() {
+    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+    // SAFETY: association notifications require no item pointers.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}

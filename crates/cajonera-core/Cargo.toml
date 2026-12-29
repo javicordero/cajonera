@@ -78,6 +78,7 @@ zbus.workspace = true
 cajonera-winshare.workspace = true
 dunce.workspace = true
 windows-registry.workspace = true
+windows.workspace = true
 open.workspace = true
 
 [dev-dependencies]

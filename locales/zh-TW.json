@@ -902,5 +902,15 @@
   "tags.toggle_menu": "標籤：{{name}}",
   "tags.count.one": "{{count}} 個項目",
   "tags.count.other": "{{count}} 個項目",
-  "recents.remove": "從「最近使用」移除"
+  "recents.remove": "從「最近使用」移除",
+  "settings.system_integration": "系統整合",
+  "settings.default_fm_active": "Cajonera 是預設的檔案管理員。",
+  "settings.default_fm_inactive": "Cajonera 不是預設的檔案管理員。",
+  "settings.default_fm_unknown": "無法判定目前的預設檔案管理員。",
+  "settings.default_fm_restore": "還原先前的檔案管理員",
+  "settings.default_fm_restore_confirm": "要還原此使用者帳戶先前的預設檔案管理員嗎？",
+  "settings.default_fm_retry": "重新檢查",
+  "settings.default_fm_kde": "在 KDE Plasma 中，可於系統設定 → 應用程式 → 預設應用程式查看。",
+  "integration.default_fm_restored": "檔案管理員關聯已更新。",
+  "integration.default_fm_restore_failed": "無法還原先前的檔案管理員：{{error}}"
 }

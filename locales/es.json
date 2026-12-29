@@ -902,5 +902,15 @@
   "tags.toggle_menu": "Etiqueta: {{name}}",
   "tags.count.one": "{{count}} elemento",
   "tags.count.other": "{{count}} elementos",
-  "recents.remove": "Quitar de recientes"
+  "recents.remove": "Quitar de recientes",
+  "settings.system_integration": "Integración del sistema",
+  "settings.default_fm_active": "Cajonera es el gestor de archivos predeterminado.",
+  "settings.default_fm_inactive": "Cajonera no es el gestor de archivos predeterminado.",
+  "settings.default_fm_unknown": "No se pudo determinar el gestor de archivos predeterminado.",
+  "settings.default_fm_restore": "Restaurar el gestor de archivos anterior",
+  "settings.default_fm_restore_confirm": "¿Restaurar el gestor de archivos predeterminado anterior de tu cuenta?",
+  "settings.default_fm_retry": "Comprobar de nuevo",
+  "settings.default_fm_kde": "En KDE Plasma puedes revisarlo en Ajustes del sistema → Aplicaciones → Aplicaciones predeterminadas.",
+  "integration.default_fm_restored": "Se ha actualizado la asociación del gestor de archivos.",
+  "integration.default_fm_restore_failed": "No se pudo restaurar el gestor de archivos anterior: {{error}}"
 }

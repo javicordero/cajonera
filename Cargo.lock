@@ -351,6 +351,7 @@ dependencies = [
  "tracing",
  "trash",
  "ttf-parser",
+ "windows",
  "windows-registry",
  "xattr",
  "xdg 3.0.0",

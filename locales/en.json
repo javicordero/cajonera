@@ -902,5 +902,15 @@
   "tags.toggle_menu": "Tag: {{name}}",
   "tags.count.one": "{{count}} item",
   "tags.count.other": "{{count}} items",
-  "recents.remove": "Remove from Recents"
+  "recents.remove": "Remove from Recents",
+  "settings.system_integration": "System integration",
+  "settings.default_fm_active": "Cajonera is the default file manager.",
+  "settings.default_fm_inactive": "Cajonera is not the default file manager.",
+  "settings.default_fm_unknown": "Could not determine the current default file manager.",
+  "settings.default_fm_restore": "Restore the previous file manager",
+  "settings.default_fm_restore_confirm": "Restore the previous default file manager for your user account?",
+  "settings.default_fm_retry": "Check again",
+  "settings.default_fm_kde": "On KDE Plasma, you can review this in System Settings → Applications → Default Applications.",
+  "integration.default_fm_restored": "The default file manager association was updated.",
+  "integration.default_fm_restore_failed": "Could not restore the previous file manager: {{error}}"
 }

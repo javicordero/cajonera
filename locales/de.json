@@ -902,5 +902,15 @@
   "tags.toggle_menu": "Tag: {{name}}",
   "tags.count.one": "{{count}} Element",
   "tags.count.other": "{{count}} Elemente",
-  "recents.remove": "Aus „Zuletzt verwendet“ entfernen"
+  "recents.remove": "Aus „Zuletzt verwendet“ entfernen",
+  "settings.system_integration": "Systemintegration",
+  "settings.default_fm_active": "Cajonera ist der Standard-Dateimanager.",
+  "settings.default_fm_inactive": "Cajonera ist nicht der Standard-Dateimanager.",
+  "settings.default_fm_unknown": "Der Standard-Dateimanager konnte nicht ermittelt werden.",
+  "settings.default_fm_restore": "Vorherigen Dateimanager wiederherstellen",
+  "settings.default_fm_restore_confirm": "Den vorherigen Standard-Dateimanager für Ihr Benutzerkonto wiederherstellen?",
+  "settings.default_fm_retry": "Erneut prüfen",
+  "settings.default_fm_kde": "In KDE Plasma können Sie dies unter Systemeinstellungen → Anwendungen → Standardanwendungen prüfen.",
+  "integration.default_fm_restored": "Die Dateimanager-Zuordnung wurde aktualisiert.",
+  "integration.default_fm_restore_failed": "Der vorherige Dateimanager konnte nicht wiederhergestellt werden: {{error}}"
 }

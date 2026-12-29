@@ -58,6 +58,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::clean::poll(state);
     changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
+    changed |= crate::views::shell::preferences::settle_default_file_manager(state);
     changed |= state.poll_backdrop();
     state.sync_window_transparency();
     changed |= poll_photo_dimensions(state);

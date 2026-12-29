@@ -386,6 +386,7 @@ pub struct AppState {
     pub launch: Option<rune::task::Reply<Result<crate::startup::Launch, String>>>,
     pub wake: Option<rune::Waker>,
     pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
+    pub default_file_manager: crate::views::shell::preferences::DefaultFileManagerUi,
     pub preview: crate::preview::Preview,
     pub quick_preview: Option<PathBuf>,
     /// In-app file drag payload and spring-loaded folder cascade.
