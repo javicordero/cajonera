@@ -756,6 +756,13 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 | Disabled | Icon `text.disabled`; no hover. |
 | Drag-over (tab strip / breadcrumb targets) | `accent.muted` + 1px accent border. |
 
+**Command bar button** (35x35, icon 18; 34x34 and icon 16 in narrow or split panes)
+
+- With text: 8px side padding and 6px between icon and text. Menus add an 11px chevron.
+- Groups are split by a 1x20 line in `border.subtle`. A separator with nothing on one side is not drawn.
+- Buttons that do not fit move to the More menu, never cut. The view controls at the end keep their place.
+- Two actions that can go in the bar never share an icon.
+
 **Segmented view switcher** (container 26 high, 2px padding, radius 6, background `surface.inset`, border 1px `border`; segments 26x22, radius 4, icon 16)
 
 | State | Spec |

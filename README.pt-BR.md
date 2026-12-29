@@ -77,6 +77,7 @@
 - **Locais de rede**: abra pela barra lateral as montagens de rede existentes no sistema e as conexões do Windows memorizadas; o Cajonera não procura servidores nem cria conexões.
 - **Visualizações**: detalhes, lista, ícones e colunas, agrupamento por tipo, tamanho das pastas, abas e pré-visualização (`F11`). Cada pasta pode lembrar sua visualização e ordenação, e aplicá-las às pastas de dentro (`Ctrl+Shift+S`).
 - **Mais detalhes úteis**: veja os formatos de arquivo em Propriedades, complete caminhos na trilha de navegação e personalize ícones e cores das pastas.
+- **Sua barra de ferramentas**: clique com o botão direito nela para escolher as ações, a ordem e quais mostram texto.
 - **Operações seguras**: conflitos, progresso, cancelamento e uma lixeira da qual dá para restaurar.
 - **Combina com o seu desktop**: tema escuro, claro ou do sistema, em inglês, espanhol, francês, alemão, italiano, português do Brasil, chinês simplificado e tradicional, japonês e coreano.
 

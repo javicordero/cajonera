@@ -77,6 +77,7 @@
 - **Posizioni di rete**: apri dalla barra laterale i montaggi di rete già presenti nel sistema e le connessioni memorizzate da Windows; Cajonera non rileva server né crea connessioni.
 - **Viste**: dettagli, elenco, icone e colonne, raggruppamento per tipo, dimensioni delle cartelle, schede e anteprima (`F11`). Ogni cartella può ricordare vista e ordinamento, e applicarli alle cartelle interne (`Ctrl+Shift+S`).
 - **Altri dettagli utili**: vedi i formati dei file nelle Proprietà, usa il completamento nella barra del percorso e personalizza icone e colori delle cartelle.
+- **La tua barra degli strumenti**: fai clic destro per scegliere le azioni, il loro ordine e quali mostrano il testo.
 - **Operazioni sicure**: conflitti, avanzamento, annullamento e un Cestino da cui puoi ripristinare.
 - **Si adatta al tuo desktop**: tema scuro, chiaro o di sistema, in inglese, spagnolo, francese, tedesco, italiano, portoghese brasiliano, cinese semplificato e tradizionale, giapponese e coreano.
 

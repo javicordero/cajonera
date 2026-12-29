@@ -194,6 +194,8 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `i18n` | `rust-i18n` catalogs, locale negotiation, `t`/`t_args`/plural helpers |
 | `views/mod` | Layout metrics from the design, glyphs/icons, the `ShellActions` seam |
 | `views/shell` | Window shell (tab strip, sidebar, panes, status bar, inspector), overlays (menu, dialog, toast, task center) and global key handling |
+| `views/shell/actions` | Action catalog: stable id, name, icon, shortcut, command and availability. The command bar, its menus and its editor read it; a command palette or configurable shortcuts can use the same ids |
+| `views/shell/command_bar` · `toolbar_editor` | Command bar built from the catalog and `[toolbar]`, with its overflow, and the editor that changes it |
 | `views/sidebar` · `toolbar` · `breadcrumbs` · `tabs` · `status` | Region renderers over small plain view-model structs |
 | `views/files` | `FilesPane`/`FilesState`: selection model, Details (`rune-kit Table`), List, Icons grid (marquee), empty/error/loading states, keyboard cursor |
 

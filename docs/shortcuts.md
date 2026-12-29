@@ -22,7 +22,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo file operations, `Ctrl+Alt+Z` Undo History (`Escape` closes it; the undo and redo keys also work inside).
 - `Ctrl+D` duplicate, `Ctrl+Shift+C` copy path, `Ctrl+Alt+B` add to the drawer (with nothing selected, focus the drawer), `Ctrl+Shift+1..5` views, `Ctrl+Shift+S` folder view menu, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` opens Trash for review on Windows and Linux.
 - Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection, mouse buttons 8/9 (Back/Forward) navigate the pane under the pointer, or the active pane outside any pane.
-- Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh.
+- Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh. On a focused command bar button they open its own menu instead: remove, show text, customize.
 - Toolbar overflow menu: switch Details/List/Icons, toggle hidden files, and open/close the split.
 
 **Not wired yet**
@@ -42,7 +42,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
   "search.recursive" = "mod+shift+f"
   ```
 
-  Action ids are the catalog keys from `docs/i18n.md`.
+  Action ids are the catalog keys from `docs/i18n.md`. The command bar already uses them in `[toolbar]` (`docs/features.md` §1.7).
 
   Values are chord strings (`mod`, `shift`, `alt`, `ctrl`, `super`, function keys `f1..f12`, `left/right/up/down`, `home/end/pageup/pagedown`, `delete`, `backspace`, `enter`, `escape`, `tab`, `space`, letters, digits, and `+`-joined modifiers). An invalid or conflicting override is ignored with a warning in the log and in Settings.
 - **fixed**: not rebindable (text editing, dialog semantics, OS conventions).
@@ -232,6 +232,7 @@ Paste, new file, new folder and terminal need a folder: on the home page their s
 | `Ctrl`+click | sidebar place / favorite / device | Open in a new tab. |
 | Right click | entry | Context menu (selects the item first if not selected). |
 | Right click | empty area | Background context menu (New folder/file, Paste, Select all, Open terminal…, Properties of folder, Set default view). |
+| Right click | command bar | **Customize Toolbar…**; on a button, also **Remove from Toolbar** and **Show Text**. |
 | Right click | column header | Column menu (sort, show/hide columns — later). |
 | Click column header | header | Sort by that column; click again toggles direction. |
 | Drag column edge | header | Resize column. |

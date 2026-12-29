@@ -193,6 +193,43 @@ Each block's menu moves it up or down or hides it. "Customize Home" at the end o
 - A disconnected drive or a deleted file does not delay the page.
 - The page is fully usable with the keyboard, and every item has a role and a name.
 
+### 1.8 Command bar
+
+The bar below the toolbar holds the actions the user chooses. By default: New, Cut, Copy, Paste, Rename, Share, Trash and Sort.
+
+- **Customize:** right click the bar → **Customize Toolbar…**. The editor lists the available actions on one side and the bar on the other. Add, remove, reorder, insert separators and choose which buttons show their text. Every edit is saved at once and shows on the bar behind.
+- **On a button:** right click → **Remove from Toolbar** or **Show Text**, also when the button is disabled. The Menu key and `Shift+F10` open the same menu for the focused button.
+- **Without dragging:** each row of the editor has buttons to add, move, remove and show the text. Focus stays on a button that still works, and a status line announces each result.
+- **Overflow:** what does not fit moves, in order, to the top of the **More** menu. More is always the last button and cannot be removed. Each split pane measures its own bar.
+- **Text** is hidden in narrow or split panes, whatever the setting.
+- **Reset Defaults** returns to the default bar and removes the keys from `config.toml`. Until the bar is customized nothing is stored, so later defaults still apply.
+- **Trash and Bookmarks:** their own buttons (Reload, Empty Trash, New Collection, Add Bookmark) show only there, after the More menu, and cannot be customized yet. They are few, they act only there, and Empty Trash must not become a button that is one slip away everywhere. In the Trash, the Trash and Delete buttons delete permanently and Reload reloads the Trash. If the bar has no delete button, the Trash adds one.
+
+**In `config.toml`** (see §10):
+
+```toml
+[toolbar]
+items = ["command_bar.new", "separator", "ops.copy", "ops.copy_path", "ops.paste", "separator", "command_bar.sort"]
+labels = ["command_bar.new", "ops.copy_path"]
+```
+
+| Ids | Actions |
+|---|---|
+| `command_bar.new`, `command_bar.sort` | New and Sort menus |
+| `ops.new_folder`, `ops.new_file` | Create |
+| `ops.cut`, `ops.copy`, `ops.paste`, `ops.copy_path`, `ops.duplicate`, `ops.rename` | Edit |
+| `ops.share`, `ops.send_kde_connect` | Send |
+| `ops.trash`, `ops.delete` | Delete |
+| `drawer.add`, `ops.open_new_tab`, `ops.open_with`, `ops.open_terminal` | Open and gather |
+| `ops.select_all`, `ops.deselect_all` | Selection |
+| `view.show_hidden`, `nav.reload`, `ops.find_duplicates`, `ops.properties` | Folder |
+
+**Acceptance criteria**
+- A user who never customizes the bar sees no change and gets no new keys.
+- An unknown id stays in the file and in the editor, marked as unknown, and the bar skips it. A repeated id counts once and is reported.
+- With every action in the bar, no button is cut at any width or in a split pane, and the missing ones are in More.
+- The whole editor works with the keyboard alone.
+
 ---
 
 ## 2. Views
@@ -811,6 +848,8 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `home.blocks` | array of `pinned` \| `favorites` \| `continue` \| `recent` \| `disks` \| `tags` | in that order | Order of the home page's blocks. Missing ones are appended. |
 | `home.hidden` | array of the same names | `[]` | Hidden blocks. |
 | `home.pins` | array of `{ path, folder }` | `[]` | Items pinned to the home page, in order: an absolute path and whether it is a folder. |
+| `toolbar.items` | array of action ids | the default bar | Command bar buttons in order; `"separator"` draws a divider and may repeat (see §1.8). Absent while the bar is the default one. `[]` leaves only the More menu. |
+| `toolbar.labels` | array of action ids | `["command_bar.new", "command_bar.sort"]` | Buttons that show their text. Order does not matter. |
 | `icon-overrides.*` | string map | `{}` | Custom sidebar icons: target key -> file name inside `<state_dir>/icons/`. Keys are `path:<normalized absolute folder>`, `uuid:<filesystem UUID>` or `mount:<mount point>`; values must be plain file names. Hand-editable; path-like values are ignored on load (see §1.1). |
 | `keymap.override` | table | `{}` | Action → chord overrides (docs/shortcuts.md). |
 
