@@ -643,7 +643,7 @@ where
     let on_progress = Mutex::new(&mut on_progress);
     let on_item = Mutex::new(&mut on_item);
 
-    targets.par_iter().for_each(|target| {
+    crate::batch::for_each(targets, |target| {
         if cancel.is_cancelled() {
             return;
         }
@@ -796,14 +796,19 @@ fn scan_dir_parallel(dir: &Path, depth: usize, cancel: &CancelToken) -> Option<S
         return Some(stats);
     }
 
-    let child_stats = if subdirs.len() >= 2 && depth < PARALLEL_FANOUT_DEPTH {
-        subdirs
-            .par_iter()
-            .map(|sub| scan_dir_parallel(sub, depth + 1, cancel))
-            .try_reduce(ScanStats::default, |mut acc, next| {
-                acc.merge(next);
-                Some(acc)
-            })?
+    let child_stats = if subdirs.len() >= 2
+        && depth < PARALLEL_FANOUT_DEPTH
+        && let Some(pool) = crate::batch::pool()
+    {
+        pool.install(|| {
+            subdirs
+                .par_iter()
+                .map(|sub| scan_dir_parallel(sub, depth + 1, cancel))
+                .try_reduce(ScanStats::default, |mut acc, next| {
+                    acc.merge(next);
+                    Some(acc)
+                })
+        })?
     } else {
         scan_dirs_iterative(subdirs, depth + 1, cancel)?
     };

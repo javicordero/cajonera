@@ -28,7 +28,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use parking_lot::{Condvar, Mutex, RwLock};
-use rayon::prelude::*;
 
 use crate::ids::CancelToken;
 use crate::model::EntryKind;
@@ -671,11 +670,9 @@ impl GlobalIndex {
         let total_matches = AtomicU64::new(0);
 
         // Parallel top-K scan over all published shards.
-        let shard_heaps: Vec<BinaryHeap<Reverse<(u32, usize, u32)>>> = shards
-            .par_iter()
-            .enumerate()
-            .map(|(shard_idx, shard)| {
-                scan_shard(
+        let shard_heaps: Vec<BinaryHeap<Reverse<(u32, usize, u32)>>> =
+            crate::batch::filter_map(&shards, |shard_idx, shard| {
+                Some(scan_shard(
                     shard_idx,
                     shard,
                     &tokens,
@@ -687,9 +684,8 @@ impl GlobalIndex {
                     limit,
                     cancel,
                     &total_matches,
-                )
-            })
-            .collect();
+                ))
+            });
 
         if cancel.is_cancelled() {
             return GlobalSearchResult {

@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use parking_lot::Mutex;
-use rayon::prelude::*;
 
 use crate::clean::CleanScanOutcome;
 use crate::ids::CancelToken;
@@ -211,7 +210,7 @@ where
         }
     }
 
-    subtrees.par_iter().for_each(|(subtree, depth)| {
+    crate::batch::for_each(&subtrees, |(subtree, depth)| {
         if cancel.is_cancelled() || state.is_full() {
             return;
         }

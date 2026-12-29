@@ -334,6 +334,11 @@ impl ThumbQueue {
         self.available.notify_all();
     }
 
+    pub(super) fn demand(&self) -> usize {
+        let state = self.state.lock();
+        state.visible.len() + state.background.len() + state.in_flight.len()
+    }
+
     pub fn len(&self) -> usize {
         let state = self.state.lock();
         state.visible.len() + state.background.len()

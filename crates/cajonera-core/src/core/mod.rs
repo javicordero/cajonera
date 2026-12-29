@@ -169,7 +169,7 @@ impl CoreHandle {
         let clean = CleanController::new(Arc::clone(&shared));
         let clean_gate = clean.gate();
         let duplicates = DuplicateController::new(Arc::clone(&shared));
-        let thumb = ThumbHost::start(&config, Arc::clone(&shared))?;
+        let thumb = ThumbHost::new(&config, Arc::clone(&shared));
         let (watch_tx, watch_rx) = bounded(64);
         let (volume_tx, volume_rx) = bounded(1);
         let volume_shared = Arc::clone(&shared);
