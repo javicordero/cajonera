@@ -1,17 +1,36 @@
 //! Logical directory totals. Background workers share only the bounded cache.
+//!
+//! The cache answers two questions. A complete total younger than [`TTL`] is
+//! served without touching the disk. After that, a directory whose own stamp
+//! (`mtime` and identity) is unchanged is replayed: its direct byte count and
+//! subfolder names are reused, and only the subfolders are visited. Replay runs
+//! through the ordinary traversal, so links, mounts, depth, budgets and
+//! cancellation follow the same rules as a listing.
 use crate::CancelToken;
 use parking_lot::Mutex;
 #[cfg(target_os = "linux")]
 use rustix::fs::{Dir as ReadDir, Mode, OFlags, ResolveFlags, openat2};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
+use std::fs::Metadata;
 #[cfg(not(target_os = "linux"))]
 use std::fs::ReadDir;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const CACHE_BYTES: usize = 16 * 1024 * 1024;
+const CACHE_ENTRIES: usize = 32 * 1024;
+/// How long a complete total is served without checking the disk.
 pub const TTL: Duration = Duration::from_secs(60);
+/// How long an unchanged directory may skip a listing. A file that grows in
+/// place leaves its directory's `mtime` alone, so reuse has to end.
+pub const MAX_AGE: Duration = Duration::from_secs(10 * 60);
+/// A directory modified this recently can change again within the resolution
+/// of its timestamp, so its stamp proves nothing yet.
+const SETTLE: Duration = Duration::from_secs(2);
+/// Wider directories are listed every time instead of filling the cache.
+const MAX_CHILDREN: usize = 4096;
 const MAX_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,65 +46,146 @@ impl Total {
     }
 }
 
+/// Identity and last change of one directory. It says nothing about the
+/// contents of its files or subfolders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    modified: SystemTime,
+    /// Device, inode and `ctime`: catches replaced folders and restored times.
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+    #[cfg(not(unix))]
+    identity: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn new(meta: &Metadata) -> Option<Self> {
+        let modified = meta.modified().ok()?;
+        // A timestamp in the future is an error here, and is not trusted.
+        if SystemTime::now().duration_since(modified).ok()? < SETTLE {
+            return None;
+        }
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+        };
+        #[cfg(not(unix))]
+        let identity = meta.created().ok();
+        Some(Self { modified, identity })
+    }
+}
+
+/// What one directory contributes on its own, valid while its stamp holds.
+struct Listing {
+    stamp: Stamp,
+    bytes: u64,
+    children: Vec<Box<OsStr>>,
+    listed: Instant,
+}
+
 struct Record {
+    /// May be partial: such a total is never returned, but the listing is good.
     total: Total,
+    listing: Option<Arc<Listing>>,
     expires: Instant,
     touch: u64,
 }
 
-#[derive(Default)]
 struct Cache {
     values: HashMap<Arc<Path>, Record>,
     order: BTreeMap<u64, Arc<Path>>,
     clock: u64,
     bytes: usize,
+    max_entries: usize,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self {
+            values: HashMap::new(),
+            order: BTreeMap::new(),
+            clock: 0,
+            bytes: 0,
+            max_entries: CACHE_ENTRIES,
+        }
+    }
 }
 
 impl Cache {
+    fn touch(&mut self, path: &Path) {
+        let Some((key, _)) = self.values.get_key_value(path) else {
+            return;
+        };
+        let key = key.clone();
+        if let Some(record) = self.values.get_mut(path) {
+            self.order.remove(&record.touch);
+            self.clock += 1;
+            record.touch = self.clock;
+            self.order.insert(self.clock, key);
+        }
+    }
+
+    /// A complete and recent total.
     fn get(&mut self, path: &Path) -> Option<(Total, Instant)> {
-        let (key, record) = self.values.get_key_value(path)?;
-        if record.expires <= Instant::now() {
+        let record = self.values.get(path)?;
+        if record.total.partial || record.expires <= Instant::now() {
             return None;
         }
-        let key = key.clone();
-        let record = self.values.get_mut(path)?;
-        self.order.remove(&record.touch);
-        self.clock += 1;
-        record.touch = self.clock;
-        self.order.insert(self.clock, key);
-        Some((record.total, record.expires))
+        let found = (record.total, record.expires);
+        self.touch(path);
+        Some(found)
+    }
+
+    /// The remembered listing of a directory whose stamp is still `stamp`.
+    fn listing(&mut self, path: &Path, stamp: Stamp) -> Option<Arc<Listing>> {
+        let listing = self.values.get(path)?.listing.clone()?;
+        if listing.stamp != stamp || listing.listed.elapsed() >= MAX_AGE {
+            return None;
+        }
+        self.touch(path);
+        Some(listing)
     }
 
     // Conservative allowance for both indexes, allocation and record overhead.
-    fn cost(path: &Path) -> usize {
-        256 + path.as_os_str().len()
+    fn cost(path: &Path, listing: Option<&Arc<Listing>>) -> usize {
+        let listing = listing.map_or(0, |l| {
+            128 + l.children.iter().map(|c| 32 + c.len()).sum::<usize>()
+        });
+        256 + path.as_os_str().len() + listing
     }
 
-    fn put(&mut self, path: &Path, total: Total, expires: Instant) {
-        if total.partial {
+    fn remove(&mut self, path: &Path) {
+        if let Some(record) = self.values.remove(path) {
+            self.order.remove(&record.touch);
+            self.bytes -= Self::cost(path, record.listing.as_ref());
+        }
+    }
+
+    fn put(&mut self, path: &Path, total: Total, listing: Option<Arc<Listing>>, expires: Instant) {
+        self.remove(path);
+        if total.partial && listing.is_none() {
             return;
         }
         let key: Arc<Path> = path.into();
+        self.bytes += Self::cost(path, listing.as_ref());
         self.clock += 1;
         self.order.insert(self.clock, key.clone());
-        if let Some(old) = self.values.insert(
+        self.values.insert(
             key,
             Record {
                 total,
+                listing,
                 expires,
                 touch: self.clock,
             },
-        ) {
-            self.order.remove(&old.touch);
-        } else {
-            self.bytes += Self::cost(path);
-        }
-        while self.bytes > CACHE_BYTES {
-            let Some((_, oldest)) = self.order.pop_first() else {
+        );
+        while self.bytes > CACHE_BYTES || self.values.len() > self.max_entries {
+            let Some((_, oldest)) = self.order.first_key_value() else {
                 break;
             };
-            self.values.remove(&oldest);
-            self.bytes -= Self::cost(&oldest);
+            let oldest = oldest.clone();
+            self.remove(&oldest);
         }
     }
 }
@@ -97,12 +197,72 @@ enum Child {
 
 struct Frame {
     path: PathBuf,
+    #[cfg(target_os = "linux")]
     entries: ReadDir,
+    /// Opened only when the directory has to be listed.
+    #[cfg(not(target_os = "linux"))]
+    entries: Option<ReadDir>,
+    /// A trusted earlier listing, and the next subfolder to visit.
+    replay: Option<(Arc<Listing>, usize)>,
+    stamp: Option<Stamp>,
+    /// Bytes of the files directly inside, without subfolders.
+    own: u64,
+    /// Subfolder names, until an error or an excess makes them unusable.
+    children: Option<Vec<Box<OsStr>>>,
+    listed: Instant,
     total: Total,
     expires: Instant,
 }
 
 impl Frame {
+    fn count(&mut self, bytes: u64) {
+        self.own = self.own.saturating_add(bytes);
+        self.total.bytes = self.total.bytes.saturating_add(bytes);
+    }
+
+    fn replay(&mut self, listing: Arc<Listing>) {
+        self.count(listing.bytes);
+        self.listed = listing.listed;
+        self.expires = self.expires.min(listing.listed + MAX_AGE);
+        self.replay = Some((listing, 0));
+    }
+
+    fn next_child(&mut self) -> std::io::Result<Option<Child>> {
+        if let Some((listing, next)) = &mut self.replay {
+            let name = listing.children.get(*next);
+            *next += 1;
+            return Ok(name.map(|name| Child::Directory(self.path.join(name.as_ref()))));
+        }
+        let child = self.read_child();
+        match &child {
+            Ok(Some(Child::Directory(path))) => {
+                if let (Some(names), Some(name)) = (&mut self.children, path.file_name())
+                    && names.len() < MAX_CHILDREN
+                {
+                    names.push(name.into());
+                } else {
+                    self.children = None;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => self.children = None,
+        }
+        child
+    }
+
+    /// The listing to remember, if every entry was read under a settled stamp.
+    fn listing(&mut self) -> Option<Arc<Listing>> {
+        if let Some((listing, _)) = self.replay.take() {
+            return Some(listing);
+        }
+        Some(Arc::new(Listing {
+            stamp: self.stamp?,
+            bytes: self.own,
+            children: self.children.take()?,
+            listed: self.listed,
+        }))
+    }
+
     #[cfg(target_os = "linux")]
     fn read_child(&mut self) -> std::io::Result<Option<Child>> {
         use rustix::fs::{AtFlags, FileType, statat};
@@ -122,7 +282,7 @@ impl Frame {
                 )?;
                 match FileType::from_raw_mode(stat.st_mode) {
                     FileType::RegularFile => {
-                        self.total.bytes = self.total.bytes.saturating_add(stat.st_size as u64);
+                        self.count(stat.st_size as u64);
                         return Ok(Some(Child::Leaf));
                     }
                     FileType::Directory => {}
@@ -138,7 +298,7 @@ impl Frame {
 
     #[cfg(not(target_os = "linux"))]
     fn read_child(&mut self) -> std::io::Result<Option<Child>> {
-        let Some(item) = self.entries.next() else {
+        let Some(item) = self.entries.as_mut().and_then(Iterator::next) else {
             return Ok(None);
         };
         let item = item?;
@@ -148,7 +308,7 @@ impl Frame {
                 return Ok(Some(Child::Directory(item.path())));
             }
             if m.is_file() {
-                self.total.bytes = self.total.bytes.saturating_add(m.len());
+                self.count(m.len());
             }
         }
         Ok(Some(Child::Leaf))
@@ -156,7 +316,7 @@ impl Frame {
 
     fn open(path: PathBuf, parent: Option<&Self>) -> std::io::Result<Self> {
         #[cfg(target_os = "linux")]
-        let entries = {
+        let (entries, meta) = {
             let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
             let fd = if let Some(parent) = parent {
                 openat2(
@@ -175,21 +335,31 @@ impl Frame {
                     ResolveFlags::NO_SYMLINKS,
                 )?
             };
-            ReadDir::new(fd)?
+            // Stamp the directory that is open, before reading any entry.
+            let dir = std::fs::File::from(fd);
+            let meta = dir.metadata()?;
+            (ReadDir::new(dir)?, meta)
         };
         #[cfg(not(target_os = "linux"))]
-        let entries = {
+        let (entries, meta) = {
             let _ = parent;
-            if crate::properties::is_link(&std::fs::symlink_metadata(&path)?) {
+            let meta = std::fs::symlink_metadata(&path)?;
+            if crate::properties::is_link(&meta) || !meta.is_dir() {
                 return Err(std::io::ErrorKind::InvalidInput.into());
             }
-            std::fs::read_dir(&path)?
+            (None, meta)
         };
+        let now = Instant::now();
         Ok(Self {
             path,
             entries,
+            replay: None,
+            stamp: Stamp::new(&meta),
+            own: 0,
+            children: Some(Vec::new()),
+            listed: now,
             total: Total::default(),
-            expires: Instant::now() + TTL,
+            expires: now + TTL,
         })
     }
 }
@@ -223,6 +393,11 @@ pub struct Scanner {
     stack: Vec<Frame>,
     mounts: HashSet<PathBuf>,
     local: HashSet<PathBuf>,
+    /// Whether the filesystem under a root updates directory times.
+    dated: HashMap<PathBuf, bool>,
+    /// Directories listed and replayed.
+    #[cfg(test)]
+    visits: (usize, usize),
 }
 
 /// Fail open on desktops without Linux battery telemetry.
@@ -247,6 +422,7 @@ impl Scanner {
         self.parked.clear();
     }
 
+    /// A complete total computed within [`TTL`]. Never touches the disk.
     pub fn cached(&mut self, path: &Path) -> Option<Total> {
         self.cache.lock().get(path).map(|(total, _)| total)
     }
@@ -255,6 +431,7 @@ impl Scanner {
         self.mounts.clear();
         self.local.clear();
         self.nvme.clear();
+        self.dated.clear();
         #[cfg(target_os = "linux")]
         if let Ok(data) = std::fs::read_to_string("/proc/self/mountinfo") {
             let records = crate::mounts::mountinfo::parse(&data);
@@ -263,6 +440,13 @@ impl Scanner {
                 top.insert(m.mount_point.clone(), m);
             }
             for m in top.into_values() {
+                self.dated.insert(
+                    m.mount_point.clone(),
+                    matches!(
+                        m.fs_type.as_str(),
+                        "ext4" | "xfs" | "btrfs" | "f2fs" | "tmpfs"
+                    ),
+                );
                 // Be conservative about secondary disks, FUSE, network and virtual mounts.
                 if matches!(m.mount_point.to_str(), Some("/" | "/home"))
                     && matches!(m.fs_type.as_str(), "ext4" | "xfs" | "btrfs" | "f2fs")
@@ -296,6 +480,23 @@ impl Scanner {
             .is_some_and(|p| self.local.contains(p))
     }
 
+    /// Whether directory times under `path` can be trusted. FAT and exFAT do not
+    /// maintain them, and network filesystems may serve them late.
+    fn dated(&mut self, path: &Path) -> bool {
+        if let Some(known) = path.ancestors().find_map(|p| self.dated.get(p)) {
+            return *known;
+        }
+        #[cfg(windows)]
+        if let Some(root) = path.ancestors().find(|p| self.local.contains(*p)) {
+            // Asked only for the drive being scanned, to let others sleep.
+            let known = cajonera_winshare::volumes::local_volume_details(root)
+                .is_some_and(|(fs, _)| matches!(fs.as_str(), "NTFS" | "ReFS"));
+            self.dated.insert(root.to_owned(), known);
+            return known;
+        }
+        false
+    }
+
     pub fn invalidate(&mut self, roots: &[PathBuf]) {
         if roots.is_empty() {
             return;
@@ -306,24 +507,19 @@ impl Scanner {
                 .any(|root| p.starts_with(root) || root.starts_with(p))
         });
         let mut cache = self.cache.lock();
-        let Cache {
-            values,
-            order,
-            bytes,
-            ..
-        } = &mut *cache;
-        values.retain(|key, record| {
-            if roots
-                .iter()
-                .any(|root| key.starts_with(root) || root.starts_with(key))
-            {
-                order.remove(&record.touch);
-                *bytes -= Cache::cost(key);
-                false
-            } else {
-                true
-            }
-        });
+        let stale: Vec<_> = cache
+            .values
+            .keys()
+            .filter(|key| {
+                roots
+                    .iter()
+                    .any(|root| key.starts_with(root) || root.starts_with(key))
+            })
+            .cloned()
+            .collect();
+        for key in stale {
+            cache.remove(&key);
+        }
     }
 
     /// Only complete, unfiltered listings may seed the recursive cache.
@@ -350,7 +546,13 @@ impl Scanner {
             total.add(value);
             until = until.min(deadline);
         }
-        cache.put(path, total, until);
+        // The pane's sum is newer: keep an earlier listing only if it agrees.
+        let listing = cache
+            .values
+            .get(path)
+            .and_then(|r| r.listing.clone())
+            .filter(|l| l.bytes == bytes);
+        cache.put(path, total, listing, until);
         true
     }
 
@@ -387,6 +589,7 @@ impl Scanner {
             cache: self.cache.clone(),
             mounts: self.mounts.clone(),
             local: self.local.clone(),
+            dated: self.dated.clone(),
             ..Self::default()
         };
         for path in right {
@@ -443,6 +646,36 @@ impl Scanner {
         out
     }
 
+    /// Open a directory and replay its remembered listing if it still holds.
+    fn enter(&mut self, path: PathBuf, dated: bool) -> std::io::Result<()> {
+        let mut frame = Frame::open(path, self.stack.last())?;
+        if !dated {
+            frame.stamp = None;
+        }
+        let known = frame
+            .stamp
+            .and_then(|stamp| self.cache.lock().listing(&frame.path, stamp));
+        #[cfg(test)]
+        if known.is_some() {
+            self.visits.1 += 1;
+        } else {
+            self.visits.0 += 1;
+        }
+        if let Some(listing) = known {
+            frame.replay(listing);
+        } else {
+            #[cfg(not(target_os = "linux"))]
+            {
+                frame.entries = Some(std::fs::read_dir(&frame.path)?);
+            }
+        }
+        self.stack.push(frame);
+        Ok(())
+    }
+
+    /// Total one directory. A budgeted pass accepts recent totals as they are;
+    /// an explicit request, without a budget, checks every directory again
+    /// where its time can be trusted.
     pub fn scan(
         &mut self,
         path: &Path,
@@ -452,7 +685,9 @@ impl Scanner {
         if cancel.is_cancelled() {
             return None;
         }
-        if let Some(total) = self.cached(path) {
+        let dated = self.dated(path);
+        let recheck = dated && budget.is_none();
+        if !recheck && let Some(total) = self.cached(path) {
             self.parked.remove(path);
             return Some(total);
         }
@@ -463,7 +698,7 @@ impl Scanner {
             .is_none_or(|f| f.path != path || f.expires <= Instant::now())
         {
             self.stack.clear();
-            self.stack.push(Frame::open(path.to_owned(), None).ok()?);
+            self.enter(path.to_owned(), dated).ok()?;
         }
         loop {
             if cancel.is_cancelled() {
@@ -492,9 +727,12 @@ impl Scanner {
             }
             let depth = self.stack.len();
             let frame = self.stack.last_mut()?;
-            let Some(item) = frame.read_child().transpose() else {
-                let done = self.stack.pop()?;
-                self.cache.lock().put(&done.path, done.total, done.expires);
+            let Some(item) = frame.next_child().transpose() else {
+                let mut done = self.stack.pop()?;
+                let listing = done.listing();
+                self.cache
+                    .lock()
+                    .put(&done.path, done.total, listing, done.expires);
                 let Some(parent) = self.stack.last_mut() else {
                     return Some(done.total);
                 };
@@ -511,15 +749,19 @@ impl Scanner {
             };
             if self.mounts.contains(&child) || depth >= MAX_DEPTH {
                 frame.total.partial = true;
-            } else if let Some((total, expires)) = {
-                let mut cache = self.cache.lock();
-                cache.get(&child)
-            } {
+                continue;
+            }
+            let recent = if recheck {
+                None
+            } else {
+                self.cache.lock().get(&child)
+            };
+            if let Some((total, expires)) = recent {
                 frame.total.add(total);
                 frame.expires = frame.expires.min(expires);
-            } else if let Ok(next) = Frame::open(child, Some(frame)) {
-                self.stack.push(next);
-            } else {
+            } else if self.enter(child, dated).is_err()
+                && let Some(frame) = self.stack.last_mut()
+            {
                 frame.total.partial = true;
             }
         }
@@ -697,13 +939,296 @@ mod tests {
         let mut cache = Cache::default();
         let expires = Instant::now() + TTL;
         for i in 0..3 {
-            cache.put(Path::new(&i.to_string()), Total::default(), expires);
+            cache.put(Path::new(&i.to_string()), Total::default(), None, expires);
         }
         cache.get(Path::new("0"));
         cache.bytes = CACHE_BYTES;
-        cache.put(Path::new("3"), Total::default(), expires);
+        cache.put(Path::new("3"), Total::default(), None, expires);
         assert!(cache.get(Path::new("1")).is_none());
         assert!(cache.get(Path::new("0")).is_some());
         assert_eq!(cache.values.len(), cache.order.len());
+    }
+
+    /// Move a directory's `mtime` out of the settling window.
+    fn backdate(path: &Path) {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_WRITE_ATTRIBUTES on a handle with FILE_FLAG_BACKUP_SEMANTICS.
+            options.access_mode(0x100).custom_flags(0x0200_0000);
+        }
+        let dir = options.open(path).unwrap();
+        dir.set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+    }
+
+    /// `root/{top, a/{f, deep/f}, b/f}`: 1 + 2 + 4 + 8 bytes in 4 directories.
+    fn tree(root: &Path) -> [PathBuf; 4] {
+        let a = root.join("a");
+        let deep = a.join("deep");
+        let b = root.join("b");
+        fs::create_dir_all(&deep).unwrap();
+        fs::create_dir(&b).unwrap();
+        fs::write(root.join("top"), b"1").unwrap();
+        fs::write(a.join("f"), b"22").unwrap();
+        fs::write(deep.join("f"), b"4444").unwrap();
+        fs::write(b.join("f"), b"88888888").unwrap();
+        let dirs = [root.to_owned(), a, deep, b];
+        dirs.iter().for_each(|d| backdate(d));
+        dirs
+    }
+
+    fn dated_scanner(root: &Path) -> Scanner {
+        let mut s = Scanner::default();
+        s.dated.insert(root.to_owned(), true);
+        s
+    }
+
+    fn full(s: &mut Scanner, path: &Path) -> Total {
+        s.visits = (0, 0);
+        s.scan(path, None, &CancelToken::default()).unwrap()
+    }
+
+    /// Age every total past the TTL, keeping the listings.
+    fn expire(s: &Scanner) {
+        for record in s.cache.lock().values.values_mut() {
+            record.expires = Instant::now();
+        }
+    }
+
+    fn complete(bytes: u64) -> Total {
+        Total {
+            bytes,
+            partial: false,
+        }
+    }
+
+    #[test]
+    fn unchanged_tree_is_replayed_without_listing_after_the_ttl() {
+        let root = tempfile::tempdir().unwrap();
+        tree(root.path());
+        let mut s = dated_scanner(root.path());
+        assert_eq!(full(&mut s, root.path()), complete(15));
+        assert_eq!(s.visits, (4, 0));
+        expire(&s);
+        assert_eq!(s.cached(root.path()), None);
+        assert_eq!(full(&mut s, root.path()), complete(15));
+        assert_eq!(s.visits, (0, 4));
+        // The replay renews the total.
+        assert_eq!(s.cached(root.path()), Some(complete(15)));
+    }
+
+    #[test]
+    fn only_the_changed_directory_is_listed_again() {
+        let root = tempfile::tempdir().unwrap();
+        let [_, a, deep, b] = tree(root.path());
+        let mut s = dated_scanner(root.path());
+        full(&mut s, root.path());
+        // An explicit request notices it even while the totals are recent.
+        fs::write(deep.join("new"), [0; 16]).unwrap();
+        assert_eq!(full(&mut s, root.path()), complete(31));
+        assert_eq!(s.visits, (1, 3));
+        fs::remove_file(deep.join("f")).unwrap();
+        backdate(&deep);
+        assert_eq!(full(&mut s, root.path()), complete(27));
+        assert_eq!(s.visits, (1, 3));
+        // A new subfolder relists its parent and is listed itself.
+        fs::create_dir(b.join("sub")).unwrap();
+        fs::write(b.join("sub").join("f"), [0; 32]).unwrap();
+        assert_eq!(full(&mut s, root.path()), complete(59));
+        assert_eq!(s.visits, (2, 3));
+        fs::remove_dir_all(&a).unwrap();
+        assert_eq!(full(&mut s, root.path()), complete(41));
+    }
+
+    #[test]
+    fn invalidation_forces_a_clean_scan_for_files_that_grew_in_place() {
+        let root = tempfile::tempdir().unwrap();
+        let [_, a, _, b] = tree(root.path());
+        let mut s = dated_scanner(root.path());
+        full(&mut s, root.path());
+        // The directory's mtime does not reveal this write.
+        fs::write(b.join("f"), [0; 100]).unwrap();
+        assert_eq!(full(&mut s, root.path()), complete(15));
+        // A watcher event relists the folder and its ancestors only.
+        s.invalidate(&[b.join("f")]);
+        assert_eq!(full(&mut s, root.path()), complete(107));
+        assert_eq!(s.visits, (2, 2));
+        // F5 drops everything below the folder.
+        fs::write(a.join("f"), [0; 50]).unwrap();
+        s.invalidate(&[root.path().to_owned()]);
+        assert!(s.cache.lock().values.is_empty());
+        assert_eq!(full(&mut s, root.path()), complete(155));
+        assert_eq!(s.visits, (4, 0));
+    }
+
+    #[test]
+    fn listings_stop_being_trusted_at_the_age_limit() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("f"), b"abc").unwrap();
+        backdate(root.path());
+        let mut frame = Frame::open(root.path().to_owned(), None).unwrap();
+        let stamp = frame.stamp.unwrap();
+        let mut listing = frame.listing().unwrap();
+        let expires = Instant::now() + TTL;
+        let mut cache = Cache::default();
+        cache.put(root.path(), complete(3), Some(listing.clone()), expires);
+        assert!(cache.listing(root.path(), stamp).is_some());
+        // The monotonic clock may not reach far enough back right after boot.
+        if let Some(past) = Instant::now().checked_sub(MAX_AGE) {
+            cache.remove(root.path());
+            Arc::get_mut(&mut listing).unwrap().listed = past;
+            cache.put(root.path(), complete(3), Some(listing), expires);
+            assert!(cache.listing(root.path(), stamp).is_none());
+        }
+    }
+
+    #[test]
+    fn untrusted_times_are_never_replayed() {
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        backdate(root.path());
+        // `sub` has just changed: the same tick could hide another change.
+        let mut s = dated_scanner(root.path());
+        full(&mut s, root.path());
+        full(&mut s, root.path());
+        assert_eq!(s.visits, (1, 1));
+        // A filesystem without reliable times keeps only the recent totals.
+        backdate(&sub);
+        let mut s = Scanner::default();
+        full(&mut s, root.path());
+        full(&mut s, root.path());
+        assert_eq!(s.visits, (0, 0));
+        expire(&s);
+        full(&mut s, root.path());
+        assert_eq!(s.visits, (2, 0));
+    }
+
+    #[test]
+    fn partial_totals_are_replayed_but_never_returned_as_complete() {
+        let root = tempfile::tempdir().unwrap();
+        let [_, a, _, b] = tree(root.path());
+        let mut s = dated_scanner(root.path());
+        s.mounts.insert(b.clone());
+        let part = Total {
+            bytes: 7,
+            partial: true,
+        };
+        assert_eq!(full(&mut s, root.path()), part);
+        assert_eq!(s.cached(root.path()), None);
+        assert_eq!(s.cached(&a), Some(complete(6)));
+        assert_eq!(full(&mut s, root.path()), part);
+        assert_eq!(s.visits, (0, 3));
+        // The mount is checked again on every visit, not remembered.
+        s.mounts.clear();
+        assert_eq!(full(&mut s, root.path()), complete(15));
+        assert_eq!(s.visits, (1, 3));
+    }
+
+    #[test]
+    fn replay_keeps_the_depth_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let mut dirs = vec![root.path().to_owned()];
+        for _ in 0..MAX_DEPTH {
+            dirs.push(dirs.last().unwrap().join("d"));
+        }
+        fs::create_dir_all(dirs.last().unwrap()).unwrap();
+        dirs.iter().for_each(|d| backdate(d));
+        let mut s = dated_scanner(root.path());
+        // One level down everything fits, so every listing is remembered.
+        assert_eq!(full(&mut s, &dirs[1]), complete(0));
+        assert!(full(&mut s, root.path()).partial);
+        assert!(full(&mut s, root.path()).partial);
+        assert_eq!(s.visits, (0, MAX_DEPTH));
+    }
+
+    #[test]
+    fn replay_respects_the_budget_and_cancellation() {
+        let root = tempfile::tempdir().unwrap();
+        tree(root.path());
+        let mut s = dated_scanner(root.path());
+        full(&mut s, root.path());
+        expire(&s);
+        let token = CancelToken::default();
+        let mut budget = Budget {
+            left: 2,
+            until: Instant::now() + TTL,
+        };
+        let part = s.scan(root.path(), Some(&mut budget), &token).unwrap();
+        assert!(part.partial && part.bytes < 15);
+        budget.left = 100;
+        assert_eq!(
+            s.scan(root.path(), Some(&mut budget), &token),
+            Some(complete(15))
+        );
+        token.cancel();
+        assert_eq!(s.scan(root.path(), None, &token), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_replaced_by_a_link_is_not_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let [_, _, _, b] = tree(root.path());
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("f"), [0; 64]).unwrap();
+        let mut s = dated_scanner(root.path());
+        full(&mut s, root.path());
+        fs::remove_dir_all(&b).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &b).unwrap();
+        // `ctime` gives the change away even with the old `mtime` restored.
+        backdate(root.path());
+        assert_eq!(full(&mut s, root.path()), complete(7));
+    }
+
+    #[test]
+    fn cache_stays_within_its_entry_and_byte_limits() {
+        let expires = Instant::now() + TTL;
+        let mut cache = Cache {
+            max_entries: 2,
+            ..Cache::default()
+        };
+        for name in ["a", "b", "c"] {
+            cache.put(Path::new(name), complete(1), None, expires);
+        }
+        assert!(cache.get(Path::new("a")).is_none());
+        assert!(cache.get(Path::new("b")).is_some());
+        assert!(cache.get(Path::new("c")).is_some());
+        assert_eq!((cache.values.len(), cache.order.len()), (2, 2));
+
+        // Listings are charged too, and released with their record.
+        let root = tempfile::tempdir().unwrap();
+        backdate(root.path());
+        let stamp = Frame::open(root.path().to_owned(), None)
+            .unwrap()
+            .stamp
+            .unwrap();
+        let mut cache = Cache::default();
+        for i in 0..200 {
+            let children = (0..MAX_CHILDREN)
+                .map(|n| Box::from(OsStr::new(&format!("{n:08}"))))
+                .collect();
+            let listing = Listing {
+                stamp,
+                bytes: 0,
+                children,
+                listed: Instant::now(),
+            };
+            cache.put(
+                Path::new(&i.to_string()),
+                complete(1),
+                Some(Arc::new(listing)),
+                expires,
+            );
+            assert!(cache.bytes <= CACHE_BYTES);
+        }
+        assert!(cache.values.len() < 200);
+        for key in cache.values.keys().cloned().collect::<Vec<_>>() {
+            cache.remove(&key);
+        }
+        assert_eq!((cache.bytes, cache.order.len()), (0, 0));
     }
 }

@@ -4,7 +4,7 @@ use crate::{state::AppState, views::files::FilesHost};
 use cajonera_core::{
     CancelToken, Generation, ListingState, PaneId, ViewMode,
     config::FolderSizes,
-    folder_sizes::{Scanner, TTL, Total, low_battery},
+    folder_sizes::{MAX_AGE, Scanner, TTL, Total, low_battery},
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -79,10 +79,18 @@ impl Worker {
                         Ok(request) => request,
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            scanner = Scanner::default();
-                            match requests.recv() {
+                            // Close handles first; the listings stay useful longer.
+                            scanner.discard_cursor();
+                            match requests.recv_timeout(MAX_AGE - TTL) {
                                 Ok(request) => request,
-                                Err(_) => break,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                                Err(mpsc::RecvTimeoutError::Timeout) => {
+                                    scanner = Scanner::default();
+                                    match requests.recv() {
+                                        Ok(request) => request,
+                                        Err(_) => break,
+                                    }
+                                }
                             }
                         }
                     };
@@ -127,13 +135,6 @@ fn run(scanner: &mut Scanner, request: Request) -> Results {
     }
     let mut updates = Results::new();
     if request.cancel.is_cancelled() {
-        return updates;
-    }
-    if request.kind == Work::Manual
-        && let [path] = request.paths.as_slice()
-        && let Some(value) = scanner.cached(path)
-    {
-        updates.insert(path.clone(), value);
         return updates;
     }
     if !needs_mounts && request.kind != Work::Lookup {
