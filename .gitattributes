@@ -1,3 +1,6 @@
 
 *.sh text eol=lf
 PKGBUILD text eol=lf
+# Byte-for-byte upstream copies.
+packaging/windows/languages/*.isl -text -whitespace
+packaging/windows/languages/LICENSE.txt -text -whitespace
