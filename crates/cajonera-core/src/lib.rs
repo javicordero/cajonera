@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+mod batch;
 pub mod bookmarks;
 pub mod clean;
 pub mod config;

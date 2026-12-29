@@ -554,11 +554,9 @@ pub fn probe_image_dimensions(source: &Path) -> Option<(u32, u32)> {
 pub fn probe_image_dimensions_batch(
     paths: &[std::path::PathBuf],
 ) -> Vec<(std::path::PathBuf, u32, u32)> {
-    use rayon::prelude::*;
-    paths
-        .par_iter()
-        .filter_map(|path| probe_image_dimensions(path).map(|(w, h)| (path.clone(), w, h)))
-        .collect()
+    crate::batch::filter_map(paths, |_, path| {
+        probe_image_dimensions(path).map(|(w, h)| (path.clone(), w, h))
+    })
 }
 
 pub(super) fn resize_to_rgba(

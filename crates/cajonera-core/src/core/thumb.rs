@@ -14,20 +14,10 @@ use crate::events::{ThumbClass, ThumbKey, UiEvent};
 use crate::ids::Generation;
 use crate::thumb::{ThumbOutcome, ThumbRequest, ThumbResult, ThumbService, ThumbServiceConfig};
 
-use super::{Config, CoreError, Shared};
+use super::{Config, Shared};
 
 enum ThumbIntake {
-    Key {
-        key: ThumbKey,
-        source: PathBuf,
-        class: ThumbClass,
-        generation: Generation,
-    },
-    Path {
-        source: PathBuf,
-        class: ThumbClass,
-        generation: Generation,
-    },
+    Request(ThumbRequest),
     CancelBefore(Generation),
 }
 
@@ -36,58 +26,84 @@ enum ThumbIntake {
 pub(crate) struct ThumbHost {
     intake: Option<Sender<ThumbIntake>>,
     thread: Option<JoinHandle<()>>,
+    cache_root: Option<PathBuf>,
+    config: ThumbServiceConfig,
+    shared: Arc<Shared>,
+    floor: Option<Generation>,
 }
 
 impl ThumbHost {
-    pub(crate) fn start(config: &Config, shared: Arc<Shared>) -> Result<Self, CoreError> {
-        let (intake, requests) = bounded(256);
-        let cache_root = config.thumb_cache.clone();
-        let service_config = ThumbServiceConfig {
-            workers: config.thumbnail_threads,
-            renderer: config.thumbnail_renderer,
-            ..ThumbServiceConfig::default()
-        };
-        let thread = std::thread::Builder::new()
-            .name("cajonera-thumb-host".to_owned())
-            .spawn(move || thumb_host(requests, shared, cache_root, service_config))?;
-        Ok(Self {
-            intake: Some(intake),
-            thread: Some(thread),
-        })
+    pub(crate) fn new(config: &Config, shared: Arc<Shared>) -> Self {
+        Self {
+            intake: None,
+            thread: None,
+            cache_root: config.thumb_cache.clone(),
+            config: ThumbServiceConfig {
+                workers: config.thumbnail_threads,
+                renderer: config.thumbnail_renderer,
+                ..ThumbServiceConfig::default()
+            },
+            shared,
+            floor: None,
+        }
+    }
+
+    fn sender(&mut self, generation: Generation) -> Option<&Sender<ThumbIntake>> {
+        if self.floor.is_some_and(|floor| generation < floor) {
+            return None;
+        }
+        if self.intake.is_none() {
+            let cache_root = self.cache_root.take()?;
+            let shared = self.shared.clone();
+            let config = self.config.clone();
+            let (intake, requests) = bounded(256);
+            match std::thread::Builder::new()
+                .name("cajonera-thumb-host".to_owned())
+                .spawn(move || thumb_host(requests, shared, cache_root, config))
+            {
+                Ok(thread) => {
+                    self.thread = Some(thread);
+                    self.intake = Some(intake);
+                }
+                Err(error) => tracing::warn!(%error, "thumbnail host unavailable"),
+            }
+        }
+        self.intake.as_ref()
     }
 
     /// Request a thumbnail whose key the UI already computed.
     pub(crate) fn request_key(
-        &self,
+        &mut self,
         key: ThumbKey,
         source: PathBuf,
         class: ThumbClass,
         generation: Generation,
     ) {
-        if let Some(intake) = &self.intake {
-            let _ = intake.try_send(ThumbIntake::Key {
-                key,
-                source,
-                class,
-                generation,
-            });
+        if let Some(intake) = self.sender(generation) {
+            let _ = intake.try_send(ThumbIntake::Request(ThumbRequest::visible(
+                key, source, class, generation,
+            )));
         }
     }
 
     /// Request a thumbnail by path: the worker pool stats the file off both the UI
     /// thread and the host forwarding loop, then derives the cache key from metadata.
-    pub(crate) fn request_path(&self, source: PathBuf, class: ThumbClass, generation: Generation) {
-        if let Some(intake) = &self.intake {
-            let _ = intake.try_send(ThumbIntake::Path {
-                source,
-                class,
-                generation,
-            });
+    pub(crate) fn request_path(
+        &mut self,
+        source: PathBuf,
+        class: ThumbClass,
+        generation: Generation,
+    ) {
+        if let Some(intake) = self.sender(generation) {
+            let _ = intake.try_send(ThumbIntake::Request(ThumbRequest::visible_path(
+                source, class, generation,
+            )));
         }
     }
 
     /// Cancel every queued thumbnail request older than `generation`.
-    pub(crate) fn cancel_before(&self, generation: Generation) {
+    pub(crate) fn cancel_before(&mut self, generation: Generation) {
+        self.floor = Some(self.floor.map_or(generation, |floor| floor.max(generation)));
         if let Some(intake) = &self.intake {
             let _ = intake.try_send(ThumbIntake::CancelBefore(generation));
         }
@@ -110,112 +126,33 @@ impl Drop for ThumbHost {
 fn thumb_host(
     intake: Receiver<ThumbIntake>,
     shared: Arc<Shared>,
-    cache_root: Option<PathBuf>,
+    cache_root: PathBuf,
     config: ThumbServiceConfig,
 ) {
-    let Some(cache_root) = cache_root else {
-        // Thumbnails are disabled: drain requests until the dispatcher is gone.
-        for _ in intake {}
-        return;
-    };
-
     let (results_tx, results_rx) = bounded(128);
-    let mut results_sender = Some(results_tx);
-    let mut service: Option<ThumbService> = None;
-    let mut cancel_before: Option<Generation> = None;
-    let mut intake_open = true;
-    let mut results_open = true;
-
-    while intake_open || results_open {
-        enum Incoming {
-            Intake(Option<ThumbIntake>),
-            Result(Option<ThumbResult>),
+    let mut service = match ThumbService::start(cache_root, config, results_tx) {
+        Ok(service) => service,
+        Err(error) => {
+            tracing::warn!(%error, "thumbnail service unavailable");
+            return;
         }
-        let incoming = match (intake_open, results_open) {
-            (true, true) => select! {
-                recv(intake) -> message => Incoming::Intake(message.ok()),
-                recv(results_rx) -> message => Incoming::Result(message.ok()),
+    };
+    loop {
+        select! {
+            recv(intake) -> message => match message {
+                Ok(ThumbIntake::Request(request)) => { service.request(request); }
+                Ok(ThumbIntake::CancelBefore(generation)) => service.cancel_before(generation),
+                Err(_) => break,
             },
-            (true, false) => Incoming::Intake(intake.recv().ok()),
-            (false, true) => Incoming::Result(results_rx.recv().ok()),
-            (false, false) => break,
-        };
-        match incoming {
-            Incoming::Intake(Some(request)) => {
-                if let ThumbIntake::CancelBefore(generation) = request {
-                    cancel_before =
-                        Some(cancel_before.map_or(generation, |current| current.max(generation)));
-                    if let Some(service) = &service {
-                        service.cancel_before(generation);
-                    }
-                    continue;
-                }
-                let req_generation = match &request {
-                    ThumbIntake::Key { generation, .. } | ThumbIntake::Path { generation, .. } => {
-                        *generation
-                    }
-                    ThumbIntake::CancelBefore(_) => unreachable!(),
-                };
-                if cancel_before.is_some_and(|floor| req_generation < floor) {
-                    continue;
-                }
-                if service.is_none() {
-                    let Some(results) = results_sender.take() else {
-                        continue;
-                    };
-                    match ThumbService::start(&cache_root, config.clone(), results) {
-                        Ok(started) => {
-                            if let Some(floor) = cancel_before {
-                                started.cancel_before(floor);
-                            }
-                            service = Some(started);
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "thumbnail workers unavailable");
-                            for _ in intake {}
-                            return;
-                        }
-                    }
-                }
-                let Some(service) = &service else {
-                    continue;
-                };
-                match request {
-                    ThumbIntake::Key {
-                        key,
-                        source,
-                        class,
-                        generation,
-                    } => {
-                        service.request(ThumbRequest::visible(key, source, class, generation));
-                    }
-                    ThumbIntake::Path {
-                        source,
-                        class,
-                        generation,
-                    } => {
-                        // Metadata stat + key derivation run on the worker pool so slow
-                        // FUSE/network paths never stall result forwarding in this loop.
-                        service.request(ThumbRequest::visible_path(source, class, generation));
-                    }
-                    ThumbIntake::CancelBefore(_) => unreachable!(),
-                }
-            }
-            Incoming::Intake(None) => {
-                intake_open = false;
-                // No more requests: stop the workers so the result channel closes.
-                if let Some(mut service) = service.take() {
-                    service.shutdown();
-                }
-                results_sender.take();
-            }
-            Incoming::Result(Some(result)) => forward_thumb(&shared, result),
-            Incoming::Result(None) => results_open = false,
+            recv(results_rx) -> result => match result {
+                Ok(result) => forward_thumb(&shared, result),
+                Err(_) => break,
+            },
         }
     }
-
-    if let Some(mut service) = service.take() {
-        service.shutdown();
+    service.shutdown();
+    for result in results_rx {
+        forward_thumb(&shared, result);
     }
 }
 
@@ -237,4 +174,29 @@ fn forward_thumb(shared: &Shared, result: ThumbResult) {
             size,
         });
     }
+}
+
+#[test]
+fn disabled_and_stale_requests_do_not_start_the_host() {
+    struct NoopWake;
+    impl super::Wake for NoopWake {
+        fn wake(&self) {}
+    }
+    let shared = Arc::new(Shared {
+        events: bounded(1).0,
+        wake: Arc::new(NoopWake),
+        cancel: Default::default(),
+        show_hidden: Default::default(),
+    });
+    let mut host = ThumbHost::new(&Config::default(), shared);
+    assert!(host.sender(Generation(1)).is_none());
+    let dir = tempfile::tempdir().unwrap();
+    host.cache_root = Some(dir.path().to_owned());
+    host.cancel_before(Generation(3));
+    host.cancel_before(Generation(2));
+    assert!(host.sender(Generation(2)).is_none());
+    assert!(host.thread.is_none());
+    assert!(host.sender(Generation(3)).is_some());
+    host.shutdown();
+    assert!(host.thread.is_none());
 }
