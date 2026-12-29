@@ -408,7 +408,7 @@ fn action_button(
     let key = format!("{prefix}/{}", action.key);
     if !enabled {
         // A disabled button takes no presses, but it can still be removed.
-        return customizable(row().key(key).child(button), style.pane, Some(id), None);
+        return customizable(row().child(button.key(key)), style.pane, Some(id), None);
     }
     let trigger = Some(key.clone());
     let button = button
