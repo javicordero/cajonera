@@ -456,6 +456,7 @@ A folder can keep its own view: view mode, sort order, icon size and grouping by
   - If the clipboard lost Cajonera's ownership (another app copied something), a cut degrades to copy with a one-line notice.
   - Pasting into the same directory with a cut source = no-op ("Already in this folder"); pasting a copy into the same directory auto-suffixes ` (copy)` without a dialog (same inode is never overwritten).
 - Clipboard content from other file managers is accepted when it exposes file URIs.
+- **Image paste**: when the clipboard holds no file URIs (`text/uri-list` / `CF_HDROP`) but carries image data (for example a screenshot or "Copy image" from a browser), pasting (`Ctrl+V` / Paste) saves it directly as a PNG in the active writable folder under a collision-free name (`clipboard-YYYYMMDD-HHMMSS.png`, adding `-2`, `-3`, … if the name already exists). Encoding runs on the clipboard worker and writing on the operations worker, so the UI thread never blocks. The newly created file is selected/focused once listed, a toast names it, and `Ctrl+Z` (Undo) moves it to Trash like creating a new file. Home, Trash and read-only folders follow the same rules and warnings as normal paste.
 - Directories are copied recursively; symlinks as links; special files (socket, FIFO, device) are skipped with an error entry.
 - Metadata: permissions and mtime are preserved (best effort), xattrs on Linux best effort, ownership only when permitted (silently otherwise).
 - Empty clipboard: "There is nothing to paste" status message, no dialog.
