@@ -117,3 +117,8 @@ debug = false
 
 [profile.release]
 strip = true
+lto = "thin"
+
+# Optimize the UI binary for size while keeping core services at release speed.
+[profile.release.package.cajonera]
+opt-level = "s"
