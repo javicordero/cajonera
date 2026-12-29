@@ -1,8 +1,8 @@
 # Packaging
 
-Packaging for Cajonera on Linux and Windows x64, following the common
+Packaging for Cajonera on Linux, Windows x64 and macOS (experimental), following the common
 desktop pattern used by Capturador, Marco and Cacharrito. Releases are
-published from tags matching the workspace version (0.7.2 is the current release; v1 is
+published from tags matching the workspace version (0.7.3 is the current release; v1 is
 still in development). The product target remains Arch Linux + KDE Plasma +
 Wayland.
 
@@ -14,7 +14,7 @@ Run the window test on the target architecture. The package uses the repository 
 ```sh
 cargo build --locked -p cajonera --bin cajonera --features smoke
 bash packaging/macos/build.sh target/debug/cajonera
-bash packaging/macos/smoke.sh "packaging/out/Cajonera-0.7.0-macos-$(uname -m).zip"
+bash packaging/macos/smoke.sh "packaging/out/Cajonera-0.7.3-macos-$(uname -m).zip"
 ```
 
 An independent Intel job also builds the Apple Silicon ZIP when ARM runners
@@ -31,14 +31,16 @@ bundle signature. Window and keyboard validation still require Apple Silicon.
 
 The smoke test extracts a fresh copy, verifies the ad-hoc signature, renders
 the demo file list and waits up to 60 seconds for the first window frame.
-It needs a graphical session. CI retains each test ZIP for three days.
-The bundles have no Developer ID signature or notarization. Gatekeeper can
-block downloaded copies. They are for testing and have no update feed.
+It needs a graphical session. `--window-only` skips the demo list, which
+release binaries cannot render. CI retains each test ZIP for three days.
+The bundles, those of the releases included, have no Developer ID signature or
+notarization. Gatekeeper blocks downloaded copies until the user allows them in
+System Settings → Privacy & Security. They have no update feed.
 
 To install a built `.app` or `.zip` into `~/Applications` on macOS:
 
 ```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.7.1-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.7.3-macos-$(uname -m).zip"
 ```
 
 The bundle declares `public.folder` (`LSHandlerRank=Alternate`) in `Info.plist`.
@@ -71,6 +73,7 @@ upgrade and rollback with two signed versions before enabling a feed.
 | `Cajonera-<version>-x86_64.tar.gz` | Linux per-user install under `~/.local` | Signed in-app updates |
 | `Cajonera-<version>-x86_64.AppImage` | Linux portable AppImage | `AppImageUpdate`, or download the new file |
 | `Cajonera-<version>-x86_64.AppImage.zsync` | Delta updates for the AppImage | Consumed by AppImageUpdate, not a user download |
+| `Cajonera-<version>-macos-<arch>.zip` | macOS app for `arm64` or `x86_64`, ad-hoc signed (experimental) | Download a new archive |
 | `cajonera-<platform>-x86_64.bin` + `.update` | Signed updater channel (stable only) | Consumed by the app, not a user download |
 | `SHA256SUMS` | Checksums for the user artifacts above | Verify with `sha256sum -c` |
 
@@ -152,8 +155,9 @@ without an embedded icon but the installer keeps its own.
 Pushing a `v<version>` tag that matches the workspace version in
 `Cargo.toml` and `AppVersion` in `packaging/cajonera.iss` runs
 `.github/workflows/release.yml`. It tests and builds on Ubuntu 22.04 and
-Windows, packages every artifact above, signs the updater manifests for both
-platforms on stable tags and publishes them together with
+Windows, packages every artifact above, builds the macOS ZIPs with
+`.github/workflows/macos-package.yml`, signs the updater manifests for Linux and
+Windows on stable tags and publishes them together with
 `docs/release-notes-<version>.md` when present. Versions with a suffix such as
 `v0.1.0-rc1` publish as GitHub pre-releases without the signed `.bin` channel.
 `.github/workflows/ci.yml` runs the local checks and builds the Linux

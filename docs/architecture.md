@@ -118,7 +118,7 @@ members = ["crates/cajonera-core", "crates/cajonera", "crates/cajonera-winshare"
 resolver = "3"
 
 [workspace.package]
-version = "0.7.2"
+version = "0.7.3"
 edition = "2024"
 rust-version = "1.100"
 
