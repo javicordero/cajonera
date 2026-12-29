@@ -6,7 +6,6 @@
 //! that coalesces watcher re-lists, hands the session to the saver and requests
 //! more frames only when something is left to do.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cajonera_core::ToastLevel;
@@ -54,6 +53,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::trash::poll(state);
     changed |= crate::views::shell::clean::poll(state);
     changed |= crate::views::shell::bookmarks::poll(state);
+    changed |= crate::views::shell::home::poll(state, tx);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::views::shell::preferences::settle_default_file_manager(state);
     changed |= crate::folder_views::poll(state);
@@ -141,10 +141,7 @@ fn apply_file_action(state: &mut AppState, pane: PaneId, action: FilesAction) ->
             }
         }
         FilesAction::OpenParent => {
-            let Some(current) = state.pane(pane).map(|pane| pane.nav.current.clone()) else {
-                return false;
-            };
-            let Some(parent) = current.parent().map(Path::to_path_buf) else {
+            let Some(parent) = state.pane(pane).and_then(|pane| pane.nav.current.parent()) else {
                 return false;
             };
             state.open_path(pane, parent, true);
@@ -186,6 +183,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         tags,
         recents,
         folder_views,
+        recent_files,
         kdeconnect_available,
     } = launch;
     if let Some(core) = core {
@@ -219,6 +217,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     crate::views::shell::bookmarks::install(state, bookmarks);
     crate::views::shell::tags::install(state, tags, recents);
     crate::folder_views::install(state, folder_views);
+    crate::views::shell::home::install(state, recent_files);
     crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
     state.shell.localize_sidebar();
     state.shell.sidebar.width = outcome.sidebar.width;
@@ -1265,8 +1264,8 @@ fn settle(state: &mut AppState) -> bool {
         let mut dirty: Vec<PaneId> = state.dirty_panes.drain().collect();
         dirty.sort_by_key(|pane| pane.0);
         for pane in dirty {
-            if let Some(path) = state.pane(pane).map(|pane| pane.nav.current.clone()) {
-                state.start_listing(pane, path);
+            if let Some(location) = state.pane(pane).map(|pane| pane.nav.current.clone()) {
+                state.start_listing(pane, location);
                 changed = true;
             }
         }
@@ -1692,7 +1691,7 @@ mod tests {
     fn new_tab_in_the_same_folder_seeds_rows_and_buffers_the_refresh() {
         let mut state = state_with_pane();
         let old = state.active_pane_id().unwrap();
-        let path = state.pane(old).unwrap().nav.current.clone();
+        let path = state.active_folder().unwrap().to_path_buf();
         let seed = vec![entry(0, "a.txt"), entry(1, "b.txt")];
         state
             .files
@@ -1710,7 +1709,8 @@ mod tests {
                 .collect()
         };
 
-        state.new_tab();
+        let tab = state.workspace.active_tab().unwrap().id.0.to_string();
+        state.duplicate_tab(&tab);
         let fresh = state.active_pane_id().unwrap();
         assert_ne!(fresh, old);
         let generation = state.pane_generations[&fresh];
@@ -2330,7 +2330,7 @@ mod tests {
         let path = PathBuf::from("/mnt/offline");
         state.pane_generations.clear();
         state.startup_deferred_paths.insert(path.clone());
-        state.pane_mut(pane).unwrap().nav.current = path.clone();
+        state.pane_mut(pane).unwrap().nav.current = path.clone().into();
         state.activate_visible_panes();
         assert!(state.deferred_network_panes.contains(&pane));
         assert_eq!(state.pane(pane).unwrap().dir.state, ListingState::Failed);

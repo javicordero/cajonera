@@ -305,7 +305,9 @@ pub fn remember(s: &mut AppState, pane: PaneId, stats: cajonera_core::DirStats) 
     let Some(p) = s.pane(pane) else {
         return;
     };
-    let path = p.dir.path.clone();
+    let Some(path) = p.nav.current.folder().map(Path::to_path_buf) else {
+        return;
+    };
     let mut children = Vec::new();
     if stats.dirs > 0 {
         let Some(files) = s.files.get(&pane) else {

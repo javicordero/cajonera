@@ -79,9 +79,9 @@ fn folder_bar(s: &AppState, idle: bool, a: theme::Appearance) -> El {
     if !idle {
         return bar;
     }
-    let current = s.workspace.active_pane().map(|pane| &pane.nav.current);
-    if let Some(current) = current.filter(|current| ui.root.as_ref() != Some(current)) {
-        let folder = current.clone();
+    let current = s.active_folder();
+    if let Some(current) = current.filter(|current| ui.root.as_deref() != Some(*current)) {
+        let folder = current.to_path_buf();
         bar = bar.child(
             small_button(
                 "dup/folder/current".to_owned(),

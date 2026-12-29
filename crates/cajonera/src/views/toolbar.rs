@@ -346,13 +346,16 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
             .child(breadcrumbs::edit_target())
     };
     bar = bar.child(location);
-    bar = bar.child(el().w(metrics::CLUSTER_GAP)).child(search_field(
-        &m.search,
-        m.narrow || m.split_active,
-        recursive,
-        room,
-        appearance,
-    ));
+    // The home page searches with its own field: there is no folder to filter.
+    if !m.path.home_page {
+        bar = bar.child(el().w(metrics::CLUSTER_GAP)).child(search_field(
+            &m.search,
+            m.narrow || m.split_active,
+            recursive,
+            room,
+            appearance,
+        ));
+    }
 
     if m.active {
         bar
@@ -379,7 +382,8 @@ pub(super) fn trailing_controls(
         .gap(if compact { 2.0 } else { metrics::TOOLBAR_GAP })
         .center_y();
 
-    let show_switcher = !m.narrow && !m.split_active && room == Room::Full;
+    // The home page is not a listing: nothing to switch.
+    let show_switcher = !m.path.home_page && !m.narrow && !m.split_active && room == Room::Full;
     if show_switcher {
         controls = controls.child(view_switcher(m, appearance));
         let can_group = m.view == ViewMode::Icons;
@@ -469,12 +473,21 @@ pub(super) fn trailing_controls(
         .child(super::glyph(&icons::MORE, icon_px, more_fg.ink()))
         .on_press(|s: &mut AppState, tx: &mut Tx| {
             s.toggle_overflow();
-            if s.shell
+            let first = s
+                .shell
                 .active_toolbar()
-                .is_some_and(|toolbar| toolbar.overflow_open)
-            {
+                .filter(|toolbar| toolbar.overflow_open)
+                .and_then(|toolbar| {
+                    overflow_menu_items(toolbar)
+                        .iter()
+                        .find_map(|item| match item {
+                            OverflowItem::Action { key, .. } => Some(*key),
+                            OverflowItem::Separator => None,
+                        })
+                });
+            if let Some(key) = first {
                 // The menu mounts next frame; focus its first item once it shows.
-                tx.focus_when_shown("overflow/details", true);
+                tx.focus_when_shown(format!("overflow/{key}"), true);
             }
         });
     if m.overflow_open {
@@ -889,7 +902,9 @@ pub(crate) enum OverflowItem {
 /// native floating popup.
 pub(crate) fn overflow_menu_items(m: &ToolbarView) -> Vec<OverflowItem> {
     let mut items = Vec::with_capacity(14);
-    for mode in ViewMode::ALL {
+    // The home page lists nothing: no view modes, grouping or hidden files.
+    let listing = !m.path.home_page;
+    for mode in ViewMode::ALL.into_iter().filter(|_| listing) {
         items.push(OverflowItem::Action {
             key: mode.key(),
             icon: mode.icon(),
@@ -898,7 +913,7 @@ pub(crate) fn overflow_menu_items(m: &ToolbarView) -> Vec<OverflowItem> {
             action: OverflowAction::View(mode),
         });
     }
-    if m.view == ViewMode::Icons {
+    if listing && m.view == ViewMode::Icons {
         items.push(OverflowItem::Action {
             key: "group-by-kind",
             icon: &icons::GROUP_BY_KIND,
@@ -907,14 +922,16 @@ pub(crate) fn overflow_menu_items(m: &ToolbarView) -> Vec<OverflowItem> {
             action: OverflowAction::GroupByKind,
         });
     }
-    items.push(OverflowItem::Action {
-        key: "folder-view",
-        icon: &icons::FOLDER_VIEW,
-        label: t("folder_view.menu"),
-        checked: false,
-        action: OverflowAction::FolderView,
-    });
-    items.push(OverflowItem::Separator);
+    if listing {
+        items.push(OverflowItem::Action {
+            key: "folder-view",
+            icon: &icons::FOLDER_VIEW,
+            label: t("folder_view.menu"),
+            checked: false,
+            action: OverflowAction::FolderView,
+        });
+        items.push(OverflowItem::Separator);
+    }
     if m.show_split {
         let label = if m.split_active {
             t("panes.close_split")
@@ -964,6 +981,9 @@ pub(crate) fn overflow_menu_items(m: &ToolbarView) -> Vec<OverflowItem> {
         checked: false,
         action: OverflowAction::Shortcuts,
     });
+    if !listing {
+        return items;
+    }
     let hidden = if m.show_hidden {
         t("view.hide_hidden")
     } else {

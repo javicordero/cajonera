@@ -137,6 +137,13 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         status.selected_size = summary.size;
     }
     status.folder_view = crate::folder_views::hint(s);
+    if s.on_home() {
+        status.home = true;
+        status.selected = 0;
+        status.free = None;
+        status.zoom_percent = None;
+        status.folder_view = None;
+    }
     status.recovered_tasks = s.recovered_operations().len() as u32;
     root = root.child(rune::memo(
         "status-bar",
@@ -670,7 +677,9 @@ pub(super) fn pane_content(
     // Design B: an active recursive search replaces the file view with its
     // results at full pane width; the local filter still renders through
     // the file view below.
-    let body = if pane.active && s.search.is_some() {
+    let body = if s.is_home_pane(cajonera_core::PaneId(pane.id)) {
+        home::view(s, pane.id, appearance)
+    } else if pane.active && s.search.is_some() {
         search_results_body(s, appearance)
     } else if pane.active && s.files_pane().is_some() {
         files::view(s)
@@ -689,10 +698,10 @@ pub(super) fn pane_content(
     let drawer_drop_dir = (pane.active && s.search.is_none())
         .then(|| s.pane(cajonera_core::PaneId(pane.id)))
         .flatten()
-        .map(|p| p.nav.current.clone());
+        .and_then(|p| p.nav.current.folder().map(std::path::Path::to_path_buf));
     let inactive_drop_dir = if !pane.active {
         s.pane(cajonera_core::PaneId(pane.id))
-            .map(|p| p.nav.current.clone())
+            .and_then(|p| p.nav.current.folder().map(std::path::Path::to_path_buf))
     } else {
         None
     };

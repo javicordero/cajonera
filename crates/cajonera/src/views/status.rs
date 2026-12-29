@@ -42,6 +42,8 @@ impl OpProgressView {
 pub struct StatusView {
     /// Entries in the active pane.
     pub items: u64,
+    /// The active pane shows the home page: there are no items to count.
+    pub home: bool,
     /// Results while a search replaces the listing.
     pub search_results: Option<u64>,
     /// Selected entries.
@@ -80,6 +82,7 @@ impl StatusView {
     pub fn sample() -> Self {
         Self {
             items: 12,
+            home: false,
             search_results: None,
             selected: 3,
             selected_size: 1_258_291,
@@ -121,6 +124,8 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
         )
     } else if let Some(results) = m.search_results {
         plural("search.results", results)
+    } else if m.home {
+        t("home.title")
     } else {
         plural("view.status.items", m.items)
     };

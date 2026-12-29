@@ -298,6 +298,16 @@ pub fn sync_hover(state: &mut AppState) {
     }
 }
 
+/// The drag is over something that is not a folder: no folder is its target and the
+/// spring-loaded panels close.
+pub fn leave_folders(state: &mut AppState) {
+    state.drag.pending = None;
+    state.drag.levels.clear();
+    state.drag.insert = None;
+    state.drag.target = None;
+    sync_hover(state);
+}
+
 /// Records the dragged sources when an in-app drag begins and temporarily omits
 /// them from the listing so remaining tiles smoothly reflow to fill their slots.
 pub fn start_drag(state: &mut AppState, payload: &FileDrag, tx: &mut Tx) {

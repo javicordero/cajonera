@@ -65,13 +65,7 @@ pub fn exit(s: &mut AppState) {
         return;
     }
     close(s);
-    if let Some(path) = s
-        .workspace
-        .active_pane()
-        .map(|pane| pane.nav.current.display().to_string())
-    {
-        s.shell.sidebar.active = Some(path);
-    }
+    s.shell.sidebar.active = s.active_folder_row();
 }
 
 pub(super) fn dismiss(s: &mut AppState) -> bool {

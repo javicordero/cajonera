@@ -312,7 +312,8 @@ fn entry_for(state: &AppState, path: &Path) -> FileEntry {
         .unwrap_or_else(|| bare_entry(path, EntryKind::File))
 }
 
-fn bare_entry(path: &Path, kind: EntryKind) -> FileEntry {
+/// An entry made of a path and nothing else, for drawing it without reading the disk.
+pub(crate) fn bare_entry(path: &Path, kind: EntryKind) -> FileEntry {
     let name = path.file_name().unwrap_or(path.as_os_str()).to_os_string();
     FileEntry {
         id: 0,
@@ -382,11 +383,8 @@ pub fn add_selection(state: &mut AppState, tx: &mut Tx) {
 
 /// Copies or moves the items into the active pane's folder.
 pub fn bring_here(state: &mut AppState, kind: OpKind) {
-    let Some(target) = state
-        .workspace
-        .active_pane()
-        .map(|pane| pane.nav.current.clone())
-    else {
+    let Some(target) = state.active_folder().map(Path::to_path_buf) else {
+        state.push_toast(ToastLevel::Info, t("home.needs_folder"));
         return;
     };
     transfer(state, &target, kind);
@@ -467,11 +465,7 @@ pub fn drop_here(state: &mut AppState, drag: &FileDrag, tx: &mut Tx) {
 pub fn hover(state: &mut AppState, over: bool) {
     state.drawer.hovered = over;
     if over {
-        state.drag.pending = None;
-        state.drag.levels.clear();
-        state.drag.insert = None;
-        state.drag.target = None;
-        files_drag::sync_hover(state);
+        files_drag::leave_folders(state);
     }
 }
 

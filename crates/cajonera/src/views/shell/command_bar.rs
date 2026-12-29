@@ -342,7 +342,9 @@ pub(super) fn view(
     let sel = CommandSelection::of_pane(s, pane_id);
     let in_bookmarks = s.bookmarks.active;
     let in_trash = s.trash.open;
-    let in_virtual = in_trash || in_bookmarks;
+    // The home page has no folder either: nothing to create, paste or sort there.
+    let on_home = pane.toolbar.path.home_page;
+    let in_virtual = in_trash || in_bookmarks || on_home;
     let trash_selected = if in_trash {
         super::trash::selected_index(s)
     } else {
@@ -395,7 +397,7 @@ pub(super) fn view(
         t("command_bar.sort"),
         &icons::SORT,
         (!compact).then(|| t("command_bar.sort")),
-        !in_bookmarks,
+        !in_bookmarks && !on_home,
         compact,
         appearance,
         move |_, tx| {

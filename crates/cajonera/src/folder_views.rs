@@ -208,7 +208,7 @@ fn all_panes(s: &AppState) -> Vec<PaneId> {
         .collect()
 }
 
-/// The folder on screen. `None` while the pane shows Trash, bookmarks or a tag.
+/// The folder on screen. `None` while the pane shows Trash, bookmarks, a tag or Home.
 fn open_folder(s: &AppState) -> Option<&PaneState> {
     #[cfg(any(windows, target_os = "linux"))]
     if s.trash.open {
@@ -217,7 +217,9 @@ fn open_folder(s: &AppState) -> Option<&PaneState> {
     if s.bookmarks.active || s.tags.active_tag.is_some() {
         return None;
     }
-    s.workspace.active_pane()
+    s.workspace
+        .active_pane()
+        .filter(|pane| pane.nav.current.folder().is_some())
 }
 
 fn changed(s: &AppState, pane: &PaneState) -> bool {
@@ -235,7 +237,10 @@ fn changed(s: &AppState, pane: &PaneState) -> bool {
 
 pub fn run(s: &mut AppState, cmd: FolderViewCmd) {
     let Some(pane) = open_folder(s) else { return };
-    let (id, path, look) = (pane.id, pane.nav.current.clone(), live(s, pane));
+    let Some(path) = pane.nav.current.folder().map(Path::to_path_buf) else {
+        return;
+    };
+    let (id, look) = (pane.id, live(s, pane));
     let own = s.folder_views.library.own(&path).cloned();
     let library = &mut s.folder_views.library;
     let (stored, message) = match cmd {
@@ -277,8 +282,11 @@ pub fn run(s: &mut AppState, cmd: FolderViewCmd) {
 /// folders go back to the one they had.
 fn give_back_normal_size(s: &mut AppState, pane: PaneId) {
     let Some(pane) = s.pane(pane) else { return };
+    let Some(path) = pane.nav.current.folder() else {
+        return;
+    };
     let normal = pane.folder_view.normal;
-    let saved = s.folder_views.library.resolve(&pane.nav.current).look;
+    let saved = s.folder_views.library.resolve(path).look;
     if pane.folder_view.applied.is_none()
         && saved.is_some()
         && let Some(normal) = normal
@@ -313,7 +321,10 @@ fn library_changed(s: &mut AppState) {
     }
     for id in all_panes(s) {
         let Some(pane) = s.pane(id) else { continue };
-        let resolved = s.folder_views.library.resolve(&pane.nav.current);
+        let Some(path) = pane.nav.current.folder() else {
+            continue;
+        };
+        let resolved = s.folder_views.library.resolve(path);
         if resolved.look != pane.folder_view.applied {
             reapply(s, id, resolved);
         } else if let Some(pane) = s.pane_mut(id) {
@@ -392,7 +403,7 @@ pub fn is_saved(s: &AppState) -> bool {
 
 pub fn menu_model(s: &AppState) -> Option<MenuView> {
     let pane = open_folder(s)?;
-    let path = &pane.nav.current;
+    let path = pane.nav.current.folder()?;
     let own = s.folder_views.library.own(path);
     let own_view = own.is_some_and(|own| own.view.is_some());
     let saved = is_saved(s);

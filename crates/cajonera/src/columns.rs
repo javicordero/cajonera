@@ -322,7 +322,7 @@ impl AppState {
         self.focus_pane(pane.0, tx);
         if self
             .pane(pane)
-            .is_some_and(|shown| shown.nav.current != dir)
+            .is_some_and(|shown| shown.nav.current != *dir)
         {
             AppState::open_path(self, pane, dir.to_path_buf(), true);
         }
@@ -345,7 +345,7 @@ impl AppState {
         let Some(pane) = self.active_pane_id() else {
             return;
         };
-        if let Some(current) = self.pane(pane).map(|shown| shown.nav.current.clone()) {
+        if let Some(current) = self.active_folder().map(Path::to_path_buf) {
             self.reveal_in_columns(pane, &current, true, None, tx);
         }
     }

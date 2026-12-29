@@ -1528,6 +1528,8 @@ pub(crate) fn open_section_row_menu(
                 .target(path.clone()),
         );
     }
+    let pinned = super::home::all_pinned(s, std::slice::from_ref(&path));
+    items.push(super::home::pin_entry(pinned).target(path.clone()));
     items.extend([
         MenuItemView::separator(),
         MenuItemView::new("rename-alias", t("sidebar.rename_alias"))

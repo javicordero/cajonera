@@ -205,13 +205,7 @@ pub fn exit(s: &mut AppState) {
     }
     s.bookmarks.active = false;
     s.bookmarks.dismiss_dialog();
-    if let Some(path) = s
-        .workspace
-        .active_pane()
-        .map(|pane| pane.nav.current.display().to_string())
-    {
-        s.shell.sidebar.active = Some(path);
-    }
+    s.shell.sidebar.active = s.active_folder_row();
 }
 
 /// Open the context menu for the "All Bookmarks" row in the sidebar.
@@ -456,7 +450,7 @@ fn delete_bookmark(s: &mut AppState, id: &str) {
     }
 }
 
-fn open_bookmark_url(s: &mut AppState, url: String) {
+pub(super) fn open_bookmark_url(s: &mut AppState, url: String) {
     if s.bookmarks.open_url_job.is_some() {
         return;
     }

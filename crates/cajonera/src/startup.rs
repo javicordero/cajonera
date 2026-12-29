@@ -22,6 +22,7 @@ pub struct Launch {
     pub tags: cajonera_core::tags::TagLibrary,
     pub recents: cajonera_core::tags::RecentFolders,
     pub folder_views: cajonera_core::folder_views::LoadedFolderViews,
+    pub recent_files: cajonera_core::tags::RecentFiles,
     pub kdeconnect_available: bool,
 }
 
@@ -49,6 +50,7 @@ fn load(
     let mut tags = cajonera_core::tags::TagLibrary::with_defaults();
     let mut recents = cajonera_core::tags::RecentFolders::default();
     let mut folder_views = cajonera_core::folder_views::LoadedFolderViews::default();
+    let mut recent_files = cajonera_core::tags::RecentFiles::default();
     if let Some(paths) = &paths {
         if std::env::current_exe()
             .ok()
@@ -93,6 +95,7 @@ fn load(
         recents = cajonera_core::tags::RecentsStore::new(paths.recents_file()).load();
         folder_views =
             cajonera_core::folder_views::FolderViewStore::new(paths.folder_views_file()).load();
+        recent_files = cajonera_core::tags::RecentsStore::new(paths.recent_files_file()).load();
         match Journal::recover(paths.state_dir()) {
             Ok(journal) => recovery = Some(journal),
             Err(error) => notices.push(format!("Could not read the operation journal: {error}")),
@@ -138,6 +141,7 @@ fn load(
         tags,
         recents,
         folder_views,
+        recent_files,
         kdeconnect_available,
     })
 }
@@ -314,7 +318,7 @@ fn open_requested_folder(
     };
     if workspace
         .active_pane()
-        .is_some_and(|pane| pane.dir.path == path)
+        .is_some_and(|pane| pane.nav.current == path)
     {
         return;
     }
@@ -378,14 +382,14 @@ mod tests {
             for arg in [None, Some(PathBuf::from("--scene"))] {
                 open_requested_folder(&mut workspace, restored, arg);
                 assert_eq!(
-                    workspace.active_pane().unwrap().dir.path,
+                    workspace.active_pane().unwrap().nav.current,
                     PathBuf::from("/home")
                 );
             }
             let target = PathBuf::from("/tmp/Música #100%");
             for _ in 0..2 {
                 open_requested_folder(&mut workspace, restored, Some(target.clone()));
-                assert_eq!(workspace.active_pane().unwrap().dir.path, target);
+                assert_eq!(workspace.active_pane().unwrap().nav.current, target);
                 assert_eq!(workspace.tabs().len(), if restored { 2 } else { 1 });
             }
         }

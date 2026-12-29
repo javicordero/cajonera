@@ -70,6 +70,8 @@ pub struct BreadcrumbsView {
     pub overflow_open: bool,
     /// The editable field, when editing.
     pub editing: Option<PathEdit>,
+    /// The pane shows the home page: it has no segments, only its name.
+    pub home_page: bool,
     /// Active virtual category label when drilled into a kind in Icons view.
     pub virtual_kind: Option<String>,
     /// Whether this pane owns the keyboard.
@@ -129,6 +131,7 @@ impl BreadcrumbsView {
             max_visible: 3,
             overflow_open: false,
             editing: None,
+            home_page: false,
             virtual_kind: None,
             active_pane: true,
         }
@@ -169,6 +172,8 @@ pub fn breadcrumbs(m: &BreadcrumbsView, collapsed: bool, appearance: theme::Appe
 
     if let Some(root) = root {
         trail = trail.child(segment(root, 0, m.active_pane, appearance));
+    } else if m.home_page {
+        trail = trail.child(home_page_segment(m.active_pane, appearance));
     } else if tail.is_empty() {
         trail = trail.child(txt("/", TYPE_BODY, p.text_muted.ink()));
     }
@@ -224,6 +229,24 @@ pub fn edit_target() -> El {
 
 fn chevron(color: rune::Color) -> El {
     super::glyph(&icons::CHEVRON_RIGHT, 10.0, color)
+}
+
+fn home_page_segment(active_pane: bool, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let mut seg = row()
+        .key("crumb/home-page")
+        .h(metrics::SEGMENT)
+        .px(6.0)
+        .gap(6.0)
+        .center_y()
+        .role("text")
+        .label(t("home.title"))
+        .child(super::glyph(&icons::HOME, 14.0, p.text_primary.ink()))
+        .child(txt(t("home.title"), TYPE_BODY_MEDIUM, p.text_primary.ink()).truncate());
+    if active_pane {
+        seg = seg.border_sides([0.0, 0.0, 2.0, 0.0], p.accent.ink());
+    }
+    seg
 }
 
 fn virtual_kind_segment(label: &str, active_pane: bool, appearance: theme::Appearance) -> El {

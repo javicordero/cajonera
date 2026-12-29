@@ -139,13 +139,7 @@ pub fn exit(s: &mut AppState) {
     if s.tags.active_tag.take().is_none() {
         return;
     }
-    if let Some(path) = s
-        .workspace
-        .active_pane()
-        .map(|pane| pane.nav.current.display().to_string())
-    {
-        s.shell.sidebar.active = Some(path);
-    }
+    s.shell.sidebar.active = s.active_folder_row();
 }
 
 /// Toggle `tag_id` on each path in `paths`, persist the library, and rebuild sections.
@@ -176,6 +170,14 @@ pub fn remove_recent(s: &mut AppState, path: &Path) {
     }
     persist_recents(s);
     rebuild_sections(s);
+}
+
+/// Forget every recent folder.
+pub(super) fn clear_recents(s: &mut AppState) {
+    if s.tags.recents.clear() {
+        persist_recents(s);
+        rebuild_sections(s);
+    }
 }
 
 fn persist_tags(s: &mut AppState) {

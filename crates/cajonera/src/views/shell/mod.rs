@@ -227,6 +227,30 @@ pub enum MenuCmd {
     SortReverse(bool),
     /// Save, share or drop the view of the open folder.
     FolderView(crate::folder_views::FolderViewCmd),
+    /// Pin `target` (or the selection) to the home page, or take it off.
+    TogglePin,
+    /// Move the pin `target` one place earlier.
+    PinEarlier,
+    /// Move the pin `target` one place later.
+    PinLater,
+    /// Move the home page block named by `arg` one place up.
+    HomeBlockUp,
+    /// Move the home page block named by `arg` one place down.
+    HomeBlockDown,
+    /// Show or hide the home page block named by `arg`.
+    HomeToggleBlock,
+    /// Forget every recent folder.
+    ClearRecentFolders,
+    /// Forget every recent file.
+    ClearRecentFiles,
+    /// Forget the recent file `target`.
+    RemoveRecentFile,
+    /// Open the file `target` with its default application.
+    OpenTargetFile,
+    /// Open the saved layout at index `arg` in the active tab.
+    OpenLayout,
+    /// Open the saved layout at index `arg` in a new tab.
+    OpenLayoutInNewTab,
 }
 
 /// What a running blocking shell job was asked to do (for its completion handling).
@@ -706,6 +730,7 @@ impl ShellView {
             tabs: vec![tabs::TabView {
                 id: "home".into(),
                 title: title.clone(),
+                home: false,
                 context: None,
                 tooltip: home.map(|path| path.display().to_string()),
                 status: tabs::TabStatus::None,
@@ -814,6 +839,7 @@ mod command_bar;
 pub(crate) mod devices;
 mod drawer;
 pub mod floating_menu;
+pub(crate) mod home;
 pub(crate) mod icon_overrides;
 pub(crate) mod kdeconnect;
 pub(crate) mod keys;
@@ -835,7 +861,9 @@ pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
 }
 
 use self::path::{folder_label, path_segments};
-pub(crate) use keys::{activate_pane, focus_file_view, open_context_menu, open_folder_view_menu};
+pub(crate) use keys::{
+    activate_pane, focus_file_view, focus_new_tab, open_context_menu, open_folder_view_menu,
+};
 pub use keys::{close_breadcrumb_overflow, close_overflow};
 pub(crate) use layout::pane_drag_source;
 pub use layout::view;
@@ -3111,6 +3139,10 @@ mod tests {
                 .set_mode(cajonera_core::ViewMode::List);
             let mut rt = runtime_with(state);
             secondary_click(&mut rt, &format!("list/{}", root.join("b.txt").display()));
+            // The last items of a long menu are scrolled to.
+            let (x, y) = rt.find("menu/open").unwrap();
+            rt.wheel(x, y, -900.0);
+            let _ = rt.frame(0.5);
             rt.click("menu/properties");
             let _ = rt.frame(0.016);
             assert!(rt.state.shell.overlays.menu.is_none());
@@ -4062,7 +4094,7 @@ mod tests {
                 f.set_mode(mode);
                 state.files.insert(pane, f);
                 if let Some(ps) = state.pane_mut(pane) {
-                    ps.nav.current = dir.clone();
+                    ps.nav.current = dir.clone().into();
                     ps.view = mode;
                 }
             }
@@ -5197,7 +5229,9 @@ mod tests {
             .unwrap()
             .nav
             .current
-            .clone()
+            .folder()
+            .unwrap()
+            .to_path_buf()
     }
 
     fn side_key(rt: &Runtime<AppState>, path: &Path) -> String {

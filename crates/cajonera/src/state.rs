@@ -17,7 +17,7 @@ use cajonera_core::config::{
     ConfigFile, Paths, SESSION_DEBOUNCE, SessionRestore as ConfigSessionRestore, SessionStore,
 };
 use cajonera_core::fsops::{Journal, JournalRecovery};
-use cajonera_core::nav::{self, History};
+use cajonera_core::nav::{self, History, Location};
 use cajonera_core::session::{self, SessionRestoreMode, Workspace, snapshot_from_workspace};
 use cajonera_core::{
     Command, CoreHandle, Destination, FileEntry, FsOpRequest, Generation, GenerationSource,
@@ -373,6 +373,8 @@ pub struct AppState {
     pub bookmarks: crate::views::shell::bookmarks::BookmarksUi,
     /// Color tags library, active tag view, and recent folders state.
     pub tags: crate::views::shell::tags::TagsUi,
+    /// The home page's search fields, recent files and background work.
+    pub home_page: crate::views::shell::home::HomePage,
     /// "Throw to Trash" desktop overlay handle and pending selection.
     pub throw: crate::throw::ThrowUi,
     pub path_completion: crate::views::breadcrumbs::completion::Lookup,
@@ -630,7 +632,9 @@ impl AppState {
                 ToastLevel::Error,
                 format!("could not open {}", path.display()),
             );
+            return;
         }
+        crate::views::shell::home::record_file(self, path);
     }
 
     /// Push the toolbar query into the active pane's incremental filter.
@@ -677,8 +681,32 @@ impl AppState {
     pub fn window_title(&self) -> String {
         self.workspace.active_pane().map_or_else(
             || "Cajonera".to_owned(),
-            |pane| window_title_for_path(&pane.nav.current, self.home.as_deref()),
+            |pane| window_title_for(&pane.nav.current, self.home.as_deref()),
         )
+    }
+
+    /// The folder the active pane shows; `None` on the home page. Everything that acts on
+    /// "the current folder" starts here.
+    pub fn active_folder(&self) -> Option<&Path> {
+        self.workspace.active_pane()?.nav.current.folder()
+    }
+
+    /// Whether the active pane shows the home page.
+    pub fn on_home(&self) -> bool {
+        self.workspace
+            .active_pane()
+            .is_some_and(|pane| pane.nav.current.is_home())
+    }
+
+    /// Whether `pane` shows the home page.
+    pub fn is_home_pane(&self, pane: PaneId) -> bool {
+        self.pane(pane)
+            .is_some_and(|pane| pane.nav.current.is_home())
+    }
+
+    /// The sidebar row to mark as current: the active folder's, if it has one.
+    pub fn active_folder_row(&self) -> Option<String> {
+        self.active_folder().map(|path| path.display().to_string())
     }
 
     /// Push [`Self::window_title`] to the window when it changed, so poll
@@ -822,15 +850,45 @@ impl AppState {
         if self.histories.contains_key(&pane) {
             return;
         }
-        let current = self
-            .pane(pane)
-            .map(|pane| pane.nav.current.clone())
-            .unwrap_or_default();
-        self.histories.insert(pane, History::new(current));
+        if let Some(current) = self.pane(pane).map(|pane| pane.nav.current.clone()) {
+            self.histories.insert(pane, History::new(current));
+        }
     }
 
-    /// Start one listing generation for \`pane\` and subscribe the watcher to it.
-    pub fn start_listing(&mut self, pane: PaneId, path: PathBuf) {
+    /// Show the home page in `pane`: nothing is listed or watched, and whatever is still
+    /// arriving from the folder it showed before belongs to an old generation.
+    fn show_home(&mut self, pane: PaneId) {
+        let generation = self.generations.next();
+        self.pane_generations.insert(pane, generation);
+        self.pending_recent.remove(&pane);
+        self.deferred_network_panes.remove(&pane);
+        self.dirty_panes.remove(&pane);
+        self.files.remove(&pane);
+        if let Some(state) = self.pane_mut(pane) {
+            state.dir.generation = generation;
+            state.dir.state = ListingState::Complete;
+            state.dir.stats = Default::default();
+            state.dir.error = None;
+        }
+        if let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
+            view.toolbar.search = SearchField::default();
+        }
+        self.send(Command::WatchDir {
+            pane,
+            path: PathBuf::new(),
+        });
+        self.send(Command::RefreshVolumes);
+        crate::views::shell::home::opened(self, pane);
+        self.refresh_pane_content(pane);
+    }
+
+    /// Start one listing generation for \`pane\` and subscribe the watcher to it. On the
+    /// home page there is no folder to list: the page is shown again instead.
+    pub fn start_listing(&mut self, pane: PaneId, location: impl Into<Location>) {
+        let Location::Folder(path) = location.into() else {
+            self.show_home(pane);
+            return;
+        };
         let generation = self.generations.next();
         self.pending_recent.remove(&pane);
         let deferred_network = self.deferred_network_panes.remove(&pane);
@@ -876,7 +934,6 @@ impl AppState {
         }
 
         if let Some(state) = self.pane_mut(pane) {
-            state.dir.path = path.clone();
             state.dir.generation = generation;
             if switched || state.dir.state == ListingState::Failed {
                 state.dir.state = ListingState::Loading;
@@ -911,28 +968,29 @@ impl AppState {
     }
 
     /// Navigate one pane, pushing history when \`record\` is set.
-    pub fn open_path(&mut self, pane: PaneId, path: PathBuf, record: bool) {
+    pub fn open_path(&mut self, pane: PaneId, target: impl Into<Location>, record: bool) {
         self.bookmarks.active = false;
         self.tags.active_tag = None;
         crate::views::shell::trash::exit(self);
-        let path = nav::normalize_path(&match &self.home {
-            Some(home) => nav::expand_home(&path, home),
-            None => path,
-        });
+        let target = match (target.into(), &self.home) {
+            (Location::Folder(path), Some(home)) => nav::expand_home(&path, home).into(),
+            (target, _) => target,
+        }
+        .normalized();
         self.cancel_results();
         self.ensure_history(pane);
         if record {
             let moved = self
                 .histories
                 .get_mut(&pane)
-                .and_then(|history| history.navigate(&path, false));
+                .and_then(|history| history.navigate(&target, false));
             if moved.is_none() {
                 if self.files.get_mut(&pane).is_some_and(FilesPane::exit_kind) {
                     self.sync_shell();
                     return;
                 }
                 // Same location: refresh without touching the history stacks.
-                self.start_listing(pane, path);
+                self.start_listing(pane, target);
                 return;
             }
         }
@@ -943,9 +1001,9 @@ impl AppState {
             }
         }
         if let Some(tab) = self.workspace.active_tab_mut() {
-            tab.title = session::tab_title_for_path(&path);
+            tab.title = session::tab_title(&target);
         }
-        self.start_listing(pane, path);
+        self.start_listing(pane, target);
         self.sync_shell();
         self.session_dirty = true;
     }
@@ -960,7 +1018,9 @@ impl AppState {
         let Some(target) = self.pane(pane) else {
             return false;
         };
-        let path = target.nav.current.clone();
+        let Some(path) = target.nav.current.folder().map(Path::to_path_buf) else {
+            return false;
+        };
         let donor = self.files.iter().find_map(|(id, files)| {
             if *id == pane || !self.pane_generations.contains_key(id) {
                 return None;
@@ -1050,12 +1110,17 @@ impl AppState {
             if self.pane_generations.contains_key(&pane) {
                 continue;
             }
-            let path = self
-                .pane(pane)
-                .map(|state| state.nav.current.clone())
-                .unwrap_or_default();
+            let Some(location) = self.pane(pane).map(|state| state.nav.current.clone()) else {
+                continue;
+            };
             self.ensure_history(pane);
-            if self.startup != Startup::Ready && self.startup_deferred_paths.contains(&path) {
+            let deferred = location
+                .folder()
+                .filter(|path| {
+                    self.startup != Startup::Ready && self.startup_deferred_paths.contains(*path)
+                })
+                .map(Path::to_path_buf);
+            if let Some(path) = deferred {
                 let generation = self.generations.next();
                 self.pane_generations.insert(pane, generation);
                 self.deferred_network_panes.insert(pane);
@@ -1071,7 +1136,7 @@ impl AppState {
                 }
                 self.refresh_pane_content(pane);
             } else {
-                self.start_listing(pane, path);
+                self.start_listing(pane, location);
             }
         }
     }
@@ -1254,18 +1319,28 @@ impl AppState {
             .workspace
             .tabs()
             .iter()
-            .map(|tab| TabView {
-                id: tab.id.0.to_string(),
-                title: tab.title.clone(),
-                context: None,
-                tooltip: find_pane(&tab.root, tab.active_pane)
-                    .map(|pane| pane.nav.current.display().to_string()),
-                status: if busy.contains(&tab.id) {
-                    TabStatus::Busy
-                } else {
-                    TabStatus::None
-                },
-                closable: self.workspace.tab_count() > 1,
+            .map(|tab| {
+                let location = find_pane(&tab.root, tab.active_pane).map(|pane| &pane.nav.current);
+                let home = location.is_some_and(Location::is_home);
+                TabView {
+                    id: tab.id.0.to_string(),
+                    title: if home {
+                        t("home.title")
+                    } else {
+                        tab.title.clone()
+                    },
+                    home,
+                    context: None,
+                    tooltip: location
+                        .and_then(Location::folder)
+                        .map(|path| path.display().to_string()),
+                    status: if busy.contains(&tab.id) {
+                        TabStatus::Busy
+                    } else {
+                        TabStatus::None
+                    },
+                    closable: self.workspace.tab_count() > 1,
+                }
             })
             .collect();
         crate::views::tabs::distinguish_folders(&mut tabs);
@@ -1294,12 +1369,8 @@ impl AppState {
             self.shell.sidebar.active = Some(tag_row);
         } else if trash_open {
             self.shell.sidebar.active = Some("trash".into());
-        } else if let Some(path) = self
-            .active_pane_id()
-            .and_then(|id| self.pane(id))
-            .map(|pane| pane.nav.current.display().to_string())
-        {
-            self.shell.sidebar.active = Some(path);
+        } else {
+            self.shell.sidebar.active = self.active_folder_row();
         }
     }
 
@@ -1332,7 +1403,12 @@ impl AppState {
             .get(&pane.id)
             .and_then(FilesPane::active_kind)
             .map(crate::views::files::FileKind::label);
-        let mut crumb_segments = segments(&pane.nav.current, self.home.as_deref());
+        let mut crumb_segments = pane
+            .nav
+            .current
+            .folder()
+            .map(|path| segments(path, self.home.as_deref()))
+            .unwrap_or_default();
         if virtual_kind.is_some()
             && let Some(last) = crumb_segments.last_mut()
         {
@@ -1351,6 +1427,7 @@ impl AppState {
                 up: virtual_kind.is_some() || pane.nav.current.parent().is_some(),
                 path: BreadcrumbsView {
                     segments: crumb_segments,
+                    home_page: pane.nav.current.is_home(),
                     overflow_open: crumb_overflow,
                     editing,
                     virtual_kind,
@@ -1392,7 +1469,12 @@ impl AppState {
             ListingState::Loading => ListingUi::Loading,
             ListingState::Streaming | ListingState::Complete => ListingUi::Ready,
             ListingState::Failed => ListingUi::Failed {
-                path: state.nav.current.clone(),
+                path: state
+                    .nav
+                    .current
+                    .folder()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default(),
                 reason: error.clone().unwrap_or_default(),
             },
         };
@@ -1461,11 +1543,8 @@ impl AppState {
             self.clear_search();
             return;
         }
-        let Some(root) = self
-            .active_pane_id()
-            .and_then(|id| self.pane(id))
-            .map(|pane| pane.nav.current.clone())
-        else {
+        // The home page has no folder to search in.
+        let Some(root) = self.active_folder().map(Path::to_path_buf) else {
             return;
         };
         self.next_search = self.next_search.saturating_add(1);
@@ -1974,10 +2053,7 @@ impl AppState {
             self.set_status(t("ops.nothing_to_paste"));
             return None;
         }
-        let directory = self
-            .active_pane_id()
-            .and_then(|pane| self.pane(pane))
-            .map(|pane| pane.nav.current.clone())?;
+        let directory = self.current_folder_for_op()?;
         let request = paste_request(&self.clipboard, directory)?;
         let cut = self.clipboard.cut;
         let id = self.run_op(request)?;
@@ -2005,7 +2081,7 @@ impl AppState {
         let Some(pane_id) = self.active_pane_id() else {
             return;
         };
-        let Some(directory) = self.pane(pane_id).map(|pane| pane.nav.current.clone()) else {
+        let Some(directory) = self.active_folder().map(Path::to_path_buf) else {
             return;
         };
         let overlay = match self.throw.overlay.clone() {
@@ -2184,7 +2260,7 @@ impl AppState {
             self.push_toast(ToastLevel::Warning, t("ops.selection_changed"));
             return None;
         }
-        let directory = self.workspace.active_pane()?.nav.current.clone();
+        let directory = self.active_folder()?.to_path_buf();
         self.run_op(selection_request(OpKind::Delete, sources, directory)?)
     }
 
@@ -2193,10 +2269,7 @@ impl AppState {
         if sources.is_empty() {
             return None;
         }
-        let directory = self
-            .active_pane_id()
-            .and_then(|pane| self.pane(pane))
-            .map(|pane| pane.nav.current.clone())?;
+        let directory = self.active_folder()?.to_path_buf();
         self.run_op(selection_request(kind, sources, directory)?)
     }
 
@@ -2223,16 +2296,23 @@ impl AppState {
         self.create_entry(name, OpKind::CreateFile)
     }
 
+    /// The folder an operation of the active pane writes to. The home page has none, and
+    /// says so instead of doing nothing.
+    fn current_folder_for_op(&mut self) -> Option<PathBuf> {
+        let folder = self.active_folder().map(Path::to_path_buf);
+        if folder.is_none() && self.on_home() {
+            self.push_toast(ToastLevel::Info, t("home.needs_folder"));
+        }
+        folder
+    }
+
     fn create_entry(&mut self, name: &str, kind: OpKind) -> Option<u64> {
         let name = name.trim();
         if !valid_entry_name(name) {
             self.set_status(t_args("ops.invalid_name", &[("name", name.to_owned())]));
             return None;
         }
-        let directory = self
-            .active_pane_id()
-            .and_then(|pane| self.pane(pane))
-            .map(|pane| pane.nav.current.clone())?;
+        let directory = self.current_folder_for_op()?;
         self.run_op(create_request(&directory, name, kind)?)
     }
 
@@ -2455,8 +2535,13 @@ impl AppState {
     }
 
     pub fn navigate(&mut self, path: String) {
+        self.navigate_to(PathBuf::from(path));
+    }
+
+    /// Open a folder the user chose in the active pane; it is remembered as recent once
+    /// it lists.
+    pub fn navigate_to(&mut self, dir: PathBuf) {
         crate::views::shell::tags::exit(self);
-        let dir = PathBuf::from(&path);
         if let Some(pane) = self.active_pane_id() {
             self.open_path(pane, dir.clone(), true);
             if let Some(generation) = self.pane_generations.get(&pane).copied() {
@@ -2474,8 +2559,8 @@ impl AppState {
         };
         self.ensure_history(pane);
         let target = self.histories.get_mut(&pane).and_then(History::back);
-        if let Some(path) = target {
-            self.open_path(pane, path, false);
+        if let Some(location) = target {
+            self.open_path(pane, location, false);
         }
     }
 
@@ -2485,8 +2570,8 @@ impl AppState {
         };
         self.ensure_history(pane);
         let target = self.histories.get_mut(&pane).and_then(History::forward);
-        if let Some(path) = target {
-            self.open_path(pane, path, false);
+        if let Some(location) = target {
+            self.open_path(pane, location, false);
         }
     }
 
@@ -2497,12 +2582,7 @@ impl AppState {
         let Some(pane) = self.active_pane_id() else {
             return;
         };
-        let current = match self.pane(pane) {
-            Some(state) => state.nav.current.clone(),
-            None => return,
-        };
-        if let Some(parent) = current.parent() {
-            let parent = parent.to_path_buf();
+        if let Some(parent) = self.pane(pane).and_then(|state| state.nav.current.parent()) {
             self.open_path(pane, parent, true);
         }
     }
@@ -2515,32 +2595,47 @@ impl AppState {
         let Some(pane) = self.active_pane_id() else {
             return;
         };
-        let path = match self.pane(pane) {
-            Some(state) => state.nav.current.clone(),
-            None => return,
+        let Some(location) = self.pane(pane).map(|state| state.nav.current.clone()) else {
+            return;
         };
-        self.folder_sizes.changed(&path);
-        self.folder_highlights.invalidate_pane(pane);
-        self.start_listing(pane, path);
+        if let Some(path) = location.folder() {
+            self.folder_sizes.changed(path);
+            self.folder_highlights.invalidate_pane(pane);
+        }
+        self.start_listing(pane, location);
     }
 
+    /// Open the home page in the active pane.
+    pub fn go_home_page(&mut self) {
+        self.exit_virtual_views();
+        if let Some(pane) = self.active_pane_id() {
+            self.open_path(pane, Location::Home, true);
+        }
+    }
+
+    /// Open a tab where `home.new_tab` says: the home page unless the user chose the
+    /// current folder or another one.
     pub fn new_tab(&mut self) {
         self.exit_virtual_views();
-        let path = self
-            .active_pane_id()
-            .and_then(|id| self.pane(id))
-            .map(|pane| pane.nav.current.clone())
-            .or_else(|| self.home.clone())
-            .unwrap_or_default();
+        let current = self.workspace.active_pane().map(|pane| &pane.nav.current);
+        let location = self.home_config().new_tab_location(current);
         let view = self
             .active_pane_id()
             .and_then(|id| self.pane(id))
             .map(|pane| pane.normal_view().0)
             .unwrap_or(ViewMode::Details);
-        self.workspace.open_tab(&path, view);
+        self.workspace.open_tab(location, view);
         self.mark_session_dirty();
         self.sync_shell();
         self.activate_visible_panes();
+    }
+
+    /// `[home]`, or its defaults while there is no configuration.
+    pub fn home_config(&self) -> std::borrow::Cow<'_, cajonera_core::config::HomeConfig> {
+        match &self.config {
+            Some(file) => std::borrow::Cow::Borrowed(&file.config().home),
+            None => std::borrow::Cow::Owned(Default::default()),
+        }
     }
 
     /// Leave the virtual Bookmarks, Tags and Trash views so the active file pane
@@ -3025,7 +3120,10 @@ impl AppState {
             || PathBuf::from(&text),
             |home| nav::expand_home(Path::new(&text), home),
         );
-        let path = nav::normalize_path(&pane.nav.current.join(path));
+        // A relative path hangs from the folder shown, or from the personal folder on the
+        // home page.
+        let base = pane.nav.current.folder().or(self.home.as_deref());
+        let path = nav::normalize_path(&base.map_or(path.clone(), |base| base.join(&path)));
         let id = pane.id;
         match rune::task::spawn_reply("validate-path", self.wake.clone(), move || {
             let error = match path.metadata() {
@@ -3553,14 +3651,16 @@ fn content_state(state: &ListingState, has_rows: bool) -> PaneLoadState {
     }
 }
 
-/// OS window title for a folder: its label plus the product name, so
-/// Alt-Tab and the taskbar name the open folder. Home reuses the sidebar's
-/// home label; the root keeps `/`, as the path bar shows it.
-fn window_title_for_path(path: &Path, home: Option<&Path>) -> String {
-    let label = if home.is_some_and(|home| nav::same_location(path, home)) {
-        t("nav.sidebar.home")
-    } else {
-        session::tab_title_for_path(path)
+/// OS window title for a location: its label plus the product name, so
+/// Alt-Tab and the taskbar name the open folder. The root keeps `/`, as the path bar
+/// shows it.
+fn window_title_for(location: &Location, home: Option<&Path>) -> String {
+    let label = match location {
+        Location::Home => t("home.title"),
+        Location::Folder(path) if home.is_some_and(|home| nav::same_location(path, home)) => {
+            t("nav.home")
+        }
+        Location::Folder(path) => session::tab_title_for_path(path),
     };
     if label.is_empty() {
         "Cajonera".to_owned()
@@ -3780,8 +3880,10 @@ mod tests {
         let (mut state, pane) = state_with_pane(Path::new("/home/user/Documents/docs"));
         state.home = Some(PathBuf::from("/home/user"));
         assert_eq!(state.window_title(), format!("docs — {prd}"));
-        // Home itself reuses the sidebar's home label.
+        // The personal folder and the home page have names of their own.
         state.open_path(pane, PathBuf::from("/home/user"), true);
+        assert_eq!(state.window_title(), format!("Home Folder — {prd}"));
+        state.open_path(pane, Location::Home, true);
         assert_eq!(state.window_title(), format!("Home — {prd}"));
         // The root keeps the path-bar label.
         let root = std::env::current_dir()

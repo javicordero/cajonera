@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 
 use super::*;
 use cajonera_core::config::{
-    Appearance as AppearanceConfig, Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, OPACITY_MAX,
-    OPACITY_MIN, Theme,
+    Appearance as AppearanceConfig, Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, NewTab,
+    OPACITY_MAX, OPACITY_MIN, Theme,
 };
 use rune::{Phase, Pixels, SurfaceFit};
 
@@ -370,7 +370,13 @@ fn save(s: &mut AppState, tx: &mut Tx) {
         return;
     };
     let appearance = Box::new(draft.appearance.clone());
-    file.set((**draft).clone());
+    let mut next = (**draft).clone();
+    // The page itself changes these, also while this window is open.
+    let home = &file.config().home;
+    next.home.blocks.clone_from(&home.blocks);
+    next.home.hidden.clone_from(&home.hidden);
+    next.home.pins.clone_from(&home.pins);
+    file.set(next);
     match rune::task::spawn_reply("save-settings", s.wake.clone(), move || {
         file.save().map_err(|e| e.to_string())?;
         Ok(file)
@@ -384,6 +390,11 @@ fn save(s: &mut AppState, tx: &mut Tx) {
         }
         Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
     }
+}
+
+#[cfg(test)]
+pub(super) fn save_for_tests(s: &mut AppState, tx: &mut Tx) {
+    save(s, tx);
 }
 
 pub fn settle(s: &mut AppState) -> bool {
@@ -464,6 +475,34 @@ fn theme_index(theme: Theme) -> usize {
         Theme::DarkLegacy => 4,
         Theme::LightRose => 5,
     }
+}
+
+/// Choose what a new tab opens. "Another folder" asks for one; without an answer the
+/// setting stays as it was.
+fn pick_new_tab(s: &mut AppState, tx: &mut Tx, index: usize) {
+    if let Some(choice) = NewTab::ALL.get(index).copied()
+        && choice != NewTab::Folder
+    {
+        if let Some(Panel::Settings { config: d, .. }) = &mut s.shell.overlays.preferences {
+            d.home.new_tab = choice;
+        }
+        return;
+    }
+    let options = rune::FileDialogOptions {
+        title: t("settings.new_tab"),
+        directory: s.home.clone(),
+        ..Default::default()
+    };
+    tx.open_folder(options, |s: &mut AppState, result, _| match result {
+        Ok(Some(path)) => {
+            if let Some(Panel::Settings { config: d, .. }) = &mut s.shell.overlays.preferences {
+                d.home.new_tab = NewTab::Folder;
+                d.home.new_tab_folder = Some(path);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
+    });
 }
 
 fn pick_backdrop_image(s: &mut AppState, tx: &mut Tx) {
@@ -571,7 +610,10 @@ fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
     let mut body = look.group(title).key("preferences/shortcuts").py(4.);
     for (key, chord) in [
         ("app.settings", "Ctrl+,"),
+        ("tabs.new", "Ctrl+T"),
         ("tabs.reopen", "Ctrl+Alt+W"),
+        ("home.title", "Alt+Shift+Home"),
+        ("nav.home", "Alt+Home"),
         ("panes.split", "F3"),
         ("panes.focus_pane", "Alt+1..4"),
         ("layouts.split_right", "Alt+Shift+→"),
@@ -1113,13 +1155,53 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         theme_index(c.appearance.theme),
                         pick_theme_choice,
                     );
+                    let new_tab_title = t("settings.new_tab");
+                    let folder = match (c.home.new_tab, &c.home.new_tab_folder) {
+                        (NewTab::Folder, Some(path)) => t_args(
+                            "settings.new_tab.folder_named",
+                            &[("name", folder_label(path))],
+                        ),
+                        _ => t("settings.new_tab.folder"),
+                    };
+                    let new_tab_select = form.select_tx(
+                        "settings-new-tab",
+                        &new_tab_title,
+                        &[
+                            &t("settings.new_tab.home"),
+                            &t("settings.new_tab.current"),
+                            &folder,
+                        ],
+                        NewTab::ALL
+                            .iter()
+                            .position(|choice| *choice == c.home.new_tab)
+                            .unwrap_or_default(),
+                        |s, i, tx| pick_new_tab(s, tx, i),
+                    );
+                    let recent_title = t("settings.recent_files");
+                    let mut clear_recent = look
+                        .button(&t("settings.recent_files.clear"), false)
+                        .key("settings.recent_files.clear");
+                    clear_recent = if super::home::has_recent_files(s) {
+                        clear_recent.on_press(|s: &mut AppState, _: &mut Tx| {
+                            super::home::clear_recent_files(s);
+                        })
+                    } else {
+                        clear_recent
+                            .disabled(true)
+                            .focusable(false)
+                            .opacity(theme::OPACITY_MUTED)
+                    };
                     let general = look
                         .group(&section_title)
                         .key("preferences/general")
                         .py(4.)
                         .child(look.row(&lang_label, lang_select))
                         .child(rune_settings::divider(look.border))
-                        .child(look.row(&theme_title, theme_select));
+                        .child(look.row(&theme_title, theme_select))
+                        .child(rune_settings::divider(look.border))
+                        .child(look.row(&new_tab_title, new_tab_select))
+                        .child(rune_settings::divider(look.border))
+                        .child(look.row(&recent_title, clear_recent));
                     col()
                         .w_full()
                         .gap(14.)

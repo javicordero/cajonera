@@ -404,7 +404,7 @@ impl ClosedTab {
         &self.snapshot.title
     }
 
-    /// Active pane path of the closed tab, if it has one.
+    /// Active pane path of the closed tab, if it has one. The home page has none.
     pub fn active_path(&self) -> Option<&Path> {
         let mut paths = Vec::new();
         collect_snapshot_paths(&self.snapshot.root, &mut paths);
@@ -412,6 +412,7 @@ impl ClosedTab {
             .get(self.snapshot.active_pane)
             .or_else(|| paths.first())
             .copied()
+            .filter(|path| !path.as_os_str().is_empty())
     }
 }
 
@@ -1451,6 +1452,19 @@ mod tests {
             vec![p3, p2]
         );
         assert_eq!(workspace.active_tab().unwrap().active_pane, p2);
+    }
+
+    #[test]
+    fn a_closed_home_page_reopens_as_the_home_page() {
+        let home = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::new();
+        workspace.open_tab(home.path(), ViewMode::List);
+        workspace.open_tab(Location::Home, ViewMode::List);
+        workspace.close_tab(1);
+        assert_eq!(workspace.closed_tabs()[0].active_path(), None);
+        let (_, issues) = workspace.reopen_closed_tab(home.path()).unwrap();
+        assert!(issues.is_empty());
+        assert_eq!(workspace.active_pane().unwrap().nav.current, Location::Home);
     }
 
     #[test]

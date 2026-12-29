@@ -7,6 +7,9 @@ use rune::PointerButton;
 /// Root focus key of the active file view, so closing a transient hands focus back
 /// to the listing instead of nowhere.
 pub(super) fn file_view_key(s: &AppState) -> String {
+    if let Some(pane) = s.active_pane_id().filter(|pane| s.is_home_pane(*pane)) {
+        return home::search_key(pane.0);
+    }
     let key = match s.files_pane().map(|files| files.mode()) {
         // The current column is the List view.
         Some(cajonera_core::ViewMode::List | cajonera_core::ViewMode::Columns) => "files/list",
@@ -41,6 +44,10 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
         return false;
     }
     if tx.focus_within("toolbar/search") || tx.focus_within("path-field") {
+        return false;
+    }
+    // The home page has no listing, selection or folder to act on.
+    if home::showing(s) {
         return false;
     }
     match s.shell.active_toolbar() {
@@ -79,6 +86,10 @@ pub(crate) fn open_folder_view_menu(
 /// Open the context menu at a window point (None anchors it top right).
 pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx: &mut Tx) {
     s.throw.source = None;
+    if home::showing(s) {
+        home::context_menu(s, point, tx);
+        return;
+    }
     let menu = context_menu_model(s);
     if let Some(first) = menu.items.iter().find(|item| item.enabled) {
         tx.focus_when_shown(format!("menu/{}", first.key), true);
@@ -384,6 +395,10 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     if single && cursor_dir {
         items.push(find_duplicates_entry());
     }
+    items.push(home::pin_entry(home::all_pinned(
+        s,
+        &s.selection_in_order(),
+    )));
     if cursor_dir {
         if let Some(cursor_path) = cursor.as_deref() {
             for section in super::sidebar_sections::sections_of(s) {
@@ -587,7 +602,7 @@ fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
 
 fn paste_files(s: &mut AppState, tx: &mut Tx) {
     let Some(id) = s.active_pane_id() else { return };
-    let Some(dest) = s.pane(id).map(|p| p.nav.current.clone()) else {
+    let Some(dest) = s.active_folder().map(Path::to_path_buf) else {
         return;
     };
     let generation = s.clipboard_revision;
@@ -771,10 +786,11 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::FindDuplicates => {
             let folder = match target {
                 Some(path) => Some(path.to_path_buf()),
-                None => s.selection_in_order().into_iter().next().or_else(|| {
-                    let pane = s.workspace.active_pane()?;
-                    Some(pane.nav.current.clone())
-                }),
+                None => s
+                    .selection_in_order()
+                    .into_iter()
+                    .next()
+                    .or_else(|| s.active_folder().map(Path::to_path_buf)),
             };
             if let Some(folder) = folder {
                 super::clean::duplicates::open_in(s, folder);
@@ -908,9 +924,9 @@ pub(super) fn run_menu_cmd_on(
                 None => {
                     let mut paths = s.selection_in_order();
                     if paths.is_empty()
-                        && let Some(pane) = s.workspace.active_pane()
+                        && let Some(folder) = s.active_folder()
                     {
-                        paths.push(pane.nav.current.clone());
+                        paths.push(folder.to_path_buf());
                     }
                     paths
                 }
@@ -1049,6 +1065,18 @@ pub(super) fn run_menu_cmd_on(
             open_folder_view_menu(s, point, file_view_key(s), tx);
         }
         MenuCmd::FolderView(cmd) => crate::folder_views::run(s, cmd),
+        MenuCmd::TogglePin
+        | MenuCmd::PinEarlier
+        | MenuCmd::PinLater
+        | MenuCmd::HomeBlockUp
+        | MenuCmd::HomeBlockDown
+        | MenuCmd::HomeToggleBlock
+        | MenuCmd::ClearRecentFolders
+        | MenuCmd::ClearRecentFiles
+        | MenuCmd::RemoveRecentFile
+        | MenuCmd::OpenTargetFile
+        | MenuCmd::OpenLayout
+        | MenuCmd::OpenLayoutInNewTab => home::run_menu_cmd(s, cmd, target, arg, tx),
         MenuCmd::ToggleCalculateFolderSizes => {
             if s.folder_sizes.calculating_all() {
                 s.folder_sizes.cancel_all();
@@ -1370,10 +1398,7 @@ pub(super) fn open_terminal(s: &mut AppState) {
 /// Detection (scanning `PATH`), optional target stat, and process spawning run
 /// off the UI thread so the Rune thread never blocks on filesystem I/O.
 pub(super) fn open_terminal_at(s: &mut AppState, target: Option<&Path>) {
-    let pane_dir = s
-        .active_pane_id()
-        .and_then(|pane| s.pane(pane))
-        .map(|pane| pane.nav.current.clone());
+    let pane_dir = s.active_folder().map(Path::to_path_buf);
     let resolved = match target {
         Some(path) => match s.entry_kind(path) {
             Some(kind) if kind.is_dir() => Some((path.to_path_buf(), false)),
@@ -1631,7 +1656,8 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         }
     }
     // Before the Alt+arrow history bindings, which ignore Shift.
-    if layout_chord(state, ev, tx) || undo::shortcut(state, ev, tx) {
+    if layout_chord(state, ev, tx) || undo::shortcut(state, ev, tx) || home::shortcut(state, ev, tx)
+    {
         return true;
     }
     let mods = ev.mods;
@@ -1678,6 +1704,11 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             state.reload();
             true
         }
+        Key::Home if mods.alt && mods.shift => {
+            state.go_home_page();
+            focus_file_view(state, tx);
+            true
+        }
         Key::Home if mods.alt => {
             if let (Some(pane), Some(home)) = (state.active_pane_id(), state.home.clone()) {
                 state.open_path(pane, home, true);
@@ -1707,7 +1738,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         }
         Key::Command('t') if mods.cmd && !mods.shift => {
             state.new_tab();
-            focus_active_tab(state, tx);
+            focus_new_tab(state, tx);
             true
         }
         Key::Command('w') if mods.cmd && mods.alt && !mods.shift => {
@@ -1905,6 +1936,15 @@ pub(super) fn activate_tab_index(state: &mut AppState, index: usize, tx: &mut Tx
         if let Some(id) = state.shell.tabs.tabs.get(index).map(|tab| tab.id.clone()) {
             tx.focus(format!("tab/{id}"), false);
         }
+    }
+}
+
+/// Focus a tab that was just opened: the search field on the home page, else the tab.
+pub(crate) fn focus_new_tab(state: &AppState, tx: &mut Tx) {
+    if state.on_home() {
+        tx.focus_when_shown(file_view_key(state), true);
+    } else {
+        focus_active_tab(state, tx);
     }
 }
 

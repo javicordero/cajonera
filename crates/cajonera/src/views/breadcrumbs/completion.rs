@@ -69,6 +69,12 @@ fn scan(base: &Path, text: &str, home: Option<&Path>) -> Suggestions {
     result
 }
 
+/// Folders that continue `text`, as `(name, whole text)`. Reads the disk: call it from a
+/// worker.
+pub(crate) fn folders(home: &Path, text: &str) -> Vec<(String, String)> {
+    scan(home, text, Some(home)).rows
+}
+
 fn editor(s: &mut AppState) -> Option<&mut PathEdit> {
     s.shell.active_toolbar_mut()?.path.editing.as_mut()
 }
@@ -84,9 +90,13 @@ pub(super) fn request(s: &mut AppState) {
     let Some(pane) = s.workspace.active_pane() else {
         return;
     };
+    // The home page has no folder: a relative path hangs from the personal one.
+    let Some(base) = pane.nav.current.folder().or(s.home.as_deref()) else {
+        return;
+    };
     s.path_completion.pending = Some(Query {
         pane: pane.id,
-        base: pane.nav.current.clone(),
+        base: base.to_path_buf(),
         text,
         home: s.home.clone(),
     });
@@ -124,9 +134,10 @@ pub(crate) fn poll(s: &mut AppState) -> bool {
         return false;
     }
     if let Ok((query, suggestions)) = reply
-        && s.workspace
-            .active_pane()
-            .is_some_and(|p| p.id == query.pane && p.nav.current == query.base)
+        && s.workspace.active_pane().is_some_and(|p| {
+            p.id == query.pane
+                && p.nav.current.folder().or(s.home.as_deref()) == Some(query.base.as_path())
+        })
         && let Some(edit) = editor(s)
         && edit.text.text == query.text
     {

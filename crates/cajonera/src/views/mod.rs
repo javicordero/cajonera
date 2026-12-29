@@ -479,6 +479,11 @@ pub mod icons {
         r#"<path d="M3.8 13.9V3.6Q3.8 2 5.4 2H10.6Q12.2 2 12.2 3.6V13.9L8 11ZM6.5 5.2H9.5" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
+        PIN,
+        "cajonera-pin",
+        r#"<path d="M5.6 2h4.8l-.6 4.2 2.4 2.5v1.1H3.8V8.7l2.4-2.5ZM8 9.8V14" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
         EXTERNAL_LINK,
         "external-link",
         r#"<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1H7" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#

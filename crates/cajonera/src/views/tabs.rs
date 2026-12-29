@@ -34,6 +34,8 @@ pub struct TabView {
     pub id: String,
     /// Folder name of the active pane.
     pub title: String,
+    /// The active pane shows the home page.
+    pub home: bool,
     /// Shortest distinguishing parent path for repeated folder names.
     pub context: Option<String>,
     /// Full path shown as a tooltip.
@@ -185,9 +187,7 @@ pub fn tab_strip(
         false,
         |s, tx| {
             s.new_tab();
-            if let Some(id) = s.shell.active_tab().map(|tab| tab.id.clone()) {
-                tx.focus(format!("tab/{id}"), false);
-            }
+            super::shell::focus_new_tab(s, tx);
         },
     )
     .key("tabs/new");
@@ -386,7 +386,9 @@ fn tab_item(
 
     item = item
         .child(super::glyph(
-            if active {
+            if tab.home {
+                &icons::HOME
+            } else if active {
                 &icons::FOLDER_SOLID
             } else {
                 &icons::FOLDER

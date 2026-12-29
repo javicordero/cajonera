@@ -23,6 +23,9 @@
 //!   inside it, changed but not saved;
 //! - `preferences-files` (and `-light`) the Files tab of Settings;
 //! - `toasts` (and `-light`) a long warning, an error and a success with Undo;
+//! - `home` (and `-light`, `-first-run`, `-search`, `-split`) the home page with sample
+//!   pins, layouts, recent items, disks and tags. The page adapts to its pane:
+//!   `--size 640x900` shows it in a narrow window;
 //! - `drawer` (and `-light`) the `files` scene with seven items in the
 //!   drawer, one of them missing, folded and unfolded.
 
@@ -46,6 +49,11 @@ pub const ALL: &[Scene] = &[
     ("files", files),
     ("large", large),
     ("error", error),
+    ("home", home),
+    ("home-light", home_light),
+    ("home-first-run", home_first_run),
+    ("home-search", home_search),
+    ("home-split", home_split),
     ("files-light", files_light),
     ("search-categorized", search_categorized),
     ("search-categorized-light", search_categorized_light),
@@ -124,9 +132,8 @@ fn mount(
         return;
     };
     let path = state
-        .workspace
-        .active_pane()
-        .map(|pane| pane.nav.current.clone())
+        .active_folder()
+        .map(Path::to_path_buf)
         .unwrap_or_default();
     if let Some(pane_state) = state.pane_mut(pane) {
         pane_state.dir.state = listing;
@@ -279,6 +286,194 @@ fn error(state: &mut AppState) {
     );
 }
 
+/// Show the home page in the active pane without asking the disk for anything.
+fn show_home_page(state: &mut AppState) {
+    let pane = state.workspace.active_pane().map(|pane| pane.id);
+    let generation = state.generations.next();
+    state
+        .workspace
+        .navigate_active_pane(cajonera_core::nav::Location::Home, generation);
+    if let Some(pane) = pane {
+        state.files.remove(&pane);
+        state.refresh_pane_content(pane);
+    }
+    state.sync_shell();
+}
+
+fn home_places(state: &mut AppState, root: &Path) {
+    use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
+    let disk = |id: &str, label: &str, free: u64, used: f32| SidebarRowView {
+        id: id.into(),
+        label: label.into(),
+        glyph: SidebarGlyph::Drive,
+        detail: Some(crate::i18n::size(free)),
+        capacity_ratio: Some(used),
+        ..Default::default()
+    };
+    let share = |label: &str, disabled: bool| SidebarRowView {
+        id: root.join(label).display().to_string(),
+        label: label.into(),
+        glyph: SidebarGlyph::Network,
+        disabled,
+        detail: disabled.then(|| crate::i18n::t("nav.network.inactive")),
+        ..Default::default()
+    };
+    for (id, title, rows) in [
+        (
+            "devices",
+            "nav.sidebar.devices",
+            vec![
+                disk("/", "System", 128 << 30, 0.72),
+                disk("/media/backup", "Backup", 41 << 30, 0.95),
+            ],
+        ),
+        (
+            "network",
+            "nav.sidebar.network",
+            vec![share("team", false), share("archive", true)],
+        ),
+    ] {
+        state.shell.sidebar.sections.push(SidebarSectionView {
+            id: id.into(),
+            title: crate::i18n::t(title),
+            rows,
+            ..Default::default()
+        });
+    }
+}
+
+/// The home page after some use. Every item is made up and nothing is read from disk.
+fn home_with(state: &mut AppState, appearance: Appearance) {
+    use cajonera_core::config::{ConfigFile, SavedLayout, SavedLayoutNode};
+    use cajonera_core::{SplitAxis, tags};
+
+    let root = fixture("home");
+    reset(state, &root, appearance);
+    let mut file = ConfigFile::from_source(root.join("config.toml"), "");
+    let config = file.config_mut();
+    for (name, folder) in [
+        ("Projects", true),
+        ("Budget 2026.xlsx", false),
+        ("Photos", true),
+        ("Trip to the coast.pdf", false),
+        ("Notes.md", false),
+        ("Music", true),
+    ] {
+        config.home.pin(&root.join(name), folder, None);
+    }
+    config.sidebar.ensure_default_sections("Favorites");
+    for name in ["Projects", "Photos"] {
+        config.sidebar.add_path("favorites", &root.join(name));
+    }
+    let leaf = |name: &str| SavedLayoutNode::Leaf {
+        path: root.join(name),
+    };
+    let split = |first, second| SavedLayoutNode::Split {
+        axis: SplitAxis::Vertical,
+        ratio: 0.5,
+        first: Box::new(first),
+        second: Box::new(second),
+    };
+    config.layouts = vec![
+        SavedLayout {
+            name: "Development".into(),
+            root: split(leaf("src"), split(leaf("docs"), leaf("assets"))),
+        },
+        SavedLayout {
+            name: "Sort photos".into(),
+            root: split(leaf("Camera"), leaf("Photos")),
+        },
+    ];
+    state.config = Some(file);
+    let mut folders = tags::RecentFolders::default();
+    for name in ["Invoices", "Downloads", "Projects/website", "Photos/2026"] {
+        folders.record(&root.join(name));
+    }
+    let mut files = tags::RecentFiles::default();
+    for name in ["Downloads/ticket.pdf", "Photos/2026/beach.jpg", "Notes.md"] {
+        files.record(&root.join(name));
+    }
+    crate::views::shell::tags::install(state, tags::TagLibrary::with_defaults(), folders);
+    crate::views::shell::home::install(state, files);
+    home_places(state, &root);
+    crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
+    crate::views::shell::bookmarks::install(
+        state,
+        cajonera_core::bookmarks::BookmarkLibrary::starter(),
+    );
+    show_home_page(state);
+}
+
+fn home(state: &mut AppState) {
+    home_with(state, Appearance::Dark);
+}
+
+fn home_light(state: &mut AppState) {
+    home_with(state, Appearance::Light);
+}
+
+/// The first launch: no pins, recent items or saved layouts yet.
+fn home_first_run(state: &mut AppState) {
+    use cajonera_core::tags;
+    let root = fixture("home-first-run");
+    reset(state, &root, Appearance::Dark);
+    state.config = Some(cajonera_core::config::ConfigFile::from_source(
+        root.join("config.toml"),
+        "",
+    ));
+    crate::views::shell::tags::install(
+        state,
+        tags::TagLibrary::with_defaults(),
+        tags::RecentFolders::default(),
+    );
+    home_places(state, &root);
+    crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
+    show_home_page(state);
+}
+
+/// Results while typing in the page's field.
+fn home_search(state: &mut AppState) {
+    home_with(state, Appearance::Dark);
+    if let Some(pane) = state.active_pane_id() {
+        crate::views::shell::home::type_text(state, pane, "pho");
+    }
+}
+
+/// The page beside a folder: each pane has its own location.
+fn home_split(state: &mut AppState) {
+    home_with(state, Appearance::Dark);
+    let Some(root) = state.home.clone() else {
+        return;
+    };
+    let folder = root.join("Projects");
+    let _ = state.workspace.split_active(
+        cajonera_core::SplitAxis::Vertical,
+        0.5,
+        &folder,
+        ViewMode::Details,
+    );
+    let entries = ["website", "logo.svg", "plan.md"]
+        .iter()
+        .enumerate()
+        .map(|(id, name)| {
+            let folder = !name.contains('.');
+            let kind = if folder {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            };
+            entry(
+                id as u32,
+                root.join("Projects").join(name),
+                kind,
+                Some(4096),
+            )
+        })
+        .collect();
+    state.sync_shell();
+    mount(state, entries, ListingState::Complete, None);
+}
+
 fn preferences(state: &mut AppState) {
     files(state);
     crate::views::shell::preferences::open(state, true);
@@ -325,7 +520,7 @@ fn folder_view_inherited_light(state: &mut AppState) {
     let Some((pane, root)) = state
         .workspace
         .active_pane()
-        .map(|pane| (pane.id, pane.nav.current.clone()))
+        .and_then(|pane| Some((pane.id, pane.nav.current.folder()?.to_path_buf())))
     else {
         return;
     };
@@ -473,8 +668,7 @@ fn multipane_setup(
     for (idx, pane_id) in leaves.iter().enumerate() {
         let (ref dir, ref entries) = dirs[idx % dirs.len()];
         if let Some(pane) = state.pane_mut(*pane_id) {
-            pane.nav.current = dir.clone();
-            pane.dir.path = dir.clone();
+            pane.nav.current = dir.into();
             pane.dir.state = ListingState::Complete;
         }
         let mut files = FilesPane::new(appearance);
@@ -691,9 +885,8 @@ fn search_categorized_with(state: &mut AppState, appearance: Appearance) {
 
     files_with(state, appearance);
     let root = state
-        .workspace
-        .active_pane()
-        .map(|pane| pane.nav.current.clone())
+        .active_folder()
+        .map(Path::to_path_buf)
         .unwrap_or_else(|| fixture("files"));
     state.recursive_search = true;
     if let Some(bar) = state.shell.active_toolbar_mut() {
