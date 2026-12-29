@@ -67,6 +67,12 @@ impl Paths {
     /// Fails instead of guessing: a relative fallback would silently write into the
     /// working directory. Callers that cannot provide a home use [`Paths::with_roots`].
     pub fn discover() -> Result<Self, PathsError> {
+        if let Some(paths) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Self::portable_for_exe(&exe))
+        {
+            return Ok(paths);
+        }
         let base = directories::BaseDirs::new().ok_or(PathsError)?;
         let state_root = base
             .state_dir()
@@ -76,6 +82,20 @@ impl Paths {
             state_dir: state_root.join(APP_DIR),
             cache_dir: base.cache_dir().join(APP_DIR),
         })
+    }
+
+    /// Resolve portable storage only when a marker file is next to the executable.
+    pub fn portable_for_exe(exe: &Path) -> Option<Self> {
+        let dir = exe.parent()?;
+        if !dir.join("portable.txt").is_file() {
+            return None;
+        }
+        let data = dir.join("data");
+        Some(Self::with_roots(
+            data.join("config"),
+            data.join("state"),
+            data.join("cache"),
+        ))
     }
 
     /// Explicit roots, for tests and embedders (never touches the environment).
@@ -175,6 +195,18 @@ pub fn cache_dir() -> Result<PathBuf, PathsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_marker_selects_executable_data_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let exe = temp.path().join("cajonera.exe");
+        assert!(Paths::portable_for_exe(&exe).is_none());
+        std::fs::write(temp.path().join("portable.txt"), "portable").unwrap();
+        let paths = Paths::portable_for_exe(&exe).unwrap();
+        assert_eq!(paths.config_dir(), temp.path().join("data/config"));
+        assert_eq!(paths.state_dir(), temp.path().join("data/state"));
+        assert_eq!(paths.cache_dir(), temp.path().join("data/cache"));
+    }
 
     #[test]
     fn paths_layout_uses_injected_roots() {

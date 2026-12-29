@@ -48,6 +48,34 @@ fn load(
     let mut tags = cajonera_core::tags::TagLibrary::with_defaults();
     let mut recents = cajonera_core::tags::RecentFolders::default();
     if let Some(paths) = &paths {
+        if std::env::current_exe()
+            .ok()
+            .and_then(|exe| Paths::portable_for_exe(&exe))
+            .as_ref()
+            == Some(paths)
+        {
+            for dir in [paths.config_dir(), paths.state_dir(), paths.cache_dir()] {
+                let result = std::fs::create_dir_all(dir).and_then(|()| {
+                    let probe =
+                        dir.join(format!(".cajonera-write-check-{:016x}", fastrand::u64(..)));
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&probe)
+                        .and_then(|file| {
+                            drop(file);
+                            std::fs::remove_file(probe)
+                        })
+                });
+                if let Err(error) = result {
+                    notices.push(format!(
+                        "Portable data directory {} is not writable: {error}",
+                        dir.display()
+                    ));
+                    break;
+                }
+            }
+        }
         options.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
         let file = ConfigFile::load(paths.config_file());

@@ -246,6 +246,8 @@ jobs:
           }
       - if: runner.os == 'Windows'
         run: ./packaging/build-installer.ps1 -SkipBuild
+      - if: runner.os == 'Windows'
+        run: ./packaging/build-portable.ps1 -SkipBuild
       - name: Stage release artifacts
         shell: bash
         run: |
@@ -258,6 +260,7 @@ jobs:
             cp packaging/linux/out/*.AppImage packaging/linux/out/*.AppImage.zsync dist/
           else
             cp packaging/out/*-setup.exe dist/
+            cp packaging/out/*-portable.zip dist/
           fi
       - uses: actions/upload-artifact@v4
         with:

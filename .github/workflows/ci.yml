@@ -221,12 +221,15 @@ jobs:
           }
       - name: Build Windows installer (Inno Setup, verification only)
         run: ./packaging/build-installer.ps1 -SkipBuild
+      - name: Build Windows portable archive
+        run: ./packaging/build-portable.ps1 -SkipBuild
       - name: Stage Windows verification artifact
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist -Force | Out-Null
           Copy-Item target\release\cajonera.exe dist\cajonera.exe
           Copy-Item packaging\out\*.exe dist\
+          Copy-Item packaging\out\*-portable.zip dist\
       - uses: actions/upload-artifact@v4
         with:
           name: cajonera-windows-x86_64
