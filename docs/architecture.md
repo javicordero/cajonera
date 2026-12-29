@@ -62,6 +62,7 @@ cajonera/                                  # repo root (workspace)
 │   │       ├── session/                   # workspace, snapshot, restore, store
 │   │       ├── search/                    # filter, matcher, walk (+ tests)
 │   │       ├── thumb/                     # queue, decode, key, cache, service
+│   │       ├── worker_pool.rs             # reusable child processes, used for previews
 │   │       ├── watch/                     # mod, normalize, filter, revalidate, throttle, fallback
 │   │       ├── config/                    # schema, store, session, atomic, issue
 │   │       ├── mime/ · desktop/ · mounts/ · terminal/
@@ -772,7 +773,15 @@ visible row requests thumb
 ### 9.3 Safety and fallbacks
 
 - Source cap: 100 MiB (8 MiB for SVG). Raster limits: 16,384 px per side and 33,554,432 pixels. Check recognized headers early, apply decoder limits and check the decoded dimensions. Resize RGB8 before expanding to RGBA.
-- Linux uses up to two thumbnail workers by default. Cache misses and text previews run in child processes of the same executable before Rune startup. Each child has limits of 384 MiB virtual address space, 5 CPU seconds and 2 MiB file output. The parent kills and reaps on cancellation or an 8 s timeout. Filesystem access remains unrestricted by this mechanism. Windows uses the same child only for PDF, with the 8 s timeout and the output cap but no memory or CPU limit; the other formats decode in process.
+- Two to four threads make thumbnails, by the number of processors. Cache misses and text previews on Linux, and PDF on Windows and macOS, are rendered in child processes of the same executable, which branch off before Rune starts; the other formats decode in process on Windows and macOS. Filesystem access remains unrestricted by this mechanism.
+- `worker_pool` starts, reuses and ends those processes. A process answers one request at a time over its standard input and output, and a request never waits for another: with no unused process it starts one, so a file that blocks its decoder holds one thumbnail and not the rest.
+  - **Time:** 8 s per request, then the process is killed. A cancelled request has 50 ms to end on its own, which saves its process; after that it is killed too.
+  - **Failure:** a process that crashes, or writes anything that is not an answer, is replaced. If it had already served other requests, the request runs once more in a new one, within the same 8 s.
+  - **Reuse:** a process ends after 256 requests, or when it still holds more than 64 MiB after an answer. That is private memory; on Linux also the growth of its address space, and on macOS its resident memory.
+  - **Idle:** at most four unused processes are kept, for 30 s. The most recent one is reused first, so a burst shrinks back to what is needed.
+  - **Bound:** 12 processes at most, counting killed ones that the system has not ended, such as those blocked on a network folder that does not answer. Beyond that a request fails at once.
+  - **Linux limits:** 384 MiB of address space, 2 MiB per written file and about 5 CPU seconds per request. Windows and macOS have no memory or CPU limit during a request.
+  - The first argument after the flag is the protocol number. After an update replaces the program, an old window and a new worker do not talk: the worker ends.
 - SVG via `resvg` with no external resource loading.
 - Treat every decoder as hostile; a failed decode falls back to the MIME icon and is cached as a negative result for the session.
 - Formats in v1: raster images (`image`: PNG/JPEG/GIF/WebP/BMP/ICO/TIFF) and SVG. Documents (`thumb::document`): PDF first page (`hayro`), audio cover (`lofty`), EPUB cover and first CBZ page (`zip`, at most 32 MiB for the image and 2 MiB per XML part), first page of RAR, tar and 7z comics (a `bsdtar` child with an 8 s deadline and bounded output), the JPEG preview of PSD/PSB files, and a font sample (`ttf-parser`). Embedded images go through the raster limits; parser panics become decode errors. Audio, books and photos are read partially, so the source cap does not apply to them. HEIC, AVIF, JPEG XL, DDS, camera raw, program and shortcut icons come from the Windows shell only. JPEG XL is an optional feature later. Video frames come from the Windows shell (`cajonera-winshare`) or, elsewhere, from an optional `ffmpeg` child with an 8 s deadline and bounded output, started outside the preview worker.

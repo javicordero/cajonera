@@ -95,6 +95,34 @@ thread per operation.
 - Peak memory: about 1.9 GB for tar.xz and 7z at Normal, 2.1 GB for 7z at Maximum and under
   600 MB for the other formats at any level.
 
+## Reused preview processes (2026-12-29)
+
+Time to render one file at 256 px, from request to PNG, with two requests at a time.
+"Before" is the release build of `main` at `c49eed0`, which starts a process per request;
+"new process" is the pool told to keep none, which separates the cost of the process from
+the rest of the change. Medians; "after" is the range of three alternated runs.
+
+| system | file | before | new process | after |
+|---|---|---|---|---|
+| Windows 11 | PDF, one text page | 13.5 ms | 13.3-13.8 ms | 4.3-4.4 ms |
+| WSL2 (Arch) | PDF, the same | 9.1 ms | 8.9-9.3 ms | 2.9-4.1 ms |
+| WSL2 (Arch) | PNG, 256 x 256 | 5.4 ms | 5.0-5.7 ms | 0.7-1.0 ms |
+| WSL2 (Arch) | PNG, 6000 x 5000 | 105 ms | 87-99 ms | 78-92 ms |
+
+A process waiting for its next request holds little: on Windows 2.0 MiB of private memory
+when it starts, 3.7 MiB after 25 PDF pages and 7.5 MiB after 25 images of 30 megapixels
+(94.7 MiB at the peak of one). In WSL2, 2.2, 6.8 and 7.2 MiB of private resident memory, and
+its address space stayed under 171 MiB. The first request after 30 s without previews still pays
+for a new process.
+
+The Windows figures come from one development machine. WSL2 shares it and only compares
+before and after; neither says how the target Linux machine performs. macOS was not measured.
+
+```sh
+cargo build --release -p cajonera
+cargo run --release -p cajonera-core --example preview_pool_bench -- target/release/cajonera file.pdf
+```
+
 ## What was measured
 
 | Question | Measurement | Unit |
