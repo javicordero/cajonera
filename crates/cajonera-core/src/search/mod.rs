@@ -14,10 +14,15 @@
 //! and `crate::ids`, never Rune. The dedicated search thread is owned by `core`.
 
 mod filter;
+pub mod global;
 mod matcher;
 mod walk;
 
 pub use filter::{FilterHit, filter_entries, rank_matches};
+pub use global::{
+    DEFAULT_GLOBAL_LIMIT, GlobalFilter, GlobalHit, GlobalIndex, GlobalIndexStatus,
+    GlobalSearchQuery, GlobalSearchResult,
+};
 pub use matcher::{MatchTier, NameMatcher, match_score};
 pub use walk::{
     BATCH_SIZE, DEFAULT_MAX_RESULTS, MAX_BATCH_SIZE, SearchBatch, SearchHandle, SearchJob,

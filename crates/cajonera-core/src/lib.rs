@@ -42,6 +42,9 @@ pub use ids::{
     CancelToken, CleanScanId, Generation, GenerationSource, OpId, PaneId, SearchId, TabId,
 };
 pub use model::*;
+pub use search::{
+    GlobalFilter, GlobalHit, GlobalIndexStatus, GlobalSearchQuery, GlobalSearchResult,
+};
 pub use undo::{
     UndoDirection, UndoHistory, UndoOutcome, UndoProblem, UndoRefusal, UndoStepId, UndoStepView,
 };

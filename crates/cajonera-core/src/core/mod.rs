@@ -17,6 +17,7 @@
 mod clean;
 mod duplicates;
 mod event;
+mod global_search;
 mod listing;
 mod ops;
 mod search;
@@ -40,6 +41,7 @@ use crate::watch::{WatchConfig, WatchError, WatchEvent, WatcherService};
 
 use clean::CleanController;
 use duplicates::DuplicateController;
+use global_search::{GlobalSearchController, GlobalSearchGate};
 use listing::ListingPool;
 use ops::OpsWorker;
 use search::SearchController;
@@ -64,6 +66,8 @@ pub struct Config {
     /// On-disk thumbnail cache root (`$XDG_CACHE_HOME/cajonera/thumbnails`). The
     /// thumbnail subsystem is disabled when this is `None`.
     pub thumb_cache: Option<PathBuf>,
+    /// On-disk binary cache for the `Ctrl+P` PC-wide filename index.
+    pub global_index_cache: Option<PathBuf>,
     /// Per-user state directory; filesystem operations write their JSONL journal
     /// under `<state_dir>/journal`. Journaling is disabled when `None`.
     pub state_dir: Option<PathBuf>,
@@ -85,6 +89,7 @@ impl Default for Config {
             },
             thumbnail_renderer: crate::thumb::render_thumbnail,
             thumb_cache: None,
+            global_index_cache: None,
             state_dir: None,
         }
     }
@@ -134,6 +139,7 @@ pub struct CoreHandle {
     shared: Arc<Shared>,
     ops: ops::OpRegistry,
     search: Arc<search::SearchGate>,
+    global_search: Arc<GlobalSearchGate>,
     clean: Arc<clean::CleanGate>,
     dispatcher: Option<JoinHandle<()>>,
     workers: Vec<JoinHandle<()>>,
@@ -157,6 +163,9 @@ impl CoreHandle {
         let ops_registry = ops.registry();
         let search = SearchController::new(Arc::clone(&shared));
         let search_gate = search.gate();
+        let global_search =
+            GlobalSearchController::new(Arc::clone(&shared), config.global_index_cache.clone());
+        let global_search_gate = global_search.gate();
         let clean = CleanController::new(Arc::clone(&shared));
         let clean_gate = clean.gate();
         let duplicates = DuplicateController::new(Arc::clone(&shared));
@@ -179,6 +188,7 @@ impl CoreHandle {
                     listing,
                     ops,
                     search,
+                    global_search,
                     clean,
                     duplicates,
                     thumb,
@@ -200,6 +210,7 @@ impl CoreHandle {
             shared,
             ops: ops_registry,
             search: search_gate,
+            global_search: global_search_gate,
             clean: clean_gate,
             dispatcher: Some(dispatcher),
             workers,
@@ -218,6 +229,7 @@ impl CoreHandle {
         self.shared.cancel.cancel();
         self.ops.cancel_all();
         self.search.cancel();
+        self.global_search.cancel_all();
         self.clean.cancel();
         // The dispatcher drains this send even under backpressure; the token above makes
         // its own event sends return instead of blocking.
@@ -369,6 +381,7 @@ struct Dispatcher {
     listing: ListingPool,
     ops: OpsWorker,
     search: SearchController,
+    global_search: GlobalSearchController,
     clean: CleanController,
     duplicates: DuplicateController,
     thumb: ThumbHost,
@@ -483,6 +496,13 @@ impl Dispatcher {
                 generation,
             } => self.search.start(id, root, query, generation),
             Command::CancelSearch { id } => self.search.cancel_id(id),
+            Command::EnsureGlobalIndex { force_rebuild } => {
+                self.global_search.ensure_index(force_rebuild);
+            }
+            Command::GlobalSearch { generation, query } => {
+                self.global_search.query(generation, query);
+            }
+            Command::CancelGlobalSearch => self.global_search.cancel_query(),
             Command::StartCleanScan { id, generation } => self.clean.start(id, generation),
             Command::CancelCleanScan { id } => self.clean.cancel_id(id),
             Command::StartHeavyScan { id, generation } => self.clean.start_heavy(id, generation),
@@ -623,6 +643,7 @@ impl Dispatcher {
         }
         self.thumb.shutdown();
         self.search.shutdown();
+        self.global_search.shutdown();
         self.clean.shutdown();
         self.duplicates.shutdown();
     }

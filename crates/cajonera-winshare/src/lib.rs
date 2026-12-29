@@ -440,6 +440,10 @@ mod imp {
 #[cfg(windows)]
 pub mod volumes;
 
+/// High-throughput `FindFirstFileExW` directory enumeration for global search.
+#[cfg(windows)]
+pub mod fast_scan;
+
 /// Native Windows SMB connections, Credential Manager, and WNet discovery.
 #[cfg(windows)]
 pub mod network;

@@ -13,6 +13,7 @@ use crate::clean::{
 };
 use crate::ids::{CleanScanId, Generation, OpId, PaneId, SearchId};
 use crate::model::{DirStats, EntryId, EntryKind, FileEntry, MetaState, MimeInfo, SortSpec};
+use crate::search::{GlobalIndexStatus, GlobalSearchQuery, GlobalSearchResult};
 use crate::undo::{UndoDirection, UndoHistory, UndoOutcome, UndoStepId};
 
 /// Typed filesystem error. Clones preserve the kind and message of the underlying IO error.
@@ -382,6 +383,17 @@ pub enum Command {
     CancelSearch {
         id: SearchId,
     },
+    /// Ensure the PC-wide filename index is built (or rebuild it when `force_rebuild` is true).
+    EnsureGlobalIndex {
+        force_rebuild: bool,
+    },
+    /// Query the PC-wide filename index (latest generation wins).
+    GlobalSearch {
+        generation: Generation,
+        query: GlobalSearchQuery,
+    },
+    /// Cancel any in-flight global search query (leaves background indexing warm).
+    CancelGlobalSearch,
     StartCleanScan {
         id: CleanScanId,
         generation: Generation,
@@ -513,6 +525,11 @@ pub enum UiEvent {
         id: SearchId,
         generation: Generation,
         outcome: SearchOutcome,
+    },
+    GlobalIndexProgress(GlobalIndexStatus),
+    GlobalSearchResults {
+        generation: Generation,
+        result: GlobalSearchResult,
     },
     CleanScanProgress {
         id: CleanScanId,
