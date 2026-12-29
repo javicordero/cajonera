@@ -3923,7 +3923,7 @@ impl FilesHost for AppState {
         if entry.kind.is_dir() {
             return self.folder_icons.get(&entry.path).cloned();
         }
-        crate::theme_icons::themed_icon(entry, size)
+        crate::theme_icons::themed_icon(entry, size, self.window.as_ref())
     }
 }
 // ---- helpers -------------------------------------------------------------------------

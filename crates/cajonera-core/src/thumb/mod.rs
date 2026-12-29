@@ -33,7 +33,7 @@ pub use cache::{
 pub use decode::{
     DEFAULT_MAX_DIMENSION, DEFAULT_MAX_PIXELS, DEFAULT_MAX_SOURCE_BYTES, DecodeLimits,
     RenderedThumb, ThumbError, probe_image_dimensions, probe_image_dimensions_batch,
-    rasterize_bundled_svg, render_backdrop, render_thumbnail,
+    rasterize_bundled_svg, rasterize_theme_svg, render_backdrop, render_thumbnail,
 };
 pub use document::DocumentKind;
 pub use key::CODEC_VERSION;

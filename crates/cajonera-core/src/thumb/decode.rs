@@ -357,13 +357,12 @@ fn classify_image_error(error: image::ImageError) -> ThumbError {
     }
 }
 
-fn render_svg(
+fn read_svg(
     source: &Path,
     mut file: File,
-    class: ThumbClass,
     limits: &DecodeLimits,
     is_cancelled: &dyn Fn() -> bool,
-) -> Result<RenderedThumb, ThumbError> {
+) -> Result<usvg::Tree, ThumbError> {
     // SVG parsing expands a text tree and may include inline data.
     let max_svg = limits.max_source_bytes.min(8 * 1024 * 1024);
     let mut data = Vec::new();
@@ -398,6 +397,37 @@ fn render_svg(
     let tree = usvg::Tree::from_data(&data, &options, &resolvers)
         .map_err(|error| ThumbError::Svg(error.to_string()))?;
 
+    Ok(tree)
+}
+
+/// Fit a theme SVG or SVGZ to a physical icon slot, returning straight RGBA.
+pub fn rasterize_theme_svg(source: &Path, long_edge: u16) -> Option<(u32, u32, Vec<u8>)> {
+    let metadata = source.metadata().ok()?;
+    if !(1..=512).contains(&long_edge)
+        || !metadata.is_file()
+        || crate::platform::is_online_only(&metadata)
+        || metadata.len() > 8 * 1024 * 1024
+    {
+        return None;
+    }
+    let tree = read_svg(
+        source,
+        File::open(source).ok()?,
+        &DecodeLimits::default(),
+        &|| false,
+    )
+    .ok()?;
+    rasterize_svg_tree(&tree, long_edge.into())
+}
+
+fn render_svg(
+    source: &Path,
+    file: File,
+    class: ThumbClass,
+    limits: &DecodeLimits,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<RenderedThumb, ThumbError> {
+    let tree = read_svg(source, file, limits, is_cancelled)?;
     let size = tree.size();
     let (width, height) = (size.width(), size.height());
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
@@ -433,13 +463,20 @@ fn render_svg(
 pub fn rasterize_bundled_svg(svg: &str, long_edge: u32) -> Option<(u32, u32, Vec<u8>)> {
     let tree =
         usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    rasterize_svg_tree(&tree, long_edge)
+}
+
+fn rasterize_svg_tree(tree: &usvg::Tree, long_edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if long_edge == 0 {
+        return None;
+    }
     let size = tree.size();
     let scale = long_edge as f32 / size.width().max(size.height());
-    let width = (size.width() * scale).round() as u32;
-    let height = (size.height() * scale).round() as u32;
+    let width = (size.width() * scale).round().max(1.0) as u32;
+    let height = (size.height() * scale).round().max(1.0) as u32;
     let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
     resvg::render(
-        &tree,
+        tree,
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
@@ -919,6 +956,24 @@ mod tests {
         };
         let error = render_thumbnail(&path, ThumbClass::Px128, &limits, &never).unwrap_err();
         assert!(matches!(error, ThumbError::SourceTooLarge));
+    }
+
+    #[test]
+    fn theme_svg_fits_physical_edge_and_returns_straight_alpha() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("icon.svg");
+        std::fs::write(&path, br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="5"><rect width="10" height="5" fill="red" opacity="0.5"/></svg>"#).unwrap();
+        for edge in [4, 20, 30, 40] {
+            let (w, h, bytes) = rasterize_theme_svg(&path, edge).unwrap();
+            assert_eq!((w, h), (u32::from(edge), u32::from(edge) / 2));
+            assert_eq!(bytes.len(), (w * h * 4) as usize);
+            assert_eq!(&bytes[..3], &[255, 0, 0]);
+            assert!((127..=128).contains(&bytes[3]));
+        }
+        assert!(rasterize_theme_svg(&path, 0).is_none());
+        assert!(rasterize_theme_svg(&path, 513).is_none());
+        std::fs::write(&path, b"invalid").unwrap();
+        assert!(rasterize_theme_svg(&path, 20).is_none());
     }
 
     #[test]
