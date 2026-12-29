@@ -391,15 +391,25 @@ fn run_op(
         let outcome = work(ctx);
         (outcome, std::mem::take(&mut ctx.changes))
     });
-    folders_moved(shared, crate::undo::moved_folders(&changes.items));
+    items_moved(shared, &changes.items, false);
     undo.record(shared, kind, &outcome, changes);
     shared.send(UiEvent::OpFinished(outcome));
 }
 
-fn folders_moved(shared: &Shared, moves: Vec<(PathBuf, PathBuf)>) {
-    if !moves.is_empty() {
-        shared.send(UiEvent::FoldersMoved(moves));
-    }
+/// Tell the UI where the renamed or moved `items` went, or came back to when `undone`.
+fn items_moved(shared: &Shared, items: &[crate::undo::ChangeItem], undone: bool) {
+    let send = |mut moves: Vec<(PathBuf, PathBuf)>, event: fn(_) -> UiEvent| {
+        if undone {
+            for (from, to) in &mut moves {
+                std::mem::swap(from, to);
+            }
+        }
+        if !moves.is_empty() {
+            shared.send(event(moves));
+        }
+    };
+    send(crate::undo::moved_folders(items), UiEvent::FoldersMoved);
+    send(crate::undo::moved_files(items), UiEvent::FilesMoved);
 }
 
 fn run_clean(targets: &[PathBuf], mode: CleanMode, ctx: &mut OpContext<'_>) -> OpOutcome {
@@ -443,13 +453,7 @@ fn run_undo(
     });
     let outcome = replayed.outcome.clone();
     if let Some(done) = &replayed.done {
-        let mut moves = crate::undo::moved_folders(&done.items);
-        if direction == UndoDirection::Undo {
-            for (from, to) in &mut moves {
-                std::mem::swap(from, to);
-            }
-        }
-        folders_moved(shared, moves);
+        items_moved(shared, &done.items, direction == UndoDirection::Undo);
     }
     undo.stack.settle(direction, replayed);
     shared.send(UiEvent::UndoHistory(undo.stack.view()));

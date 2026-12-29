@@ -513,6 +513,10 @@ pub trait FilesHost: 'static {
     fn track_sizes(&self) -> bool {
         false
     }
+    /// Color tags assigned to `path`, in display order.
+    fn entry_tag_colors(&self, _path: &Path) -> Vec<crate::theme::Color> {
+        Vec::new()
+    }
     /// Active incremental filter, when one narrows the listing (the empty state
     /// then says "no results" instead of "folder is empty").
     fn filter_query(&self) -> Option<&str> {
@@ -2450,6 +2454,31 @@ pub fn symlink_badge(p: &Palette) -> El {
     text("↗")
         .font(TYPE_MICRO.rune())
         .color(p.text_muted.to_rune())
+}
+
+/// Compact row of colored tag dots shown on tagged files and folders.
+pub(super) fn tag_dots(colors: &[crate::theme::Color], p: &Palette) -> Option<El> {
+    if colors.is_empty() {
+        return None;
+    }
+    const MAX_DOTS: usize = 4;
+    let mut strip = rune::row().gap(3.0).center_y().a11y_hidden();
+    for color in colors.iter().take(MAX_DOTS) {
+        strip = strip.child(
+            el().size(8.0, 8.0)
+                .radius(4.0)
+                .fill(color.to_rune())
+                .border(1.0, p.bg.to_rune().alpha(0.55)),
+        );
+    }
+    if colors.len() > MAX_DOTS {
+        strip = strip.child(
+            text(format!("+{}", colors.len() - MAX_DOTS))
+                .font(TYPE_MICRO.rune())
+                .color(p.text_muted.to_rune()),
+        );
+    }
+    Some(strip)
 }
 
 /// Human size, or an en dash while metadata is pending.

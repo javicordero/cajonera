@@ -228,6 +228,10 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
             label,
         ))
         .child(el().grow(1.0));
+    let tag_colors = s.entry_tag_colors(&entry.path);
+    if let Some(dots) = super::tag_dots(&tag_colors, &p) {
+        r = r.child(dots);
+    }
     if flags.symlink {
         r = r.child(symlink_badge(&p).a11y_hidden());
     }

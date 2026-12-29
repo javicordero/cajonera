@@ -784,6 +784,7 @@ mod tests {
                 action: MenuCmd::None,
                 target: None,
                 arg: None,
+                color_dot: None,
                 enabled,
                 danger: false,
                 separator: false,

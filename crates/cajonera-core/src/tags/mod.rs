@@ -31,6 +31,44 @@ const DEFAULT_TAGS: &[(&str, &str, &str)] = &[
     ("purple", "Purple", "#A855F7"),
 ];
 
+/// Curated palette of vibrant tag preset colors shown in Settings and tag editors.
+pub const TAG_COLOR_PRESETS: &[&str] = &[
+    "#F43F5E", // Rose / Red
+    "#F97316", // Orange
+    "#F59E0B", // Amber / Yellow
+    "#84CC16", // Lime
+    "#10B981", // Emerald / Green
+    "#14B8A6", // Teal
+    "#06B6D4", // Cyan
+    "#3B82F6", // Blue
+    "#6366F1", // Indigo
+    "#A855F7", // Purple
+    "#EC4899", // Pink
+    "#64748B", // Slate
+];
+
+/// Parse and normalize a hex color string (`#RGB`, `RGB`, `#RRGGBB`, `RRGGBB`) to `#RRGGBB`.
+pub fn normalize_hex_color(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    match hex.len() {
+        3 if hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            let mut out = String::with_capacity(7);
+            out.push('#');
+            for ch in hex.chars() {
+                let up = ch.to_ascii_uppercase();
+                out.push(up);
+                out.push(up);
+            }
+            Some(out)
+        }
+        6 if hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            Some(format!("#{}", hex.to_ascii_uppercase()))
+        }
+        _ => None,
+    }
+}
+
 /// A single color tag definition.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColorTag {
@@ -122,6 +160,58 @@ impl TagLibrary {
         }
     }
 
+    /// Explicitly assign or remove `tag_id` on `path`.
+    /// Returns `true` if the assignment state changed.
+    pub fn set_tag(&mut self, path: &Path, tag_id: &str, assigned: bool) -> bool {
+        if self.tag(tag_id).is_none() {
+            return false;
+        }
+        if assigned {
+            let key = self
+                .find_assignment_key(path)
+                .map(str::to_owned)
+                .unwrap_or_else(|| normalize_path_string(path));
+            let entry = self.assignments.entry(key).or_default();
+            if entry.iter().any(|id| id == tag_id) {
+                false
+            } else {
+                entry.push(tag_id.to_owned());
+                true
+            }
+        } else {
+            let Some(key) = self.find_assignment_key(path).map(str::to_owned) else {
+                return false;
+            };
+            let Some(entry) = self.assignments.get_mut(&key) else {
+                return false;
+            };
+            let Some(pos) = entry.iter().position(|id| id == tag_id) else {
+                return false;
+            };
+            entry.remove(pos);
+            if entry.is_empty() {
+                self.assignments.remove(&key);
+            }
+            true
+        }
+    }
+
+    /// Toggle `tag_id` across a batch of paths: if every path already has `tag_id`,
+    /// remove it from all of them; otherwise assign it to all of them.
+    ///
+    /// Returns `true` if `tag_id` is now assigned to the batch, `false` otherwise.
+    pub fn toggle_tag_batch(&mut self, paths: &[PathBuf], tag_id: &str) -> bool {
+        if paths.is_empty() || self.tag(tag_id).is_none() {
+            return false;
+        }
+        let all_have = paths.iter().all(|path| self.has_tag(path, tag_id));
+        let assign = !all_have;
+        for path in paths {
+            self.set_tag(path, tag_id, assign);
+        }
+        assign
+    }
+
     /// Return all paths currently tagged with `tag_id`.
     pub fn paths_for_tag(&self, tag_id: &str) -> Vec<PathBuf> {
         self.assignments
@@ -155,12 +245,52 @@ impl TagLibrary {
         true
     }
 
+    /// Change the color of an existing tag by id. Returns `true` if the color changed.
+    pub fn recolor_tag(&mut self, id: &str, color: &str) -> bool {
+        let Some(normalized) = normalize_hex_color(color) else {
+            return false;
+        };
+        let Some(tag) = self.tags.iter_mut().find(|tag| tag.id == id) else {
+            return false;
+        };
+        if tag.color.eq_ignore_ascii_case(&normalized) && tag.color == normalized {
+            return false;
+        }
+        tag.color = normalized;
+        true
+    }
+
+    /// Update both name and color of an existing tag atomically.
+    /// Returns `true` if the tag existed, inputs were valid, and at least one field changed.
+    pub fn update_tag(&mut self, id: &str, name: &str, color: &str) -> bool {
+        let trimmed = name.trim();
+        let Some(normalized_color) = normalize_hex_color(color) else {
+            return false;
+        };
+        if trimmed.is_empty() {
+            return false;
+        }
+        let Some(tag) = self.tags.iter_mut().find(|tag| tag.id == id) else {
+            return false;
+        };
+        let mut changed = false;
+        if tag.name != trimmed {
+            tag.name = trimmed.to_owned();
+            changed = true;
+        }
+        if tag.color != normalized_color {
+            tag.color = normalized_color;
+            changed = true;
+        }
+        changed
+    }
+
     /// Add a new color tag and return its generated unique id, or `None` if
-    /// `name` or `color` is empty after trimming.
+    /// `name` is empty or `color` is not a valid hex color.
     pub fn add_tag(&mut self, name: &str, color: &str) -> Option<String> {
         let name = name.trim();
-        let color = color.trim();
-        if name.is_empty() || color.is_empty() {
+        let color = normalize_hex_color(color)?;
+        if name.is_empty() {
             return None;
         }
         let base = slugify_id(name);
@@ -173,9 +303,71 @@ impl TagLibrary {
         self.tags.push(ColorTag {
             id: id.clone(),
             name: name.to_owned(),
-            color: color.to_owned(),
+            color,
         });
         Some(id)
+    }
+
+    /// Remove all path assignments for `id` while keeping the tag definition.
+    /// Returns `true` if any assignment was removed.
+    pub fn clear_tag_assignments(&mut self, id: &str) -> bool {
+        let mut changed = false;
+        for ids in self.assignments.values_mut() {
+            let before = ids.len();
+            ids.retain(|tag_id| tag_id != id);
+            if ids.len() != before {
+                changed = true;
+            }
+        }
+        self.assignments.retain(|_, ids| !ids.is_empty());
+        changed
+    }
+
+    /// Reset tag definitions back to the built-in default palette, pruning assignments
+    /// that reference removed custom tag ids.
+    pub fn reset_defaults(&mut self) {
+        self.tags = Self::with_defaults().tags;
+        let valid_ids: std::collections::HashSet<&str> =
+            self.tags.iter().map(|t| t.id.as_str()).collect();
+        for ids in self.assignments.values_mut() {
+            ids.retain(|id| valid_ids.contains(id.as_str()));
+        }
+        self.assignments.retain(|_, ids| !ids.is_empty());
+    }
+
+    /// Relocate tag assignments when a file or folder is renamed or moved from `from` to `to`.
+    /// Updates exact matches as well as any descendant paths inside a moved folder.
+    /// Returns `true` if any assignment path changed.
+    pub fn relocate_path(&mut self, from: &Path, to: &Path) -> bool {
+        let from_norm = normalize_absolute(from).unwrap_or_else(|| from.to_path_buf());
+        let to_norm = normalize_absolute(to).unwrap_or_else(|| to.to_path_buf());
+        if same_recent_path(&from_norm, &to_norm) {
+            return false;
+        }
+        let mut updates: Vec<(String, String)> = Vec::new();
+        for key in self.assignments.keys() {
+            let key_path = Path::new(key);
+            if same_recent_path(key_path, &from_norm) {
+                updates.push((key.clone(), to_norm.to_string_lossy().into_owned()));
+            } else if let Some(rel) = strip_path_prefix(key_path, &from_norm) {
+                let next = to_norm.join(rel);
+                updates.push((key.clone(), next.to_string_lossy().into_owned()));
+            }
+        }
+        if updates.is_empty() {
+            return false;
+        }
+        for (old_key, new_key) in updates {
+            if let Some(ids) = self.assignments.remove(&old_key) {
+                let target = self.assignments.entry(new_key).or_default();
+                for id in ids {
+                    if !target.contains(&id) {
+                        target.push(id);
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Remove a tag definition by id and strip it from all path assignments.
@@ -418,6 +610,31 @@ pub fn same_recent_path(left: &Path, right: &Path) -> bool {
     }
 }
 
+fn strip_path_prefix(path: &Path, prefix: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = path.strip_prefix(prefix) {
+        return Some(rel.to_path_buf());
+    }
+    #[cfg(windows)]
+    {
+        let mut p_comps = path.components();
+        for pref in prefix.components() {
+            let next = p_comps.next()?;
+            if !next
+                .as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&pref.as_os_str().to_string_lossy())
+            {
+                return None;
+            }
+        }
+        Some(p_comps.as_path().to_path_buf())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 fn slugify_id(name: &str) -> String {
     let mut slug = String::new();
     let mut last_dash = false;
@@ -618,5 +835,63 @@ mod tests {
 
         fs::write(&path, "invalid").unwrap();
         assert!(store.load().paths().is_empty());
+    }
+
+    #[test]
+    fn hex_normalization_recolor_update_and_batch_toggle() {
+        assert_eq!(normalize_hex_color("#0ea5e9").as_deref(), Some("#0EA5E9"));
+        assert_eq!(normalize_hex_color("f0a").as_deref(), Some("#FF00AA"));
+        assert!(normalize_hex_color("not-a-color").is_none());
+        assert!(normalize_hex_color("#12345").is_none());
+
+        let mut lib = TagLibrary::with_defaults();
+        let id = lib.add_tag("Client", "#0ea5e9").unwrap();
+        assert_eq!(lib.tag(&id).unwrap().color, "#0EA5E9");
+        assert!(lib.recolor_tag(&id, "ec4899"));
+        assert_eq!(lib.tag(&id).unwrap().color, "#EC4899");
+        assert!(!lib.recolor_tag(&id, "#EC4899"));
+        assert!(!lib.recolor_tag(&id, "invalid"));
+
+        assert!(lib.update_tag(&id, "VIP Client", "#14b8a6"));
+        assert_eq!(lib.tag(&id).unwrap().name, "VIP Client");
+        assert_eq!(lib.tag(&id).unwrap().color, "#14B8A6");
+
+        let a = absolute_base().join("a.txt");
+        let b = absolute_base().join("b.txt");
+        lib.set_tag(&a, &id, true);
+        // Only `a` has the tag: batch toggle assigns to both.
+        assert!(lib.toggle_tag_batch(&[a.clone(), b.clone()], &id));
+        assert!(lib.has_tag(&a, &id));
+        assert!(lib.has_tag(&b, &id));
+        // Now both have the tag: batch toggle removes from both.
+        assert!(!lib.toggle_tag_batch(&[a.clone(), b.clone()], &id));
+        assert!(!lib.has_tag(&a, &id));
+        assert!(!lib.has_tag(&b, &id));
+    }
+
+    #[test]
+    fn relocate_path_moves_exact_and_descendant_tags_and_reset_defaults_prunes() {
+        let mut lib = TagLibrary::with_defaults();
+        let custom = lib.add_tag("Custom", "#EC4899").unwrap();
+        let old_dir = absolute_base().join("old_folder");
+        let nested = old_dir.join("sub").join("file.rs");
+        let new_dir = absolute_base().join("new_folder");
+        let expected_nested = new_dir.join("sub").join("file.rs");
+
+        lib.set_tag(&old_dir, "blue", true);
+        lib.set_tag(&nested, &custom, true);
+        lib.set_tag(&nested, "green", true);
+
+        assert!(lib.relocate_path(&old_dir, &new_dir));
+        assert!(!lib.has_tag(&old_dir, "blue"));
+        assert!(lib.has_tag(&new_dir, "blue"));
+        assert!(lib.has_tag(&expected_nested, &custom));
+        assert!(lib.has_tag(&expected_nested, "green"));
+
+        lib.reset_defaults();
+        assert_eq!(lib.tags().len(), 6);
+        assert!(lib.has_tag(&new_dir, "blue"));
+        assert!(lib.has_tag(&expected_nested, "green"));
+        assert!(!lib.has_tag(&expected_nested, &custom));
     }
 }

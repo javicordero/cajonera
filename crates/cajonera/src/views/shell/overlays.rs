@@ -1425,6 +1425,8 @@ pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
         "add-bookmark" => &icons::BOOKMARK,
         "folder-view" => &icons::FOLDER_VIEW,
         "home-pin" => &icons::PIN,
+        "tags-menu" | "manage-tags" | "tag-view" => &icons::TAG,
+        "tag-delete" => &icons::TRASH,
         _ => return None,
     })
 }
@@ -1586,6 +1588,17 @@ pub(super) fn menu_row(
         } else {
             slot
         });
+    }
+    if let Some(hex) = &item.color_dot
+        && let Some(color) = theme::Color::parse_hex(hex)
+    {
+        row = row.child(
+            el().size(10.0, 10.0)
+                .radius(5.0)
+                .fill(color.ink())
+                .border(1.0, p.border_subtle.ink())
+                .a11y_hidden(),
+        );
     }
     let label = label.unwrap_or_else(|| txt(item.label.clone(), TYPE_BODY, fg.ink()));
     row = row.child(label.grow(1.0).shrink().truncate());

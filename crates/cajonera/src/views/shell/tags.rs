@@ -1,4 +1,5 @@
-//! Color Tags and Recent Folders sidebar sections and the Tags main-pane view.
+//! Color Tags and Recent Folders sidebar sections, tag context/filter menus,
+//! and the Tags main-pane view.
 //!
 //! All persistence uses [`cajonera_core::tags::TagStore`] and
 //! [`cajonera_core::tags::RecentsStore`] (atomic JSON writes).
@@ -7,14 +8,14 @@ use std::path::{Path, PathBuf};
 
 use cajonera_core::ToastLevel;
 use cajonera_core::config::sidebar::{RECENTS_SECTION_ID, TAGS_SECTION_ID};
-use cajonera_core::tags::{RecentFolders, RecentsStore, TagLibrary, TagStore};
+use cajonera_core::tags::{RecentFolders, RecentsStore, TAG_COLOR_PRESETS, TagLibrary, TagStore};
 use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
 
 use super::{MenuCmd, MenuItemView, MenuView};
 use crate::i18n::{self, t};
 use crate::state::AppState;
-use crate::theme::{self, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO};
+use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL};
 use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
 use crate::views::{Ink, glyph, icons, txt};
 
@@ -23,15 +24,82 @@ pub const ROW_TAG_PREFIX: &str = "tags:";
 /// Sidebar row id prefix for recent folder rows.
 pub const ROW_RECENT_PREFIX: &str = "recent:";
 
+/// Transient form state for the Tags management tab in Settings.
+#[derive(Clone, Debug)]
+pub struct TagSettingsUi {
+    /// Name input for creating a new tag.
+    pub new_name: rune::TextEdit,
+    /// Selected color hex for creating a new tag.
+    pub new_color: String,
+    /// Editable hex input for creating a new tag.
+    pub new_hex: rune::TextEdit,
+    /// Tag id currently open in the inline editor, if any.
+    pub editing_id: Option<String>,
+    /// Name input while editing an existing tag.
+    pub edit_name: rune::TextEdit,
+    /// Color hex while editing an existing tag.
+    pub edit_color: String,
+    /// Editable hex input while editing an existing tag.
+    pub edit_hex: rune::TextEdit,
+    /// Tag id awaiting a second click to confirm deletion.
+    pub confirm_delete: Option<String>,
+    /// Whether "Reset to defaults" is awaiting a second click to confirm.
+    pub confirm_reset: bool,
+}
+
+impl Default for TagSettingsUi {
+    fn default() -> Self {
+        let initial = TAG_COLOR_PRESETS
+            .get(7)
+            .copied()
+            .unwrap_or("#3B82F6")
+            .to_owned();
+        Self {
+            new_name: rune::TextEdit::default(),
+            new_color: initial.clone(),
+            new_hex: rune::TextEdit::new(initial),
+            editing_id: None,
+            edit_name: rune::TextEdit::default(),
+            edit_color: "#3B82F6".to_owned(),
+            edit_hex: rune::TextEdit::new("#3B82F6".to_owned()),
+            confirm_delete: None,
+            confirm_reset: false,
+        }
+    }
+}
+
+impl TagSettingsUi {
+    /// Clear transient confirmation and inline editing flags.
+    pub fn reset_transient(&mut self) {
+        self.editing_id = None;
+        self.confirm_delete = None;
+        self.confirm_reset = false;
+    }
+
+    /// Begin editing an existing tag inline.
+    pub fn begin_edit(&mut self, id: &str, name: &str, color: &str) {
+        self.confirm_delete = None;
+        self.confirm_reset = false;
+        self.editing_id = Some(id.to_owned());
+        self.edit_name = rune::TextEdit::new(name.to_owned());
+        self.edit_color = color.to_owned();
+        self.edit_hex = rune::TextEdit::new(color.to_owned());
+    }
+}
+
 /// Live Tags and Recents UI state owned by [`AppState`].
 #[derive(Default)]
 pub struct TagsUi {
     /// Active tag id shown in the main pane, if any.
     pub active_tag: Option<String>,
+    /// Search/filter query inside the Tags main-pane view.
+    pub filter_edit: rune::TextEdit,
     /// Loaded color tag definitions and path assignments.
     pub library: TagLibrary,
     /// Loaded recent folders LRU list.
     pub recents: RecentFolders,
+    /// Settings → Tags form state.
+    pub settings: TagSettingsUi,
 }
 
 impl TagsUi {
@@ -57,11 +125,15 @@ pub fn rebuild_sections(s: &mut AppState) {
         .library
         .tags()
         .iter()
-        .map(|tag| SidebarRowView {
-            id: format!("{ROW_TAG_PREFIX}{}", tag.id),
-            label: tag.name.clone(),
-            color_dot: Some(tag.color.clone()),
-            ..SidebarRowView::default()
+        .map(|tag| {
+            let count = s.tags.library.count_for_tag(&tag.id);
+            SidebarRowView {
+                id: format!("{ROW_TAG_PREFIX}{}", tag.id),
+                label: tag.name.clone(),
+                color_dot: Some(tag.color.clone()),
+                detail: (count > 0).then(|| count.to_string()),
+                ..SidebarRowView::default()
+            }
         })
         .collect();
 
@@ -130,6 +202,9 @@ pub fn activate_tag_row(s: &mut AppState, row_id: &str) {
     };
     super::bookmarks::exit(s);
     super::trash::exit(s);
+    if s.tags.active_tag.as_deref() != Some(tag_id) {
+        s.tags.filter_edit = rune::TextEdit::default();
+    }
     s.tags.active_tag = Some(tag_id.to_owned());
     s.shell.sidebar.active = Some(row_id.to_owned());
 }
@@ -139,19 +214,145 @@ pub fn exit(s: &mut AppState) {
     if s.tags.active_tag.take().is_none() {
         return;
     }
+    s.tags.filter_edit = rune::TextEdit::default();
     s.shell.sidebar.active = s.active_folder_row();
 }
 
-/// Toggle `tag_id` on each path in `paths`, persist the library, and rebuild sections.
+/// Toggle `tag_id` across `paths` using batch semantics (if every path has the tag,
+/// remove from all; otherwise assign to all), persist the library, and refresh views.
 pub fn toggle_tag_on_paths(s: &mut AppState, paths: &[PathBuf], tag_id: &str) {
     if paths.is_empty() || s.tags.library.tag(tag_id).is_none() {
         return;
     }
-    for path in paths {
-        s.tags.library.toggle_tag(path, tag_id);
+    s.tags.library.toggle_tag_batch(paths, tag_id);
+    persist_tags(s);
+    rebuild_sections(s);
+}
+
+/// Create a new custom colored tag, persist, and rebuild sidebar sections.
+pub fn create_tag(s: &mut AppState, name: &str, color: &str) -> Option<String> {
+    let id = s.tags.library.add_tag(name, color)?;
+    persist_tags(s);
+    rebuild_sections(s);
+    s.sync_shell();
+    Some(id)
+}
+
+/// Update an existing tag's name and color, persist, and refresh views.
+pub fn update_tag(s: &mut AppState, id: &str, name: &str, color: &str) -> bool {
+    if !s.tags.library.update_tag(id, name, color) {
+        return false;
     }
     persist_tags(s);
     rebuild_sections(s);
+    s.sync_shell();
+    true
+}
+
+/// Delete a tag and strip all assignments, persisting and updating open views.
+pub fn delete_tag(s: &mut AppState, id: &str) -> bool {
+    if !s.tags.library.remove_tag(id) {
+        return false;
+    }
+    if s.tags.active_tag.as_deref() == Some(id) {
+        exit(s);
+    }
+    if s.tags.settings.editing_id.as_deref() == Some(id) {
+        s.tags.settings.editing_id = None;
+    }
+    if s.tags.settings.confirm_delete.as_deref() == Some(id) {
+        s.tags.settings.confirm_delete = None;
+    }
+    persist_tags(s);
+    rebuild_sections(s);
+    s.sync_shell();
+    true
+}
+
+/// Reset all tag definitions back to the built-in default palette.
+pub fn reset_defaults(s: &mut AppState) {
+    s.tags.library.reset_defaults();
+    s.tags.settings.reset_transient();
+    if let Some(active) = s.tags.active_tag.as_deref()
+        && s.tags.library.tag(active).is_none()
+    {
+        exit(s);
+    }
+    persist_tags(s);
+    rebuild_sections(s);
+    s.sync_shell();
+}
+
+/// Relocate tag assignments when files or folders are moved or renamed.
+pub fn paths_moved(s: &mut AppState, moves: &[(PathBuf, PathBuf)]) -> bool {
+    let mut changed = false;
+    for (from, to) in moves {
+        changed |= s.tags.library.relocate_path(from, to);
+    }
+    if changed {
+        persist_tags(s);
+        rebuild_sections(s);
+    }
+    changed
+}
+
+/// Open the Tags assignment submenu for the current file/folder selection.
+pub fn open_assign_menu(s: &mut AppState, point: Option<(f32, f32)>, trigger: String, tx: &mut Tx) {
+    let selected_paths = s.selection_in_order();
+    let mut items: Vec<MenuItemView> = Vec::new();
+    for tag in s.tags.library.tags() {
+        let all_have = !selected_paths.is_empty()
+            && selected_paths
+                .iter()
+                .all(|path| s.tags.library.has_tag(path, &tag.id));
+        let mut item = MenuItemView::new(&format!("tag-toggle-{}", tag.id), tag.name.clone())
+            .action(MenuCmd::ToggleTag)
+            .arg(tag.id.clone())
+            .color_dot(tag.color.clone());
+        item.checked = all_have;
+        items.push(item);
+    }
+    if !items.is_empty() {
+        items.push(MenuItemView::separator());
+    }
+    items.push(MenuItemView::new("manage-tags", t("tags.manage")).action(MenuCmd::ManageTags));
+    if let Some(first) = items.first().filter(|i| !i.separator) {
+        tx.focus_when_shown(format!("menu/{}", first.key), true);
+    }
+    s.shell.overlays.open_menu(
+        MenuView {
+            title: Some(t("nav.sidebar.tags")),
+            items,
+        },
+        point,
+        Some(trigger),
+    );
+}
+
+/// Open the context menu for a color tag row in the sidebar Tags section.
+pub fn open_tag_row_menu(
+    s: &mut AppState,
+    tag_id: String,
+    point: (f32, f32),
+    trigger: String,
+    tx: &mut Tx,
+) {
+    let mut delete_item = MenuItemView::new("tag-delete", t("tags.delete"))
+        .action(MenuCmd::DeleteTag)
+        .arg(tag_id.clone());
+    delete_item.danger = true;
+    let items = vec![
+        MenuItemView::new("tag-view", t("tags.view_items"))
+            .action(MenuCmd::ViewTag)
+            .arg(tag_id),
+        MenuItemView::separator(),
+        MenuItemView::new("manage-tags", t("tags.manage")).action(MenuCmd::ManageTags),
+        delete_item,
+    ];
+    tx.focus_when_shown("menu/tag-view", true);
+    s.shell
+        .overlays
+        .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
 }
 
 /// Record `path` in the recent folders LRU list; if changed, persist and rebuild sections.
@@ -249,7 +450,16 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     let dot_color = tag
         .and_then(|t| theme::Color::parse_hex(&t.color))
         .unwrap_or(p.accent);
-    let tagged_paths = s.tags.library.paths_for_tag(tag_id);
+    let all_tagged_paths = s.tags.library.paths_for_tag(tag_id);
+    let query = s.tags.filter_edit.text.trim().to_lowercase();
+    let tagged_paths: Vec<PathBuf> = if query.is_empty() {
+        all_tagged_paths
+    } else {
+        all_tagged_paths
+            .into_iter()
+            .filter(|path| path.to_string_lossy().to_lowercase().contains(&query))
+            .collect()
+    };
     let count_label = i18n::plural("tags.count", tagged_paths.len() as u64);
 
     let back_btn = row()
@@ -268,6 +478,51 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .focus_ring(1.5, 1.0, p.focus_ring.ink())
         .on_press(|s: &mut AppState, _: &mut Tx| exit(s))
         .child(glyph(&icons::ARROW_LEFT, 14.0, p.text_primary.ink()));
+
+    let filter_box = row()
+        .key("tags/filter-box")
+        .w(210.0)
+        .h(30.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(7.0)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .child(glyph(&icons::SEARCH, 13.0, p.text_muted.ink()))
+        .child(
+            rune::text_input(&s.tags.filter_edit, TYPE_BODY.rune())
+                .key("tags/filter")
+                .single_line()
+                .grow(1.0)
+                .min_w(0.0)
+                .color(p.text_primary.ink())
+                .placeholder(t("tags.filter.placeholder"), p.text_muted.ink())
+                .label(t("tags.filter.placeholder"))
+                .on_edit(|s: &mut AppState| &mut s.tags.filter_edit),
+        );
+
+    let manage_btn = row()
+        .key("tags/manage")
+        .h(30.0)
+        .px(10.0)
+        .gap(6.0)
+        .center_y()
+        .radius(7.0)
+        .fill(p.surface_overlay.ink())
+        .border(1.0, p.border.ink())
+        .focusable(true)
+        .role("button")
+        .label(t("tags.manage"))
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(1.5, 1.0, p.focus_ring.ink())
+        .cursor(rune::Cursor::Pointer)
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            super::preferences::launch_tab(s, tx, super::preferences::SettingsTab::Tags);
+        })
+        .child(glyph(&icons::TAG, 13.0, p.text_secondary.ink()))
+        .child(txt(t("tags.manage"), TYPE_SMALL, p.text_primary.ink()));
 
     let header = row()
         .key("tags/header")
@@ -297,16 +552,17 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
                         .child(txt(count_label, TYPE_MICRO, p.text_secondary.ink())),
                 ),
         )
-        .child(el().grow(1.0));
+        .child(el().grow(1.0))
+        .child(filter_box)
+        .child(manage_btn);
 
     let body: El = if tagged_paths.is_empty() {
-        crate::views::files::empty::empty_pane(
-            &p,
-            &icons::TAG,
-            t("tags.empty_title"),
-            Some(t("tags.empty_hint")),
-        )
-        .key("tags/empty")
+        let (title, hint) = if query.is_empty() {
+            (t("tags.empty_title"), Some(t("tags.empty_hint")))
+        } else {
+            (t("tags.filter.empty"), None)
+        };
+        crate::views::files::empty::empty_pane(&p, &icons::TAG, title, hint).key("tags/empty")
     } else {
         let mut list = col().key("tags/list").w_full().px(20.0).pb(20.0).gap(4.0);
         let active_tag_owned = tag_id.to_owned();
@@ -336,6 +592,18 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
             } else {
                 &icons::DOCUMENT
             };
+
+            let mut item_dots = row().gap(4.0).center_y().a11y_hidden();
+            for item_tag in s.tags.library.tags_for(&path) {
+                if let Some(c) = theme::Color::parse_hex(&item_tag.color) {
+                    item_dots = item_dots.child(
+                        el().size(8.0, 8.0)
+                            .radius(4.0)
+                            .fill(c.ink())
+                            .border(1.0, p.bg.ink().alpha(0.5)),
+                    );
+                }
+            }
 
             let item = row()
                 .key(row_key)
@@ -368,6 +636,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
                         .child(txt(name, TYPE_BODY_MEDIUM, p.text_primary.ink()).truncate())
                         .child(txt(parent, TYPE_CAPTION, p.text_muted.ink()).truncate()),
                 )
+                .child(item_dots)
                 .child(
                     row()
                         .key(format!("tags/untag/{}", path.display()))
@@ -447,6 +716,7 @@ mod tests {
             .find(|row| row.id == "tags:blue")
             .expect("blue row present");
         assert_eq!(blue.color_dot.as_deref(), Some("#3B82F6"));
+        assert_eq!(blue.detail.as_deref(), Some("1"));
 
         let recents_sec = s
             .shell
@@ -464,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn toggle_tag_on_paths_updates_counts() {
+    fn toggle_tag_on_paths_updates_counts_with_batch_semantics() {
         let mut s = AppState::default();
         install(
             &mut s,
@@ -474,11 +744,64 @@ mod tests {
         let a = test_folder("a");
         let b = test_folder("b");
 
-        toggle_tag_on_paths(&mut s, &[a.clone(), b], "red");
+        toggle_tag_on_paths(&mut s, std::slice::from_ref(&a), "red");
+        assert_eq!(s.tags.library.count_for_tag("red"), 1);
+
+        // Selecting both `a` (tagged) and `b` (untagged) tags both.
+        toggle_tag_on_paths(&mut s, &[a.clone(), b.clone()], "red");
         assert_eq!(s.tags.library.count_for_tag("red"), 2);
 
-        toggle_tag_on_paths(&mut s, &[a], "red");
-        assert_eq!(s.tags.library.count_for_tag("red"), 1);
+        // Selecting both when both are tagged removes from both.
+        toggle_tag_on_paths(&mut s, &[a, b], "red");
+        assert_eq!(s.tags.library.count_for_tag("red"), 0);
+    }
+
+    #[test]
+    fn a_renamed_file_and_a_moved_folder_keep_their_tags() {
+        let mut s = AppState::default();
+        install(
+            &mut s,
+            TagLibrary::with_defaults(),
+            RecentFolders::default(),
+        );
+        let (file, folder) = (test_folder("a.txt"), test_folder("docs"));
+        let inside = folder.join("b.txt");
+        toggle_tag_on_paths(&mut s, &[file.clone(), inside.clone()], "red");
+
+        let (new_file, new_folder) = (test_folder("z.txt"), test_folder("papers"));
+        for moved in [
+            cajonera_core::UiEvent::FilesMoved(vec![(file.clone(), new_file.clone())]),
+            cajonera_core::UiEvent::FoldersMoved(vec![(folder, new_folder.clone())]),
+        ] {
+            assert!(crate::poll::apply_event(&mut s, moved));
+        }
+
+        assert!(s.tags.library.has_tag(&new_file, "red"));
+        assert!(s.tags.library.has_tag(&new_folder.join("b.txt"), "red"));
+        assert!(!s.tags.library.has_tag(&file, "red"));
+        assert!(!s.tags.library.has_tag(&inside, "red"));
+    }
+
+    #[test]
+    fn create_update_delete_and_reset_tags_work() {
+        let mut s = AppState::default();
+        install(
+            &mut s,
+            TagLibrary::with_defaults(),
+            RecentFolders::default(),
+        );
+        let id = create_tag(&mut s, "Invoices", "#ec4899").expect("created");
+        assert_eq!(s.tags.library.tag(&id).unwrap().color, "#EC4899");
+        assert!(update_tag(&mut s, &id, "Taxes", "#14b8a6"));
+        assert_eq!(s.tags.library.tag(&id).unwrap().name, "Taxes");
+        assert_eq!(s.tags.library.tag(&id).unwrap().color, "#14B8A6");
+        assert!(delete_tag(&mut s, &id));
+        assert!(s.tags.library.tag(&id).is_none());
+
+        delete_tag(&mut s, "red");
+        assert_eq!(s.tags.library.tags().len(), 5);
+        reset_defaults(&mut s);
+        assert_eq!(s.tags.library.tags().len(), 6);
     }
 
     #[test]

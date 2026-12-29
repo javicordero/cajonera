@@ -1522,6 +1522,20 @@ fn row_view(
                 );
             });
         }
+    } else if in_tags
+        && let Some(tag_id) = r.id.strip_prefix(crate::views::shell::tags::ROW_TAG_PREFIX)
+    {
+        let tag_id = tag_id.to_owned();
+        let trigger = row_key;
+        line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
+            crate::views::shell::tags::open_tag_row_menu(
+                s,
+                tag_id.clone(),
+                (press.x, press.y),
+                trigger.clone(),
+                tx,
+            );
+        });
     } else if in_recents
         && let Some(raw) =
             r.id.strip_prefix(crate::views::shell::tags::ROW_RECENT_PREFIX)

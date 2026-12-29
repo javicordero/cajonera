@@ -1440,6 +1440,10 @@ pub(crate) fn open_section_header_menu(
         );
         items.push(MenuItemView::separator());
     }
+    if target_view_id == TAGS_SECTION_ID {
+        items.push(MenuItemView::new("manage-tags", t("tags.manage")).action(MenuCmd::ManageTags));
+        items.push(MenuItemView::separator());
+    }
     if let Some(raw) = raw_id(&target_view_id)
         && !is_favorites
     {

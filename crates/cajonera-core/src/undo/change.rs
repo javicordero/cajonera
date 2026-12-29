@@ -232,15 +232,24 @@ pub(crate) fn net_paths(items: &[ChangeItem]) -> Vec<(PathBuf, Option<PathBuf>)>
 
 /// The folders among `items` that were renamed or moved, as `(from, to)`.
 pub(crate) fn moved_folders(items: &[ChangeItem]) -> Vec<(PathBuf, PathBuf)> {
-    let folders: Vec<ChangeItem> = items
+    moved(items, true)
+}
+
+/// Everything but folders among `items` that was renamed or moved, as `(from, to)`.
+pub(crate) fn moved_files(items: &[ChangeItem]) -> Vec<(PathBuf, PathBuf)> {
+    moved(items, false)
+}
+
+fn moved(items: &[ChangeItem], folders: bool) -> Vec<(PathBuf, PathBuf)> {
+    let moved: Vec<ChangeItem> = items
         .iter()
         .filter(|item| {
             matches!(&item.change, Change::Moved { .. })
-                && matches!(&item.witness, Witness::Item(Some(stamp)) if stamp.kind.is_dir())
+                && matches!(&item.witness, Witness::Item(Some(stamp)) if stamp.kind.is_dir() == folders)
         })
         .cloned()
         .collect();
-    net_paths(&folders)
+    net_paths(&moved)
         .into_iter()
         .filter_map(|(from, to)| Some((from, to?)))
         .collect()

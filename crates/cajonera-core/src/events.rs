@@ -490,6 +490,8 @@ pub enum UiEvent {
     /// Folders an operation, an undo or a redo renamed or moved, as `(from, to)`. Sent
     /// before the event that ends it.
     FoldersMoved(Vec<(PathBuf, PathBuf)>),
+    /// The same for files and links.
+    FilesMoved(Vec<(PathBuf, PathBuf)>),
     /// The undo history changed. Sent before the OpFinished or UndoFinished that caused it.
     UndoHistory(UndoHistory),
     /// Ends a Command::Undo, instead of OpFinished.

@@ -744,7 +744,12 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             }
             true
         }
-        UiEvent::FoldersMoved(moves) => crate::folder_views::folders_moved(state, &moves),
+        UiEvent::FilesMoved(moves) => crate::views::shell::tags::paths_moved(state, &moves),
+        UiEvent::FoldersMoved(moves) => {
+            let views_changed = crate::folder_views::folders_moved(state, &moves);
+            let tags_changed = crate::views::shell::tags::paths_moved(state, &moves);
+            views_changed || tags_changed
+        }
         UiEvent::UndoHistory(history) => {
             crate::views::shell::undo::on_history(state, history);
             true

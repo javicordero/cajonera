@@ -214,6 +214,7 @@ pub enum SettingsTab {
     General,
     Colors,
     Files,
+    Tags,
     Shortcuts,
     Updates,
 }
@@ -331,6 +332,7 @@ pub fn open(s: &mut AppState, settings: bool) {
 
 fn open_at(s: &mut AppState, settings: bool, initial_tab: SettingsTab) {
     s.folder_views.confirm_clear = false;
+    s.tags.settings.reset_transient();
     s.shortcuts_filter = rune::TextEdit::default();
     s.shortcuts_recording = None;
     s.shortcuts_conflict = None;
@@ -441,6 +443,7 @@ pub fn settle(s: &mut AppState) -> bool {
                 files.set_appearance(appearance);
             }
             s.shell.localize_sidebar();
+            super::tags::rebuild_sections(s);
             if folders_first_changed
                 && let Some(pane) = s.active_pane_id()
                 && let Some(current) = s.pane(pane).map(|p| p.dir.sort)
@@ -553,6 +556,7 @@ fn pick_backdrop_image(s: &mut AppState, tx: &mut Tx) {
 pub fn switch_tab(s: &mut AppState, next: SettingsTab) {
     s.shell.overlays.window.choice.close();
     s.folder_views.confirm_clear = false;
+    s.tags.settings.reset_transient();
     s.shortcuts_recording = None;
     s.shortcuts_conflict = None;
     if let Some(Panel::Settings { tab, .. }) = &mut s.shell.overlays.preferences {
@@ -561,11 +565,27 @@ pub fn switch_tab(s: &mut AppState, next: SettingsTab) {
 }
 
 pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
+    launch_at(s, tx, settings, SettingsTab::General);
+}
+
+/// Open the Settings window directly to a specific tab (or switch to it if already open).
+pub fn launch_tab(s: &mut AppState, tx: &mut Tx, tab: SettingsTab) {
+    launch_at(s, tx, true, tab);
+}
+
+fn launch_at(s: &mut AppState, tx: &mut Tx, settings: bool, initial_tab: SettingsTab) {
     if s.shell.overlays.window.visible {
+        if settings {
+            if matches!(s.shell.overlays.preferences, Some(Panel::Settings { .. })) {
+                switch_tab(s, initial_tab);
+            } else {
+                open_at(s, true, initial_tab);
+            }
+        }
         tx.focus_window("settings");
         return;
     }
-    open(s, settings);
+    open_at(s, settings, initial_tab);
     if s.shell.overlays.preferences.is_none() {
         return;
     }
@@ -1316,6 +1336,462 @@ pub(super) fn color_wheel_card_opt(
         .child(controls)
 }
 
+fn tag_color_wheel(
+    key_prefix: &'static str,
+    shown: theme::Color,
+    wheel_px: f32,
+    on_pick: impl Fn(&mut AppState, theme::Color) + Copy + 'static,
+) -> El {
+    let (rx, ry) = wheel_point_for_color(shown, wheel_px);
+    el().key(format!("{key_prefix}/wheel"))
+        .size(wheel_px, wheel_px)
+        .radius(theme::RADIUS_PILL)
+        .pixels_fit(color_wheel_pixels(), SurfaceFit::Fit)
+        .cursor(rune::Cursor::Pointer)
+        .on_drag(move |s: &mut AppState, d, _tx| {
+            if matches!(d.phase, Phase::Down | Phase::Move) {
+                let picked = color_from_wheel_point(d.x, d.y, wheel_px, false);
+                on_pick(s, picked);
+            }
+        })
+        .child(
+            el().key(format!("{key_prefix}/reticle"))
+                .pin(Some(rx - 7.0), Some(ry - 7.0), None, None)
+                .size(14.0, 14.0)
+                .radius(theme::RADIUS_PILL)
+                .fill(shown.ink())
+                .border(2.0, rune::Color::WHITE)
+                .a11y_hidden(),
+        )
+}
+
+fn tags_settings_body(
+    s: &AppState,
+    c: &Config,
+    look: rune_settings::Look,
+    p: &theme::Palette,
+) -> El {
+    use cajonera_core::config::sidebar::TAGS_SECTION_ID;
+    use cajonera_core::tags::normalize_hex_color;
+
+    let sidebar_visible = !c.sidebar.is_hidden(TAGS_SECTION_ID);
+    let sidebar_label = t("settings.tags.show_in_sidebar");
+    let visibility_group = look
+        .group(&t("settings.tags.sidebar_group"))
+        .key("preferences/tags/visibility")
+        .py(4.)
+        .child(
+            look.row(
+                &sidebar_label,
+                rune_settings::toggle(&sidebar_label, sidebar_visible, look)
+                    .key("settings.tags.show_in_sidebar")
+                    .on_press(|s: &mut AppState| {
+                        if let Some(Panel::Settings { config: d, .. }) =
+                            &mut s.shell.overlays.preferences
+                        {
+                            let next_hidden = !d.sidebar.is_hidden(TAGS_SECTION_ID);
+                            d.sidebar.set_hidden(TAGS_SECTION_ID, next_hidden);
+                        }
+                    }),
+            ),
+        );
+
+    // ---- Create new tag card ----
+    let new_hex_resolved = normalize_hex_color(&s.tags.settings.new_hex.text)
+        .or_else(|| normalize_hex_color(&s.tags.settings.new_color));
+    let new_preview_color = new_hex_resolved
+        .as_deref()
+        .and_then(theme::Color::parse_hex)
+        .unwrap_or(p.accent);
+    let can_create = !s.tags.settings.new_name.text.trim().is_empty() && new_hex_resolved.is_some();
+
+    let name_input = look
+        .input(
+            rune::text_input(&s.tags.settings.new_name, TYPE_BODY.rune())
+                .key("tags-settings/new-name")
+                .placeholder(t("settings.tags.name_placeholder"), look.muted)
+                .label(t("settings.tags.name_placeholder"))
+                .on_edit(|s: &mut AppState| &mut s.tags.settings.new_name)
+                .on_submit(|s: &mut AppState, _| {
+                    let name = s.tags.settings.new_name.text.trim().to_owned();
+                    let color = normalize_hex_color(&s.tags.settings.new_hex.text)
+                        .or_else(|| normalize_hex_color(&s.tags.settings.new_color));
+                    if !name.is_empty()
+                        && let Some(hex) = color
+                        && super::tags::create_tag(s, &name, &hex).is_some()
+                    {
+                        s.tags.settings.new_name = rune::TextEdit::default();
+                        s.tags.settings.reset_transient();
+                    }
+                }),
+        )
+        .grow(1.0);
+
+    let mut create_btn = look
+        .button(&t("settings.tags.create_button"), true)
+        .key("tags-settings/create-btn")
+        .h(28.0)
+        .on_press(|s: &mut AppState| {
+            let name = s.tags.settings.new_name.text.trim().to_owned();
+            let color = normalize_hex_color(&s.tags.settings.new_hex.text)
+                .or_else(|| normalize_hex_color(&s.tags.settings.new_color));
+            if !name.is_empty()
+                && let Some(hex) = color
+                && super::tags::create_tag(s, &name, &hex).is_some()
+            {
+                s.tags.settings.new_name = rune::TextEdit::default();
+                s.tags.settings.reset_transient();
+            }
+        });
+    if !can_create {
+        create_btn = create_btn
+            .disabled(true)
+            .focusable(false)
+            .opacity(theme::OPACITY_MUTED);
+    }
+
+    let new_hex_input = look
+        .input(
+            rune::text_input(&s.tags.settings.new_hex, TYPE_MONO.rune())
+                .key("tags-settings/new-hex")
+                .placeholder("#3B82F6", look.muted)
+                .label(t("settings.tags.color_hex"))
+                .on_edit(|s: &mut AppState| &mut s.tags.settings.new_hex)
+                .on_input_change(|s: &mut AppState, _| {
+                    if let Some(hex) = normalize_hex_color(&s.tags.settings.new_hex.text) {
+                        s.tags.settings.new_color = hex;
+                    }
+                }),
+        )
+        .w(98.0);
+
+    let preview_name = {
+        let trimmed = s.tags.settings.new_name.text.trim();
+        if trimmed.is_empty() {
+            t("settings.tags.preview_placeholder")
+        } else {
+            trimmed.to_owned()
+        }
+    };
+    let preview_chip = row()
+        .px(8.0)
+        .py(4.0)
+        .gap(6.0)
+        .center_y()
+        .radius(6.0)
+        .fill(new_preview_color.ink().alpha(0.14))
+        .border(1.0, new_preview_color.ink().alpha(0.4))
+        .child(
+            el().size(9.0, 9.0)
+                .radius(4.5)
+                .fill(new_preview_color.ink()),
+        )
+        .child(
+            txt(preview_name, TYPE_SMALL, p.text_primary.ink())
+                .max_w(140.0)
+                .truncate(),
+        );
+
+    let new_wheel = tag_color_wheel(
+        "tags-settings/new-color",
+        new_preview_color,
+        116.0,
+        |s, color| {
+            let hex = color.to_hex_rgb();
+            s.tags.settings.new_color = hex.clone();
+            s.tags.settings.new_hex = rune::TextEdit::new(hex);
+        },
+    );
+
+    let create_group = look
+        .group(&t("settings.tags.create"))
+        .key("preferences/tags/create")
+        .py(4.)
+        .child(
+            row()
+                .w_full()
+                .px(14.0)
+                .py(12.0)
+                .gap(16.0)
+                .center_y()
+                .child(new_wheel)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(10.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .gap(10.0)
+                                .center_y()
+                                .child(name_input)
+                                .child(create_btn),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .gap(10.0)
+                                .center_y()
+                                .child(
+                                    el().size(22.0, 22.0)
+                                        .radius(theme::RADIUS_PILL)
+                                        .fill(new_preview_color.ink())
+                                        .border(1.5, p.border_strong.ink())
+                                        .a11y_hidden(),
+                                )
+                                .child(new_hex_input)
+                                .child(preview_chip),
+                        ),
+                ),
+        );
+
+    // ---- Manage existing tags card ----
+    let mut list_group = look
+        .group(&t("settings.tags.list"))
+        .key("preferences/tags/list")
+        .py(4.);
+
+    let tags = s.tags.library.tags();
+    if tags.is_empty() {
+        list_group = list_group.child(
+            rune_settings::field()
+                .key("tags-settings/empty")
+                .py(8.)
+                .child(txt(t("settings.tags.empty"), TYPE_SMALL, look.muted)),
+        );
+    } else {
+        for (idx, tag) in tags.iter().enumerate() {
+            if idx > 0 {
+                list_group = list_group.child(rune_settings::divider(look.border));
+            }
+            let is_editing = s.tags.settings.editing_id.as_deref() == Some(tag.id.as_str());
+            if is_editing {
+                let edit_hex_resolved = normalize_hex_color(&s.tags.settings.edit_hex.text)
+                    .or_else(|| normalize_hex_color(&s.tags.settings.edit_color));
+                let can_save = !s.tags.settings.edit_name.text.trim().is_empty()
+                    && edit_hex_resolved.is_some();
+                let save_id = tag.id.clone();
+                let submit_id = tag.id.clone();
+
+                let edit_name_input = look
+                    .input(
+                        rune::text_input(&s.tags.settings.edit_name, TYPE_BODY.rune())
+                            .key("tags-settings/edit-name")
+                            .placeholder(t("settings.tags.name_placeholder"), look.muted)
+                            .label(t("settings.tags.name_placeholder"))
+                            .on_edit(|s: &mut AppState| &mut s.tags.settings.edit_name)
+                            .on_submit(move |s: &mut AppState, _| {
+                                let name = s.tags.settings.edit_name.text.trim().to_owned();
+                                let color = normalize_hex_color(&s.tags.settings.edit_hex.text)
+                                    .or_else(|| normalize_hex_color(&s.tags.settings.edit_color));
+                                if !name.is_empty()
+                                    && let Some(hex) = color
+                                {
+                                    super::tags::update_tag(s, &submit_id, &name, &hex);
+                                    s.tags.settings.editing_id = None;
+                                }
+                            }),
+                    )
+                    .grow(1.0);
+
+                let edit_hex_input = look
+                    .input(
+                        rune::text_input(&s.tags.settings.edit_hex, TYPE_MONO.rune())
+                            .key("tags-settings/edit-hex")
+                            .placeholder("#3B82F6", look.muted)
+                            .label(t("settings.tags.color_hex"))
+                            .on_edit(|s: &mut AppState| &mut s.tags.settings.edit_hex)
+                            .on_input_change(|s: &mut AppState, _| {
+                                if let Some(hex) =
+                                    normalize_hex_color(&s.tags.settings.edit_hex.text)
+                                {
+                                    s.tags.settings.edit_color = hex;
+                                }
+                            }),
+                    )
+                    .w(98.0);
+
+                let edit_preview_color = edit_hex_resolved
+                    .as_deref()
+                    .and_then(theme::Color::parse_hex)
+                    .unwrap_or(p.accent);
+
+                let edit_wheel = tag_color_wheel(
+                    "tags-settings/edit-color",
+                    edit_preview_color,
+                    104.0,
+                    |s, color| {
+                        let hex = color.to_hex_rgb();
+                        s.tags.settings.edit_color = hex.clone();
+                        s.tags.settings.edit_hex = rune::TextEdit::new(hex);
+                    },
+                );
+
+                let mut save_btn = look
+                    .button(&t("common.ok"), true)
+                    .key("tags-settings/edit-save")
+                    .h(26.0)
+                    .on_press(move |s: &mut AppState| {
+                        let name = s.tags.settings.edit_name.text.trim().to_owned();
+                        let color = normalize_hex_color(&s.tags.settings.edit_hex.text)
+                            .or_else(|| normalize_hex_color(&s.tags.settings.edit_color));
+                        if !name.is_empty()
+                            && let Some(hex) = color
+                        {
+                            super::tags::update_tag(s, &save_id, &name, &hex);
+                            s.tags.settings.editing_id = None;
+                        }
+                    });
+                if !can_save {
+                    save_btn = save_btn
+                        .disabled(true)
+                        .focusable(false)
+                        .opacity(theme::OPACITY_MUTED);
+                }
+
+                let cancel_btn = look
+                    .button(&t("common.cancel"), false)
+                    .key("tags-settings/edit-cancel")
+                    .h(26.0)
+                    .on_press(|s: &mut AppState| {
+                        s.tags.settings.editing_id = None;
+                    });
+
+                list_group = list_group.child(
+                    row()
+                        .key(format!("tags-settings/editor/{}", tag.id))
+                        .w_full()
+                        .px(14.0)
+                        .py(10.0)
+                        .gap(16.0)
+                        .center_y()
+                        .child(edit_wheel)
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(10.0)
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .gap(8.0)
+                                        .center_y()
+                                        .child(edit_name_input)
+                                        .child(cancel_btn)
+                                        .child(save_btn),
+                                )
+                                .child(
+                                    row()
+                                        .w_full()
+                                        .gap(10.0)
+                                        .center_y()
+                                        .child(
+                                            el().size(22.0, 22.0)
+                                                .radius(theme::RADIUS_PILL)
+                                                .fill(edit_preview_color.ink())
+                                                .border(1.5, p.border_strong.ink())
+                                                .a11y_hidden(),
+                                        )
+                                        .child(edit_hex_input),
+                                ),
+                        ),
+                );
+            } else {
+                let dot_color = theme::Color::parse_hex(&tag.color).unwrap_or(p.accent);
+                let count = s.tags.library.count_for_tag(&tag.id);
+                let count_label = i18n::plural("tags.count", count as u64);
+                let confirming_delete =
+                    s.tags.settings.confirm_delete.as_deref() == Some(tag.id.as_str());
+
+                let edit_id = tag.id.clone();
+                let edit_name = tag.name.clone();
+                let edit_color = tag.color.clone();
+                let delete_id = tag.id.clone();
+
+                let delete_label = t(if confirming_delete {
+                    "settings.tags.delete_confirm"
+                } else {
+                    "tags.delete"
+                });
+
+                list_group = list_group.child(
+                    rune_settings::field()
+                        .key(format!("tags-settings/row/{}", tag.id))
+                        .py(4.)
+                        .child(
+                            el().size(12.0, 12.0)
+                                .radius(6.0)
+                                .fill(dot_color.ink())
+                                .border(1.0, p.border_subtle.ink()),
+                        )
+                        .child(
+                            txt(tag.name.clone(), TYPE_BODY_MEDIUM, look.text)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate(),
+                        )
+                        .child(txt(count_label, TYPE_SMALL, look.muted))
+                        .child(
+                            look.button(&t("settings.tags.edit"), false)
+                                .key(format!("tags-settings/edit/{}", tag.id))
+                                .h(26.0)
+                                .on_press(move |s: &mut AppState| {
+                                    s.tags
+                                        .settings
+                                        .begin_edit(&edit_id, &edit_name, &edit_color);
+                                }),
+                        )
+                        .child(
+                            look.button(&delete_label, confirming_delete)
+                                .key(format!("tags-settings/delete/{}", tag.id))
+                                .h(26.0)
+                                .on_press(move |s: &mut AppState| {
+                                    if s.tags.settings.confirm_delete.as_deref()
+                                        == Some(delete_id.as_str())
+                                    {
+                                        super::tags::delete_tag(s, &delete_id);
+                                    } else {
+                                        s.tags.settings.confirm_delete = Some(delete_id.clone());
+                                        s.tags.settings.confirm_reset = false;
+                                    }
+                                }),
+                        ),
+                );
+            }
+        }
+    }
+
+    let reset_label = t(if s.tags.settings.confirm_reset {
+        "settings.tags.reset_confirm"
+    } else {
+        "settings.tags.reset"
+    });
+    list_group = list_group.child(rune_settings::divider(look.border)).child(
+        look.row(
+            &t("settings.tags.reset_hint"),
+            look.button(&reset_label, s.tags.settings.confirm_reset)
+                .key("tags-settings/reset-defaults")
+                .h(26.0)
+                .on_press(|s: &mut AppState| {
+                    if s.tags.settings.confirm_reset {
+                        super::tags::reset_defaults(s);
+                    } else {
+                        s.tags.settings.confirm_reset = true;
+                        s.tags.settings.confirm_delete = None;
+                    }
+                }),
+        ),
+    );
+
+    col()
+        .w_full()
+        .gap(14.)
+        .child(visibility_group)
+        .child(create_group)
+        .child(list_group)
+}
+
 pub(super) fn window_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> El {
     let a = s.appearance();
     let p = a.palette();
@@ -1460,6 +1936,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 SettingsTab::General => t("settings.tab.general"),
                 SettingsTab::Colors => t("settings.tab.appearance"),
                 SettingsTab::Files => t("settings.tab.files"),
+                SettingsTab::Tags => t("settings.tab.tags"),
                 SettingsTab::Shortcuts => t("app.shortcuts"),
                 SettingsTab::Updates => t("settings.tab.updates"),
             };
@@ -2005,6 +2482,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .child(views_group)
                         .child(behavior_group)
                 }
+                SettingsTab::Tags => tags_settings_body(s, c, look, &p),
                 SettingsTab::Shortcuts => {
                     let draft_keymap =
                         cajonera_core::config::ResolvedKeymap::from_config(&c.keymap);
@@ -2077,6 +2555,15 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     )
                     .key("settings-tab/files")
                     .on_press(|s: &mut AppState| switch_tab(s, SettingsTab::Files)),
+                )
+                .child(
+                    look.nav_item(
+                        rune_settings::Section::Tags,
+                        &t("settings.tab.tags"),
+                        active_tab == SettingsTab::Tags,
+                    )
+                    .key("settings-tab/tags")
+                    .on_press(|s: &mut AppState| switch_tab(s, SettingsTab::Tags)),
                 )
                 .child(
                     look.nav_item(
@@ -2458,5 +2945,44 @@ mod tests {
             panic!("expected settings panel");
         };
         assert!(config.operations.confirm_trash);
+    }
+
+    #[test]
+    fn tags_tab_renders_create_list_and_inline_editor() {
+        let size = (800., 640.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "Cajonera",
+            size,
+            || {
+                let mut s = AppState::default();
+                super::tags::install(
+                    &mut s,
+                    cajonera_core::tags::TagLibrary::with_defaults(),
+                    cajonera_core::tags::RecentFolders::default(),
+                );
+                open_at(&mut s, true, SettingsTab::Tags);
+                s
+            },
+            |s, _| view(s, theme::Appearance::Dark),
+        ))
+        .headless_runtime(size, Env::new(true, 1.));
+        let _ = rt.frame(0.0);
+
+        assert!(rt.find("settings-tab/tags").is_some());
+        assert!(rt.find("preferences/tags/visibility").is_some());
+        assert!(rt.find("preferences/tags/create").is_some());
+        assert!(rt.find("preferences/tags/list").is_some());
+        assert!(rt.find("tags-settings/new-name").is_some());
+        assert!(rt.find("tags-settings/new-color/wheel").is_some());
+        assert!(rt.find("tags-settings/row/red").is_some());
+        assert!(rt.find("tags-settings/reset-defaults").is_some());
+
+        // Opening the inline editor swaps the row for the editor controls.
+        rt.update(|s, _| s.tags.settings.begin_edit("red", "Red", "#F43F5E"));
+        let _ = rt.frame(0.0);
+        assert!(rt.find("tags-settings/editor/red").is_some());
+        assert!(rt.find("tags-settings/edit-name").is_some());
+        assert!(rt.find("tags-settings/edit-color/wheel").is_some());
+        assert!(rt.find("tags-settings/edit-save").is_some());
     }
 }

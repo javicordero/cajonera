@@ -817,6 +817,7 @@ pub enum Section {
     Appearance,
     Shortcuts,
     Files,
+    Tags,
     Connection,
     Terminal,
     Notifications,
@@ -830,6 +831,7 @@ impl Section {
             Self::Appearance => &PALETTE,
             Self::Shortcuts => &KEYBOARD,
             Self::Files => &FOLDER,
+            Self::Tags => &TAG,
             Self::Connection => &NETWORK,
             Self::Terminal => &TERMINAL,
             Self::Notifications => &BELL,
@@ -845,6 +847,10 @@ glyph!(
 glyph!(
     PALETTE,
     "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.6-2.2c-.5-1.4 .3-2.8 2-2.8H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z M7.5 12.5h.1M9 8h.1M13.5 6.8h.1M17 10h.1"
+);
+glyph!(
+    TAG,
+    "M12 2H2v10l9.29 9.29a2.41 2.41 0 0 0 3.41 0l6.59-6.59a2.41 2.41 0 0 0 0-3.41L12 2Z M7 7h.01"
 );
 glyph!(
     KEYBOARD,

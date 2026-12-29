@@ -206,6 +206,14 @@ pub enum MenuCmd {
     DeleteBookmarkCollection,
     /// Toggle the color tag identified by `arg` on the current selection.
     ToggleTag,
+    /// Open the Tags assignment submenu for the current selection.
+    OpenTagsMenu,
+    /// Open Settings directly to the Tags management tab.
+    ManageTags,
+    /// Open the global Tags view for the tag identified by `arg`.
+    ViewTag,
+    /// Delete the tag identified by `arg`.
+    DeleteTag,
     /// Remove the recent folder identified by `target` from Recents.
     RemoveRecent,
     /// Restore the trash item at index `arg` from the current trash listing.
@@ -297,6 +305,8 @@ pub struct MenuItemView {
     pub separator: bool,
     /// Free-form argument (desktop id for Open with, tab id for tab menus).
     pub arg: Option<String>,
+    /// Optional hex color (`#RRGGBB`) rendered as a small dot beside the label.
+    pub color_dot: Option<String>,
 }
 
 pub(super) fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
@@ -347,6 +357,12 @@ impl MenuItemView {
     /// The same item bound to an argument (desktop id, tab id).
     pub fn arg(mut self, arg: impl Into<String>) -> Self {
         self.arg = Some(arg.into());
+        self
+    }
+
+    /// Attach a color swatch dot (`#RRGGBB`) to this menu item.
+    pub fn color_dot(mut self, hex: impl Into<String>) -> Self {
+        self.color_dot = Some(hex.into());
         self
     }
 

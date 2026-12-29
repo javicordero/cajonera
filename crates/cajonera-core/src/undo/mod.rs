@@ -21,7 +21,7 @@ use crate::ids::OpId;
 
 pub use change::ChangeLog;
 pub(crate) use change::{
-    Change, ChangeItem, Fixed, Stamp, Witness, digest, moved_folders, net_paths,
+    Change, ChangeItem, Fixed, Stamp, Witness, digest, moved_files, moved_folders, net_paths,
 };
 pub use replay::{Replayed, replay};
 pub use trash_bin::{SystemTrash, TrashBin, TrashToken};

@@ -767,3 +767,43 @@ fn folders_report_where_they_went_when_moved_and_undone() {
         .unwrap();
     assert_eq!(moved(finished), None);
 }
+
+#[test]
+fn files_report_where_they_went_when_moved_and_undone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (from, to) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+    fs::write(&from, "A").unwrap();
+    let core = start();
+    let moved = |done: fn(&UiEvent) -> bool| {
+        collect_until(&core.events, TIMEOUT, done)
+            .into_iter()
+            .find_map(|event| match event {
+                UiEvent::FilesMoved(moves) => Some(moves),
+                _ => None,
+            })
+    };
+
+    core.commands
+        .send(Command::FsOp {
+            id: OpId(1),
+            request: FsOpRequest {
+                kind: OpKind::Rename,
+                sources: vec![from.clone()],
+                destination: Destination::Replace(to.clone()),
+                options: OpOptions::default(),
+            },
+        })
+        .unwrap();
+    let finished = |event: &UiEvent| matches!(event, UiEvent::OpFinished(_));
+    assert_eq!(moved(finished), Some(vec![(from.clone(), to.clone())]));
+
+    core.commands
+        .send(Command::Undo {
+            id: OpId(2),
+            direction: UndoDirection::Undo,
+            step: UndoStepId(1),
+        })
+        .unwrap();
+    let undone = |event: &UiEvent| matches!(event, UiEvent::UndoFinished(_));
+    assert_eq!(moved(undone), Some(vec![(to, from)]));
+}

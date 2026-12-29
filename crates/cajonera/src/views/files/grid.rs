@@ -1422,6 +1422,20 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
                 .wrap_anywhere()
                 .w(label_w)
         });
+    let tag_colors = s.entry_tag_colors(&entry.path);
+    if let Some(dots) = super::tag_dots(&tag_colors, &p) {
+        tile = tile.child(
+            row()
+                .pin(None, Some(5.0), Some(5.0), None)
+                .px(4.0)
+                .py(2.0)
+                .radius(6.0)
+                .fill(p.surface_overlay.to_rune().alpha(0.85))
+                .border(1.0, p.border_subtle.to_rune().alpha(0.7))
+                .a11y_hidden()
+                .child(dots),
+        );
+    }
     if flags.symlink {
         tile = tile.child(symlink_badge(&p).a11y_hidden());
     }

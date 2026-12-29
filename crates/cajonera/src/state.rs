@@ -3335,6 +3335,15 @@ impl FilesHost for AppState {
         crate::views::shell::rename_editor(self, path)
     }
 
+    fn entry_tag_colors(&self, path: &Path) -> Vec<crate::theme::Color> {
+        self.tags
+            .library
+            .tags_for(path)
+            .into_iter()
+            .filter_map(|tag| crate::theme::Color::parse_hex(&tag.color))
+            .collect()
+    }
+
     fn thumbnail(&self, entry: &FileEntry) -> Option<crate::views::files::Thumbnail> {
         // The drawer keeps its own: its items may be in folders no pane shows.
         // So does a drag that left its tab.

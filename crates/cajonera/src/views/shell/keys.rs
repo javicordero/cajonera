@@ -452,33 +452,6 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             ));
         }
     }
-    let tags_enabled = !s.config.as_ref().is_some_and(|c| {
-        c.config()
-            .sidebar
-            .is_hidden(cajonera_core::config::sidebar::TAGS_SECTION_ID)
-    });
-    if tags_enabled && !s.tags.library.tags().is_empty() {
-        let selected_paths = s.selection_in_order();
-        items.push(MenuItemView::separator());
-        for tag in s.tags.library.tags() {
-            let all_selected_have_tag = !selected_paths.is_empty()
-                && selected_paths
-                    .iter()
-                    .all(|path| s.tags.library.has_tag(path, &tag.id));
-            items.push(
-                menu_entry(
-                    &format!("tag-toggle-{}", tag.id),
-                    t_args("tags.toggle_menu", &[("name", tag.name.clone())]),
-                    None,
-                    true,
-                    all_selected_have_tag,
-                    false,
-                    MenuCmd::ToggleTag,
-                )
-                .arg(tag.id.clone()),
-            );
-        }
-    }
     items.extend([
         MenuItemView::separator(),
         menu_entry(
@@ -491,6 +464,19 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             MenuCmd::OpenTerminal,
         ),
         properties_entry(s),
+    ]);
+    if selection > 0 {
+        items.push(menu_entry(
+            "tags-menu",
+            t("tags.menu"),
+            None,
+            true,
+            false,
+            false,
+            MenuCmd::OpenTagsMenu,
+        ));
+    }
+    items.extend([
         MenuItemView::separator(),
         menu_entry(
             "select-all",
@@ -1082,6 +1068,26 @@ pub(super) fn run_menu_cmd_on(
                     }
                 };
                 super::tags::toggle_tag_on_paths(s, &paths, tag_id);
+            }
+        }
+        MenuCmd::OpenTagsMenu => {
+            let point = s.shell.overlays.menu_point;
+            super::tags::open_assign_menu(s, point, file_view_key(s), tx);
+        }
+        MenuCmd::ManageTags => {
+            super::preferences::launch_tab(s, tx, super::preferences::SettingsTab::Tags);
+        }
+        MenuCmd::ViewTag => {
+            if let Some(tag_id) = arg {
+                super::tags::activate_tag_row(
+                    s,
+                    &format!("{}{tag_id}", super::tags::ROW_TAG_PREFIX),
+                );
+            }
+        }
+        MenuCmd::DeleteTag => {
+            if let Some(tag_id) = arg {
+                super::tags::delete_tag(s, tag_id);
             }
         }
         MenuCmd::RemoveRecent => {
