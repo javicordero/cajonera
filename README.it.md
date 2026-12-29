@@ -214,6 +214,8 @@ Su Windows x64 l’eseguibile è `target\release\cajonera.exe`. Per creare i pac
 | Azione | Tasti |
 | --- | --- |
 | Nuova scheda / chiudi scheda | `Ctrl+T` / `Ctrl+W` |
+| Sposta scheda a sinistra / destra | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| Nuova finestra | `Ctrl+N` |
 | Dividi a destra / in basso | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 1, 2 verticali, 2 orizzontali, 3 o 4 riquadri | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Vai al riquadro 1–4 / chiudi riquadro | `Alt+1…4` / `Alt+Shift+W` |

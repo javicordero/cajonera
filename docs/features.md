@@ -11,7 +11,7 @@ This is a status note, not part of the normative specification: the sections bel
 
 | Area (§) | Status | What exists today |
 |---|---|---|
-| Shell, tabs, panes (1.4, 1.5, 8) | **Partial** | Window shell, tab strip (new/close/switch/activate), per-pane toolbar, and rendering/restoring of one or two panes per tab. The split opens and closes from the toolbar overflow menu; F3 toggles the split and Shift+F3 switches orientation. Waiting on a tab with an internal file drag activates it (4.7). Tab drag reorder and divider keyboard resize are also pending. |
+| Shell, tabs, panes (1.4, 1.5, 8) | **Partial** | Window shell, per-panel tab strips (open, close, reopen, switch and reorder within or across split panels), per-pane toolbar and up to four split panels per window. F3 toggles the split and Shift+F3 switches orientation. Waiting on a tab with an internal file drag activates it (4.7). Keyboard resizing of dividers is pending. |
 | Sidebar (1.1) | **Partial** | Favorites (pin/unpin via context menu and drag-drop, persisted in config) and mounted volumes render; clicking navigates. Trash opens a virtualized native list on Windows and Linux. Unmount/eject actions are wired with confirmation through udisks2; a capacity hint shows for the first volume with capacity. Folder icons also appear in file views and Properties. |
 | Path bar and breadcrumbs (1.2) | **Partial** | Breadcrumb trail, editable path field, Enter/Escape, and inline validation of the typed path: `PathError` reports a missing path or a non-folder in the field. Suggestions appear as you type. |
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
@@ -41,7 +41,7 @@ This is a status note, not part of the normative specification: the sections bel
 | **Entry** | A file, folder, symlink, or other directory item. |
 | **Location** | What a pane shows: the home page (§1.7) or an absolute filesystem path. |
 | **Pane** | An independent browser view with its own location, history, view mode, and selection. |
-| **Tab** | A container holding one pane, or two panes in a split. |
+| **Tab** | A location and its navigation state in a panel’s tab strip. |
 | **Active pane** | The pane that receives keyboard input. |
 | **View** | What a pane displays: Details, List, or Icons. |
 | **Job** | One queued filesystem operation (copy, move, trash, delete, restore, empty trash). |
@@ -128,12 +128,16 @@ Each pane has its own path bar.
 
 ### 1.4 Tabs
 
-- Tab bar at the top of the window; one tab bar per window. Each tab holds a pane or a split of two panes.
-- New tab (`Ctrl+T` or `+`) opens the home page (§1.7) and becomes active; `home.new_tab` (§10) makes it open the current folder or a chosen one instead. "Duplicate tab" always copies the location. Middle-click on a folder or sidebar entry opens it in a new tab. `Ctrl+Enter` on a selected folder opens it in a new tab.
-- Tab title = folder name of the active pane (full path as tooltip); a running job in that tab shows a small progress dot.
-- Close (`Ctrl+W` or close button, middle-click): closes the tab. Closing the last tab closes the window. Closing a tab never cancels a running job: jobs continue in the queue and the window keeps showing progress.
-- Reopen closed tab (`Ctrl+Alt+W` or tab context menu): restores the most recently closed tab at its former position with its panes, split ratios, paths and view modes. Keeps up to 20 closed tabs in memory for the session (covering single close, close others and close to the right). Missing folders fall back the same way as session restore; the context menu entry is disabled when the history is empty.
-- Reorder by dragging; overflow scrolls horizontally with wheel.
+- Each split panel has its own independent tab strip (up to four split panels per window). When only one panel is open, its tab strip integrates into the window titlebar; when split, a slim window titlebar sits at the top and each panel renders its own strip.
+- New tab (`Ctrl+T` or `+`) opens the home page (§1.7) in the target panel and becomes active; `home.new_tab` (§10) makes it open the current folder or a chosen one instead. "Duplicate tab" always copies the location in the same panel. Middle-click on a folder or sidebar entry opens it in a new tab. `Ctrl+Enter` on a selected folder opens it in a new tab.
+- `Ctrl+N` (`⌘N` on macOS) opens another explorer at the active location. The tab menu’s **Move Tab to New Window** sends the selected tab with its navigation history and selection. Dragging a tab outside every Cajonera window also opens it in a new window (placed near the drop point on Windows, macOS and X11; compositor-placed on Wayland), requiring at least two tabs unless `Ctrl`/`⌘` is held to copy. If opening fails, the tab stays in place.
+- Dragging a tab into another open Cajonera window transfers it directly onto that window's tab strip, panel center, panel edge or outer split edge (holding `Ctrl`/`⌘` copies instead of moving). Moving the sole tab of an idle window into another window closes the emptied window; if file operations are still running there, it stays open on Home.
+- Operations and undo history stay in the window where they began. Finish or cancel running operations before closing that window.
+- Tab title = folder name of the tab (full path as tooltip); a running job in that tab shows a small progress dot.
+- Close (`Ctrl+W` or close button, middle-click): closes the tab. Closing the last tab of a split panel collapses that panel; closing the last tab of the only panel opens Home. Closing a tab never cancels a running job: jobs continue in the queue and the window keeps showing progress.
+- Reopen closed tab (`Ctrl+Alt+W` or tab context menu): restores the most recently closed tab at its former panel and position (falling back to the active panel when its former panel was closed). Keeps up to 20 closed tabs in memory for the session (covering single close, close others and close to the right). Missing folders fall back the same way as session restore; the context menu entry is disabled when the history is empty.
+- Drag a tab along its strip to reorder it, onto another split panel's strip or center guide to move it there, or onto any panel edge (or outer workspace edge) to create a split with floating dock guides and a 50% shaded preview. Hold `Ctrl` while dropping to copy instead of moving. Pause at either strip edge to scroll, or drop in the empty strip after the new-tab button to append. Escape or release over the neutral middle cancels cleanly.
+- The tab menu moves the chosen tab left or right within its panel, or splits it into a right/bottom panel. `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` move the active tab within the active panel. Reordering within a panel keeps the same tab active and leaves other split panels untouched.
 - `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle; `Ctrl+1..8` jump to tab N, `Ctrl+9` jumps to the last tab.
 
 **States:** active, inactive, hovered, dragging, with-job indicator.
@@ -147,12 +151,12 @@ Each pane has its own path bar.
 ### 1.5 Split panes
 
 - `F3` toggles split (vertical by default). `Shift+F3` toggles orientation while split.
-- Two panes maximum in v1. Each pane has its own path bar, view, selection, and history.
+- Up to four panels per window. Each pane has its own path bar, view, selection, and history.
 - `Alt+1` focuses the first (left/top) pane, `Alt+2` the second. Clicking a pane also focuses it. The active pane has an accent focus ring; the inactive pane is slightly dimmed.
 - Divider is draggable; each pane has a minimum width/height of 240 px; double-click the divider resets to 50/50. The ratio persists in the session.
 - Closing the split (`F3` again) closes the **inactive** pane, and the active pane becomes full width.
 - Copy/paste and drag & drop work between panes.
-- No more than two panes; a third split request is ignored with a status message.
+- A fifth panel cannot be created.
 
 **Acceptance criteria**
 - Each pane keeps independent navigation and selection.
@@ -819,11 +823,11 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 
 ## 8. Tabs and panes (interaction summary)
 
-- Tabs: window-level strip; split: per tab.
+- Each panel has its own strip. In a single-panel window it sits in the title bar.
 - Drag a tab to reorder; middle-click closes; `+` button opens the home page (§1.4).
 - Keyboard: Ctrl+T/W/Tab/Shift+Tab/1..9; F3 split; Alt+1/2 pane focus; F6 cycles focus regions (path bar → sidebar → view → other pane → status).
 - Clicking a pane focuses it; the split divider and pane borders are keyboard-focusable (F6) and resizable with arrows.
-- Tab context menu (right-click a tab): Close tab, Close other tabs, Close tabs to the right, Duplicate tab.
+- Tab context menu (right-click a tab): Close tab, Close other tabs, Close tabs to the right, Duplicate tab, Reopen, Move left/right, Split right/down and Move Tab to New Window.
 - The tab strip scrolls when overflowing; the active tab is always scrolled into view.
 
 ---
@@ -831,7 +835,8 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 ## 9. Session
 
 - Saved to `~/.local/state/cajonera/session.toml` (debounced 2 s after changes and on quit; atomic write).
-- Restored: window size/position (clamped to the visible screen), sidebar visibility/width/sections, tabs, per-tab split state/orientation/ratio, per-pane location, view mode, sort key/direction, show-hidden state, active tab, preview panel visibility/width.
+- Each open explorer restores its sidebar width and visibility, split tree, ratios, active panel, ordered tabs, active tabs, locations, views and sort settings. Native window positions and sizes use defaults.
+- Closing a window removes it from the saved set while others remain. Closing the last window preserves its tabs. Quitting the whole application preserves all open explorers.
 - The view and sort stored for a pane are its normal ones. If its folder has a saved view (§2.7), that view wins on restore.
 - Not restored: selection, history stacks, scroll offsets (best effort), search state, clipboard, jobs.
 - Setting `general.session_restore`:
@@ -978,15 +983,14 @@ Explicitly **not** in v1:
 - Built-in text editor or document viewer beyond the preview panel.
 - Privileged/admin mode and permission editing.
 - Creating symlinks or hardlinks from the UI.
-- More than two panes per tab, tab tear-out windows, restoring multiple windows.
 - Pause/resume of jobs and resuming interrupted copies.
 - In-app keymap editor (config-file overrides only) and Vim keymap preset.
 - Rich previews (paged PDF, office, archives).
-- Drag out of the Trash, drag tabs between windows.
+- Drag out of the Trash.
 - Mobile and web targets.
 - Following the system UI language automatically (English is the default; the other languages are selectable).
 
-**Later list (ordered by expected value):** SFTP/SMB, archive browsing, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, tab tear-out/multi-window session, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
+**Later list (ordered by expected value):** SFTP/SMB, archive browsing, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
 
 ---
 

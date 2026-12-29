@@ -214,6 +214,8 @@ No Windows x64, o executável é `target\release\cajonera.exe`. Para gerar os pa
 | Ação | Teclas |
 | --- | --- |
 | Nova aba / fechar aba | `Ctrl+T` / `Ctrl+W` |
+| Mover aba para a esquerda / direita | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| Nova janela | `Ctrl+N` |
 | Dividir para a direita / para baixo | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 1, 2 verticais, 2 horizontais, 3 ou 4 painéis | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Focar painel 1–4 / fechar painel | `Alt+1…4` / `Alt+Shift+W` |

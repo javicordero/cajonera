@@ -216,6 +216,8 @@ On Windows x64 the executable is `target\release\cajonera.exe`. To build the pac
 | Action | Keys |
 | --- | --- |
 | New tab / close tab | `Ctrl+T` / `Ctrl+W` |
+| Move tab left / right | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| New Window | `Ctrl+N` |
 | Split right / down | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 1, 2 vertical, 2 horizontal, 3 or 4 panes | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Focus pane 1–4 / close pane | `Alt+1…4` / `Alt+Shift+W` |

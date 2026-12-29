@@ -216,6 +216,8 @@ En Windows x64 el ejecutable queda en `target\release\cajonera.exe`. Para genera
 | Acción | Teclas |
 | --- | --- |
 | Nueva pestaña / cerrar pestaña | `Ctrl+T` / `Ctrl+W` |
+| Mover pestaña a la izquierda / derecha | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| Nueva ventana | `Ctrl+N` |
 | Dividir a la derecha / abajo | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 1, 2 verticales, 2 horizontales, 3 o 4 paneles | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Ir al panel 1–4 / cerrar panel | `Alt+1…4` / `Alt+Shift+W` |

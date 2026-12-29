@@ -215,6 +215,8 @@ Unter Windows x64 ist die ausführbare Datei `target\release\cajonera.exe`. Zum 
 | Aktion | Tasten |
 | --- | --- |
 | Neuer Tab / Tab schließen | `Ctrl+T` / `Ctrl+W` |
+| Tab nach links / rechts verschieben | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| Neues Fenster | `Ctrl+N` |
 | Nach rechts / unten teilen | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 1, 2 vertikale, 2 horizontale, 3 oder 4 Bereiche | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Bereich 1–4 aktivieren / Bereich schließen | `Alt+1…4` / `Alt+Shift+W` |

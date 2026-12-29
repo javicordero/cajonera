@@ -214,6 +214,8 @@ Windows x64에서 실행 파일은 `target\release\cajonera.exe`입니다. 패�
 | 동작 | 키 |
 | --- | --- |
 | 새 탭 / 탭 닫기 | `Ctrl+T` / `Ctrl+W` |
+| 탭을 왼쪽 / 오른쪽으로 이동 | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| 새 창 | `Ctrl+N` |
 | 오른쪽 / 아래로 분할 | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 창 1개, 좌우 2개, 상하 2개, 3개 또는 4개 | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | 창 1–4로 이동 / 창 닫기 | `Alt+1…4` / `Alt+Shift+W` |

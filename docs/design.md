@@ -15,6 +15,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 - Hovering a view button opens its spacing controls. The grid also offers XS, S, M, L and XL (48, 64, 80, 96 and 128 logical pixels). Choosing an option activates the view. Spacing and zoom are independent session settings shared across panes.
 - Hovering the toolbar Layouts button opens the layouts popover to pick any split, preset or saved layout; selecting Split right, Split down or a preset both applies it and marks it as the button's persisted default action (updating the button icon). Clicking the button directly applies that marked default. Split panes show a dedicated close button (`×`) at the trailing edge of each pane's toolbar instead of inside the layouts popover.
 - Only tabs with repeated names show a second line. Use the shortest distinguishing parent suffix and number identical paths.
+- Single-panel windows integrate their tab strip into the titlebar; split layouts show a slim window titlebar and give each panel its own independent tab strip. Dragging a tab shows a preview with a move/copy hint, a 2px accent line in tab strips, and floating dock guides with a 50% accent shade over panel edges and outer workspace edges (plus a center target on other panels to move or Ctrl-copy the tab there). Keep tabs in place until release.
 - In the standard grid, the folder and file headers toggle their groups. Folded groups retain their counts. Properties offers independent color and badge choices for folders.
 - The location bar keeps the clickable path and free space on one surface. Click the free space or press Ctrl+L to edit. Hovering keeps keyboard focus unchanged.
 - Light uses the white surface palette shared with Light Rose, paired with the purple (`#5542BA`) accent by default or the user's custom accent. Light Rose preserves the raspberry (`#D70082`) accent preset. Light Rose and Dark Legacy each store an independent accent override. Dark Legacy shares the Dark base colors.
@@ -145,13 +146,13 @@ Behavior notes:
 
 ## 2.2 Split view (two panes, each with its own toolbar)
 
-Split view divides the main area into two independent panes. Each pane owns its location, history, view mode, sort, scroll and selection. The sidebar is shared. The tab strip is shared; the split state is **per tab**. The divider is 8px of hit area around a 1px line.
+The main area can hold up to four panels. Each panel has a tab strip and a toolbar. Each tab keeps its own location, history, view mode, sort, scroll and selection. The sidebar belongs to the window. The tab menu can move a tab to an independent explorer window. The divider is 8px of hit area around a 1px line.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Cajonera                                                                      ─   □   ✕     │
 ├──────────────────────────────────────────────────────────────────────────────────────────────┤
-│ [ Documents ]  [ proyecto ]  [ mnt/backup ]                                        +         │
+│ [ Documents ]  [ proyecto ]  +                                       ┃ [ mnt/backup ] +         │
 ├──────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ☰ ← → ↑ ⟳  ⌂ › Usuario › Documents › proyecto  🔍 [≡][▤][▦] ⋮ ┃ ← → ↑ ⟳  ⌂ › mnt › backup  🔍 ⋮ │
 │                                                                      ┃                        │
@@ -1111,7 +1112,7 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 - **Click on empty space** clears the selection; **drag on empty space** starts a marquee selection (1px accent border, 8% accent fill, additive with Ctrl).
 - **Double-click** opens (folder navigates, file opens with the default app). Single-click-to-open is a setting; when enabled, hover shows a 24px chevron affordance and selection follows the pointer.
 - **Middle-click** opens a folder in a new tab; on a file it opens the default app.
-- **Enter** opens; **Ctrl+Enter** opens in a new tab; **Shift+Enter** opens in a new window (P2; multi-window is not in v1).
+- **Enter** opens; **Ctrl+Enter** opens in a new tab; **Shift+Enter** opens in a new window (planned folder shortcut).
 - **Right-click** selects the item under the pointer if it is not already selected, then opens the context menu.
 - The selection anchor is preserved across sorting and directory updates; selected paths that disappear are dropped silently.
 - Selection is never lost because a watcher refreshed the directory: entries are matched by path, not index.
@@ -1452,7 +1453,7 @@ Known implementation risks: the icon grid is app-assembled, not a kit widget; fi
 
 **In v1:** List / Details / Icons views with configurable icon size; tabs; split view (side-by-side default, stacked allowed); sidebar with places, bookmarks, devices, trash; breadcrumbs + editable path; on-demand search (this folder, optionally subfolders); context menus; preview/info panel; status bar + task center + toasts; trash; settings; properties; English and Spanish; dark and light themes.
 
-**Out of v1 (P1/P2):** gallery view, archive browsing, tags, command palette, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, multi-window.
+**Out of v1 (P1/P2):** gallery view, archive browsing, tags, command palette, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, cross-window tab dragging.
 
 **Open decisions to validate with prototypes:**
 1. Preview panel on by default for the first run, or off? (Current spec: off, remembered.)

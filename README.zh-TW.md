@@ -214,6 +214,8 @@ cargo build --release --locked -p cajonera
 | 動作 | 按鍵 |
 | --- | --- |
 | 新增分頁 / 關閉分頁 | `Ctrl+T` / `Ctrl+W` |
+| 向左 / 向右移動分頁 | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| 新增視窗 | `Ctrl+N` |
 | 向右 / 向下分割 | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 1 個、左右 2 個、上下 2 個、3 個或 4 個窗格 | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | 切換到窗格 1–4 / 關閉窗格 | `Alt+1…4` / `Alt+Shift+W` |

@@ -24,7 +24,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 8. **Everything user-facing is translatable and themeable.** Ten UI languages, with English as the source; the default theme is dark, with optional system tracking.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
-**Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
+**Non-goals for v1:** persistent search index, archive browsing, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
 
 ---
 
@@ -345,7 +345,7 @@ pub enum SplitAxis { Horizontal, Vertical }
 
 #[derive(Clone, Debug)]
 pub enum PaneNode {
-    Leaf(Box<PaneState>),
+    Leaf(Box<PaneGroup>),
     Split { axis: SplitAxis, ratio: f32, first: Box<PaneNode>, second: Box<PaneNode> },
 }
 
@@ -353,8 +353,14 @@ pub enum PaneNode {
 pub struct TabState {
     pub id: TabId,
     pub title: String,
-    pub root: PaneNode,
-    pub active_pane: PaneId,
+    pub pane: PaneState,
+}
+
+#[derive(Clone, Debug)]
+pub struct PaneGroup {
+    pub id: GroupId,
+    pub tabs: Vec<TabState>,
+    pub active_tab: usize,
 }
 ```
 
@@ -367,13 +373,15 @@ The serializable session is separate from live state:
 ```rust
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct SessionSnapshot {
-    pub schema: u32,                 // 1
+    pub schema: u32,                 // 2
     pub window: WindowGeometry,
     pub sidebar: SidebarSnapshot,
-    pub tabs: Vec<TabSnapshot>,
-    pub active_tab: usize,
+    pub layout: Option<GroupSnapshot>,
+    pub active_group: usize,
+    pub windows: Vec<WindowSnapshot>,
+    // Legacy tab fields omitted here.
 }
-// TabSnapshot stores the pane tree as paths + view/sort + split ratios + show-hidden, never listing entries.
+// Each window stores its split tree, paths, views and sort settings.
 ```
 
 ### 4.4 Commands and events
@@ -466,14 +474,16 @@ pub struct AppState {
     pub search: Option<SearchUi>,
     pub thumbs: ThumbCacheUi,                // bounded decoded-thumbnail cache
     pub ops: HashMap<u64, OpKind>,
-    pub session: Option<SessionSaver>,        // debounced, off-thread session writer
+    pub windows: windows::Explorer,           // identity and shared session writer
     pub config: Option<ConfigFile>,
     pub paths: Option<Paths>,
     // startup, visibility, toasts, status, show_hidden, ...
 }
 ```
 
-There is no `PaneUi` wrapper as planned: each `FilesPane` owns its Rune widget state (the `rune-kit` table for Details, the icon-grid state for Icons) and is keyed by `PaneId`. `AppState` is one plain struct per window, as Rune requires (`AppSpec::new(title, size, init, view)`). Multi-window shared state is not used in v1: one window, tabs and split panes inside it.
+There is no `PaneUi` wrapper as planned: each `FilesPane` owns its Rune widget state (the `rune-kit` table for Details, the icon-grid state for Icons) and is keyed by `PaneId`. `AppState` is one plain struct per window, as Rune requires (`AppSpec::new(title, size, init, view)`). Each explorer uses an independent Rune `WindowSpec` in the same process. Its workspace, worker queues, focus, history, undo stack and operations belong to that window. The windows share one session writer, an operation ID allocator for the journal and notifications for changes to settings and libraries.
+
+Only the first explorer reads the session and recovers interrupted operations. Moving a tab to a new window (via the tab menu or by releasing a dragged tab outside all Cajonera windows) waits for the destination window and workers to start; when desktop coordinates are available, the new window opens at the drop point. Dragging a tab into another open explorer window shows the same strip insertion line, panel guides and outer split edges, transfers the live tab (or clones it when `Ctrl`/`⌘` is held) onto the UI thread with fresh window-local IDs, and closes an idle source window if its sole tab moved away. The source releases its watch and the destination refreshes the listing under a new generation. Operations continue in the source window. Closing a busy window asks the user to wait. Any remaining explorer can keep the process alive.
 
 ### 5.2 View decomposition
 
@@ -512,7 +522,7 @@ All primitives below exist in the pinned Rune revision; nothing else is assumed.
 | List view | `Table` with a compact single column (or `virtual_rows`) | Icon + name + size on one line |
 | Icons view | `El::virtual_grid_sections` with `GridSection` | No high-level icon-grid widget exists; selection/marquee is ours |
 | Folder tree | `rune_kit::Tree` + `TreeModel` / `FileTree` | Available if a tree mode is added; v1 sidebar uses virtual rows |
-| Tabs | `rune_kit::shell::TabStrip` | Reorder + close; tear-out deferred (single window) |
+| Tabs | `rune_kit::shell::TabStrip` | Reorder, dock, close, drag between windows and tear out to a new native window |
 | Split panes | `rune_kit::SplitPane` | Recursive split of a tab; ratios persisted |
 | Context menu | `rune::PopupHost` (`views/shell/floating_menu.rs`) | `OverlayView::open_menu` stores the menu and its point; `poll` mirrors it into a native popup, and the shell draws it in the window when there is none |
 | Context menu search | `views/shell/menu_search.rs` | `MenuSearch` holds the query, the selected entry and the pinned ids. One `surface` and one `key` serve the popup and the window. On Windows a popup never receives letters, so the window keeps the focus in an invisible text field and `floating_menu` copies the search both ways. Popups have no accessibility tree: with a system screen reader on, this menu is drawn in the window |
@@ -815,7 +825,7 @@ The single config schema (keys, types, defaults and validation) is normative in 
 
 ### 11.3 Session
 
-`session.toml` (schema-versioned, `SessionSnapshot`) stores window geometry/maximized, sidebar width/visibility, tabs with their pane tree (path, view, sort, split ratios, show-hidden) and the active tab. It is written debounced (2 s) and atomically. As built, the UI saves default window geometry and there is no preview-panel state to store yet.
+`session.toml` (schema-versioned, `SessionSnapshot`) stores one split tree per explorer window with sidebar width/visibility, focused panel and ordered tabs. The first window remains at the root for compatibility with existing single-window snapshots. Additional windows use an optional `windows` array. Closing one window promotes a survivor. Quitting with several still open preserves all of them. It is written debounced (2 s) and atomically. As built, the UI saves default window geometry and there is no preview-panel state to store yet.
 
 Restore policy (`general.session_restore`):
 - `last` (default): restore the previous session; a missing path falls back to its nearest existing ancestor with a toast naming the original path; a corrupt session file falls back to Home with a notice.

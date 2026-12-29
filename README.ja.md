@@ -214,6 +214,8 @@ Windows x64 の実行ファイルは `target\release\cajonera.exe` です。パ�
 | 操作 | キー |
 | --- | --- |
 | 新しいタブ / タブを閉じる | `Ctrl+T` / `Ctrl+W` |
+| タブを左 / 右に移動 | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| 新しいウィンドウ | `Ctrl+N` |
 | 右 / 下に分割 | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 1、左右 2、上下 2、3、4 ペイン | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | ペイン 1–4 に移動 / ペインを閉じる | `Alt+1…4` / `Alt+Shift+W` |

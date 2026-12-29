@@ -214,6 +214,8 @@ Sous Windows x64, l’exécutable est `target\release\cajonera.exe`. Pour créer
 | Action | Touches |
 | --- | --- |
 | Nouvel onglet / fermer l’onglet | `Ctrl+T` / `Ctrl+W` |
+| Déplacer l’onglet à gauche / à droite | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| Nouvelle fenêtre | `Ctrl+N` |
 | Diviser à droite / vers le bas | `Alt+Shift+→` / `Alt+Shift+↓` |
 | 1, 2 verticaux, 2 horizontaux, 3 ou 4 volets | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
 | Activer le volet 1–4 / fermer le volet | `Alt+1…4` / `Alt+Shift+W` |

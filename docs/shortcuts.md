@@ -8,12 +8,14 @@ Related: `docs/features.md` (behavior), `docs/i18n.md` (action names are catalog
 
 ---
 
-## 0. Implementation status (2026-12-12)
+## 0. Implementation status (2026-12-29)
 
 The tables below are the **v1 target keymap**. What is actually wired in the app today:
 
 **Implemented**
 
+- `Ctrl+N` (`⌘N` on macOS) opens the active location in a new window. To move a tab, focus it, press `Menu` or `Shift+F10` and choose **Move Tab to New Window**.
+- Drag a tab to reorder it or move the active tab with `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown`. With a tab focused, `Menu` or `Shift+F10` opens its menu. Settings → Shortcuts lets you reassign both moves.
 - Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+P` PC-wide quick search, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home folder, `Alt+Shift+Home` home page, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
@@ -29,17 +31,18 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 **Not wired yet**
 
-- `F6` region cycling, `Ctrl+N`, `Ctrl+Q`, `Alt+1`/`Alt+2`.
+- `F6` region cycling, `Ctrl+Q`, `Alt+1`/`Alt+2`.
 - File operations: `Ctrl+O` open with, `Alt+Enter` properties.
-- `[keymap.override]` is parsed and preserved by the config layer, but no keymap resolver applies it yet, and there is no in-app shortcut editor.
 
 ## 1. Configuration and policy
 
-- **v1 (target):** every binding marked **v1** in the tables below can be overridden in `~/.config/cajonera/config.toml` (the override resolver is not wired yet, see §0):
+- The shortcut editor stores configurable bindings in `[keymap.override]` in `~/.config/cajonera/config.toml`.
 
   ```toml
   [keymap.override]
   "tabs.new" = "mod+t"
+  "tabs.move_left" = "ctrl+shift+pageup"
+  "tabs.move_right" = "ctrl+shift+pagedown"
   "ops.open_terminal" = "f4"
   "search.recursive" = "mod+shift+f"
   ```
@@ -48,7 +51,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
   Values are chord strings (`mod`, `shift`, `alt`, `ctrl`, `super`, function keys `f1..f12`, `left/right/up/down`, `home/end/pageup/pagedown`, `delete`, `backspace`, `enter`, `escape`, `tab`, `space`, letters, digits, and `+`-joined modifiers). An invalid or conflicting override is ignored with a warning in the log and in Settings.
 - **fixed**: not rebindable (text editing, dialog semantics, OS conventions).
-- **later**: binding depends on a feature or preset that is not in v1 (Vim preset, in-app keymap editor).
+- **later**: binding depends on a feature or preset that is not in v1 (Vim preset).
 - The in-app shortcut editor, keymap presets, and per-context profiles are **later**.
 - A shortcut never fires while a text field has focus except `Ctrl+L`, `Ctrl+F`, `Ctrl+Shift+F`, `Ctrl+Q` and `Escape`; typing always wins.
 - If two actions are bound to the same chord, the more specific context wins (dialog > search > file view > global), and a conflict warning is logged.
@@ -90,13 +93,14 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
 |---|---|---|---|---|---|
 | New tab | `Ctrl+T` | `+` button | `t` | v1 | Opens the home page, or what Settings → General says. |
-| Close tab | `Ctrl+W` | middle-click tab | `q` | v1 | Closing the last tab closes the window. |
+| Close tab | `Ctrl+W` | middle-click tab | `q` | v1 | The last tab closes its split panel. In the only panel it opens the home folder. |
 | Next tab | `Ctrl+Tab` | `Ctrl+PageDown` | `J` | v1 | Wheel over the tab bar scrolls the strip, it does not switch tabs. |
 | Previous tab | `Ctrl+Shift+Tab` | `Ctrl+PageUp` | `K` | v1 | |
 | Go to tab 1–8 | `Ctrl+1` … `Ctrl+8` | clicking | `1`…`8` | v1 | |
 | Go to last tab | `Ctrl+9` | clicking | `9` | v1 | |
-| Reorder tab | drag | — | — | fixed | Mouse. |
-| Reopen closed tab | `Ctrl+Alt+W` | context menu | `u` | v1 | Restores the tab at its former position with its panes, split ratios, paths and view modes (up to 20 per session). |
+| Move tab left | `Ctrl+Shift+PageUp` | drag or tab menu | — | v1 | Moves the active tab one position toward the start. |
+| Move tab right | `Ctrl+Shift+PageDown` | drag or tab menu | — | v1 | Moves the active tab one position toward the end. |
+| Reopen closed tab | `Ctrl+Alt+W` | context menu | `u` | v1 | Restores the tab in its original panel when available (up to 20 per window). |
 
 ## 4. File view (Details / List / Icons)
 
@@ -261,6 +265,7 @@ Paste, new file, new folder and terminal need a folder: on the home page their s
 | Mouse buttons 8 / 9 | anywhere | Back / Forward. |
 | Hover | truncated name | Tooltip with the full name. |
 | Hover on folder during drag | folder row / cascade panel | Opens a cascade panel of its subfolders after ~75 ms (spring-loaded); dropping there moves (`Ctrl`/`Cmd` copies) into it. |
+| Drag tab | strip / panel edge / another window / desktop | Reorder, split-dock with guides, transfer across windows, or release outside to open a new window (`Ctrl`/`⌘` copies). |
 | Hover on tab during a file drag | inactive tab | Activates the tab after 600 ms and the drag goes on. Leaving, releasing or `Esc` before that cancels it; releasing on a tab moves nothing. |
 
 ## 11. Reserved and unbound
