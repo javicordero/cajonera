@@ -652,7 +652,7 @@ Listing batches are 256 entries and 512 metadata updates. Search batches hold up
 // crates/cajonera-core/src/fsops/mod.rs
 pub struct FsOpRequest {
     pub sources: Vec<PathBuf>,
-    pub destination: Destination,      // IntoDir(PathBuf) | Replace(PathBuf)
+    pub destination: Destination,      // IntoDir(PathBuf) | Replace(PathBuf) | Targets(Vec<PathBuf>), one per source, for batch renames
     pub kind: OpKind,                 // Copy | Move | Duplicate | Trash | Delete | RestoreTrash | Rename | CreateDir | CreateFile
     pub options: OpOptions,
 }

@@ -110,7 +110,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Open in new tab | `Ctrl+Enter` | middle-click folder | `O` | v1 | Folders only. |
 | Open with… | `Ctrl+O` | context menu | — | v1 | Single file. |
 | Properties | `Alt+Enter` | context menu | `gp` | v1 | |
-| Rename | `F2` | context menu | `r` | v1 | Single selection. |
+| Rename | `F2` | context menu | `r` | v1 | Several items open Batch Rename. |
 | Move to Trash | `Delete` | context menu | `dd` | v1 | |
 | Delete permanently | `Shift+Delete` | context menu | `D` | v1 | Always confirms. |
 | Copy | `Ctrl+C` | context menu | `yy` | v1 | |
