@@ -561,6 +561,10 @@ pub struct AppState {
     /// Destination roots of the running operations, refreshed while they run so
     /// the watcher can suppress their own events.
     pub op_roots: HashMap<u64, Vec<PathBuf>>,
+    /// Created paths of clipboard-image saves awaiting their `OpFinished` toast.
+    pub created_image_paths: HashMap<u64, PathBuf>,
+    /// Newly created file to select once a pane finishes sorting its next listing.
+    pub pending_select: HashMap<PaneId, PathBuf>,
     /// Running operations that started with more than one source path.
     pub op_multi: HashSet<u64>,
     /// Conflict the running operation waits on, shown as a modal dialog.
@@ -2253,6 +2257,45 @@ impl AppState {
         Some(id)
     }
 
+    /// Save PNG bytes read from the clipboard into the active pane's folder.
+    ///
+    /// The clipboard worker already encoded them. Writing runs on the operations worker and
+    /// records an undoable `CreateFile` step.
+    pub fn paste_image(&mut self, png: Vec<u8>) -> Option<u64> {
+        if png.is_empty() {
+            self.set_status(t("ops.nothing_to_paste"));
+            return None;
+        }
+        let directory = self.current_folder_for_op()?;
+        let stem = jiff::ZonedDateTime::now()
+            .strftime("clipboard-%Y%m%d-%H%M%S")
+            .to_string();
+        let id = self.allocate_operation();
+        self.track_operation(id, OpKind::CreateFile);
+        if let Some(tab) = self.workspace.active_tab().map(|tab| tab.id) {
+            self.op_tabs.insert(id, tab);
+            self.refresh_tab_status();
+        }
+        let roots = vec![directory.clone()];
+        self.op_roots.insert(id, roots.clone());
+        self.send(Command::RegisterOpRoots {
+            id: cajonera_core::OpId(id),
+            roots,
+        });
+        if !self.send(Command::SaveClipboardImage {
+            id: cajonera_core::OpId(id),
+            directory,
+            stem,
+            png,
+        }) {
+            self.push_toast(ToastLevel::Error, t("ops.error.unknown"));
+            self.op_roots.remove(&id);
+            self.finish_op(id);
+            return None;
+        }
+        Some(id)
+    }
+
     /// Move the active pane's selection to the trash.
     pub fn trash_selection(&mut self) -> Option<u64> {
         self.selection_op(OpKind::Trash)
@@ -2517,7 +2560,7 @@ impl AppState {
 
     /// The folder an operation of the active pane writes to. The home page has none, and
     /// says so instead of doing nothing.
-    fn current_folder_for_op(&mut self) -> Option<PathBuf> {
+    pub(crate) fn current_folder_for_op(&mut self) -> Option<PathBuf> {
         let folder = self.active_folder().map(Path::to_path_buf);
         if folder.is_none() && self.on_home() {
             self.push_toast(ToastLevel::Info, t("home.needs_folder"));

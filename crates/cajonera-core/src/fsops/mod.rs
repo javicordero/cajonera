@@ -50,6 +50,7 @@ pub use conflict::{
     ChannelResolver, ConflictAnswer, ConflictResolver, NameStyle, PolicyResolver, ScriptedResolver,
     unique_name,
 };
+pub use create::save_clipboard_image;
 pub use journal::{Journal, JournalRecord, JournalRecovery, PendingRename, RecoveredOp};
 pub use progress::{ProgressReporter, ProgressSink};
 pub use trash::TrashError;

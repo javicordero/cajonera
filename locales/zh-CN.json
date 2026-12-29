@@ -351,6 +351,7 @@
   "ops.new_file": "新建文件",
   "ops.new_folder": "新建文件夹",
   "ops.nothing_to_paste": "没有可粘贴的内容",
+  "ops.image_pasted": "已保存 {{name}}",
   "ops.open": "打开",
   "ops.open_containing_folder": "打开所在文件夹",
   "ops.open_new_tab": "在新标签页中打开",

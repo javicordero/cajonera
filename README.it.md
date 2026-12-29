@@ -113,6 +113,7 @@
 
 - **Annulla e ripeti:** `Ctrl+Z` e `Ctrl+Shift+Z`, con una cronologia (`Ctrl+Alt+Z`).
 - **Copie sotto controllo:** avanzamento, annullamento e una scelta per ogni conflitto: ignora, rinomina, mantieni entrambi, unisci o sostituisci.
+- **Incolla immagini:** `Ctrl+V` salva uno screenshot o un’immagine copiata come PNG nella cartella corrente.
 - **Cestino:** guarda cosa contiene e ripristinalo.
 - **Proprietà:** dimensioni su disco, permessi, dettagli di foto, video e PDF, e SHA-256.
 

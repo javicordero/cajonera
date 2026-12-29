@@ -2472,6 +2472,68 @@ mod tests {
     }
 
     #[test]
+    fn paste_saves_clipboard_image_when_no_file_uris() {
+        on_big_stack(|| {
+            use cajonera_core::{Config, CoreHandle, ViewMode};
+            use std::sync::Arc;
+            let dir = tempfile::tempdir().expect("tempdir");
+            struct NoopWake;
+            impl cajonera_core::Wake for NoopWake {
+                fn wake(&self) {}
+            }
+            let core = CoreHandle::start(Config::default(), Arc::new(NoopWake)).expect("core");
+            let mut workspace = cajonera_core::session::Workspace::new();
+            workspace.open_tab(dir.path(), ViewMode::Details);
+            let pane = workspace.active_pane().expect("active pane").id;
+            let mut state = AppState {
+                core: Some(core),
+                workspace,
+                ..AppState::default()
+            };
+            state.sync_shell();
+            let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            files.change_directory(dir.path().to_path_buf(), Vec::new());
+            state.files.insert(pane, files);
+
+            let image = rune::ClipboardImage::from_rgba(2, 1, &[255, 0, 0, 255, 0, 255, 0, 255])
+                .expect("valid rgba");
+            let expected_png = image.png().to_vec();
+            let board = rune::clipboard::memory();
+            board.set_content(rune::ClipboardContent::default().with_image(image));
+
+            let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+            rt.use_clipboard(&board);
+            let _ = rt.frame(0.0);
+
+            press(&mut rt, Key::Command('v'), rune::Mods::CMD);
+            let _ = rt.frame(0.0);
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let saved = loop {
+                let found = std::fs::read_dir(dir.path()).ok().and_then(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .find(|p| p.extension().is_some_and(|ext| ext == "png"))
+                });
+                if let Some(path) = found {
+                    break path;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "clipboard image was not saved to disk"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            let name = saved.file_name().and_then(|n| n.to_str()).unwrap();
+            assert!(
+                name.starts_with("clipboard-") && name.ends_with(".png"),
+                "unexpected image filename: {name}"
+            );
+            assert_eq!(std::fs::read(&saved).expect("read png"), expected_png);
+        });
+    }
+
+    #[test]
     fn rename_dialog_inline_preserves_extension_and_rejects_invalid_input() {
         on_big_stack(|| {
             use toolbar::ViewMode;

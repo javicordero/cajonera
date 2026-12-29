@@ -338,6 +338,15 @@ pub enum Command {
         id: OpId,
         request: FsOpRequest,
     },
+    /// Save PNG bytes read from the clipboard into `directory` under a collision-free name
+    /// (`<stem>.png`, `<stem>-2.png`, ...). Runs on the operations worker and records an
+    /// undoable `CreateFile` step.
+    SaveClipboardImage {
+        id: OpId,
+        directory: PathBuf,
+        stem: String,
+        png: Vec<u8>,
+    },
     /// Undo or redo `step`, only if it is still the next one of its list. Runs in the
     /// operations queue under its own id and answers with UndoFinished.
     Undo {
@@ -518,6 +527,12 @@ pub enum UiEvent {
     OpProgress(OpProgress),
     OpConflict(OpConflict),
     OpFinished(OpOutcome),
+    /// A clipboard image (or similar generated file) was saved at `path` by operation `id`.
+    /// Sent immediately before [`Self::OpFinished`].
+    ClipboardImageSaved {
+        id: OpId,
+        path: PathBuf,
+    },
     /// Folders an operation, an undo or a redo renamed or moved, as `(from, to)`. Sent
     /// before the event that ends it.
     FoldersMoved(Vec<(PathBuf, PathBuf)>),

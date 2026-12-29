@@ -113,6 +113,7 @@
 
 - **Deshacer y rehacer:** `Ctrl+Z` y `Ctrl+Shift+Z`, con historial (`Ctrl+Alt+Z`).
 - **Copias bajo control:** progreso, cancelación y tú decides en cada conflicto: omitir, renombrar, conservar ambos, combinar o reemplazar.
+- **Pegar imágenes:** `Ctrl+V` guarda una captura o una imagen copiada como PNG en la carpeta actual.
 - **Papelera:** mira lo que hay dentro y restáuralo.
 - **Propiedades:** tamaño en disco, permisos, datos de fotos, vídeos y PDF, y SHA-256.
 

@@ -113,6 +113,7 @@
 
 - **Rückgängig und Wiederholen:** `Ctrl+Z` und `Ctrl+Shift+Z`, mit Verlauf (`Ctrl+Alt+Z`).
 - **Kopieren unter Kontrolle:** Fortschritt, Abbruch und eine Wahl bei jedem Konflikt: überspringen, umbenennen, beide behalten, zusammenführen oder ersetzen.
+- **Bilder einfügen:** `Ctrl+V` speichert einen Screenshot oder ein kopiertes Bild als PNG im aktuellen Ordner.
 - **Papierkorb:** sehen Sie nach, was darin liegt, und stellen Sie es wieder her.
 - **Eigenschaften:** Größe auf Datenträger, Berechtigungen, Angaben zu Fotos, Videos und PDFs sowie SHA-256.
 

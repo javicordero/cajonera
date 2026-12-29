@@ -351,6 +351,7 @@
   "ops.new_file": "Nuovo file",
   "ops.new_folder": "Nuova cartella",
   "ops.nothing_to_paste": "Non c’è nulla da incollare",
+  "ops.image_pasted": "Salvato {{name}}",
   "ops.open": "Apri",
   "ops.open_containing_folder": "Apri la cartella che lo contiene",
   "ops.open_new_tab": "Apri in una nuova scheda",

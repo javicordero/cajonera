@@ -351,6 +351,7 @@
   "ops.new_file": "Nouveau fichier",
   "ops.new_folder": "Nouveau dossier",
   "ops.nothing_to_paste": "Il n’y a rien à coller",
+  "ops.image_pasted": "Enregistré {{name}}",
   "ops.open": "Ouvrir",
   "ops.open_containing_folder": "Ouvrir le dossier contenant",
   "ops.open_new_tab": "Ouvrir dans un nouvel onglet",

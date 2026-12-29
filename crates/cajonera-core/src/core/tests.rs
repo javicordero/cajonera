@@ -809,6 +809,44 @@ fn files_report_where_they_went_when_moved_and_undone() {
 }
 
 #[test]
+fn save_clipboard_image_runs_on_worker_and_is_undoable() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let png = b"\x89PNG\r\n\x1a\nworker-test-bytes".to_vec();
+    let core = start();
+
+    core.commands
+        .send(Command::SaveClipboardImage {
+            id: OpId(10),
+            directory: dir.path().to_path_buf(),
+            stem: "clipboard-20261229-160000".to_owned(),
+            png: png.clone(),
+        })
+        .unwrap();
+
+    let events = collect_until(&core.events, TIMEOUT, |event| {
+        matches!(event, UiEvent::OpFinished(_))
+    });
+    let saved_path = events
+        .iter()
+        .find_map(|event| match event {
+            UiEvent::ClipboardImageSaved { id, path } if *id == OpId(10) => Some(path.clone()),
+            _ => None,
+        })
+        .expect("ClipboardImageSaved emitted");
+    assert_eq!(fs::read(&saved_path).unwrap(), png);
+    let history = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            UiEvent::UndoHistory(h) => Some(h.clone()),
+            _ => None,
+        })
+        .expect("UndoHistory emitted");
+    assert_eq!(history.undo.len(), 1);
+    assert_eq!(history.undo[0].kind, OpKind::CreateFile);
+}
+
+#[test]
 fn unwatching_a_pane_does_not_cancel_its_listing() {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("alpha.txt"), b"a").unwrap();
