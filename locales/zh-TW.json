@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "已被「{{action}}」使用",
   "shortcuts.hint": "點擊快捷鍵並按下新的組合鍵。按 Esc 取消。",
   "shortcuts.no_matches": "沒有符合「{{query}}」的快捷鍵。",
-  "shortcuts.customize": "自訂…"
+  "shortcuts.customize": "自訂…",
+  "settings.default_sort_direction": "排序方向",
+  "settings.click_mode": "開啟檔案與資料夾",
+  "settings.click_mode.double": "雙擊",
+  "settings.click_mode.single": "單擊",
+  "settings.confirm_trash": "移至資源回收筒前確認",
+  "settings.group.views": "檢視與排序",
+  "settings.group.behavior": "行為與操作",
+  "trash.confirm_title": "移至資源回收筒？",
+  "trash.confirm_message.one": "要將 {{count}} 個項目移至資源回收筒嗎？",
+  "trash.confirm_message.other": "要將 {{count}} 個項目移至資源回收筒嗎？"
 }

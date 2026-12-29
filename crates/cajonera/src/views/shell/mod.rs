@@ -463,6 +463,8 @@ pub enum ConfirmCmd {
     /// Nothing (a purely informational dialog).
     #[default]
     None,
+    /// Move the active pane's selection to the Trash after confirmation.
+    TrashSelection,
     /// Permanently delete the active pane's selection.
     DeleteSelection,
     /// Unmount the device mounted at each target.
@@ -2587,6 +2589,78 @@ mod tests {
             );
             press(&mut rt, Key::Escape, rune::Mods::NONE);
             assert!(rt.state.shell.overlays.confirm.is_none());
+        });
+    }
+
+    #[test]
+    fn move_to_trash_confirms_only_when_enabled() {
+        on_big_stack(|| {
+            let (mut state, _, _) = state_with_files();
+            let config_path = std::env::temp_dir().join(format!(
+                "cajonera-confirm-trash-{}.toml",
+                std::process::id()
+            ));
+            let mut file = cajonera_core::config::ConfigFile::load(&config_path);
+            let mut cfg = file.config().clone();
+            cfg.operations.confirm_trash = true;
+            file.set(cfg);
+            state.config = Some(file);
+
+            let mut rt = runtime_with(state);
+            press(&mut rt, Key::Delete, rune::Mods::NONE);
+            assert_eq!(
+                rt.state
+                    .shell
+                    .overlays
+                    .confirm
+                    .as_ref()
+                    .map(|dialog| dialog.action),
+                Some(ConfirmCmd::TrashSelection),
+                "Delete opens Trash confirmation when operations.confirm_trash = true"
+            );
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.confirm.is_none());
+        });
+    }
+
+    #[test]
+    fn single_click_mode_opens_folder_without_modifiers() {
+        on_big_stack(|| {
+            let (mut state, _, _) = state_with_files();
+            let config_path = std::env::temp_dir()
+                .join(format!("cajonera-single-click-{}.toml", std::process::id()));
+            let mut file = cajonera_core::config::ConfigFile::load(&config_path);
+            let mut cfg = file.config().clone();
+            cfg.navigation.click_mode = cajonera_core::config::ClickMode::Single;
+            file.set(cfg);
+            state.config = Some(file);
+
+            let start_dir = state.active_folder().expect("active folder").to_path_buf();
+            let folder_path = start_dir.join("sub");
+            let mut entries = state.files_pane().expect("pane").entries().to_vec();
+            let mut dir_entry = entries[0].clone();
+            dir_entry.path = folder_path.clone();
+            dir_entry.name = "sub".into();
+            dir_entry.kind = cajonera_core::EntryKind::Dir;
+            dir_entry.size = None;
+            entries.push(dir_entry);
+            state.files_pane_mut().set_entries(entries);
+
+            let mut rt = runtime_with(state);
+            rt.update(|s, tx| {
+                assert!(s.single_click());
+                crate::views::files::FilesHost::clicked(s, &folder_path, tx);
+            });
+            let _ = rt.frame(0.0);
+            assert_ne!(
+                rt.state.active_folder().map(std::path::Path::to_path_buf),
+                Some(start_dir),
+                "single click without modifiers navigates into the folder"
+            );
+            assert_eq!(
+                rt.state.active_folder().map(std::path::Path::to_path_buf),
+                Some(folder_path),
+            );
         });
     }
 

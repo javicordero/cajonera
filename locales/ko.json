@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "“{{action}}”에서 이미 사용 중입니다",
   "shortcuts.hint": "단축키를 클릭하고 새 키 조합을 누르세요. Esc로 취소합니다.",
   "shortcuts.no_matches": "“{{query}}”와 일치하는 단축키가 없습니다.",
-  "shortcuts.customize": "사용자 지정…"
+  "shortcuts.customize": "사용자 지정…",
+  "settings.default_sort_direction": "정렬 방향",
+  "settings.click_mode": "파일 및 폴더 열기",
+  "settings.click_mode.double": "더블 클릭",
+  "settings.click_mode.single": "한 번 클릭",
+  "settings.confirm_trash": "휴지통으로 이동하기 전에 확인",
+  "settings.group.views": "보기 및 정렬",
+  "settings.group.behavior": "동작 및 작업",
+  "trash.confirm_title": "휴지통으로 이동할까요?",
+  "trash.confirm_message.one": "{{count}}개 항목을 휴지통으로 이동할까요?",
+  "trash.confirm_message.other": "{{count}}개 항목을 휴지통으로 이동할까요?"
 }

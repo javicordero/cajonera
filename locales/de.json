@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "Bereits belegt durch „{{action}}“",
   "shortcuts.hint": "Klicken Sie auf ein Tastenkürzel und drücken Sie die neue Kombination. Esc bricht ab.",
   "shortcuts.no_matches": "Keine Tastenkürzel für „{{query}}“.",
-  "shortcuts.customize": "Anpassen…"
+  "shortcuts.customize": "Anpassen…",
+  "settings.default_sort_direction": "Sortierrichtung",
+  "settings.click_mode": "Dateien und Ordner öffnen",
+  "settings.click_mode.double": "Doppelklick",
+  "settings.click_mode.single": "Einfachklick",
+  "settings.confirm_trash": "Vor dem Verschieben in den Papierkorb bestätigen",
+  "settings.group.views": "Ansichten & Sortierung",
+  "settings.group.behavior": "Verhalten & Vorgänge",
+  "trash.confirm_title": "In den Papierkorb verschieben?",
+  "trash.confirm_message.one": "{{count}} Element in den Papierkorb verschieben?",
+  "trash.confirm_message.other": "{{count}} Elemente in den Papierkorb verschieben?"
 }

@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "Déjà utilisé par « {{action}} »",
   "shortcuts.hint": "Cliquez sur un raccourci et appuyez sur la nouvelle combinaison. Échap annule.",
   "shortcuts.no_matches": "Aucun raccourci ne correspond à « {{query}} ».",
-  "shortcuts.customize": "Personnaliser…"
+  "shortcuts.customize": "Personnaliser…",
+  "settings.default_sort_direction": "Ordre de tri",
+  "settings.click_mode": "Ouvrir les fichiers et dossiers",
+  "settings.click_mode.double": "Double-clic",
+  "settings.click_mode.single": "Simple clic",
+  "settings.confirm_trash": "Demander confirmation avant de déplacer vers la Corbeille",
+  "settings.group.views": "Vues et tri",
+  "settings.group.behavior": "Comportement et opérations",
+  "trash.confirm_title": "Déplacer vers la Corbeille ?",
+  "trash.confirm_message.one": "Déplacer {{count}} élément vers la Corbeille ?",
+  "trash.confirm_message.other": "Déplacer {{count}} éléments vers la Corbeille ?"
 }

@@ -475,6 +475,9 @@ fn side_row<S: FilesHost>(s: &S, pane: u32, entry: &FileEntry, open: bool, row_h
 
 /// Opens the side entry this press double-clicks, if it does.
 pub(super) fn press_twice<S: FilesHost>(s: &mut S, pane: u32, tx: &mut Tx) -> bool {
+    if s.single_click() {
+        return false;
+    }
     let point = tx.press_point();
     let Some((path, is_dir)) = s
         .pane_files_mut(pane)

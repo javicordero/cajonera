@@ -567,6 +567,10 @@ pub trait FilesHost: 'static {
     fn view_focused(&self) -> bool;
     /// Opens a folder (navigate) or file (default app).
     fn open_path(&mut self, path: &Path, tx: &mut Tx);
+    /// Whether a plain single click opens entries directly instead of requiring a double click.
+    fn single_click(&self) -> bool {
+        false
+    }
     /// A row was single-clicked, after the selection moved to it.
     fn clicked(&mut self, _path: &Path, _tx: &mut Tx) {}
     /// Both halves of the pane at once, for keyboard and click handling.
@@ -1948,7 +1952,11 @@ pub(crate) fn row_handle<S: FilesHost>(path: &Path, icon: El, label: El) -> El {
         .gap(8.0)
         .center_y()
         .on_press(move |s: &mut S, tx: &mut Tx| press_entry(s, &press_path, tx))
-        .on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
+        .on_double_press(move |s: &mut S, tx: &mut Tx| {
+            if !s.single_click() {
+                s.open_path(&open_path, tx);
+            }
+        })
         .child(icon)
         .child(label);
     attach_drag_source::<S>(handle, path)

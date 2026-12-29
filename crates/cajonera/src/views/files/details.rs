@@ -507,7 +507,11 @@ fn row_el<S: FilesHost>(
     let press_path = entry.path.clone();
     r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_entry(s, &press_path, tx));
     let open_path = entry.path.clone();
-    r = r.on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx));
+    r = r.on_double_press(move |s: &mut S, tx: &mut Tx| {
+        if !s.single_click() {
+            s.open_path(&open_path, tx);
+        }
+    });
     let menu_path = entry.path.clone();
     let is_dir = entry.kind.is_dir();
     r = super::attach_row_drag::<S>(

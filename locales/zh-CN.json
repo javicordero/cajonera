@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "已被“{{action}}”占用",
   "shortcuts.hint": "点击快捷键并按下新的组合键。按 Esc 取消。",
   "shortcuts.no_matches": "没有匹配“{{query}}”的快捷键。",
-  "shortcuts.customize": "自定义…"
+  "shortcuts.customize": "自定义…",
+  "settings.default_sort_direction": "排序方向",
+  "settings.click_mode": "打开文件和文件夹",
+  "settings.click_mode.double": "双击",
+  "settings.click_mode.single": "单击",
+  "settings.confirm_trash": "移至回收站前确认",
+  "settings.group.views": "视图与排序",
+  "settings.group.behavior": "行为与操作",
+  "trash.confirm_title": "移至回收站？",
+  "trash.confirm_message.one": "要将 {{count}} 个项目移至回收站吗？",
+  "trash.confirm_message.other": "要将 {{count}} 个项目移至回收站吗？"
 }

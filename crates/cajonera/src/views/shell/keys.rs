@@ -749,7 +749,7 @@ pub(super) fn run_menu_cmd_on(
             }
         }
         MenuCmd::Trash => {
-            s.trash_selection();
+            request_trash(s);
         }
         MenuCmd::ThrowToTrash => {
             let press = tx.press_point().map(|p| [p.window_x, p.window_y]);
@@ -1406,6 +1406,27 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
     focus_file_view(s, tx);
 }
 
+/// Move the selection to the Trash, asking first when `operations.confirm_trash` is enabled.
+pub(super) fn request_trash(s: &mut AppState) {
+    if !s.confirm_trash() {
+        s.trash_selection();
+        return;
+    }
+    let targets = s.selection_in_order();
+    let count = targets.len();
+    if count == 0 {
+        return;
+    }
+    s.shell.overlays.confirm = Some(ConfirmDialog {
+        title: t("trash.confirm_title"),
+        message: i18n::plural("trash.confirm_message", count as u64),
+        confirm: t("ops.trash"),
+        action: ConfirmCmd::TrashSelection,
+        targets,
+        arg: None,
+    });
+}
+
 /// Permanent delete always asks first; trash is the default Delete action.
 pub(super) fn request_delete(s: &mut AppState) {
     let targets = s.selection_in_order();
@@ -1716,7 +1737,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
     if ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && ops_allowed(state, tx) {
         match (&ev.key, ev.mods.shift) {
             (Key::Backspace, false) => {
-                state.trash_selection();
+                request_trash(state);
                 return true;
             }
             (Key::Command('.' | '>'), true) => {
@@ -1865,9 +1886,7 @@ fn run_shortcut_action(
         SA::Rename => open_rename_dialog(state, tx),
         SA::NewFolder => open_name_dialog(state, NameKind::NewFolder, tx),
         SA::NewFile => open_name_dialog(state, NameKind::NewFile, tx),
-        SA::Trash => {
-            state.trash_selection();
-        }
+        SA::Trash => request_trash(state),
         SA::Delete => request_delete(state),
         SA::Properties => run_menu_cmd(state, MenuCmd::Properties, tx),
         SA::OpenTerminal => open_terminal(state),

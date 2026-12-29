@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 
 use super::*;
 use cajonera_core::config::{
-    Appearance as AppearanceConfig, Config, ICON_SIZE_MAX, ICON_SIZE_MIN, Language, NewTab,
-    OPACITY_MAX, OPACITY_MIN, Theme,
+    Appearance as AppearanceConfig, ClickMode, Config, DefaultView, ICON_SIZE_MAX, ICON_SIZE_MIN,
+    Language, NewTab, OPACITY_MAX, OPACITY_MIN, SortDirection, SortKey, Theme,
 };
 use rune::{Phase, Pixels, SurfaceFit};
 
@@ -422,6 +422,8 @@ pub fn settle(s: &mut AppState) -> bool {
             let density_changed =
                 previous.is_none_or(|a| a.file_density != config.appearance.file_density);
             let zoom_changed = previous.is_none_or(|a| a.icon_size != config.appearance.icon_size);
+            let folders_first_changed =
+                previous.is_some_and(|a| a.folders_first != config.appearance.folders_first);
             if density_changed {
                 s.set_file_density(config.appearance.file_density);
             }
@@ -430,6 +432,7 @@ pub fn settle(s: &mut AppState) -> bool {
             }
             s.recursive_search = config.search.recursive_default;
             let hidden = config.appearance.show_hidden;
+            let folders_first = config.appearance.folders_first;
             s.config = Some(file);
             s.sync_keymap();
             crate::poll::apply_theme(s);
@@ -438,6 +441,18 @@ pub fn settle(s: &mut AppState) -> bool {
                 files.set_appearance(appearance);
             }
             s.shell.localize_sidebar();
+            if folders_first_changed
+                && let Some(pane) = s.active_pane_id()
+                && let Some(current) = s.pane(pane).map(|p| p.dir.sort)
+            {
+                s.request_sort(
+                    pane,
+                    cajonera_core::SortSpec {
+                        dirs_first: folders_first,
+                        ..current
+                    },
+                );
+            }
             if hidden != s.show_hidden {
                 s.set_show_hidden(hidden);
             } else {
@@ -1757,6 +1772,92 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         )
                 }
                 SettingsTab::Files => {
+                    let default_view_title = t("settings.default_view");
+                    let default_view = form.select(
+                        "settings-default-view",
+                        &default_view_title,
+                        &[
+                            &t("view.mode.details"),
+                            &t("view.mode.list"),
+                            &t("view.mode.icons"),
+                            &t("view.mode.columns"),
+                            &t("view.mode.photos"),
+                        ],
+                        DefaultView::ALL
+                            .iter()
+                            .position(|mode| *mode == c.views.default_mode)
+                            .unwrap_or_default(),
+                        |s, i| {
+                            if let Some(Panel::Settings { config: d, .. }) =
+                                &mut s.shell.overlays.preferences
+                                && let Some(&mode) = DefaultView::ALL.get(i)
+                            {
+                                d.views.default_mode = mode;
+                            }
+                        },
+                    );
+                    let default_sort_title = t("settings.default_sort");
+                    let default_sort = form.select(
+                        "settings-default-sort",
+                        &default_sort_title,
+                        &[
+                            &t("view.sort.name"),
+                            &t("view.sort.size"),
+                            &t("view.sort.type"),
+                            &t("view.sort.modified"),
+                        ],
+                        SortKey::ALL
+                            .iter()
+                            .position(|key| *key == c.views.default_sort)
+                            .unwrap_or_default(),
+                        |s, i| {
+                            if let Some(Panel::Settings { config: d, .. }) =
+                                &mut s.shell.overlays.preferences
+                                && let Some(&key) = SortKey::ALL.get(i)
+                            {
+                                d.views.default_sort = key;
+                            }
+                        },
+                    );
+                    let sort_dir_title = t("settings.default_sort_direction");
+                    let sort_dir = form.select(
+                        "settings-default-sort-direction",
+                        &sort_dir_title,
+                        &[&t("view.sort.ascending"), &t("view.sort.descending")],
+                        SortDirection::ALL
+                            .iter()
+                            .position(|dir| *dir == c.views.default_sort_direction)
+                            .unwrap_or_default(),
+                        |s, i| {
+                            if let Some(Panel::Settings { config: d, .. }) =
+                                &mut s.shell.overlays.preferences
+                                && let Some(&dir) = SortDirection::ALL.get(i)
+                            {
+                                d.views.default_sort_direction = dir;
+                            }
+                        },
+                    );
+                    let click_mode_title = t("settings.click_mode");
+                    let click_mode = form.select(
+                        "settings-click-mode",
+                        &click_mode_title,
+                        &[
+                            &t("settings.click_mode.double"),
+                            &t("settings.click_mode.single"),
+                        ],
+                        ClickMode::ALL
+                            .iter()
+                            .position(|mode| *mode == c.navigation.click_mode)
+                            .unwrap_or_default(),
+                        |s, i| {
+                            if let Some(Panel::Settings { config: d, .. }) =
+                                &mut s.shell.overlays.preferences
+                                && let Some(&mode) = ClickMode::ALL.get(i)
+                            {
+                                d.navigation.click_mode = mode;
+                            }
+                        },
+                    );
                     let folder_sizes_title = t("settings.folder_sizes");
                     let sizes = form.select(
                         "settings-folder-sizes",
@@ -1849,9 +1950,22 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .child(mono(format!("{icon_size} px"), TYPE_MONO, look.text))
                         .child(increase);
 
-                    look.group(&section_title)
-                        .key("preferences/files")
+                    let views_group = look
+                        .group(&t("settings.group.views"))
+                        .key("preferences/files/views")
                         .py(4.)
+                        .child(look.row(&default_view_title, default_view))
+                        .child(rune_settings::divider(look.border))
+                        .child(look.row(&default_sort_title, default_sort))
+                        .child(rune_settings::divider(look.border))
+                        .child(look.row(&sort_dir_title, sort_dir))
+                        .child(rune_settings::divider(look.border))
+                        .child(option(
+                            "settings.folders_first",
+                            c.appearance.folders_first,
+                            |c| c.appearance.folders_first = !c.appearance.folders_first,
+                        ))
+                        .child(rune_settings::divider(look.border))
                         .child(icon_size_row)
                         .child(rune_settings::divider(look.border))
                         .child(look.row(&density_title, density))
@@ -1864,13 +1978,32 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             |c| c.appearance.show_hidden = !c.appearance.show_hidden,
                         ))
                         .child(rune_settings::divider(look.border))
+                        .child(folder_views_row(s, look));
+
+                    let behavior_group = look
+                        .group(&t("settings.group.behavior"))
+                        .key("preferences/files/behavior")
+                        .py(4.)
+                        .child(look.row(&click_mode_title, click_mode))
+                        .child(rune_settings::divider(look.border))
+                        .child(option(
+                            "settings.confirm_trash",
+                            c.operations.confirm_trash,
+                            |c| c.operations.confirm_trash = !c.operations.confirm_trash,
+                        ))
+                        .child(rune_settings::divider(look.border))
                         .child(option(
                             "settings.search_recursive",
                             c.search.recursive_default,
                             |c| c.search.recursive_default = !c.search.recursive_default,
-                        ))
-                        .child(rune_settings::divider(look.border))
-                        .child(folder_views_row(s, look))
+                        ));
+
+                    col()
+                        .key("preferences/files")
+                        .w_full()
+                        .gap(14.)
+                        .child(views_group)
+                        .child(behavior_group)
                 }
                 SettingsTab::Shortcuts => {
                     let draft_keymap =
@@ -2272,5 +2405,58 @@ mod tests {
             }),
             Some(KeyChord::new(KeyMods::NONE, KeyCode::Function(4)))
         );
+    }
+
+    #[test]
+    fn files_tab_exposes_views_sorting_click_mode_and_trash_confirmation() {
+        let size = (800., 760.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "Cajonera",
+            size,
+            || {
+                let mut s = AppState::default();
+                open_at(&mut s, true, SettingsTab::Files);
+                s
+            },
+            |s, _| view(s, theme::Appearance::Dark),
+        ))
+        .headless_runtime(size, Env::new(true, 1.));
+        let _ = rt.frame(0.0);
+
+        for key in [
+            "preferences/files/views",
+            "preferences/files/behavior",
+            "settings-default-view-value",
+            "settings-default-sort-value",
+            "settings-default-sort-direction-value",
+            "settings.folders_first",
+            "settings-click-mode-value",
+            "settings.confirm_trash",
+            "settings.show_hidden",
+            "settings.search_recursive",
+        ] {
+            assert!(rt.find(key).is_some(), "missing Files tab control {key}");
+        }
+
+        // Toggle confirm_trash via the settings control.
+        rt.update(|_, tx| tx.focus("settings.confirm_trash", true));
+        let _ = rt.frame(0.0);
+        rt.key(rune::KeyEvent {
+            key: Key::Enter,
+            mods: rune::Mods::NONE,
+        });
+        let _ = rt.frame(0.0);
+
+        let Panel::Settings { config, .. } = rt
+            .state
+            .shell
+            .overlays
+            .preferences
+            .as_ref()
+            .expect("settings open")
+        else {
+            panic!("expected settings panel");
+        };
+        assert!(config.operations.confirm_trash);
     }
 }

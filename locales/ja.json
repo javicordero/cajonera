@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "「{{action}}」で既に使用されています",
   "shortcuts.hint": "ショートカットをクリックして新しいキーを押してください。Esc でキャンセルします。",
   "shortcuts.no_matches": "「{{query}}」に一致するショートカットはありません。",
-  "shortcuts.customize": "カスタマイズ…"
+  "shortcuts.customize": "カスタマイズ…",
+  "settings.default_sort_direction": "並び替えの方向",
+  "settings.click_mode": "ファイルとフォルダーを開く",
+  "settings.click_mode.double": "ダブルクリック",
+  "settings.click_mode.single": "シングルクリック",
+  "settings.confirm_trash": "ゴミ箱へ移動する前に確認する",
+  "settings.group.views": "表示と並び替え",
+  "settings.group.behavior": "動作と操作",
+  "trash.confirm_title": "ゴミ箱に移動しますか？",
+  "trash.confirm_message.one": "{{count}} 個の項目をゴミ箱に移動しますか？",
+  "trash.confirm_message.other": "{{count}} 個の項目をゴミ箱に移動しますか？"
 }

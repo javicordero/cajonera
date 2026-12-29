@@ -850,7 +850,9 @@ fn photo_tile<S: FilesHost>(
         })
         .on_double_press(move |s: &mut S, tx: &mut Tx| {
             s.focus_pane(pane, tx);
-            s.open_path(&open_path, tx);
+            if !s.single_click() {
+                s.open_path(&open_path, tx);
+            }
         })
         .on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
             s.focus_pane(pane, tx);

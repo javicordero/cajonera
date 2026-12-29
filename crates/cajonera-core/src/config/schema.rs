@@ -65,7 +65,8 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
         ],
     ),
     ("search", &["recursive_default"]),
-    ("navigation", &["terminal"]),
+    ("navigation", &["terminal", "click_mode"]),
+    ("operations", &["confirm_trash"]),
     ("keymap", &["override"]),
     ("favorites", &["paths"]),
     (
@@ -350,19 +351,34 @@ setting_enum! {
     default Pinned
 }
 
+setting_enum! {
+    /// How clicks open files and folders.
+    ClickMode { Double => "double", Single => "single" } default Double
+}
+
 /// `[navigation]`
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Navigation {
     pub terminal: String,
+    pub click_mode: ClickMode,
 }
 
 impl Default for Navigation {
     fn default() -> Self {
         Self {
             terminal: TERMINAL_AUTO.to_owned(),
+            click_mode: ClickMode::default(),
         }
     }
+}
+
+/// `[operations]`
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Operations {
+    /// Ask for confirmation before moving items to the Trash.
+    pub confirm_trash: bool,
 }
 
 impl Navigation {
@@ -407,6 +423,7 @@ pub struct Config {
     pub views: Views,
     pub search: Search,
     pub navigation: Navigation,
+    pub operations: Operations,
     pub keymap: Keymap,
 }
 
@@ -529,6 +546,21 @@ impl Config {
         config.navigation.terminal =
             take_string(navigation, "terminal", "navigation.terminal", &mut issues)
                 .unwrap_or_else(|| TERMINAL_AUTO.to_owned());
+        config.navigation.click_mode = take_setting(
+            navigation,
+            "click_mode",
+            "navigation.click_mode",
+            &mut issues,
+        );
+
+        let operations = section(document, "operations", &mut issues);
+        config.operations.confirm_trash = take_bool(
+            operations,
+            "confirm_trash",
+            "operations.confirm_trash",
+            false,
+            &mut issues,
+        );
 
         let keymap = section(document, "keymap", &mut issues);
         config.keymap.overrides = take_keymap(keymap, &mut issues);
@@ -1593,6 +1625,7 @@ mod tests {
         assert_eq!(Navigation::default().terminal_command(), None);
         let navigation = Navigation {
             terminal: "konsole --workdir %d".to_owned(),
+            ..Navigation::default()
         };
         assert_eq!(navigation.terminal_command(), Some("konsole --workdir %d"));
     }
@@ -1852,5 +1885,46 @@ collapsed = true
         let (parsed, issues) = parse(&text);
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(parsed.sidebar, config.sidebar);
+    }
+
+    #[test]
+    fn click_mode_and_confirm_trash_roundtrip_and_validate() {
+        let (defaults, issues) = parse("");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(defaults.navigation.click_mode, ClickMode::Double);
+        assert!(!defaults.operations.confirm_trash);
+
+        let (config, issues) = parse(
+            r#"
+[navigation]
+click_mode = "single"
+
+[operations]
+confirm_trash = true
+"#,
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(config.navigation.click_mode, ClickMode::Single);
+        assert!(config.operations.confirm_trash);
+
+        let document = config.to_document().expect("serializes");
+        let text = toml::to_string_pretty(&document).expect("toml");
+        let (parsed, issues) = parse(&text);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(parsed.navigation.click_mode, ClickMode::Single);
+        assert!(parsed.operations.confirm_trash);
+
+        let (bad, issues) = parse(
+            r#"
+[navigation]
+click_mode = "triple"
+
+[operations]
+confirm_trash = "yes"
+"#,
+        );
+        assert_eq!(bad.navigation.click_mode, ClickMode::Double);
+        assert!(!bad.operations.confirm_trash);
+        assert_eq!(issues.len(), 2, "issues: {issues:?}");
     }
 }

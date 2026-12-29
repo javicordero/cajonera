@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "Já usado por “{{action}}”",
   "shortcuts.hint": "Clique em um atalho e pressione a nova combinação. Esc cancela.",
   "shortcuts.no_matches": "Nenhum atalho corresponde a “{{query}}”.",
-  "shortcuts.customize": "Personalizar…"
+  "shortcuts.customize": "Personalizar…",
+  "settings.default_sort_direction": "Direção da ordenação",
+  "settings.click_mode": "Abrir arquivos e pastas",
+  "settings.click_mode.double": "Clique duplo",
+  "settings.click_mode.single": "Clique simples",
+  "settings.confirm_trash": "Confirmar antes de mover para a Lixeira",
+  "settings.group.views": "Visualizações e ordenação",
+  "settings.group.behavior": "Comportamento e operações",
+  "trash.confirm_title": "Mover para a Lixeira?",
+  "trash.confirm_message.one": "Mover {{count}} item para a Lixeira?",
+  "trash.confirm_message.other": "Mover {{count}} itens para a Lixeira?"
 }

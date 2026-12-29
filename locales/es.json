@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "Ya lo usa «{{action}}»",
   "shortcuts.hint": "Haz clic en un atajo y pulsa la nueva combinación. Esc cancela.",
   "shortcuts.no_matches": "Ningún atajo coincide con «{{query}}».",
-  "shortcuts.customize": "Personalizar…"
+  "shortcuts.customize": "Personalizar…",
+  "settings.default_sort_direction": "Dirección de ordenación",
+  "settings.click_mode": "Abrir archivos y carpetas",
+  "settings.click_mode.double": "Doble clic",
+  "settings.click_mode.single": "Un solo clic",
+  "settings.confirm_trash": "Pedir confirmación antes de mover a la Papelera",
+  "settings.group.views": "Vistas y ordenación",
+  "settings.group.behavior": "Comportamiento y operaciones",
+  "trash.confirm_title": "¿Mover a la Papelera?",
+  "trash.confirm_message.one": "¿Mover {{count}} elemento a la Papelera?",
+  "trash.confirm_message.other": "¿Mover {{count}} elementos a la Papelera?"
 }

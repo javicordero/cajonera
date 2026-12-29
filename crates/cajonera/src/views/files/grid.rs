@@ -1454,7 +1454,11 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             }
             s.clicked(&press_path, tx);
         })
-        .on_double_press(move |s: &mut S, tx: &mut Tx| s.open_path(&open_path, tx))
+        .on_double_press(move |s: &mut S, tx: &mut Tx| {
+            if !s.single_click() {
+                s.open_path(&open_path, tx);
+            }
+        })
         .on_secondary_press(move |s: &mut S, press, tx| {
             let exists = {
                 let (files, entries) = s.split_mut();

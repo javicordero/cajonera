@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "Già usata da «{{action}}»",
   "shortcuts.hint": "Fai clic su una scorciatoia e premi la nuova combinazione. Esc annulla.",
   "shortcuts.no_matches": "Nessuna scorciatoia corrisponde a «{{query}}».",
-  "shortcuts.customize": "Personalizza…"
+  "shortcuts.customize": "Personalizza…",
+  "settings.default_sort_direction": "Direzione ordinamento",
+  "settings.click_mode": "Apri file e cartelle",
+  "settings.click_mode.double": "Doppio clic",
+  "settings.click_mode.single": "Clic singolo",
+  "settings.confirm_trash": "Chiedi conferma prima di spostare nel Cestino",
+  "settings.group.views": "Viste e ordinamento",
+  "settings.group.behavior": "Comportamento e operazioni",
+  "trash.confirm_title": "Spostare nel Cestino?",
+  "trash.confirm_message.one": "Spostare {{count}} elemento nel Cestino?",
+  "trash.confirm_message.other": "Spostare {{count}} elementi nel Cestino?"
 }

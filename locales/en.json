@@ -1022,5 +1022,15 @@
   "shortcuts.conflict": "Already used by “{{action}}”",
   "shortcuts.hint": "Click a shortcut and press a new key combination. Esc cancels.",
   "shortcuts.no_matches": "No shortcuts match “{{query}}”.",
-  "shortcuts.customize": "Customize…"
+  "shortcuts.customize": "Customize…",
+  "settings.default_sort_direction": "Sort Direction",
+  "settings.click_mode": "Open files and folders",
+  "settings.click_mode.double": "Double-click",
+  "settings.click_mode.single": "Single-click",
+  "settings.confirm_trash": "Confirm before moving to Trash",
+  "settings.group.views": "Views & Sorting",
+  "settings.group.behavior": "Behavior & Operations",
+  "trash.confirm_title": "Move to Trash?",
+  "trash.confirm_message.one": "Move {{count}} item to the Trash?",
+  "trash.confirm_message.other": "Move {{count}} items to the Trash?"
 }

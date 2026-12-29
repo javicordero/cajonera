@@ -1213,14 +1213,19 @@ fn press_inactive_entry(
     tx: &mut Tx,
 ) {
     activate_in_place(s, pane, tx);
-    if tx.mods() == rune::Mods::NONE {
-        s.inactive_click = Some((pane, path.to_path_buf(), std::time::Instant::now()));
-    }
     if let Some(files) = s.files.get_mut(&pane) {
         let mods = tx.mods();
         let (state, entries) = files.split_mut();
         if entries.iter().any(|entry| entry.path == path) {
             state.selection.click(path, mods, entries);
+        }
+    }
+    if tx.mods() == rune::Mods::NONE {
+        if s.single_click() {
+            s.inactive_click = None;
+            files::FilesHost::open_path(s, path, tx);
+        } else {
+            s.inactive_click = Some((pane, path.to_path_buf(), std::time::Instant::now()));
         }
     }
 }

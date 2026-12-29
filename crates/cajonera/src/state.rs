@@ -2286,13 +2286,42 @@ impl AppState {
         self.selection_op(OpKind::Duplicate)
     }
 
+    pub fn trash_targets(&mut self, sources: Vec<PathBuf>) -> Option<u64> {
+        self.confirm_targets(OpKind::Trash, sources)
+    }
+
     pub fn delete_targets(&mut self, sources: Vec<PathBuf>) -> Option<u64> {
+        self.confirm_targets(OpKind::Delete, sources)
+    }
+
+    fn confirm_targets(&mut self, kind: OpKind, sources: Vec<PathBuf>) -> Option<u64> {
         if self.selection_in_order() != sources {
             self.push_toast(ToastLevel::Warning, t("ops.selection_changed"));
             return None;
         }
         let directory = self.active_folder()?.to_path_buf();
-        self.run_op(selection_request(OpKind::Delete, sources, directory)?)
+        self.run_op(selection_request(kind, sources, directory)?)
+    }
+
+    /// Whether a plain single click opens files and folders.
+    pub fn single_click(&self) -> bool {
+        self.config.as_ref().is_some_and(|file| {
+            file.config().navigation.click_mode == cajonera_core::config::ClickMode::Single
+        })
+    }
+
+    /// Whether moving files to the Trash asks for confirmation first.
+    pub fn confirm_trash(&self) -> bool {
+        self.config
+            .as_ref()
+            .is_some_and(|file| file.config().operations.confirm_trash)
+    }
+
+    /// Whether folders are grouped before files when sorting.
+    pub fn folders_first(&self) -> bool {
+        self.config
+            .as_ref()
+            .is_none_or(|file| file.config().appearance.folders_first)
     }
 
     fn selection_op(&mut self, kind: OpKind) -> Option<u64> {
@@ -3351,7 +3380,16 @@ impl FilesHost for AppState {
         crate::files_drag::drop_on_target(self, payload, target, copy);
     }
 
+    fn single_click(&self) -> bool {
+        AppState::single_click(self)
+    }
+
     fn clicked(&mut self, path: &Path, tx: &mut Tx) {
+        if self.single_click() && tx.mods() == rune::Mods::NONE {
+            self.inactive_click = None;
+            FilesHost::open_path(self, path, tx);
+            return;
+        }
         let Some((pane, clicked, at)) = self.inactive_click.take() else {
             return;
         };
@@ -3372,10 +3410,12 @@ impl FilesHost for AppState {
         tx: &mut Tx,
     ) {
         self.reveal_in_columns(PaneId(pane), path, is_dir, menu, tx);
-        if menu.is_none()
-            && let Some(files) = self.pane_files_mut(pane)
-        {
-            files.columns.note_press(path, is_dir, tx.press_point());
+        if menu.is_none() {
+            if !is_dir && self.single_click() && tx.mods() == rune::Mods::NONE {
+                self.open_external(path);
+            } else if let Some(files) = self.pane_files_mut(pane) {
+                files.columns.note_press(path, is_dir, tx.press_point());
+            }
         }
     }
 
@@ -3538,6 +3578,7 @@ impl FilesHost for AppState {
         let sort = SortSpec {
             by,
             reverse,
+            dirs_first: self.folders_first(),
             ..SortSpec::default()
         };
         self.request_sort(pane, sort);

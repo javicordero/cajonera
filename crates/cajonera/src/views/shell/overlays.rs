@@ -617,6 +617,9 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
     let confirm = text_button(dialog.confirm.clone(), appearance, true, |s, tx| {
         if let Some(dialog) = s.shell.overlays.confirm.take() {
             match dialog.action {
+                ConfirmCmd::TrashSelection => {
+                    s.trash_targets(dialog.targets);
+                }
                 ConfirmCmd::DeleteSelection => {
                     s.delete_targets(dialog.targets);
                 }
@@ -636,7 +639,7 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
     let confirm = if danger {
         super::layout::danger_style(confirm, appearance)
     } else {
-        confirm
+        confirm.autofocus().default_button()
     };
 
     el().key("overlay/confirm")
