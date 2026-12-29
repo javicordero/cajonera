@@ -26,8 +26,22 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   `vendor/rune-settings/Cargo.toml` (sin `[patch.crates-io]` en esta
   revisión). No mezcles URLs ni revisiones.
 - Objetivo principal: Arch Linux + KDE Plasma + Wayland. Windows x64 también
-  es objetivo de compilación y empaquetado (instalador Inno por usuario); la
-  validación nativa en Windows ya está realizada.
+  es objetivo de compilación y empaquetado (instalador Inno por usuario y ZIP
+  portable) con validación nativa realizada, y **macOS (Apple Silicon
+  `aarch64` e Intel `x86_64`)** es objetivo activo (soporte experimental con
+  empaquetado `.app` en ZIP e instalador por usuario).
+- **Regla multiplataforma (Linux, Windows y macOS):** cualquier funcionalidad,
+  vista, atajo o integración de sistema nueva debe tener en cuenta las tres
+  plataformas desde el principio:
+  - Evita `#[cfg(any(windows, target_os = "linux"))]` cuando la funcionalidad
+    ya exista en macOS (por ejemplo Papelera integrada, vistas por carpeta,
+    volúmenes o explorador predeterminado).
+  - En atajos y etiquetas de UI, usa `⌘` como modificador principal en macOS y
+    respeta los atajos propios del sistema (p. ej. `⌘⇧.` para archivos ocultos
+    y no secuestrar `⌘H` por defecto).
+  - Al tocar `cajonera-core` o integración de plataforma, comprueba al menos
+    `cargo check -p cajonera-core --target aarch64-apple-darwin` y
+    `--target x86_64-apple-darwin` (o ejecuta `.github/workflows/macos.yml`).
 - Hay workflows de CI y release en `.github/workflows/`; las puertas locales se
   ejecutan a mano. No afirmes que CI esté en verde sin una ejecución real.
 
@@ -46,7 +60,9 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   `CAJONERA_BINARY=`); paquete Arch: `makepkg --nodeps`, solo local.
 - Empaquetado Linux: `packaging/linux/build-{tarball,deb,rpm,appimage}.sh`
   (salida en `packaging/linux/out/`); instalador Windows:
-  `packaging/build-installer.ps1` (salida en `packaging/out/`). Ver
+  `packaging/build-installer.ps1` (salida en `packaging/out/`); empaquetado
+  e instalador macOS: `packaging/macos/build.sh` y
+  `packaging/macos/install.sh` (salida en `packaging/out/`). Ver
   `packaging/README.md`; los artefactos no se versionan.
 
 ## Iconos y cabecera del README
