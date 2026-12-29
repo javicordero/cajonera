@@ -217,7 +217,12 @@ fn panes_on_the_same_folder_share_what_is_saved_and_nothing_else() {
 #[test]
 fn new_panes_and_tabs_take_the_normal_view_not_the_saved_one() {
     let open: [fn(&mut AppState); 5] = [
-        AppState::new_tab,
+        |s| {
+            let mut file = cajonera_core::config::ConfigFile::from_source(PathBuf::new(), "");
+            file.config_mut().home.new_tab = cajonera_core::config::NewTab::Current;
+            s.config = Some(file);
+            s.new_tab();
+        },
         |s| {
             let tab = s.workspace.active_tab().unwrap().id.0.to_string();
             s.duplicate_tab(&tab);
@@ -239,6 +244,14 @@ fn new_panes_and_tabs_take_the_normal_view_not_the_saved_one() {
         go(&mut s, "Documents");
         assert_eq!(shown(&s), NORMAL);
     }
+
+    // A default new tab opens Home, and navigating from it uses the normal view.
+    let mut s = window();
+    save_photos(&mut s);
+    s.new_tab();
+    assert!(s.on_home());
+    go(&mut s, "Documents");
+    assert_eq!(shown(&s), NORMAL);
 }
 
 #[test]
