@@ -25,6 +25,8 @@ pub struct Launch {
     pub folder_views: cajonera_core::folder_views::LoadedFolderViews,
     pub recent_files: cajonera_core::tags::RecentFiles,
     pub kdeconnect_available: bool,
+    /// Where a `--pick` window starts.
+    pub picker: Option<crate::picker::ResolvedInitial>,
 }
 
 /// Only the initial explorer reads the process session and recovers the journal.
@@ -39,6 +41,7 @@ fn load(
     wake: Option<rune::Waker>,
     requested: Option<PathBuf>,
     initial: Option<SessionStart>,
+    picker: Option<crate::picker::PickerRequest>,
 ) -> Result<Launch, String> {
     let home = home
         .or_else(home_dir)
@@ -59,6 +62,8 @@ fn load(
     let mut recents = cajonera_core::tags::RecentFolders::default();
     let mut folder_views = cajonera_core::folder_views::LoadedFolderViews::default();
     let mut recent_files = cajonera_core::tags::RecentFiles::default();
+    let mut picker_dirs = cajonera_core::picker::PickerDirs::default();
+    let mut picker_start = None;
     if let Some(paths) = &paths {
         if std::env::current_exe()
             .ok()
@@ -91,7 +96,10 @@ fn load(
         options.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
         options.global_index_cache = Some(paths.cache_dir().join("global-index.v1.bin"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
-        let file = ConfigFile::load(paths.config_file());
+        let mut file = ConfigFile::load(paths.config_file());
+        if picker.is_some() {
+            file.set_read_only();
+        }
         notices.extend(config_notices(file.issues()));
         mode = restore_mode(file.config());
         config = Some(file);
@@ -105,7 +113,10 @@ fn load(
         folder_views =
             cajonera_core::folder_views::FolderViewStore::new(paths.folder_views_file()).load();
         recent_files = cajonera_core::tags::RecentsStore::new(paths.recent_files_file()).load();
-        if initial.is_none() {
+        if picker.is_some() {
+            picker_dirs =
+                cajonera_core::picker::PickerDirsStore::new(paths.picker_dirs_file()).load();
+        } else if initial.is_none() {
             match Journal::recover(paths.state_dir()) {
                 Ok(journal) => recovery = Some(journal),
                 Err(error) => {
@@ -129,24 +140,39 @@ fn load(
         Some(SessionStart::Detach) => mode = SessionRestoreMode::Home,
         None => {}
     }
-    let restored = snapshot.is_some() && matches!(mode, SessionRestoreMode::Last);
+    let restored =
+        picker.is_none() && snapshot.is_some() && matches!(mode, SessionRestoreMode::Last);
     let windows = snapshot
         .as_mut()
         .filter(|_| restored)
         .map(|session| std::mem::take(&mut session.windows))
         .unwrap_or_default();
-    let mut outcome = match snapshot {
-        Some(snapshot) => session::restore(&snapshot, mode, &home),
-        None => session::restore_from_toml(None, mode, &home),
+    let mut outcome = if let Some(ref request) = picker {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| home.clone());
+        let resolved = crate::picker::resolve_initial(request, &picker_dirs, &home, &cwd);
+        let mut outcome = session::restore_from_toml(None, SessionRestoreMode::Home, &home);
+        outcome.workspace = session::Workspace::new();
+        outcome
+            .workspace
+            .open_tab(&resolved.dir, cajonera_core::ViewMode::Details);
+        picker_start = Some(resolved);
+        outcome
+    } else {
+        match snapshot {
+            Some(snapshot) => session::restore(&snapshot, mode, &home),
+            None => session::restore_from_toml(None, mode, &home),
+        }
     };
-    // A command-line path is an explicit request to open the location.
-    if let Some(path) = requested.as_ref().filter(|path| path.is_absolute()) {
-        outcome.report.retain(|issue| {
-            !matches!(issue,
-            session::RestoreIssue::DeferredNetwork { original, .. } if original == path)
-        });
+    if picker.is_none() {
+        // A command-line path is an explicit request to open the location.
+        if let Some(path) = requested.as_ref().filter(|path| path.is_absolute()) {
+            outcome.report.retain(|issue| {
+                !matches!(issue,
+                session::RestoreIssue::DeferredNetwork { original, .. } if original == path)
+            });
+        }
+        open_requested_folder(&mut outcome.workspace, restored, requested);
     }
-    open_requested_folder(&mut outcome.workspace, restored, requested);
     let places = crate::views::shell::discover_sidebar();
     let kdeconnect_available = cajonera_core::kdeconnect::available();
     let core = wake
@@ -170,6 +196,7 @@ fn load(
         folder_views,
         recent_files,
         kdeconnect_available,
+        picker: picker_start,
     })
 }
 
@@ -190,17 +217,19 @@ pub fn start(s: &mut AppState) {
     let paths = s.paths.clone();
     let wake = s.wake.clone();
     let initial = s.windows.start.take();
+    let picker = s.picker.as_ref().map(|p| p.request.clone());
     match rune::task::spawn_reply("cajonera-start", wake.clone(), move || {
         load(
             home,
             paths,
             wake,
-            if initial.is_none() {
+            if initial.is_none() && picker.is_none() {
                 requested_folder_from_args(std::env::args_os())
             } else {
                 None
             },
             initial,
+            picker,
         )
     }) {
         Ok(job) => s.launch = Some(job),
@@ -236,7 +265,7 @@ pub fn poll(s: &mut AppState) -> bool {
 
 #[cfg(test)]
 pub fn load_fixture(s: &AppState) -> Launch {
-    load(s.home.clone(), s.paths.clone(), None, None, None).unwrap()
+    load(s.home.clone(), s.paths.clone(), None, None, None, None).unwrap()
 }
 
 // %f / %1 supplies one absolute local path (or a file:// URI). Skip macOS

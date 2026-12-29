@@ -636,7 +636,14 @@ fn search_field(
                     _ => false,
                 }
             })
-            .on_escape(|s: &mut AppState, _| s.clear_search())
+            // Mounted all the time, so it hears every Escape nothing above it took.
+            .on_escape(|s: &mut AppState, tx: &mut Tx| {
+                if s.is_picker() {
+                    crate::views::shell::picker_escape(s, tx);
+                } else {
+                    s.clear_search();
+                }
+            })
             .on_submit(|s: &mut AppState, tx| {
                 if s.recursive_search {
                     if let Some(bar) = s.shell.active_toolbar() {

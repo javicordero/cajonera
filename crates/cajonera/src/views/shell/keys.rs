@@ -45,7 +45,10 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
     {
         return false;
     }
-    if tx.focus_within("toolbar/search") || tx.focus_within("path-field") {
+    if tx.focus_within("toolbar/search")
+        || tx.focus_within("path-field")
+        || tx.focus_within(crate::picker::SAVE_NAME_KEY)
+    {
         return false;
     }
     // The home page has no listing, selection or folder to act on.
@@ -668,7 +671,7 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::Open => {
             // Every selected entry opens: the first folder navigates the
             // active pane, further folders get new tabs, files launch.
-            let paths = match target {
+            let mut paths = match target {
                 Some(path) => vec![path.to_path_buf()],
                 None => {
                     let selected = s.selection_in_order();
@@ -679,6 +682,10 @@ pub(super) fn run_menu_cmd_on(
                     }
                 }
             };
+            if s.is_picker() {
+                // One step: enter a folder, or choose the selection.
+                paths.truncate(1);
+            }
             let mut navigated = false;
             for path in paths {
                 if s.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir) {
@@ -690,6 +697,8 @@ pub(super) fn run_menu_cmd_on(
                     } else {
                         open_in_new_tab(s, path);
                     }
+                } else if s.is_picker() {
+                    crate::picker::activate_file(s, path);
                 } else {
                     s.open_external(&path);
                 }
@@ -1823,14 +1832,22 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         return false;
     }
     #[cfg(target_os = "macos")]
+    if ev.mods.cmd
+        && ev.mods.shift
+        && !ev.mods.ctrl
+        && !ev.mods.alt
+        && matches!(&ev.key, Key::Command('.' | '>'))
+        && (ops_allowed(state, tx)
+            || (state.is_picker() && tx.focus_within(crate::picker::SAVE_NAME_KEY)))
+    {
+        state.toggle_show_hidden();
+        return true;
+    }
+    #[cfg(target_os = "macos")]
     if ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && ops_allowed(state, tx) {
         match (&ev.key, ev.mods.shift) {
             (Key::Backspace, false) => {
                 request_trash(state);
-                return true;
-            }
-            (Key::Command('.' | '>'), true) => {
-                state.toggle_show_hidden();
                 return true;
             }
             (Key::Up, false) => {
@@ -1861,7 +1878,10 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
     if let Some(chord) = chord_from_event(ev)
         && let Some(action) = state.keymap.resolve(chord)
     {
-        if action.def().requires_ops && !ops_allowed(state, tx) {
+        let allow_picker_hidden = action == SA::ToggleHidden
+            && state.is_picker()
+            && tx.focus_within(crate::picker::SAVE_NAME_KEY);
+        if action.def().requires_ops && !ops_allowed(state, tx) && !allow_picker_hidden {
             return false;
         }
         if matches!(action, SA::Undo | SA::Redo | SA::UndoHistory) && tx.text_focused() {
@@ -2228,6 +2248,13 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
         return true;
     }
     false
+}
+
+/// Escape in a picker window: close whatever is open, and only then cancel the picker.
+pub fn picker_escape(state: &mut AppState, tx: &mut Tx) {
+    if !dismiss_transients(state, tx) {
+        crate::picker::cancel(state);
+    }
 }
 
 /// Close the active pane's overflow menu.
