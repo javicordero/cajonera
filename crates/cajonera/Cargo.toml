@@ -69,6 +69,8 @@ freedesktop-icons.workspace = true
 open.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSScreen"] }
 rune = { workspace = true, features = ["metal-backend", "metal-wgsl-compiler"] }
 
 [target.'cfg(windows)'.dependencies]

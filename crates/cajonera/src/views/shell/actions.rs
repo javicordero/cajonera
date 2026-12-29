@@ -300,6 +300,17 @@ pub(super) static SORT: Action = Action::new(
     MenuCmd::CommandMenu(CommandMenu::Sort),
     When::Sortable,
 );
+
+macro_rules! primary_shortcut {
+    ($keys:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("⌘+", $keys)
+        } else {
+            concat!("Ctrl+", $keys)
+        }
+    };
+}
+
 pub(super) static FILTER: Action = Action::new(
     "command_bar.filter",
     "filter",
@@ -308,7 +319,7 @@ pub(super) static FILTER: Action = Action::new(
     When::Filterable,
 )
 .label("filter_menu.title")
-.shortcut("Ctrl+Shift+L");
+.shortcut(primary_shortcut!("Shift+L"));
 pub(super) static NEW_FOLDER: Action = Action::new(
     "ops.new_folder",
     "new-folder",
@@ -316,7 +327,7 @@ pub(super) static NEW_FOLDER: Action = Action::new(
     MenuCmd::NewFolder,
     When::Folder,
 )
-.shortcut("Ctrl+Shift+N");
+.shortcut(primary_shortcut!("Shift+N"));
 pub(super) static NEW_FILE: Action = Action::new(
     "ops.new_file",
     "new-file",
@@ -324,9 +335,10 @@ pub(super) static NEW_FILE: Action = Action::new(
     MenuCmd::NewFile,
     When::Folder,
 )
-.shortcut("Ctrl+Alt+N");
+.shortcut(primary_shortcut!("Alt+N"));
 pub(super) static CUT: Action =
-    Action::new("ops.cut", "cut", &icons::CUT, MenuCmd::Cut, When::Selection).shortcut("Ctrl+X");
+    Action::new("ops.cut", "cut", &icons::CUT, MenuCmd::Cut, When::Selection)
+        .shortcut(primary_shortcut!("X"));
 pub(super) static COPY: Action = Action::new(
     "ops.copy",
     "copy",
@@ -334,7 +346,7 @@ pub(super) static COPY: Action = Action::new(
     MenuCmd::Copy,
     When::Selection,
 )
-.shortcut("Ctrl+C");
+.shortcut(primary_shortcut!("C"));
 pub(super) static PASTE: Action = Action::new(
     "ops.paste",
     "paste",
@@ -342,7 +354,7 @@ pub(super) static PASTE: Action = Action::new(
     MenuCmd::Paste,
     When::Folder,
 )
-.shortcut("Ctrl+V");
+.shortcut(primary_shortcut!("V"));
 pub(super) static RENAME: Action = Action::new(
     "ops.rename",
     "rename",
@@ -382,7 +394,7 @@ pub(super) static COPY_PATH: Action = Action::new(
     MenuCmd::CopyPath,
     When::Selection,
 )
-.shortcut("Ctrl+Shift+C");
+.shortcut(primary_shortcut!("Shift+C"));
 pub(super) static DUPLICATE: Action = Action::new(
     "ops.duplicate",
     "duplicate",
@@ -390,7 +402,7 @@ pub(super) static DUPLICATE: Action = Action::new(
     MenuCmd::Duplicate,
     When::Selection,
 )
-.shortcut("Ctrl+D");
+.shortcut(primary_shortcut!("D"));
 pub(super) static ADD_TO_DRAWER: Action = Action::new(
     "drawer.add",
     "drawer-add",
@@ -398,7 +410,7 @@ pub(super) static ADD_TO_DRAWER: Action = Action::new(
     MenuCmd::AddToDrawer,
     When::Selection,
 )
-.shortcut("Ctrl+Alt+B");
+.shortcut(primary_shortcut!("Alt+B"));
 pub(super) static OPEN_NEW_TAB: Action = Action::new(
     "ops.open_new_tab",
     "open-tab",
@@ -428,7 +440,7 @@ pub(super) static SELECT_ALL: Action = Action::new(
     MenuCmd::SelectAll,
     When::Entries,
 )
-.shortcut("Ctrl+A");
+.shortcut(primary_shortcut!("A"));
 pub(super) static DESELECT_ALL: Action = Action::new(
     "ops.deselect_all",
     "deselect-all",
@@ -436,7 +448,7 @@ pub(super) static DESELECT_ALL: Action = Action::new(
     MenuCmd::DeselectAll,
     When::Selection,
 )
-.shortcut("Ctrl+Shift+A");
+.shortcut(primary_shortcut!("Shift+A"));
 pub(super) static TOGGLE_HIDDEN: Action = Action::new(
     "view.show_hidden",
     "hidden",
@@ -444,7 +456,11 @@ pub(super) static TOGGLE_HIDDEN: Action = Action::new(
     MenuCmd::ToggleHidden,
     When::Folder,
 )
-.shortcut("Ctrl+H");
+.shortcut(if cfg!(target_os = "macos") {
+    "⌘+Shift+."
+} else {
+    "Ctrl+H"
+});
 pub(super) static RELOAD: Action = Action::new(
     "nav.reload",
     "refresh",
@@ -818,6 +834,16 @@ mod tests {
         );
         assert_eq!(TOGGLE_HIDDEN.name(&shown), t("view.hide_hidden"));
         assert!(TOGGLE_HIDDEN.checked(&shown));
-        assert!(TOGGLE_HIDDEN.help(&shown).ends_with("Ctrl+H"));
+        let (hidden, filter) = if cfg!(target_os = "macos") {
+            ("⌘+Shift+.", "⌘+Shift+L")
+        } else {
+            ("Ctrl+H", "Ctrl+Shift+L")
+        };
+        assert!(TOGGLE_HIDDEN.help(&shown).ends_with(hidden));
+        assert!(FILTER.help(&shown).ends_with(filter));
+        assert_eq!(
+            TOGGLE_HIDDEN.menu_item(&shown).shortcut.as_deref(),
+            Some(hidden)
+        );
     }
 }

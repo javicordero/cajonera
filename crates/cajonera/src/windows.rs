@@ -496,12 +496,37 @@ impl Explorer {
     }
 }
 
-fn cursor_screen_position() -> Option<(i32, i32)> {
+// Match Rune's inner_position: flip AppKit points around the primary
+// display, then use the source window's backing scale, even off-screen.
+#[cfg(any(target_os = "macos", test))]
+fn appkit_to_screen(x: f64, y: f64, primary_height: f64, scale: f64) -> (i32, i32) {
+    (
+        (x * scale).round() as i32,
+        ((primary_height - y) * scale).round() as i32,
+    )
+}
+
+#[test]
+fn appkit_cursor_matches_rune_screen_coordinates() {
+    assert_eq!(appkit_to_screen(10.5, 800., 800., 2.), (21, 0));
+    assert_eq!(appkit_to_screen(-100., 850., 800., 2.), (-200, -100));
+    assert_eq!(appkit_to_screen(20., -30., 800., 1.), (20, 830));
+}
+
+fn cursor_screen_position(_scale: f64) -> Option<(i32, i32)> {
     #[cfg(windows)]
     {
         cajonera_winshare::cursor_screen_position()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSEvent, NSScreen};
+        let screens = NSScreen::screens(objc2::MainThreadMarker::new()?);
+        let height = screens.firstObject()?.frame().size.height;
+        let point = NSEvent::mouseLocation();
+        Some(appkit_to_screen(point.x, point.y, height, _scale))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         None
     }
@@ -549,11 +574,9 @@ pub(crate) fn poll_tear_out_ghost(s: &AppState, tx: &mut Tx) {
     {
         return;
     }
-    if s.window.is_none() {
-        return;
-    }
-    if let Some((sx, sy)) = cursor_screen_position() {
-        let scale = s.window.as_ref().and_then(|w| w.scale()).unwrap_or(1.0);
+    let Some(window) = &s.window else { return };
+    let scale = window.scale().unwrap_or(1.0);
+    if let Some((sx, sy)) = cursor_screen_position(scale) {
         update_tear_out_ghost_at(s, sx, sy, scale, s.tab_dock.copy);
         tx.wake_after(std::time::Duration::from_millis(16));
     }
