@@ -117,6 +117,7 @@
 - **Rückgängig und Wiederholen:** `Ctrl+Z` und `Ctrl+Shift+Z`, mit Verlauf (`Ctrl+Alt+Z`).
 - **Kopieren unter Kontrolle:** Fortschritt, Abbruch und eine Wahl bei jedem Konflikt: überspringen, umbenennen, beide behalten, zusammenführen oder ersetzen.
 - **Bilder einfügen:** `Ctrl+V` speichert einen Screenshot oder ein kopiertes Bild als PNG im aktuellen Ordner.
+- **Archive:** durchsuchen Sie `.zip`, `.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`, `.7z`, `.rar` (und `.iso`, sofern `bsdtar` verfügbar ist) als schreibgeschützte Ordner, öffnen Sie darin enthaltene Dateien, entpacken Sie sicher mit einer integrierten Ordnerauswahl und komprimieren Sie parallel nach ZIP, tar.gz, tar.xz, tar.zst, 7z und RAR.
 - **Papierkorb:** sehen Sie nach, was darin liegt, und stellen Sie es wieder her.
 - **Eigenschaften:** Größe auf Datenträger, Berechtigungen, Angaben zu Fotos, Videos und PDFs sowie SHA-256.
 

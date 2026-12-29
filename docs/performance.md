@@ -65,6 +65,36 @@ pool (2-4 threads, `cajonera-meta-*`) reduced idle real-session threads on this
 16-thread CPU from **49** (baseline) to **41** (RSS 129.0 MiB, private 123.6 MiB
 after 5 s settle).
 
+## Archives (2026-12-29)
+
+`archive_bench` compresses a folder and extracts the result, for each format and level:
+
+```bash
+cargo run --release -p cajonera-core --example archive_bench -- <folder> <scratch dir> zip,rar normal
+```
+
+Data: 3336 files, 313 MB (source code, binaries, images and one 30 MB log). Same machine as
+below, warm file cache, level Normal, time in seconds. "Before" is the same example with one
+thread per operation.
+
+| Format | Compress before | now | Extract before | now | Size, MB |
+|---|---:|---:|---:|---:|---:|
+| ZIP | 4.17 | 0.57 | 3.62 | 0.84 | 109.3 |
+| tar.gz | 4.03 | 0.65 | 3.44 | 1.12 | 107.7 |
+| tar.zst | 1.20 | 0.42 | 3.76 | 1.00 | 98.9 |
+| tar.xz | 143.76 | 12.66 | 6.95 | 0.86 | 75.5 |
+| 7z | 143.83 | 11.85 | 7.28 | 0.91 | 75.4 |
+| RAR | – | 7.13 | – | 1.06 | 85.6 |
+
+- Extracting is limited by how fast the file system creates files, not by decoding. On
+  Windows the antivirus is most of that, and its cost depends on where the executable is: the
+  same binary took twice as long from `target\release\examples` as from the temporary folder.
+  Compare two builds from the same folder.
+- The first run over files that are not in the cache took 42 s instead of 0.6 s for ZIP.
+- "Before" for tar.xz and 7z was measured with both running at once.
+- Peak memory: about 1.9 GB for tar.xz and 7z at Normal, 2.1 GB for 7z at Maximum and under
+  600 MB for the other formats at any level.
+
 ## What was measured
 
 | Question | Measurement | Unit |

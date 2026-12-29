@@ -117,6 +117,7 @@
 - **Deshacer y rehacer:** `Ctrl+Z` y `Ctrl+Shift+Z`, con historial (`Ctrl+Alt+Z`).
 - **Copias bajo control:** progreso, cancelación y tú decides en cada conflicto: omitir, renombrar, conservar ambos, combinar o reemplazar.
 - **Pegar imágenes:** `Ctrl+V` guarda una captura o una imagen copiada como PNG en la carpeta actual.
+- **Archivos comprimidos:** explora `.zip`, `.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`, `.7z`, `.rar` (y `.iso` cuando `bsdtar` esté disponible) como carpetas de solo lectura, abre archivos en su interior, extrae de forma segura con el selector de carpetas integrado y comprime en paralelo a ZIP, tar.gz, tar.xz, tar.zst, 7z y RAR.
 - **Papelera:** mira lo que hay dentro y restáuralo.
 - **Propiedades:** tamaño en disco, permisos, datos de fotos, vídeos y PDF, y SHA-256.
 
