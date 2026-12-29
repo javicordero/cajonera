@@ -30,8 +30,9 @@ This is a status note, not part of the normative specification: the sections bel
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files, search defaults, tags, custom actions (`.action` / `.nemo_action` manager with live command preview) and shortcuts; asynchronous atomic save. |
 | Custom actions (11.8) | **Implemented** | `.action` / `.nemo_action` loader from user data directory, selection/extension/MIME/dependency matching, safe shell-free execution (`Command`), explicit shell quoting, context-menu integration (with `Group` submenus) above Properties, and Settings → Actions editor. |
 | Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer, per-extension picker directory store (`picker-dirs.json`) and optional Linux `xdg-desktop-portal-termfilechooser` config/backup writer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu), dedicated `--pick` file-picker mode (`file\|files\|dir\|save`). Open-with submenu (including setting the default app), confirmed default-file-manager action and optional `termfilechooser` portal integration in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
+| Command palette (1.9) | **Implemented** | `Ctrl+J` opens a searchable list of every action, with recent ones first. Run on Windows only; Linux and macOS are pending. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
-| i18n | **Partial** | 1283 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
+| i18n | **Partial** | 1288 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
 
 ---
 
@@ -234,6 +235,24 @@ labels = ["command_bar.new", "ops.copy_path"]
 - An unknown id stays in the file and in the editor, marked as unknown, and the bar skips it. A repeated id counts once and is reported.
 - With every action in the bar, no button is cut at any width or in a split pane, and the missing ones are in More.
 - The whole editor works with the keyboard alone.
+
+### 1.9 Command palette
+
+- `Ctrl+J` (`⌘J` on macOS, configurable in Settings → Shortcuts) opens a panel over the window that finds and runs **actions**: "new folder", "split right", "sort by size". It does not search files (§6.1) and does not go to a typed path (§1.2). It also opens from a text field, with the keyboard already in its own.
+- **What it lists:** the actions of the command bar (§1.8), every action with a configurable shortcut and the custom actions that apply to the selection (§11.8). They come from the same catalog as the bar, so a name, a shortcut or an availability rule is never written twice.
+- **Each row** shows the icon, the name, the shortcut as the user has it now and a check mark when the setting is on. An action that belongs to a menu carries its name: "Sort By › Size".
+- **Matching** follows the context menu (§4.21): case and accents are ignored and every word has to appear, whole or in part, in any order. The best match comes first and `Enter` runs it. Recent use settles a draw.
+- **With nothing typed**, up to five recently used actions come first and the rest follow in the groups of Settings → Shortcuts. Only what was run from the palette counts as recent. It is kept in `recent-actions.json` in the state folder, except by a file picker window (§11.7).
+- **What it acts on:** the active pane and its selection as they were when the palette opened, even if a listing or an operation changed them meanwhile. Items that no longer exist are left out. If the pane now shows another folder, actions on files do not run.
+- **Unavailable actions** are dimmed and cannot be run: the arrows skip them, a click does nothing and in a search they come last. They are not hidden, so a search for "paste" shows that the action exists and its shortcut instead of an empty list that looks like a missing feature. Only what can never apply here is left out, such as Share outside Windows or the Trash's own actions outside the Trash.
+- **Destructive actions** open the same confirmation as from the menu or the keyboard. With nothing typed they are never selected first, however recent.
+- `Esc`, the same shortcut and a click outside close it and return the focus to where it was.
+
+**Acceptance criteria**
+- Every configurable shortcut and every action of the command bar has exactly one entry, with a name in the ten languages.
+- A shortcut changed in Settings shows on its row, and nothing changes for a user who had already given `Ctrl+J` to another action.
+- Permanent delete from the palette deletes nothing until the dialog is confirmed.
+- The whole panel works with the keyboard alone.
 
 ---
 

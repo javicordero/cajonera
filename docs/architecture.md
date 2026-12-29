@@ -194,7 +194,8 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `i18n` | `rust-i18n` catalogs, locale negotiation, `t`/`t_args`/plural helpers |
 | `views/mod` | Layout metrics from the design, glyphs/icons, the `ShellActions` seam |
 | `views/shell` | Window shell (tab strip, sidebar, panes, status bar, inspector), overlays (menu, dialog, toast, task center) and global key handling |
-| `views/shell/actions` | Action catalog: stable id, name, icon, shortcut, command and availability. The command bar, its menus and its editor read it; a command palette or configurable shortcuts can use the same ids |
+| `views/shell/actions` | Action catalog: stable id, name, icon, shortcut, command and availability. The command bar, its menus, its editor and the command palette read it. Actions of the window are built from `cajonera-core::config::keymap`, which owns their id, name and shortcut |
+| `views/shell/command_palette` | Command palette: search over the catalog, recent actions, and the pane and selection it opened on |
 | `views/shell/command_bar` · `toolbar_editor` | Command bar built from the catalog and `[toolbar]`, with its overflow, and the editor that changes it |
 | `views/sidebar` · `toolbar` · `breadcrumbs` · `tabs` · `status` | Region renderers over small plain view-model structs |
 | `views/files` | `FilesPane`/`FilesState`: selection model, Details (`rune-kit Table`), List, Icons grid (marquee), empty/error/loading states, keyboard cursor |
@@ -814,7 +815,7 @@ Before an operation, its destination roots are registered with the `OpId`. Watch
 |---|---|
 | Config | `$XDG_CONFIG_HOME/cajonera/config.toml` (default `~/.config/cajonera/`) |
 | Cache | `$XDG_CACHE_HOME/cajonera/` (thumbnails, icon cache manifests) |
-| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `folder-views.json`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, `recent-files.json`, logs) |
+| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `folder-views.json`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, `recent-files.json`, `recent-actions.json`, logs) |
 | Data | `$XDG_DATA_HOME/cajonera/` (reserved; no database in v1) |
 
 `directories`/`xdg` provide these paths on Linux; `platform` maps them on Windows later. Development builds replace `cajonera` with `cajonera-dev` in the config, cache and state roots (`config::Paths::discover`): debug builds always, and release builds while they sit next to Cargo's `.cargo-lock`. A `portable.txt` marker takes precedence.
