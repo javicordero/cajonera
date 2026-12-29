@@ -16,8 +16,8 @@ use parking_lot::Mutex;
 
 use crate::clean::CleanMode;
 use crate::events::{
-    ConflictBatchDecision, ConflictDecision, FsOpRequest, OpConflict, OpConflictBatch, OpKind,
-    OpOutcome, OpProgress, OpStatus, UiEvent,
+    ConflictBatchDecision, ConflictDecision, Destination, FsOpRequest, OpConflict, OpConflictBatch,
+    OpKind, OpOutcome, OpProgress, OpStatus, UiEvent,
 };
 use crate::fsops::{ConflictAnswer, ConflictResolver, Journal, OpContext, ProgressSink, run};
 use crate::ids::{CancelToken, OpId};
@@ -264,6 +264,7 @@ pub(crate) fn run_admin(
         .name("cajonera-admin".to_owned())
         .spawn(move || {
             let result = crate::fsops::admin::invoke_pkexec(&request);
+            worker_shared.entries_changed(request.items.iter().flat_map(|op| op.paths()));
             worker_shared.send(UiEvent::AdminOpFinished { id, result });
         });
     if let Err(error) = spawned {
@@ -474,9 +475,11 @@ fn ops_worker(
         match job {
             OpsJob::Run { id, request } => {
                 let kind = request.kind;
+                let paths = requested_paths(&request);
                 run_op(&shared, &registry, state_dir, &mut undo, id, kind, |ctx| {
                     run(request, ctx)
-                })
+                });
+                shared.entries_changed(paths.iter().map(PathBuf::as_path));
             }
             OpsJob::SaveClipboardImage {
                 id,
@@ -493,6 +496,7 @@ fn ops_worker(
                     });
                 undo.record(&shared, OpKind::CreateFile, &outcome, changes);
                 if let Some(path) = saved {
+                    shared.entries_changed([path.as_path()]);
                     shared.send(UiEvent::ClipboardImageSaved { id, path });
                 }
                 shared.send(UiEvent::OpFinished(outcome));
@@ -518,7 +522,8 @@ fn ops_worker(
                 };
                 run_op(&shared, &registry, state_dir, &mut undo, id, kind, |ctx| {
                     run_clean(&targets, mode, ctx)
-                })
+                });
+                shared.entries_changed(targets.iter().map(PathBuf::as_path));
             }
             OpsJob::Undo {
                 id,
@@ -553,8 +558,31 @@ fn run_op(
         (outcome, std::mem::take(&mut ctx.changes))
     });
     items_moved(shared, &changes.items, false);
+    items_changed(shared, &changes.items);
     undo.record(shared, kind, &outcome, changes);
     shared.send(UiEvent::OpFinished(outcome));
+}
+
+/// The entries a request names, as sources and as targets. The change log holds what
+/// really happened, but not everything: a merge or a permanent delete can leave no trace.
+fn requested_paths(request: &FsOpRequest) -> Vec<PathBuf> {
+    let mut paths = request.sources.clone();
+    match &request.destination {
+        Destination::IntoDir(dir) => paths.extend(
+            request
+                .sources
+                .iter()
+                .filter_map(|source| Some(dir.join(source.file_name()?))),
+        ),
+        Destination::Replace(path) => paths.push(path.clone()),
+        Destination::Targets(targets) => paths.extend(targets.iter().cloned()),
+    }
+    paths
+}
+
+/// Tell the PC index what an operation, an undo or a redo did.
+fn items_changed(shared: &Shared, items: &[crate::undo::ChangeItem]) {
+    shared.entries_changed(items.iter().flat_map(crate::undo::ChangeItem::paths));
 }
 
 /// Tell the UI where the renamed or moved `items` went, or came back to when `undone`.
@@ -615,6 +643,7 @@ fn run_undo(
     let outcome = replayed.outcome.clone();
     if let Some(done) = &replayed.done {
         items_moved(shared, &done.items, direction == UndoDirection::Undo);
+        items_changed(shared, &done.items);
     }
     undo.stack.settle(direction, replayed);
     shared.send(UiEvent::UndoHistory(undo.stack.view()));

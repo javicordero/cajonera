@@ -6,7 +6,7 @@
 //! ```text
 //! header    magic, version, section lengths, two checksums
 //! dirs      12 bytes each: parent, name offset, name length, depth
-//! listings  16 bytes each: directory, first entry, first name byte, tier
+//! listings  24 bytes each: directory, first entry, first name byte, tier, stamp
 //! dir names UTF-8, addressed by `dirs`
 //! entries   12 bytes each: character mask, name length, flags
 //! names     UTF-8, one after another in entry order
@@ -18,7 +18,8 @@
 //! keeps segments independent: any of them can be replaced without touching the rest.
 //!
 //! Entries of one directory are contiguous (a *listing*). They need neither a parent nor
-//! a name offset: both follow from the listing while scanning it in order.
+//! a name offset: both follow from the listing while scanning it in order. The stamp of a
+//! listing tells whether its directory changed since it was read; see [`super::scan`].
 
 use std::collections::HashMap;
 use std::io;
@@ -35,12 +36,12 @@ use super::{CoarseCategory, GlobalFilter, Tier, classify_ext_fast, compute_char_
 pub(super) const SEGMENT_ENTRIES: usize = 65_536;
 
 const MAGIC: &[u8; 8] = b"CAJONSEG";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: usize = 48;
 /// The part of the header that `meta_sum` covers, next to the directory sections.
 const HEADER_SUMMED: usize = 40;
 const DIR: usize = 12;
-const LISTING: usize = 16;
+const LISTING: usize = 24;
 const ENTRY: usize = 12;
 const NO_PARENT: u32 = u32::MAX;
 /// Deeper trees are rejected, which bounds walking up. The scan stops well before.
@@ -84,6 +85,7 @@ struct RawListing {
     first_entry: u32,
     first_name: u32,
     tier: u32,
+    stamp: u64,
 }
 
 impl RawListing {
@@ -93,6 +95,7 @@ impl RawListing {
             first_entry: u32_at(raw, 4),
             first_name: u32_at(raw, 8),
             tier: u32_at(raw, 12),
+            stamp: u64_at(raw, 16),
         }
     }
 }
@@ -103,10 +106,16 @@ pub(super) struct Listing {
     pub dir: u32,
     pub depth: u16,
     pub tier: Tier,
+    /// State of the directory when it was read; [`UNKNOWN`] if it cannot be compared.
+    pub stamp: u64,
     pub first_entry: u32,
+    pub entries: u32,
     first_name: u32,
-    entries: u32,
+    names_end: u32,
 }
+
+/// A stamp that never matches.
+pub(super) const UNKNOWN: u64 = 0;
 
 /// One file or folder name. `name` is empty if its bytes are damaged.
 #[derive(Clone, Copy)]
@@ -349,16 +358,19 @@ impl Segment {
     pub fn listing(&self, index: usize) -> Listing {
         let listings = self.raw_listings();
         let raw = RawListing::decode(&listings[index]);
-        let end = listings
-            .get(index + 1)
-            .map_or(self.entry_count(), |next| u32_at(next, 4));
+        let (end, names_end) = listings.get(index + 1).map_or(
+            (self.entry_count(), self.layout.names.len() as u32),
+            |next| (u32_at(next, 4), u32_at(next, 8)),
+        );
         Listing {
             dir: raw.dir,
             depth: self.dir(raw.dir).depth,
             tier: Tier::from_bits(raw.tier).unwrap_or(Tier::Cold),
+            stamp: raw.stamp,
             first_entry: raw.first_entry,
-            first_name: raw.first_name,
             entries: end - raw.first_entry,
+            first_name: raw.first_name,
+            names_end,
         }
     }
 
@@ -424,6 +436,28 @@ impl Segment {
         }
     }
 
+    pub fn dir_path(&self, dir: u32) -> PathBuf {
+        let mut out = String::with_capacity(128);
+        self.push_dir_path(dir, MAIN_SEPARATOR, &mut out);
+        PathBuf::from(out)
+    }
+
+    /// The [`path_key`] of every directory and its parent, both by index.
+    pub fn dir_keys(&self) -> Vec<(u64, Option<u32>)> {
+        let mut keys: Vec<(u64, Option<u32>)> = Vec::with_capacity(self.dirs().len());
+        for raw in self.dirs() {
+            let dir = Dir::decode(raw);
+            keys.push(match dir.parent {
+                NO_PARENT => (path_key(Path::new(self.dir_name(dir))), None),
+                parent => (
+                    child_key(keys[parent as usize].0, self.dir_name(dir)),
+                    Some(parent),
+                ),
+            });
+        }
+        keys
+    }
+
     pub fn path(&self, listing: Listing, name: &str) -> PathBuf {
         let mut out = String::with_capacity(128);
         self.push_dir_path(listing.dir, MAIN_SEPARATOR, &mut out);
@@ -439,6 +473,28 @@ pub(super) fn push_name(name: &str, separator: char, out: &mut String) {
     }
     out.push_str(name);
 }
+
+/// Identifies a path, so directories can be compared without building every path.
+pub(super) fn path_key(path: &Path) -> u64 {
+    path.components().fold(KEY_SEED, |key, part| {
+        child_key(key, &part.as_os_str().to_string_lossy())
+    })
+}
+
+/// The key of `name` inside the directory with key `parent`.
+fn child_key(parent: u64, name: &str) -> u64 {
+    // Like `normalize_compare_key`: the same folder can reach us with other letter case.
+    let fold = |byte: u8| match cfg!(windows) {
+        true => byte.to_ascii_lowercase(),
+        false => byte,
+    };
+    let key = name.bytes().fold(parent ^ 0xff, |key, byte| {
+        (key ^ u64::from(fold(byte))).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    key ^ (key >> 29)
+}
+
+const KEY_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// Collects listings into the next segment. Its buffers are reused between segments.
 #[derive(Default)]
@@ -461,14 +517,15 @@ impl SegmentBuilder {
         self.listings.is_empty()
     }
 
-    /// Start the listing of `path`, which is `depth` levels below its root. The entries
-    /// added next belong to it.
-    pub fn begin(&mut self, path: &Path, depth: u16, tier: Tier) -> Option<()> {
+    /// Start the listing of `path`, which is `depth` levels below its root and had `stamp`
+    /// just before it was read. The entries added next belong to it.
+    pub fn begin(&mut self, path: &Path, depth: u16, tier: Tier, stamp: u64) -> Option<()> {
         let listing = RawListing {
             dir: self.intern(path, depth)?,
             first_entry: u32::try_from(self.entry_count()).ok()?,
             first_name: u32::try_from(self.names.len()).ok()?,
             tier: tier as u32,
+            stamp,
         };
         for value in [
             listing.dir,
@@ -478,6 +535,34 @@ impl SegmentBuilder {
         ] {
             self.listings.extend_from_slice(&value.to_le_bytes());
         }
+        self.listings.extend_from_slice(&stamp.to_le_bytes());
+        Some(())
+    }
+
+    /// Set the stamp of the last listing.
+    pub fn set_stamp(&mut self, value: u64) {
+        let end = self.listings.len();
+        if let Some(stamp) = self.listings.get_mut(end.saturating_sub(8)..) {
+            stamp.copy_from_slice(&value.to_le_bytes()[..stamp.len()]);
+        }
+    }
+
+    /// Add a listing of another segment, with a new `stamp`.
+    pub fn copy(&mut self, from: &Segment, listing: Listing, stamp: u64) -> Option<()> {
+        let names = from.bytes[from.layout.names.clone()]
+            .get(listing.first_name as usize..listing.names_end as usize)?;
+        // Offsets are 32-bit, as in `add`.
+        u32::try_from(self.names.len() + names.len()).ok()?;
+        self.begin(
+            &from.dir_path(listing.dir),
+            listing.depth,
+            listing.tier,
+            stamp,
+        )?;
+        let first = from.layout.entries.start + listing.first_entry as usize * ENTRY;
+        self.entries
+            .extend_from_slice(&from.bytes[first..first + listing.entries as usize * ENTRY]);
+        self.names.extend_from_slice(names);
         Some(())
     }
 
@@ -620,12 +705,14 @@ mod tests {
     fn sample() -> Vec<u8> {
         let mut builder = SegmentBuilder::default();
         let root = Path::new(if cfg!(windows) { "C:\\" } else { "/" });
-        builder.begin(root, 0, Tier::Cold).unwrap();
+        builder.begin(root, 0, Tier::Cold, 7).unwrap();
         builder.add("home", EntryKind::Dir, false);
-        builder.begin(&root.join("empty"), 1, Tier::Normal).unwrap();
+        builder
+            .begin(&root.join("empty"), 1, Tier::Normal, UNKNOWN)
+            .unwrap();
         // Listed here although its ancestors were not: the segment adds them itself.
         builder
-            .begin(&root.join("home/ana/Música"), 3, Tier::Hot)
+            .begin(&root.join("home/ana/Música"), 3, Tier::Hot, u64::MAX)
             .unwrap();
         builder.add("canción.flac", EntryKind::File, false);
         builder.add(".oculto", EntryKind::File, true);
@@ -657,6 +744,23 @@ mod tests {
         assert_eq!(hidden.name(), ".oculto");
         assert_eq!(segment.locate(0).unwrap().1.name(), "home");
         assert!(segment.locate(3).is_none());
+
+        for (dir, (key, _)) in segment.dir_keys().into_iter().enumerate() {
+            assert_eq!(key, path_key(&segment.dir_path(dir as u32)));
+        }
+        // Copying every listing, in another order, loses nothing.
+        let mut builder = SegmentBuilder::default();
+        for index in (0..3).rev() {
+            let listing = segment.listing(index);
+            builder
+                .copy(&segment, listing, listing.stamp.wrapping_add(1))
+                .unwrap();
+        }
+        let copy = Segment::from_memory(builder.finish()).unwrap();
+        let (listing, entry) = copy.locate(0).unwrap();
+        assert_eq!(copy.path(listing, entry.name()), expected);
+        assert_eq!((listing.stamp, listing.tier), (0, Tier::Hot));
+        assert_eq!(copy.locate(2).unwrap().1.name(), "home");
     }
 
     #[test]

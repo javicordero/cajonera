@@ -26,18 +26,19 @@ mod tests;
 mod thumb;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select};
+use parking_lot::Mutex;
 
 use crate::events::{Command, FsEvent, Toast, ToastLevel, UiEvent};
 use crate::ids::CancelToken;
 use crate::nav::normalize_path;
-use crate::search::IndexRoots;
+use crate::search::{IndexChanges, IndexRoots};
 use crate::watch::{WatchConfig, WatchError, WatchEvent, WatcherService};
 
 use clean::CleanController;
@@ -116,6 +117,8 @@ pub(crate) struct Shared {
     wake: Arc<dyn Wake>,
     cancel: CancelToken,
     show_hidden: AtomicBool,
+    /// Changes that Cajonera made or saw since the PC index was last updated.
+    index_changes: Mutex<IndexChanges>,
 }
 
 impl Shared {
@@ -132,6 +135,12 @@ impl Shared {
 
     pub(crate) fn cancelled(&self) -> bool {
         self.cancel.is_cancelled()
+    }
+
+    /// Remember that the entries at `paths` appeared, vanished or changed, for the PC index.
+    pub(crate) fn entries_changed<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
+        let mut changes = self.index_changes.lock();
+        paths.into_iter().for_each(|path| changes.entry(path));
     }
 
     pub(crate) fn show_hidden(&self) -> bool {
@@ -163,6 +172,7 @@ impl CoreHandle {
             wake,
             cancel: CancelToken::default(),
             show_hidden: AtomicBool::new(false),
+            index_changes: Mutex::default(),
         });
 
         let (listing, mut workers) = ListingPool::start(&config, Arc::clone(&shared))?;
@@ -646,6 +656,7 @@ impl Dispatcher {
         if self.watch_paths.is_empty() {
             return;
         }
+        self.note_index_change(&event);
         let panes: Vec<(crate::ids::PaneId, PathBuf)> = self
             .watch_paths
             .iter()
@@ -658,6 +669,29 @@ impl Dispatcher {
                 path,
                 event: event.clone(),
             });
+        }
+    }
+
+    /// Keep what the watcher saw for the PC index, which only holds names.
+    fn note_index_change(&self, event: &FsEvent) {
+        let mut changes = self.shared.index_changes.lock();
+        let mut parent_of = |path: &Path| {
+            if let Some(parent) = path.parent() {
+                changes.directory(parent);
+            }
+        };
+        match event {
+            FsEvent::Created(path) | FsEvent::Removed(path) => parent_of(path),
+            FsEvent::Renamed { from, to } => {
+                parent_of(from);
+                parent_of(to);
+            }
+            FsEvent::Modified(_) => {}
+            FsEvent::Overflow | FsEvent::Rescan => {
+                for directory in self.watch_paths.values() {
+                    changes.directory(directory);
+                }
+            }
         }
     }
 

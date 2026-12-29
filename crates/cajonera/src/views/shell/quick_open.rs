@@ -137,6 +137,15 @@ pub(crate) fn on_results(s: &mut AppState, generation: Generation, result: Globa
     if generation != s.quick_open.generation {
         return;
     }
+    // The same query runs again when the index changes. A row the user moved to stays
+    // selected, so Enter never opens another one that took its place.
+    let selected = s.quick_open.hits.get(s.quick_open.selected);
+    if let Some(path) = selected.map(|hit| hit.path.as_path())
+        && s.quick_open.selected > 0
+        && let Some(row) = result.hits.iter().position(|hit| hit.path == path)
+    {
+        s.quick_open.selected = row;
+    }
     s.quick_open.hits = result.hits;
     s.quick_open.total_matches = result.total_matches;
     s.quick_open.elapsed_us = result.elapsed_us;
@@ -1140,6 +1149,28 @@ mod tests {
         move_selection(&mut s, 10, &mut tx);
         assert_eq!(s.quick_open.selected, 1);
         move_selection(&mut s, -10, &mut tx);
+        assert_eq!(s.quick_open.selected, 0);
+
+        // An update of the same query keeps the chosen row, wherever it is now.
+        move_selection(&mut s, 1, &mut tx);
+        let mut hits = s.quick_open.hits.clone();
+        let newer = GlobalHit {
+            path: PathBuf::from("/tmp/newer.txt"),
+            ..hits[0].clone()
+        };
+        hits.insert(0, newer);
+        let result = |hits| GlobalSearchResult {
+            hits,
+            ..Default::default()
+        };
+        let generation = s.quick_open.generation;
+        on_results(&mut s, generation, result(hits.clone()));
+        assert_eq!(s.quick_open.selected, 2);
+        // Gone: the closest row. The first row is the default, not a choice.
+        on_results(&mut s, generation, result(hits[..2].to_vec()));
+        assert_eq!(s.quick_open.selected, 1);
+        s.quick_open.selected = 0;
+        on_results(&mut s, generation, result(hits[1..].to_vec()));
         assert_eq!(s.quick_open.selected, 0);
 
         // Tab cycles filters forward and backward.

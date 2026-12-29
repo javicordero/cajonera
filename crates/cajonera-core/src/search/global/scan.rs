@@ -1,16 +1,23 @@
 //! Parallel directory scan: a work-stealing queue in three priority tiers, the platform
 //! directory readers and the rules for what is never indexed.
+//!
+//! Each directory is stamped just before it is read. File systems update the times of a
+//! directory whenever a name in it appears, disappears or changes, so an equal stamp later
+//! means the same names without reading them. A directory that changed in the last
+//! [`RACY_NS`] gets no stamp: another change could still land on the same clock tick.
 
 use std::collections::VecDeque;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use parking_lot::{Condvar, Mutex};
 
 use crate::ids::CancelToken;
 use crate::model::EntryKind;
 
-use super::segment::{SEGMENT_ENTRIES, SegmentBuilder};
+use super::segment::{SEGMENT_ENTRIES, SegmentBuilder, UNKNOWN};
 
 /// Entries in the first segment of each worker. Later ones double up to
 /// [`SEGMENT_ENTRIES`], so results appear at once without leaving many small segments.
@@ -18,6 +25,10 @@ const FIRST_SEGMENT_ENTRIES: usize = 4_096;
 
 /// Directories below this depth are not scanned.
 const MAX_SCAN_DEPTH: u16 = 48;
+
+/// Changes this recent leave a directory without a stamp. FAT and some network file
+/// systems only keep even seconds.
+pub(super) const RACY_NS: u64 = 2_000_000_000;
 
 /// Where a scan starts, by priority.
 #[derive(Clone, Debug, Default)]
@@ -30,6 +41,22 @@ pub struct IndexRoots {
 }
 
 impl IndexRoots {
+    pub(super) fn items(&self) -> impl Iterator<Item = WorkItem> {
+        [
+            (&self.hot, Tier::Hot),
+            (&self.normal, Tier::Normal),
+            (&self.cold, Tier::Cold),
+        ]
+        .into_iter()
+        .flat_map(|(roots, tier)| {
+            roots.iter().map(move |path| WorkItem {
+                path: path.clone(),
+                depth: 0,
+                tier,
+            })
+        })
+    }
+
     /// The whole PC: the home folder first, then other local drives, then the system.
     pub fn discover() -> Self {
         let mut roots = Self::default();
@@ -65,30 +92,253 @@ impl IndexRoots {
     }
 }
 
-/// Scan everything under `roots`. Workers pass each finished segment to `publish`.
+/// What a scan leaves out, and which directories can be stamped.
+pub(super) struct Rules {
+    skip: Vec<String>,
+    /// Drives whose file system does not keep directory times up to date, such as exFAT.
+    #[cfg(windows)]
+    untimed: Vec<PathBuf>,
+}
+
+/// What became of a directory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DirState {
+    /// Deleted, or something else has its name now.
+    Gone,
+    /// Its stamp, which is [`UNKNOWN`] if it cannot be compared.
+    Present(u64),
+}
+
+impl Rules {
+    pub fn new(roots: &IndexRoots) -> Self {
+        Self {
+            skip: roots
+                .skip
+                .iter()
+                .map(|path| normalize_compare_key(path))
+                .collect(),
+            #[cfg(windows)]
+            untimed: [&roots.hot, &roots.normal, &roots.cold]
+                .into_iter()
+                .flatten()
+                .filter(|root| {
+                    !cajonera_winshare::volumes::local_volume_details(root)
+                        .is_some_and(|(fs, _)| matches!(fs.as_str(), "NTFS" | "ReFS"))
+                })
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// The scan of one child directory, unless it is left out.
+    pub fn child(&self, parent: &WorkItem, name: &str, hidden: bool) -> Option<WorkItem> {
+        let depth = parent.depth + 1;
+        if depth >= MAX_SCAN_DEPTH || is_always_skipped_dir_name(name) {
+            return None;
+        }
+        if matches!(name, "objects" | "logs" | "refs")
+            && parent
+                .path
+                .file_name()
+                .is_some_and(|parent| parent.eq_ignore_ascii_case(".git"))
+        {
+            return None;
+        }
+        let path = parent.path.join(name);
+        if is_always_skipped_path(&path) {
+            return None;
+        }
+        if !self.skip.is_empty() && self.skip.contains(&normalize_compare_key(&path)) {
+            return None;
+        }
+        Some(WorkItem {
+            path,
+            depth,
+            tier: classify_child_tier(parent.tier, parent.depth, name, hidden),
+        })
+    }
+
+    /// Read the directory of `item`. Returns the stamp it had just before.
+    fn read(
+        &self,
+        item: &WorkItem,
+        reader: &mut DirReader,
+        on_child: &mut impl FnMut(&str, EntryKind, bool) -> bool,
+    ) -> io::Result<u64> {
+        #[cfg(windows)]
+        {
+            // The enumeration brings the times along, except for a drive root.
+            let times = reader.read(&item.path, on_child)?;
+            Ok(times.map_or(UNKNOWN, |times| self.stamp(&item.path, times)))
+        }
+        #[cfg(not(windows))]
+        {
+            let state = self.state(item, reader);
+            reader.read(&item.path, on_child)?;
+            match state {
+                DirState::Present(stamp) => Ok(stamp),
+                DirState::Gone => Err(io::ErrorKind::NotFound.into()),
+            }
+        }
+    }
+
+    /// The state of the directory of `item`. Errors that do not prove it is gone, such as a
+    /// denied permission, leave it present but unknown.
+    pub fn state(&self, item: &WorkItem, reader: &mut DirReader) -> DirState {
+        // A root may be a link itself; links below are never followed.
+        let is_root = item.depth == 0;
+        #[cfg(windows)]
+        let found = cajonera_winshare::fast_scan::dir_times(&item.path, &mut reader.scratch)
+            .map(|times| (times.is_dir && (is_root || !times.is_symlink), times));
+        #[cfg(not(windows))]
+        let found = {
+            let _ = reader;
+            let meta = if is_root {
+                std::fs::metadata(&item.path)
+            } else {
+                std::fs::symlink_metadata(&item.path)
+            };
+            meta.map(|meta| (meta.is_dir(), meta))
+        };
+        match found {
+            Ok((true, times)) => DirState::Present(self.stamp(&item.path, times)),
+            Ok((false, _)) => DirState::Gone,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                DirState::Gone
+            }
+            Err(_) => DirState::Present(UNKNOWN),
+        }
+    }
+
+    #[cfg(windows)]
+    fn stamp(&self, path: &Path, times: cajonera_winshare::fast_scan::DirTimes) -> u64 {
+        // From 1601 to 1970 in the units of Windows file times.
+        const EPOCH: u64 = 116_444_736_000_000_000;
+        if self.untimed.iter().any(|root| path.starts_with(root)) {
+            return UNKNOWN;
+        }
+        let changed = times.written.saturating_sub(EPOCH).saturating_mul(100);
+        // The creation time tells a replaced directory from the one before.
+        make_stamp(changed, [times.written, times.created, 0])
+    }
+
+    #[cfg(not(windows))]
+    fn stamp(&self, _: &Path, meta: std::fs::Metadata) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        let ns = |secs: i64, nanos: i64| {
+            (secs.max(0) as u64)
+                .saturating_mul(1_000_000_000)
+                .saturating_add(nanos as u64)
+        };
+        let modified = ns(meta.mtime(), meta.mtime_nsec());
+        // Unlike the modification time, no program can set this one back.
+        let changed = ns(meta.ctime(), meta.ctime_nsec());
+        make_stamp(modified.max(changed), [modified, changed, meta.ino()])
+    }
+}
+
+/// Combine what identifies one state of a directory that last changed at `changed`, in
+/// nanoseconds since the Unix epoch.
+fn make_stamp(changed: u64, parts: [u64; 3]) -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_nanos() as u64);
+    // Some file systems have no times at all and report zero.
+    if changed == 0 || changed.saturating_add(RACY_NS) > now {
+        return UNKNOWN;
+    }
+    let stamp = parts
+        .into_iter()
+        .fold(0x2545_f491_4f6c_dd1d, |sum: u64, part| {
+            (sum.rotate_left(29) ^ part).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        });
+    stamp.max(UNKNOWN + 1)
+}
+
+/// Reads directories with buffers that are reused between them.
+pub(super) struct DirReader {
+    #[cfg(windows)]
+    scratch: cajonera_winshare::fast_scan::ScanScratch,
+    #[cfg(target_os = "linux")]
+    buffer: Vec<u8>,
+}
+
+/// The times of a directory, where reading it returns them.
+#[cfg(windows)]
+type OwnTimes = Option<cajonera_winshare::fast_scan::DirTimes>;
+#[cfg(not(windows))]
+type OwnTimes = ();
+
+impl DirReader {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(windows)]
+            scratch: cajonera_winshare::fast_scan::ScanScratch::new(),
+            #[cfg(target_os = "linux")]
+            buffer: Vec::with_capacity(32_768),
+        }
+    }
+
+    /// Call `on_child(name, kind, hidden)` for everything in `dir`, until it returns `false`.
+    pub fn read(
+        &mut self,
+        dir: &Path,
+        on_child: &mut impl FnMut(&str, EntryKind, bool) -> bool,
+    ) -> io::Result<OwnTimes> {
+        #[cfg(windows)]
+        {
+            cajonera_winshare::fast_scan::read_dir_fast(dir, &mut self.scratch, |name, entry| {
+                let kind = if entry.is_symlink {
+                    EntryKind::Symlink
+                } else if entry.is_dir {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                };
+                on_child(name, kind, entry.is_hidden || name.starts_with('.'))
+            })
+        }
+        #[cfg(target_os = "linux")]
+        {
+            read_dir_linux(dir, self.buffer.spare_capacity_mut(), on_child)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            read_dir_portable(dir, on_child)
+        }
+    }
+}
+
+/// Scans, state checks and rewrites share the disk with the rest of the application.
+pub(super) fn worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(2, 8)
+}
+
+/// Scan everything under `items`. Workers pass each finished segment to `publish`.
 pub(super) fn scan(
-    mut roots: IndexRoots,
+    items: Vec<WorkItem>,
+    rules: &Rules,
     cancel: &CancelToken,
     publish: &(impl Fn(Vec<u8>) + Sync),
 ) {
-    let skip: Vec<String> = std::mem::take(&mut roots.skip)
-        .iter()
-        .map(|path| normalize_compare_key(path))
-        .collect();
-    let queue = WorkQueue::new(roots);
-    let workers = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .clamp(2, 8);
+    let queue = WorkQueue::new(items);
     std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| worker_loop(&queue, &skip, cancel, publish));
+        for _ in 0..worker_count() {
+            scope.spawn(|| worker_loop(&queue, rules, cancel, publish));
         }
     });
 }
 
 /// How soon a directory is scanned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Tier {
+pub enum Tier {
     /// Immediate: Home top-level + Desktop, Documents, Downloads, Pictures, Projects...
     Hot,
     /// Normal: other non-hidden user directories and non-system drive folders.
@@ -108,10 +358,11 @@ impl Tier {
     }
 }
 
-struct WorkItem {
-    path: PathBuf,
-    depth: u16,
-    tier: Tier,
+/// A directory to scan, `depth` levels below its root.
+pub(super) struct WorkItem {
+    pub path: PathBuf,
+    pub depth: u16,
+    pub tier: Tier,
 }
 
 struct WorkQueueState {
@@ -130,23 +381,12 @@ struct WorkQueue {
 const POP_BATCH: usize = 8;
 
 impl WorkQueue {
-    fn new(roots: IndexRoots) -> Self {
-        let queue = |roots: Vec<PathBuf>, tier| -> VecDeque<WorkItem> {
-            roots
-                .into_iter()
-                .map(|path| WorkItem {
-                    path,
-                    depth: 0,
-                    tier,
-                })
-                .collect()
-        };
-        let tiers = [
-            queue(roots.hot, Tier::Hot),
-            queue(roots.normal, Tier::Normal),
-            queue(roots.cold, Tier::Cold),
-        ];
-        let total = tiers.iter().map(VecDeque::len).sum();
+    fn new(items: Vec<WorkItem>) -> Self {
+        let total = items.len();
+        let mut tiers: [VecDeque<WorkItem>; 3] = Default::default();
+        for item in items {
+            tiers[item.tier as usize].push_back(item);
+        }
         Self {
             state: Mutex::new(WorkQueueState {
                 tiers,
@@ -227,7 +467,7 @@ impl WorkQueue {
 
 fn worker_loop(
     queue: &WorkQueue,
-    skip_set: &[String],
+    rules: &Rules,
     cancel: &CancelToken,
     publish: &(impl Fn(Vec<u8>) + Sync),
 ) {
@@ -237,11 +477,7 @@ fn worker_loop(
     let mut new_hot: Vec<WorkItem> = Vec::with_capacity(64);
     let mut new_normal: Vec<WorkItem> = Vec::with_capacity(64);
     let mut new_cold: Vec<WorkItem> = Vec::with_capacity(64);
-    #[cfg(windows)]
-    let mut win_scratch = cajonera_winshare::fast_scan::ScanScratch::new();
-
-    #[cfg(target_os = "linux")]
-    let mut linux_buf = Vec::with_capacity(32_768);
+    let mut reader = DirReader::new();
     while queue.pop_batch(&mut local, cancel) {
         while let Some(item) = local.pop_front() {
             if cancel.is_cancelled() {
@@ -249,82 +485,32 @@ fn worker_loop(
                 break;
             }
 
-            if builder.begin(&item.path, item.depth, item.tier).is_none() {
+            if builder
+                .begin(&item.path, item.depth, item.tier, UNKNOWN)
+                .is_none()
+            {
                 continue;
             }
-
-            let child_depth = item.depth.saturating_add(1);
-            let parent_is_git = item
-                .path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case(".git"));
-
-            let mut on_child = |name: &str, kind: EntryKind, hidden: bool| -> bool {
+            let read = rules.read(&item, &mut reader, &mut |name, kind, hidden| {
                 if cancel.is_cancelled() {
                     return false;
                 }
                 builder.add(name, kind, hidden);
-
-                if kind == EntryKind::Dir && child_depth < MAX_SCAN_DEPTH {
-                    if is_always_skipped_dir_name(name) {
-                        return true;
-                    }
-                    if parent_is_git && matches!(name, "objects" | "logs" | "refs") {
-                        return true;
-                    }
-                    let child_path = item.path.join(name);
-                    if is_always_skipped_path(&child_path) {
-                        return true;
-                    }
-                    if !skip_set.is_empty() {
-                        let key = normalize_compare_key(&child_path);
-                        if skip_set.iter().any(|s| s == &key) {
-                            return true;
-                        }
-                    }
-
-                    let child_tier = classify_child_tier(item.tier, item.depth, name, hidden);
-                    let child_item = WorkItem {
-                        path: child_path,
-                        depth: child_depth,
-                        tier: child_tier,
-                    };
-                    match child_tier {
-                        Tier::Hot => new_hot.push(child_item),
-                        Tier::Normal => new_normal.push(child_item),
-                        Tier::Cold => new_cold.push(child_item),
+                if kind == EntryKind::Dir
+                    && let Some(child) = rules.child(&item, name, hidden)
+                {
+                    match child.tier {
+                        Tier::Hot => new_hot.push(child),
+                        Tier::Normal => new_normal.push(child),
+                        Tier::Cold => new_cold.push(child),
                     }
                 }
                 true
-            };
-
-            #[cfg(windows)]
-            {
-                let _ = cajonera_winshare::fast_scan::read_dir_fast(
-                    &item.path,
-                    &mut win_scratch,
-                    |name, entry| {
-                        let kind = if entry.is_symlink {
-                            EntryKind::Symlink
-                        } else if entry.is_dir {
-                            EntryKind::Dir
-                        } else {
-                            EntryKind::File
-                        };
-                        on_child(name, kind, entry.is_hidden || name.starts_with('.'))
-                    },
-                );
-            }
-
-            #[cfg(target_os = "linux")]
-            {
-                read_dir_linux(&item.path, linux_buf.spare_capacity_mut(), &mut on_child);
-            }
-
-            #[cfg(not(any(windows, target_os = "linux")))]
-            {
-                read_dir_portable(&item.path, &mut on_child);
+            });
+            // An unreadable directory stays empty and without a stamp: its times may not tell
+            // when it becomes readable.
+            if let Ok(stamp) = read {
+                builder.set_stamp(stamp);
             }
 
             // Share discovered work in batches so idle workers stay fed without
@@ -406,7 +592,7 @@ fn read_dir_linux(
     dir: &Path,
     buf: &mut [std::mem::MaybeUninit<u8>],
     on_child: &mut impl FnMut(&str, EntryKind, bool) -> bool,
-) {
+) -> io::Result<()> {
     use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
 
     const FLAGS: OFlags = OFlags::RDONLY
@@ -414,11 +600,10 @@ fn read_dir_linux(
         .union(OFlags::CLOEXEC)
         .union(OFlags::NOFOLLOW);
 
-    let Ok(fd) = open(dir, FLAGS, Mode::empty()) else {
-        return;
-    };
+    let fd = open(dir, FLAGS, Mode::empty())?;
     let mut raw_dir = RawDir::new(&fd, buf);
-    while let Some(Ok(entry)) = raw_dir.next() {
+    while let Some(entry) = raw_dir.next() {
+        let entry = entry?;
         let bytes = entry.file_name().to_bytes();
         if bytes == b"." || bytes == b".." || bytes.is_empty() {
             continue;
@@ -443,14 +628,16 @@ fn read_dir_linux(
             break;
         }
     }
+    Ok(())
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn read_dir_portable(dir: &Path, on_child: &mut impl FnMut(&str, EntryKind, bool) -> bool) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in rd.flatten() {
+fn read_dir_portable(
+    dir: &Path,
+    on_child: &mut impl FnMut(&str, EntryKind, bool) -> bool,
+) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
         let name_os = entry.file_name();
         let Some(name) = name_os.to_str() else {
             continue;
@@ -466,6 +653,7 @@ fn read_dir_portable(dir: &Path, on_child: &mut impl FnMut(&str, EntryKind, bool
             break;
         }
     }
+    Ok(())
 }
 
 #[inline]

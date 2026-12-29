@@ -207,6 +207,40 @@ impl AdminOp {
         }
     }
 
+    /// Every entry this operation can add, remove or change.
+    pub fn paths(&self) -> Vec<&Path> {
+        match self {
+            AdminOp::Copy {
+                source,
+                destination,
+                ..
+            }
+            | AdminOp::Move {
+                source,
+                destination,
+                ..
+            }
+            | AdminOp::RemoveMoved {
+                source,
+                destination,
+                ..
+            }
+            | AdminOp::Rename {
+                source,
+                destination,
+                ..
+            } => vec![source, destination],
+            AdminOp::RenameBatch { pairs } => pairs
+                .iter()
+                .flat_map(|pair| [pair.source.as_path(), pair.destination.as_path()])
+                .collect(),
+            AdminOp::Delete { .. }
+            | AdminOp::CreateDir { .. }
+            | AdminOp::CreateFile { .. }
+            | AdminOp::SetPermissions { .. } => vec![self.primary_path()],
+        }
+    }
+
     /// Entries the user asked for with this operation.
     fn entries(&self) -> usize {
         match self {

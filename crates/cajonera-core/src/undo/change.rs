@@ -65,6 +65,15 @@ impl ChangeItem {
         }
     }
 
+    /// Every path this item appeared at or vanished from.
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        let to = match &self.change {
+            Change::Moved { to, .. } => Some(to.as_path()),
+            _ => None,
+        };
+        std::iter::once(self.path()).chain(to)
+    }
+
     pub fn is_folder_removal(&self) -> bool {
         matches!(self.change, Change::FolderRemoved { .. })
     }
