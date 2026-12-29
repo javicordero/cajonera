@@ -13,6 +13,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 ## Desktop layout refinements
 
 - Hovering a view button opens its spacing controls. The grid also offers XS, S, M, L and XL (48, 64, 80, 96 and 128 logical pixels). Choosing an option activates the view. Spacing and zoom are independent session settings shared across panes.
+- Hovering the toolbar Layouts button opens the layouts popover to pick any split, preset or saved layout; selecting Split right, Split down or a preset both applies it and marks it as the button's persisted default action (updating the button icon). Clicking the button directly applies that marked default. Split panes show a dedicated close button (`×`) at the trailing edge of each pane's toolbar instead of inside the layouts popover.
 - Only tabs with repeated names show a second line. Use the shortest distinguishing parent suffix and number identical paths.
 - In the standard grid, the folder and file headers toggle their groups. Folded groups retain their counts. Properties offers independent color and badge choices for folders.
 - The location bar keeps the clickable path and free space on one surface. Click the free space or press Ctrl+L to edit. Hovering keeps keyboard focus unchanged.
