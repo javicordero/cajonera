@@ -414,6 +414,8 @@ pub struct AppState {
     pub bookmarks: crate::views::shell::bookmarks::BookmarksUi,
     /// Color tags library, active tag view, and recent folders state.
     pub tags: crate::views::shell::tags::TagsUi,
+    /// Custom user actions (`.action` / `.nemo_action`), active runs and Settings editor.
+    pub custom_actions: crate::views::shell::custom_actions::CustomActionsUi,
     /// The home page's search fields, recent files and background work.
     pub home_page: crate::views::shell::home::HomePage,
     /// "Throw to Trash" desktop overlay handle and pending selection.

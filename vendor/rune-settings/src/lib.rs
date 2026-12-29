@@ -818,6 +818,7 @@ pub enum Section {
     Shortcuts,
     Files,
     Tags,
+    Actions,
     Connection,
     Terminal,
     Notifications,
@@ -832,6 +833,7 @@ impl Section {
             Self::Shortcuts => &KEYBOARD,
             Self::Files => &FOLDER,
             Self::Tags => &TAG,
+            Self::Actions => &BOLT,
             Self::Connection => &NETWORK,
             Self::Terminal => &TERMINAL,
             Self::Notifications => &BELL,
@@ -874,3 +876,4 @@ glyph!(
     "M3 4v5h5M21 20v-5h-5M3 9a9.5 9.5 0 0 1 17-2M21 15A9.5 9.5 0 0 1 4 17"
 );
 glyph!(DOCUMENT, "M6 2h8l5 5v14H5V2ZM14 2v6h5M9 12h6M9 16h4");
+glyph!(BOLT, "M13 2L4 14h7l-1 8 9-12h-7l1-8Z");

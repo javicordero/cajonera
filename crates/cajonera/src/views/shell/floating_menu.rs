@@ -1240,6 +1240,7 @@ mod tests {
                 color_dot: None,
                 submenu: None,
                 keep_open: false,
+                icon: None,
                 enabled,
                 danger: false,
                 separator: false,
