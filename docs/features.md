@@ -27,7 +27,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
 | Session (9) | **Partial** | Session restore and debounced atomic save work. Window geometry is not captured yet and preview state is not restored. |
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files and search defaults; asynchronous atomic save. |
-| Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with submenu (including setting the default app) is wired; the default-file-manager action is pending; KDE/Wayland runtime behavior is unverified on target hardware. |
+| Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with submenu (including setting the default app) and the confirmed default-file-manager action in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
 | i18n | **Partial** | 904 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
 
@@ -795,9 +795,9 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 ### 11.6 Desktop entry, icon, default file manager
 
 - Ships `cajonera.desktop` (`MimeType=inode/directory;`, `Exec=cajonera %f`), an application icon, and hicolor icons at standard sizes. An explicit local folder becomes active while preserving restored tabs.
-- "Set as default file manager" in Settings runs `xdg-mime default cajonera.desktop inode/directory` **only after** a confirmation dialog ("This changes the default file manager for your user account. Continue?"). Never automatic. Result success/failure is reported.
+- **Settings → General → System integration** shows the current default and offers a confirmed action to set Cajonera or restore the previous association. The operation runs in the background and reports success or failure. On Linux it writes the user XDG `inode/directory` association, keeps an association-specific backup and refreshes the KDE cache when available; if no backup exists, restoration clears Cajonera’s user association. Other associations and later changes are preserved.
 - The app does not change any other system default.
-- Windows: the installer offers (unchecked by default) registering as a handler; no registry changes at runtime.
+- Windows: Settings and the optional installer action register a per-user verb for directories and drives, with a shared backup of the previous defaults. Restoration only replaces a default that still points to Cajonera; virtual shell folders are not changed.
 
 **Acceptance criteria**
 - Opening a `.png` launches the OS default viewer.

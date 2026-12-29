@@ -84,6 +84,8 @@ makepkg -si
 
 ## Set as default file manager (explicit action only)
 
+In **Settings → General → System integration**, use the confirmed action to set Cajonera as the default or restore the previous association. Linux stores an association-specific backup; when none exists, restoring clears Cajonera’s user association so the desktop can select another handler. KDE Plasma users can also review their choice in **System Settings → Applications → Default Applications**.
+
 On **Linux**, the interactive installer (`packaging/install.sh` and the tarball's `install.sh`) asks whether to open local folders in Cajonera. The default is No (pass `--default-file-manager` or `--no-default-file-manager` to decide non-interactively). With confirmation, it backs up an existing user `mimeapps.list` before setting `inode/directory` via `xdg-mime` (or `gio mime`) and refreshes `kbuildsycoca6` when available. Package installs and unattended installs leave the choice to the user. On Plasma choose **System Settings → Applications → Default Applications → File Manager** or run:
 
 ```sh
@@ -92,7 +94,7 @@ xdg-mime default cajonera.desktop inode/directory
 
 The command alone does not back up your settings. Check the result with `xdg-mime query default inode/directory`. KDE settings can take precedence.
 
-On **Windows**, the Inno Setup installer includes an optional task (unchecked by default) to set Cajonera as the default file manager for folders and drives for the current user (`HKCU\Software\Classes\Directory\shell` and `Drive\shell`, without UAC and without intercepting virtual shell folders like Control Panel or Recycle Bin). Any previous default verb is backed up and restored when Cajonera is uninstalled. The in-app Settings action is still pending.
+On **Windows**, the Inno Setup installer includes an optional task (unchecked by default) to set Cajonera as the default file manager for folders and drives for the current user (`HKCU\Software\Classes\Directory\shell` and `Drive\shell`, without UAC and without intercepting virtual shell folders like Control Panel or Recycle Bin). Any previous default verb is backed up and restored when Cajonera is uninstalled. In **Settings → General → System integration**, an installed copy can also set Cajonera or restore the previous defaults after confirmation.
 
 ## Configuration and data locations
 
