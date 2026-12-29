@@ -14,7 +14,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 **Implemented**
 
-- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
+- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
@@ -46,7 +46,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
   Values are chord strings (`mod`, `shift`, `alt`, `ctrl`, `super`, function keys `f1..f12`, `left/right/up/down`, `home/end/pageup/pagedown`, `delete`, `backspace`, `enter`, `escape`, `tab`, `space`, letters, digits, and `+`-joined modifiers). An invalid or conflicting override is ignored with a warning in the log and in Settings.
 - **fixed**: not rebindable (text editing, dialog semantics, OS conventions).
-- **later**: binding depends on a feature or preset that is not in v1 (Vim preset, in-app keymap editor, reopen-closed-tab).
+- **later**: binding depends on a feature or preset that is not in v1 (Vim preset, in-app keymap editor).
 - The in-app shortcut editor, keymap presets, and per-context profiles are **later**.
 - A shortcut never fires while a text field has focus except `Ctrl+L`, `Ctrl+F`, `Ctrl+Shift+F`, `Ctrl+Q` and `Escape`; typing always wins.
 - If two actions are bound to the same chord, the more specific context wins (dialog > search > file view > global), and a conflict warning is logged.
@@ -92,7 +92,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Go to tab 1–8 | `Ctrl+1` … `Ctrl+8` | clicking | `1`…`8` | v1 | |
 | Go to last tab | `Ctrl+9` | clicking | `9` | v1 | |
 | Reorder tab | drag | — | — | fixed | Mouse. |
-| Reopen closed tab | `Ctrl+Shift+T` | — | `u` | later | Not in v1. |
+| Reopen closed tab | `Ctrl+Alt+W` | context menu | `u` | v1 | Restores the tab at its former position with its panes, split ratios, paths and view modes (up to 20 per session). |
 
 ## 4. File view (Details / List / Icons)
 
@@ -229,7 +229,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 ## 10. Reserved and unbound
 
-- Reserved for later features: `Ctrl+Shift+T` (reopen tab), `F7`–`F10`, `F12`, `Alt+3`–`Alt+9`.
+- Reserved for later features: `F7`–`F10`, `F12`, `Alt+3`–`Alt+9`.
 - `F11` is the preview panel (not fullscreen); fullscreen is later.
 - `Alt+F4` closes the window (OS convention, not app-defined).
 - Text editing keys (`Home`, `End`, `Ctrl+←`, `Ctrl+Backspace`, select-all in fields, etc.) are fixed platform conventions and are never overridden by file-view bindings while a text field has focus.

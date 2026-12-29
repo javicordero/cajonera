@@ -130,6 +130,7 @@ Each pane has its own path bar.
 - New tab (`Ctrl+T`) opens the active pane's current location and becomes active. Middle-click on a folder or sidebar entry opens it in a new tab. `Ctrl+Enter` on a selected folder opens it in a new tab.
 - Tab title = folder name of the active pane (full path as tooltip); a running job in that tab shows a small progress dot.
 - Close (`Ctrl+W` or close button, middle-click): closes the tab. Closing the last tab closes the window. Closing a tab never cancels a running job: jobs continue in the queue and the window keeps showing progress.
+- Reopen closed tab (`Ctrl+Alt+W` or tab context menu): restores the most recently closed tab at its former position with its panes, split ratios, paths and view modes. Keeps up to 20 closed tabs in memory for the session (covering single close, close others and close to the right). Missing folders fall back the same way as session restore; the context menu entry is disabled when the history is empty.
 - Reorder by dragging; overflow scrolls horizontally with wheel.
 - `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle; `Ctrl+1..8` jump to tab N, `Ctrl+9` jumps to the last tab.
 
