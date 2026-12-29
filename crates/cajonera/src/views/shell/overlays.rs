@@ -1699,6 +1699,36 @@ pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
     })
 }
 
+/// The icon of a menu entry: its own, or the one a custom action asks for by its
+/// freedesktop name. A name with nothing alike among the app's icons shows none.
+pub(super) fn item_icon(item: &MenuItemView) -> Option<&'static rune::Icon> {
+    if let Some(icon) = menu_icon(&item.key) {
+        return Some(icon);
+    }
+    let name = item.icon.as_deref()?.to_ascii_lowercase();
+    let known: [(&[&str], &'static rune::Icon); 15] = [
+        (&["terminal"], &icons::TERMINAL),
+        (&["image", "photo", "picture"], &icons::PHOTO),
+        (&["audio", "music"], &icons::MUSIC),
+        (&["video", "movie"], &icons::VIDEO),
+        (&["archive", "package", "compress"], &icons::ARCHIVE),
+        (&["code", "script", "development"], &icons::CODE),
+        (&["folder", "directory"], &icons::FOLDER),
+        (&["copy"], &icons::COPY),
+        (&["edit", "rename"], &icons::RENAME),
+        (&["download"], &icons::DOWNLOAD),
+        (&["share", "send"], &icons::SHARE),
+        (&["web", "browser", "network", "globe"], &icons::GLOBE),
+        (&["search", "find"], &icons::SEARCH),
+        (&["wrench", "tool", "preferences"], &icons::WRENCH),
+        (&["document", "text"], &icons::DOCUMENT),
+    ];
+    known
+        .iter()
+        .find(|(words, _)| words.iter().any(|word| name.contains(word)))
+        .map(|(_, icon)| *icon)
+}
+
 /// The menu's opaque surface with its title and scrolling items, shared by the
 /// in-window menu and the native popup. `max_h` caps the items; None lets them
 /// fill whatever height the surface gets.
@@ -1885,7 +1915,7 @@ pub(super) fn menu_row(
         let slot = el().size(MENU_LEADING_W, MENU_LEADING_W).center();
         row = row.child(if item.checked {
             slot.child(txt("✓", TYPE_SMALL, p.accent.ink()))
-        } else if let Some(icon) = menu_icon(&item.key) {
+        } else if let Some(icon) = item_icon(item) {
             let ink = if item.enabled && !item.danger {
                 p.text_secondary
             } else {

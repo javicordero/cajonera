@@ -180,6 +180,55 @@ impl Terminal {
         argv.push(script);
         argv
     }
+
+    /// The argv to run `command` in a terminal that takes it as separate arguments, with
+    /// no shell in between. `None` for the ones that do not.
+    #[cfg(any(windows, test))]
+    pub(crate) fn direct_argv(&self, dir: &Path, command: &[String]) -> Option<Vec<String>> {
+        let kind = known_kind(&self.program)?;
+        let windows_terminal = kind == TerminalKind::WindowsTerminal;
+        if !windows_terminal && kind != TerminalKind::Alacritty {
+            return None;
+        }
+        let dir = dir.to_str()?;
+        let dir = if windows_terminal {
+            escape_wt(dir)
+        } else {
+            dir.to_owned()
+        };
+        let template = self.template.as_deref().unwrap_or_default();
+        let mut argv = split_command_line(template);
+        if argv.is_empty() {
+            argv.push(self.program.clone());
+        }
+        // The configured command already runs something of its own.
+        if argv.iter().any(|arg| arg == "-e" || arg == "--command") {
+            return None;
+        }
+        if template.contains("%d") {
+            for arg in &mut argv {
+                *arg = expand_dir(arg, &dir);
+            }
+        } else {
+            argv.push(
+                if windows_terminal {
+                    "-d"
+                } else {
+                    "--working-directory"
+                }
+                .to_owned(),
+            );
+            argv.push(dir);
+        }
+        if windows_terminal {
+            argv.extend(command.iter().map(|arg| escape_wt(arg)));
+        } else {
+            argv.push("-e".to_owned());
+            argv.extend_from_slice(command);
+        }
+        Some(argv)
+    }
+
     fn append_known_form(&self, mut argv: Vec<String>, dir: &str) -> Vec<String> {
         match self.kind {
             TerminalKind::Konsole => {
@@ -749,6 +798,37 @@ mod tests {
             terminal.argv(Path::new("/srv")),
             ["konsole", "--hold", "--workdir", "/srv"]
         );
+    }
+
+    #[test]
+    fn a_command_is_passed_word_by_word_to_the_terminals_that_allow_it() {
+        let terminal = |template: &str| {
+            let program = split_command_line(template).remove(0);
+            Terminal {
+                kind: TerminalKind::Configured,
+                program,
+                template: Some(template.to_owned()),
+            }
+        };
+        let command = ["tar".to_owned(), "a; b".to_owned()];
+        let argv = |template| terminal(template).direct_argv(Path::new("x;y"), &command);
+        assert_eq!(
+            argv("wt -p Arch").unwrap(),
+            ["wt", "-p", "Arch", "-d", "x\\;y", "tar", "a\\; b"]
+        );
+        assert_eq!(
+            argv("alacritty --working-directory %d").unwrap(),
+            [
+                "alacritty",
+                "--working-directory",
+                "x;y",
+                "-e",
+                "tar",
+                "a; b"
+            ]
+        );
+        assert_eq!(argv("alacritty -e nu"), None);
+        assert_eq!(argv("pwsh -NoExit"), None);
     }
 
     #[test]

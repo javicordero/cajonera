@@ -133,6 +133,8 @@ pub enum MenuCmd {
     ToggleHidden,
     /// Open a terminal in the active pane.
     OpenTerminal,
+    /// Execute the custom user action identified by `arg`.
+    RunCustomAction,
     /// Reload the active pane.
     Refresh,
     /// Search the selected folder, or the open one, for duplicate files.
@@ -330,6 +332,8 @@ pub struct MenuItemView {
     pub submenu: Option<Box<MenuView>>,
     /// Pressing it leaves the menu open, to choose several.
     pub keep_open: bool,
+    /// Icon name of a custom action.
+    pub icon: Option<String>,
 }
 
 pub(super) fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
@@ -350,7 +354,7 @@ impl MenuView {
     pub(super) fn has_leading_marks(&self) -> bool {
         self.items
             .iter()
-            .any(|item| item.checked || item.keep_open || overlays::menu_icon(&item.key).is_some())
+            .any(|item| item.checked || item.keep_open || overlays::item_icon(item).is_some())
     }
 }
 
@@ -953,6 +957,7 @@ pub(crate) mod bookmarks;
 pub(crate) mod cascade;
 pub mod clean;
 mod command_bar;
+pub(crate) mod custom_actions;
 pub(crate) mod devices;
 mod drawer;
 mod filter_dialog;

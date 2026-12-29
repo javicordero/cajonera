@@ -14,6 +14,7 @@ pub mod bookmarks;
 pub mod clean;
 pub mod config;
 pub mod core;
+pub mod custom_actions;
 pub mod desktop;
 pub mod events;
 pub mod folder_sizes;

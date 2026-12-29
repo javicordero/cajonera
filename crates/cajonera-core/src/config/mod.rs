@@ -77,6 +77,7 @@ pub struct Paths {
     config_dir: PathBuf,
     state_dir: PathBuf,
     cache_dir: PathBuf,
+    data_dir: PathBuf,
 }
 
 impl Paths {
@@ -98,6 +99,7 @@ impl Paths {
             config_dir: base.config_dir().join(app_dir),
             state_dir: state_root.join(app_dir),
             cache_dir: base.cache_dir().join(app_dir),
+            data_dir: base.data_dir().join(app_dir),
         })
     }
 
@@ -108,11 +110,10 @@ impl Paths {
             return None;
         }
         let data = dir.join("data");
-        Some(Self::with_roots(
-            data.join("config"),
-            data.join("state"),
-            data.join("cache"),
-        ))
+        Some(
+            Self::with_roots(data.join("config"), data.join("state"), data.join("cache"))
+                .with_data_dir(data),
+        )
     }
 
     /// Explicit roots, for tests and embedders (never touches the environment).
@@ -121,11 +122,20 @@ impl Paths {
         state_dir: impl Into<PathBuf>,
         cache_dir: impl Into<PathBuf>,
     ) -> Self {
+        let state_dir = state_dir.into();
+        let data_dir = state_dir.clone();
         Self {
             config_dir: config_dir.into(),
-            state_dir: state_dir.into(),
+            state_dir,
             cache_dir: cache_dir.into(),
+            data_dir,
         }
+    }
+
+    /// Override the per-user data directory (used by tests).
+    pub fn with_data_dir(mut self, data_dir: impl Into<PathBuf>) -> Self {
+        self.data_dir = data_dir.into();
+        self
     }
 
     pub fn config_dir(&self) -> &Path {
@@ -138,6 +148,16 @@ impl Paths {
 
     pub fn cache_dir(&self) -> &Path {
         &self.cache_dir
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// `$XDG_DATA_HOME/cajonera/actions/` on Linux, `%APPDATA%\cajonera\actions\` on Windows,
+    /// `~/Library/Application Support/cajonera/actions/` on macOS.
+    pub fn actions_dir(&self) -> PathBuf {
+        self.data_dir.join("actions")
     }
 
     /// `$XDG_CONFIG_HOME/cajonera/config.toml`

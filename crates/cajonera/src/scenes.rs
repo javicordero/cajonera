@@ -120,6 +120,11 @@ pub const ALL: &[Scene] = &[
     ("preferences-files-light", preferences_files_light),
     ("preferences-shortcuts", preferences_shortcuts),
     ("preferences-shortcuts-light", preferences_shortcuts_light),
+    ("preferences-actions", |s| preferences_actions(s, false)),
+    ("preferences-actions-editor", |s| {
+        preferences_actions(s, true)
+    }),
+    ("context-menu-actions", context_menu_actions),
     ("filter", |s| filter(s, Appearance::Dark)),
     ("filter-light", |s| filter(s, Appearance::Light)),
     ("filter-menu", |s| filter_menu(s, Appearance::Dark, false)),
@@ -632,6 +637,23 @@ fn preferences_shortcuts_with(state: &mut AppState, appearance: Appearance) {
     state.sync_keymap();
     open(state, true);
     switch_tab(state, SettingsTab::Shortcuts);
+}
+
+fn preferences_actions(state: &mut AppState, editing: bool) {
+    use crate::views::shell::preferences::{SettingsTab, open, switch_tab};
+    files(state);
+    open(state, true);
+    switch_tab(state, SettingsTab::Actions);
+    crate::views::shell::custom_actions::scene(state, editing);
+}
+
+fn context_menu_actions(state: &mut AppState) {
+    files(state);
+    crate::views::shell::custom_actions::scene(state, false);
+    let file = fixture("files").join("notes.txt");
+    let files = state.files_pane_mut();
+    files.files_mut().selection.select_only(&file);
+    crate::views::shell::menu_search::scene(state, &[], "");
 }
 
 fn preferences_shortcuts(state: &mut AppState) {

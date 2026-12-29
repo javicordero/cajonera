@@ -75,6 +75,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::views::shell::menu_search::poll_apps(state);
     changed |= crate::views::shell::kdeconnect::poll(state, tx);
+    changed |= crate::views::shell::custom_actions::poll(state);
     changed |= crate::views::shell::keys::poll_terminal_job(state);
     changed |= crate::views::shell::preferences::settle_terminal_detection(state);
     changed |= crate::columns::poll(state, tx);
@@ -211,6 +212,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         recents,
         folder_views,
         recent_files,
+        custom_actions,
         kdeconnect_available,
         picker,
     } = launch;
@@ -256,6 +258,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     crate::views::shell::tags::install(state, tags, recents);
     crate::folder_views::install(state, folder_views);
     crate::views::shell::home::install(state, recent_files);
+    state.custom_actions.library = custom_actions;
     crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
     state.shell.localize_sidebar();
     state.shell.sidebar.width = outcome.sidebar.width;

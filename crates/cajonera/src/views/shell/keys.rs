@@ -167,7 +167,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     use cajonera_core::config::ShortcutAction as SA;
     let sc = |action: SA| s.shortcut_label(action);
     if selection == 0 {
-        return MenuView {
+        let mut menu = MenuView {
             title: None,
             items: vec![
                 menu_entry(
@@ -255,9 +255,15 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     MenuCmd::SelectAll,
                 ),
                 MenuItemView::separator(),
-                properties_entry(s),
             ],
         };
+        let custom = super::custom_actions::menu_entries(s);
+        if !custom.is_empty() {
+            menu.items.extend(custom);
+            menu.items.push(MenuItemView::separator());
+        }
+        menu.items.push(properties_entry(s));
+        return menu;
     }
     let single = selection == 1;
     let cursor = cursor_path(s);
@@ -483,8 +489,13 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             MenuCmd::OpenTerminal,
         ),
-        properties_entry(s),
     ]);
+    let custom = super::custom_actions::menu_entries(s);
+    if !custom.is_empty() {
+        items.push(MenuItemView::separator());
+        items.extend(custom);
+    }
+    items.push(properties_entry(s));
     if selection > 0 {
         items.push(menu_entry(
             "tags-menu",
@@ -816,6 +827,11 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::OpenTerminal => {
             let dir = target.map(Path::to_path_buf).or_else(|| cursor_path(s));
             open_terminal_at(s, dir.as_deref());
+        }
+        MenuCmd::RunCustomAction => {
+            if let Some(id) = arg {
+                super::custom_actions::run(s, id);
+            }
         }
         MenuCmd::Refresh => s.reload(),
         MenuCmd::FindDuplicates => {

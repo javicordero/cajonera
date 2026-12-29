@@ -386,6 +386,7 @@ pub enum SettingsTab {
     Colors,
     Files,
     Tags,
+    Actions,
     Shortcuts,
     Updates,
 }
@@ -504,6 +505,7 @@ pub fn open(s: &mut AppState, settings: bool) {
 fn open_at(s: &mut AppState, settings: bool, initial_tab: SettingsTab) {
     s.folder_views.confirm_clear = false;
     s.tags.settings.reset_transient();
+    s.custom_actions.settings.reset_transient();
     s.shortcuts_filter = rune::TextEdit::default();
     s.shortcuts_recording = None;
     s.shortcuts_conflict = None;
@@ -742,10 +744,15 @@ pub fn switch_tab(s: &mut AppState, next: SettingsTab) {
     s.shell.overlays.window.choice.close();
     s.folder_views.confirm_clear = false;
     s.tags.settings.reset_transient();
+    s.custom_actions.settings.reset_transient();
     s.shortcuts_recording = None;
     s.shortcuts_conflict = None;
     if let Some(Panel::Settings { tab, .. }) = &mut s.shell.overlays.preferences {
         *tab = next;
+    }
+    if next == SettingsTab::Actions {
+        // The files may have been edited by hand.
+        super::custom_actions::reload_async(s);
     }
 }
 
@@ -2209,6 +2216,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 SettingsTab::Colors => t("settings.tab.appearance"),
                 SettingsTab::Files => t("settings.tab.files"),
                 SettingsTab::Tags => t("settings.tab.tags"),
+                SettingsTab::Actions => t("settings.tab.actions"),
                 SettingsTab::Shortcuts => t("app.shortcuts"),
                 SettingsTab::Updates => t("settings.tab.updates"),
             };
@@ -2761,6 +2769,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .child(behavior_group)
                 }
                 SettingsTab::Tags => tags_settings_body(s, c, look, &p),
+                SettingsTab::Actions => super::custom_actions::settings_body(s, look, &p),
                 SettingsTab::Shortcuts => {
                     let draft_keymap =
                         cajonera_core::config::ResolvedKeymap::from_config(&c.keymap);
@@ -2842,6 +2851,15 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     )
                     .key("settings-tab/tags")
                     .on_press(|s: &mut AppState| switch_tab(s, SettingsTab::Tags)),
+                )
+                .child(
+                    look.nav_item(
+                        rune_settings::Section::Actions,
+                        &t("settings.tab.actions"),
+                        active_tab == SettingsTab::Actions,
+                    )
+                    .key("settings-tab/actions")
+                    .on_press(|s: &mut AppState| switch_tab(s, SettingsTab::Actions)),
                 )
                 .child(
                     look.nav_item(
