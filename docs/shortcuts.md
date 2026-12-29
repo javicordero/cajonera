@@ -14,7 +14,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 **Implemented**
 
-- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home folder, `Alt+Shift+Home` home page, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
+- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+P` PC-wide quick search, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home folder, `Alt+Shift+Home` home page, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
@@ -71,6 +71,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Reload | `F5` | `Ctrl+R` | — | v1 | Rescans the pane. |
 | Search in folder | `Ctrl+F` | — | `/` | v1 | Opens the search bar. |
 | Search incl. subfolders | `Ctrl+Shift+F` | — | — | v1 | Opens search with recursion on; toggles scope when the search bar is open. |
+| Search across PC | `Ctrl+P` | — | — | v1 | Opens the PC-wide indexed quick-search overlay (`↑/↓`, `Tab` filter, `Enter` open, `Ctrl+Enter` new tab, `Shift+Enter` reveal folder, `Ctrl+R` re-index). |
 | Toggle hidden files | `Ctrl+H` | — | — | v1 | All panes. |
 | Toggle sidebar | `Ctrl+B` | — | — | v1 | |
 | Toggle split view | `F3` | — | — | v1 | Closes the inactive pane when split is active. |
