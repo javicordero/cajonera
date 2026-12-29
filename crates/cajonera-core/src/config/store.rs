@@ -180,6 +180,9 @@ const SIDEBAR_OPTIONAL_KEYS: &[&str] = &[
     "show_dividers",
 ];
 
+/// `[toolbar]` keys omitted when equal to their defaults.
+const TOOLBAR_OPTIONAL_KEYS: &[&str] = &["items", "labels"];
+
 /// Overlay the known sections/keys on the loaded document, keeping everything else.
 fn merge_known(document: &mut Table, known: Table) {
     for (section, value) in known {
@@ -201,11 +204,14 @@ fn merge_known(document: &mut Table, known: Table) {
                 if section == "home" && !fresh.contains_key("new_tab_folder") {
                     existing.remove("new_tab_folder");
                 }
-                if section == "sidebar" {
-                    for &opt in SIDEBAR_OPTIONAL_KEYS {
-                        if !fresh.contains_key(opt) {
-                            existing.remove(opt);
-                        }
+                let optional = match section.as_str() {
+                    "sidebar" => SIDEBAR_OPTIONAL_KEYS,
+                    "toolbar" => TOOLBAR_OPTIONAL_KEYS,
+                    _ => &[],
+                };
+                for &key in optional {
+                    if !fresh.contains_key(key) {
+                        existing.remove(key);
                     }
                 }
                 for (key, value) in fresh {
@@ -290,6 +296,52 @@ mod tests {
         let reloaded = ConfigFile::load(file.path());
         assert_eq!(reloaded.config().appearance.opacity, 75);
         assert!(reloaded.issues().is_empty());
+    }
+
+    #[test]
+    fn a_hand_written_toolbar_keeps_what_it_can() {
+        let source = r#"
+[toolbar]
+items = ["ops.copy", "future.action", 7, "ops.copy", "separator", "ops.cut", "separator"]
+labels = "ops.copy"
+note = "mine"
+"#;
+        let (_dir, mut file) = temp_config(source);
+        let toolbar = &file.config().toolbar;
+        assert_eq!(
+            toolbar.items(),
+            [
+                "ops.copy",
+                "future.action",
+                "separator",
+                "ops.cut",
+                "separator"
+            ]
+        );
+        assert!(toolbar.shows_label("command_bar.new"), "default labels");
+        let at = |path: &str| {
+            file.issues()
+                .iter()
+                .filter(|i| i.key.as_deref() == Some(path))
+                .count()
+        };
+        assert_eq!(at("toolbar.items"), 2, "wrong type and repeated id");
+        assert_eq!(at("toolbar.labels"), 1);
+        assert!(!file.has_errors());
+
+        file.config_mut().toolbar.remove("ops.cut");
+        file.save().unwrap();
+        let mut again = ConfigFile::load(file.path());
+        assert_eq!(
+            again.config().toolbar.items(),
+            ["ops.copy", "future.action", "separator", "separator"]
+        );
+        again.config_mut().toolbar = Default::default();
+        again.save().unwrap();
+        let reset = ConfigFile::load(file.path());
+        assert!(reset.config().toolbar.is_default());
+        let stored = reset.document()["toolbar"].as_table().unwrap();
+        assert_eq!(stored.keys().collect::<Vec<_>>(), ["note"]);
     }
 
     #[test]

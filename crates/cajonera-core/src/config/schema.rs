@@ -18,6 +18,7 @@ use super::sidebar::{
     BuiltinSectionConfig, SidebarConfig, SidebarDensity, SidebarSectionConfig, normalize_hex_color,
     normalize_icon_id,
 };
+use super::toolbar::{TOOLBAR_SEPARATOR, ToolbarConfig};
 
 /// Default `appearance.icon_size` (features §10).
 pub const DEFAULT_ICON_SIZE: u16 = 48;
@@ -90,6 +91,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "show_dividers",
         ],
     ),
+    ("toolbar", &["items", "labels"]),
     ("icon-overrides", &[]),
     ("layouts", &[]),
 ];
@@ -370,6 +372,8 @@ pub struct Config {
     pub home: HomeConfig,
     /// `[sidebar]` user-defined collapsible folder sections (stored in `config.toml`).
     pub sidebar: SidebarConfig,
+    /// `[toolbar]` order and names of the command bar.
+    pub toolbar: ToolbarConfig,
     /// `[icon-overrides]` per-target custom sidebar icon file names.
     #[serde(rename = "icon-overrides")]
     pub icon_overrides: IconOverrides,
@@ -508,6 +512,9 @@ impl Config {
 
         let sidebar = section(document, "sidebar", &mut issues);
         config.sidebar = take_sidebar(sidebar, &mut issues);
+
+        let toolbar = section(document, "toolbar", &mut issues);
+        config.toolbar = take_toolbar(toolbar, &mut issues);
 
         let icon_overrides = section(document, "icon-overrides", &mut issues);
         config.icon_overrides = take_icon_overrides(icon_overrides, &mut issues);
@@ -1167,6 +1174,46 @@ fn take_icon_overrides(section: Option<&Table>, issues: &mut Vec<Issue>) -> Icon
         }
     }
     overrides
+}
+
+/// Read `[toolbar]`. The core does not know the actions, so unknown ids are not issues.
+fn take_toolbar(section: Option<&Table>, issues: &mut Vec<Issue>) -> ToolbarConfig {
+    let mut ids = |key: &str| {
+        let path = format!("toolbar.{key}");
+        let value = section?.get(key)?;
+        let Some(list) = value.as_array() else {
+            issues.push(Issue::warning(
+                path,
+                format!(
+                    "expected an array of action ids, found {}; using default",
+                    describe(value)
+                ),
+            ));
+            return None;
+        };
+        let mut ids: Vec<String> = Vec::with_capacity(list.len());
+        for value in list {
+            let Some(id) = value.as_str().map(str::trim) else {
+                issues.push(Issue::warning(
+                    path.clone(),
+                    format!("expected an action id, found {}; ignored", describe(value)),
+                ));
+                continue;
+            };
+            if id != TOOLBAR_SEPARATOR && ids.iter().any(|known| known == id) {
+                issues.push(Issue::warning(
+                    path.clone(),
+                    format!("`{id}` is repeated; only the first one counts"),
+                ));
+                continue;
+            }
+            ids.push(id.to_owned());
+        }
+        Some(ids)
+    };
+    let items = ids("items");
+    let labels = ids("labels");
+    ToolbarConfig::new(items, labels)
 }
 
 fn take_keymap(section: Option<&Table>, issues: &mut Vec<Issue>) -> BTreeMap<String, String> {

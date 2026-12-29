@@ -7,6 +7,7 @@
 //!   sibling before a save replaces it.
 //! - [`Favorites`]: the pinned sidebar folders (`[favorites]`; absolute paths,
 //!   insertion order, deduplicated — see the `favorites` module).
+//! - [`ToolbarConfig`]: the order and names of the command bar (`[toolbar]`).
 //! - [`Paths`]: the XDG layout, plus the journal and cache directory helpers.
 //!
 //! Everything is UI-free and injectable: the store APIs take an explicit path, so tests
@@ -22,6 +23,7 @@ mod schema;
 mod session;
 pub mod sidebar;
 mod store;
+pub mod toolbar;
 
 pub use atomic::{PersistError, atomic_write};
 pub use favorites::Favorites;
@@ -37,6 +39,7 @@ pub use schema::{
 pub use session::{DebouncedSave, SESSION_DEBOUNCE, SessionLoad, SessionNotice, SessionStore};
 pub use sidebar::{SidebarConfig, SidebarSectionConfig};
 pub use store::ConfigFile;
+pub use toolbar::ToolbarConfig;
 
 use std::path::{Path, PathBuf};
 
