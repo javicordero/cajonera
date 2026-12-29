@@ -73,7 +73,7 @@
 - **Web-Lesezeichen**: Bewahren Sie Links in Sammlungen neben Ihren Ordnern auf.
 - **Verbundene Geräte**: Senden Sie Dateien mit KDE Connect und durchsuchen Sie gekoppelte SFTP-Geräte, sofern verfügbar.
 - **Netzwerkorte**: Öffnen Sie vorhandene Netzwerkeinhängungen des Systems und gespeicherte Windows-Verbindungen aus der Seitenleiste; Cajonera sucht keine Server und erstellt keine Verbindungen.
-- **Ansichten**: Details, Liste, Symbole und Spalten, Gruppierung nach Art, Ordnergrößen, Tabs und Vorschau (`F11`).
+- **Ansichten**: Details, Liste, Symbole und Spalten, Gruppierung nach Art, Ordnergrößen, Tabs und Vorschau (`F11`). Jeder Ordner kann sich seine Ansicht und Sortierung merken und sie auf die enthaltenen Ordner anwenden (`Ctrl+Shift+S`).
 - **Mehr nützliche Details**: Sehen Sie Dateiformate in den Eigenschaften, vervollständigen Sie Pfade in der Pfadleiste und passen Sie Symbole und Farben von Ordnern an.
 - **Sichere Vorgänge**: Konflikte, Fortschritt, Abbruch und ein Papierkorb, aus dem Sie wiederherstellen können.
 - **Passt zu Ihrem Desktop**: dunkles, helles oder Systemdesign, auf Englisch, Spanisch, Französisch, Deutsch, Italienisch, brasilianischem Portugiesisch, vereinfachtem und traditionellem Chinesisch, Japanisch und Koreanisch.

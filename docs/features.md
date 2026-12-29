@@ -16,6 +16,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Path bar and breadcrumbs (1.2) | **Partial** | Breadcrumb trail, editable path field, Enter/Escape, and inline validation of the typed path: `PathError` reports a missing path or a non-folder in the field. Suggestions appear as you type. |
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
 | Views and sorting (2.1, 2.2) | **Implemented** | Details (rune-kit Table), List and Icons grid, virtualized; header sorting; empty/loading/error states. Icon zoom keys work; column width persistence is pending. |
+| Views of each folder (2.7) | **Implemented** | Own and inherited views, menu, status bar sign and clearing from Settings. Run on Windows only. |
 | Hidden files (2.3) | **Partial** | Toggle in the toolbar overflow menu and Ctrl+H. |
 | Icons and thumbnails (2.4) | **Partial** | Theme or bundled file-type icons, plus thumbnails of images, videos, PDF pages, audio and book covers and fonts, drawn in the file views from a bounded per-pane cache fed by the thumbnail worker; the icon is the fallback. |
 | Status bar (2.5) | **Partial** | The region renders item/selection/operation/queued/tasks fields; several figures (free space, trash count, read-only) are not fed yet. |
@@ -29,7 +30,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files and search defaults; asynchronous atomic save. |
 | Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with submenu (including setting the default app) and the confirmed default-file-manager action in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
-| i18n | **Partial** | 904 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
+| i18n | **Partial** | 939 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
 
 ---
 
@@ -178,7 +179,7 @@ Each pane shows one of:
 | **Columns** | Parent folders, the current folder and a preview side by side | Icon, Name, a chevron on folders |
 
 - Switch from the toolbar, the view menu, or `Ctrl+Shift+1`/`Ctrl+Shift+2`/`Ctrl+Shift+3`/`Ctrl+Shift+4`/`Ctrl+Shift+5` (Details/List/Icons/Columns/Photos) — shortcuts configurable.
-- View mode is per pane; the default for new panes comes from Settings.
+- View mode is per pane; the default for new panes comes from Settings. A folder can keep its own (§2.7).
 - **Columns**: the current folder is a normal list, with the same selection, keyboard, menus and drag and drop as List. Its parent folders sit on its left. On its right, a selected folder shows its contents, and a selected file shows its picture or icon, type, size, date and the start of its text.
   - Columns are 232 px wide and the preview takes the rest. A narrow pane drops the farthest parents first, then the preview.
   - Clicking an entry in another column makes that column's folder current with the entry selected. Double-click opens it; right-click selects it and opens its menu.
@@ -277,6 +278,35 @@ One status bar per window, always reflecting the active pane:
 - Navigating away while loading stops the load and never paints the old directory into the new pane.
 - Creating a file in a terminal appears in the open folder within ~1 s without manual reload.
 - A watcher overflow triggers exactly one rescan.
+
+### 2.7 Views of each folder
+
+A folder can keep its own view: view mode, sort order, icon size and grouping by kind.
+
+- On entering a folder, the first of these that exists applies: its own view, the view of the nearest folder above that applies to the ones inside, the normal view.
+- The **normal view** is the one the pane already had. It is not affected by the saved views the pane passes through.
+- **Nothing is saved until the user asks.** Any other change of view, sort or size inside a folder with a saved view lasts until the pane leaves the folder. The status bar shows "not saved" meanwhile.
+- The commands are in the folder view menu: `Ctrl+Shift+S`, the background context menu, the toolbar overflow menu and the status bar sign.
+  - **Always Use This View Here** saves what is on screen. **Save Changes to This View** replaces what was saved.
+  - **Apply to Folders Inside** also saves it for the folders inside, at any depth, that have nothing closer.
+  - **Use Normal View** forgets the view of the folder. Inside a folder that applies its own, it keeps the normal view here.
+  - **Use the View of "X"** drops what is saved here and follows the folder above again.
+  - **Remember Here** in the options of each view button chooses that view and saves it in one step.
+- The status bar shows a sign with text while the folder has a view of its own or follows another folder's.
+- Settings → Files & Search shows how many folders have a saved view and clears them all, with a second press to confirm. It applies at once; Cancel does not bring them back.
+- Saving updates every pane and tab that shows the folder. Temporary changes stay in the pane where they were made.
+- Zoom inside a folder with a saved view does not change the normal icon size; `Ctrl+0` returns to the saved one.
+- Hidden files are not part of it: `Ctrl+H` decides which files exist on screen for the whole window.
+- Renaming or moving a folder from Cajonera, and undoing it, carries its view and those of the folders inside. Copies start without one. Changes made by other programs are not followed.
+- Kept in `folder-views.json`, in the state folder; nothing is written inside the user's folders. At most 1,000 folders: past that, the one saved longest ago is dropped. Paths with characters that are not valid Unicode cannot be saved.
+- A damaged file is set aside as `folder-views.json.bak`, the entries that can be read are kept, and a notice says so.
+- The rows appear already in the saved order, up to 65,536 entries. Larger folders show rows while they load and are ordered at the end.
+
+**Acceptance criteria**
+- With Photos in large icons, Downloads in a list by newest and nothing saved for Documents, each one opens like that in any order, also with back and forward.
+- With "Apply to Folders Inside" on Photos, `Photos/Summer` opens in large icons.
+- Trying another view without saving it leaves nothing behind.
+- A damaged `folder-views.json` does not prevent launch.
 
 ---
 
@@ -706,6 +736,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 
 - Saved to `~/.local/state/cajonera/session.toml` (debounced 2 s after changes and on quit; atomic write).
 - Restored: window size/position (clamped to the visible screen), sidebar visibility/width/sections, tabs, per-tab split state/orientation/ratio, per-pane location, view mode, sort key/direction, show-hidden state, active tab, preview panel visibility/width.
+- The view and sort stored for a pane are its normal ones. If its folder has a saved view (§2.7), that view wins on restore.
 - Not restored: selection, history stacks, scroll offsets (best effort), search state, clipboard, jobs.
 - Setting `general.session_restore`:
   - `last` (default): restore the previous session.

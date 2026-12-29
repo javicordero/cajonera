@@ -73,7 +73,7 @@
 - **Marque-pages web** : gardez des liens en collections à côté de vos dossiers.
 - **Appareils connectés** : envoyez des fichiers avec KDE Connect et parcourez les appareils SFTP associés lorsqu’ils sont disponibles.
 - **Emplacements réseau** : ouvrez depuis la barre latérale les montages réseau existants et les connexions Windows mémorisées ; Cajonera ne recherche pas de serveurs et ne crée pas de connexions.
-- **Vues** : détails, liste, icônes et colonnes, groupement par type, taille des dossiers, onglets et aperçu (`F11`).
+- **Vues** : détails, liste, icônes et colonnes, groupement par type, taille des dossiers, onglets et aperçu (`F11`). Chaque dossier peut mémoriser son affichage et son tri, et les appliquer aux dossiers qu’il contient (`Ctrl+Shift+S`).
 - **Plus de détails utiles** : consultez les formats de fichiers dans Propriétés, complétez les chemins depuis le fil d’Ariane et personnalisez les icônes et couleurs des dossiers.
 - **Opérations sûres** : conflits, progression, annulation et une corbeille d’où l’on peut restaurer.
 - **S’adapte à votre bureau** : thème sombre, clair ou du système, en anglais, espagnol, français, allemand, italien, portugais du Brésil, chinois simplifié et traditionnel, japonais et coréen.

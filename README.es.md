@@ -73,7 +73,7 @@
 - **Marcadores web**: guarda enlaces en colecciones junto a tus carpetas.
 - **Dispositivos conectados**: envía archivos con KDE Connect y explora dispositivos SFTP vinculados cuando estén disponibles.
 - **Ubicaciones de red**: abre desde la barra lateral montajes de red existentes y conexiones recordadas de Windows; Cajonera no busca servidores ni crea conexiones.
-- **Vistas**: detalles, lista, iconos y columnas, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`).
+- **Vistas**: detalles, lista, iconos y columnas, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`). Cada carpeta puede recordar su vista y su orden, y aplicarlos a las carpetas de dentro (`Ctrl+Shift+S`).
 - **Más información y ajustes**: consulta los formatos en Propiedades, completa rutas desde las migas de pan y personaliza iconos y colores de carpetas.
 - **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
 - **A tu escritorio**: tema oscuro, claro o del sistema, en español, inglés, francés, alemán, italiano, portugués de Brasil, chino simplificado y tradicional, japonés y coreano.

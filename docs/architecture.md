@@ -174,6 +174,7 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `thumb` | Thumbnail request queue, decode/resize, bounded disk cache, eviction, safety limits | Thumbnail bytes and cache manifests | No GPU upload |
 | `watch` | `notify` watcher setup per visible path, debounce, rename pairing, self-event suppression, overflow handling | Filesystem change stream | Applying changes to the model |
 | `config` | `config.toml` schema, defaults, validation, atomic save; session file store | Configuration and persistence | UI settings widgets |
+| `folder_views` | Saved view of each folder: priority and inheritance, renames, `folder-views.json` and the thread that writes it | Which view a folder opens with | Applying it to a pane |
 | `mime` | Extension guess, magic sniff, shared-mime-info lookup, cached classification | MIME decisions and provenance | Launching apps |
 | `desktop` | Desktop entries, default apps, icon theme lookup, `open`/portal launching, "open with" candidates | Linux desktop application integration | Mounts |
 | `mounts` | Volume snapshot (mountinfo/sysfs or native Windows enumeration), labels, local free space | Device/volume model | Mounting policy UI |
@@ -188,6 +189,7 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `app` | `setup` (locale, shell, core startup, XDG paths), root view, `RuneWake` adapter for core |
 | `state` | `AppState`: core handle, shell model, workspace, per-pane histories/generations/order, dirty panes, mounted `FilesPane`s, search, thumbnail cache, ops, session saver; also the shell projection (`sync_shell`) and navigation methods |
 | `poll` | Deferred startup (config, session restore, first listings), visibility tracking, file-view actions, bounded `UiEvent` drain, `apply_event`, settle (coalesced watcher re-lists + session save) |
+| `folder_views` | Applies saved views when a pane enters a folder, the folder view menu and the status bar sign |
 | `theme` | Cajonera palette and tokens; dark/light selection from config |
 | `i18n` | `rust-i18n` catalogs, locale negotiation, `t`/`t_args`/plural helpers |
 | `views/mod` | Layout metrics from the design, glyphs/icons, the `ShellActions` seam |
@@ -396,6 +398,7 @@ pub enum UiEvent {
     OpFinished(OpOutcome),
     UndoHistory(UndoHistory),
     UndoFinished(UndoOutcome),
+    FoldersMoved(Vec<(PathBuf, PathBuf)>),
     ThumbReady { generation: Generation, key: ThumbKey, bytes: Vec<u8>, size: u32 },
     SearchBatch { id: SearchId, generation: Generation, hits: Vec<SearchHit> },
     SearchDone { id: SearchId, generation: Generation, outcome: SearchOutcome },
@@ -577,6 +580,7 @@ Search controller   1 std thread per run   recursive walk + matching (latest que
 Thumbnail host      decode pool 1–3 thr    lazy start; decode/resize/cache; results as UiEvents
 Folder sizes        1 lazy thread/window   one extra scoped thread for later NVMe passes
 Watcher service     notify + debouncer     one service for the visible panes' paths
+Folder views        1 std thread/window    writes `folder-views.json`; joined on quit
 Volumes             short-lived thread    one per RefreshVolumes (blocking mount snapshot)
 udisks2 listener    dedicated zbus thread (Linux) hotplug signals; mount/unmount/eject calls
 ```
@@ -786,7 +790,7 @@ Before an operation, its destination roots are registered with the `OpId`. Watch
 |---|---|
 | Config | `$XDG_CONFIG_HOME/cajonera/config.toml` (default `~/.config/cajonera/`) |
 | Cache | `$XDG_CACHE_HOME/cajonera/` (thumbnails, icon cache manifests) |
-| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, logs) |
+| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `folder-views.json`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, logs) |
 | Data | `$XDG_DATA_HOME/cajonera/` (reserved; no database in v1) |
 
 `directories`/`xdg` provide these paths on Linux; `platform` maps them on Windows later.
@@ -803,7 +807,15 @@ Restore policy (`general.session_restore`):
 - `last` (default): restore the previous session; a missing path falls back to its nearest existing ancestor with a toast naming the original path; a corrupt session file falls back to Home with a notice.
 - `home`: one tab at Home.
 
+The view and sort of each pane are its normal ones, never those of a folder with a saved view: `PaneState::normal_view` returns them. The saved view is applied again when the restored pane opens its folder.
+
 Only the last focused window is restored; extra windows are later. Favorites live in config (user-editable), not in the session.
+
+### 11.4 Folder views
+
+`folder-views.json` (schema-versioned) lists the saved folders, from the oldest save to the latest: path, view (or none, to keep the normal one) and whether it applies to the folders inside. It is loaded with the config and the session on the startup thread, and resolved from memory: entering a folder reads nothing from disk. Paths are normalized; on Windows they compare without case and without the verbatim prefix.
+
+`AppState::start_listing` applies the view before the listing starts, so the first batch already uses its sort. That listing is held until it is sorted, up to `BUFFERED_ROWS`. `FoldersMoved` arrives before `OpFinished` and `UndoFinished`, so the view is in its new place before the panes list again.
 
 ---
 

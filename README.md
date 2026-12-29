@@ -73,7 +73,7 @@
 - **Web bookmarks**: keep links in collections next to your folders.
 - **Connected devices**: send files with KDE Connect and browse paired SFTP devices when available.
 - **Network locations**: open existing system network mounts and remembered Windows connections from the sidebar; Cajonera does not discover servers or create connections.
-- **Views**: details, list, icons and columns, group by kind, folder sizes, tabs and preview (`F11`).
+- **Views**: details, list, icons and columns, group by kind, folder sizes, tabs and preview (`F11`). Each folder can remember its view and sort order, and apply them to the folders inside (`Ctrl+Shift+S`).
 - **More useful details**: see file formats in Properties, use breadcrumb completion and customize folder icons and colors.
 - **Safe operations**: conflicts, progress, cancellation and a Trash you can restore from.
 - **Fits your desktop**: dark, light or system theme, in English, Spanish, French, German, Italian, Brazilian Portuguese, Simplified and Traditional Chinese, Japanese and Korean.
