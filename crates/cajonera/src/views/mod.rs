@@ -588,4 +588,49 @@ pub mod icons {
         "ban",
         r#"<circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M4.4 11.6L11.6 4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>"#
     );
+    icon!(
+        COPY_PATH,
+        "copy-path",
+        r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.8"/><path d="M3.1 10.4Q1.9 10.2 1.9 8.8V3.6Q1.9 1.9 3.6 1.9H8.8Q10.2 1.9 10.4 3.1M8.5 11.8L11 7.7"/></g>"#
+    );
+    icon!(
+        DUPLICATE,
+        "duplicate",
+        r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.8"/><path d="M3.1 10.4Q1.9 10.2 1.9 8.8V3.6Q1.9 1.9 3.6 1.9H8.8Q10.2 1.9 10.4 3.1M9.75 7.9V11.6M7.9 9.75H11.6"/></g>"#
+    );
+    icon!(
+        DELETE,
+        "delete",
+        r#"<path d="M1.9 4.3H14.1M5.5 4.3V3.1Q5.5 1.9 6.7 1.9H9.3Q10.5 1.9 10.5 3.1V4.3M3.3 4.3L4 12.5Q4.1 14 5.7 14H10.3Q11.9 14 12 12.5L12.7 4.3M6.5 7.4L9.5 10.9M9.5 7.4L6.5 10.9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        NEW_TAB,
+        "new-tab",
+        r#"<path d="M3.6 2.6H12.4Q14.2 2.6 14.2 4.4V11.6Q14.2 13.4 12.4 13.4H3.6Q1.8 13.4 1.8 11.6V4.4Q1.8 2.6 3.6 2.6ZM1.8 5.8H7.2V2.6M8 7.6V11.6M6 9.6H10" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        OPEN_WITH,
+        "open-with",
+        r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="4.8" height="4.8" rx="1.2"/><rect x="9.2" y="2" width="4.8" height="4.8" rx="1.2"/><rect x="2" y="9.2" width="4.8" height="4.8" rx="1.2"/><path d="M9.4 14L13.8 9.6M10.6 9.4H14V12.8"/></g>"#
+    );
+    icon!(
+        TERMINAL,
+        "terminal",
+        r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8"/><path d="M4.4 6.1L6.6 8.1L4.4 10.1M8.2 10.4H11.4"/></g>"#
+    );
+    icon!(
+        SELECT_ALL,
+        "select-all",
+        r#"<path d="M2.2 4.4V3.4Q2.2 2.2 3.4 2.2H4.4M7 2.2H9M11.6 2.2H12.6Q13.8 2.2 13.8 3.4V4.4M13.8 7V9M13.8 11.6V12.6Q13.8 13.8 12.6 13.8H11.6M9 13.8H7M4.4 13.8H3.4Q2.2 13.8 2.2 12.6V11.6M2.2 9V7M5.4 8.2L7.2 10L10.6 6.2" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        DESELECT_ALL,
+        "deselect-all",
+        r#"<path d="M2.2 4.4V3.4Q2.2 2.2 3.4 2.2H4.4M7 2.2H9M11.6 2.2H12.6Q13.8 2.2 13.8 3.4V4.4M13.8 7V9M13.8 11.6V12.6Q13.8 13.8 12.6 13.8H11.6M9 13.8H7M4.4 13.8H3.4Q2.2 13.8 2.2 12.6V11.6M2.2 9V7M6 6L10 10M10 6L6 10" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        DEVICE,
+        "device",
+        r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="4.4" y="1.8" width="7.2" height="12.4" rx="1.6"/><path d="M7.2 11.8H8.8"/></g>"#
+    );
 }

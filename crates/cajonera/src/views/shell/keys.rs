@@ -1029,7 +1029,10 @@ pub(super) fn run_menu_cmd_on(
             super::trash::open_in_finder(s);
         }
         MenuCmd::TrashDelete => {
-            if let Some(index) = arg.and_then(|v| v.parse::<usize>().ok()) {
+            if let Some(index) = match arg {
+                Some(index) => index.parse::<usize>().ok(),
+                None => super::trash::selected_index(s),
+            } {
                 super::trash::request_delete(s, index);
             }
         }
@@ -1039,6 +1042,7 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::TrashReload => {
             super::trash::reload(s);
         }
+        MenuCmd::CommandMenu(menu) => super::command_bar::open_menu(s, menu, tx),
         MenuCmd::ToggleTag => {
             if let Some(tag_id) = arg {
                 let paths = match target {

@@ -251,6 +251,8 @@ pub enum MenuCmd {
     OpenLayout,
     /// Open the saved layout at index `arg` in a new tab.
     OpenLayoutInNewTab,
+    /// Open one of the command bar's own menus.
+    CommandMenu(command_bar::CommandMenu),
 }
 
 /// What a running blocking shell job was asked to do (for its completion handling).
@@ -832,6 +834,7 @@ impl ShellView {
 }
 
 /// The user's home directory, from the platform environment variable.
+mod actions;
 pub(crate) mod bookmarks;
 pub(crate) mod cascade;
 pub mod clean;
