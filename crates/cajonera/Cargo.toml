@@ -19,6 +19,7 @@ rune = { workspace = true, features = [
     "accessibility",
     "cpu-boot",
     "desktop-shell",
+    "dx12-backend",
     "embedded-fonts",
     "media",
     "native-file-dialog",
