@@ -102,6 +102,8 @@ pub const ALL: &[Scene] = &[
     ("folder-view-inherited-light", folder_view_inherited_light),
     ("preferences-files", preferences_files),
     ("preferences-files-light", preferences_files_light),
+    ("preferences-shortcuts", preferences_shortcuts),
+    ("preferences-shortcuts-light", preferences_shortcuts_light),
     ("toolbar-custom", toolbar_custom),
     ("toolbar-custom-light", toolbar_custom_light),
     ("toolbar-editor", toolbar_editor),
@@ -566,6 +568,32 @@ fn preferences_files(state: &mut AppState) {
 
 fn preferences_files_light(state: &mut AppState) {
     preferences_files_with(state, Appearance::Light);
+}
+
+fn preferences_shortcuts_with(state: &mut AppState, appearance: Appearance) {
+    use crate::views::shell::preferences::{SettingsTab, open, switch_tab};
+    files_with(state, appearance);
+    let theme = match appearance {
+        Appearance::Light => "light",
+        _ => "dark",
+    };
+    state.config = Some(cajonera_core::config::ConfigFile::from_source(
+        "config.toml",
+        &format!(
+            "[appearance]\ntheme = \"{theme}\"\n[keymap.override]\n\"nav.reload\" = \"ctrl+shift+r\"\n\"ops.open_terminal\" = \"ctrl+alt+t\"\n"
+        ),
+    ));
+    state.sync_keymap();
+    open(state, true);
+    switch_tab(state, SettingsTab::Shortcuts);
+}
+
+fn preferences_shortcuts(state: &mut AppState) {
+    preferences_shortcuts_with(state, Appearance::Dark);
+}
+
+fn preferences_shortcuts_light(state: &mut AppState) {
+    preferences_shortcuts_with(state, Appearance::Light);
 }
 
 fn files_light(state: &mut AppState) {

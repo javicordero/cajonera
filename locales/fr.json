@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "Dossier : {{name}}",
   "settings.new_tab.home": "Accueil",
   "settings.recent_files": "Fichiers récents de l’accueil",
-  "settings.recent_files.clear": "Effacer"
+  "settings.recent_files.clear": "Effacer",
+  "panes.toggle_orientation": "Changer l’orientation du partage",
+  "shortcuts.group.navigation": "Navigation",
+  "shortcuts.group.files": "Fichiers et édition",
+  "shortcuts.group.view": "Affichage et interface",
+  "shortcuts.group.tabs": "Onglets",
+  "shortcuts.group.panes": "Panneaux et dispositions",
+  "shortcuts.search_placeholder": "Filtrer les raccourcis…",
+  "shortcuts.press_keys": "Appuyez sur les touches…",
+  "shortcuts.reset": "Réinitialiser",
+  "shortcuts.reset_all": "Tout réinitialiser",
+  "shortcuts.conflict": "Déjà utilisé par « {{action}} »",
+  "shortcuts.hint": "Cliquez sur un raccourci et appuyez sur la nouvelle combinaison. Échap annule.",
+  "shortcuts.no_matches": "Aucun raccourci ne correspond à « {{query}} ».",
+  "shortcuts.customize": "Personnaliser…"
 }

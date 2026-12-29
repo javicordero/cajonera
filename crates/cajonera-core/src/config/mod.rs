@@ -18,6 +18,7 @@ pub mod favorites;
 pub mod home;
 pub mod icon_overrides;
 mod issue;
+pub mod keymap;
 pub mod layouts;
 mod schema;
 mod session;
@@ -30,6 +31,10 @@ pub use favorites::Favorites;
 pub use home::{HomeConfig, Pin};
 pub use icon_overrides::IconOverrides;
 pub use issue::{ErrorReport, Issue, Severity};
+pub use keymap::{
+    KeyChord, KeyCode, KeyMods, ResolvedKeymap, SHORTCUTS, ShortcutAction, ShortcutDef,
+    ShortcutGroup,
+};
 pub use layouts::{SavedLayout, SavedLayoutNode};
 pub use schema::{
     Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, FileDensity, FolderSizes, General,

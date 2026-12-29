@@ -201,6 +201,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         state.show_hidden = file.config().appearance.show_hidden;
     }
     state.config = config;
+    state.sync_keymap();
     crate::views::shell::icon_overrides::refresh_folder_icons(state);
     if let Some(recovery) = recovery {
         state.install_journal_recovery(recovery);

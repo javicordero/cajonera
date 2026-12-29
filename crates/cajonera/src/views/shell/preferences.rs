@@ -326,7 +326,14 @@ fn wheel_point_for_color(color: theme::Color, size: f32) -> (f32, f32) {
 }
 
 pub fn open(s: &mut AppState, settings: bool) {
+    open_at(s, settings, SettingsTab::General);
+}
+
+fn open_at(s: &mut AppState, settings: bool, initial_tab: SettingsTab) {
     s.folder_views.confirm_clear = false;
+    s.shortcuts_filter = rune::TextEdit::default();
+    s.shortcuts_recording = None;
+    s.shortcuts_conflict = None;
     let panel = if !settings {
         Panel::Shortcuts
     } else if s.saving.is_some() {
@@ -352,7 +359,7 @@ pub fn open(s: &mut AppState, settings: bool) {
         s.tint_hex_edit = rune::TextEdit::new(initial_tint);
         Panel::Settings {
             config: Box::new(config),
-            tab: SettingsTab::General,
+            tab: initial_tab,
         }
     };
     s.shell.overlays.preferences = Some(panel);
@@ -424,6 +431,7 @@ pub fn settle(s: &mut AppState) -> bool {
             s.recursive_search = config.search.recursive_default;
             let hidden = config.appearance.show_hidden;
             s.config = Some(file);
+            s.sync_keymap();
             crate::poll::apply_theme(s);
             let appearance = s.appearance();
             for files in s.files.values_mut() {
@@ -530,6 +538,8 @@ fn pick_backdrop_image(s: &mut AppState, tx: &mut Tx) {
 pub fn switch_tab(s: &mut AppState, next: SettingsTab) {
     s.shell.overlays.window.choice.close();
     s.folder_views.confirm_clear = false;
+    s.shortcuts_recording = None;
+    s.shortcuts_conflict = None;
     if let Some(Panel::Settings { tab, .. }) = &mut s.shell.overlays.preferences {
         *tab = next;
     }
@@ -606,47 +616,352 @@ fn folder_views_row(s: &AppState, look: rune_settings::Look) -> El {
     )
 }
 
-fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
-    let mut body = look.group(title).key("preferences/shortcuts").py(4.);
-    for (key, chord) in [
-        ("app.settings", "Ctrl+,"),
-        ("tabs.new", "Ctrl+T"),
-        ("tabs.reopen", "Ctrl+Alt+W"),
-        ("home.title", "Alt+Shift+Home"),
-        ("nav.home", "Alt+Home"),
-        ("panes.split", "F3"),
-        ("panes.focus_pane", "Alt+1..4"),
-        ("layouts.split_right", "Alt+Shift+→"),
-        ("layouts.split_down", "Alt+Shift+↓"),
-        ("layouts.close_pane", "Alt+Shift+W"),
-        ("layouts.preset.single", "Alt+Shift+U"),
-        ("layouts.preset.dual_vertical", "Alt+Shift+V"),
-        ("layouts.preset.dual_horizontal", "Alt+Shift+H"),
-        ("layouts.preset.three", "Alt+Shift+T"),
-        ("layouts.preset.quad", "Alt+Shift+C"),
-        ("preview.title", "F11"),
-        ("nav.reload", "F5"),
-        ("ops.open_terminal", "F4"),
-        ("ops.new_folder", "Ctrl+Shift+N"),
-        ("ops.new_file", "Ctrl+Alt+N"),
-        ("ops.rename", "F2"),
-        ("ops.undo", "Ctrl+Z"),
-        ("ops.redo", "Ctrl+Shift+Z"),
-        ("undo.title", "Ctrl+Alt+Z"),
-        ("ops.duplicate", "Ctrl+D"),
-        ("ops.copy_path", "Ctrl+Shift+C"),
-        ("drawer.add", "Ctrl+Alt+B"),
-        ("ops.trash", "Del"),
-        ("ops.delete", "Shift+Del"),
-        ("view.show_hidden", "Ctrl+H"),
-        ("folder_view.menu", "Ctrl+Shift+S"),
-    ] {
-        body = body.child(rune_settings::shortcut(
-            txt(t(key), TYPE_BODY, look.text),
-            mono(chord, TYPE_MONO, look.muted),
-        ));
+fn capture_shortcut_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    use cajonera_core::config::ResolvedKeymap;
+    let Some(action) = s.shortcuts_recording else {
+        return false;
+    };
+    if matches!(ev.key, Key::Modifier { .. }) {
+        return true;
     }
-    body
+    if ev.key == Key::Escape {
+        s.shortcuts_recording = None;
+        s.shortcuts_conflict = None;
+        return true;
+    }
+    let Some(chord) = super::keys::chord_from_event(ev) else {
+        return true;
+    };
+    let Some(Panel::Settings { config, .. }) = &mut s.shell.overlays.preferences else {
+        s.shortcuts_recording = None;
+        return true;
+    };
+    let resolved = ResolvedKeymap::from_config(&config.keymap);
+    if let Some(conflict) = resolved.conflict_for(action, chord) {
+        s.shortcuts_conflict = Some(t_args(
+            "shortcuts.conflict",
+            &[("action", t(conflict.id()))],
+        ));
+        return true;
+    }
+    ResolvedKeymap::set_override(&mut config.keymap.overrides, action, chord);
+    s.shortcuts_recording = None;
+    s.shortcuts_conflict = None;
+    true
+}
+
+fn shortcuts_toolbar(
+    s: &AppState,
+    look: rune_settings::Look,
+    p: &theme::Palette,
+    keymap: &cajonera_core::config::ResolvedKeymap,
+    editable: bool,
+) -> El {
+    let has_filter = !s.shortcuts_filter.text.is_empty();
+    let mut filter_box = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .h(30.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .fill(p.surface_inset.ink())
+        .border(1.0, look.border)
+        .child(super::glyph(&icons::SEARCH, 13.0, look.muted))
+        .child(
+            rune::text_input(&s.shortcuts_filter, TYPE_BODY.rune())
+                .key("shortcuts/filter")
+                .label(t("shortcuts.search_placeholder"))
+                .single_line()
+                .grow(1.0)
+                .min_w(0.0)
+                .h(20.0)
+                .color(look.text)
+                .placeholder(t("shortcuts.search_placeholder"), look.muted)
+                .on_edit(|s: &mut AppState| &mut s.shortcuts_filter),
+        );
+    if has_filter {
+        filter_box = filter_box.child(
+            row()
+                .key("shortcuts/filter-clear")
+                .size(20.0, 20.0)
+                .center()
+                .radius(theme::RADIUS_XS)
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(p.surface_hover.ink())
+                .role("button")
+                .label(t("search.clear"))
+                .on_press(|s: &mut AppState| {
+                    s.shortcuts_filter = rune::TextEdit::default();
+                })
+                .child(super::glyph(&icons::CLOSE, 11.0, look.muted)),
+        );
+    }
+
+    let action_btn = if editable {
+        let has_overrides = keymap.has_any_override();
+        let mut reset_all = look
+            .button(&t("shortcuts.reset_all"), false)
+            .key("shortcuts/reset-all")
+            .h(30.0)
+            .on_press(|s: &mut AppState| {
+                s.shortcuts_recording = None;
+                s.shortcuts_conflict = None;
+                if let Some(Panel::Settings { config, .. }) = &mut s.shell.overlays.preferences {
+                    config.keymap.overrides.clear();
+                }
+            });
+        if !has_overrides {
+            reset_all = reset_all
+                .disabled(true)
+                .focusable(false)
+                .opacity(theme::OPACITY_MUTED);
+        }
+        reset_all
+    } else {
+        look.button(&t("shortcuts.customize"), false)
+            .key("shortcuts/customize")
+            .h(30.0)
+            .on_press(|s: &mut AppState| {
+                open_at(s, true, SettingsTab::Shortcuts);
+            })
+    };
+
+    let mut header = col().w_full().gap(8.0).child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(filter_box)
+            .child(action_btn),
+    );
+
+    if editable {
+        if let Some(conflict) = &s.shortcuts_conflict {
+            header = header.child(
+                row()
+                    .key("shortcuts/conflict")
+                    .w_full()
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(theme::RADIUS_SM)
+                    .fill(p.danger.ink().alpha(0.14))
+                    .border(1.0, p.danger.ink().alpha(0.4))
+                    .child(
+                        txt(conflict.clone(), TYPE_SMALL, p.danger.ink())
+                            .wrap()
+                            .min_w(0.0)
+                            .grow(1.0),
+                    ),
+            );
+        } else {
+            header = header.child(
+                txt(t("shortcuts.hint"), TYPE_SMALL, look.muted)
+                    .key("shortcuts/hint")
+                    .wrap(),
+            );
+        }
+    }
+
+    header
+}
+
+fn shortcuts_groups(
+    s: &AppState,
+    look: rune_settings::Look,
+    p: &theme::Palette,
+    keymap: &cajonera_core::config::ResolvedKeymap,
+    editable: bool,
+) -> El {
+    use cajonera_core::config::{ResolvedKeymap, SHORTCUTS, ShortcutGroup};
+
+    let raw_query = s.shortcuts_filter.text.trim();
+    let query = raw_query.to_ascii_lowercase();
+    let mut list = col().key("preferences/shortcuts").w_full().gap(12.0);
+    let mut any_match = false;
+
+    for &group in ShortcutGroup::ALL {
+        let group_title = t(group.label_key());
+        let group_matches = !query.is_empty() && group_title.to_ascii_lowercase().contains(&query);
+        let matching: Vec<_> = SHORTCUTS
+            .iter()
+            .filter(|def| def.group == group)
+            .filter(|def| {
+                if query.is_empty() || group_matches {
+                    return true;
+                }
+                let label = t(def.id).to_ascii_lowercase();
+                let chord = keymap.display(def.action).to_ascii_lowercase();
+                label.contains(&query) || chord.contains(&query)
+            })
+            .collect();
+
+        if matching.is_empty() {
+            continue;
+        }
+        any_match = true;
+
+        let mut card = look
+            .group(&group_title)
+            .key(format!("preferences/shortcuts/{}", group.label_key()))
+            .py(4.0);
+
+        for (idx, def) in matching.iter().enumerate() {
+            if idx > 0 {
+                card = card.child(rune_settings::divider(look.border));
+            }
+            let action = def.action;
+            let label_text = t(def.id);
+            let chord_text = keymap.display(action);
+            let overridden = keymap.is_overridden(action);
+            let recording = editable && s.shortcuts_recording == Some(action);
+
+            let mut label_row = row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(6.0)
+                .center_y()
+                .child(txt(label_text.clone(), TYPE_BODY, look.text).truncate());
+            if editable && overridden {
+                label_row = label_row.child(
+                    el().size(6.0, 6.0)
+                        .radius(theme::RADIUS_PILL)
+                        .fill(look.accent)
+                        .a11y_hidden(),
+                );
+            }
+
+            let mut controls = row().gap(6.0).center_y();
+            if editable && overridden {
+                controls = controls.child(
+                    row()
+                        .key(format!("shortcut-reset/{}", def.id))
+                        .size(26.0, 26.0)
+                        .center()
+                        .radius(theme::RADIUS_SM)
+                        .fill(p.surface_hover.ink())
+                        .hover_fill(p.surface_active.ink())
+                        .border(1.0, p.border_subtle.ink())
+                        .cursor(rune::Cursor::Pointer)
+                        .focusable(true)
+                        .press_on_return()
+                        .focus_ring(1.5, 1.0, look.accent)
+                        .role("button")
+                        .label(format!("{}: {}", t("shortcuts.reset"), label_text))
+                        .help(t("shortcuts.reset"))
+                        .on_press(move |s: &mut AppState| {
+                            if s.shortcuts_recording == Some(action) {
+                                s.shortcuts_recording = None;
+                            }
+                            s.shortcuts_conflict = None;
+                            if let Some(Panel::Settings { config, .. }) =
+                                &mut s.shell.overlays.preferences
+                            {
+                                ResolvedKeymap::reset_override(
+                                    &mut config.keymap.overrides,
+                                    action,
+                                );
+                            }
+                        })
+                        .child(super::glyph(&icons::RELOAD, 12.0, look.muted)),
+                );
+            }
+
+            let cap = if editable {
+                let cap_label = if recording {
+                    t("shortcuts.press_keys")
+                } else {
+                    chord_text.clone()
+                };
+                let mut btn = row()
+                    .key(format!("shortcut-edit/{}", def.id))
+                    .min_w(86.0)
+                    .h(26.0)
+                    .px(10.0)
+                    .center()
+                    .radius(theme::RADIUS_SM)
+                    .cursor(rune::Cursor::Pointer)
+                    .focusable(true)
+                    .press_on_return()
+                    .focus_ring(1.5, 1.0, look.accent)
+                    .role("button")
+                    .label(format!("{label_text}: {cap_label}"))
+                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                        s.shortcuts_conflict = None;
+                        if s.shortcuts_recording == Some(action) {
+                            s.shortcuts_recording = None;
+                        } else {
+                            s.shortcuts_recording = Some(action);
+                            // Ensure typing goes to the key capture layer, not the filter input.
+                            tx.blur();
+                        }
+                    });
+                if recording {
+                    btn = btn
+                        .fill(look.accent.alpha(0.16))
+                        .border(1.5, look.accent)
+                        .child(txt(cap_label, TYPE_SMALL_MEDIUM, look.accent));
+                } else {
+                    btn = btn
+                        .fill(p.surface_inset.ink())
+                        .hover_fill(p.surface_hover.ink())
+                        .border(
+                            1.0,
+                            if overridden {
+                                look.accent.alpha(0.55)
+                            } else {
+                                look.border
+                            },
+                        )
+                        .child(mono(
+                            cap_label,
+                            TYPE_MONO,
+                            if overridden { look.accent } else { look.text },
+                        ));
+                }
+                btn
+            } else {
+                row()
+                    .min_w(72.0)
+                    .h(24.0)
+                    .px(9.0)
+                    .center()
+                    .radius(theme::RADIUS_SM)
+                    .fill(p.surface_inset.ink())
+                    .border(1.0, p.border_subtle.ink())
+                    .child(mono(chord_text, TYPE_MONO, look.muted))
+            };
+
+            controls = controls.child(cap);
+            card = card.child(
+                rune_settings::field()
+                    .key(format!("shortcut/{}", def.id))
+                    .child(label_row)
+                    .child(controls),
+            );
+        }
+
+        list = list.child(card);
+    }
+
+    if !any_match {
+        list = list.child(
+            rune_settings::card(look.surface, look.border, 1.0)
+                .key("shortcuts/empty")
+                .padding(18.0)
+                .child(
+                    txt(
+                        t_args("shortcuts.no_matches", &[("query", raw_query.to_owned())]),
+                        TYPE_BODY,
+                        look.muted,
+                    )
+                    .wrap(),
+                ),
+        );
+    }
+
+    list
 }
 
 /// Interactive color wheel card (wheel + live preview swatch + vertically-centered hex input + reset).
@@ -1034,6 +1349,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     };
     let title = t("app.settings");
     let close = |s: &mut AppState, tx: &mut Tx| {
+        s.shortcuts_recording = None;
+        s.shortcuts_conflict = None;
         s.shell.overlays.preferences = None;
         if s.shell.overlays.window.visible {
             tx.close_window()
@@ -1054,14 +1371,22 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     match panel {
         Panel::Shortcuts => {
             let section = t("app.shortcuts");
-            let body = shortcuts_group(look, &section);
-            let content = col()
+            let toolbar = shortcuts_toolbar(s, look, &p, &s.keymap, false);
+            let body = shortcuts_groups(s, look, &p, &s.keymap, false);
+            let scroll = col()
                 .min_h(0.)
                 .grow(1.)
                 .scroll(rune::ScrollSpec::default())
                 .w_full()
-                .gap(14.)
+                .gap(12.)
                 .child(body);
+            let content = col()
+                .min_h(0.)
+                .grow(1.)
+                .w_full()
+                .gap(10.)
+                .child(toolbar)
+                .child(scroll);
             let content = look.frame(
                 content,
                 look.bar("").child(
@@ -1547,7 +1872,11 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .child(rune_settings::divider(look.border))
                         .child(folder_views_row(s, look))
                 }
-                SettingsTab::Shortcuts => shortcuts_group(look, &section_title),
+                SettingsTab::Shortcuts => {
+                    let draft_keymap =
+                        cajonera_core::config::ResolvedKeymap::from_config(&c.keymap);
+                    shortcuts_groups(s, look, &p, &draft_keymap, true)
+                }
                 SettingsTab::Updates => updates_group(
                     look,
                     &section_title,
@@ -1564,8 +1893,20 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 .w_full()
                 .gap(14.)
                 .child(body);
+            let tab_body = if active_tab == SettingsTab::Shortcuts {
+                let draft_keymap = cajonera_core::config::ResolvedKeymap::from_config(&c.keymap);
+                col()
+                    .min_h(0.)
+                    .grow(1.)
+                    .w_full()
+                    .gap(10.)
+                    .child(shortcuts_toolbar(s, look, &p, &draft_keymap, true))
+                    .child(scroll_body)
+            } else {
+                scroll_body
+            };
             let framed = look.confirm_labeled(
-                scroll_body,
+                tab_body,
                 [&t("common.cancel"), &t("common.ok")],
                 "preferences/close",
                 "preferences/save",
@@ -1641,6 +1982,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             form.finish(
                 rune_settings::layout(side, main_col, look.border)
                     .fill(look.background)
+                    .key_layer(capture_shortcut_key)
                     .on_escape(close),
             )
         }
@@ -1822,5 +2164,113 @@ mod tests {
         assert_eq!(icon_size_down(20), 16);
         assert_eq!(icon_size_up(250), 256);
         assert_eq!(icon_size_down(250), 192);
+    }
+
+    fn shortcuts_settings_runtime() -> rune::Runtime<AppState> {
+        let size = (800., 640.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "Cajonera",
+            size,
+            || {
+                let mut s = AppState::default();
+                open_at(&mut s, true, SettingsTab::Shortcuts);
+                s
+            },
+            |s, _| view(s, theme::Appearance::Dark),
+        ))
+        .headless_runtime(size, Env::new(true, 1.));
+        let _ = rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn shortcuts_tab_renders_categorized_groups_and_filters() {
+        let mut rt = shortcuts_settings_runtime();
+        for group in cajonera_core::config::ShortcutGroup::ALL {
+            let key = format!("preferences/shortcuts/{}", group.label_key());
+            assert!(rt.find(&key).is_some(), "missing group {key}");
+        }
+        assert!(rt.find("shortcuts/filter").is_some());
+        assert!(rt.find("shortcuts/reset-all").is_some());
+
+        // Filter to a specific shortcut by chord.
+        rt.update(|s, _| s.shortcuts_filter = rune::TextEdit::new("F4".to_owned()));
+        let _ = rt.frame(0.0);
+        assert!(rt.find("shortcut/ops.open_terminal").is_some());
+        assert!(rt.find("shortcut/tabs.new").is_none());
+
+        // Non-matching filter shows the empty state.
+        rt.update(|s, _| s.shortcuts_filter = rune::TextEdit::new("zzzz-no-match".to_owned()));
+        let _ = rt.frame(0.0);
+        assert!(rt.find("shortcuts/empty").is_some());
+    }
+
+    #[test]
+    fn shortcuts_editor_records_detects_conflicts_and_resets() {
+        use cajonera_core::config::{KeyChord, KeyCode, KeyMods, ShortcutAction};
+
+        let mut rt = shortcuts_settings_runtime();
+
+        // Start recording OpenTerminal and press Ctrl+Alt+T.
+        rt.update(|s, _| s.shortcuts_recording = Some(ShortcutAction::OpenTerminal));
+        let _ = rt.frame(0.0);
+        rt.key(rune::KeyEvent {
+            key: Key::Command('t'),
+            mods: rune::Mods::CTRL.union(rune::Mods::ALT),
+        });
+        let _ = rt.frame(0.0);
+
+        assert_eq!(rt.state.shortcuts_recording, None);
+        assert_eq!(rt.state.shortcuts_conflict, None);
+        let Panel::Settings { config, .. } = rt
+            .state
+            .shell
+            .overlays
+            .preferences
+            .as_ref()
+            .expect("settings still open")
+        else {
+            panic!("expected settings panel");
+        };
+        assert_eq!(
+            config
+                .keymap
+                .overrides
+                .get("ops.open_terminal")
+                .map(String::as_str),
+            Some("ctrl+alt+t")
+        );
+        assert!(rt.find("shortcut-reset/ops.open_terminal").is_some());
+
+        // Conflict: trying to bind NewTab to ctrl+alt+t shows conflict banner and keeps recording.
+        rt.update(|s, _| s.shortcuts_recording = Some(ShortcutAction::NewTab));
+        let _ = rt.frame(0.0);
+        rt.key(rune::KeyEvent {
+            key: Key::Command('t'),
+            mods: rune::Mods::CTRL.union(rune::Mods::ALT),
+        });
+        let _ = rt.frame(0.0);
+        assert_eq!(rt.state.shortcuts_recording, Some(ShortcutAction::NewTab));
+        assert!(rt.state.shortcuts_conflict.is_some());
+        assert!(rt.find("shortcuts/conflict").is_some());
+
+        // Escape cancels recording without closing the Settings panel.
+        rt.key(rune::KeyEvent {
+            key: Key::Escape,
+            mods: rune::Mods::NONE,
+        });
+        let _ = rt.frame(0.0);
+        assert_eq!(rt.state.shortcuts_recording, None);
+        assert_eq!(rt.state.shortcuts_conflict, None);
+        assert!(rt.state.shell.overlays.preferences.is_some());
+
+        // Verify chord_from_event matches expected chord.
+        assert_eq!(
+            super::keys::chord_from_event(&rune::KeyEvent {
+                key: Key::Function(4),
+                mods: rune::Mods::NONE,
+            }),
+            Some(KeyChord::new(KeyMods::NONE, KeyCode::Function(4)))
+        );
     }
 }

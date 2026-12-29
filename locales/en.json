@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "Folder: {{name}}",
   "settings.new_tab.home": "Home",
   "settings.recent_files": "Recent files on Home",
-  "settings.recent_files.clear": "Clear"
+  "settings.recent_files.clear": "Clear",
+  "panes.toggle_orientation": "Toggle Split Orientation",
+  "shortcuts.group.navigation": "Navigation",
+  "shortcuts.group.files": "Files & Editing",
+  "shortcuts.group.view": "View & Interface",
+  "shortcuts.group.tabs": "Tabs",
+  "shortcuts.group.panes": "Panes & Layouts",
+  "shortcuts.search_placeholder": "Filter shortcuts…",
+  "shortcuts.press_keys": "Press keys…",
+  "shortcuts.reset": "Reset",
+  "shortcuts.reset_all": "Reset All",
+  "shortcuts.conflict": "Already used by “{{action}}”",
+  "shortcuts.hint": "Click a shortcut and press a new key combination. Esc cancels.",
+  "shortcuts.no_matches": "No shortcuts match “{{query}}”.",
+  "shortcuts.customize": "Customize…"
 }

@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "폴더: {{name}}",
   "settings.new_tab.home": "홈",
   "settings.recent_files": "홈의 최근 파일",
-  "settings.recent_files.clear": "지우기"
+  "settings.recent_files.clear": "지우기",
+  "panes.toggle_orientation": "분할 방향 전환",
+  "shortcuts.group.navigation": "탐색",
+  "shortcuts.group.files": "파일 및 편집",
+  "shortcuts.group.view": "보기 및 인터페이스",
+  "shortcuts.group.tabs": "탭",
+  "shortcuts.group.panes": "창 및 레이아웃",
+  "shortcuts.search_placeholder": "단축키 필터…",
+  "shortcuts.press_keys": "키를 누르세요…",
+  "shortcuts.reset": "초기화",
+  "shortcuts.reset_all": "모두 초기화",
+  "shortcuts.conflict": "“{{action}}”에서 이미 사용 중입니다",
+  "shortcuts.hint": "단축키를 클릭하고 새 키 조합을 누르세요. Esc로 취소합니다.",
+  "shortcuts.no_matches": "“{{query}}”와 일치하는 단축키가 없습니다.",
+  "shortcuts.customize": "사용자 지정…"
 }

@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "Carpeta: {{name}}",
   "settings.new_tab.home": "Inicio",
   "settings.recent_files": "Archivos recientes de Inicio",
-  "settings.recent_files.clear": "Borrar"
+  "settings.recent_files.clear": "Borrar",
+  "panes.toggle_orientation": "Cambiar orientación de división",
+  "shortcuts.group.navigation": "Navegación",
+  "shortcuts.group.files": "Archivos y edición",
+  "shortcuts.group.view": "Vista e interfaz",
+  "shortcuts.group.tabs": "Pestañas",
+  "shortcuts.group.panes": "Paneles y diseños",
+  "shortcuts.search_placeholder": "Filtrar atajos…",
+  "shortcuts.press_keys": "Pulsa teclas…",
+  "shortcuts.reset": "Restablecer",
+  "shortcuts.reset_all": "Restablecer todo",
+  "shortcuts.conflict": "Ya lo usa «{{action}}»",
+  "shortcuts.hint": "Haz clic en un atajo y pulsa la nueva combinación. Esc cancela.",
+  "shortcuts.no_matches": "Ningún atajo coincide con «{{query}}».",
+  "shortcuts.customize": "Personalizar…"
 }

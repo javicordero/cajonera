@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "文件夹：{{name}}",
   "settings.new_tab.home": "主页",
   "settings.recent_files": "主页上的最近文件",
-  "settings.recent_files.clear": "清除"
+  "settings.recent_files.clear": "清除",
+  "panes.toggle_orientation": "切换分栏方向",
+  "shortcuts.group.navigation": "导航",
+  "shortcuts.group.files": "文件与编辑",
+  "shortcuts.group.view": "视图与界面",
+  "shortcuts.group.tabs": "标签页",
+  "shortcuts.group.panes": "窗格与布局",
+  "shortcuts.search_placeholder": "筛选快捷键…",
+  "shortcuts.press_keys": "请按下按键…",
+  "shortcuts.reset": "重置",
+  "shortcuts.reset_all": "全部重置",
+  "shortcuts.conflict": "已被“{{action}}”占用",
+  "shortcuts.hint": "点击快捷键并按下新的组合键。按 Esc 取消。",
+  "shortcuts.no_matches": "没有匹配“{{query}}”的快捷键。",
+  "shortcuts.customize": "自定义…"
 }

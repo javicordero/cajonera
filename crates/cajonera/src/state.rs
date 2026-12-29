@@ -553,6 +553,14 @@ pub struct AppState {
     pub accent_hex_edit: rune::TextEdit,
     /// Draft custom background tint hex input in the Settings window.
     pub tint_hex_edit: rune::TextEdit,
+    /// Active keyboard shortcuts resolved from `config.toml` + defaults.
+    pub keymap: cajonera_core::config::ResolvedKeymap,
+    /// Search/filter query in the Shortcuts view.
+    pub shortcuts_filter: rune::TextEdit,
+    /// Action currently listening for a new key combination in Settings -> Shortcuts.
+    pub shortcuts_recording: Option<cajonera_core::config::ShortcutAction>,
+    /// Conflict warning shown while editing a shortcut in Settings -> Shortcuts.
+    pub shortcuts_conflict: Option<String>,
     /// Last OS dark-mode value seen by the view (interior mutability: the view
     /// only gets `&AppState`).
     pub system_dark: Cell<bool>,
@@ -577,6 +585,20 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Rebuild the active keymap from the loaded configuration (or defaults).
+    pub fn sync_keymap(&mut self) {
+        self.keymap = self
+            .config
+            .as_ref()
+            .map(|file| cajonera_core::config::ResolvedKeymap::from_config(&file.config().keymap))
+            .unwrap_or_default();
+    }
+
+    /// Human-readable label for the current binding of `action`.
+    pub fn shortcut_label(&self, action: cajonera_core::config::ShortcutAction) -> String {
+        self.keymap.display(action)
+    }
+
     // ---- plumbing -------------------------------------------------------------------
 
     /// Send one command to the core. The UI is the producer, so a full command queue

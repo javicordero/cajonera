@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "Cartella: {{name}}",
   "settings.new_tab.home": "La pagina iniziale",
   "settings.recent_files": "File recenti della pagina iniziale",
-  "settings.recent_files.clear": "Cancella"
+  "settings.recent_files.clear": "Cancella",
+  "panes.toggle_orientation": "Cambia orientamento divisione",
+  "shortcuts.group.navigation": "Navigazione",
+  "shortcuts.group.files": "File e modifica",
+  "shortcuts.group.view": "Vista e interfaccia",
+  "shortcuts.group.tabs": "Schede",
+  "shortcuts.group.panes": "Pannelli e layout",
+  "shortcuts.search_placeholder": "Filtra scorciatoie…",
+  "shortcuts.press_keys": "Premi i tasti…",
+  "shortcuts.reset": "Ripristina",
+  "shortcuts.reset_all": "Ripristina tutto",
+  "shortcuts.conflict": "Già usata da «{{action}}»",
+  "shortcuts.hint": "Fai clic su una scorciatoia e premi la nuova combinazione. Esc annulla.",
+  "shortcuts.no_matches": "Nessuna scorciatoia corrisponde a «{{query}}».",
+  "shortcuts.customize": "Personalizza…"
 }

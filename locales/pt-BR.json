@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "Pasta: {{name}}",
   "settings.new_tab.home": "Início",
   "settings.recent_files": "Arquivos recentes do Início",
-  "settings.recent_files.clear": "Limpar"
+  "settings.recent_files.clear": "Limpar",
+  "panes.toggle_orientation": "Alternar orientação da divisão",
+  "shortcuts.group.navigation": "Navegação",
+  "shortcuts.group.files": "Arquivos e edição",
+  "shortcuts.group.view": "Visualização e interface",
+  "shortcuts.group.tabs": "Abas",
+  "shortcuts.group.panes": "Painéis e layouts",
+  "shortcuts.search_placeholder": "Filtrar atalhos…",
+  "shortcuts.press_keys": "Pressione as teclas…",
+  "shortcuts.reset": "Redefinir",
+  "shortcuts.reset_all": "Redefinir tudo",
+  "shortcuts.conflict": "Já usado por “{{action}}”",
+  "shortcuts.hint": "Clique em um atalho e pressione a nova combinação. Esc cancela.",
+  "shortcuts.no_matches": "Nenhum atalho corresponde a “{{query}}”.",
+  "shortcuts.customize": "Personalizar…"
 }

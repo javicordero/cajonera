@@ -1224,7 +1224,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
         .anchored_fit(anchor, rune::Side::Bottom, rune::Align::End, 4.0)
         .on_key(|s: &mut AppState, ev, tx| super::shell::keys::layout_chord(s, ev, tx));
     let hint = |chord: super::shell::keys::LayoutChord| {
-        super::mono(chord.hint().to_owned(), TYPE_MICRO, p.text_muted.ink())
+        super::mono(chord.hint(&s.keymap), TYPE_MICRO, p.text_muted.ink())
     };
 
     // Per-pane split actions (Cacharrito-style: split any pane right or down, or close it).

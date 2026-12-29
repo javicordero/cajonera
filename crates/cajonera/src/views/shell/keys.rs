@@ -103,11 +103,12 @@ fn find_duplicates_entry() -> MenuItemView {
     MenuItemView::new("find-duplicates", t("ops.find_duplicates")).action(MenuCmd::FindDuplicates)
 }
 
-fn properties_entry() -> MenuItemView {
+fn properties_entry(s: &AppState) -> MenuItemView {
+    let hint = s.shortcut_label(cajonera_core::config::ShortcutAction::Properties);
     menu_entry(
         "properties",
         t("ops.properties"),
-        Some("Alt+Enter"),
+        Some(&hint),
         true,
         false,
         false,
@@ -147,6 +148,8 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         .map(|files| files.entries().len())
         .unwrap_or(0);
     let clipboard = s.clipboard.len();
+    use cajonera_core::config::ShortcutAction as SA;
+    let sc = |action: SA| s.shortcut_label(action);
     if selection == 0 {
         return MenuView {
             title: None,
@@ -154,7 +157,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                 menu_entry(
                     "paste",
                     t("ops.paste"),
-                    Some("Ctrl+V"),
+                    Some(&sc(SA::Paste)),
                     true,
                     false,
                     false,
@@ -164,7 +167,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                 menu_entry(
                     "new-folder",
                     t("ops.new_folder"),
-                    Some("Ctrl+Shift+N"),
+                    Some(&sc(SA::NewFolder)),
                     true,
                     false,
                     false,
@@ -173,7 +176,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                 menu_entry(
                     "new-file",
                     t("ops.new_file"),
-                    Some("Ctrl+Alt+N"),
+                    Some(&sc(SA::NewFile)),
                     true,
                     false,
                     false,
@@ -183,7 +186,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                 menu_entry(
                     "terminal",
                     t("ops.open_terminal"),
-                    Some("F4"),
+                    Some(&sc(SA::OpenTerminal)),
                     true,
                     false,
                     false,
@@ -193,7 +196,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                 menu_entry(
                     "refresh",
                     t("nav.reload"),
-                    Some("F5"),
+                    Some(&sc(SA::Reload)),
                     true,
                     false,
                     false,
@@ -206,7 +209,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     } else {
                         t("view.show_hidden")
                     },
-                    Some("Ctrl+H"),
+                    Some(&sc(SA::ToggleHidden)),
                     true,
                     s.show_hidden,
                     false,
@@ -215,7 +218,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                 menu_entry(
                     "folder-view",
                     t("folder_view.menu"),
-                    Some("Ctrl+Shift+S"),
+                    Some(&sc(SA::FolderViewMenu)),
                     true,
                     false,
                     false,
@@ -231,7 +234,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     MenuCmd::SelectAll,
                 ),
                 MenuItemView::separator(),
-                properties_entry(),
+                properties_entry(s),
             ],
         };
     }
@@ -280,7 +283,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "copy",
             t("ops.copy"),
-            Some("Ctrl+C"),
+            Some(&sc(SA::Copy)),
             selection > 0,
             false,
             false,
@@ -289,7 +292,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "cut",
             t("ops.cut"),
-            Some("Ctrl+X"),
+            Some(&sc(SA::Cut)),
             selection > 0,
             false,
             false,
@@ -298,7 +301,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "paste",
             t("ops.paste"),
-            Some("Ctrl+V"),
+            Some(&sc(SA::Paste)),
             true,
             false,
             false,
@@ -307,7 +310,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "copy-path",
             t("ops.copy_path"),
-            Some("Ctrl+Shift+C"),
+            Some(&sc(SA::CopyPath)),
             selection > 0,
             false,
             false,
@@ -316,7 +319,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "drawer-add",
             t("drawer.add"),
-            Some("Ctrl+Alt+B"),
+            Some(&sc(SA::AddToDrawer)),
             selection > 0,
             false,
             false,
@@ -325,7 +328,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "duplicate",
             t("ops.duplicate"),
-            Some("Ctrl+D"),
+            Some(&sc(SA::Duplicate)),
             selection > 0,
             false,
             false,
@@ -335,7 +338,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "rename",
             t("ops.rename"),
-            Some("F2"),
+            Some(&sc(SA::Rename)),
             single,
             false,
             false,
@@ -367,7 +370,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "trash",
             t("ops.trash"),
-            Some("Del"),
+            Some(&sc(SA::Trash)),
             selection > 0,
             false,
             false,
@@ -385,7 +388,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "delete",
             t("ops.delete"),
-            Some("Shift+Del"),
+            Some(&sc(SA::Delete)),
             selection > 0,
             false,
             true,
@@ -479,13 +482,13 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "terminal",
             t("ops.open_terminal"),
-            Some("F4"),
+            Some(&sc(SA::OpenTerminal)),
             true,
             false,
             false,
             MenuCmd::OpenTerminal,
         ),
-        properties_entry(),
+        properties_entry(s),
         MenuItemView::separator(),
         menu_entry(
             "select-all",
@@ -512,7 +515,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             } else {
                 t("view.show_hidden")
             },
-            Some("Ctrl+H"),
+            Some(&sc(SA::ToggleHidden)),
             true,
             s.show_hidden,
             false,
@@ -521,7 +524,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "refresh",
             t("nav.reload"),
-            Some("F5"),
+            Some(&sc(SA::Reload)),
             true,
             false,
             false,
@@ -1559,6 +1562,47 @@ pub(super) fn mouse_nav_pane(state: &mut AppState, id: u32, button: PointerButto
     mouse_nav(state, button)
 }
 
+/// Convert a Rune `KeyEvent` into a platform-independent `KeyChord`, if bindable.
+pub(crate) fn chord_from_event(ev: &KeyEvent) -> Option<cajonera_core::config::KeyChord> {
+    use cajonera_core::config::{KeyChord, KeyCode, KeyMods};
+    let mods = KeyMods {
+        ctrl: ev.mods.ctrl || ev.mods.cmd,
+        alt: ev.mods.alt,
+        shift: ev.mods.shift,
+        super_key: ev.mods.logo,
+    };
+    let key = match &ev.key {
+        Key::Command(' ') => KeyCode::Space,
+        Key::Command(c) if !c.is_control() => KeyCode::Char(c.to_ascii_lowercase()),
+        Key::Text(text) if text == " " => KeyCode::Space,
+        Key::Text(text) => {
+            let mut chars = text.chars();
+            let ch = chars.next()?;
+            if chars.next().is_some() || ch.is_control() {
+                return None;
+            }
+            KeyCode::Char(ch.to_ascii_lowercase())
+        }
+        Key::Function(n) if (1..=24).contains(n) => KeyCode::Function(*n),
+        Key::Enter => KeyCode::Enter,
+        Key::Backspace => KeyCode::Backspace,
+        Key::Delete => KeyCode::Delete,
+        Key::Insert => KeyCode::Insert,
+        Key::Tab => KeyCode::Tab,
+        Key::Left => KeyCode::Left,
+        Key::Right => KeyCode::Right,
+        Key::Up => KeyCode::Up,
+        Key::Down => KeyCode::Down,
+        Key::Home => KeyCode::Home,
+        Key::End => KeyCode::End,
+        Key::PageUp => KeyCode::PageUp,
+        Key::PageDown => KeyCode::PageDown,
+        _ => return None,
+    };
+    let chord = KeyChord::new(mods, key);
+    chord.is_valid_shortcut().then_some(chord)
+}
+
 /// What the Layouts popover offers, each with its direct chord.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum LayoutChord {
@@ -1569,51 +1613,60 @@ pub(crate) enum LayoutChord {
 }
 
 impl LayoutChord {
-    /// The chord as the popover and the shortcut list spell it. Letters rather
-    /// than digits: Alt+Shift+1 types a different symbol on each layout.
-    pub(crate) fn hint(self) -> &'static str {
+    pub(crate) fn action(self) -> cajonera_core::config::ShortcutAction {
+        use cajonera_core::config::ShortcutAction as SA;
         use cajonera_core::session::LayoutPreset;
         match self {
-            Self::SplitRight => "Alt+Shift+→",
-            Self::SplitDown => "Alt+Shift+↓",
-            Self::ClosePane => "Alt+Shift+W",
-            Self::Preset(LayoutPreset::Single) => "Alt+Shift+U",
-            Self::Preset(LayoutPreset::DualVertical) => "Alt+Shift+V",
-            Self::Preset(LayoutPreset::DualHorizontal) => "Alt+Shift+H",
-            Self::Preset(LayoutPreset::ThreePanes) => "Alt+Shift+T",
-            Self::Preset(LayoutPreset::QuadGrid) => "Alt+Shift+C",
+            Self::SplitRight => SA::SplitRight,
+            Self::SplitDown => SA::SplitDown,
+            Self::ClosePane => SA::ClosePane,
+            Self::Preset(LayoutPreset::Single) => SA::PresetSingle,
+            Self::Preset(LayoutPreset::DualVertical) => SA::PresetDualVertical,
+            Self::Preset(LayoutPreset::DualHorizontal) => SA::PresetDualHorizontal,
+            Self::Preset(LayoutPreset::ThreePanes) => SA::PresetThree,
+            Self::Preset(LayoutPreset::QuadGrid) => SA::PresetQuad,
         }
     }
 
-    fn from_event(ev: &KeyEvent) -> Option<Self> {
+    fn from_action(action: cajonera_core::config::ShortcutAction) -> Option<Self> {
+        use cajonera_core::config::ShortcutAction as SA;
         use cajonera_core::session::LayoutPreset;
-        let mods = ev.mods;
-        if !mods.alt || !mods.shift || mods.ctrl || mods.cmd {
-            return None;
-        }
-        Some(match &ev.key {
-            Key::Right => Self::SplitRight,
-            Key::Down => Self::SplitDown,
-            Key::Text(text) => match text.to_ascii_lowercase().as_str() {
-                "w" => Self::ClosePane,
-                "u" => Self::Preset(LayoutPreset::Single),
-                "v" => Self::Preset(LayoutPreset::DualVertical),
-                "h" => Self::Preset(LayoutPreset::DualHorizontal),
-                "t" => Self::Preset(LayoutPreset::ThreePanes),
-                "c" => Self::Preset(LayoutPreset::QuadGrid),
-                _ => return None,
-            },
+        Some(match action {
+            SA::SplitRight => Self::SplitRight,
+            SA::SplitDown => Self::SplitDown,
+            SA::ClosePane => Self::ClosePane,
+            SA::PresetSingle => Self::Preset(LayoutPreset::Single),
+            SA::PresetDualVertical => Self::Preset(LayoutPreset::DualVertical),
+            SA::PresetDualHorizontal => Self::Preset(LayoutPreset::DualHorizontal),
+            SA::PresetThree => Self::Preset(LayoutPreset::ThreePanes),
+            SA::PresetQuad => Self::Preset(LayoutPreset::QuadGrid),
             _ => return None,
         })
+    }
+
+    /// The chord as the popover and the shortcut list spell it.
+    pub(crate) fn hint(self, keymap: &cajonera_core::config::ResolvedKeymap) -> String {
+        keymap.display(self.action())
     }
 }
 
 /// Runs a layout chord, from the window or from the open Layouts popover.
 pub(crate) fn layout_chord(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    use cajonera_core::SplitAxis;
-    let Some(chord) = LayoutChord::from_event(ev) else {
+    let Some(chord) = chord_from_event(ev) else {
         return false;
     };
+    let Some(action) = state.keymap.resolve(chord) else {
+        return false;
+    };
+    let Some(layout) = LayoutChord::from_action(action) else {
+        return false;
+    };
+    run_layout_chord(state, layout, tx);
+    true
+}
+
+fn run_layout_chord(state: &mut AppState, chord: LayoutChord, tx: &mut Tx) {
+    use cajonera_core::SplitAxis;
     tx.animated();
     match chord {
         LayoutChord::SplitRight => {
@@ -1629,14 +1682,14 @@ pub(crate) fn layout_chord(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> 
     }
     state.shell.overlays.layouts_open = false;
     focus_file_view(state, tx);
-    true
 }
 
 /// Window shortcuts handled by the shell key layer.
 ///
-/// These are the bindings in docs/shortcuts.md that the chrome can serve today; the
-/// state methods own the behaviour, this only maps keys to them.
+/// Configurable bindings resolve through `state.keymap` (`[keymap.override]`);
+/// platform, hardware, home-page, and numeric tab bindings stay fixed.
 pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    use cajonera_core::config::ShortcutAction as SA;
     if shortcut_blocked(state) {
         return false;
     }
@@ -1671,160 +1724,37 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             _ => {}
         }
     }
-    // Before the Alt+arrow history bindings, which ignore Shift.
-    if layout_chord(state, ev, tx) || undo::shortcut(state, ev, tx) || home::shortcut(state, ev, tx)
-    {
+    if home::shortcut(state, ev, tx) {
         return true;
     }
+
+    // Configurable shortcuts resolved via the active keymap.
+    if let Some(chord) = chord_from_event(ev)
+        && let Some(action) = state.keymap.resolve(chord)
+    {
+        #[cfg(target_os = "macos")]
+        if action == SA::ToggleHidden && !state.keymap.is_overridden(SA::ToggleHidden) {
+            // Cmd+H hides the app on macOS unless explicitly rebound.
+            return false;
+        }
+        if action.def().requires_ops && !ops_allowed(state, tx) {
+            return false;
+        }
+        if matches!(action, SA::Undo | SA::Redo | SA::UndoHistory) && tx.text_focused() {
+            return false;
+        }
+        return run_shortcut_action(state, action, tx);
+    }
+
+    // Fixed hardware, context-menu, and numeric tab bindings.
     let mods = ev.mods;
     match &ev.key {
-        Key::Enter
-            if mods.alt && !mods.ctrl && !mods.cmd && !mods.shift && ops_allowed(state, tx) =>
-        {
-            run_menu_cmd(state, MenuCmd::Properties, tx);
-            true
-        }
-        Key::Function(1) => {
-            preferences::launch(state, tx, false);
-            true
-        }
-        Key::Command(',') if mods.cmd => {
-            preferences::launch(state, tx, true);
-            true
-        }
-        Key::Function(3) => {
-            tx.animated();
-            if mods.shift {
-                if state.workspace.toggle_orientation_active().is_some() {
-                    state.mark_session_dirty();
-                }
-            } else {
-                state.toggle_split();
-            }
-            focus_file_view(state, tx);
-            true
-        }
-        Key::Function(11) => {
-            state.shell.inspector_open = !state.shell.inspector_open;
-            true
-        }
-        Key::Command('c') if mods.cmd && mods.shift && ops_allowed(state, tx) => {
-            run_menu_cmd(state, MenuCmd::CopyPath, tx);
-            true
-        }
-        Key::Command('d') if mods.cmd && !mods.shift && ops_allowed(state, tx) => {
-            state.duplicate_selection();
-            true
-        }
-        Key::Command('r') if mods.cmd => {
-            state.reload();
-            true
-        }
-        Key::Home if mods.alt && mods.shift => {
-            state.go_home_page();
-            focus_file_view(state, tx);
-            true
-        }
-        Key::Home if mods.alt => {
-            if let (Some(pane), Some(home)) = (state.active_pane_id(), state.home.clone()) {
-                state.open_path(pane, home, true);
-            }
-            true
-        }
-        Key::Command(c @ '1'..='5') if mods.cmd && mods.shift => {
-            state.set_view_mode(toolbar::ViewMode::ALL[*c as usize - '1' as usize]);
-            focus_file_view(state, tx);
-            true
-        }
-        Key::Command(c @ ('+' | '=' | '-' | '0')) if mods.cmd && ops_allowed(state, tx) => {
-            match c {
-                '0' => crate::folder_views::reset_icon_size(state),
-                '-' => state.step_icon_size(-1),
-                _ => state.step_icon_size(1),
-            }
-            true
-        }
-        Key::Command('b') if mods.cmd && !mods.shift && !mods.alt => {
-            state.toggle_sidebar();
-            true
-        }
-        Key::Command('b') if mods.cmd && mods.alt && !mods.shift && ops_allowed(state, tx) => {
-            run_menu_cmd(state, MenuCmd::AddToDrawer, tx);
-            true
-        }
-        Key::Command('t') if mods.cmd && !mods.shift => {
-            state.new_tab();
-            focus_new_tab(state, tx);
-            true
-        }
-        Key::Command('w') if mods.cmd && mods.alt && !mods.shift => {
-            if state.reopen_closed_tab() {
-                focus_active_tab(state, tx);
-            }
-            true
-        }
-        Key::Command('w') if mods.cmd && !mods.shift && !mods.alt => {
-            if let Some(id) = state.shell.active_tab().map(|tab| tab.id.clone()) {
-                state.close_tab(id);
-                focus_active_tab(state, tx);
-            }
-            true
-        }
-        Key::Command('l') if mods.cmd => {
-            if state
-                .shell
-                .active_toolbar()
-                .is_some_and(|b| b.path.editing.is_none())
-            {
-                state.toggle_path_edit();
-            }
-            tx.focus_when_shown("path-field", true);
-            true
-        }
-        Key::Command('f') if mods.cmd && !mods.shift => {
-            tx.focus("toolbar/search", true);
-            true
-        }
-        Key::Tab if mods.cmd => {
-            cycle_tab(state, !mods.shift);
-            focus_active_tab(state, tx);
-            true
-        }
-        Key::Command(c @ '1'..='4') if mods.alt && !mods.cmd && !mods.ctrl && !mods.shift => {
-            if state.focus_pane_index(*c as usize - '1' as usize) {
-                tx.animated();
-                focus_file_view(state, tx);
-            }
-            true
-        }
-        Key::Text(text)
-            if mods.alt
-                && !mods.cmd
-                && !mods.ctrl
-                && !mods.shift
-                && matches!(text.as_str(), "1" | "2" | "3" | "4") =>
-        {
-            let index = text.as_bytes()[0] as usize - b'1' as usize;
-            if state.focus_pane_index(index) {
-                tx.animated();
-                focus_file_view(state, tx);
-            }
-            true
-        }
-        Key::Command(c @ '1'..='8') if mods.cmd => {
+        Key::Command(c @ '1'..='8') if mods.cmd && !mods.shift && !mods.alt => {
             activate_tab_index(state, *c as usize - '1' as usize, tx);
             true
         }
-        Key::Command('9') if mods.cmd => {
+        Key::Command('9') if mods.cmd && !mods.shift && !mods.alt => {
             activate_tab_index(state, usize::MAX, tx);
-            true
-        }
-        Key::Left if mods.alt => {
-            state.back();
-            true
-        }
-        Key::Right if mods.alt => {
-            state.forward();
             true
         }
         // Some mice (and browser keys on keyboards) send Back/Forward as
@@ -1835,82 +1765,6 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         }
         Key::BrowserForward => {
             state.forward();
-            true
-        }
-        Key::Up if mods.alt => {
-            state.up();
-            true
-        }
-        Key::Function(5) => {
-            state.reload();
-            true
-        }
-        Key::Command('c') if mods.cmd && !mods.shift && !mods.alt && ops_allowed(state, tx) => {
-            publish_files(state, tx, false);
-            true
-        }
-        Key::Command('x') if mods.cmd && !mods.shift && !mods.alt && ops_allowed(state, tx) => {
-            publish_files(state, tx, true);
-            true
-        }
-        Key::Command('v') if mods.cmd && !mods.shift && !mods.alt && ops_allowed(state, tx) => {
-            paste_files(state, tx);
-            true
-        }
-        #[cfg(not(target_os = "macos"))]
-        Key::Command('h') if mods.cmd && !mods.shift && ops_allowed(state, tx) => {
-            state.toggle_show_hidden();
-            true
-        }
-        Key::Command('s') if mods.cmd && mods.shift && !mods.alt && ops_allowed(state, tx) => {
-            let trigger = file_view_key(state);
-            open_folder_view_menu(state, None, trigger, tx);
-            true
-        }
-        Key::Command('f') if mods.cmd && mods.shift => {
-            // Same scope flag the toolbar chip shows; the core search always walks.
-            // With a query already typed, search recursively at once (as the
-            // chip does); otherwise the next Enter starts it.
-            state.recursive_search = true;
-            let query = state
-                .shell
-                .active_toolbar()
-                .map(|bar| bar.search.query.text.clone())
-                .unwrap_or_default();
-            if query.trim().is_empty() {
-                state.query_changed();
-            } else {
-                state.start_search(query);
-            }
-            tx.focus("toolbar/search", true);
-            true
-        }
-        Key::Command('n') if mods.cmd && mods.shift => {
-            open_name_dialog(state, NameKind::NewFolder, tx);
-            true
-        }
-        Key::Command('n') if mods.cmd && mods.alt => {
-            open_name_dialog(state, NameKind::NewFile, tx);
-            true
-        }
-        Key::Function(2) if ops_allowed(state, tx) => {
-            open_rename_dialog(state, tx);
-            true
-        }
-        Key::Function(4) => {
-            open_terminal(state);
-            true
-        }
-        Key::Delete if mods.cmd && mods.shift && ops_allowed(state, tx) => {
-            trash::open(state);
-            true
-        }
-        Key::Delete if mods.shift && !mods.cmd && ops_allowed(state, tx) => {
-            request_delete(state);
-            true
-        }
-        Key::Delete if ops_allowed(state, tx) => {
-            state.trash_selection();
             true
         }
         // The command bar has a menu of its own, which the focused button opens.
@@ -1926,6 +1780,175 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         }
         _ => false,
     }
+}
+
+fn run_shortcut_action(
+    state: &mut AppState,
+    action: cajonera_core::config::ShortcutAction,
+    tx: &mut Tx,
+) -> bool {
+    use cajonera_core::UndoDirection;
+    use cajonera_core::config::ShortcutAction as SA;
+
+    if let Some(layout) = LayoutChord::from_action(action) {
+        run_layout_chord(state, layout, tx);
+        return true;
+    }
+
+    match action {
+        SA::Back => state.back(),
+        SA::Forward => state.forward(),
+        SA::Up => state.up(),
+        SA::Home => {
+            if let (Some(pane), Some(home)) = (state.active_pane_id(), state.home.clone()) {
+                state.open_path(pane, home, true);
+            }
+        }
+        SA::HomePage => {
+            state.go_home_page();
+            focus_file_view(state, tx);
+        }
+        SA::Reload => state.reload(),
+        SA::EditLocation => {
+            if state
+                .shell
+                .active_toolbar()
+                .is_some_and(|b| b.path.editing.is_none())
+            {
+                state.toggle_path_edit();
+            }
+            tx.focus_when_shown("path-field", true);
+        }
+        SA::Search => {
+            tx.focus("toolbar/search", true);
+        }
+        SA::SearchRecursive => {
+            state.recursive_search = true;
+            let query = state
+                .shell
+                .active_toolbar()
+                .map(|bar| bar.search.query.text.clone())
+                .unwrap_or_default();
+            if query.trim().is_empty() {
+                state.query_changed();
+            } else {
+                state.start_search(query);
+            }
+            tx.focus("toolbar/search", true);
+        }
+        SA::Copy => publish_files(state, tx, false),
+        SA::Cut => publish_files(state, tx, true),
+        SA::Paste => paste_files(state, tx),
+        SA::Duplicate => {
+            state.duplicate_selection();
+        }
+        SA::CopyPath => run_menu_cmd(state, MenuCmd::CopyPath, tx),
+        SA::Rename => open_rename_dialog(state, tx),
+        SA::NewFolder => open_name_dialog(state, NameKind::NewFolder, tx),
+        SA::NewFile => open_name_dialog(state, NameKind::NewFile, tx),
+        SA::Trash => {
+            state.trash_selection();
+        }
+        SA::Delete => request_delete(state),
+        SA::Properties => run_menu_cmd(state, MenuCmd::Properties, tx),
+        SA::OpenTerminal => open_terminal(state),
+        SA::AddToDrawer => run_menu_cmd(state, MenuCmd::AddToDrawer, tx),
+        SA::Undo => undo::run(state, UndoDirection::Undo),
+        SA::Redo => undo::run(state, UndoDirection::Redo),
+        SA::UndoHistory => undo::open(state, tx),
+        SA::OpenTrash => trash::open(state),
+        SA::ToggleHidden => state.toggle_show_hidden(),
+        SA::ToggleSidebar => state.toggle_sidebar(),
+        SA::TogglePreview => {
+            state.shell.inspector_open = !state.shell.inspector_open;
+        }
+        SA::FolderViewMenu => {
+            let trigger = file_view_key(state);
+            open_folder_view_menu(state, None, trigger, tx);
+        }
+        SA::ViewDetails => {
+            state.set_view_mode(toolbar::ViewMode::Details);
+            focus_file_view(state, tx);
+        }
+        SA::ViewList => {
+            state.set_view_mode(toolbar::ViewMode::List);
+            focus_file_view(state, tx);
+        }
+        SA::ViewIcons => {
+            state.set_view_mode(toolbar::ViewMode::Icons);
+            focus_file_view(state, tx);
+        }
+        SA::ViewColumns => {
+            state.set_view_mode(toolbar::ViewMode::Columns);
+            focus_file_view(state, tx);
+        }
+        SA::ViewPhotos => {
+            state.set_view_mode(toolbar::ViewMode::Photos);
+            focus_file_view(state, tx);
+        }
+        SA::ZoomIn => state.step_icon_size(1),
+        SA::ZoomOut => state.step_icon_size(-1),
+        SA::ZoomReset => crate::folder_views::reset_icon_size(state),
+        SA::Settings => preferences::launch(state, tx, true),
+        SA::Shortcuts => preferences::launch(state, tx, false),
+        SA::NewTab => {
+            state.new_tab();
+            focus_new_tab(state, tx);
+        }
+        SA::CloseTab => {
+            if let Some(id) = state.shell.active_tab().map(|tab| tab.id.clone()) {
+                state.close_tab(id);
+                focus_active_tab(state, tx);
+            }
+        }
+        SA::ReopenTab => {
+            if state.reopen_closed_tab() {
+                focus_active_tab(state, tx);
+            }
+        }
+        SA::NextTab => {
+            cycle_tab(state, true);
+            focus_active_tab(state, tx);
+        }
+        SA::PrevTab => {
+            cycle_tab(state, false);
+            focus_active_tab(state, tx);
+        }
+        SA::ToggleSplit => {
+            tx.animated();
+            state.toggle_split();
+            focus_file_view(state, tx);
+        }
+        SA::ToggleSplitOrientation => {
+            tx.animated();
+            if state.workspace.toggle_orientation_active().is_some() {
+                state.mark_session_dirty();
+            }
+            focus_file_view(state, tx);
+        }
+        SA::FocusPane1 | SA::FocusPane2 | SA::FocusPane3 | SA::FocusPane4 => {
+            let index = match action {
+                SA::FocusPane1 => 0,
+                SA::FocusPane2 => 1,
+                SA::FocusPane3 => 2,
+                SA::FocusPane4 => 3,
+                _ => unreachable!(),
+            };
+            if state.focus_pane_index(index) {
+                tx.animated();
+                focus_file_view(state, tx);
+            }
+        }
+        SA::SplitRight
+        | SA::SplitDown
+        | SA::ClosePane
+        | SA::PresetSingle
+        | SA::PresetDualVertical
+        | SA::PresetDualHorizontal
+        | SA::PresetThree
+        | SA::PresetQuad => unreachable!("handled above"),
+    }
+    true
 }
 
 /// Move to the next or previous tab in the workspace.

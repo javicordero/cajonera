@@ -12,7 +12,6 @@ use cajonera_core::{
 use rune::{ScrollSpec, col, el, row};
 use rune_kit::ScrollBar as _;
 
-use super::keys::ops_allowed;
 use super::layout::text_button;
 use super::*;
 
@@ -116,36 +115,20 @@ enum Chord {
     History,
 }
 
-fn chord(ev: &KeyEvent) -> Option<Chord> {
-    if ev.key != Key::Command('z') || !ev.mods.cmd {
-        return None;
+fn chord(s: &AppState, ev: &KeyEvent) -> Option<Chord> {
+    use cajonera_core::config::ShortcutAction as SA;
+    let pressed = super::keys::chord_from_event(ev)?;
+    match s.keymap.resolve(pressed)? {
+        SA::Undo => Some(Chord::Run(UndoDirection::Undo)),
+        SA::Redo => Some(Chord::Run(UndoDirection::Redo)),
+        SA::UndoHistory => Some(Chord::History),
+        _ => None,
     }
-    match (ev.mods.shift, ev.mods.alt) {
-        (false, false) => Some(Chord::Run(UndoDirection::Undo)),
-        (true, false) => Some(Chord::Run(UndoDirection::Redo)),
-        (false, true) => Some(Chord::History),
-        (true, true) => None,
-    }
-}
-
-/// The window shortcuts. A focused text field keeps its own undo, even with nothing to undo.
-pub(super) fn shortcut(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let Some(chord) = chord(ev) else {
-        return false;
-    };
-    if tx.text_focused() || !ops_allowed(s, tx) {
-        return false;
-    }
-    match chord {
-        Chord::Run(direction) => run(s, direction),
-        Chord::History => open(s, tx),
-    }
-    true
 }
 
 /// The same shortcuts inside the panel: a modal silences the window's.
 fn panel_shortcut(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    match chord(ev) {
+    match chord(s, ev) {
         Some(Chord::Run(direction)) => run(s, direction),
         Some(Chord::History) => close(s, tx),
         None => return false,

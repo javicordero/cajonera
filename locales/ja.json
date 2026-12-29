@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "フォルダー: {{name}}",
   "settings.new_tab.home": "ホーム",
   "settings.recent_files": "ホームの最近使ったファイル",
-  "settings.recent_files.clear": "消去"
+  "settings.recent_files.clear": "消去",
+  "panes.toggle_orientation": "分割の向きを切り替え",
+  "shortcuts.group.navigation": "ナビゲーション",
+  "shortcuts.group.files": "ファイルと編集",
+  "shortcuts.group.view": "表示とインターフェース",
+  "shortcuts.group.tabs": "タブ",
+  "shortcuts.group.panes": "ペインとレイアウト",
+  "shortcuts.search_placeholder": "ショートカットを絞り込み…",
+  "shortcuts.press_keys": "キーを押してください…",
+  "shortcuts.reset": "リセット",
+  "shortcuts.reset_all": "すべてリセット",
+  "shortcuts.conflict": "「{{action}}」で既に使用されています",
+  "shortcuts.hint": "ショートカットをクリックして新しいキーを押してください。Esc でキャンセルします。",
+  "shortcuts.no_matches": "「{{query}}」に一致するショートカットはありません。",
+  "shortcuts.customize": "カスタマイズ…"
 }

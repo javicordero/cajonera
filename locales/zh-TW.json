@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "資料夾：{{name}}",
   "settings.new_tab.home": "首頁",
   "settings.recent_files": "首頁上的最近檔案",
-  "settings.recent_files.clear": "清除"
+  "settings.recent_files.clear": "清除",
+  "panes.toggle_orientation": "切換分割方向",
+  "shortcuts.group.navigation": "導覽",
+  "shortcuts.group.files": "檔案與編輯",
+  "shortcuts.group.view": "檢視與介面",
+  "shortcuts.group.tabs": "分頁",
+  "shortcuts.group.panes": "窗格與版面",
+  "shortcuts.search_placeholder": "篩選快捷鍵…",
+  "shortcuts.press_keys": "請按下按鍵…",
+  "shortcuts.reset": "重設",
+  "shortcuts.reset_all": "全部重設",
+  "shortcuts.conflict": "已被「{{action}}」使用",
+  "shortcuts.hint": "點擊快捷鍵並按下新的組合鍵。按 Esc 取消。",
+  "shortcuts.no_matches": "沒有符合「{{query}}」的快捷鍵。",
+  "shortcuts.customize": "自訂…"
 }

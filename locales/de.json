@@ -999,5 +999,19 @@
   "settings.new_tab.folder_named": "Ordner: {{name}}",
   "settings.new_tab.home": "Die Startseite",
   "settings.recent_files": "Zuletzt verwendete Dateien der Startseite",
-  "settings.recent_files.clear": "Löschen"
+  "settings.recent_files.clear": "Löschen",
+  "panes.toggle_orientation": "Teilungsausrichtung wechseln",
+  "shortcuts.group.navigation": "Navigation",
+  "shortcuts.group.files": "Dateien & Bearbeitung",
+  "shortcuts.group.view": "Ansicht & Oberfläche",
+  "shortcuts.group.tabs": "Tabs",
+  "shortcuts.group.panes": "Bereiche & Layouts",
+  "shortcuts.search_placeholder": "Tastenkürzel filtern…",
+  "shortcuts.press_keys": "Tasten drücken…",
+  "shortcuts.reset": "Zurücksetzen",
+  "shortcuts.reset_all": "Alle zurücksetzen",
+  "shortcuts.conflict": "Bereits belegt durch „{{action}}“",
+  "shortcuts.hint": "Klicken Sie auf ein Tastenkürzel und drücken Sie die neue Kombination. Esc bricht ab.",
+  "shortcuts.no_matches": "Keine Tastenkürzel für „{{query}}“.",
+  "shortcuts.customize": "Anpassen…"
 }
