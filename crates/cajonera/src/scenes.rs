@@ -145,6 +145,14 @@ pub const ALL: &[Scene] = &[
     ("context-menu-empty", |s| {
         context_menu(s, Appearance::Dark, "zzz")
     }),
+    ("quick-look-markdown", |s| {
+        quick_look_markdown(s, Appearance::Dark)
+    }),
+    ("quick-look-markdown-light", |s| {
+        quick_look_markdown(s, Appearance::Light)
+    }),
+    ("quick-look-archive", quick_look_archive),
+    ("quick-look-font", quick_look_font),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -1970,6 +1978,222 @@ fn quick_open_light(state: &mut AppState) {
 
 fn quick_open_empty(state: &mut AppState) {
     quick_open_with(state, Appearance::Dark, false);
+}
+
+fn quick_look_markdown(state: &mut AppState, appearance: Appearance) {
+    let root = fixture("quick-look-md");
+    reset(state, &root, appearance);
+    let md_path = root.join("release-notes.md");
+    let zip_path = root.join("cajonera-0.8.0.zip");
+    let font_path = root.join("Inter-Regular.ttf");
+    mount(
+        state,
+        vec![
+            entry(1, md_path.clone(), EntryKind::File, Some(2_480)),
+            entry(2, zip_path, EntryKind::File, Some(1_842_000)),
+            entry(3, font_path, EntryKind::File, Some(312_400)),
+        ],
+        ListingState::Complete,
+        None,
+    );
+    state
+        .files_pane_mut()
+        .files_mut()
+        .selection
+        .select_only(&md_path);
+    let generation = state
+        .workspace
+        .active_pane()
+        .map(|p| p.dir.generation)
+        .unwrap_or(cajonera_core::Generation(0));
+    let doc = cajonera_core::preview::parse_markdown(
+        "# Cajonera 0.8 — Rich Quick Look\n\n\
+         Preview **Markdown**, *archive trees*, and `font specimens` right inside Quick Look.\n\n\
+         ## Checklist\n\n\
+         - [x] Headings, bold, italic, and `inline code`\n\
+         - [x] Virtualized archive tree for `.zip`, `.tar.gz`, `.7z`\n\
+         - [ ] Next: custom syntax themes\n\n\
+         > Every preview runs off the UI thread and cancels immediately when switching files.\n\n\
+         | Format | Extensions | Limit |\n\
+         | :--- | :---: | ---: |\n\
+         | Markdown | `.md`, `.markdown` | 1 MiB |\n\
+         | Archives | `.zip`, `.tar.*`, `.7z` | 5,000 entries |\n\
+         | Fonts | `.ttf`, `.otf`, `.woff` | 64 MiB |\n\n\
+         ```rust\n\
+         let doc = parse_markdown(\"# Hello Cajonera\");\n\
+         ```\n",
+    );
+    state.quick_preview = Some(md_path.clone());
+    state.preview = crate::preview::Preview::seed_rich(
+        generation,
+        md_path,
+        None,
+        crate::preview::PreviewContent::Markdown(doc),
+    );
+}
+
+fn quick_look_archive(state: &mut AppState) {
+    let root = fixture("quick-look-archive");
+    reset(state, &root, Appearance::Dark);
+    let zip_path = root.join("cajonera-0.8.0-src.zip");
+    mount(
+        state,
+        vec![
+            entry(1, root.join("README.md"), EntryKind::File, Some(4_120)),
+            entry(2, zip_path.clone(), EntryKind::File, Some(1_842_000)),
+        ],
+        ListingState::Complete,
+        None,
+    );
+    state
+        .files_pane_mut()
+        .files_mut()
+        .selection
+        .select_only(&zip_path);
+    let generation = state
+        .workspace
+        .active_pane()
+        .map(|p| p.dir.generation)
+        .unwrap_or(cajonera_core::Generation(0));
+    let listing = cajonera_core::preview::ArchiveListing {
+        format: "ZIP",
+        file_count: 8,
+        dir_count: 4,
+        total_uncompressed_bytes: 284_910,
+        truncated: false,
+        rows: vec![
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "crates".into(),
+                depth: 0,
+                is_dir: true,
+                size: 0,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "cajonera".into(),
+                depth: 1,
+                is_dir: true,
+                size: 0,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "Cargo.toml".into(),
+                depth: 2,
+                is_dir: false,
+                size: 2_310,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "src".into(),
+                depth: 2,
+                is_dir: true,
+                size: 0,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "main.rs".into(),
+                depth: 3,
+                is_dir: false,
+                size: 11_420,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "preview.rs".into(),
+                depth: 3,
+                is_dir: false,
+                size: 9_840,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "cajonera-core".into(),
+                depth: 1,
+                is_dir: true,
+                size: 0,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "lib.rs".into(),
+                depth: 2,
+                is_dir: false,
+                size: 1_540,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "markdown.rs".into(),
+                depth: 2,
+                is_dir: false,
+                size: 14_200,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "archive.rs".into(),
+                depth: 2,
+                is_dir: false,
+                size: 16_800,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "Cargo.toml".into(),
+                depth: 0,
+                is_dir: false,
+                size: 3_900,
+            },
+            cajonera_core::preview::ArchiveTreeRow {
+                name: "README.md".into(),
+                depth: 0,
+                is_dir: false,
+                size: 224_900,
+            },
+        ],
+    };
+    state.quick_preview = Some(zip_path.clone());
+    state.preview = crate::preview::Preview::seed_rich(
+        generation,
+        zip_path,
+        None,
+        crate::preview::PreviewContent::Archive(listing),
+    );
+}
+
+fn quick_look_font(state: &mut AppState) {
+    let root = fixture("quick-look-font");
+    reset(state, &root, Appearance::Dark);
+    let font_path = root.join("SegoeUI.ttf");
+    mount(
+        state,
+        vec![entry(1, font_path.clone(), EntryKind::File, Some(945_200))],
+        ListingState::Complete,
+        None,
+    );
+    state
+        .files_pane_mut()
+        .files_mut()
+        .selection
+        .select_only(&font_path);
+    let generation = state
+        .workspace
+        .active_pane()
+        .map(|p| p.dir.generation)
+        .unwrap_or(cajonera_core::Generation(0));
+    state.quick_preview = Some(font_path.clone());
+    let look = crate::preview::FontLook::of(state, 1.0);
+    let options = look.options();
+    let system_font = [
+        "C:\\Windows\\Fonts\\segoeui.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .find(|p| p.is_file());
+    if let Some(src) = system_font
+        && let Ok(spec) = cajonera_core::preview::render_font_specimen(
+            &src,
+            options.font_width,
+            options.font_scale,
+            options.font_colors,
+            &cajonera_core::CancelToken::default(),
+        )
+    {
+        state.preview = crate::preview::Preview::seed_rich(
+            generation,
+            font_path,
+            Some(look),
+            crate::preview::PreviewContent::Font(spec.into()),
+        );
+    }
 }
 
 #[cfg(test)]

@@ -49,6 +49,13 @@ ttf-parser.workspace = true
 flate2.workspace = true
 zip.workspace = true
 
+# preview: archive listings, WOFF2 and shaped font samples
+harfrust.workspace = true
+lzma-rust2.workspace = true
+ruzstd.workspace = true
+sevenz-rust2.workspace = true
+wuff.workspace = true
+
 # config / session / state: XDG paths, TOML config, JSON session
 directories.workspace = true
 serde_json.workspace = true
@@ -85,6 +92,9 @@ open.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+# Encoders, to write the archives the preview tests read.
+lzma-rust2 = { workspace = true, features = ["encoder"] }
+sevenz-rust2 = { workspace = true, features = ["compress"] }
 
 [lints]
 workspace = true

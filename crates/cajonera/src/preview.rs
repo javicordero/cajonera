@@ -1,31 +1,170 @@
-//! One bounded read at a time; a new selection supersedes the previous result.
+//! One bounded preview read at a time; a new selection cancels and supersedes the previous job.
 use crate::{
     i18n::{t, t_args},
     state::AppState,
+    views::files::format_size,
 };
-use cajonera_core::{EntryKind, FileEntry, Generation, ThumbClass};
+use cajonera_core::{
+    CancelToken, EntryKind, FileEntry, Generation, ThumbClass,
+    preview::{
+        ArchiveListing, FontSampleColors, FontSampleSize, FontSpecimen, MarkdownDoc, PreviewError,
+        RichPreview, RichPreviewKind, RichPreviewOptions, load_rich_preview,
+    },
+};
 use std::{
     io::Read,
     path::{Path, PathBuf},
 };
 
 const LIMIT: usize = 8192;
-type Content = Result<Option<String>, String>;
+
+/// One rasterized specimen line converted to GPU-ready `rune::Pixels`.
+#[derive(Clone)]
+pub struct RenderedFontLine {
+    pub kind: FontSampleSize,
+    pub size_pt: u16,
+    /// Drawn size, in points.
+    pub width: f32,
+    pub height: f32,
+    pub pixels: rune::Pixels,
+}
+
+/// Font specimen metadata paired with ready-to-paint `rune::Pixels` strips.
+#[derive(Clone)]
+pub struct RenderedFontSpecimen {
+    pub family: String,
+    pub subfamily: Option<String>,
+    pub format: &'static str,
+    pub glyph_count: u16,
+    pub lines: Vec<RenderedFontLine>,
+}
+
+impl From<FontSpecimen> for RenderedFontSpecimen {
+    fn from(spec: FontSpecimen) -> Self {
+        let lines = spec
+            .lines
+            .into_iter()
+            .map(|line| RenderedFontLine {
+                kind: line.kind,
+                size_pt: line.size_pt,
+                width: line.width as f32 / spec.scale,
+                height: line.height as f32 / spec.scale,
+                pixels: rune::Pixels::from_rgba(line.width, line.height, line.rgba),
+            })
+            .collect();
+        Self {
+            family: spec.family,
+            subfamily: spec.subfamily,
+            format: spec.format,
+            glyph_count: spec.glyph_count,
+            lines,
+        }
+    }
+}
+
+/// Loaded preview payload held in UI state.
+#[derive(Clone)]
+pub enum PreviewContent {
+    Text(String),
+    Markdown(MarkdownDoc),
+    Archive(ArchiveListing),
+    Font(RenderedFontSpecimen),
+}
+
+/// Worker result before GPU pixel wrapping.
+enum WorkerOutcome {
+    Text(Option<String>),
+    Rich(Option<RichPreview>),
+}
+
+type WorkerResult = Result<WorkerOutcome, PreviewError>;
+
+/// Resolved preview state for the currently selected file.
+#[derive(Clone)]
+pub enum PreviewOutcome {
+    Ready(PreviewContent),
+    TooLarge(u64),
+    Unavailable,
+    Error(String),
+}
+
+impl PreviewOutcome {
+    fn from_worker(result: WorkerResult) -> Self {
+        match result {
+            Ok(WorkerOutcome::Text(Some(text))) => Self::Ready(PreviewContent::Text(text)),
+            Ok(WorkerOutcome::Text(None)) | Ok(WorkerOutcome::Rich(None)) => Self::Unavailable,
+            Ok(WorkerOutcome::Rich(Some(RichPreview::Markdown(doc)))) => {
+                Self::Ready(PreviewContent::Markdown(doc))
+            }
+            Ok(WorkerOutcome::Rich(Some(RichPreview::Archive(listing)))) => {
+                Self::Ready(PreviewContent::Archive(listing))
+            }
+            Ok(WorkerOutcome::Rich(Some(RichPreview::Font(specimen)))) => {
+                Self::Ready(PreviewContent::Font(specimen.into()))
+            }
+            Err(PreviewError::TooLarge(size)) => Self::TooLarge(size),
+            Err(PreviewError::Unavailable | PreviewError::Cancelled) => Self::Unavailable,
+            Err(PreviewError::Failed(msg)) => Self::Error(msg),
+        }
+    }
+}
+
+/// What a font sample was drawn for: a change in any of it draws the sample again.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct FontLook {
+    ink: [u8; 4],
+    width: u32,
+    scale: f32,
+}
+
+impl FontLook {
+    pub(crate) fn of(state: &AppState, scale: f32) -> Self {
+        /// Resizing the panel draws again only once per step.
+        const STEP: u32 = 40;
+        let ink = state.appearance().palette().text_primary;
+        let width = if state.quick_preview.is_some() {
+            676
+        } else {
+            let inner = (state.shell.inspector_width - 44.0).max(0.0) as u32;
+            (inner / STEP * STEP).max(200)
+        };
+        Self {
+            ink: [ink.r, ink.g, ink.b, 255],
+            width,
+            scale,
+        }
+    }
+
+    pub(crate) fn options(self) -> RichPreviewOptions {
+        RichPreviewOptions {
+            font_colors: FontSampleColors { ink: self.ink },
+            font_width: self.width,
+            font_scale: self.scale,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct TargetKey {
+    generation: Generation,
+    path: PathBuf,
+    font: Option<FontLook>,
+}
 
 #[derive(Default)]
 pub struct Preview {
-    target: Option<(Generation, PathBuf)>,
-    pending: Option<rune::task::Reply<Content>>,
-    result: Option<Content>,
+    target: Option<TargetKey>,
+    pending: Option<rune::task::Reply<WorkerResult>>,
+    result: Option<PreviewOutcome>,
+    /// When true, Markdown previews show raw source text instead of formatted blocks.
+    markdown_raw: bool,
     /// Panel-sized rendition requested for the inspector image: the inspector
     /// draws the file-view thumbnail across the panel width, so the rendition
     /// class comes from the panel width and scale (see poll).
     image_request: Option<(Generation, PathBuf, ThumbClass)>,
-    #[cfg(target_os = "linux")]
-    cancel: Option<cajonera_core::CancelToken>,
+    cancel: Option<CancelToken>,
 }
 
-#[cfg(target_os = "linux")]
 impl Drop for Preview {
     fn drop(&mut self) {
         if let Some(token) = self.cancel.take() {
@@ -34,7 +173,7 @@ impl Drop for Preview {
     }
 }
 
-pub(crate) fn read_text(path: &Path) -> Content {
+pub(crate) fn read_text(path: &Path) -> Result<Option<String>, String> {
     let read = || -> std::io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         let metadata = std::fs::symlink_metadata(path)?;
@@ -69,23 +208,83 @@ impl Preview {
     #[cfg(test)]
     pub(crate) fn with_text(path: PathBuf, text: String) -> Self {
         Self {
-            target: Some((Generation(0), path)),
-            result: Some(Ok(Some(text))),
+            target: Some(TargetKey {
+                generation: Generation(0),
+                path,
+                font: None,
+            }),
+            result: Some(PreviewOutcome::Ready(PreviewContent::Text(text))),
             pending: None,
+            markdown_raw: false,
             image_request: None,
-            #[cfg(target_os = "linux")]
             cancel: None,
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_content(path: PathBuf, content: PreviewContent) -> Self {
+        Self::seed_rich(Generation(0), path, None, content)
+    }
+
+    pub(crate) fn seed_rich(
+        generation: Generation,
+        path: PathBuf,
+        font: Option<FontLook>,
+        content: PreviewContent,
+    ) -> Self {
+        Self {
+            target: Some(TargetKey {
+                generation,
+                path,
+                font,
+            }),
+            result: Some(PreviewOutcome::Ready(content)),
+            pending: None,
+            markdown_raw: false,
+            image_request: None,
+            cancel: None,
+        }
+    }
+
+    /// Whether Markdown previews currently show raw plain text instead of formatted blocks.
+    pub fn markdown_raw(&self) -> bool {
+        self.markdown_raw
+    }
+
+    /// Toggles between rendered Markdown and raw plain-text source.
+    pub fn toggle_markdown_raw(&mut self) {
+        self.markdown_raw = !self.markdown_raw;
+    }
+
+    /// Returns the loaded outcome for `entry`, or `None` if it is still loading or for another file.
+    pub fn outcome_for(&self, entry: &FileEntry) -> Option<&PreviewOutcome> {
+        if self.target.as_ref()?.path != entry.path {
+            return None;
+        }
+        self.result.as_ref()
+    }
+
+    /// Whether a preview request is currently in flight for `entry`.
+    pub fn is_loading(&self, entry: &FileEntry) -> bool {
+        self.target.as_ref().is_some_and(|t| t.path == entry.path) && self.result.is_none()
+    }
+
+    /// Plain-text fallback representation (used by Columns view and plain-text files).
     pub fn text_for(&self, entry: &FileEntry) -> Option<String> {
-        if self.target.as_ref()?.1 != entry.path {
+        if self.target.as_ref()?.path != entry.path {
             return None;
         }
         Some(match &self.result {
-            Some(Ok(Some(text))) => text.clone(),
-            Some(Ok(None)) => t("preview.unavailable"),
-            Some(Err(error)) => t_args("preview.error", &[("error", error.clone())]),
+            Some(PreviewOutcome::Ready(PreviewContent::Text(text))) => text.clone(),
+            Some(PreviewOutcome::Ready(PreviewContent::Markdown(doc))) => doc.raw.clone(),
+            Some(PreviewOutcome::Ready(_)) => return None,
+            Some(PreviewOutcome::TooLarge(size)) => {
+                t_args("preview.too_large", &[("size", format_size(Some(*size)))])
+            }
+            Some(PreviewOutcome::Unavailable) => t("preview.unavailable"),
+            Some(PreviewOutcome::Error(error)) => {
+                t_args("preview.error", &[("error", error.clone())])
+            }
             None => t("common.loading"),
         })
     }
@@ -100,9 +299,18 @@ impl Preview {
     pub fn note_image_request(&mut self, generation: Generation, path: PathBuf, class: ThumbClass) {
         self.image_request = Some((generation, path, class));
     }
+
+    fn clear_active(&mut self) {
+        if let Some(token) = self.cancel.take() {
+            token.cancel();
+        }
+        self.target = None;
+        self.pending = None;
+        self.result = None;
+    }
 }
 
-pub fn poll(state: &mut AppState, visible: bool) -> bool {
+pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
     if let Some(path) = &state.quick_preview
         && state
             .selected_entry()
@@ -115,69 +323,87 @@ pub fn poll(state: &mut AppState, visible: bool) -> bool {
         && !state.shell.inspector_open
         && crate::columns::preview_width(state).is_none()
     {
-        state.preview = Preview::default();
-        return false;
+        let had = state.preview.target.is_some() || state.preview.pending.is_some();
+        state.preview.clear_active();
+        state.preview.image_request = None;
+        return had;
     }
     if !visible {
         return false;
     }
-    let current = state
-        .selected_entry()
-        .filter(|e| e.kind == EntryKind::File && !crate::views::files::has_thumbnail(e));
+
+    let look = FontLook::of(state, scale);
+    let current = state.selected_entry().filter(|e| {
+        e.kind == EntryKind::File
+            && (RichPreviewKind::of(&e.path).is_some() || !crate::views::files::has_thumbnail(e))
+    });
     let generation = state.workspace.active_pane().map(|p| p.dir.generation);
-    let same = match (current, &state.preview.target) {
-        (Some(entry), Some((g, path))) => Some(*g) == generation && entry.path == *path,
-        (None, None) => true,
-        _ => false,
-    };
-    let target = if same {
-        None
-    } else {
-        current.zip(generation).map(|(e, g)| (g, e.path.clone()))
-    };
-    #[cfg(target_os = "linux")]
+    let desired = current.zip(generation).map(|(entry, generation)| {
+        let font =
+            (RichPreviewKind::of(&entry.path) == Some(RichPreviewKind::Font)).then_some(look);
+        TargetKey {
+            generation,
+            path: entry.path.clone(),
+            font,
+        }
+    });
+
+    let same = desired == state.preview.target;
     if !same && state.preview.pending.is_some() {
+        // Cancel the superseded job immediately so rapid file switching never stalls.
         if let Some(token) = state.preview.cancel.take() {
             token.cancel();
         }
+        state.preview.pending = None;
         state.preview.target = None;
     }
+
     if let Some(task) = &mut state.preview.pending {
         let Some(result) = task.take() else {
             return false;
         };
         state.preview.pending = None;
         if same {
-            state.preview.result = Some(result.unwrap_or_else(|e| Err(e.to_string())));
+            let outcome = match result {
+                Ok(worker_result) => PreviewOutcome::from_worker(worker_result),
+                Err(error) => PreviewOutcome::Error(error.to_string()),
+            };
+            state.preview.result = Some(outcome);
             return true;
         }
     } else if same {
         return false;
     }
-    let Some((generation, path)) = target else {
-        state.preview = Preview::default();
+
+    let Some(target) = desired else {
+        state.preview.clear_active();
         return true;
     };
-    state.preview.target = Some((generation, path.clone()));
+
+    let path = target.path.clone();
+    let rich_kind = RichPreviewKind::of(&path);
+    let options = look.options();
+
+    state.preview.target = Some(target);
     state.preview.result = None;
-    #[cfg(target_os = "linux")]
-    let cancel = {
-        let token = cajonera_core::CancelToken::default();
-        state.preview.cancel = Some(token.clone());
-        token
-    };
+    let cancel = CancelToken::default();
+    state.preview.cancel = Some(cancel.clone());
+
     match rune::task::spawn_reply("file-preview", state.wake.clone(), move || {
-        #[cfg(target_os = "linux")]
-        {
-            crate::preview_worker::text(&path, &cancel)
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            read_text(&path)
+        if rich_kind.is_some() {
+            load_rich_preview(&path, &options, &cancel).map(WorkerOutcome::Rich)
+        } else {
+            #[cfg(target_os = "linux")]
+            let text_res = crate::preview_worker::text(&path, &cancel);
+            #[cfg(not(target_os = "linux"))]
+            let text_res = read_text(&path);
+            text_res
+                .map(WorkerOutcome::Text)
+                .map_err(PreviewError::Failed)
         }
     }) {
         Ok(task) => state.preview.pending = Some(task),
-        Err(error) => state.preview.result = Some(Err(error.to_string())),
+        Err(error) => state.preview.result = Some(PreviewOutcome::Error(error.to_string())),
     }
     true
 }
