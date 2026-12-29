@@ -57,7 +57,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::clean::poll(state);
     changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::home::poll(state, tx);
-    crate::views::shell::quick_open::poll(state, tx);
+    crate::views::shell::quick_open::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::views::shell::preferences::settle_default_file_manager(state);
     changed |= crate::views::shell::preferences::settle_termfilechooser(state);
