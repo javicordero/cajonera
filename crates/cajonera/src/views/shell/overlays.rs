@@ -645,11 +645,21 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
     let p = appearance.palette();
     let danger = matches!(
         dialog.action,
-        ConfirmCmd::DeleteSelection | ConfirmCmd::DeleteSidebarSection
+        ConfirmCmd::DeleteSelection
+            | ConfirmCmd::DeleteSidebarSection
+            | ConfirmCmd::PickerOverwrite
     );
     let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
+        let was_picker = s
+            .shell
+            .overlays
+            .confirm
+            .as_ref()
+            .is_some_and(|d| d.action == ConfirmCmd::PickerOverwrite);
         s.shell.overlays.confirm = None;
-        if s.clean.open {
+        if was_picker {
+            tx.focus_when_shown(crate::picker::SAVE_NAME_KEY, true);
+        } else if s.clean.open {
             super::clean::disk_usage::focus(tx);
         } else {
             focus_file_view(s, tx);
@@ -683,6 +693,12 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
                     if let Some(raw) = dialog.arg.as_deref() {
                         super::sidebar_sections::delete_section(s, raw);
                     }
+                }
+                ConfirmCmd::PickerOverwrite => {
+                    if let Some(target) = dialog.targets.into_iter().next() {
+                        crate::picker::confirm_overwrite(s, target);
+                    }
+                    return;
                 }
                 ConfirmCmd::None => {}
             }

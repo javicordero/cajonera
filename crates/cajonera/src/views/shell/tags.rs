@@ -399,7 +399,7 @@ fn persist_recents(s: &mut AppState) {
         other.tags.recents = recents;
         rebuild_sections(other);
     });
-    if let Some(paths) = &s.paths {
+    if let Some(paths) = s.history_paths() {
         let store = RecentsStore::new(paths.recents_file());
         if let Err(err) = store.save(&s.tags.recents) {
             s.push_toast(ToastLevel::Error, err);

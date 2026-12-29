@@ -416,6 +416,9 @@ pub struct AppState {
     pub wake: Option<rune::Waker>,
     pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
     pub default_file_manager: crate::views::shell::preferences::DefaultFileManagerUi,
+    pub termfilechooser: crate::views::shell::preferences::TermFileChooserUi,
+    /// Active `--pick` file-picker session, when launched as a dedicated picker window.
+    pub picker: Option<crate::picker::PickerState>,
     pub preview: crate::preview::Preview,
     pub quick_preview: Option<PathBuf>,
     /// In-app file drag payload and spring-loaded folder cascade.
@@ -800,10 +803,24 @@ impl AppState {
         self.workspace.active_pane().map(|pane| pane.id)
     }
 
+    /// Whether this window is running in `--pick` file-picker mode.
+    pub fn is_picker(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    /// Where browsing itself is remembered (recents, folder views): nowhere in a picker,
+    /// which must leave the user's own state as it found it.
+    pub fn history_paths(&self) -> Option<&cajonera_core::config::Paths> {
+        self.paths.as_ref().filter(|_| !self.is_picker())
+    }
+
     /// Title Rune shows for this window (title bar, Alt-Tab, taskbar): the
     /// active pane's folder plus the product name. Search mode does not
     /// change it, and with no folder it stays the plain product name.
     pub fn window_title(&self) -> String {
+        if let Some(picker) = &self.picker {
+            return format!("{} — Cajonera", picker.mode().window_title());
+        }
         self.workspace.active_pane().map_or_else(
             || "Cajonera".to_owned(),
             |pane| window_title_for(&pane.nav.current, self.home.as_deref()),
@@ -2721,12 +2738,15 @@ impl AppState {
     // ---- session --------------------------------------------------------------------
 
     pub fn mark_session_dirty(&mut self) {
+        if self.is_picker() {
+            return;
+        }
         self.session_dirty = true;
     }
 
     /// Hand the current workspace to the debounced saver; a no-op when nothing changed.
     pub fn schedule_session_save(&mut self) {
-        if !self.session_dirty {
+        if self.is_picker() || !self.session_dirty {
             return;
         }
         self.session_dirty = false;

@@ -40,6 +40,8 @@ pub struct ConfigFile {
     /// The loaded file could not be interpreted: back it up before the first save.
     preserve_original: bool,
     saved_revision: u64,
+    /// Saves only update memory; the file on disk is never written.
+    read_only: bool,
 }
 
 impl ConfigFile {
@@ -58,6 +60,7 @@ impl ConfigFile {
                     config: Config::default(),
                     issues: vec![issue],
                     saved_revision: 0,
+                    read_only: false,
                     last_saved: None,
                     last_saved_known: None,
                     preserve_original: true,
@@ -85,6 +88,7 @@ impl ConfigFile {
                     config,
                     issues,
                     saved_revision: 0,
+                    read_only: false,
                     last_saved: Some(document),
                     last_saved_known,
                     preserve_original: false,
@@ -103,6 +107,7 @@ impl ConfigFile {
                     config: Config::default(),
                     issues: vec![issue],
                     saved_revision: 0,
+                    read_only: false,
                     last_saved: None,
                     last_saved_known: None,
                     preserve_original: true,
@@ -153,6 +158,11 @@ impl ConfigFile {
         self.config = config;
     }
 
+    /// Keep every later change in memory: [`save`](Self::save) succeeds without writing.
+    pub fn set_read_only(&mut self) {
+        self.read_only = true;
+    }
+
     /// Re-read `config.toml` from disk (when present and valid), apply only the keys
     /// modified or removed by this instance since its last load or save, and write the
     /// merged document atomically.
@@ -164,6 +174,10 @@ impl ConfigFile {
     pub fn save(&mut self) -> Result<(), PersistError> {
         let _guard = SAVE_LOCK.lock();
         let current_known = self.config.to_document()?;
+        if self.read_only {
+            merge_known(&mut self.document, current_known);
+            return Ok(());
+        }
         let disk = read_disk_state(&self.path).map_err(|source| PersistError::Io {
             path: self.path.clone(),
             source,
@@ -841,6 +855,19 @@ background_tint = \"#112233\"
 
         file.save().unwrap();
         // No write happened, so comments and formatting survive a no-op save.
+        assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
+    }
+
+    #[test]
+    fn a_read_only_file_keeps_changes_in_memory() {
+        let source = "[general]\nlanguage = \"es\"\n";
+        let (_dir, mut file) = temp_config(source);
+        file.set_read_only();
+        file.config_mut().appearance.icon_size = 96;
+
+        file.save().unwrap();
+        assert_eq!(file.config().appearance.icon_size, 96);
+        assert_eq!(file.saved_revision(), 0, "other windows are not told");
         assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
     }
 

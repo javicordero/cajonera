@@ -48,6 +48,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     }
     track_visibility(state, tx);
     changed |= drain_file_actions(state);
+    changed |= crate::picker::poll(state, tx);
     changed |= drain(state, tx);
     changed |= settle(state);
     changed |= state.finish_path_check();
@@ -59,6 +60,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     crate::views::shell::quick_open::poll(state, tx);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::views::shell::preferences::settle_default_file_manager(state);
+    changed |= crate::views::shell::preferences::settle_termfilechooser(state);
     changed |= crate::folder_views::poll(state);
     changed |= state.poll_backdrop();
     state.sync_window_transparency();
@@ -157,6 +159,8 @@ fn apply_file_action(state: &mut AppState, pane: PaneId, action: FilesAction) ->
             if state.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir) {
                 state.open_path(pane, path, true);
                 true
+            } else if state.is_picker() {
+                crate::picker::activate_file(state, path)
             } else {
                 state.open_external(&path);
                 false
@@ -208,7 +212,15 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         folder_views,
         recent_files,
         kdeconnect_available,
+        picker,
     } = launch;
+    if let (Some(state), Some(start)) = (state.picker.as_mut(), picker) {
+        state.picker_dirs_path = paths.as_ref().map(|paths| paths.picker_dirs_file());
+        state.initial_select = start.select;
+        if state.save_name.text.is_empty() {
+            state.suggest_name(start.save_name);
+        }
+    }
     if let Some(core) = core {
         state.core = Some(core);
     }
@@ -250,6 +262,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     state.shell.sidebar_collapsed = !outcome.sidebar.visible;
     state.shell.sidebar.collapsed = state.shell.sidebar_collapsed;
     if state.windows.primary()
+        && !state.is_picker()
         && let Some(paths) = &state.paths
     {
         state.windows.set_saver(SessionSaver::start(

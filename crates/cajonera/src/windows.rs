@@ -651,6 +651,10 @@ fn open(s: &AppState, windows: Explorer, position: Option<(i32, i32)>) -> Window
 }
 
 pub(crate) fn new_window(s: &AppState) {
+    // A second window would outlive the choice and keep the caller waiting.
+    if s.is_picker() {
+        return;
+    }
     let Some(pane) = s.workspace.active_pane() else {
         return;
     };
@@ -695,7 +699,7 @@ pub(crate) fn detach(s: &mut AppState, tab: TabId) {
 }
 
 pub(crate) fn detach_at(s: &mut AppState, tab: TabId, position: Option<(i32, i32)>, copy: bool) {
-    if !s.windows.can_detach() || s.workspace.find_tab(tab).is_none() {
+    if s.is_picker() || !s.windows.can_detach() || s.workspace.find_tab(tab).is_none() {
         return;
     }
     let transfer = Rc::new(RefCell::new(Handoff {
@@ -1125,8 +1129,13 @@ fn shutdown(s: &mut AppState) {
 }
 
 pub(crate) fn closed(s: &mut AppState, _: &mut Tx) {
+    if let Some(picker) = s.picker.as_mut() {
+        picker.write_cancelled();
+    }
     s.floating_menu.parent_closed();
-    publish_config(s);
+    if !s.is_picker() {
+        publish_config(s);
+    }
     s.windows.end_tab_drag();
     {
         let mut family = s.windows.family.borrow_mut();
@@ -1141,11 +1150,12 @@ pub(crate) fn closed(s: &mut AppState, _: &mut Tx) {
             source();
         }
     }
-    if !s.workspace.is_empty() {
+    if !s.is_picker() && !s.workspace.is_empty() {
         s.schedule_session_save();
     }
     let mut family = s.windows.family.borrow_mut();
-    if !rune::quitting()
+    if !s.is_picker()
+        && !rune::quitting()
         && !family.quitting
         && s.startup == Startup::Ready
         && family.snapshots.len() > 1
@@ -1158,7 +1168,12 @@ pub(crate) fn closed(s: &mut AppState, _: &mut Tx) {
 }
 
 pub(crate) fn quit(s: &mut AppState, _: &mut Tx) {
-    s.schedule_session_save();
+    if let Some(picker) = s.picker.as_mut() {
+        picker.write_cancelled();
+    }
+    if !s.is_picker() {
+        s.schedule_session_save();
+    }
     shutdown(s);
     let mut family = s.windows.family.borrow_mut();
     family.close_tear_out_ghost();

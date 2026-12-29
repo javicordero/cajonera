@@ -65,7 +65,7 @@ pub fn install(s: &mut AppState, loaded: LoadedFolderViews) {
     if loaded.damaged {
         s.push_toast(ToastLevel::Warning, t("folder_view.damaged"));
     }
-    if let Some(paths) = &s.paths {
+    if let Some(paths) = s.history_paths() {
         let wake = s.wake.clone();
         let store = FolderViewStore::new(paths.folder_views_file());
         s.folder_views.saver = FolderViewSaver::start(store, move || {

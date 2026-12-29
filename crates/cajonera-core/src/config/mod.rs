@@ -186,6 +186,11 @@ impl Paths {
         self.state_dir.join("recent-files.json")
     }
 
+    /// `$XDG_STATE_HOME/cajonera/picker-dirs.json`: last save directory per file extension.
+    pub fn picker_dirs_file(&self) -> PathBuf {
+        self.state_dir.join("picker-dirs.json")
+    }
+
     /// `$XDG_CACHE_HOME/cajonera/bookmarks/`: bounded local cache of bookmark preview PNGs.
     pub fn bookmarks_cache_dir(&self) -> PathBuf {
         self.cache_dir.join("bookmarks")

@@ -27,7 +27,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         // inactive behind a modal, so dialogs and menus keep their own keys.
         .key_layer(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| shortcut(s, ev, tx))
         .on_escape(|s: &mut AppState, tx: &mut Tx| {
-            if !dismiss_transients(s, tx) {
+            if s.is_picker() {
+                super::picker_escape(s, tx);
+            } else if !dismiss_transients(s, tx) {
                 tx.blur();
             }
         })
@@ -143,6 +145,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         area = area.child(drawer::view(s, appearance));
     }
     root = root.child(body.child(area));
+    if s.is_picker() {
+        root = root.child(crate::picker::bottom_bar(s, appearance));
+    }
 
     let mut status = m.status.clone();
     if let Some(files) = s.files_pane() {

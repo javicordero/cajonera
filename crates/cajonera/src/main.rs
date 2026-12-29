@@ -16,6 +16,7 @@ mod folder_highlights;
 mod folder_sizes;
 mod folder_views;
 mod i18n;
+mod picker;
 mod poll;
 mod preview;
 #[cfg(any(target_os = "linux", windows))]
@@ -49,8 +50,83 @@ fn main() {
     {
         eprintln!("cajonera: could not apply the application icon: {error}");
     }
-    rune_updater::watch_boot!(explorer_app(true)).run();
+    let picker_request = match picker::parse_args(std::env::args_os()) {
+        Ok(req) => req,
+        Err(error) => {
+            eprintln!("cajonera: {error}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(request) = picker_request {
+        if let Err(error) = picker::prepare_out(&request.out) {
+            eprintln!("cajonera: could not write --out: {error}");
+            std::process::exit(2);
+        }
+        picker_app(request).run();
+    } else {
+        rune_updater::watch_boot!(explorer_app(true)).run();
+    }
     report_launch_marks();
+}
+
+/// Dedicated file-picker window (`--pick`). Never starts the updater or touches
+/// the user's saved session.
+fn picker_app(request: picker::PickerRequest) -> rune::App<state::AppState> {
+    let spec = rune::AppSpec::<state::AppState> {
+        setup: Some(app::setup),
+        poll: Some(poll::poll),
+        scenes: scenes::ALL,
+        ..rune::AppSpec::new(
+            "Cajonera",
+            (1020.0, 680.0),
+            state::AppState::default,
+            app::view,
+        )
+    };
+    let app = rune::App::new(spec)
+        .cpu_first(rune::CpuFirst::Gpu)
+        .app_id("cajonera")
+        .titlebar(rune_settings::integrated_titlebar(
+            views::metrics::TAB_STRIP,
+        ));
+    let handle = app.handle();
+    let menus = handle.clone();
+    let menus_released = handle.clone();
+    let app = app
+        .on_window(move |window| {
+            let window = window.clone();
+            let wake = menus.clone();
+            menus.update(move |state, _| {
+                state.window = Some(window.clone());
+                state.windows.register_window(window.clone());
+                state.floating_menu.bind(window, move || wake.wake());
+            });
+        })
+        .on_window_released(move |_| {
+            menus_released.update(|state, _| {
+                state.windows.unregister_window();
+                state.floating_menu.parent_closed();
+            });
+        })
+        .on_window_event(windows::on_window_event)
+        .on_focus(|state, focused, _| state.floating_menu.parent_focus_changed(focused))
+        .on_close_request(windows::request_close)
+        .on_close(windows::closed);
+    app.on_quit(windows::quit).on_ready(move |window| {
+        let window = window.clone();
+        let req = request.clone();
+        let app_for_throw = handle.clone();
+        handle.update(move |state, tx| {
+            state.window = Some(window);
+            state.windows.register(app_for_throw.clone());
+            state.throw.app = Some(app_for_throw);
+            state.picker = Some(picker::PickerState::new(req.clone()));
+            if state.startup == state::Startup::Pending {
+                startup::start(state);
+                tx.request_poll();
+            }
+        });
+    })
 }
 
 /// Each explorer owns a Rune state and event queue, even after its opener closes.

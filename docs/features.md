@@ -28,9 +28,9 @@ This is a status note, not part of the normative specification: the sections bel
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
 | Session (9) | **Partial** | Session restore and debounced atomic save work. Window geometry is not captured yet and preview state is not restored. |
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files and search defaults; asynchronous atomic save. |
-| Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with submenu (including setting the default app) and the confirmed default-file-manager action in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
+| Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer, per-extension picker directory store (`picker-dirs.json`) and optional Linux `xdg-desktop-portal-termfilechooser` config/backup writer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu), dedicated `--pick` file-picker mode (`file\|files\|dir\|save`). Open-with submenu (including setting the default app), confirmed default-file-manager action and optional `termfilechooser` portal integration in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
-| i18n | **Partial** | 1024 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
+| i18n | **Partial** | 1218 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
 
 ---
 
@@ -974,6 +974,17 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 - **Settings → General → System integration** shows the current default and offers a confirmed action to set Cajonera or restore the previous association. The operation runs in the background and reports success or failure. On Linux it writes the user XDG `inode/directory` association, keeps an association-specific backup and refreshes the KDE cache when available; if no backup exists, restoration clears Cajonera’s user association. Other associations and later changes are preserved.
 - The app does not change any other system default.
 - Windows: Settings and the optional installer action register a per-user verb for directories and drives, with a shared backup of the previous defaults. Restoration only replaces a default that still points to Cajonera; virtual shell folders are not changed.
+
+### 11.7 File picker mode (`--pick`) and optional Linux portal integration
+
+- CLI: `cajonera --pick file|files|dir|save --out <path> [initial_dir_or_file]`.
+- Opens a dedicated picker window that uses the settings in `config.toml` but never writes them, and neither reads nor writes the saved session, recents or per-folder views. Settings and extra windows are not available from it. A bottom confirmation bar shows **Open / Save / Choose** and **Cancel**, plus a file name input in `save` mode.
+- `--out` is emptied before the window opens; wrong arguments or an unwritable `--out` exit with code 2.
+- Confirming writes the selected absolute path(s) one per line to `--out` and exits with code 0. Cancelling (`Esc`, Cancel button, or closing the window) leaves `--out` empty and exits with code 0. A name that is not a valid line (it contains a line break) is reported instead of returned.
+- An initial file opens its folder with that file selected. Folders and links to folders are entered, never returned as files.
+- In `save` mode, the file name field is focused on open; navigating or searching (`Ctrl+L`, `Ctrl+F`, `Alt+Left/Right/Up`, `Ctrl+H` / `⌘⇧.`) keeps the typed name intact, clicking an existing file fills the name field, a name that belongs to a folder enters it, and saving over an existing file asks for confirmation.
+- **Last folder per extension:** `<state_dir>/picker-dirs.json` records the last directory used to save each lowercase file extension. When `--pick save` receives a suggested file name without an explicit directory, it opens in the last directory remembered for that extension (if it still exists).
+- **Linux `xdg-desktop-portal-termfilechooser` (optional):** when `xdg-desktop-portal-termfilechooser` is detected on Linux, **Settings → General → System integration** offers a confirmed action to generate the `cajonera-wrapper.sh` script and configure `~/.config/xdg-desktop-portal-termfilechooser/config` and `~/.config/xdg-desktop-portal/<desktop>-portals.conf` with a reversible backup. xdg-desktop-portal reads only the first configuration file it finds, so a new `<desktop>-portals.conf` starts from the one in effect and keeps its other preferences. Restart `xdg-desktop-portal` or log in again to apply the change. Nothing is modified automatically on install, and restoration preserves unrelated keys and later external changes.
 
 **Acceptance criteria**
 - Opening a `.png` launches the OS default viewer.

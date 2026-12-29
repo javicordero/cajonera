@@ -64,3 +64,4 @@ pub fn portal_available() -> bool {
 }
 
 pub mod default_file_manager;
+pub mod termfilechooser;

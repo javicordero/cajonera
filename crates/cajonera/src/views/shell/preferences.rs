@@ -95,7 +95,91 @@ pub fn settle_default_file_manager(s: &mut AppState) -> bool {
     true
 }
 
-fn default_fm_group(look: rune_settings::Look, state: &DefaultFileManagerUi) -> El {
+/// State and background task for the optional Linux `termfilechooser` portal integration.
+#[derive(Default)]
+pub struct TermFileChooserUi {
+    available: bool,
+    current: Option<bool>,
+    confirming: bool,
+    message: Option<(bool, String)>,
+    job: Option<rune::task::Reply<TermFileChooserReply>>,
+}
+
+/// What was asked, and whether the portal is installed and Cajonera is its chooser.
+type TermFileChooserReply = (TermFileChooserAction, Result<(bool, bool), String>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TermFileChooserAction {
+    Query,
+    Enable,
+    Restore,
+}
+
+fn start_termfilechooser(s: &mut AppState, action: TermFileChooserAction) {
+    if s.termfilechooser.job.is_some() {
+        return;
+    }
+    s.termfilechooser.confirming = false;
+    s.termfilechooser.message = None;
+    let worker = move || {
+        use cajonera_core::desktop::termfilechooser as tfc;
+        let result = (|| {
+            let available = tfc::available();
+            if !available {
+                return Ok((false, false));
+            }
+            match action {
+                TermFileChooserAction::Query => {}
+                TermFileChooserAction::Enable => tfc::enable()?,
+                TermFileChooserAction::Restore => tfc::restore()?,
+            }
+            let current = tfc::is_enabled()?;
+            Ok((true, current))
+        })()
+        .map_err(|e: std::io::Error| e.to_string());
+        (action, result)
+    };
+    match rune::task::spawn_reply("termfilechooser", s.wake.clone(), worker) {
+        Ok(job) => s.termfilechooser.job = Some(job),
+        Err(error) => s.termfilechooser.message = Some((false, error.to_string())),
+    }
+}
+
+pub fn settle_termfilechooser(s: &mut AppState) -> bool {
+    let Some(result) = s.termfilechooser.job.as_mut().and_then(|job| job.take()) else {
+        return false;
+    };
+    s.termfilechooser.job = None;
+    match result {
+        Ok((action, Ok((available, current)))) => {
+            s.termfilechooser.available = available;
+            s.termfilechooser.current = Some(current);
+            if action == TermFileChooserAction::Restore {
+                s.termfilechooser.message = Some((true, t("integration.portal_picker_restored")));
+            }
+        }
+        Ok((action, Err(error))) => {
+            s.termfilechooser.current = None;
+            let key = if action == TermFileChooserAction::Restore {
+                "integration.portal_picker_restore_failed"
+            } else {
+                "integration.portal_picker_failed"
+            };
+            s.termfilechooser.message = Some((false, t_args(key, &[("error", error)])));
+        }
+        Err(error) => {
+            s.termfilechooser.current = None;
+            s.termfilechooser.message = Some((false, error.to_string()));
+        }
+    }
+    true
+}
+
+fn default_fm_group(
+    look: rune_settings::Look,
+    state: &DefaultFileManagerUi,
+    tfc: &TermFileChooserUi,
+) -> El {
     let mut group = look
         .group(&t("settings.system_integration"))
         .key("preferences/system-integration")
@@ -202,6 +286,93 @@ fn default_fm_group(look: rune_settings::Look, state: &DefaultFileManagerUi) -> 
                     .key("default-fm/retry")
                     .on_press(|s: &mut AppState| start_default_fm(s, DefaultFmAction::Query)),
             ));
+        }
+    }
+    if tfc.available {
+        group = group.child(rune_settings::divider(look.border));
+        let tfc_status = match (tfc.job.is_some(), tfc.current) {
+            (true, _) => t("common.loading"),
+            (false, Some(true)) => t("settings.portal_picker_active"),
+            (false, Some(false)) => t("settings.portal_picker_inactive"),
+            _ => t("settings.portal_picker_unknown"),
+        };
+        group = group.child(line(
+            "portal-picker/status-row",
+            txt(tfc_status, TYPE_BODY, look.text)
+                .key("portal-picker/status")
+                .wrap(),
+        ));
+        if let Some((_, message)) = &tfc.message {
+            group = group.child(line(
+                "portal-picker/message-row",
+                txt(message.clone(), TYPE_SMALL, look.muted)
+                    .key("portal-picker/message")
+                    .wrap(),
+            ));
+        }
+        if tfc.job.is_none() {
+            if let Some(current) = tfc.current {
+                let label = t(if current {
+                    "settings.portal_picker_restore"
+                } else {
+                    "settings.portal_picker_enable"
+                });
+                if tfc.confirming {
+                    let question = if current {
+                        "settings.portal_picker_restore_confirm"
+                    } else {
+                        "settings.portal_picker_enable_confirm"
+                    };
+                    group = group.child(line(
+                        "portal-picker/confirm-row",
+                        txt(t(question), TYPE_BODY, look.text)
+                            .key("portal-picker/confirm")
+                            .wrap(),
+                    ));
+                    group = group.child(actions(
+                        "portal-picker/confirm-actions",
+                        row()
+                            .gap(8.0)
+                            .child(
+                                look.button(&t("common.cancel"), false)
+                                    .key("portal-picker/cancel")
+                                    .on_press(|s: &mut AppState| {
+                                        s.termfilechooser.confirming = false
+                                    }),
+                            )
+                            .child(
+                                look.button(&t("common.ok"), true)
+                                    .key("portal-picker/accept")
+                                    .on_press(move |s: &mut AppState| {
+                                        start_termfilechooser(
+                                            s,
+                                            if current {
+                                                TermFileChooserAction::Restore
+                                            } else {
+                                                TermFileChooserAction::Enable
+                                            },
+                                        )
+                                    }),
+                            ),
+                    ));
+                } else {
+                    group = group.child(actions(
+                        "portal-picker/action-row",
+                        look.button(&label, false)
+                            .key("portal-picker/action")
+                            .on_press(|s: &mut AppState| s.termfilechooser.confirming = true),
+                    ));
+                }
+            } else {
+                group = group.child(actions(
+                    "portal-picker/retry-row",
+                    look.button(&t("settings.default_fm_retry"), false)
+                        .key("portal-picker/retry")
+                        .on_press(|s: &mut AppState| {
+                            start_termfilechooser(s, TermFileChooserAction::Query)
+                        }),
+                ));
+            }
         }
     }
     group
@@ -370,6 +541,7 @@ fn open_at(s: &mut AppState, settings: bool, initial_tab: SettingsTab) {
     s.shell.overlays.preferences = Some(panel);
     if settings {
         start_default_fm(s, DefaultFmAction::Query);
+        start_termfilechooser(s, TermFileChooserAction::Query);
     }
 }
 
@@ -586,6 +758,10 @@ pub fn launch_tab(s: &mut AppState, tx: &mut Tx, tab: SettingsTab) {
 }
 
 fn launch_at(s: &mut AppState, tx: &mut Tx, settings: bool, initial_tab: SettingsTab) {
+    // A picker never saves the configuration, so it does not offer to edit it.
+    if settings && s.is_picker() {
+        return;
+    }
     if s.shell.overlays.window.visible {
         if settings {
             if matches!(s.shell.overlays.preferences, Some(Panel::Settings { .. })) {
@@ -2118,7 +2294,11 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .w_full()
                         .gap(14.)
                         .child(general)
-                        .child(default_fm_group(look, &s.default_file_manager))
+                        .child(default_fm_group(
+                            look,
+                            &s.default_file_manager,
+                            &s.termfilechooser,
+                        ))
                 }
                 SettingsTab::Colors => {
                     let theme_title = t("settings.theme");
@@ -2836,7 +3016,7 @@ mod tests {
                     accent: rune::Color::WHITE,
                     border: rune::Color::WHITE,
                 };
-                default_fm_group(look, &s.default_file_manager)
+                default_fm_group(look, &s.default_file_manager, &s.termfilechooser)
             },
         ))
         .headless_runtime(size, Env::new(true, 1.));

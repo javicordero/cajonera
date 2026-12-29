@@ -522,6 +522,8 @@ pub enum ConfirmCmd {
     EjectDevices,
     /// Delete the custom sidebar section named by `ConfirmDialog::arg`.
     DeleteSidebarSection,
+    /// Overwrite an existing file in `--pick save` mode.
+    PickerOverwrite,
 }
 
 /// A modal confirmation with a real consequence behind its primary button.
@@ -964,7 +966,7 @@ use self::path::{folder_label, path_segments};
 pub(crate) use keys::{
     activate_pane, focus_file_view, focus_new_tab, open_context_menu, open_folder_view_menu,
 };
-pub use keys::{close_breadcrumb_overflow, close_overflow};
+pub use keys::{close_breadcrumb_overflow, close_overflow, picker_escape};
 pub(crate) use layout::pane_drag_source;
 pub use layout::view;
 
