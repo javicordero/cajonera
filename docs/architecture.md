@@ -583,7 +583,7 @@ AppState (workspace, histories, files, search, ops…)           ▼
 - **Task center:** running/queued operations with progress, cancel, errors and retry.
 - **Permanent delete:** explicit confirmation with item count; trash is the default action.
 - **Properties:** the shell owns the tab state and worker replies. `cajonera-core::properties` handles disk usage, permission writes, format probes and streaming SHA-256. Closing the modal drops pending replies and requests cancellation of long reads. An in-flight permission write finishes before the panel closes.
-- **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). PDF pages, covers and font samples use the thumbnail; paged PDF and office previews are out of v1.
+- **Preview:** optional inspector with a 512 px thumbnail, metadata and a capped text preview (first 64 KiB, read on a worker). Markdown, archive trees and font samples come from `cajonera_core::preview`, which reads and decodes on the same worker without a helper program (ZIP and 7z indexes; TAR over `flate2`, `lzma-rust2` or `ruzstd`; WOFF2 through `wuff`; samples shaped with `harfrust`) and hands the view parsed blocks, tree rows or pixels. PDF pages and covers use the thumbnail; paged PDF and office previews are out of v1.
 
 ---
 

@@ -825,15 +825,19 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 
 ---
 
-## 7. Preview panel
+## 7. Preview panel and Quick Look
 
-- Toggle `F11` or the toolbar button; docked on the right of the window, width 220–600 px, resizable, persisted. Follows the active pane's selection.
-- Debounced 150 ms; stale requests are discarded. Never blocks the view.
+- Toggle the docked preview panel with `F11` or the toolbar button (right of the window, width 220–600 px, resizable, persisted), or open the modal **Quick Look** dialog on a selected file with `Space`. Both follow the active pane's selection.
+- Quick Look supports keyboard navigation (`←`/`→` and `↑`/`↓` step between files in the active folder, `Space`/`Esc` closes and restores focus to the file view, `Enter` opens the file with its default application).
+- All preview reads, parsing, archive listing, and font rasterization run off the UI thread; changing selection immediately cancels and discards in-flight work for the previous file. Online-only cloud files are never downloaded for preview.
 - Content by selection:
   - **Image** (decodable by Rune, ≤ 100 MiB): scaled preview preserving aspect ratio, EXIF orientation applied, plus dimensions and size.
-  - **Text** (UTF-8, ≤ 1 MiB): read-only, selectable first 64 KiB in a monospace font with a "Preview truncated" notice when truncated; binary content → metadata card.
-  - **Video/audio, PDF, books, fonts:** the thumbnail of §2.4 scaled to the panel, plus the metadata card.
-  - **Office / archives:** metadata card + type icon (rich previews are later).
+  - **Markdown** (`.md`, `.markdown`, UTF-8, ≤ 1 MiB): formatted view with headings, paragraphs, bold/italic/strikethrough, inline code, fenced/indented code blocks, lists (including GFM `- [x]` / `- [ ]` task checkboxes), blockquotes, thematic breaks, and basic pipe tables, styled with Cajonera's Dark/Light tokens. The first 64 KiB are shown, with a "Preview truncated" notice beyond that. A header toggle switches between the formatted view and its plain-text source.
+  - **Archives** (`.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z`): summary header (file count, folder count, total uncompressed size) and a virtualized scrollable directory tree with per-entry sizes, bounded to 5,000 displayed entries out of the first 20,000. Compressed TARs are decoded for up to 8 s, then show what was found. Names stay in Unicode and no external program is needed. Comic archives (`.cbz`, `.cbr`, `.cbt`, `.cb7`) and `.epub` books keep their cover-art preview (§2.4).
+  - **Fonts** (`.ttf`, `.otf`, `.ttc`, `.woff`, `.woff2`): family/subfamily name, format and glyph count, plus off-thread rasterized typographic specimens at 64 pt, 32 pt, and 16 pt with script-appropriate sample phrases (Latin, Cyrillic, Greek, Chinese, Japanese, Korean, Hebrew, Arabic, Devanagari) shaped as text and drawn at the display scale, and digits/symbols.
+  - **Text** (UTF-8, ≤ 1 MiB): read-only bounded monospace preview with a "Preview truncated" notice when truncated; binary content → metadata card.
+  - **Video/audio, PDF, comics, books:** the thumbnail of §2.4 scaled to the panel, plus the metadata card.
+  - **Office:** metadata card + type icon (rich office previews are later).
   - **Folder:** type icon, item count (async), modified time.
   - **Symlink:** target path plus the target's metadata when readable; broken target warning.
   - **Multi-selection:** `N items selected` summary with total size.
