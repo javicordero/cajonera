@@ -487,8 +487,8 @@ fn take_out(s: &mut AppState, path: &Path, tx: &mut Tx) {
     }
 }
 
-/// Lets the drawer's items be dropped on the background of the active pane, which
-/// takes no drag of its own rows.
+/// Lets the drawer's items, and a drag that came from another tab, be dropped on the
+/// background of the active pane, which takes no drag of its own rows.
 pub(super) fn pane_target(s: &AppState, content: El, dir: PathBuf, p: &theme::Palette) -> El {
     let accept_dir = dir.clone();
     let hover_dir = dir.clone();
@@ -499,8 +499,9 @@ pub(super) fn pane_target(s: &AppState, content: El, dir: PathBuf, p: &theme::Pa
     };
     let is_target = s.drag.target.as_deref() == Some(dir.as_path());
     let content = content
-        .accepts_payload(move |_: &AppState, payload: &rune::DragPayload| {
-            from_drawer(payload) && files_drag::accepts_payload(payload, &accept_dir)
+        .accepts_payload(move |s: &AppState, payload: &rune::DragPayload| {
+            (from_drawer(payload) || s.drag.carried.is_some())
+                && files_drag::accepts_payload(payload, &accept_dir)
         })
         .on_payload_hover(move |s: &mut AppState, hover: &PayloadHover, _: &mut Tx| {
             crate::drawer::hover_pane(s, &hover_dir, hover.over());

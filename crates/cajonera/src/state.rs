@@ -3098,10 +3098,25 @@ impl FilesHost for AppState {
 
     fn thumbnail(&self, entry: &FileEntry) -> Option<crate::views::files::Thumbnail> {
         // The drawer keeps its own: its items may be in folders no pane shows.
-        self.files().thumbnail(entry).or_else(|| {
-            let pixels = self.drawer.thumbnail(&entry.path)?;
-            Some(crate::views::files::Thumbnail(pixels))
-        })
+        // So does a drag that left its tab.
+        self.files()
+            .thumbnail(entry)
+            .or_else(|| self.carried_drag()?.thumbnail(&entry.path))
+            .or_else(|| {
+                let pixels = self.drawer.thumbnail(&entry.path)?;
+                Some(crate::views::files::Thumbnail(pixels))
+            })
+    }
+
+    fn carried_drag(&self) -> Option<&crate::files_drag::Carried> {
+        self.drag.carried.as_ref()
+    }
+
+    fn drag_entries(&self) -> &[FileEntry] {
+        match self.carried_drag() {
+            Some(carried) => &carried.entries,
+            None => self.source_entries(),
+        }
     }
 
     fn drag_hover_target(

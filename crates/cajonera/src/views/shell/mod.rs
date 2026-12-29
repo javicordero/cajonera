@@ -5336,4 +5336,224 @@ mod tests {
             assert_eq!(location(&rt), tree.path());
         });
     }
+
+    // ---- a file drag that waits on a tab ---------------------------------------
+
+    /// Two tabs, `here` (active, holding the files) and `other`; the drag tests start
+    /// from the first one. Returns the ids of both tabs.
+    fn two_tabs(root: &Path, names: &[&str]) -> (AppState, Vec<PathBuf>, [String; 2]) {
+        let (here, other) = (root.join("here"), root.join("other"));
+        std::fs::create_dir_all(other.join("sub")).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        let paths: Vec<PathBuf> = names.iter().map(|name| here.join(name)).collect();
+        for path in &paths {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let entries = (0..).zip(&paths).map(|(i, p)| entry(i, p.clone()));
+        let mut state = drag_state(&here, entries.collect());
+        state.startup = crate::state::Startup::Ready;
+        state
+            .workspace
+            .open_tab(&other, cajonera_core::ViewMode::Details);
+        state.workspace.activate_tab(0);
+        state.sync_shell();
+        let ids = [0, 1].map(|i| state.shell.tabs.tabs[i].id.clone());
+        (state, paths, ids)
+    }
+
+    fn poll_app(rt: &mut Runtime<AppState>) {
+        rt.update(|s, tx| {
+            crate::poll::poll(s, 0.0, tx);
+        });
+        let _ = rt.frame(0.016);
+    }
+
+    /// Ends the wait on the hovered tab, if there is one, and polls.
+    fn finish_tab_wait(rt: &mut Runtime<AppState>) {
+        rt.update(|s, _| {
+            if let Some(tab) = s.drag.pending_tab.as_mut() {
+                tab.deadline = std::time::Instant::now();
+            }
+        });
+        poll_app(rt);
+    }
+
+    fn active_tab(rt: &Runtime<AppState>) -> String {
+        rt.state.shell.active_tab().expect("active tab").id.clone()
+    }
+
+    fn has_key(rt: &Runtime<AppState>, key: &str) -> bool {
+        rt.elements()
+            .iter()
+            .any(|el| el.key.as_deref() == Some(key))
+    }
+
+    /// Polls until the row of `path` is listed.
+    fn wait_row(rt: &mut Runtime<AppState>, path: &Path) {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !has_key(rt, &format!("handle/{}", path.display())) {
+            assert!(std::time::Instant::now() < until, "{path:?} is not listed");
+            poll_app(rt);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn assert_drag_is_over(rt: &Runtime<AppState>) {
+        assert!(!rt.is_app_dragging());
+        assert!(!rt.state.drag.is_active(), "no drag state is left");
+        assert!(rt.state.files.values().all(|files| {
+            let drag = &files.files().drag;
+            drag.hovered.is_none() && drag.dragging.is_empty()
+        }));
+    }
+
+    #[test]
+    fn waiting_on_a_tab_activates_it_and_the_drag_drops_in_its_pane_or_a_folder() {
+        on_big_stack(|| {
+            for folder in [false, true] {
+                let tree = TempTree::new("tab-drop");
+                let (state, paths, [here, other]) = two_tabs(tree.path(), &["a.txt", "b.txt"]);
+                let mut rt = runtime_with(state);
+                rt.update(|s, _| {
+                    let all = s.files_pane().unwrap().source_entries().to_vec();
+                    let selection = &mut s.files_pane_mut().files_mut().selection;
+                    selection.set_paths(all.into_iter().map(|e| e.path), false);
+                });
+                let _ = rt.frame(0.016);
+                let source = format!("handle/{}", paths[0].display());
+                start_drag_from(&mut rt, &source);
+
+                let (x, y) = hover_row(&mut rt, &format!("tab/{other}"));
+                let wait = rt.state.drag.pending_tab.as_ref().expect("the wait");
+                let left = wait.deadline - std::time::Instant::now();
+                assert_eq!(wait.id, other);
+                assert!(left <= crate::files_drag::TAB_DELAY && left.as_millis() > 0);
+                // More movement on the tab does not start the wait again.
+                let deadline = wait.deadline;
+                rt.pointer_move(x + 2.0, y);
+                let _ = rt.frame(0.016);
+                let wait = rt.state.drag.pending_tab.as_ref().expect("the wait");
+                assert_eq!(wait.deadline, deadline);
+                // Nor does a poll before its end activate the tab.
+                rt.update(|s, _| {
+                    let tab = s.drag.pending_tab.as_mut().unwrap();
+                    tab.deadline = std::time::Instant::now() + Duration::from_secs(60);
+                });
+                poll_app(&mut rt);
+                assert!(rt.state.drag.pending_tab.is_some());
+                assert_eq!(active_tab(&rt), here);
+
+                finish_tab_wait(&mut rt);
+                assert_eq!(active_tab(&rt), other);
+                assert!(rt.is_app_dragging(), "the drag outlives its row");
+                assert!(rt.state.drag.pending_tab.is_none());
+                assert_eq!(rt.state.drag.dragging.len(), 2);
+                // The preview still stands for both files.
+                let carried = rt.state.drag.carried.as_ref().expect("carried");
+                assert_eq!(carried.entries.len(), 2);
+                let payload = crate::views::files::FilesHost::file_drag_payload;
+                assert_eq!(payload(&rt.state, &paths[0]).unwrap().sources, paths);
+
+                let target = tree.path().join("other");
+                let sub = target.join("sub");
+                wait_row(&mut rt, &sub);
+                for _ in 0..40 {
+                    let _ = rt.frame(0.016);
+                }
+                assert!(!has_key(&rt, &source), "the row it started from is gone");
+                assert!(rt.is_app_dragging());
+                let row = element_center(&rt, &format!("details/{}", sub.display())).unwrap();
+                let (at, target) = if folder {
+                    (row, sub)
+                } else {
+                    ((row.0, row.1 + 150.0), target)
+                };
+                rt.pointer_move(at.0, at.1);
+                let _ = rt.frame(0.016);
+                assert_eq!(rt.state.drag.target.as_deref(), Some(target.as_path()));
+                rt.pointer_up(at.0, at.1);
+                let _ = rt.frame(0.016);
+                assert_drag_is_over(&rt);
+                wait_for("the files arrive", Duration::from_secs(10), || {
+                    paths.iter().all(|path| {
+                        !path.exists() && target.join(path.file_name().unwrap()).is_file()
+                    })
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn leaving_releasing_or_escape_cancels_the_wait_on_a_tab() {
+        on_big_stack(|| {
+            for end in ["leave", "release", "escape"] {
+                let tree = TempTree::new("tab-cancel");
+                let (state, paths, [here, other]) = two_tabs(tree.path(), &["a.txt"]);
+                let mut rt = runtime_with(state);
+                start_drag_from(&mut rt, &format!("handle/{}", paths[0].display()));
+                let (x, y) = hover_row(&mut rt, &format!("tab/{other}"));
+                assert!(rt.state.drag.pending_tab.is_some());
+                match end {
+                    "leave" => rt.pointer_move(x, y + 300.0),
+                    "release" => {
+                        // The wait ends with the button already up: a poll that comes
+                        // before the end of the drag must not activate the tab.
+                        rt.update(|s, _| {
+                            let tab = s.drag.pending_tab.as_mut().unwrap();
+                            tab.deadline = std::time::Instant::now();
+                        });
+                        rt.pointer_up(x, y);
+                        poll_app(&mut rt);
+                    }
+                    _ => press(&mut rt, Key::Escape, rune::Mods::NONE),
+                }
+                let _ = rt.frame(0.016);
+                assert!(rt.state.drag.pending_tab.is_none(), "{end}");
+                finish_tab_wait(&mut rt);
+                assert_eq!(active_tab(&rt), here, "{end}");
+                assert_eq!(rt.is_app_dragging(), end == "leave");
+                rt.pointer_up(x, y);
+                let _ = rt.frame(0.016);
+                assert_drag_is_over(&rt);
+                assert!(rt.state.ops.is_empty() && paths[0].is_file(), "{end}");
+                assert_eq!(rt.state.files_pane().unwrap().entries().len(), 1);
+            }
+        });
+    }
+
+    #[test]
+    fn a_drag_that_goes_back_to_its_tab_or_is_escaped_leaves_everything_as_it_was() {
+        on_big_stack(|| {
+            let tree = TempTree::new("tab-return");
+            let (state, paths, [here, other]) = two_tabs(tree.path(), &["a.txt"]);
+            let mut rt = runtime_with(state);
+            let source = format!("handle/{}", paths[0].display());
+            start_drag_from(&mut rt, &source);
+            hover_row(&mut rt, &format!("tab/{other}"));
+            finish_tab_wait(&mut rt);
+            // The tab that is active already has nothing to wait for.
+            hover_row(&mut rt, &format!("tab/{other}"));
+            assert!(rt.state.drag.pending_tab.is_none());
+            hover_row(&mut rt, &format!("tab/{here}"));
+            finish_tab_wait(&mut rt);
+            assert_eq!(active_tab(&rt), here);
+            assert!(rt.is_app_dragging());
+
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            let _ = rt.frame(0.016);
+            assert_drag_is_over(&rt);
+            wait_row(&mut rt, &paths[0]);
+            assert!(rt.state.ops.is_empty() && paths[0].is_file());
+
+            // The next drag is an ordinary one: its own pane does not take it.
+            start_drag_from(&mut rt, &source);
+            let (x, y) = element_center(&rt, "shell/work").unwrap();
+            rt.pointer_move(x, y);
+            let _ = rt.frame(0.016);
+            assert!(rt.state.drag.target.is_none() && rt.state.drag.carried.is_none());
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert_drag_is_over(&rt);
+        });
+    }
 }

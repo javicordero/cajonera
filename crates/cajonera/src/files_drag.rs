@@ -6,6 +6,9 @@
 //! Dropping on a folder row, on a cascade panel background, or on a sidebar favorite
 //! runs the move/copy through the core worker (`AppState::run_op`).
 //!
+//! Hovering an inactive tab for [`TAB_DELAY`] activates it. The drag outlives the row
+//! it started from, so it can go on to a folder or the pane of that tab.
+//!
 //! The UI thread never touches the filesystem here: cascade listings run on
 //! `rune::task::spawn_reply` workers and their replies are drained from `poll`.
 
@@ -18,10 +21,14 @@ use rune::Tx;
 
 use crate::i18n::{self, t};
 use crate::state::AppState;
-use crate::views::files::FilesHost;
+use crate::views::files::{FilesHost, Thumbnail};
 
 /// Time the pointer must stay on a folder row before its cascade panel opens.
 pub const SPRING_DELAY: Duration = Duration::from_millis(75);
+
+/// Time the pointer must stay on an inactive tab before it is activated. Longer than
+/// a folder's: this replaces the whole view, and crossing the strip must not do it.
+pub const TAB_DELAY: Duration = Duration::from_millis(600);
 
 /// Maximum number of nested cascade panels.
 pub const MAX_DEPTH: usize = 8;
@@ -101,6 +108,57 @@ pub struct PendingSpring {
     pub deadline: Instant,
 }
 
+/// A tab hover waiting to activate the tab.
+#[derive(Debug)]
+pub struct PendingTab {
+    /// Tab that will be activated.
+    pub id: String,
+    /// When the hover has lasted long enough.
+    pub deadline: Instant,
+}
+
+/// What a drag takes along when it activates another tab: the pane it started from
+/// drops its listing, and the preview is drawn again on every change.
+pub struct Carried {
+    /// The payload of the drag.
+    pub drag: FileDrag,
+    /// The entries the preview shows, with their thumbnails.
+    pub entries: Vec<FileEntry>,
+    thumbs: Vec<Option<Thumbnail>>,
+}
+
+impl Carried {
+    /// Cards the drag preview stacks at most.
+    const SHOWN: usize = 3;
+
+    fn new(state: &AppState, drag: &FileDrag) -> Self {
+        let shown: Vec<&PathBuf> = std::iter::once(&drag.lead)
+            .chain(drag.sources.iter().filter(|path| **path != drag.lead))
+            .take(Self::SHOWN)
+            .collect();
+        let (entries, thumbs) = shown
+            .into_iter()
+            .filter_map(|path| {
+                state.files.values().find_map(|files| {
+                    let entry = files.source_entries().iter().find(|e| e.path == *path)?;
+                    Some((entry.clone(), files.thumbnail(entry)))
+                })
+            })
+            .unzip();
+        Self {
+            drag: drag.clone(),
+            entries,
+            thumbs,
+        }
+    }
+
+    /// The thumbnail `path` had in the tab the drag left.
+    pub fn thumbnail(&self, path: &Path) -> Option<Thumbnail> {
+        let index = self.entries.iter().position(|entry| entry.path == path)?;
+        self.thumbs[index].clone()
+    }
+}
+
 /// Insertion preview inside a cascade panel's listing: the dragged items would
 /// land at `index`, so that many rows sit above the gap and the rest below it.
 /// The panel grows by one row and the entries under the gap shift down.
@@ -130,6 +188,11 @@ pub fn opens_left(anchor_center: f32, window_w: f32) -> bool {
 pub struct DragCascade {
     /// Folder hover waiting to open a panel.
     pub pending: Option<PendingSpring>,
+    /// Tab hover waiting to activate the tab, which is highlighted meanwhile.
+    pub pending_tab: Option<PendingTab>,
+    /// Set once a drag of rows has activated another tab. The active pane is no longer
+    /// the one it started from, so its background takes the drop.
+    pub carried: Option<Carried>,
     /// Open panels, outermost first.
     pub levels: Vec<CascadeLevel>,
     /// Current drop target (folder row, panel directory or sidebar favorite).
@@ -152,6 +215,8 @@ impl DragCascade {
     /// Whether any drag UI state is live.
     pub fn is_active(&self) -> bool {
         self.pending.is_some()
+            || self.pending_tab.is_some()
+            || self.carried.is_some()
             || !self.levels.is_empty()
             || self.target.is_some()
             || !self.dragging.is_empty()
@@ -160,12 +225,19 @@ impl DragCascade {
 
     /// Drops every panel, timer and hover highlight.
     pub fn clear(&mut self) {
+        self.close_panels();
+        self.pending_tab = None;
+        self.carried = None;
+        self.dragging.clear();
+        self.orphaned = false;
+    }
+
+    /// Drops every panel and the hovered target, but keeps the drag itself.
+    fn close_panels(&mut self) {
         self.pending = None;
         self.levels.clear();
         self.target = None;
-        self.dragging.clear();
         self.insert = None;
-        self.orphaned = false;
     }
 }
 
@@ -351,6 +423,65 @@ pub fn hover(
     }
 }
 
+/// A file drag entered, moved over or left the tab `id`. Entering closes the cascade,
+/// like any other target outside it, and an inactive tab starts its wait.
+pub fn hover_tab(state: &mut AppState, id: &str, over: bool, tx: &mut Tx) {
+    let waiting = state
+        .drag
+        .pending_tab
+        .as_ref()
+        .is_some_and(|tab| tab.id == id);
+    if !over {
+        if waiting {
+            state.drag.pending_tab = None;
+        }
+        return;
+    }
+    if waiting {
+        return;
+    }
+    state.drag.close_panels();
+    sync_hover(state);
+    let active = state.shell.active_tab().is_some_and(|tab| tab.id == id);
+    state.drag.pending_tab = (!active).then(|| PendingTab {
+        id: id.to_owned(),
+        deadline: Instant::now() + TAB_DELAY,
+    });
+    if !active {
+        tx.wake_after(TAB_DELAY);
+    }
+}
+
+/// Activates the hovered tab once its wait is over; returns whether it did.
+fn poll_tab(state: &mut AppState, tx: &mut Tx) -> bool {
+    let Some(tab) = &state.drag.pending_tab else {
+        return false;
+    };
+    // The button may already be up, with the end of the drag still on its way.
+    let Some(active) = tx.active_app_drag() else {
+        return false;
+    };
+    let left = tab.deadline.saturating_duration_since(Instant::now());
+    if !left.is_zero() {
+        tx.wake_after(left);
+        return false;
+    }
+    let Some(tab) = state.drag.pending_tab.take() else {
+        return false;
+    };
+    // The drawer keeps its own items, whatever tab is active.
+    if let Some(drag) = active.payload().downcast_ref::<FileDrag>()
+        && !drag.from_drawer
+        && state.drag.carried.is_none()
+    {
+        state.drag.carried = Some(Carried::new(state, drag));
+    }
+    state.select_tab(tab.id);
+    // The panes that just mounted do not know about the drag yet.
+    sync_hover(state);
+    true
+}
+
 /// Updates the insertion gap of panel `level` from a panel-local pointer Y.
 /// Only a ready listing shows a gap; anything else (loading, error, empty)
 /// clears it. `label` is the dragged items' preview text.
@@ -489,6 +620,8 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     } else {
         state.drag.orphaned = false;
     }
+
+    changed |= poll_tab(state, tx);
 
     if let Some(pending) = &state.drag.pending {
         let now = Instant::now();

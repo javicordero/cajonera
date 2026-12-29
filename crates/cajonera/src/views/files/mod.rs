@@ -502,6 +502,10 @@ pub trait FilesHost: 'static {
     fn source_entries(&self) -> &[FileEntry] {
         self.entries()
     }
+    /// The entries a drag preview draws from.
+    fn drag_entries(&self) -> &[FileEntry] {
+        self.source_entries()
+    }
     fn folder_size(&self, _path: &Path) -> Option<String> {
         None
     }
@@ -628,9 +632,17 @@ pub trait FilesHost: 'static {
         None
     }
 
+    /// The drag in progress, once it has left the tab it started from.
+    fn carried_drag(&self) -> Option<&crate::files_drag::Carried> {
+        None
+    }
+
     /// In-app drag payload for a row: the whole selection when the row is selected,
     /// otherwise just that row.
     fn file_drag_payload(&self, path: &Path) -> Option<crate::files_drag::FileDrag> {
+        if let Some(carried) = self.carried_drag() {
+            return Some(carried.drag.clone());
+        }
         let files = self.files();
         let entries = self.source_entries();
         if !entries.iter().any(|entry| entry.path == path) {
@@ -2008,7 +2020,7 @@ pub(crate) fn drag_preview_pill<S: FilesHost>(s: &S, path: &Path) -> El {
             lead: path.to_path_buf(),
             from_drawer: false,
         });
-    let entries: Vec<&FileEntry> = s.source_entries().iter().collect();
+    let entries: Vec<&FileEntry> = s.drag_entries().iter().collect();
     stacked_drag_preview(s, &drag, &entries)
 }
 

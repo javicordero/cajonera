@@ -56,6 +56,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     let chrome = s.chrome_insets.get();
     let idle = s.ops.is_empty();
     let update_ready = rune_updater::ready();
+    let drag_over = s.drag.pending_tab.as_ref().map(|tab| tab.id.as_str());
     root = root.child(rune::memo(
         "tab-strip",
         (
@@ -68,8 +69,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             chrome.2,
             idle,
             update_ready,
+            drag_over,
         ),
-        || tabs::tab_strip(&m.tabs, appearance, chrome, idle),
+        || tabs::tab_strip(&m.tabs, appearance, chrome, idle, drag_over),
     ));
 
     let lift_chrome = m.panes.len() == 1;
@@ -682,7 +684,8 @@ pub(super) fn pane_content(
             PaneLoadState::Ready => empty_state(appearance),
         }
     };
-    // The active pane takes no drag of its own rows, only what comes from the drawer.
+    // The active pane takes no drag of its own rows, only what comes from the drawer
+    // or from another tab.
     let drawer_drop_dir = (pane.active && s.search.is_none())
         .then(|| s.pane(cajonera_core::PaneId(pane.id)))
         .flatten()
@@ -1229,10 +1232,14 @@ pub(crate) fn pane_drag_source(el: El, pane: cajonera_core::PaneId, path: &std::
     let preview_path = path.to_path_buf();
     let out_path = path.to_path_buf();
     let payload = move |s: &AppState, path: &std::path::Path| {
+        if s.drag.carried.is_some() {
+            return files::FilesHost::file_drag_payload(s, path);
+        }
         files::FilesHost::file_drag_payload(s.files.get(&pane)?, path)
     };
     el.on_drag_payload(move |s: &AppState| payload(s, &payload_path).map(rune::DragPayload::new))
         .drag_preview(move |s: &AppState| match s.files.get(&pane) {
+            _ if s.drag.carried.is_some() => files::drag_preview_pill(s, &preview_path),
             Some(files) => files::drag_preview_pill(files, &preview_path),
             None => rune::el(),
         })

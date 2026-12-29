@@ -149,20 +149,21 @@ pub fn tab_strip(
     appearance: theme::Appearance,
     chrome: (f32, f32, Option<bool>),
     idle: bool,
+    drag_over: Option<&str>,
 ) -> El {
     let p = appearance.palette();
-    let tabs =
-        row()
-            .key("tabs")
-            .px(TAB_FOOT)
-            .h_full()
-            .gap(2.0)
-            .center_y()
-            .role("tablist")
-            .label(t("app.name"))
-            .children(m.tabs.iter().enumerate().map(|(i, tab)| {
-                tab_item(tab, i == m.active, m.narrow, appearance, m.tabs.len(), i)
-            }));
+    let tabs = row()
+        .key("tabs")
+        .px(TAB_FOOT)
+        .h_full()
+        .gap(2.0)
+        .center_y()
+        .role("tablist")
+        .label(t("app.name"))
+        .children(m.tabs.iter().enumerate().map(|(i, tab)| {
+            let item = tab_item(tab, i == m.active, m.narrow, appearance, m.tabs.len(), i);
+            file_drag_target(item, &tab.id, drag_over == Some(tab.id.as_str()), &p)
+        }));
 
     // The scroller sizes to its tabs (no grow): the new-tab button must
     // sit right after the last tab, with any free width left after it.
@@ -278,6 +279,30 @@ fn open_tab_menu(
     };
     tx.focus_when_shown("menu/close", true);
     s.shell.overlays.open_menu(menu, Some(point), Some(trigger));
+}
+
+/// Lets a file drag activate the tab by waiting on it. The tab takes no drop: which
+/// folder it would reach is not on screen, so a release there leaves the files alone.
+fn file_drag_target(item: El, id: &str, waiting: bool, p: &theme::Palette) -> El {
+    let id = id.to_owned();
+    let item = item
+        .accepts_payload(|_: &AppState, payload: &rune::DragPayload| {
+            payload
+                .downcast_ref::<crate::files_drag::FileDrag>()
+                .is_some()
+        })
+        .on_payload_hover(
+            move |s: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
+                crate::files_drag::hover_tab(s, &id, hover.over(), tx);
+            },
+        );
+    if waiting {
+        item.fill(p.accent_muted.ink())
+            .hover_fill(p.accent_muted.ink())
+            .border(1.0, p.accent.ink())
+    } else {
+        item
+    }
 }
 
 fn tab_item(
@@ -490,7 +515,13 @@ mod tests {
         let mut rt = Runtime::new(
             m,
             |m: &TabStripView, _cx| {
-                tab_strip(m, crate::theme::Appearance::Dark, (0.0, 0.0, None), true)
+                tab_strip(
+                    m,
+                    crate::theme::Appearance::Dark,
+                    (0.0, 0.0, None),
+                    true,
+                    None,
+                )
             },
             (1180.0, 760.0),
             Env::new(true, 1.0),

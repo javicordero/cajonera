@@ -629,6 +629,38 @@ fn the_whole_set_drags_out_onto_a_folder_or_the_open_one() {
 }
 
 #[test]
+fn the_set_waits_on_a_tab_and_drops_in_its_folder() {
+    let tree = Tree::new();
+    let (one, two) = (tree.file("a/one.txt"), tree.file("b/two.txt"));
+    let target = tree.dir("target");
+    in_window(tree.0.join("here"), move |rt| {
+        rt.update(|s, _| {
+            s.workspace.open_tab(&target, ViewMode::Details);
+            s.workspace.activate_tab(0);
+            s.sync_shell();
+        });
+        put(rt, &[&one, &two]);
+        grab(rt, "drawer/summary");
+        let id = rt.state.shell.tabs.tabs[1].id.clone();
+        let tab = center(rt, &format!("tab/{id}"));
+        rt.pointer_move(tab.0, tab.1);
+        let _ = rt.frame(0.016);
+        rt.update(|s, _| {
+            let wait = s.drag.pending_tab.as_mut().expect("the wait");
+            wait.deadline = Instant::now();
+        });
+        until(rt, "the tab is active", |s| s.shell.tabs.active == 1);
+        assert!(rt.is_app_dragging());
+        let empty_space = center(rt, "shell/work");
+        release_at(rt, empty_space);
+        settle(rt);
+        assert!(!rt.state.drag.is_active() && rt.state.drawer.is_empty());
+        assert!(target.join("one.txt").is_file() && target.join("two.txt").is_file());
+        assert!(!one.exists() && !two.exists());
+    });
+}
+
+#[test]
 fn the_handle_pulls_everything_out() {
     let tree = Tree::new();
     let here = tree.0.join("here");
