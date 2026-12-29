@@ -254,8 +254,8 @@ pub fn is_local_mount(path: &Path, mounts: &str) -> bool {
 
 /// User-facing mounts, one per mount point (the last, topmost entry wins) and sorted.
 ///
-/// Bind mounts of a subdirectory are dropped when the same filesystem is already
-/// listed from its root, so one disk is not repeated once per bind mount.
+/// Bind mounts of a subdirectory are dropped when another entry of the same
+/// filesystem already contains it, so one disk is not repeated once per bind mount.
 pub fn user_facing_mounts(mounts: &[MountRecord]) -> Vec<&MountRecord> {
     let mut seen: Vec<(&Path, &MountRecord)> = Vec::new();
     for record in mounts {
@@ -280,16 +280,24 @@ pub fn user_facing_mounts(mounts: &[MountRecord]) -> Vec<&MountRecord> {
         .collect()
 }
 
-/// Whether `record` exposes a subdirectory of a filesystem that `listed` already
-/// shows from its root (a bind mount, e.g. a container volume).
+/// Whether `record` exposes a subdirectory that is already reachable through
+/// another entry of `listed` on the same device (a bind mount, e.g. a container
+/// volume).
 ///
-/// Subdirectory mounts stay when no entry mounts the filesystem root, so btrfs
-/// subvolumes (`/@`, `/@home`) keep their own entries.
+/// `/` and btrfs subvolume mounts (`/@`, `/@home`) always keep their own entries,
+/// even when the filesystem root is mounted too.
 fn is_bind_of_listed_filesystem(record: &MountRecord, listed: &[&MountRecord]) -> bool {
-    record.root != "/"
-        && listed
-            .iter()
-            .any(|other| other.root == "/" && other.device == record.device)
+    let is_subvolume = record
+        .super_options
+        .split(',')
+        .any(|option| option.strip_prefix("subvol=") == Some(record.root.as_str()));
+    record.mount_point != Path::new("/")
+        && !is_subvolume
+        && listed.iter().any(|other| {
+            other.device == record.device
+                && other.root != record.root
+                && Path::new(&record.root).starts_with(&other.root)
+        })
 }
 
 #[cfg(test)]
@@ -478,6 +486,67 @@ mod tests {
             "\
 22 1 0:30 /@ / rw - btrfs /dev/sda2 rw,subvol=/@
 23 22 0:30 /@home /home rw - btrfs /dev/sda2 rw,subvol=/@home
+",
+        );
+
+        let points: Vec<&Path> = user_facing_mounts(&mounts)
+            .iter()
+            .map(|m| m.mount_point.as_path())
+            .collect();
+
+        assert_eq!(points, vec![Path::new("/"), Path::new("/home")]);
+    }
+
+    #[test]
+    fn btrfs_subvolumes_stay_when_the_top_level_is_also_mounted() {
+        let mounts = parse(
+            "\
+22 1 0:30 /@ / rw - btrfs /dev/sda2 rw,subvolid=256,subvol=/@
+23 22 0:30 /@home /home rw - btrfs /dev/sda2 rw,subvolid=257,subvol=/@home
+24 22 0:30 / /mnt/btrfs-top rw - btrfs /dev/sda2 rw,subvolid=5,subvol=/
+",
+        );
+
+        let points: Vec<&Path> = user_facing_mounts(&mounts)
+            .iter()
+            .map(|m| m.mount_point.as_path())
+            .collect();
+
+        assert_eq!(
+            points,
+            vec![
+                Path::new("/"),
+                Path::new("/home"),
+                Path::new("/mnt/btrfs-top")
+            ]
+        );
+    }
+
+    #[test]
+    fn system_root_stays_when_it_is_a_subdirectory_of_a_listed_filesystem() {
+        // ostree deployments run from a subdirectory of the disk mounted at /sysroot.
+        let mounts = parse(
+            "\
+22 1 8:3 /ostree/deploy/os/deploy/abc.0 / rw - xfs /dev/sda3 rw
+23 22 8:3 / /sysroot rw - xfs /dev/sda3 rw
+",
+        );
+
+        let points: Vec<&Path> = user_facing_mounts(&mounts)
+            .iter()
+            .map(|m| m.mount_point.as_path())
+            .collect();
+
+        assert_eq!(points, vec![Path::new("/"), Path::new("/sysroot")]);
+    }
+
+    #[test]
+    fn bind_mounts_inside_a_listed_subvolume_are_hidden() {
+        let mounts = parse(
+            "\
+22 1 0:30 /@ / rw - btrfs /dev/sda2 rw,subvolid=256,subvol=/@
+23 22 0:30 /@home /home rw - btrfs /dev/sda2 rw,subvolid=257,subvol=/@home
+24 22 0:30 /@home/me/volume /srv/volume rw - btrfs /dev/sda2 rw,subvolid=257,subvol=/@home
 ",
         );
 
