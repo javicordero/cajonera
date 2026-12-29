@@ -60,6 +60,11 @@ jobs:
         if: success() || failure()
         run: cargo test --locked -p cajonera --bin cajonera hidden_files_shortcut_respects_search_focus -- --quiet
 
+  release-package:
+    if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')
+    name: Release package
+    uses: ./.github/workflows/macos-package.yml
+
   cross-arm64:
     if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')
     name: Build Apple Silicon package on Intel

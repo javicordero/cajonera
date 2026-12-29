@@ -1,0 +1,59 @@
+# Release ZIPs for macOS. Shared by release.yml and the macOS pull request checks, so
+# what a tag publishes has already been built and opened the same way.
+name: macOS packages
+on:
+  workflow_call:
+    inputs:
+      suffix:
+        description: "Appended to the artifact names of a release candidate"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  package:
+    name: build (${{ matrix.runner }})
+    strategy:
+      # GitHub may have no free runner for one of them: only that one has to run again.
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            target: aarch64-apple-darwin
+            arch: arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify native toolchain
+        run: |
+          rustup toolchain install
+          rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
+      - name: Test core
+        run: cargo test --release --locked -p cajonera-core -p rune-updater -- --quiet
+      # Without an update feed: only a Developer ID signed bundle can update itself.
+      - name: Build release binary
+        run: cargo build --release --locked -p cajonera
+      - name: Package the app
+        run: bash packaging/macos/build.sh "target/$CARGO_BUILD_TARGET/release/cajonera"
+      - name: Verify the archive and open its window
+        timeout-minutes: 5
+        run: bash packaging/macos/smoke.sh packaging/out/Cajonera-*-macos-${{ matrix.arch }}.zip --window-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.arch }}${{ inputs.suffix }}
+          path: packaging/out/Cajonera-*-macos-${{ matrix.arch }}.zip
+          retention-days: 3
+          if-no-files-found: error

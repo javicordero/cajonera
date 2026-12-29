@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Usage: smoke.sh ZIP [--window-only]. Release binaries cannot render snapshots.
 set -euo pipefail
 tmp=$(mktemp -d)
 pid=
@@ -14,6 +15,7 @@ ditto -x -k "${1:?expected a Cajonera zip}" "$tmp"
 app="$tmp/Cajonera.app"
 codesign --verify --deep --strict "$app"
 bin="$app/Contents/MacOS/cajonera"
+if [[ "${2:-}" != --window-only ]]; then
 echo 'Rendering the files scene'
 python3 - "$bin" "$tmp/files.png" <<'PY'
 import subprocess
@@ -24,6 +26,7 @@ subprocess.run([sys.argv[1], "--snap", sys.argv[2], "--scene", "files", "--settl
 PY
 test -s "$tmp/files.png"
 sips -g pixelWidth -g pixelHeight "$tmp/files.png"
+fi
 echo 'Checking native window presentation'
 CAJONERA_LAUNCH_MARKS=1 "$bin" --scene files >"$tmp/window.log" 2>&1 &
 pid=$!

@@ -283,13 +283,22 @@ jobs:
             --cache-state "${{ steps.cache-state.outputs.cache_state || 'unknown' }}" \
             --dist-dir dist
 
+  macos:
+    needs: [plan]
+    if: needs.plan.outputs.mode == 'build'
+    uses: ./.github/workflows/macos-package.yml
+    with:
+      suffix: ${{ needs.plan.outputs.suffix }}
+
   publish:
-    needs: [plan, build]
+    needs: [plan, build, macos]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
       needs.plan.result == 'success' &&
-      ((needs.plan.outputs.mode == 'build' && needs.build.result == 'success') ||
-       (needs.plan.outputs.mode == 'restore' && needs.build.result == 'skipped'))
+      ((needs.plan.outputs.mode == 'build' && needs.build.result == 'success' &&
+        needs.macos.result == 'success') ||
+       (needs.plan.outputs.mode == 'restore' && needs.build.result == 'skipped' &&
+        needs.macos.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
@@ -306,7 +315,7 @@ jobs:
           TICKET: ${{ needs.plan.outputs.ticket }}
           GH_TOKEN: ${{ github.token }}
           PRIVATE_REPO: ${{ github.event.repository.private }}
-        run: python3 .github/candidate.py restore release-linux release-windows
+        run: python3 .github/candidate.py restore release-linux release-windows release-macos-arm64 release-macos-x86_64
       - name: Verify candidate run OS, jobs, and restored binaries
         if: needs.plan.outputs.mode == 'restore'
         env:
@@ -317,6 +326,8 @@ jobs:
           --app cajonera
           --expected-os ubuntu-22.04
           --expected-os windows-latest
+          --expected-os macos-26
+          --expected-os macos-15-intel
           --dist-dir dist
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.mode == 'build'
@@ -347,7 +358,7 @@ jobs:
             python3 vendor/rune-updater/sign.py "$target" "${GITHUB_REF_NAME#v}" "dist/$target.bin" dist --key "$key"
           done
           (cd dist && sha256sum -- * > SHA256SUMS)
-      - name: Publish both platforms together
+      - name: Publish all platforms together
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
