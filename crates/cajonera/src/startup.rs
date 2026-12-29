@@ -2,7 +2,7 @@
 use crate::state::{AppState, Startup, home_dir, restore_mode};
 use cajonera_core::{
     CoreHandle,
-    config::{ConfigFile, Paths, SessionStore},
+    config::{ConfigFile, Issue, Paths, SessionStore, Severity},
     fsops::{Journal, JournalRecovery},
     session::{self, RestoreOutcome, SessionRestoreMode},
 };
@@ -84,7 +84,7 @@ fn load(
         options.global_index_cache = Some(paths.cache_dir().join("global-index.v1.bin"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
         let file = ConfigFile::load(paths.config_file());
-        notices.extend(file.issues().iter().take(4).map(ToString::to_string));
+        notices.extend(config_notices(file.issues()));
         mode = restore_mode(file.config());
         config = Some(file);
         bookmarks = if paths.bookmarks_file().exists() {
@@ -145,6 +145,17 @@ fn load(
         recent_files,
         kdeconnect_available,
     })
+}
+
+/// The configuration problems worth a toast. The rest only go to the log.
+fn config_notices(issues: &[Issue]) -> Vec<String> {
+    let (logged, shown): (Vec<_>, Vec<_>) = issues
+        .iter()
+        .partition(|issue| issue.severity == Severity::Info);
+    for issue in logged {
+        tracing::warn!("{issue}");
+    }
+    shown.into_iter().take(4).map(ToString::to_string).collect()
 }
 
 pub fn start(s: &mut AppState) {
@@ -333,6 +344,19 @@ fn open_requested_folder(
 mod tests {
     use super::*;
     use std::ffi::OsString;
+
+    #[test]
+    fn keys_from_another_version_never_become_toasts() {
+        let mut issues: Vec<_> = (0..6)
+            .map(|n| Issue::info(format!("future.key{n}"), "unknown key"))
+            .collect();
+        issues.push(Issue::warning("appearance.icon_size", "out of range"));
+        assert_eq!(
+            config_notices(&issues),
+            ["[appearance.icon_size] out of range"],
+            "a real problem is not crowded out"
+        );
+    }
 
     #[test]
     fn flags_and_relative_paths_are_ignored() {

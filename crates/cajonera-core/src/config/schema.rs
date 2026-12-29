@@ -586,7 +586,7 @@ impl Config {
 
         config.layouts = take_layouts(document, &mut issues);
 
-        warn_unknown_keys(document, &mut issues);
+        note_unknown_keys(document, &mut issues);
 
         (config, issues)
     }
@@ -1387,18 +1387,15 @@ fn take_layouts(document: &Table, issues: &mut Vec<Issue>) -> Vec<SavedLayout> {
 }
 
 /// Report keys outside the features §10 schema. They stay in the document (the save
-/// merges known keys only), so this is a warning, never a startup failure.
-fn warn_unknown_keys(document: &Table, issues: &mut Vec<Issue>) {
+/// merges known keys only) and are usually from a newer version, so they are only logged.
+fn note_unknown_keys(document: &Table, issues: &mut Vec<Issue>) {
     for (section, value) in document {
         let known = KNOWN_KEYS
             .iter()
             .find(|(name, _)| *name == section.as_str())
             .map(|(_, keys)| *keys);
         let Some(known) = known else {
-            issues.push(Issue::warning(
-                section,
-                "unknown key; ignored (kept on save)",
-            ));
+            issues.push(Issue::info(section, "unknown key; ignored (kept on save)"));
             continue;
         };
         let Some(table) = value.as_table() else {
@@ -1412,7 +1409,7 @@ fn warn_unknown_keys(document: &Table, issues: &mut Vec<Issue>) {
                 continue; // action names are user data, not schema keys
             }
             if !known.contains(&key.as_str()) {
-                issues.push(Issue::warning(
+                issues.push(Issue::info(
                     format!("{section}.{key}"),
                     "unknown key; ignored (kept on save)",
                 ));
@@ -1547,17 +1544,13 @@ mod tests {
     }
 
     #[test]
-    fn unknown_keys_warn_but_do_not_fail() {
+    fn unknown_keys_are_noted_but_are_not_a_problem() {
         let (config, issues) = parse(
             "[general]\nlanguage = \"es\"\nhand_written = 1\n[custom]\nx = 2\n[keymap.override]\n\"app.quit\" = \"ctrl+q\"\n",
         );
         assert_eq!(config.general.language, Language::Es);
         assert_eq!(issues.len(), 2);
-        assert!(
-            issues
-                .iter()
-                .all(|issue| issue.severity == Severity::Warning)
-        );
+        assert!(issues.iter().all(|issue| issue.severity == Severity::Info));
         assert!(
             issues
                 .iter()

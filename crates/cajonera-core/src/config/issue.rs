@@ -1,15 +1,17 @@
 //! Structured, non-fatal problems found while loading configuration or sessions.
 //!
 //! Nothing here aborts startup: a broken file yields defaults plus an [`ErrorReport`]
-//! the UI can show as a toast.
+//! the UI can show as a toast. [`Severity::Info`] issues only belong in the log.
 
 use std::fmt;
 use std::path::PathBuf;
 
 /// How much a problem matters: errors mean the file could not be interpreted at all,
-/// warnings mean a single value was rejected and its default was used.
+/// warnings mean a single value was rejected and its default was used, and infos mean
+/// nothing was lost and there is nothing to fix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
+    Info,
     Warning,
     Error,
 }
@@ -36,6 +38,14 @@ impl Issue {
             line: None,
             key: Some(key.into()),
             message: message.into(),
+        }
+    }
+
+    /// Something noticed that changes nothing, such as a key from another version.
+    pub fn info(key: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Info,
+            ..Self::warning(key, message)
         }
     }
 
