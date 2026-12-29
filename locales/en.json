@@ -1062,7 +1062,7 @@
   "quick_open.placeholder": "Search files and folders across your PC…",
   "quick_open.clear": "Clear query",
   "quick_open.reindex": "Rebuild index",
-  "quick_open.reindex_help": "Rebuild PC-wide index (Ctrl+R)",
+  "quick_open.reindex_help": "Rebuild PC-wide index ({{shortcut}})",
   "quick_open.indexing": "Indexing… {{count}}",
   "quick_open.indexed_ready": "{{count}} indexed",
   "quick_open.preparing": "Preparing index…",

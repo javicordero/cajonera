@@ -1062,7 +1062,7 @@
   "quick_open.placeholder": "在整台電腦中搜尋檔案與資料夾…",
   "quick_open.clear": "清除搜尋",
   "quick_open.reindex": "重建索引",
-  "quick_open.reindex_help": "重建全機檔案索引 (Ctrl+R)",
+  "quick_open.reindex_help": "重建全機檔案索引 ({{shortcut}})",
   "quick_open.indexing": "正在索引… {{count}}",
   "quick_open.indexed_ready": "已索引 {{count}} 項",
   "quick_open.preparing": "正在準備索引…",

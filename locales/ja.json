@@ -1062,7 +1062,7 @@
   "quick_open.placeholder": "PC全体のファイルやフォルダを検索…",
   "quick_open.clear": "検索をクリア",
   "quick_open.reindex": "再インデックス",
-  "quick_open.reindex_help": "PCインデックスを再構築 (Ctrl+R)",
+  "quick_open.reindex_help": "PCインデックスを再構築 ({{shortcut}})",
   "quick_open.indexing": "インデックス作成中… {{count}}",
   "quick_open.indexed_ready": "{{count}} 件インデックス済み",
   "quick_open.preparing": "インデックスを準備中…",

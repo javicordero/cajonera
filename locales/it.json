@@ -1062,7 +1062,7 @@
   "quick_open.placeholder": "Cerca file e cartelle in tutto il PC…",
   "quick_open.clear": "Cancella ricerca",
   "quick_open.reindex": "Reindicizza",
-  "quick_open.reindex_help": "Ricostruisci l’indice del PC (Ctrl+R)",
+  "quick_open.reindex_help": "Ricostruisci l’indice del PC ({{shortcut}})",
   "quick_open.indexing": "Indicizzazione… {{count}}",
   "quick_open.indexed_ready": "{{count}} indicizzati",
   "quick_open.preparing": "Preparazione indice…",

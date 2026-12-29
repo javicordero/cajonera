@@ -1062,7 +1062,7 @@
   "quick_open.placeholder": "Buscar archivos y carpetas en todo el equipo…",
   "quick_open.clear": "Limpiar búsqueda",
   "quick_open.reindex": "Reindexar",
-  "quick_open.reindex_help": "Reconstruir el índice del equipo (Ctrl+R)",
+  "quick_open.reindex_help": "Reconstruir el índice del equipo ({{shortcut}})",
   "quick_open.indexing": "Indexando… {{count}}",
   "quick_open.indexed_ready": "{{count}} indexados",
   "quick_open.preparing": "Preparando índice…",

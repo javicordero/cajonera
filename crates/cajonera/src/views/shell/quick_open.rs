@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use cajonera_core::{
     Command, EntryKind, FileEntry, Generation, GlobalFilter, GlobalHit, GlobalIndexStatus,
-    GlobalSearchQuery, GlobalSearchResult, MetaState, MimeInfo, MimeSource,
+    GlobalSearchQuery, GlobalSearchResult, MetaState, MimeInfo, MimeSource, config::ShortcutAction,
     search::DEFAULT_GLOBAL_LIMIT,
 };
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row};
@@ -25,6 +25,18 @@ use crate::theme::{
 };
 use crate::views::files::FilesHost;
 use crate::views::{Ink, files, glyph, hairline, icons, mono, txt};
+
+/// Fixed overlay chords, labelled with the platform's primary modifier.
+const NEW_TAB_KEYS: &str = if cfg!(target_os = "macos") {
+    "⌘+↵"
+} else {
+    "Ctrl+↵"
+};
+const REINDEX_KEYS: &str = if cfg!(target_os = "macos") {
+    "⌘+R"
+} else {
+    "Ctrl+R"
+};
 
 /// Fixed visual height of one result row in the virtualized list.
 const RESULT_ROW_H: f32 = 52.0;
@@ -248,14 +260,17 @@ pub(crate) fn open_hit_new_tab(s: &mut AppState, index: usize, tx: &mut Tx) {
 }
 
 fn handle_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // The chord that opens the overlay is configurable and also closes it.
+    if super::keys::chord_from_event(ev)
+        .is_some_and(|chord| chord == s.keymap.chord(ShortcutAction::QuickOpen))
+    {
+        close(s, tx);
+        return true;
+    }
     let mods = ev.mods;
     let primary = mods.cmd || mods.ctrl;
     match &ev.key {
         Key::Escape => {
-            close(s, tx);
-            true
-        }
-        Key::Command('p' | 'P') if primary && !mods.shift && !mods.alt => {
             close(s, tx);
             true
         }
@@ -429,7 +444,10 @@ fn search_header(s: &AppState, appearance: theme::Appearance) -> El {
                 .focusable(true)
                 .role("button")
                 .label(t("quick_open.reindex"))
-                .help(t("quick_open.reindex_help"))
+                .help(t_args(
+                    "quick_open.reindex_help",
+                    &[("shortcut", REINDEX_KEYS.to_owned())],
+                ))
                 .hover_fill(p.surface_hover.ink())
                 .press_fill(p.surface_active.ink())
                 .cursor(rune::Cursor::Pointer)
@@ -906,7 +924,7 @@ fn footer_bar(appearance: theme::Appearance) -> El {
         ))
         .child(shortcut_hint("↵", t("quick_open.hint_open"), appearance))
         .child(shortcut_hint(
-            "Ctrl+↵",
+            NEW_TAB_KEYS,
             t("quick_open.hint_new_tab"),
             appearance,
         ))
@@ -922,7 +940,7 @@ fn footer_bar(appearance: theme::Appearance) -> El {
         ))
         .child(el().grow(1.0))
         .child(shortcut_hint(
-            "Ctrl+R",
+            REINDEX_KEYS,
             t("quick_open.hint_reindex"),
             appearance,
         ))
@@ -1051,11 +1069,18 @@ const fn filter_id(filter: GlobalFilter) -> &'static str {
 
 /// Detect edits in `quick_open.query.text` and schedule a one-shot idle
 /// background index warm-up 2 seconds after live startup (0 ms startup impact).
+///
+/// macOS waits for the first use instead: walking Desktop, Documents or
+/// Downloads there raises system permission prompts nobody asked for.
 pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) {
     if s.quick_open.open && s.quick_open.query.text != s.quick_open.last_query_text {
         dispatch_query(s);
     }
-    if !s.quick_open.warmup_sent && s.core.is_some() && s.startup == crate::state::Startup::Ready {
+    if !cfg!(target_os = "macos")
+        && !s.quick_open.warmup_sent
+        && s.core.is_some()
+        && s.startup == crate::state::Startup::Ready
+    {
         let now = Instant::now();
         match s.quick_open.warmup_scheduled {
             None => {
@@ -1126,6 +1151,26 @@ mod tests {
         assert_eq!(s.quick_open.filter, GlobalFilter::Folders);
         cycle_filter(&mut s, false, &mut tx);
         assert_eq!(s.quick_open.filter, GlobalFilter::All);
+
+        // The configured chord closes the overlay, and only that one.
+        let ctrl = |c| KeyEvent {
+            key: Key::Command(c),
+            mods: rune::Mods {
+                ctrl: true,
+                ..rune::Mods::NONE
+            },
+        };
+        assert!(handle_key(&mut s, &ctrl('p'), &mut tx));
+        assert!(!s.quick_open.open);
+        s.keymap = cajonera_core::config::ResolvedKeymap::from_overrides(
+            &[("quick_open.title".to_owned(), "ctrl+k".to_owned())].into(),
+        );
+        toggle(&mut s, &mut tx);
+        assert!(!handle_key(&mut s, &ctrl('p'), &mut tx));
+        assert!(s.quick_open.open);
+        assert!(handle_key(&mut s, &ctrl('k'), &mut tx));
+        assert!(!s.quick_open.open);
+        toggle(&mut s, &mut tx);
 
         // Escape closes.
         let esc = KeyEvent {

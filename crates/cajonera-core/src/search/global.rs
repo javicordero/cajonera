@@ -1220,6 +1220,7 @@ fn is_hot_home_folder(name: &str) -> bool {
             | "downloads"
             | "pictures"
             | "videos"
+            | "movies"
             | "music"
             | "onedrive"
             | "escritorio"
@@ -1313,6 +1314,7 @@ fn read_dir_portable(dir: &Path, on_child: &mut impl FnMut(&str, EntryKind, bool
 /// Tier 2 (system drive root), plus `skip` paths so higher-level roots never re-walk Home.
 pub fn discover_pc_roots() -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
     let mut tier0 = Vec::new();
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut tier1 = Vec::new();
     let mut tier2 = Vec::new();
     let mut skip = Vec::new();
@@ -1417,6 +1419,12 @@ fn is_always_skipped_path(path: &Path) -> bool {
             let searchable = path.starts_with("/run/media") || path.starts_with("/run/user");
             return !searchable && path != Path::new("/run");
         }
+        // `/System/Volumes/Data` is the same disk already reachable from `/`
+        // through firmlinks, and `/Volumes` holds removable and network mounts.
+        #[cfg(target_os = "macos")]
+        if path.starts_with("/System/Volumes") || path.starts_with("/Volumes") {
+            return true;
+        }
     }
     #[cfg(windows)]
     {
@@ -1429,6 +1437,9 @@ fn is_always_skipped_path(path: &Path) -> bool {
 /// are indexed first.
 #[inline]
 fn is_cold_dir_name(name: &str) -> bool {
+    if cfg!(target_os = "macos") && matches!(name, "Library" | "System" | "private") {
+        return true;
+    }
     matches!(
         name,
         "node_modules"

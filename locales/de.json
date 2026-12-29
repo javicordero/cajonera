@@ -1062,7 +1062,7 @@
   "quick_open.placeholder": "Dateien und Ordner auf dem gesamten PC suchen…",
   "quick_open.clear": "Suche leeren",
   "quick_open.reindex": "Neu indizieren",
-  "quick_open.reindex_help": "PC-Index neu aufbauen (Strg+R)",
+  "quick_open.reindex_help": "PC-Index neu aufbauen ({{shortcut}})",
   "quick_open.indexing": "Indiziere… {{count}}",
   "quick_open.indexed_ready": "{{count}} indiziert",
   "quick_open.preparing": "Index wird vorbereitet…",
