@@ -314,9 +314,11 @@ fn apply_runtime_options(state: &mut AppState) {
     let config = config_file.config();
     let icon_size = config.appearance.icon_size;
     let recursive = config.search.recursive_default;
+    let default_layout_action = config.views.default_layout_action;
     state.set_file_density(config.appearance.file_density);
     state.set_icon_size(icon_size);
     state.recursive_search = recursive;
+    state.default_layout_action = default_layout_action;
 }
 
 /// Apply `general.language` only when the user wrote it: the schema default (English)

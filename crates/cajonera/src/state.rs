@@ -568,6 +568,10 @@ pub struct AppState {
     pub file_density: crate::views::files::Density,
     /// Hover ownership is shared across the gap between each view button and its picker.
     pub view_hover: crate::views::toolbar::ViewHover,
+    /// Hover ownership is shared across the gap between the Layouts button and its popover.
+    pub layouts_hover: crate::views::toolbar::LayoutsHover,
+    /// Action executed when clicking the toolbar Layouts button directly.
+    pub default_layout_action: cajonera_core::config::DefaultLayoutAction,
     /// Part of an icon size step turned with the wheel but not applied yet.
     pub icon_zoom_rest: f32,
     /// Mounted file views (selection, filter, sort) per pane, keyed by pane id.
@@ -1446,6 +1450,7 @@ impl AppState {
                 show_split: !self.shell.narrow,
                 split_active: self.visible_panes().len() >= 2,
                 layouts_open: self.shell.overlays.layouts_open,
+                default_layout_action: self.default_layout_action,
                 show_hidden: self.show_hidden,
             },
             content: PaneContent {
@@ -3181,8 +3186,73 @@ impl AppState {
         }
     }
 
-    pub fn toggle_overflow(&mut self) {
+    /// Close the Layouts popover in both pinned (overflow) and hover modes.
+    pub fn close_layouts(&mut self) {
         self.shell.overlays.layouts_open = false;
+        self.layouts_hover.clear();
+    }
+
+    /// Remember the action executed on a direct click of the toolbar Layouts button.
+    pub fn set_default_layout_action(
+        &mut self,
+        action: cajonera_core::config::DefaultLayoutAction,
+    ) {
+        self.default_layout_action = action;
+        for pane in &mut self.shell.panes {
+            pane.toolbar.default_layout_action = action;
+        }
+        if let Some(file) = self.config.as_mut()
+            && file.config().views.default_layout_action != action
+        {
+            file.config_mut().views.default_layout_action = action;
+            let _ = file.save();
+        }
+    }
+
+    /// Execute the remembered default action of the toolbar Layouts button.
+    pub fn apply_default_layout_action(&mut self) {
+        use cajonera_core::config::DefaultLayoutAction;
+        use cajonera_core::session::LayoutPreset;
+        match self.default_layout_action {
+            DefaultLayoutAction::SplitRight => {
+                self.split_pane(cajonera_core::SplitAxis::Horizontal);
+            }
+            DefaultLayoutAction::SplitDown => {
+                self.split_pane(cajonera_core::SplitAxis::Vertical);
+            }
+            DefaultLayoutAction::Single => self.apply_layout_preset(LayoutPreset::Single),
+            DefaultLayoutAction::DualVertical => {
+                let current = self
+                    .workspace
+                    .active_tab()
+                    .and_then(|tab| LayoutPreset::detect(&tab.root));
+                if current != Some(LayoutPreset::DualVertical) {
+                    self.apply_layout_preset(LayoutPreset::DualVertical);
+                }
+            }
+            DefaultLayoutAction::ThreePanes => {
+                let current = self
+                    .workspace
+                    .active_tab()
+                    .and_then(|tab| LayoutPreset::detect(&tab.root));
+                if current != Some(LayoutPreset::ThreePanes) {
+                    self.apply_layout_preset(LayoutPreset::ThreePanes);
+                }
+            }
+            DefaultLayoutAction::QuadGrid => {
+                let current = self
+                    .workspace
+                    .active_tab()
+                    .and_then(|tab| LayoutPreset::detect(&tab.root));
+                if current != Some(LayoutPreset::QuadGrid) {
+                    self.apply_layout_preset(LayoutPreset::QuadGrid);
+                }
+            }
+        }
+    }
+
+    pub fn toggle_overflow(&mut self) {
+        self.close_layouts();
         let currently_open = self
             .shell
             .panes

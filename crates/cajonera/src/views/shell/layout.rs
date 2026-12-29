@@ -217,7 +217,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             appearance,
         ));
     }
-    if m.overlays.layouts_open {
+    if m.overlays.layouts_open || s.layouts_hover.visible() {
         root = root.child(toolbar::layouts_popover(s, appearance));
     }
     if let Some(menu) = &m.overlays.menu

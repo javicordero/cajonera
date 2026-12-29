@@ -56,7 +56,12 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ),
     (
         "views",
-        &["default_mode", "default_sort", "default_sort_direction"],
+        &[
+            "default_mode",
+            "default_sort",
+            "default_sort_direction",
+            "default_layout_action",
+        ],
     ),
     ("search", &["recursive_default"]),
     ("navigation", &["terminal"]),
@@ -201,6 +206,18 @@ setting_enum! {
     SortDirection { Asc => "asc", Desc => "desc" } default Asc
 }
 
+setting_enum! {
+    /// Action triggered by clicking the toolbar Layouts button directly.
+    DefaultLayoutAction {
+        SplitRight => "split_right",
+        SplitDown => "split_down",
+        Single => "single",
+        DualVertical => "dual_vertical",
+        ThreePanes => "three_panes",
+        QuadGrid => "quad_grid"
+    } default SplitRight
+}
+
 /// Enums that can be read from a TOML string with a fallback to their default.
 trait Setting: Default + Copy {
     fn parse(value: &str) -> Option<Self>;
@@ -298,6 +315,7 @@ pub struct Views {
     pub default_mode: DefaultView,
     pub default_sort: SortKey,
     pub default_sort_direction: SortDirection,
+    pub default_layout_action: DefaultLayoutAction,
 }
 
 /// `[search]`
@@ -484,6 +502,12 @@ impl Config {
             views,
             "default_sort_direction",
             "views.default_sort_direction",
+            &mut issues,
+        );
+        config.views.default_layout_action = take_setting(
+            views,
+            "default_layout_action",
+            "views.default_layout_action",
             &mut issues,
         );
 
@@ -1374,6 +1398,10 @@ mod tests {
         assert_eq!(config.views.default_mode, DefaultView::Details);
         assert_eq!(config.views.default_sort, SortKey::Name);
         assert_eq!(config.views.default_sort_direction, SortDirection::Asc);
+        assert_eq!(
+            config.views.default_layout_action,
+            DefaultLayoutAction::SplitRight
+        );
         assert!(!config.search.recursive_default);
         assert_eq!(config.navigation.terminal, "auto");
         assert_eq!(config.navigation.terminal_command(), None);

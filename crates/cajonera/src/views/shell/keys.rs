@@ -1627,7 +1627,7 @@ pub(crate) fn layout_chord(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> 
         }
         LayoutChord::Preset(preset) => state.apply_layout_preset(preset),
     }
-    state.shell.overlays.layouts_open = false;
+    state.close_layouts();
     focus_file_view(state, tx);
     true
 }
@@ -2015,8 +2015,13 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     }
     if state.shell.overlays.layouts_open {
         tx.animated();
-        state.shell.overlays.layouts_open = false;
+        state.close_layouts();
         tx.focus_when_shown("toolbar/layouts", true);
+        return true;
+    }
+    if state.layouts_hover.visible() {
+        tx.animated();
+        state.close_layouts();
         return true;
     }
     if state.shell.overlays.menu.is_some() {

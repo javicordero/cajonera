@@ -3580,6 +3580,22 @@ mod tests {
         (x, y)
     }
 
+    /// Rests the pointer on a Layouts button until its hover popover opens.
+    fn hover_layouts_button(rt: &mut Runtime<AppState>, key: &str) {
+        hover_row(rt, key);
+        for _ in 0..20 {
+            let _ = rt.frame(0.016);
+        }
+        assert!(
+            rt.state.layouts_hover.visible(),
+            "layouts hover armed on {key}"
+        );
+        assert!(
+            rt.find("layouts-popover").is_some(),
+            "layouts popover open from {key}"
+        );
+    }
+
     fn start_drag_from(rt: &mut Runtime<AppState>, key: &str) {
         let (x, y) = element_center(rt, key).unwrap_or_else(|| panic!("missing {key}"));
         rt.pointer_down(x, y);
@@ -3937,17 +3953,21 @@ mod tests {
             let mut rt = Runtime::new(state, app_view, (1280.0, 800.0), Env::new(true, 1.0));
             let _ = rt.frame(0.0);
 
-            // Open the Layouts popover via toolbar button and pick Quad grid (4 panes).
-            rt.click("toolbar/layouts");
-            let _ = rt.frame(0.0);
-            assert!(rt.find("layouts-popover").is_some(), "layouts popover open");
+            // Hovering the Layouts button opens its popover; pick Quad grid (4 panes).
+            hover_layouts_button(&mut rt, "toolbar/layouts");
             rt.click("layouts/preset/quad-grid");
             let _ = rt.frame(0.0);
             assert!(
                 rt.find("layouts-popover").is_none(),
                 "popover closes after preset"
             );
+            assert!(
+                !rt.state.layouts_hover.visible(),
+                "hover state clears after preset"
+            );
             assert_eq!(rt.state.visible_panes().len(), 4);
+            // Let the closed popover finish its exit transition before hovering elsewhere.
+            let _ = rt.frame(0.2);
             for id in rt.state.visible_panes() {
                 assert!(
                     rt.find(&format!("pane/{}", id.0)).is_some(),
@@ -3965,10 +3985,9 @@ mod tests {
 
             // Light theme renders all 4 panes and the Layouts popover cleanly.
             rt.state.theme_mode = theme::ThemeMode::Light;
+            let _ = rt.frame(0.016);
             let active_id = rt.state.active_pane_id().unwrap().0;
-            rt.click(&format!("pane/{active_id}/toolbar/layouts"));
-            let _ = rt.frame(0.0);
-            assert!(rt.find("layouts-popover").is_some());
+            hover_layouts_button(&mut rt, &format!("pane/{active_id}/toolbar/layouts"));
 
             // Save the 4-pane layout, switch to single pane, then restore from saved layout.
             rt.update(|s, _| {
@@ -3980,13 +3999,208 @@ mod tests {
             rt.click("layouts/preset/single");
             let _ = rt.frame(0.0);
             assert_eq!(rt.state.visible_panes().len(), 1);
+            let _ = rt.frame(0.2);
 
-            rt.click("toolbar/layouts");
-            let _ = rt.frame(0.0);
+            hover_layouts_button(&mut rt, "toolbar/layouts");
             rt.click("layouts/saved/0/new-tab");
             let _ = rt.frame(0.0);
             assert_eq!(rt.state.workspace.tab_count(), 2);
             assert_eq!(rt.state.visible_panes().len(), 4);
+        });
+    }
+
+    #[test]
+    fn layouts_button_click_applies_default_and_hover_opens_popover() {
+        on_big_stack(|| {
+            use cajonera_core::config::DefaultLayoutAction;
+            use cajonera_core::session::LayoutPreset;
+            let tree = TempTree::new("layouts-hover");
+            let root = tree.path().to_path_buf();
+            let mut state = AppState {
+                home: Some(root.clone()),
+                ..AppState::default()
+            };
+            state
+                .workspace
+                .open_tab(&root, cajonera_core::ViewMode::Details);
+            state.sync_shell();
+            let mut rt = Runtime::new(state, app_view, (1280.0, 800.0), Env::new(true, 1.0));
+            for _ in 0..3 {
+                let _ = rt.frame(0.016);
+            }
+            assert_eq!(rt.state.visible_panes().len(), 1);
+            assert_eq!(
+                rt.state.default_layout_action,
+                DefaultLayoutAction::SplitRight
+            );
+
+            // A direct click applies the default action (Split right) without opening the popover.
+            rt.click("toolbar/layouts");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.visible_panes().len(), 2);
+            let tab = rt.state.workspace.active_tab().unwrap();
+            assert_eq!(
+                LayoutPreset::detect(&tab.root),
+                Some(LayoutPreset::DualVertical)
+            );
+            assert!(rt.find("layouts-popover").is_none());
+
+            // Hover rests before opening; moving into the popover keeps it open across the gap.
+            let active = rt.state.active_pane_id().unwrap().0;
+            let layouts_key = format!("pane/{active}/toolbar/layouts");
+            rt.pointer_move(5.0, 420.0);
+            let _ = rt.frame(0.016);
+            hover_row(&mut rt, &layouts_key);
+            let _ = rt.frame(0.050);
+            assert!(
+                rt.find("layouts-popover").is_none(),
+                "hover does not open at once"
+            );
+            for _ in 0..20 {
+                let _ = rt.frame(0.016);
+            }
+            assert!(
+                rt.find("layouts-popover").is_some(),
+                "popover opens on rest"
+            );
+            assert!(rt.state.layouts_hover.visible());
+            let (px, py) = element_center(&rt, "layouts/split-down").expect("split down row");
+            rt.pointer_move(px, py);
+            for _ in 0..20 {
+                let _ = rt.frame(0.016);
+            }
+            assert!(
+                rt.find("layouts-popover").is_some(),
+                "popover stays under pointer"
+            );
+
+            // Picking Split down marks it as the default and applies it immediately.
+            rt.click("layouts/split-down");
+            let _ = rt.frame(0.016);
+            assert_eq!(
+                rt.state.default_layout_action,
+                DefaultLayoutAction::SplitDown
+            );
+            assert_eq!(rt.state.visible_panes().len(), 3);
+            assert!(rt.find("layouts-popover").is_none());
+            let _ = rt.frame(0.2);
+
+            // A subsequent direct click on Layouts executes the newly marked Split down default.
+            let active = rt.state.active_pane_id().unwrap().0;
+            let layouts_key = format!("pane/{active}/toolbar/layouts");
+            rt.click(&layouts_key);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.visible_panes().len(), 4);
+            assert!(rt.find("layouts-popover").is_none());
+
+            // Picking a preset (Dual vertical) marks it as the default too.
+            let active = rt.state.active_pane_id().unwrap().0;
+            let layouts_key = format!("pane/{active}/toolbar/layouts");
+            hover_layouts_button(&mut rt, &layouts_key);
+            rt.click("layouts/preset/dual-vertical");
+            let _ = rt.frame(0.016);
+            assert_eq!(
+                rt.state.default_layout_action,
+                DefaultLayoutAction::DualVertical
+            );
+            assert_eq!(rt.state.visible_panes().len(), 2);
+            let _ = rt.frame(0.2);
+
+            // Leaving closes it, and Escape dismisses it too.
+            let active = rt.state.active_pane_id().unwrap().0;
+            let layouts_key = format!("pane/{active}/toolbar/layouts");
+            hover_layouts_button(&mut rt, &layouts_key);
+            rt.pointer_move(5.0, 420.0);
+            for _ in 0..20 {
+                let _ = rt.frame(0.016);
+            }
+            assert!(
+                rt.find("layouts-popover").is_none(),
+                "popover closes on leave"
+            );
+            assert!(!rt.state.layouts_hover.visible());
+            hover_layouts_button(&mut rt, &layouts_key);
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            assert!(
+                rt.find("layouts-popover").is_none(),
+                "Escape closes the hover popover"
+            );
+            assert!(!rt.state.layouts_hover.visible());
+
+            // Each split pane shows its own toolbar close button; clicking it closes that pane.
+            let closing_pane = rt.state.visible_panes()[0].0;
+            let close_key = format!("pane/{closing_pane}/toolbar/close-pane");
+            assert!(
+                rt.find(&close_key).is_some(),
+                "close button shown when split"
+            );
+            rt.click(&close_key);
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.visible_panes().len(), 1);
+            let remaining = rt.state.visible_panes()[0].0;
+            assert!(
+                rt.find(&format!("pane/{remaining}/toolbar/close-pane"))
+                    .is_none(),
+                "close button hidden in single pane"
+            );
+        });
+    }
+
+    #[test]
+    fn hovering_inactive_pane_layouts_button_targets_that_pane() {
+        on_big_stack(|| {
+            let tree = TempTree::new("layouts-hover-inactive");
+            let root = tree.path().to_path_buf();
+            let folder = root.join("sub");
+            std::fs::create_dir_all(&folder).unwrap();
+            let listing = vec![dir_entry(0, folder)];
+            let mut state = drag_state(&root, listing.clone());
+            let first = state.active_pane_id().unwrap();
+            let second = state
+                .workspace
+                .split_active(
+                    cajonera_core::SplitAxis::Horizontal,
+                    0.5,
+                    &root,
+                    cajonera_core::ViewMode::Details,
+                )
+                .expect("second pane");
+            let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            files.change_directory(root.clone(), listing);
+            state.files.insert(second, files);
+            keys::activate_pane(&mut state, first.0);
+            state.sync_shell();
+            let mut rt = Runtime::new(state, app_view, (1280.0, 800.0), Env::new(true, 1.0));
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.active_pane_id(), Some(first));
+
+            let second_key = format!("pane/{}/toolbar/layouts", second.0);
+            hover_layouts_button(&mut rt, &second_key);
+            assert_eq!(
+                rt.state.active_pane_id(),
+                Some(first),
+                "hovering must not change the active pane"
+            );
+            assert_eq!(rt.state.visible_panes().len(), 2);
+
+            let first_right = rt
+                .presented(&format!("pane/{}", first.0))
+                .expect("left pane")
+                .0;
+            let first_right = first_right[0] + first_right[2];
+            let panel = rt.presented("layouts-popover").expect("layouts popover").0;
+            assert!(
+                panel[0] >= first_right - 1.0,
+                "popover ({panel:?}) must anchor to the hovered right pane (left ends {first_right})"
+            );
+
+            rt.click("layouts/preset/single");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.visible_panes().len(), 1);
+            assert_eq!(rt.state.active_pane_id(), Some(second));
+            assert_eq!(rt.state.visible_panes()[0], second);
+            assert!(rt.find(&format!("pane/{}", second.0)).is_some());
+            assert!(rt.find(&format!("pane/{}", first.0)).is_none());
         });
     }
 
@@ -4183,15 +4397,14 @@ mod tests {
             state.sync_shell();
             let mut rt = runtime_with(state);
 
-            // A toolbar button of the other pane works on the first press.
+            // A toolbar button of the other pane works on the first press. Clicking
+            // Layouts activates the pane and executes its default Split right action.
             rt.click(&format!("pane/{}/toolbar/layouts", second.0));
             let _ = rt.frame(0.016);
-            assert_eq!(rt.state.active_pane_id(), Some(second));
-            assert!(
-                rt.find("layouts-popover").is_some(),
-                "popover opens at once"
-            );
-            rt.update(|s, _| s.shell.overlays.layouts_open = false);
+            assert!(rt.find("layouts-popover").is_none());
+            assert_eq!(rt.state.visible_panes().len(), 3);
+            let active_after_split = rt.state.active_pane_id().expect("active pane");
+            assert_ne!(active_after_split, first);
             let _ = rt.frame(0.5);
 
             // A row drags straight out of the pane without the keyboard.
@@ -4213,7 +4426,7 @@ mod tests {
             let _ = rt.frame(0.016);
             assert!(rt.is_app_dragging(), "the drag starts on the first press");
             assert!(rt.state.drag.dragging.contains(&file));
-            assert_eq!(rt.state.active_pane_id(), Some(second));
+            assert_eq!(rt.state.active_pane_id(), Some(active_after_split));
             rt.pointer_up(2.0, 2.0);
             for _ in 0..4 {
                 let _ = rt.frame(0.1);
@@ -4261,11 +4474,11 @@ mod tests {
                 assert_eq!(rt.state.visible_panes().len(), panes, "{key:?}");
             }
 
-            rt.click("toolbar/layouts");
-            let _ = rt.frame(0.5);
+            hover_layouts_button(&mut rt, "toolbar/layouts");
             press(&mut rt, Key::Text("C".into()), chord);
             assert_eq!(rt.state.visible_panes().len(), 4);
             assert!(!rt.state.shell.overlays.layouts_open);
+            assert!(!rt.state.layouts_hover.visible());
         });
     }
 

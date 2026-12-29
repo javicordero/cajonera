@@ -6,6 +6,8 @@ use super::{Ink, breadcrumbs, icons, metrics, txt};
 use crate::i18n::t;
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_MICRO};
+use cajonera_core::config::DefaultLayoutAction;
+use cajonera_core::session::LayoutPreset;
 use rune::{El, ScrollSpec, Tx, el, row};
 use rune_kit::ScrollBar as _;
 
@@ -141,6 +143,8 @@ pub struct ToolbarView {
     pub split_active: bool,
     /// Multi-pane layouts popover is open.
     pub layouts_open: bool,
+    /// Action applied when clicking the toolbar Layouts button directly.
+    pub default_layout_action: DefaultLayoutAction,
     /// Whether hidden files are visible (global setting).
     pub show_hidden: bool,
 }
@@ -166,6 +170,7 @@ impl ToolbarView {
             show_split: true,
             split_active: false,
             layouts_open: false,
+            default_layout_action: DefaultLayoutAction::default(),
             show_hidden: false,
         }
     }
@@ -357,6 +362,34 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
         ));
     }
 
+    if m.split_active {
+        let pane_id = m.pane_id;
+        let label = t("layouts.close_pane");
+        bar = bar.child(
+            row()
+                .key(format!("pane/{pane_id}/toolbar/close-pane"))
+                .size(metrics::TOOLBAR_BUTTON, metrics::TOOLBAR_BUTTON)
+                .center()
+                .radius(theme::RADIUS_LG)
+                .focusable(true)
+                .role("button")
+                .label(label.clone())
+                .help(label)
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(p.surface_hover.ink())
+                .press_fill(p.surface_active.ink())
+                .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    close_overflow(s);
+                    s.close_layouts();
+                    tx.animated();
+                    activate_layout_pane(s, Some(pane_id));
+                    s.close_active_pane();
+                })
+                .child(super::glyph(&icons::CLOSE, 14.0, p.text_muted.ink())),
+        );
+    }
+
     if m.active {
         bar
     } else {
@@ -413,27 +446,34 @@ pub(super) fn trailing_controls(
     };
 
     if m.show_split && !m.narrow && (m.split_active || room != Room::Minimal) {
-        let p = appearance.palette();
+        let pane_id = m.pane_id;
         controls = controls.child(
             super::icon_button(
                 appearance,
-                &icons::LAYOUT_DUAL_V,
-                Some(t("layouts.title")),
+                default_layout_icon(m.default_layout_action),
+                None,
                 true,
                 m.split_active || m.layouts_open,
                 |s, tx| {
                     close_overflow(s);
-                    s.shell.overlays.layouts_open = !s.shell.overlays.layouts_open;
+                    s.close_layouts();
                     tx.animated();
-                    if s.shell.overlays.layouts_open {
-                        tx.focus_when_shown("layouts/split-right", true);
-                    }
+                    s.apply_default_layout_action();
                 },
             )
+            .label(t("layouts.title"))
             .size(btn_size, btn_size)
-            .key(layouts_key),
+            .key(layouts_key)
+            .hover_delays(std::time::Duration::from_millis(260), PICKER_GRACE)
+            .on_hover_change(move |s: &mut AppState, inside, _| {
+                if inside {
+                    s.layouts_hover.trigger = Some(pane_id);
+                    s.layouts_hover.pane = Some(pane_id);
+                } else if s.layouts_hover.trigger == Some(pane_id) {
+                    s.layouts_hover.trigger = None;
+                }
+            }),
         );
-        let _ = p;
     }
 
     if m.first_pane && !m.narrow && room != Room::Minimal {
@@ -736,6 +776,53 @@ impl ViewHover {
     }
 }
 
+fn default_layout_icon(action: DefaultLayoutAction) -> &'static rune::Icon {
+    match action {
+        DefaultLayoutAction::SplitRight | DefaultLayoutAction::DualVertical => {
+            &icons::LAYOUT_DUAL_V
+        }
+        DefaultLayoutAction::SplitDown => &icons::LAYOUT_DUAL_H,
+        DefaultLayoutAction::Single => &icons::LAYOUT_SINGLE,
+        DefaultLayoutAction::ThreePanes => &icons::LAYOUT_THREE,
+        DefaultLayoutAction::QuadGrid => &icons::LAYOUT_QUAD,
+    }
+}
+
+fn preset_default_action(preset: LayoutPreset) -> DefaultLayoutAction {
+    match preset {
+        LayoutPreset::Single => DefaultLayoutAction::Single,
+        LayoutPreset::DualVertical => DefaultLayoutAction::DualVertical,
+        LayoutPreset::DualHorizontal => DefaultLayoutAction::SplitDown,
+        LayoutPreset::ThreePanes => DefaultLayoutAction::ThreePanes,
+        LayoutPreset::QuadGrid => DefaultLayoutAction::QuadGrid,
+    }
+}
+
+/// Hover ownership shared across the gap between the Layouts button and its popover.
+#[derive(Default)]
+pub struct LayoutsHover {
+    trigger: Option<u32>,
+    picker: bool,
+    pane: Option<u32>,
+}
+
+impl LayoutsHover {
+    pub(crate) fn visible(&self) -> bool {
+        self.trigger.is_some() || self.picker
+    }
+
+    /// Pane whose Layouts button owns the hover popover.
+    pub(crate) fn pane(&self) -> Option<u32> {
+        self.pane.filter(|_| self.visible())
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.trigger = None;
+        self.picker = false;
+        self.pane = None;
+    }
+}
+
 pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appearance) -> El {
     use cajonera_core::config::FileDensity;
     let p = appearance.palette();
@@ -1023,6 +1110,7 @@ pub(crate) fn run_overflow_action(s: &mut AppState, action: OverflowAction, tx: 
         }
         OverflowAction::Layouts => {
             tx.animated();
+            s.layouts_hover.clear();
             s.shell.overlays.layouts_open = true;
             tx.focus_when_shown("layouts/preset/single", true);
         }
@@ -1175,7 +1263,18 @@ fn preset_meta(
     }
 }
 
-/// The Layouts popover: per-pane split actions (right / down / close),
+/// Callback for a Layouts popover action row.
+type LayoutAction = Box<dyn Fn(&mut AppState, &mut Tx)>;
+
+/// Make the pane whose Layouts button opened a hover popover active before
+/// running a pane-targeted layout action.
+fn activate_layout_pane(s: &mut AppState, pane: Option<u32>) {
+    if let Some(id) = pane {
+        super::shell::activate_pane(s, id);
+    }
+}
+
+/// The Layouts popover: per-pane split actions (right / down),
 /// one-click presets (1–4 panes), and saved layouts persisted in `config.toml`.
 pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
     use super::shell::keys::LayoutChord;
@@ -1184,22 +1283,24 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let pane_count = s.visible_panes().len();
     let can_split = pane_count < MAX_PANES_PER_TAB;
-    let active_preset = s
-        .workspace
-        .active_tab()
-        .and_then(|tab| LayoutPreset::detect(&tab.root));
+    let default_action = s.default_layout_action;
     let saved = s.saved_layouts();
+    let pinned = s.shell.overlays.layouts_open;
     let active_pane_id = s.shell.active_pane().map(|pane| pane.id).unwrap_or(0);
+    // A hover popover belongs to the pane whose button opened it; a pinned one
+    // acts on the active pane.
+    let target_pane = if pinned { None } else { s.layouts_hover.pane() };
+    let anchor_pane_id = target_pane.unwrap_or(active_pane_id);
     let anchor = if s.shell.narrow {
         if pane_count < 2 {
             "toolbar/overflow".to_owned()
         } else {
-            format!("pane/{active_pane_id}/toolbar/overflow")
+            format!("pane/{anchor_pane_id}/toolbar/overflow")
         }
     } else if pane_count < 2 {
         "toolbar/layouts".to_owned()
     } else {
-        format!("pane/{active_pane_id}/toolbar/layouts")
+        format!("pane/{anchor_pane_id}/toolbar/layouts")
     };
 
     let mut panel = rune::col()
@@ -1212,37 +1313,56 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
         .border(1.0, p.border.ink())
         .role("dialog")
         .label(t("layouts.title"))
-        .focus_return(anchor.clone())
         .transition(rune::Transition::offset(0.0, -6.0).combined(rune::Transition::opacity()))
         .transition_motion(
             rune::Curve::tween(0.16, rune::Easing::EASE_OUT),
             rune::Curve::tween(0.12, rune::Easing::EASE_IN),
         )
-        .modal(true, |s: &mut AppState| {
-            s.shell.overlays.layouts_open = false;
-        })
+        .hover_delays(std::time::Duration::ZERO, PICKER_GRACE)
+        .on_hover_change(|s: &mut AppState, inside, _| {
+            s.layouts_hover.picker = inside;
+        });
+    if pinned {
+        panel = panel
+            .focus_return(anchor.clone())
+            .modal(true, |s: &mut AppState| s.close_layouts());
+    } else {
+        panel = panel.on_escape(|s: &mut AppState, tx: &mut Tx| {
+            tx.animated();
+            s.close_layouts();
+        });
+    }
+    let mut panel = panel
         .anchored_fit(anchor, rune::Side::Bottom, rune::Align::End, 4.0)
         .on_key(|s: &mut AppState, ev, tx| super::shell::keys::layout_chord(s, ev, tx));
     let hint = |chord: super::shell::keys::LayoutChord| {
         super::mono(chord.hint().to_owned(), TYPE_MICRO, p.text_muted.ink())
     };
 
-    // Per-pane split actions (Cacharrito-style: split any pane right or down, or close it).
+    // Per-pane split actions (split right/down are also selectable as the button default).
     let action_row = |key: &'static str,
                       icon: &'static rune::Icon,
                       label: String,
                       enabled: bool,
+                      selected: bool,
                       chord: super::shell::keys::LayoutChord,
-                      on_press: fn(&mut AppState, &mut Tx)| {
-        let fg = if enabled {
+                      on_press: LayoutAction| {
+        let fg = if !enabled {
+            p.text_disabled
+        } else {
             p.text_primary
-        } else {
-            p.text_disabled
         };
-        let icon_fg = if enabled {
-            p.text_secondary
-        } else {
+        let icon_fg = if !enabled {
             p.text_disabled
+        } else if selected {
+            p.accent
+        } else {
+            p.text_secondary
+        };
+        let check = if selected {
+            txt("✓", TYPE_MICRO, p.accent.ink())
+        } else {
+            el().size(11.0, 14.0)
         };
         let mut r = row()
             .key(key)
@@ -1253,12 +1373,14 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             .center_y()
             .radius(theme::RADIUS_SM)
             .focusable(enabled)
+            .a11y_selected(selected)
             .role("menuitem")
             .label(label.clone())
             .hover_fill(p.surface_hover.ink())
             .press_fill(p.surface_active.ink())
             .focus_fill(p.surface_active.ink())
             .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .child(check)
             .child(super::glyph(icon, 14.0, icon_fg.ink()))
             .child(
                 txt(label, TYPE_BODY, fg.ink())
@@ -1267,6 +1389,9 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
                     .truncate(),
             )
             .child(hint(chord));
+        if selected {
+            r = r.fill(p.selection.ink());
+        }
         if !enabled {
             r = r.disabled(true);
         }
@@ -1278,7 +1403,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             .px(6.0)
             .py(2.0),
     );
-    let mut split_col = rune::col()
+    let split_col = rune::col()
         .gap(1.0)
         .w_full()
         .child(action_row(
@@ -1286,39 +1411,31 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             &icons::LAYOUT_DUAL_V,
             t("layouts.split_right"),
             can_split,
+            default_action == DefaultLayoutAction::SplitRight,
             LayoutChord::SplitRight,
-            |s, tx| {
+            Box::new(move |s, tx| {
                 tx.animated();
+                activate_layout_pane(s, target_pane);
+                s.set_default_layout_action(DefaultLayoutAction::SplitRight);
                 s.split_pane(SplitAxis::Horizontal);
-                s.shell.overlays.layouts_open = false;
-            },
+                s.close_layouts();
+            }),
         ))
         .child(action_row(
             "layouts/split-down",
             &icons::LAYOUT_DUAL_H,
             t("layouts.split_down"),
             can_split,
+            default_action == DefaultLayoutAction::SplitDown,
             LayoutChord::SplitDown,
-            |s, tx| {
+            Box::new(move |s, tx| {
                 tx.animated();
+                activate_layout_pane(s, target_pane);
+                s.set_default_layout_action(DefaultLayoutAction::SplitDown);
                 s.split_pane(SplitAxis::Vertical);
-                s.shell.overlays.layouts_open = false;
-            },
+                s.close_layouts();
+            }),
         ));
-    if pane_count >= 2 {
-        split_col = split_col.child(action_row(
-            "layouts/close-pane",
-            &icons::CLOSE,
-            t("layouts.close_pane"),
-            true,
-            LayoutChord::ClosePane,
-            |s, tx| {
-                tx.animated();
-                s.close_active_pane();
-                s.shell.overlays.layouts_open = false;
-            },
-        ));
-    }
     panel = panel
         .child(split_col)
         .child(super::hairline(p.border_subtle.ink()));
@@ -1337,7 +1454,8 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
         LayoutPreset::QuadGrid,
     ] {
         let (key_slug, icon, label_key) = preset_meta(preset);
-        let selected = active_preset == Some(preset);
+        let preset_action = preset_default_action(preset);
+        let selected = default_action == preset_action;
         let label = t(label_key);
         let check = if selected {
             txt("✓", TYPE_MICRO, p.accent.ink())
@@ -1353,6 +1471,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             .center_y()
             .radius(theme::RADIUS_SM)
             .focusable(true)
+            .a11y_selected(selected)
             .role("menuitem")
             .label(label.clone())
             .hover_fill(p.surface_hover.ink())
@@ -1361,8 +1480,10 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
             .focus_ring(2.0, 1.0, p.focus_ring.ink())
             .on_press(move |s: &mut AppState, tx: &mut Tx| {
                 tx.animated();
+                activate_layout_pane(s, target_pane);
+                s.set_default_layout_action(preset_action);
                 s.apply_layout_preset(preset);
-                s.shell.overlays.layouts_open = false;
+                s.close_layouts();
             })
             .child(check)
             .child(super::glyph(
@@ -1502,8 +1623,9 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
                         .focus_ring(2.0, 1.0, p.focus_ring.ink())
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
                             tx.animated();
+                            activate_layout_pane(s, target_pane);
                             s.apply_saved_layout(idx, false);
-                            s.shell.overlays.layouts_open = false;
+                            s.close_layouts();
                         })
                         .child(
                             txt(name, TYPE_BODY, p.text_primary.ink())
@@ -1528,8 +1650,9 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
                         .focus_ring(2.0, 1.0, p.focus_ring.ink())
                         .on_press(move |s: &mut AppState, tx: &mut Tx| {
                             tx.animated();
+                            activate_layout_pane(s, target_pane);
                             s.apply_saved_layout(idx, true);
-                            s.shell.overlays.layouts_open = false;
+                            s.close_layouts();
                         })
                         .child(super::glyph(&icons::PLUS, 12.0, p.text_secondary.ink())),
                 )
