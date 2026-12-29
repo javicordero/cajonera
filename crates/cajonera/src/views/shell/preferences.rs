@@ -397,22 +397,22 @@ pub enum Panel {
         tab: SettingsTab,
     },
     Shortcuts,
-    Saving(Box<AppearanceConfig>),
+    Saving(Box<Config>),
 }
 
 impl Panel {
     pub fn preview_theme(&self) -> Option<theme::ThemeMode> {
         match self {
-            Self::Settings { config, .. } => Some(config.appearance.theme.into()),
-            Self::Saving(a) => Some(a.theme.into()),
+            Self::Settings { config, .. } | Self::Saving(config) => {
+                Some(config.appearance.theme.into())
+            }
             Self::Shortcuts => None,
         }
     }
 
     pub fn preview_appearance(&self) -> Option<&AppearanceConfig> {
         match self {
-            Self::Settings { config, .. } => Some(&config.appearance),
-            Self::Saving(a) => Some(a),
+            Self::Settings { config, .. } | Self::Saving(config) => Some(&config.appearance),
             Self::Shortcuts => None,
         }
     }
@@ -553,7 +553,6 @@ fn save(s: &mut AppState, tx: &mut Tx) {
         s.push_toast(ToastLevel::Error, t("settings.unavailable"));
         return;
     };
-    let appearance = Box::new(draft.appearance.clone());
     let mut next = (**draft).clone();
     // The page itself changes these, also while this window is open.
     let home = &file.config().home;
@@ -570,7 +569,9 @@ fn save(s: &mut AppState, tx: &mut Tx) {
             if s.shell.overlays.window.visible {
                 tx.close_window()
             }
-            s.shell.overlays.preferences = Some(Panel::Saving(appearance));
+            if let Some(Panel::Settings { config, .. }) = s.shell.overlays.preferences.take() {
+                s.shell.overlays.preferences = Some(Panel::Saving(config));
+            }
         }
         Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
     }

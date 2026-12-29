@@ -329,13 +329,7 @@ fn apply_config_defaults(state: &mut AppState) {
         return;
     };
     let config = config_file.config();
-    let view = match config.views.default_mode {
-        cajonera_core::config::DefaultView::Details => ViewMode::Details,
-        cajonera_core::config::DefaultView::List => ViewMode::List,
-        cajonera_core::config::DefaultView::Icons => ViewMode::Grid,
-        cajonera_core::config::DefaultView::Photos => ViewMode::Photos,
-        cajonera_core::config::DefaultView::Columns => ViewMode::Columns,
-    };
+    let view = state.default_view();
     let sort = sort_from_config(config);
     let hidden = config.appearance.show_hidden;
     let panes: Vec<PaneId> = state.workspace.all_pane_ids();

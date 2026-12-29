@@ -1337,6 +1337,60 @@ mod tests {
     }
 
     #[test]
+    fn settings_ok_controls_the_next_tab_and_survives_reload() {
+        on_big_stack(|| {
+            use cajonera_core::{
+                ViewMode,
+                config::{ConfigFile, DefaultView, NewTab},
+                nav::Location,
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.toml");
+            let mut rt = app_runtime(ShellView::sample());
+            rt.state.config = Some(ConfigFile::load(path.clone()));
+            rt.state.workspace.open_tab(dir.path(), ViewMode::Grid);
+            rt.update(|s, tx| preferences::launch(s, tx, true));
+            rt.with_window("settings", |rt| {
+                for key in [
+                    "settings-new-tab-value",
+                    "settings-new-tab-option-1",
+                    "settings-tab/files",
+                    "settings-default-view-value",
+                    "settings-default-view-option-1",
+                    "preferences/save",
+                ] {
+                    let _ = rt.frame(0.0);
+                    assert!(rt.find(key).is_some(), "missing {key}");
+                    rt.click(key);
+                }
+            });
+            assert!(rt.state.saving.is_some());
+            assert_eq!(
+                rt.state.workspace.active_pane().unwrap().view,
+                ViewMode::Grid
+            );
+            rt.state.new_tab();
+            let pending = rt.state.workspace.active_pane().unwrap();
+            assert_eq!(pending.nav.current, Location::from(dir.path()));
+            assert_eq!(pending.view, ViewMode::List);
+            for _ in 0..1000 {
+                if preferences::settle(&mut rt.state) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let saved = ConfigFile::load(path);
+            assert_eq!(saved.config().home.new_tab, NewTab::Current);
+            assert_eq!(saved.config().views.default_mode, DefaultView::List);
+            assert!(rt.state.saving.is_none());
+            rt.state.new_tab();
+            let pane = rt.state.workspace.active_pane().unwrap();
+            assert_eq!(pane.nav.current, Location::from(dir.path()));
+            assert_eq!(pane.view, ViewMode::List);
+        });
+    }
+
+    #[test]
     fn theme_preview_follows_system_and_cancel_restores_saved_mode() {
         on_big_stack(|| {
             use theme::{Appearance, ThemeMode};

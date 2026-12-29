@@ -1356,11 +1356,7 @@ fn file_uri(path: &Path) -> String {
 }
 /// Open a folder in a background tab, mirroring AppState::new_tab for a given path.
 pub(super) fn open_in_new_tab(s: &mut AppState, path: PathBuf) {
-    let view = s
-        .active_pane_id()
-        .and_then(|pane| s.pane(pane))
-        .map(|pane| pane.normal_view().0)
-        .unwrap_or_default();
+    let view = s.default_view();
     s.workspace.open_tab(&path, view);
     s.mark_session_dirty();
     s.sync_shell();
