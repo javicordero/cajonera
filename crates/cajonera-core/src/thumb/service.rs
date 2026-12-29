@@ -21,7 +21,7 @@ use super::document::DocumentKind;
 use super::queue::{PushOutcome, ThumbQueue, ThumbRequest};
 use super::video::{is_video_path, render_video_cached};
 
-/// Injected by the Linux window host; standalone core users can render locally.
+/// Injected by the window host; standalone core users can render locally.
 pub type Renderer = fn(
     &std::path::Path,
     ThumbClass,

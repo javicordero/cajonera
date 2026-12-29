@@ -50,11 +50,10 @@ fn load(
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
     let paths = paths.or_else(|| Paths::discover().ok());
     let mut notices = Vec::new();
-    let mut options = cajonera_core::Config::default();
-    #[cfg(any(target_os = "linux", windows))]
-    {
-        options.thumbnail_renderer = crate::preview_worker::thumbnail;
-    }
+    let mut options = cajonera_core::Config {
+        thumbnail_renderer: crate::preview_worker::thumbnail,
+        ..Default::default()
+    };
     let mut mode = SessionRestoreMode::Home;
     let mut config = None;
     let mut recovery = None;

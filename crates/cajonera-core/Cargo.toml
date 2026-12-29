@@ -102,5 +102,10 @@ proptest.workspace = true
 lzma-rust2 = { workspace = true, features = ["encoder"] }
 sevenz-rust2 = { workspace = true, features = ["compress"] }
 
+# This test starts copies of itself as workers, whose standard output has to be only theirs.
+[[test]]
+name = "worker_pool"
+harness = false
+
 [lints]
 workspace = true

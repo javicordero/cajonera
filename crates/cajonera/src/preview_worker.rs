@@ -1,75 +1,127 @@
-//! Preview subprocess. It contains decoder crashes and hangs, and on Linux it also bounds
-//! memory and CPU; it does not restrict filesystem access like a security sandbox would.
+//! Preview processes. They contain decoder crashes and hangs, and on Linux they also have
+//! bounded memory and CPU; it does not restrict filesystem access like a security sandbox
+//! would. `cajonera_core::worker_pool` starts, reuses and ends them.
 //!
-//! Linux renders every thumbnail and text preview here except videos. Windows, where a
-//! process costs more to start, only sends PDF, the one format that needs an interpreter.
+//! Linux renders every thumbnail and text preview here except videos. Windows and macOS
+//! only send PDF, the one format that needs an interpreter.
 use cajonera_core::thumb::{DecodeLimits, RenderedThumb, ThumbClass, ThumbError, render_thumbnail};
+use cajonera_core::worker_pool::{self, MAX_REPLY, Pool, PoolError, PoolLimits, WorkerLimits};
 #[cfg(target_os = "linux")]
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-use std::io::{self, Read, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::Duration;
 
 const FLAG: &str = "--cajonera-preview-worker";
-const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
+/// An update can replace the program while the old one still runs. Change this with the
+/// request, the answer or the meaning of the numbers below, so the two never talk.
+const PROTOCOL: &str = "2";
+
+const TEXT: u8 = 0;
+const CLASSES: [(u8, ThumbClass); 3] = [
+    (1, ThumbClass::Px128),
+    (2, ThumbClass::Px256),
+    (3, ThumbClass::Px512),
+];
+const FAILED: u8 = 1;
+const TOO_LARGE: u8 = 3;
+const UNSUPPORTED: u8 = 4;
+
+const POOL_LIMITS: PoolLimits = PoolLimits {
+    request: Duration::from_secs(8),
+    idle: Duration::from_secs(30),
+    kept: 4,
+    processes: 12,
+};
+const WORKER_LIMITS: WorkerLimits = WorkerLimits {
+    requests: 256,
+    memory: 64 * 1024 * 1024,
+};
 #[cfg(target_os = "linux")]
 const MAX_ADDRESS_SPACE: u64 = 384 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(8);
-const TOO_LARGE: i32 = 3;
-const UNSUPPORTED: i32 = 4;
+#[cfg(target_os = "linux")]
+const MAX_CPU_SECONDS: u64 = 5;
 /// Nested PDF forms recurse, and a Windows main thread has only 1 MiB of stack.
 const STACK: usize = 16 * 1024 * 1024;
 
+static POOL: LazyLock<Pool> = LazyLock::new(|| {
+    // An update can also leave the running program without a path.
+    #[cfg(target_os = "linux")]
+    let program = PathBuf::from("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
+    let program: PathBuf = std::env::current_exe().unwrap_or_default();
+    Pool::new(program, vec![FLAG.into(), PROTOCOL.into()], POOL_LIMITS)
+});
+
 #[cfg(target_os = "linux")]
-fn limit(resource: Resource, cap: u64) -> io::Result<()> {
-    let old = getrlimit(resource);
-    let value = Some(old.current.unwrap_or(cap).min(cap));
+fn limit_process() -> io::Result<()> {
+    for (resource, cap) in [
+        (Resource::Core, 0),
+        (Resource::As, MAX_ADDRESS_SPACE),
+        (Resource::Fsize, MAX_REPLY as u64),
+    ] {
+        let value = Some(getrlimit(resource).current.unwrap_or(cap).min(cap));
+        setrlimit(
+            resource,
+            Rlimit {
+                current: value,
+                maximum: value,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// The system counts CPU time over the whole life of the process, so each request moves the
+/// limit. Reaching it ends the process.
+#[cfg(target_os = "linux")]
+fn limit_cpu() -> io::Result<()> {
+    use rustix::time::{ClockId, clock_gettime};
+    let used = clock_gettime(ClockId::ProcessCPUTime).tv_sec;
+    let cap = u64::try_from(used).unwrap_or(0) + 1 + MAX_CPU_SECONDS;
+    let maximum = getrlimit(Resource::Cpu).maximum;
     setrlimit(
-        resource,
+        Resource::Cpu,
         Rlimit {
-            current: value,
-            maximum: value,
+            current: Some(maximum.unwrap_or(cap).min(cap)),
+            maximum,
         },
     )?;
     Ok(())
 }
 
-fn run(kind: &str, path: &Path) -> Result<(), i32> {
+fn render(kind: u8, path: &Path) -> Result<Vec<u8>, u8> {
     #[cfg(target_os = "linux")]
-    for (resource, cap) in [
-        (Resource::Core, 0),
-        (Resource::As, MAX_ADDRESS_SPACE),
-        (Resource::Cpu, 5),
-        (Resource::Fsize, MAX_OUTPUT),
-    ] {
-        limit(resource, cap).map_err(|_| 1)?;
-    }
-    let bytes = match kind {
-        "text" => crate::preview::read_text(path)
-            .map_err(|_| 1)?
+    limit_cpu().map_err(|_| FAILED)?;
+    let bytes = if kind == TEXT {
+        crate::preview::read_text(path)
+            .map_err(|_| FAILED)?
             .unwrap_or_default()
-            .into_bytes(),
-        _ => {
-            let class = match kind {
-                "128" => ThumbClass::Px128,
-                "256" => ThumbClass::Px256,
-                "512" => ThumbClass::Px512,
-                _ => return Err(UNSUPPORTED),
-            };
-            render_thumbnail(path, class, &DecodeLimits::default(), &|| false)
-                .map_err(|e| match e {
-                    ThumbError::DimensionsTooLarge | ThumbError::SourceTooLarge => TOO_LARGE,
-                    ThumbError::Unsupported => UNSUPPORTED,
-                    _ => 1,
-                })?
-                .bytes
-        }
+            .into_bytes()
+    } else {
+        let (_, class) = CLASSES
+            .into_iter()
+            .find(|(it, _)| *it == kind)
+            .ok_or(UNSUPPORTED)?;
+        render_thumbnail(path, class, &DecodeLimits::default(), &|| false)
+            .map_err(|e| match e {
+                ThumbError::DimensionsTooLarge | ThumbError::SourceTooLarge => TOO_LARGE,
+                ThumbError::Unsupported => UNSUPPORTED,
+                _ => FAILED,
+            })?
+            .bytes
     };
-    let mut out = io::stdout().lock();
-    out.write_all(&bytes)
-        .and_then(|_| out.flush())
-        .map_err(|_| 1)
+    if bytes.len() > MAX_REPLY {
+        return Err(TOO_LARGE);
+    }
+    Ok(bytes)
+}
+
+fn run() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    limit_process()?;
+    worker_pool::serve(WORKER_LIMITS, render)
 }
 
 /// Dispatch before Rune, the updater, logging or any application threads start.
@@ -78,112 +130,38 @@ pub fn entry() -> Option<i32> {
     if args.next()? != FLAG {
         return None;
     }
-    let (Some(kind), Some(path), None) = (args.next(), args.next(), args.next()) else {
+    if args.next().is_none_or(|it| it != PROTOCOL) || args.next().is_some() {
         return Some(2);
-    };
-    let work = move || run(kind.to_str().unwrap_or_default(), Path::new(&path));
+    }
     let result = std::thread::Builder::new()
         .stack_size(STACK)
-        .spawn(work)
+        .spawn(run)
         .map(std::thread::JoinHandle::join);
     Some(match result {
-        Ok(Ok(result)) => result.err().unwrap_or(0),
+        Ok(Ok(Ok(()))) => 0,
         _ => 1,
     })
 }
 
-fn read_output(output: impl Read) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    output.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-fn command(program: impl AsRef<std::ffi::OsStr>, kind: &str, path: &Path) -> Command {
-    let mut command = Command::new(program);
-    command
-        .args([FLAG, kind])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    command
-}
-
-fn invoke(kind: &str, path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, ThumbError> {
-    if cancelled() {
-        return Err(ThumbError::Cancelled);
+fn request(kind: u8, path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, ThumbError> {
+    let reply = POOL
+        .request(kind, path, cancelled)
+        .map_err(|error| match error {
+            PoolError::Cancelled => ThumbError::Cancelled,
+            PoolError::Spawn(error) => ThumbError::Spawn(error.to_string()),
+            PoolError::TimedOut | PoolError::Died => ThumbError::Decode(error.to_string()),
+        })?;
+    match reply.status {
+        0 => Ok(reply.bytes),
+        TOO_LARGE => Err(ThumbError::DimensionsTooLarge),
+        UNSUPPORTED => Err(ThumbError::Unsupported),
+        _ => Err(ThumbError::Decode("the preview failed".into())),
     }
-    let spawn = |e: io::Error| ThumbError::Spawn(e.to_string());
-    // A pipe can fill before wait completes. A private, size-limited memory file
-    // needs neither a reader thread nor a temporary path on disk.
-    #[cfg(target_os = "linux")]
-    let (mut child, output) = {
-        use rustix::fs::{MemfdFlags, memfd_create};
-        let output = std::fs::File::from(
-            memfd_create("cajonera-preview", MemfdFlags::CLOEXEC).map_err(|e| spawn(e.into()))?,
-        );
-        let child = command("/proc/self/exe", kind, path)
-            .stdout(output.try_clone().map_err(spawn)?)
-            .spawn()
-            .map_err(spawn)?;
-        (child, output)
-    };
-    // Without memory files, a thread drains the pipe; it ends when the child does.
-    #[cfg(windows)]
-    let (mut child, output) = {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut child = command(std::env::current_exe().map_err(spawn)?, kind, path)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(spawn)?;
-        let pipe = child.stdout.take();
-        let output = std::thread::spawn(move || pipe.map_or(Ok(Vec::new()), read_output));
-        (child, output)
-    };
-    let start = Instant::now();
-    loop {
-        let failure = match child.try_wait() {
-            Ok(Some(status)) => match status.code() {
-                Some(0) => break,
-                Some(TOO_LARGE) => return Err(ThumbError::DimensionsTooLarge),
-                Some(UNSUPPORTED) => return Err(ThumbError::Unsupported),
-                _ => return Err(ThumbError::Decode(format!("preview worker: {status}"))),
-            },
-            Err(e) => spawn(e),
-            Ok(None) if cancelled() => ThumbError::Cancelled,
-            Ok(None) if start.elapsed() >= TIMEOUT => {
-                ThumbError::Decode("preview timed out".into())
-            }
-            Ok(None) => {
-                std::thread::sleep(Duration::from_millis(5));
-                continue;
-            }
-        };
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(failure);
-    }
-    #[cfg(target_os = "linux")]
-    let bytes = {
-        use std::io::Seek;
-        let mut output = output;
-        output.rewind().and_then(|()| read_output(output))
-    };
-    #[cfg(windows)]
-    let bytes = output
-        .join()
-        .unwrap_or_else(|_| Err(io::Error::other("preview reader panicked")));
-    let bytes = bytes.map_err(spawn)?;
-    if bytes.len() as u64 > MAX_OUTPUT {
-        return Err(ThumbError::SourceTooLarge);
-    }
-    Ok(bytes)
 }
 
 #[cfg(target_os = "linux")]
 pub fn text(path: &Path, cancel: &cajonera_core::CancelToken) -> Result<Option<String>, String> {
-    let bytes = invoke("text", path, &|| cancel.is_cancelled()).map_err(|e| e.to_string())?;
+    let bytes = request(TEXT, path, &|| cancel.is_cancelled()).map_err(|e| e.to_string())?;
     if bytes.is_empty() {
         return Ok(None);
     }
@@ -206,7 +184,7 @@ pub fn thumbnail(
     {
         return Err(ThumbError::Unsupported);
     }
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     if cajonera_core::thumb::DocumentKind::of(path) != Some(cajonera_core::thumb::DocumentKind::Pdf)
     {
         return render_thumbnail(path, class, limits, cancelled);
@@ -216,7 +194,11 @@ pub fn thumbnail(
     if cajonera_core::thumb::is_video_path(path) {
         return render_thumbnail(path, class, limits, cancelled);
     }
-    let bytes = invoke(&class.long_edge().to_string(), path, cancelled)?;
+    let kind = CLASSES
+        .into_iter()
+        .find_map(|(kind, it)| (it == class).then_some(kind))
+        .ok_or(ThumbError::Unsupported)?;
+    let bytes = request(kind, path, cancelled)?;
     let (width, height) = cajonera_core::thumb::png_dimensions(&bytes, class)
         .ok_or_else(|| ThumbError::Decode("invalid thumbnail response".into()))?;
     Ok(RenderedThumb {

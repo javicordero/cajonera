@@ -40,6 +40,7 @@ pub mod terminal;
 pub mod thumb;
 pub mod undo;
 pub mod watch;
+pub mod worker_pool;
 
 pub use core::{Config, CoreError, CoreHandle, Wake};
 pub use events::*;
