@@ -23,7 +23,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
 - File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` quick preview, `Ctrl+Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file.
 - `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo file operations, `Ctrl+Alt+Z` Undo History (`Escape` closes it; the undo and redo keys also work inside).
-- `Ctrl+D` duplicate, `Ctrl+Shift+C` copy path, `Ctrl+Alt+B` add to the drawer (with nothing selected, focus the drawer), `Ctrl+Shift+1..5` views, `Ctrl+Shift+S` folder view menu, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` opens Trash for review on Windows and Linux.
+- `Ctrl+D` duplicate, `Ctrl+Shift+C` copy path, `Ctrl+Alt+B` add to the drawer (with nothing selected, focus the drawer), `Ctrl+Shift+1..5` views, `Ctrl+Shift+S` folder view menu, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` opens Trash for review on Windows and Linux, `Ctrl+Shift+U` opens the Disk Usage Map for the active folder.
 - Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection, mouse buttons 8/9 (Back/Forward) navigate the pane under the pointer, or the active pane outside any pane.
 - Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh. On a focused command bar button they open its own menu instead: remove, show text, customize.
 - Context menu search: typing filters the file and folder-background menus, `Ctrl+P` pins the selected entry and `Alt+↑/↓` moves a pinned one (§4.1).
@@ -144,6 +144,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | View: Photos | `Ctrl+Shift+5` | toolbar | — | v1 | |
 | Filter menu | `Ctrl+Shift+L` | command bar | — | v1 | Type, date, size, extension, attributes, tags and saved filters. |
 | Folder view menu | `Ctrl+Shift+S` | context menu, overflow menu, status bar | — | v1 | Save the view for this folder, apply it to the ones inside or go back to the normal one. |
+| Disk Usage Map | `Ctrl+Shift+U` | folder and drive context menus, Free Up Space | — | v1 | Maps the active folder. Inside: `↑/↓` select, `Enter` opens, `Backspace` goes up, `Delete` moves to the Trash. |
 | Sort by column | not bound | header click | — | later | Clicking a column header sorts in v1; a keyboard sort menu is later. |
 
 > Notes for the Vim preset column: it is a **proposal for a later preset**, not part of v1. The final preset will be specified when it is scheduled.

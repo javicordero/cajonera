@@ -226,7 +226,7 @@ labels = ["command_bar.new", "ops.copy_path"]
 | `ops.trash`, `ops.delete` | Delete |
 | `drawer.add`, `ops.open_new_tab`, `ops.open_with`, `ops.open_terminal` | Open and gather |
 | `ops.select_all`, `ops.deselect_all` | Selection |
-| `view.show_hidden`, `nav.reload`, `ops.find_duplicates`, `ops.properties` | Folder |
+| `view.show_hidden`, `nav.reload`, `ops.find_duplicates`, `ops.disk_usage_map`, `ops.properties` | Folder |
 
 **Acceptance criteria**
 - A user who never customizes the bar sees no change and gets no new keys.
@@ -736,6 +736,21 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Typing right after a right-click filters the menu, dead keys included.
 - Pinning an entry and restarting keeps it first; an unknown id in `config.toml` survives saving.
 - No query puts permanent delete before another entry that can run.
+
+### 4.22 Disk usage map (Free Up Space)
+
+- **Disk Usage** is the fourth tab of Free Up Space. **Disk Usage Map…** opens it from the context menu of a single folder, of a folder's empty space and of a mounted drive in the sidebar, from the command bar (`ops.disk_usage_map`) and with `Ctrl+Shift+U` (`⌘⇧U` on macOS), which can be changed. The scan starts at once on that folder; it only reads names and sizes, and can be stopped.
+- The scan stays on one filesystem or volume and never follows symbolic links or junctions. Files kept only in the cloud (OneDrive placeholders) are left out and never opened, so nothing is downloaded; the result says how many, and how many items could not be read. On Linux and macOS, holes in sparse files take no space.
+- Several names of one file (hard links) count once. On Windows this is checked from 64 KiB up, because it means opening each file; smaller ones count once per name.
+- The map is a squarified **Treemap** or a **Sunburst** of three rings, with the list of the largest items of the open folder beside it. Items under 1% of the folder are grouped as small items, also in the list. Each folder keeps its 256 largest files; the rest are part of that group. Colors come from the theme.
+- Hovering shows name, size and share of the open folder. A click selects; a double click or `Enter` opens a folder; `Backspace`, **Up**, the path or the center of the Sunburst go up; `↑/↓` walk the list.
+- The selected item can be moved to the Trash (also with `Delete`), shown in its folder, or inspected in Properties. **Move to Trash** is an ordinary operation (§4.8) and asks first if `operations.confirm_trash` is on. There is no permanent delete here.
+- An item that reached the Trash leaves the map and every total without a new scan. If the operation fails, nothing changes.
+
+**Acceptance criteria**
+- Scanning a folder that contains a junction or a link to another folder does not count what is behind it.
+- After moving a folder to the Trash, the sizes of the folders above it and the totals match a new scan.
+- `Enter`, `Delete` and `Backspace` with nothing selected do nothing, in the map or in the panes behind it.
 
 ---
 
