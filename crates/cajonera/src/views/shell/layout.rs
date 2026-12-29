@@ -191,6 +191,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         let (w, h) = s.window_size.get();
         let image_size = s
             .selected_entry()
+            .filter(|entry| cajonera_core::preview::RichPreviewKind::of(&entry.path).is_none())
             .and_then(|entry| s.thumbnail(entry))
             .map(|files::Thumbnail(px)| px.size());
         let width = (w - 48.0).clamp(1.0, if image_size.is_some() { 544.0 } else { 720.0 });
@@ -221,6 +222,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
                         .on_escape(|s: &mut AppState, tx: &mut Tx| {
                             s.quick_preview = None;
                             super::keys::focus_file_view(s, tx);
+                        })
+                        .on_key(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+                            handle_quick_preview_key(s, ev, tx)
                         })
                         .child(preview_panel(s, appearance, true)),
                 ),
@@ -1846,7 +1850,116 @@ fn preview_wraps_long_markup_and_keeps_blank_lines() {
     assert_eq!(lines.concat(), "abc<em>café</em>");
 }
 
+fn handle_quick_preview_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.mods.ctrl || ev.mods.cmd || ev.mods.alt {
+        return false;
+    }
+    if matches!(&ev.key, Key::Text(text) if text == " ") && !ev.mods.shift {
+        s.quick_preview = None;
+        super::keys::focus_file_view(s, tx);
+        return true;
+    }
+    match ev.key {
+        Key::Escape => {
+            s.quick_preview = None;
+            super::keys::focus_file_view(s, tx);
+            true
+        }
+        Key::Enter => {
+            if let Some(path) = s.selected_entry().map(|e| e.path.clone()) {
+                s.quick_preview = None;
+                FilesHost::open_path(s, &path, tx);
+                return true;
+            }
+            false
+        }
+        Key::Left | Key::Up => step_quick_preview(s, -1),
+        Key::Right | Key::Down => step_quick_preview(s, 1),
+        _ => false,
+    }
+}
+
+fn step_quick_preview(s: &mut AppState, delta: isize) -> bool {
+    let Some(current_path) = s.quick_preview.clone() else {
+        return false;
+    };
+    let Some(pane) = s.active_pane_id() else {
+        return false;
+    };
+    let Some(files) = s.files.get_mut(&pane) else {
+        return false;
+    };
+    let file_paths: Vec<PathBuf> = files
+        .entries()
+        .iter()
+        .filter(|e| e.kind == cajonera_core::EntryKind::File)
+        .map(|e| e.path.clone())
+        .collect();
+    if file_paths.len() <= 1 {
+        return true;
+    }
+    let Some(pos) = file_paths.iter().position(|p| *p == current_path) else {
+        return false;
+    };
+    let next_idx = (pos as isize + delta).clamp(0, file_paths.len() as isize - 1) as usize;
+    if next_idx == pos {
+        return true;
+    }
+    let next_path = file_paths[next_idx].clone();
+    files.files_mut().selection.select_only(&next_path);
+    s.quick_preview = Some(next_path);
+    true
+}
+
+fn plain_text_preview(s: &AppState, text: &str, p: &theme::Palette, quick: bool) -> El {
+    let content = if quick {
+        let (w, h) = s.window_size.get();
+        let width = (w - 48.).clamp(1., 720.) - 48.;
+        let lines = preview_lines(text, width);
+        let ink = p.text_secondary.ink();
+        let line_h = TYPE_MONO.line_height;
+        let rows = col()
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                lines.len(),
+                line_h,
+                |_: &AppState, i| i.to_string().into(),
+                move |_: &AppState, i| {
+                    mono(lines[i].clone(), TYPE_MONO, ink)
+                        .h(line_h)
+                        .w_full()
+                        .pr(12.)
+                        .truncate()
+                },
+            )
+            .virtual_overscan(0., 0.);
+        let available = ((h - 48.).clamp(1., 540.) - 100.).max(0.);
+        col()
+            .key("quick-preview/text")
+            .h((available / line_h).floor() * line_h)
+            .child(rows)
+    } else {
+        col().key("inspector-text").grow(1.).child(
+            mono(text.to_owned(), TYPE_MONO, p.text_secondary.ink())
+                .w_full()
+                .min_w(0.)
+                .pr(12.)
+                .wrap_anywhere(),
+        )
+    };
+    content
+        .w_full()
+        .min_w(0.)
+        .min_h(0.)
+        .clip_rounded(2.)
+        .scroll(ScrollSpec::default())
+        .scroll_bar_styled(p.scroll_bar_style())
+}
+
 fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El {
+    use crate::preview::{PreviewContent, PreviewOutcome};
+
     let p = appearance.palette();
     let title = if quick {
         s.selected_entry()
@@ -1855,56 +1968,64 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
     } else {
         t("preview.title")
     };
+    let is_markdown_ready = s.selected_entry().is_some_and(|entry| {
+        matches!(
+            s.preview.outcome_for(entry),
+            Some(PreviewOutcome::Ready(PreviewContent::Markdown(_)))
+        )
+    });
+    let mut header = row().h(36.0).center_y().gap(8.0).child(
+        txt(
+            title,
+            if quick {
+                TYPE_BODY_MEDIUM
+            } else {
+                TYPE_SMALL_MEDIUM
+            },
+            p.text_primary.ink(),
+        )
+        .grow(1.0)
+        .min_w(0.0)
+        .truncate(),
+    );
+    if is_markdown_ready {
+        header = header.child(super::rich_preview::markdown_mode_toggle(
+            s.preview.markdown_raw(),
+            appearance,
+            quick,
+        ));
+    }
+    header = header.child(
+        row()
+            .size(24.0, 24.0)
+            .center()
+            .radius(theme::RADIUS_SM)
+            .focusable(true)
+            .role("button")
+            .key(if quick {
+                "quick-preview/close"
+            } else {
+                "inspector/close"
+            })
+            .label(t("preview.close"))
+            .hover_fill(p.surface_hover.ink())
+            .press_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                if quick {
+                    s.quick_preview = None;
+                    super::keys::focus_file_view(s, tx);
+                } else {
+                    s.shell.inspector_open = false;
+                }
+            })
+            .child(super::glyph(&icons::CLOSE, 12.0, p.text_muted.ink())),
+    );
     let panel = col()
         .h_full()
         .min_h(0.0)
         .gap(if quick { 8.0 } else { 12.0 })
-        .child(
-            row()
-                .h(36.0)
-                .center_y()
-                .gap(8.0)
-                .child(
-                    txt(
-                        title,
-                        if quick {
-                            TYPE_BODY_MEDIUM
-                        } else {
-                            TYPE_SMALL_MEDIUM
-                        },
-                        p.text_primary.ink(),
-                    )
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate(),
-                )
-                .child(
-                    row()
-                        .size(24.0, 24.0)
-                        .center()
-                        .radius(theme::RADIUS_SM)
-                        .focusable(true)
-                        .role("button")
-                        .key(if quick {
-                            "quick-preview/close"
-                        } else {
-                            "inspector/close"
-                        })
-                        .label(t("preview.close"))
-                        .hover_fill(p.surface_hover.ink())
-                        .press_fill(p.surface_active.ink())
-                        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-                        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-                            if quick {
-                                s.quick_preview = None;
-                                super::keys::focus_file_view(s, tx);
-                            } else {
-                                s.shell.inspector_open = false;
-                            }
-                        })
-                        .child(super::glyph(&icons::CLOSE, 12.0, p.text_muted.ink())),
-                ),
-        );
+        .child(header);
     let Some(entry) = s.selected_entry() else {
         let n = s.files_pane().map_or(0, |files| files.summary().count);
         let label = if n > 1 {
@@ -1942,59 +2063,56 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
                 appearance,
             ))
     };
-    if let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
+    let is_rich = cajonera_core::preview::RichPreviewKind::of(&entry.path).is_some();
+    if !is_rich && let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
         let image = el().w_full().pixels_fit(&pixels, rune::SurfaceFit::Fit);
         panel = panel.child(if quick {
             image.key("quick-preview/thumb").min_h(0.0).grow(1.0)
         } else {
             image.key("inspector-thumb").h(180.0)
         });
-    } else if let Some(text) = s.preview.text_for(entry) {
-        let content = if quick {
-            let (w, h) = s.window_size.get();
-            let width = (w - 48.).clamp(1., 720.) - 48.;
-            let lines = preview_lines(&text, width);
-            let ink = p.text_secondary.ink();
-            let line_h = TYPE_MONO.line_height;
-            let rows = col()
-                .w_full()
-                .growth(GrowthSpec::default())
-                .virtual_rows(
-                    lines.len(),
-                    line_h,
-                    |_: &AppState, i| i.to_string().into(),
-                    move |_: &AppState, i| {
-                        mono(lines[i].clone(), TYPE_MONO, ink)
-                            .h(line_h)
-                            .w_full()
-                            .pr(12.)
-                            .truncate()
-                    },
+    } else if let Some(outcome) = s.preview.outcome_for(entry) {
+        let body = match outcome {
+            PreviewOutcome::Ready(PreviewContent::Markdown(doc)) => {
+                super::rich_preview::markdown_view(
+                    doc,
+                    s.preview.markdown_raw(),
+                    appearance,
+                    quick,
+                    |raw| plain_text_preview(s, raw, &p, quick),
                 )
-                .virtual_overscan(0., 0.);
-            let available = ((h - 48.).clamp(1., 540.) - 100.).max(0.);
-            col()
-                .key("quick-preview/text")
-                .h((available / line_h).floor() * line_h)
-                .child(rows)
-        } else {
-            col().key("inspector-text").grow(1.).child(
-                mono(text, TYPE_MONO, p.text_secondary.ink())
-                    .w_full()
-                    .min_w(0.)
-                    .pr(12.)
-                    .wrap_anywhere(),
-            )
+            }
+            PreviewOutcome::Ready(PreviewContent::Archive(listing)) => {
+                super::rich_preview::archive_view(listing, appearance, quick)
+            }
+            PreviewOutcome::Ready(PreviewContent::Font(specimen)) => {
+                super::rich_preview::font_view(specimen, appearance, quick)
+            }
+            PreviewOutcome::Ready(PreviewContent::Text(text)) => {
+                plain_text_preview(s, text, &p, quick)
+            }
+            PreviewOutcome::TooLarge(size) => plain_text_preview(
+                s,
+                &t_args(
+                    "preview.too_large",
+                    &[("size", files::format_size(Some(*size)))],
+                ),
+                &p,
+                quick,
+            ),
+            PreviewOutcome::Unavailable => {
+                plain_text_preview(s, &t("preview.unavailable"), &p, quick)
+            }
+            PreviewOutcome::Error(error) => plain_text_preview(
+                s,
+                &t_args("preview.error", &[("error", error.clone())]),
+                &p,
+                quick,
+            ),
         };
-        panel = panel.child(
-            content
-                .w_full()
-                .min_w(0.)
-                .min_h(0.)
-                .clip_rounded(2.)
-                .scroll(ScrollSpec::default())
-                .scroll_bar_styled(p.scroll_bar_style()),
-        );
+        panel = panel.child(body);
+    } else if s.preview.is_loading(entry) {
+        panel = panel.child(plain_text_preview(s, &t("common.loading"), &p, quick));
     } else if quick {
         panel = panel.child(
             el().grow(1.0)

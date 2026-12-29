@@ -947,6 +947,7 @@ mod path;
 pub mod preferences;
 pub(crate) mod properties;
 pub(crate) mod quick_open;
+mod rich_preview;
 pub(crate) mod sidebar_properties;
 pub(crate) mod sidebar_sections;
 mod submenu;
@@ -5713,6 +5714,134 @@ mod tests {
             let _ = rt.frame(0.0);
             press(&mut rt, space, rune::Mods::NONE);
             assert!(rt.state.quick_preview.is_none());
+        });
+    }
+
+    #[test]
+    fn rich_previews_start_at_the_top_and_scroll_inside_the_dialog() {
+        use cajonera_core::preview::{ArchiveListing, ArchiveTreeRow, parse_markdown};
+        on_big_stack(|| {
+            let source: String = (0..200).map(|i| format!("item-{i:03}\n\n")).collect();
+            let rows = (0..200)
+                .map(|i| ArchiveTreeRow {
+                    name: format!("item-{i:03}"),
+                    depth: 0,
+                    is_dir: false,
+                    size: 1,
+                })
+                .collect();
+            let archive = ArchiveListing {
+                format: "ZIP",
+                file_count: 200,
+                dir_count: 0,
+                total_uncompressed_bytes: 200,
+                truncated: false,
+                rows,
+            };
+            for content in [
+                crate::preview::PreviewContent::Markdown(parse_markdown(&source)),
+                crate::preview::PreviewContent::Archive(archive),
+            ] {
+                let (mut state, _, root) = state_with_files();
+                let path = root.join("a.txt");
+                state.window_size.set((1180., 760.));
+                state.quick_preview = Some(path.clone());
+                state.preview = crate::preview::Preview::with_content(path, content);
+                let mut rt = runtime_with(state);
+                let _ = rt.frame(0.);
+                // The dialog is 540 px high in the middle of the window.
+                let top = 110.;
+                let first = text_rect(&rt, "item-000");
+                assert!(first[1] > top && first[1] < top + 110., "{first:?}");
+                rt.wheel(590., 380., -200.);
+                for i in 1..60 {
+                    let _ = rt.frame(f64::from(i) / 60.);
+                }
+                let after = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.text.as_deref() == Some("item-000"))
+                    .map(|e| e.rect[1]);
+                assert!(after.is_none_or(|y| y < top), "{after:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn quick_preview_renders_markdown_toggle_and_archive_tree() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            let md_path = root.join("notes.md");
+            let zip_path = root.join("bundle.zip");
+            let files = state.files.get_mut(&pane).unwrap();
+            files.set_entries(vec![entry(0, md_path.clone()), entry(1, zip_path.clone())]);
+            files.files_mut().selection.select_only(&md_path);
+            state.window_size.set((1180., 760.));
+            state.quick_preview = Some(md_path.clone());
+            let doc = cajonera_core::preview::parse_markdown("# Heading\n\n- [x] Done\n");
+            state.preview = crate::preview::Preview::with_content(
+                md_path.clone(),
+                crate::preview::PreviewContent::Markdown(doc),
+            );
+            let mut rt = runtime_with(state);
+            let _ = rt.frame(0.0);
+            assert!(rt.find("quick-preview/markdown").is_some());
+            assert!(rt.find("quick-preview/markdown-toggle").is_some());
+
+            // Toggle to plain text source by clicking the toggle button.
+            let (tx, ty) = rt.find("quick-preview/markdown-toggle").unwrap();
+            rt.pointer_down(tx, ty);
+            rt.pointer_up(tx, ty);
+            let _ = rt.frame(0.016);
+            assert!(rt.find("quick-preview/text").is_some());
+
+            // Step to the next file with Right arrow.
+            press(&mut rt, Key::Right, rune::Mods::NONE);
+            assert_eq!(rt.state.quick_preview.as_ref(), Some(&zip_path));
+            assert_eq!(rt.state.selected_entry().unwrap().path, zip_path);
+
+            // Step back with Left arrow.
+            press(&mut rt, Key::Left, rune::Mods::NONE);
+            assert_eq!(rt.state.quick_preview.as_ref(), Some(&md_path));
+
+            // Render archive tree in Quick Look.
+            rt.update(|s, _| {
+                s.quick_preview = Some(zip_path.clone());
+                s.files
+                    .get_mut(&pane)
+                    .unwrap()
+                    .files_mut()
+                    .selection
+                    .select_only(&zip_path);
+                s.preview = crate::preview::Preview::with_content(
+                    zip_path.clone(),
+                    crate::preview::PreviewContent::Archive(
+                        cajonera_core::preview::ArchiveListing {
+                            format: "ZIP",
+                            file_count: 1,
+                            dir_count: 1,
+                            total_uncompressed_bytes: 42,
+                            truncated: false,
+                            rows: vec![
+                                cajonera_core::preview::ArchiveTreeRow {
+                                    name: "src".into(),
+                                    depth: 0,
+                                    is_dir: true,
+                                    size: 0,
+                                },
+                                cajonera_core::preview::ArchiveTreeRow {
+                                    name: "main.rs".into(),
+                                    depth: 1,
+                                    is_dir: false,
+                                    size: 42,
+                                },
+                            ],
+                        },
+                    ),
+                );
+            });
+            let _ = rt.frame(0.032);
+            assert!(rt.find("quick-preview/archive").is_some());
         });
     }
 
