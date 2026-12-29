@@ -214,12 +214,7 @@ pub(crate) fn poll_open_with(s: &mut AppState, tx: &mut Tx) -> bool {
     };
     let mut items: Vec<MenuItemView> = candidates
         .iter()
-        .map(|(id, name)| {
-            MenuItemView::new(&format!("openwith-{id}"), name.clone())
-                .action(action)
-                .target(path.clone())
-                .arg(id.clone())
-        })
+        .map(|(id, name)| open_with_entry(id, name, &path, action))
         .collect();
     if !set_default {
         items.push(MenuItemView::separator());
@@ -230,13 +225,32 @@ pub(crate) fn poll_open_with(s: &mut AppState, tx: &mut Tx) -> bool {
                 .arg(mime),
         );
     }
-    if let Some(first) = items.first() {
-        tx.focus_when_shown(format!("menu/{}", first.key), true);
-    }
+    let first = items.first().map(|item| format!("menu/{}", item.key));
     s.shell
         .overlays
         .open_menu(MenuView { title: None, items }, point, trigger);
+    if candidates.len() > SEARCHABLE_APPS {
+        super::menu_search::attach(s, false, tx);
+    } else if let Some(first) = first {
+        tx.focus_when_shown(first, true);
+    }
     true
+}
+
+/// More applications than these and their menu gets a search field.
+const SEARCHABLE_APPS: usize = 8;
+
+/// The entry that opens `path` with the application `id`.
+pub(super) fn open_with_entry(
+    id: &str,
+    name: &str,
+    path: &std::path::Path,
+    action: MenuCmd,
+) -> MenuItemView {
+    MenuItemView::new(&format!("openwith-{id}"), name)
+        .action(action)
+        .target(path.to_path_buf())
+        .arg(id)
 }
 
 /// Eject targets on a worker. Confirm dispatch and the row button call this

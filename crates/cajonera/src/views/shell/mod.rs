@@ -553,6 +553,8 @@ pub struct OverlayView {
     pub preferences: Option<preferences::Panel>,
     /// Context menu, if open.
     pub menu: Option<MenuView>,
+    /// Search field and pinned entries of the open menu, when it has them.
+    pub menu_search: Option<menu_search::MenuSearch>,
     /// Bumped by [`Self::open_menu`], so a menu's popup is never confused with the next one.
     pub menu_serial: u64,
     /// Where the context menu was requested (window points); None anchors it top right.
@@ -597,6 +599,7 @@ impl OverlayView {
         trigger: Option<String>,
     ) {
         self.menu = Some(menu);
+        self.menu_search = None;
         self.menu_serial = self.menu_serial.wrapping_add(1);
         self.menu_point = point;
         self.menu_trigger = trigger;
@@ -857,6 +860,7 @@ pub(crate) mod icon_overrides;
 pub(crate) mod kdeconnect;
 pub(crate) mod keys;
 mod layout;
+pub(crate) mod menu_search;
 pub mod network_connect;
 mod overlays;
 pub(crate) use overlays::rename_editor;
@@ -2534,9 +2538,15 @@ mod tests {
                 rt.find("menu/new-folder").is_some(),
                 "the background menu offers new folder"
             );
-            rt.update(|_, tx| tx.focus("menu/new-folder", true));
-            let _ = rt.frame(0.0);
-            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            for _ in 0..20 {
+                let search = rt.state.shell.overlays.menu_search.as_ref();
+                let menu = rt.state.shell.overlays.menu.as_ref().unwrap();
+                if search.and_then(|s| s.selected_key(menu)).as_deref() == Some("menu/new-folder") {
+                    break;
+                }
+                press(&mut rt, Key::Down, rune::Mods::NONE);
+            }
+            press(&mut rt, Key::Enter, rune::Mods::NONE);
             assert_eq!(
                 rt.state
                     .shell

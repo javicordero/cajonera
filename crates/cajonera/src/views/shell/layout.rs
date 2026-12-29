@@ -228,9 +228,17 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         }
         root = root.child(context_menu(
             menu,
+            m.overlays.menu_search.as_ref(),
             m.overlays.menu_point,
             m.overlays.menu_trigger.as_deref(),
             s.window_size.get().1,
+            appearance,
+        ));
+    } else if let (Some(menu), Some(search)) = (&m.overlays.menu, &m.overlays.menu_search) {
+        root = root.child(super::menu_search::catcher(
+            menu,
+            search,
+            m.overlays.menu_point,
             appearance,
         ));
     }

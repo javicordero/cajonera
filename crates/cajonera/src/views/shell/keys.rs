@@ -92,11 +92,9 @@ pub(crate) fn open_context_menu(s: &mut AppState, point: Option<(f32, f32)>, tx:
         return;
     }
     let menu = context_menu_model(s);
-    if let Some(first) = menu.items.iter().find(|item| item.enabled) {
-        tx.focus_when_shown(format!("menu/{}", first.key), true);
-    }
     let trigger = file_view_key(s);
     s.shell.overlays.open_menu(menu, point, Some(trigger));
+    super::menu_search::attach(s, true, tx);
 }
 
 fn find_duplicates_entry() -> MenuItemView {
@@ -1158,6 +1156,34 @@ fn launch_with_app(s: &mut AppState, path: PathBuf, _id: String, set_default: bo
     start_open_with(s, path, set_default);
 }
 
+/// The applications that open the cursor file, for the menu's search. Windows has its
+/// own dialog instead of a list.
+#[cfg(windows)]
+pub(super) fn load_open_with(_: &AppState) -> Option<(PathBuf, AppList)> {
+    None
+}
+
+#[cfg(unix)]
+pub(super) fn load_open_with(s: &AppState) -> Option<(PathBuf, AppList)> {
+    let path = cursor_path(s)?;
+    let list = spawn_open_with(s, mime_of(s, &path)).ok()?;
+    Some((path, list))
+}
+
+/// Worker reply with the (desktop id, name) of each application.
+pub(super) type AppList = rune::task::Reply<Vec<(String, String)>>;
+
+#[cfg(unix)]
+fn spawn_open_with(s: &AppState, mime: String) -> std::io::Result<AppList> {
+    rune::task::spawn_reply("open-with-load", s.wake.clone(), move || {
+        let apps = cajonera_core::desktop::DesktopApps::load();
+        apps.open_with_candidates(&mime)
+            .iter()
+            .map(|app| (app.id.clone(), app.name.clone()))
+            .collect::<Vec<_>>()
+    })
+}
+
 #[cfg(unix)]
 fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
     let mime = mime_of(s, &path);
@@ -1166,14 +1192,7 @@ fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
         s.shell.overlays.menu_point,
         s.shell.overlays.menu_trigger.take(),
     ));
-    let job_mime = mime.clone();
-    match rune::task::spawn_reply("open-with-load", s.wake.clone(), move || {
-        let apps = cajonera_core::desktop::DesktopApps::load();
-        apps.open_with_candidates(&job_mime)
-            .iter()
-            .map(|app| (app.id.clone(), app.name.clone()))
-            .collect::<Vec<_>>()
-    }) {
+    match spawn_open_with(s, mime.clone()) {
         Ok(task) => s.open_with_job = Some((path, mime, task)),
         Err(error) => {
             let message = error.to_string();

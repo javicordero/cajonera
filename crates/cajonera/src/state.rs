@@ -426,6 +426,8 @@ pub struct AppState {
     )>,
     /// Running "Open with" candidate load: (path, mime) + worker reply of (id, name).
     pub open_with_job: Option<OpenWithJob>,
+    /// The same list, loading for the search of the open context menu.
+    pub menu_apps_job: Option<crate::views::shell::menu_search::AppsJob>,
     /// Whether `org.kde.kdeconnect` was detected on the session bus at startup.
     pub kdeconnect_available: bool,
     /// Anchor (point + trigger) captured for the pending KDE Connect device menu.

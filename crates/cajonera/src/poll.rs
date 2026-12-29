@@ -68,6 +68,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     }
     changed |= crate::views::shell::devices::poll_blocking_job(state);
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
+    changed |= crate::views::shell::menu_search::poll_apps(state);
     changed |= crate::views::shell::kdeconnect::poll(state, tx);
     changed |= crate::views::shell::keys::poll_terminal_job(state);
     changed |= crate::columns::poll(state, tx);

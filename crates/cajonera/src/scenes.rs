@@ -27,10 +27,13 @@
 //!   pins, layouts, recent items, disks and tags. The page adapts to its pane:
 //!   `--size 640x900` shows it in a narrow window;
 //! - `drawer` (and `-light`) the `files` scene with seven items in the
-//!   drawer, one of them missing, folded and unfolded.
+//!   drawer, one of them missing, folded and unfolded;
 //! - `toolbar-custom` (and `-light`) the `files` scene with a customized command bar;
 //!   narrow windows show what goes to the More menu;
-//! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window.
+//! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window;
+//! - `context-menu` (and `-light`) the file menu with its search field and two
+//!   pinned entries; `context-menu-search` (and `-light`) after typing "co", and
+//!   `context-menu-empty` when nothing matches.
 
 use std::path::{Path, PathBuf};
 
@@ -108,6 +111,19 @@ pub const ALL: &[Scene] = &[
     ("toolbar-custom-light", toolbar_custom_light),
     ("toolbar-editor", toolbar_editor),
     ("toolbar-editor-light", toolbar_editor_light),
+    ("context-menu", |s| context_menu(s, Appearance::Dark, "")),
+    ("context-menu-light", |s| {
+        context_menu(s, Appearance::Light, "")
+    }),
+    ("context-menu-search", |s| {
+        context_menu(s, Appearance::Dark, "co")
+    }),
+    ("context-menu-search-light", |s| {
+        context_menu(s, Appearance::Light, "co")
+    }),
+    ("context-menu-empty", |s| {
+        context_menu(s, Appearance::Dark, "zzz")
+    }),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -1096,6 +1112,14 @@ fn toasts_with(state: &mut AppState, appearance: Appearance) {
     if let Some(toast) = state.shell.overlays.toasts.last_mut() {
         toast.offer_undo(cajonera_core::UndoStepId(4));
     }
+}
+
+fn context_menu(state: &mut AppState, appearance: Appearance, query: &str) {
+    files_with(state, appearance);
+    let file = fixture("files").join("notes.txt");
+    let files = state.files_pane_mut();
+    files.files_mut().selection.select_only(&file);
+    crate::views::shell::menu_search::scene(state, &["copy-path", "rename"], query);
 }
 
 fn toasts(state: &mut AppState) {

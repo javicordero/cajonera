@@ -7,21 +7,25 @@
 //! `xdg_popup`, or a machine where no GPU/software adapter can initialize), the shell
 //! logs a warning and keeps drawing the same menu inside the window.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{
-    Anim, Cx, El, PopupActionSender, PopupAnchorEdge, PopupAnchorRect, PopupConstraintAdjustment,
-    PopupDismissReason, PopupFallbackReason, PopupGrabPolicy, PopupGravity, PopupHost, PopupId,
-    PopupNotification, PopupOutcome, PopupPlacement, PopupSpec, Tx, WindowHandle,
+    Anim, Cx, El, Key, KeyEvent, PopupActionSender, PopupAnchorEdge, PopupAnchorRect,
+    PopupConstraintAdjustment, PopupDismissReason, PopupFallbackReason, PopupGrabPolicy,
+    PopupGravity, PopupHost, PopupId, PopupNotification, PopupOutcome, PopupPlacement, PopupSpec,
+    Tx, WindowHandle,
 };
 
+use super::super::Ink as _;
 use super::super::metrics;
 use super::super::toolbar::{
     OverflowItem, overflow_menu_items, overflow_menu_size, overflow_menu_surface,
     run_overflow_action,
 };
 use super::close_overflow;
-use super::keys::run_menu_cmd_on;
+use super::menu_search::{self, Action, MenuSearch};
 use super::overlays::{menu_item, menu_size, menu_surface};
 use super::{MenuItemView, MenuView};
 use crate::state::AppState;
@@ -29,6 +33,11 @@ use crate::theme;
 
 /// Action id a pressed item emits; the payload is the item's index.
 const PICK: &str = "pick";
+/// Pin or unpin the entry whose index is the payload.
+const PIN: &str = "pin";
+/// Move the pinned entry whose index is the payload one place.
+const PIN_UP: &str = "pin-up";
+const PIN_DOWN: &str = "pin-down";
 
 /// Bounded wakes while waiting for background GPU handover to finish if a menu
 /// opened during the first frames (`30 * 50 ms = 1.5 s`).
@@ -62,7 +71,19 @@ pub struct FloatingMenu {
     /// None until the window exists (always None in headless scenes and tests).
     host: Option<PopupHost>,
     surface: Surface,
+    search: SearchLink,
 }
+
+/// Keeps the search of the window and the one in the popup in step: both can hear keys.
+#[derive(Default)]
+struct SearchLink {
+    /// The popup's search after the last key it heard, for the window to take.
+    from_popup: Outbox,
+    /// Version both sides have.
+    stamp: u64,
+}
+
+type Outbox = Rc<RefCell<Option<MenuSearch>>>;
 
 impl FloatingMenu {
     /// Attach to the main window. Must run before the first press so the platform
@@ -100,6 +121,15 @@ impl FloatingMenu {
         )
     }
 
+    /// Act as if the context menu opened as `serial` were in a native popup.
+    #[cfg(test)]
+    pub(super) fn pretend_native(&mut self, serial: u64) {
+        self.surface = Surface::Native {
+            id: PopupId::from_raw(1),
+            target: Target::ContextMenu { serial },
+        };
+    }
+
     /// Whether the shell has to draw the toolbar overflow menu for `pane_id` itself.
     pub fn draws_overflow_in_window(&self, pane_id: u32) -> bool {
         !matches!(
@@ -115,19 +145,44 @@ impl FloatingMenu {
 /// Retained state of the popup's own view.
 enum PopupKind {
     Context(MenuView),
+    Search {
+        menu: MenuView,
+        search: Box<MenuSearch>,
+        changed: Outbox,
+    },
     Overflow(Vec<OverflowItem>),
 }
 
 struct MenuPopup {
     kind: PopupKind,
     appearance: theme::Appearance,
-    sender: PopupActionSender,
+    /// The surface cannot show what is behind it.
+    opaque: bool,
+    /// None only in tests, which have no popup to act on.
+    sender: Option<PopupActionSender>,
+}
+
+impl MenuPopup {
+    fn emit(&self, id: &str, index: usize) {
+        if let Some(sender) = &self.sender {
+            sender.emit_with(id, index.to_string());
+        }
+    }
 }
 
 fn popup_view(s: &MenuPopup, _: &mut Cx<MenuPopup>) -> El {
     match &s.kind {
-        PopupKind::Context(menu) => popup_tree(menu, s.appearance, Some(&s.sender)),
-        PopupKind::Overflow(items) => overflow_popup_tree(items, s.appearance, Some(&s.sender)),
+        PopupKind::Context(menu) => popup_tree(menu, s.appearance, s.sender.as_ref()),
+        PopupKind::Search { menu, search, .. } => {
+            let tree = search_popup_tree(menu, search, s.appearance);
+            if s.opaque {
+                // The room under a short list would be black.
+                tree.fill(s.appearance.palette().surface_overlay.ink())
+            } else {
+                tree
+            }
+        }
+        PopupKind::Overflow(items) => overflow_popup_tree(items, s.appearance, s.sender.as_ref()),
     }
 }
 
@@ -161,6 +216,84 @@ fn popup_tree(
     .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
     .w_full()
     .h_full()
+}
+
+/// The menu with its search field. The surface has the size of the whole menu, so a
+/// short list of matches leaves part of it empty instead of resizing it.
+fn search_popup_tree(menu: &MenuView, search: &MenuSearch, appearance: theme::Appearance) -> El {
+    menu_search::surface(
+        menu,
+        search,
+        appearance,
+        |field| {
+            field
+                .on_edit_opt(|s: &mut MenuPopup| match &mut s.kind {
+                    PopupKind::Search { search, .. } => Some(&mut search.query),
+                    _ => None,
+                })
+                .on_input_change(|s: &mut MenuPopup, _: &mut Tx| {
+                    if let PopupKind::Search {
+                        menu,
+                        search,
+                        changed,
+                    } = &mut s.kind
+                    {
+                        search.query_changed(menu);
+                        *changed.borrow_mut() = Some(search.as_ref().clone());
+                    }
+                })
+                .on_key_preview(popup_key)
+                .autofocus()
+        },
+        |outside| outside.on_press(|_: &mut MenuPopup, tx: &mut Tx| tx.close_window()),
+        |index, row| {
+            row.on_press(move |s: &mut MenuPopup, tx: &mut Tx| {
+                s.emit(PICK, index);
+                tx.close_window();
+            })
+        },
+        |index, pin| pin.on_press(move |s: &mut MenuPopup, _: &mut Tx| s.emit(PIN, index)),
+    )
+    .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
+    .w_full()
+    .h_full()
+}
+
+/// A key the popup heard. Everything is applied here at once, so typing never waits
+/// for the window, and then handed over to it.
+fn popup_key(s: &mut MenuPopup, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let PopupKind::Search {
+        menu,
+        search,
+        changed,
+    } = &mut s.kind
+    else {
+        return false;
+    };
+    let action = search.key(menu, ev);
+    match &action {
+        // The field itself does copy, paste and undo.
+        Action::Ignored if matches!(ev.key, Key::Command(_)) => return false,
+        Action::Ignored => search.edit(menu, ev),
+        Action::Moved => {
+            if let Some(key) = search.selected_key(menu) {
+                tx.scroll_into_view_in(menu_search::LIST, key);
+            }
+        }
+        _ => {}
+    }
+    *changed.borrow_mut() = Some(search.as_ref().clone());
+    match action {
+        Action::Run(index) => {
+            s.emit(PICK, index);
+            tx.close_window();
+        }
+        Action::Close => tx.close_window(),
+        Action::TogglePin(index) => s.emit(PIN, index),
+        Action::MovePin { index, down } => s.emit(if down { PIN_DOWN } else { PIN_UP }, index),
+        Action::Ignored | Action::Handled | Action::Moved => {}
+    }
+    true
 }
 
 fn overflow_popup_tree(
@@ -266,12 +399,14 @@ fn desired_target(state: &AppState) -> Option<Target> {
 /// Rune polls again after a handler ran and before it commits, so a menu that a
 /// press opened goes straight to its popup without a frame inside the window.
 pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
+    // What the window heard goes first: the popup's keys apply on top of it.
+    show_search(state);
     let Some(host) = &mut state.floating_menu.host else {
         return false;
     };
     let notes = host.poll_events();
     let actions = host.drain_actions();
-    let mut changed = false;
+    let mut changed = take_search(state, tx);
 
     if let Surface::Native { id, target } = state.floating_menu.surface {
         let picked = actions
@@ -298,9 +433,23 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
                 retry_remaining: 0,
             };
             changed = true;
-        } else if dismissed {
-            state.floating_menu.surface = Surface::Closed;
-            changed = true;
+            if state.shell.overlays.menu_search.is_some() {
+                tx.focus_when_shown(menu_search::FIELD, true);
+            }
+        }
+        if failed_reason.is_none() {
+            for action in actions.iter().filter(|action| action.popup_id() == id) {
+                let Some(index) = action.payload().and_then(|index| index.parse().ok()) else {
+                    continue;
+                };
+                match action.id() {
+                    PIN => menu_search::toggle_pin(state, index, tx),
+                    PIN_UP => menu_search::move_pin(state, index, false, tx),
+                    PIN_DOWN => menu_search::move_pin(state, index, true, tx),
+                    _ => continue,
+                }
+                changed = true;
+            }
         }
 
         if failed_reason.is_none() && (picked.is_some() || dismissed) {
@@ -308,19 +457,10 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
                 Target::ContextMenu { serial } => {
                     // A press outside may already have opened the next menu: only close our own.
                     if state.shell.overlays.menu_serial == serial {
-                        // Close first: the action may open a dialog or another menu.
-                        let menu = state.shell.overlays.menu.take();
                         changed = true;
-                        if let Some(item) =
-                            picked.and_then(|index| menu?.items.into_iter().nth(index))
-                        {
-                            run_menu_cmd_on(
-                                state,
-                                item.action,
-                                item.target.as_deref(),
-                                item.arg.as_deref(),
-                                tx,
-                            );
+                        match picked {
+                            Some(index) => menu_search::run(state, index, tx),
+                            None => menu_search::close(state, tx),
                         }
                     }
                 }
@@ -347,13 +487,69 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
                 }
             }
         }
+        if failed_reason.is_none() && dismissed {
+            state.floating_menu.surface = Surface::Closed;
+            changed = true;
+        }
     }
 
     changed |= sync(state, tx);
+    show_search(state);
     if let Some(host) = &mut state.floating_menu.host {
         let _ = host.schedule_retry_wake(tx);
     }
     changed
+}
+
+/// Bring the popup's search in line with the window's.
+fn show_search(state: &mut AppState) {
+    let floating = &mut state.floating_menu;
+    let Surface::Native {
+        id,
+        target: Target::ContextMenu { serial },
+    } = floating.surface
+    else {
+        return;
+    };
+    let overlays = &state.shell.overlays;
+    let (Some(host), Some(search)) = (&mut floating.host, &overlays.menu_search) else {
+        return;
+    };
+    if serial != overlays.menu_serial || search.stamp() == floating.search.stamp {
+        return;
+    }
+    floating.search.stamp = search.stamp();
+    host.update_popup_state(id, |popup: &mut MenuPopup| {
+        if let PopupKind::Search { search: shown, .. } = &mut popup.kind {
+            shown.adopt(search);
+        }
+    });
+}
+
+/// Take what the popup's keys did to its search, if the menu is still that one.
+fn take_search(state: &mut AppState, tx: &mut Tx) -> bool {
+    let Some(heard) = state.floating_menu.search.from_popup.take() else {
+        return false;
+    };
+    let Surface::Native {
+        target: Target::ContextMenu { serial },
+        ..
+    } = state.floating_menu.surface
+    else {
+        return false;
+    };
+    let overlays = &mut state.shell.overlays;
+    let Some(search) = overlays
+        .menu_search
+        .as_mut()
+        .filter(|_| serial == overlays.menu_serial)
+    else {
+        return false;
+    };
+    search.adopt(&heard);
+    state.floating_menu.search.stamp = heard.stamp();
+    menu_search::changed(state, tx);
+    true
 }
 
 /// Open, replace or dismiss the popup so it matches the active floating menu target.
@@ -408,24 +604,50 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
         Surface::InWindow { .. } | Surface::Closed => {}
     }
 
+    // Rune gives native popups no accessibility tree, and what is typed in this one has
+    // to be read back: for a screen reader the menu goes inside the window.
+    let search = state.shell.overlays.menu_search.clone();
+    if search.is_some() && matches!(target, Target::ContextMenu { .. }) && tx.system_screen_reader()
+    {
+        state.floating_menu.surface = Surface::InWindow {
+            target,
+            retry_remaining: 0,
+        };
+        return true;
+    }
+
     let window_size = state.window_size.get();
     let (placement, kind, focus_restore) = match target {
         Target::ContextMenu { .. } => {
             let Some(menu) = state.shell.overlays.menu.clone() else {
                 return changed;
             };
-            let place = placement(
-                state.shell.overlays.menu_point,
-                menu_size(&menu),
-                window_size,
-            );
-            let restore = state
-                .shell
-                .overlays
-                .menu_trigger
-                .clone()
-                .map(|trigger| (trigger, state.shell.overlays.menu_point.is_none()));
-            (place, PopupKind::Context(menu), restore)
+            let point = state.shell.overlays.menu_point;
+            if let Some(search) = search {
+                let link = SearchLink {
+                    from_popup: Outbox::default(),
+                    stamp: search.stamp(),
+                };
+                let place = placement(point, menu_search::frame_size(&menu, &search), window_size);
+                let kind = PopupKind::Search {
+                    menu,
+                    search: Box::new(search),
+                    changed: link.from_popup.clone(),
+                };
+                state.floating_menu.search = link;
+                // The window's own field hears what the platform keeps from the popup.
+                tx.focus_when_shown(menu_search::FIELD, true);
+                (place, kind, None)
+            } else {
+                let place = placement(point, menu_size(&menu), window_size);
+                let restore = state
+                    .shell
+                    .overlays
+                    .menu_trigger
+                    .clone()
+                    .map(|trigger| (trigger, state.shell.overlays.menu_point.is_none()));
+                (place, PopupKind::Context(menu), restore)
+            }
         }
         Target::OverflowMenu { pane_id } => {
             let Some(pane) = state.shell.panes.iter().find(|p| p.id == pane_id) else {
@@ -448,7 +670,8 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
         |sender| MenuPopup {
             kind,
             appearance,
-            sender,
+            opaque: false,
+            sender: Some(sender),
         },
         popup_view,
     );
@@ -459,6 +682,9 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
                 keyboard = handle.grab_attached(),
                 "floating menu opened in native popup"
             );
+            if !host.popup_supports_transparency(handle.id()) {
+                host.update_popup_state(handle.id(), |popup: &mut MenuPopup| popup.opaque = true);
+            }
             // The items are not in this window: replace the focus request the opener
             // made for them, leaving focus where the closed menu would return it.
             if let Some((trigger, focus_visible)) = focus_restore {
@@ -591,6 +817,97 @@ mod tests {
         assert!(
             !animating,
             "moving between popup menu items must not start a hover fade-out"
+        );
+    }
+
+    fn search_popup(rows: &[(&str, &str)]) -> (rune::Runtime<MenuPopup>, Outbox) {
+        let menu = MenuView {
+            title: None,
+            items: rows
+                .iter()
+                .map(|(key, label)| MenuItemView::new(key, *label))
+                .collect(),
+        };
+        let search = MenuSearch::new(&menu, Some(Vec::new()), true);
+        let size = menu_search::frame_size(&menu, &search);
+        let changed = Outbox::default();
+        let popup = MenuPopup {
+            kind: PopupKind::Search {
+                menu,
+                search: Box::new(search),
+                changed: changed.clone(),
+            },
+            appearance: theme::Appearance::Light,
+            opaque: false,
+            sender: None,
+        };
+        let mut rt = rune::Runtime::new(popup, popup_view, size, rune::Env::new(false, 1.0));
+        let _ = rt.frame(0.0);
+        // The popup host does this after the first frame.
+        let (core, mut driver) = rt.split_mut();
+        assert!(core.focus_autofocus(&mut driver), "the field gets the keys");
+        let _ = rt.frame(0.0);
+        (rt, changed)
+    }
+
+    fn hear(rt: &mut rune::Runtime<MenuPopup>, key: Key) {
+        rt.key(KeyEvent {
+            key,
+            mods: rune::Mods::NONE,
+        });
+        for _ in 0..2 {
+            let _ = rt.frame(0.0);
+        }
+    }
+
+    #[test]
+    fn popup_search_filters_as_one_types_and_hands_it_to_the_window() {
+        let (mut rt, changed) = search_popup(&[
+            ("open", "Open"),
+            ("copy", "Copy"),
+            ("resume", "Résumé"),
+            ("trash", "Move to Trash"),
+        ]);
+        let place = |rt: &rune::Runtime<MenuPopup>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .map(|e| e.target)
+        };
+        let menu = place(&rt, "overlay/menu").expect("menu");
+        let field = place(&rt, menu_search::FIELD).expect("field");
+        // A composed accent arrives as text, as dead keys give it.
+        for letter in ["r", "é", "s"] {
+            hear(&mut rt, Key::Text(letter.into()));
+        }
+        assert!(rt.find("menu/resume").is_some());
+        assert!(rt.find("menu/copy").is_none());
+        assert_eq!(place(&rt, menu_search::FIELD), Some(field));
+        assert_eq!(
+            place(&rt, "overlay/menu").map(|now| [now[0], now[1], now[2]]),
+            Some([menu[0], menu[1], menu[2]])
+        );
+        let heard = changed.take().expect("handed over");
+        assert_eq!(heard.query.text, "rés");
+
+        hear(&mut rt, Key::Backspace);
+        assert_eq!(changed.take().expect("handed over").query.text, "ré");
+        hear(&mut rt, Key::Escape);
+        assert_eq!(changed.take().expect("handed over").query.text, "");
+        assert!(rt.find("menu/copy").is_some());
+    }
+
+    #[test]
+    fn popup_search_moves_the_selection_with_the_arrows() {
+        let (mut rt, changed) = search_popup(&[("open", "Open"), ("copy", "Copy")]);
+        hear(&mut rt, Key::Down);
+        let PopupKind::Search { menu, search, .. } = &rt.state.kind else {
+            panic!("a search popup");
+        };
+        assert_eq!(search.selected_key(menu).as_deref(), Some("menu/copy"));
+        assert_eq!(
+            changed.take().map(|heard| heard.stamp()),
+            Some(search.stamp())
         );
     }
 }

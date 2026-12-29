@@ -1,6 +1,6 @@
 //! Overlays: task center, search results, menus and dialogs.
 
-use super::keys::{commit_name_dialog, focus_file_view, run_menu_cmd_on};
+use super::keys::{commit_name_dialog, focus_file_view};
 use super::layout::text_button;
 use super::*;
 use crate::search_results::{SearchCategory, SearchKeyOutcome, SearchRow, handle_search_key};
@@ -1346,31 +1346,34 @@ fn menu_items_max_h(menu: &MenuView, window_height: f32) -> f32 {
 
 pub(super) fn context_menu(
     menu: &MenuView,
+    search: Option<&super::menu_search::MenuSearch>,
     point: Option<(f32, f32)>,
     trigger: Option<&str>,
     window_height: f32,
     appearance: theme::Appearance,
 ) -> El {
-    let max_h = menu_items_max_h(menu, window_height);
-    let mut m = menu_surface(menu, appearance, Some(max_h), |index, item| {
-        let row = menu_item(item, appearance, index, menu.has_leading_marks());
-        if item.separator {
-            return row;
+    let surface = match search {
+        Some(search) => super::menu_search::in_window(menu, search, window_height, appearance),
+        None => {
+            let max_h = menu_items_max_h(menu, window_height);
+            menu_surface(menu, appearance, Some(max_h), |index, item| {
+                let row = menu_item(item, appearance, index, menu.has_leading_marks());
+                if item.separator {
+                    return row;
+                }
+                // Closes first: an action may open a dialog in the same change, and
+                // that dialog (not the menu trigger) keeps focus. The anchor is
+                // kept for a follow-up submenu (Open with).
+                row.on_press(move |s: &mut AppState, tx: &mut Tx| {
+                    super::menu_search::run(s, index, tx);
+                })
+            })
         }
-        let action = item.action;
-        let target = item.target.clone();
-        let arg = item.arg.clone();
-        row.on_press(move |s: &mut AppState, tx: &mut Tx| {
-            // Close first: an action may open a dialog in the same change, and
-            // that dialog (not the menu trigger) keeps focus. The anchor is
-            // kept for a follow-up submenu (Open with).
-            s.shell.overlays.menu = None;
-            run_menu_cmd_on(s, action, target.as_deref(), arg.as_deref(), tx);
-        })
-    })
-    // A menu is a modal popup: Escape and outside presses dismiss it, focus is
-    // trapped inside, and it hands focus back to its trigger when it closes.
-    .modal(true, |s: &mut AppState| s.shell.overlays.menu = None);
+    };
+    let mut m = surface
+        // A menu is a modal popup: Escape and outside presses dismiss it, focus is
+        // trapped inside, and it hands focus back to its trigger when it closes.
+        .modal(true, |s: &mut AppState| s.shell.overlays.menu = None);
     if let Some(trigger) = trigger {
         m = m.focus_return(trigger);
     }
@@ -1390,16 +1393,16 @@ pub(super) fn context_menu(
 /// Narrowest menu, in points.
 const MENU_MIN_W: f32 = 252.0;
 /// Padding between the menu surface and its items.
-const MENU_PAD: f32 = 5.0;
+pub(super) const MENU_PAD: f32 = 5.0;
 /// Gap between items.
-const MENU_GAP: f32 = 1.0;
+pub(super) const MENU_GAP: f32 = 1.0;
 /// Height of a separator row.
-const MENU_SEPARATOR_H: f32 = 11.0;
+pub(super) const MENU_SEPARATOR_H: f32 = 11.0;
 /// Item padding at the start edge, and vertical padding of the title.
-const MENU_ITEM_PAD: f32 = 10.0;
+pub(super) const MENU_ITEM_PAD: f32 = 10.0;
 /// Item padding at the end edge: wider than the 10pt scroll bar strip, so the bar
 /// never covers a shortcut.
-const MENU_ITEM_PAD_END: f32 = 12.0;
+pub(super) const MENU_ITEM_PAD_END: f32 = 12.0;
 /// Leading slot for the check mark, only in menus with a checked item.
 const MENU_LEADING_W: f32 = 15.0;
 
@@ -1519,6 +1522,17 @@ pub(super) fn menu_item(
     index: usize,
     leading: bool,
 ) -> El {
+    menu_row(item, appearance, index, leading, None)
+}
+
+/// [`menu_item`] with its own drawing of the label, such as one with matches marked.
+pub(super) fn menu_row(
+    item: &MenuItemView,
+    appearance: theme::Appearance,
+    index: usize,
+    leading: bool,
+    label: Option<El>,
+) -> El {
     let p = appearance.palette();
     if item.separator {
         return row()
@@ -1570,12 +1584,8 @@ pub(super) fn menu_item(
             slot
         });
     }
-    row = row.child(
-        txt(item.label.clone(), TYPE_BODY, fg.ink())
-            .grow(1.0)
-            .shrink()
-            .truncate(),
-    );
+    let label = label.unwrap_or_else(|| txt(item.label.clone(), TYPE_BODY, fg.ink()));
+    row = row.child(label.grow(1.0).shrink().truncate());
     if let Some(shortcut) = &item.shortcut {
         row = row.child(mono(shortcut.clone(), TYPE_SMALL, p.text_muted.ink()));
     }

@@ -821,7 +821,7 @@ fn the_shortcut_and_the_menu_add_the_selection() {
         select(rt, &two);
         rt.update(|s, tx| crate::views::shell::open_context_menu(s, None, tx));
         let _ = rt.frame(0.016);
-        rt.click_by_role("menuitem", &t("drawer.add"));
+        rt.click_by_role("option", &t("drawer.add"));
         let _ = rt.frame(0.016);
         settle(rt);
         assert_eq!(rt.state.drawer.paths(), [one.clone(), two.clone()]);
