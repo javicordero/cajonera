@@ -7,17 +7,25 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use parking_lot::Mutex;
 use toml::{Table, Value};
 
 use super::atomic::{PersistError, atomic_write, preserve_existing};
 use super::issue::{ErrorReport, Issue, Severity, line_number};
 use super::schema::Config;
 
+/// Serializes concurrent `save()` calls within the same process so their
+/// read-merge-write cycles do not clobber each other.
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
 /// A `config.toml` loaded from disk.
 ///
-/// The parsed document is kept next to the typed configuration, so saving merges the
-/// known keys back in and leaves unknown hand-written keys (and sections) untouched.
-/// TOML comments and formatting are not preserved.
+/// The parsed document is kept next to the typed configuration, along with a snapshot of
+/// the serialized known keys at the last load or save. On save, `config.toml` is re-read
+/// from disk and only the keys modified or removed by this instance are applied on top,
+/// preserving concurrent edits from other windows/processes as well as unknown
+/// hand-written keys and sections. TOML comments and formatting are preserved on no-op
+/// saves, but are not preserved when the file is rewritten.
 #[derive(Clone, Debug)]
 pub struct ConfigFile {
     path: PathBuf,
@@ -26,6 +34,9 @@ pub struct ConfigFile {
     issues: Vec<Issue>,
     /// The document as last read from disk or written back; `None` after a load error.
     last_saved: Option<Table>,
+    /// Serialized known keys at the last load or save, used to compute the exact diff
+    /// this instance made. `None` after a load error.
+    last_saved_known: Option<Table>,
     /// The loaded file could not be interpreted: back it up before the first save.
     preserve_original: bool,
     saved_revision: u64,
@@ -48,6 +59,7 @@ impl ConfigFile {
                     issues: vec![issue],
                     saved_revision: 0,
                     last_saved: None,
+                    last_saved_known: None,
                     preserve_original: true,
                 }
             }
@@ -66,6 +78,7 @@ impl ConfigFile {
                         issue.file = Some(path.clone());
                     }
                 }
+                let last_saved_known = config.to_document().ok();
                 Self {
                     path,
                     document: document.clone(),
@@ -73,6 +86,7 @@ impl ConfigFile {
                     issues,
                     saved_revision: 0,
                     last_saved: Some(document),
+                    last_saved_known,
                     preserve_original: false,
                 }
             }
@@ -90,6 +104,7 @@ impl ConfigFile {
                     issues: vec![issue],
                     saved_revision: 0,
                     last_saved: None,
+                    last_saved_known: None,
                     preserve_original: true,
                 }
             }
@@ -138,20 +153,70 @@ impl ConfigFile {
         self.config = config;
     }
 
-    /// Merge the current configuration into the original document and write it
-    /// atomically. Unknown keys from the loaded file survive.
+    /// Re-read `config.toml` from disk (when present and valid), apply only the keys
+    /// modified or removed by this instance since its last load or save, and write the
+    /// merged document atomically.
     ///
-    /// Nothing is written when the merged document equals what was last read or saved,
-    /// and a file that failed to load is copied to a `.bak` sibling before being
-    /// replaced, so a broken hand-written file is never destroyed by a save.
+    /// Concurrent edits from other instances and unknown hand-written keys survive.
+    /// Nothing is written when nothing changed for this instance and disk already
+    /// contains all known keys. A file that failed to parse (at load or save time) is
+    /// copied to a `.bak` sibling before being replaced.
     pub fn save(&mut self) -> Result<(), PersistError> {
-        let known = self.config.to_document()?;
-        merge_known(&mut self.document, known);
-        if self.last_saved.as_ref() == Some(&self.document) && self.path.exists() {
+        let _guard = SAVE_LOCK.lock();
+        let current_known = self.config.to_document()?;
+        let disk = read_disk_state(&self.path).map_err(|source| PersistError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+
+        let (mut target, backup_needed, force_write) = match disk {
+            DiskState::Valid(table) => {
+                if self.preserve_original {
+                    let mut doc = table;
+                    merge_known(&mut doc, current_known.clone());
+                    (doc, true, true)
+                } else {
+                    (table, false, false)
+                }
+            }
+            DiskState::Missing => {
+                let mut doc = self.document.clone();
+                merge_known(&mut doc, current_known.clone());
+                (doc, false, true)
+            }
+            DiskState::Corrupt => {
+                let mut doc = self.document.clone();
+                merge_known(&mut doc, current_known.clone());
+                (doc, true, true)
+            }
+        };
+
+        let changed = if !force_write {
+            match self.last_saved_known.as_ref() {
+                Some(base_known) if base_known != &current_known => apply_table_diff(
+                    &mut target,
+                    base_known,
+                    &current_known,
+                    self.last_saved.as_ref(),
+                    &[],
+                ),
+                Some(_) => merge_known_missing_only(&mut target, current_known.clone()),
+                None => {
+                    merge_known(&mut target, current_known.clone());
+                    true
+                }
+            }
+        } else {
+            true
+        };
+
+        if !force_write && !changed {
+            self.last_saved_known = Some(current_known);
             return Ok(());
         }
-        let text = toml::to_string_pretty(&self.document)?;
-        if self.preserve_original {
+
+        let text = toml::to_string_pretty(&target)?;
+        if backup_needed {
             preserve_existing(&self.path).map_err(|source| PersistError::Io {
                 path: self.path.clone(),
                 source,
@@ -163,10 +228,164 @@ impl ConfigFile {
         })?;
         static NEXT_SAVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.saved_revision = NEXT_SAVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.last_saved = Some(self.document.clone());
+        self.document = target.clone();
+        self.last_saved = Some(target);
+        // Keep the typed snapshot of *this* instance (not `target`), so a later save
+        // does not mistake another instance's concurrent keys for local edits to revert.
+        self.last_saved_known = Some(current_known);
         self.preserve_original = false;
         Ok(())
     }
+}
+
+enum DiskState {
+    Missing,
+    Valid(Table),
+    Corrupt,
+}
+
+fn read_disk_state(path: &Path) -> Result<DiskState, io::Error> {
+    match fs::read_to_string(path) {
+        Ok(source) => match source.parse::<Table>() {
+            Ok(table) => Ok(DiskState::Valid(table)),
+            Err(_) => Ok(DiskState::Corrupt),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(DiskState::Missing),
+        Err(error) => Err(error),
+    }
+}
+
+/// Apply only the differences from `base` to `current` onto `target`.
+///
+/// Untouched keys are left intact in `target`, preserving concurrent edits from other
+/// instances and hand-written unknown keys. Keys removed between `base` and `current`
+/// are removed from `target`, except non-string entries inside `[keymap.override]`.
+/// When a section is modified, stale invalid optional keys that were present in
+/// `base_raw` (but dropped from `base`) and remain omitted in `current` are cleaned up.
+fn apply_table_diff(
+    target: &mut Table,
+    base: &Table,
+    current: &Table,
+    base_raw: Option<&Table>,
+    path: &[&str],
+) -> bool {
+    let mut changed = false;
+    let in_keymap_override = path == ["keymap", "override"];
+
+    // 1. Removals: keys present in `base` but absent in `current`.
+    for key in base.keys() {
+        if current.contains_key(key) {
+            continue;
+        }
+        if in_keymap_override {
+            if matches!(target.get(key), Some(Value::String(_))) {
+                target.remove(key);
+                changed = true;
+            }
+        } else if target.remove(key).is_some() {
+            changed = true;
+        }
+    }
+
+    // Also drop stale optional keys that were present in the loaded raw document with
+    // invalid types (so absent from `base`) when this section is actively rewritten.
+    // Keys added concurrently by another instance are absent from `base_raw` and survive.
+    if path.len() == 1
+        && let Some(raw_section) = base_raw
+    {
+        for &key in optional_keys(path[0]) {
+            if !current.contains_key(key)
+                && raw_section.contains_key(key)
+                && !base.contains_key(key)
+                && target.remove(key).is_some()
+            {
+                changed = true;
+            }
+        }
+    }
+
+    // 2. Additions and modifications.
+    for (key, cur_val) in current {
+        match base.get(key) {
+            None => {
+                if target.get(key) != Some(cur_val) {
+                    target.insert(key.clone(), cur_val.clone());
+                    changed = true;
+                }
+            }
+            Some(base_val) if base_val == cur_val => {
+                // Unchanged by this instance; never overwrite what is on disk.
+            }
+            Some(Value::Table(base_t)) => {
+                if let Value::Table(cur_t) = cur_val {
+                    if let Some(Value::Table(target_t)) = target.get_mut(key) {
+                        let mut next_path = Vec::with_capacity(path.len() + 1);
+                        next_path.extend_from_slice(path);
+                        next_path.push(key.as_str());
+                        let next_raw = base_raw.and_then(|t| t.get(key)).and_then(Value::as_table);
+                        if apply_table_diff(target_t, base_t, cur_t, next_raw, &next_path) {
+                            changed = true;
+                        }
+                    } else {
+                        target.insert(key.clone(), cur_val.clone());
+                        changed = true;
+                    }
+                } else if target.get(key) != Some(cur_val) {
+                    target.insert(key.clone(), cur_val.clone());
+                    changed = true;
+                }
+            }
+            Some(_) => {
+                if target.get(key) != Some(cur_val) {
+                    target.insert(key.clone(), cur_val.clone());
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    changed
+}
+
+/// Fill only missing or wrong-typed known keys in `target` without overwriting valid
+/// values already on disk (used when this instance has no local edits).
+fn merge_known_missing_only(target: &mut Table, known: Table) -> bool {
+    let mut changed = false;
+    for (section, value) in known {
+        match (target.get_mut(&section), value) {
+            (Some(Value::Table(existing)), Value::Table(fresh)) => {
+                for (key, fresh_val) in fresh {
+                    if section == "keymap" && key == "override" {
+                        if let Value::Table(fresh_overrides) = fresh_val {
+                            match existing.get_mut("override") {
+                                Some(Value::Table(existing_overrides)) => {
+                                    for (action, chord) in fresh_overrides {
+                                        if !existing_overrides.contains_key(&action) {
+                                            existing_overrides.insert(action, chord);
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    existing.insert(key, Value::Table(fresh_overrides));
+                                    changed = true;
+                                }
+                            }
+                        }
+                    } else if !existing.contains_key(&key) {
+                        existing.insert(key, fresh_val);
+                        changed = true;
+                    }
+                }
+            }
+            (Some(_), value @ Value::Table(_)) | (None, value) => {
+                target.insert(section, value);
+                changed = true;
+            }
+            (Some(_), _) => {}
+        }
+    }
+    changed
 }
 
 /// Optional `[sidebar]` keys omitted when equal to their defaults; remove stale values
@@ -192,36 +411,34 @@ const SIDEBAR_OPTIONAL_KEYS: &[&str] = &[
     "show_dividers",
 ];
 
-/// `[toolbar]` keys omitted when equal to their defaults.
+/// Optional `[appearance]` keys omitted when unset.
+const APPEARANCE_OPTIONAL_KEYS: &[&str] = &[
+    "accent",
+    "legacy_accent",
+    "rose_accent",
+    "background_tint",
+    "background_image",
+];
+
+/// Optional `[toolbar]` keys omitted when equal to their defaults.
 const TOOLBAR_OPTIONAL_KEYS: &[&str] = &["items", "labels"];
+
+fn optional_keys(section: &str) -> &'static [&'static str] {
+    match section {
+        "appearance" => APPEARANCE_OPTIONAL_KEYS,
+        "home" => &["new_tab_folder"],
+        "sidebar" => SIDEBAR_OPTIONAL_KEYS,
+        "toolbar" => TOOLBAR_OPTIONAL_KEYS,
+        _ => &[],
+    }
+}
 
 /// Overlay the known sections/keys on the loaded document, keeping everything else.
 fn merge_known(document: &mut Table, known: Table) {
     for (section, value) in known {
         match (document.get_mut(&section), value) {
             (Some(Value::Table(existing)), Value::Table(fresh)) => {
-                if section == "appearance" {
-                    for key in [
-                        "accent",
-                        "legacy_accent",
-                        "rose_accent",
-                        "background_tint",
-                        "background_image",
-                    ] {
-                        if !fresh.contains_key(key) {
-                            existing.remove(key);
-                        }
-                    }
-                }
-                if section == "home" && !fresh.contains_key("new_tab_folder") {
-                    existing.remove("new_tab_folder");
-                }
-                let optional = match section.as_str() {
-                    "sidebar" => SIDEBAR_OPTIONAL_KEYS,
-                    "toolbar" => TOOLBAR_OPTIONAL_KEYS,
-                    _ => &[],
-                };
-                for &key in optional {
+                for &key in optional_keys(&section) {
                     if !fresh.contains_key(key) {
                         existing.remove(key);
                     }
@@ -678,5 +895,266 @@ background_tint = \"#112233\"
 
         assert!(file.save().is_err());
         assert!(dir.path().is_dir());
+    }
+
+    #[test]
+    fn two_instances_editing_distinct_keys_preserve_both_in_either_order() {
+        for save_a_first in [true, false] {
+            let initial = "\
+[general]
+language = \"en\"
+
+[appearance]
+icon_size = 48
+show_hidden = false
+";
+            let (_dir, mut a) = temp_config(initial);
+            let mut b = ConfigFile::load(a.path());
+
+            a.config_mut().general.language = Language::Es;
+            b.config_mut().appearance.icon_size = 72;
+
+            if save_a_first {
+                a.save().unwrap();
+                b.save().unwrap();
+            } else {
+                b.save().unwrap();
+                a.save().unwrap();
+            }
+
+            let reloaded = ConfigFile::load(a.path());
+            assert_eq!(reloaded.config().general.language, Language::Es);
+            assert_eq!(reloaded.config().appearance.icon_size, 72);
+            assert!(!reloaded.config().appearance.show_hidden);
+        }
+    }
+
+    #[test]
+    fn second_save_from_stale_instance_keeps_other_instances_changes() {
+        let (_dir, mut a) = temp_config("[general]\nlanguage = \"en\"\n");
+        let mut b = ConfigFile::load(a.path());
+
+        a.config_mut().general.language = Language::Fr;
+        a.save().unwrap();
+
+        b.config_mut().appearance.icon_size = 96;
+        b.save().unwrap();
+
+        // `a` still has `icon_size = 48` in memory, and edits a third key.
+        a.config_mut().search.recursive_default = true;
+        a.save().unwrap();
+
+        let reloaded = ConfigFile::load(a.path());
+        assert_eq!(reloaded.config().general.language, Language::Fr);
+        assert_eq!(reloaded.config().appearance.icon_size, 96);
+        assert!(reloaded.config().search.recursive_default);
+    }
+
+    #[test]
+    fn reset_and_key_removal_do_not_clobber_concurrent_or_unknown_keys() {
+        let folder = if cfg!(windows) { r"C:\\tmp" } else { "/tmp" };
+        let initial = format!(
+            "\
+[appearance]
+accent = \"#D70082\"
+icon_size = 48
+
+[toolbar]
+items = [\"ops.copy\", \"ops.cut\"]
+labels = [\"ops.copy\"]
+note = \"keep\"
+
+[home]
+new_tab = \"folder\"
+new_tab_folder = \"{folder}\"
+
+[custom_section]
+flag = true
+"
+        );
+        let (_dir, mut a) = temp_config(&initial);
+        let mut b = ConfigFile::load(a.path());
+
+        // `b` edits unrelated keys and writes directly to disk.
+        b.config_mut().appearance.icon_size = 64;
+        b.config_mut().operations.confirm_trash = true;
+        b.save().unwrap();
+
+        // `a` explicitly clears accent, new_tab_folder and resets toolbar to defaults.
+        a.config_mut().appearance.accent = None;
+        a.config_mut().home.new_tab_folder = None;
+        a.config_mut().toolbar = Default::default();
+        a.save().unwrap();
+
+        let saved: Table = fs::read_to_string(a.path()).unwrap().parse().unwrap();
+        assert_eq!(lookup(&saved, &["appearance", "accent"]), None);
+        assert_eq!(lookup(&saved, &["home", "new_tab_folder"]), None);
+        assert_eq!(lookup(&saved, &["toolbar", "items"]), None);
+        assert_eq!(lookup(&saved, &["toolbar", "labels"]), None);
+        assert_eq!(
+            lookup(&saved, &["toolbar", "note"]).and_then(Value::as_str),
+            Some("keep")
+        );
+        assert_eq!(
+            lookup(&saved, &["custom_section", "flag"]).and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            lookup(&saved, &["appearance", "icon_size"]).and_then(Value::as_integer),
+            Some(64)
+        );
+        assert_eq!(
+            lookup(&saved, &["operations", "confirm_trash"]).and_then(Value::as_bool),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn keymap_override_merge_preserves_concurrent_and_non_string_entries() {
+        let initial = "\
+[keymap.override]
+\"app.quit\" = \"ctrl+q\"
+\"broken\" = 7
+";
+        let (_dir, mut a) = temp_config(initial);
+        let mut b = ConfigFile::load(a.path());
+
+        b.config_mut()
+            .keymap
+            .overrides
+            .insert("app.open".to_owned(), "ctrl+o".to_owned());
+        b.save().unwrap();
+
+        a.config_mut().keymap.overrides.remove("app.quit");
+        a.save().unwrap();
+
+        let saved: Table = fs::read_to_string(a.path()).unwrap().parse().unwrap();
+        assert_eq!(lookup(&saved, &["keymap", "override", "app.quit"]), None);
+        assert_eq!(
+            lookup(&saved, &["keymap", "override", "app.open"]).and_then(Value::as_str),
+            Some("ctrl+o")
+        );
+        assert_eq!(
+            lookup(&saved, &["keymap", "override", "broken"]).and_then(Value::as_integer),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn externally_added_unknown_keys_survive_partial_save() {
+        let (_dir, mut file) = temp_config("[general]\nlanguage = \"en\"\n");
+        fs::write(
+            file.path(),
+            "[general]\nlanguage = \"en\"\n[external]\nadded = \"later\"\n",
+        )
+        .unwrap();
+
+        file.config_mut().general.language = Language::Es;
+        file.save().unwrap();
+
+        let saved: Table = fs::read_to_string(file.path()).unwrap().parse().unwrap();
+        assert_eq!(
+            lookup(&saved, &["general", "language"]).and_then(Value::as_str),
+            Some("es")
+        );
+        assert_eq!(
+            lookup(&saved, &["external", "added"]).and_then(Value::as_str),
+            Some("later")
+        );
+    }
+
+    #[test]
+    fn file_corrupted_after_load_is_backed_up_and_repaired_on_save() {
+        let (_dir, mut file) = temp_config("[general]\nlanguage = \"en\"\n");
+        let broken = "[general\nlanguage = \"broken\"";
+        fs::write(file.path(), broken).unwrap();
+
+        file.config_mut().general.language = Language::De;
+        file.save().unwrap();
+
+        let backup = file.path().parent().unwrap().join("config.toml.bak");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
+        let reloaded = ConfigFile::load(file.path());
+        assert!(reloaded.issues().is_empty());
+        assert_eq!(reloaded.config().general.language, Language::De);
+    }
+
+    #[test]
+    fn file_deleted_after_load_is_recreated_with_pending_edits() {
+        let (_dir, mut file) = temp_config("[general]\nlanguage = \"es\"\n");
+        fs::remove_file(file.path()).unwrap();
+
+        file.config_mut().appearance.icon_size = 80;
+        file.save().unwrap();
+
+        let reloaded = ConfigFile::load(file.path());
+        assert_eq!(reloaded.config().general.language, Language::Es);
+        assert_eq!(reloaded.config().appearance.icon_size, 80);
+    }
+
+    #[test]
+    fn same_key_edited_by_two_instances_uses_last_writer_wins() {
+        let (_dir, mut a) = temp_config("[general]\nlanguage = \"en\"\n");
+        let mut b = ConfigFile::load(a.path());
+
+        a.config_mut().general.language = Language::Es;
+        b.config_mut().general.language = Language::Fr;
+
+        a.save().unwrap();
+        b.save().unwrap();
+
+        let reloaded = ConfigFile::load(a.path());
+        assert_eq!(reloaded.config().general.language, Language::Fr);
+    }
+
+    #[test]
+    fn unchanged_save_does_not_overwrite_concurrent_edit_on_partial_file() {
+        let (_dir, mut a) = temp_config("[general]\nlanguage = \"en\"\n");
+        let mut b = ConfigFile::load(a.path());
+
+        b.config_mut().appearance.icon_size = 112;
+        b.save().unwrap();
+
+        // `a` made no edits, so saving must not reset `icon_size` back to 48.
+        a.save().unwrap();
+
+        let reloaded = ConfigFile::load(a.path());
+        assert_eq!(reloaded.config().appearance.icon_size, 112);
+    }
+
+    #[test]
+    fn concurrent_thread_saves_preserve_all_distinct_keys() {
+        let (_dir, seed) = temp_config("[general]\nlanguage = \"en\"\n");
+        let path = seed.path().to_path_buf();
+
+        let p1 = path.clone();
+        let p2 = path.clone();
+        let p3 = path.clone();
+
+        let t1 = std::thread::spawn(move || {
+            let mut f = ConfigFile::load(p1);
+            f.config_mut().general.language = Language::Es;
+            f.save().unwrap();
+        });
+        let t2 = std::thread::spawn(move || {
+            let mut f = ConfigFile::load(p2);
+            f.config_mut().appearance.icon_size = 88;
+            f.save().unwrap();
+        });
+        let t3 = std::thread::spawn(move || {
+            let mut f = ConfigFile::load(p3);
+            f.config_mut().search.recursive_default = true;
+            f.save().unwrap();
+        });
+
+        t1.join().unwrap();
+        t2.join().unwrap();
+        t3.join().unwrap();
+
+        let reloaded = ConfigFile::load(&path);
+        assert!(reloaded.issues().is_empty());
+        assert_eq!(reloaded.config().general.language, Language::Es);
+        assert_eq!(reloaded.config().appearance.icon_size, 88);
+        assert!(reloaded.config().search.recursive_default);
     }
 }
