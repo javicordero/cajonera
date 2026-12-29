@@ -40,6 +40,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
     if s.shell.overlays.name_dialog.is_some()
         || s.shell.overlays.batch_rename.is_some()
         || s.shell.overlays.confirm.is_some()
+        || s.shell.overlays.op_error_summary.is_some()
         || s.shell.overlays.sidebar_properties.is_some()
         || (s.shell.overlays.toolbar_editor.is_some() && !s.shell.overlays.toolbar_editor_window)
     {
@@ -1517,6 +1518,7 @@ pub(super) fn request_trash(s: &mut AppState) {
         action: ConfirmCmd::TrashSelection,
         targets,
         arg: None,
+        admin_request: None,
     });
 }
 
@@ -1534,6 +1536,7 @@ pub(super) fn request_delete(s: &mut AppState) {
         action: ConfirmCmd::DeleteSelection,
         targets,
         arg: None,
+        admin_request: None,
     });
 }
 
@@ -1663,6 +1666,7 @@ fn shortcut_blocked(state: &AppState) -> bool {
         || overlays.properties.is_some()
         || (overlays.preferences.is_some() && !overlays.window.visible)
         || overlays.confirm.is_some()
+        || overlays.op_error_summary.is_some()
         || overlays.dialog.is_some()
         || overlays.menu.is_some()
         || overlays.layouts_open
@@ -2182,6 +2186,11 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     }
     if state.shell.overlays.confirm.is_some() {
         state.shell.overlays.confirm = None;
+        focus_file_view(state, tx);
+        return true;
+    }
+    if state.shell.overlays.op_error_summary.is_some() {
+        state.shell.overlays.op_error_summary = None;
         focus_file_view(state, tx);
         return true;
     }

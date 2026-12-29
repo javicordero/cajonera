@@ -238,6 +238,14 @@ them up without plugins:
   `~/.local/share/applications/` (manual install).
 - Icons: hicolor theme directories; Plasma's Breeze theme falls back to
   hicolor for missing icons.
+- Polkit policy (system packages `.deb`, `.rpm`, Arch `PKGBUILD`):
+  `packaging/linux/org.cajonera.fileops.policy` is installed to
+  `/usr/share/polkit-1/actions/org.cajonera.fileops.policy` so punctual
+  administrator retries via `pkexec /usr/bin/cajonera --cajonera-admin-helper`
+  show Cajonera's prompt (`allow_active=auth_admin`, asked every time and never
+  for the whole UI). Per-user installs under `~/.local/bin/cajonera` use
+  polkit's default `org.freedesktop.policykit.exec` action when `pkexec` is
+  available on `PATH`.
 - Refresh caches if the menu does not update: `update-desktop-database` for
   entries, `gtk-update-icon-cache` for icons, and `kbuildsycoca6` on Plasma 6.
   `install.sh` runs whichever of these exist.

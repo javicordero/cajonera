@@ -400,6 +400,7 @@ pub(super) fn request_trash(s: &mut AppState) {
         action: ConfirmCmd::TrashDiskUsage,
         targets: vec![path],
         arg: None,
+        admin_request: None,
     });
 }
 

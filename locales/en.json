@@ -1216,5 +1216,15 @@
   "settings.portal_picker_restore_confirm": "Restore the previous file picker portal configuration from backup?",
   "integration.portal_picker_restored": "The previous file picker configuration was restored.",
   "integration.portal_picker_failed": "Could not configure the file picker portal: {{error}}",
-  "integration.portal_picker_restore_failed": "Could not restore the previous file picker configuration: {{error}}"
+  "integration.portal_picker_restore_failed": "Could not restore the previous file picker configuration: {{error}}",
+  "ops.error.summary_title": "{{operation}} — errors",
+  "ops.admin.retry_as_admin": "Retry as Administrator",
+  "ops.admin.delete_as_admin": "Delete as Administrator…",
+  "ops.admin.delete_confirm_title": "Delete permanently as administrator?",
+  "ops.admin.delete_confirm_message": "Trash is not available for {{count}} protected item(s). Deleting as administrator cannot be undone:\n{{items}}",
+  "ops.admin.delete_confirm_button": "Delete as Administrator",
+  "ops.admin.done": "Done as administrator: {{completed}} completed",
+  "ops.admin.cancelled": "Administrator authentication was cancelled",
+  "ops.admin.not_authorized": "Administrator authentication failed",
+  "ops.admin.failed": "Administrator retry failed: {{error}}"
 }

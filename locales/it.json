@@ -1216,5 +1216,15 @@
   "settings.portal_picker_restore_confirm": "Ripristinare la configurazione precedente del selettore di file dal backup?",
   "integration.portal_picker_restored": "La configurazione precedente del selettore di file è stata ripristinata.",
   "integration.portal_picker_failed": "Impossibile configurare il portale del selettore di file: {{error}}",
-  "integration.portal_picker_restore_failed": "Impossibile ripristinare la configurazione precedente del selettore: {{error}}"
+  "integration.portal_picker_restore_failed": "Impossibile ripristinare la configurazione precedente del selettore: {{error}}",
+  "ops.error.summary_title": "{{operation}} — errori",
+  "ops.admin.retry_as_admin": "Riprova come amministratore",
+  "ops.admin.delete_as_admin": "Elimina come amministratore…",
+  "ops.admin.delete_confirm_title": "Eliminare definitivamente come amministratore?",
+  "ops.admin.delete_confirm_message": "Il Cestino non è disponibile per {{count}} elemento/i protetto/i. L’eliminazione come amministratore non può essere annullata:\n{{items}}",
+  "ops.admin.delete_confirm_button": "Elimina come amministratore",
+  "ops.admin.done": "Completato come amministratore: {{completed}} completati",
+  "ops.admin.cancelled": "Autenticazione amministratore annullata",
+  "ops.admin.not_authorized": "Autenticazione amministratore non riuscita",
+  "ops.admin.failed": "Nuovo tentativo come amministratore non riuscito: {{error}}"
 }

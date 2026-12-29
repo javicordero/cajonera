@@ -524,6 +524,8 @@ pub enum ConfirmCmd {
     DeleteSidebarSection,
     /// Overwrite an existing file in `--pick save` mode.
     PickerOverwrite,
+    /// Permanently delete system files as administrator via `pkexec` after Trash failed.
+    AdminPermanentDelete,
 }
 
 /// A modal confirmation with a real consequence behind its primary button.
@@ -540,6 +542,26 @@ pub struct ConfirmDialog {
     pub targets: Vec<PathBuf>,
     /// Optional string payload (custom section id).
     pub arg: Option<String>,
+    /// Elevated admin request executed when [`ConfirmCmd::AdminPermanentDelete`] is accepted.
+    pub admin_request: Option<cajonera_core::fsops::admin::AdminRequest>,
+}
+
+/// One failed entry shown in the operation error summary dialog.
+#[derive(Clone, Debug)]
+pub struct OpErrorEntry {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+/// Modal summary for an operation that finished with errors, with normal and admin retry.
+#[derive(Clone, Debug)]
+pub struct OpErrorSummary {
+    pub operation: String,
+    pub completed: u64,
+    pub errors: Vec<OpErrorEntry>,
+    /// Ordinary operations that repeat only what failed; empty when there is no retry.
+    pub retry_requests: Vec<cajonera_core::FsOpRequest>,
+    pub admin_plan: Option<cajonera_core::fsops::admin::AdminRetryPlan>,
 }
 
 pub use properties::PropertiesView;
@@ -628,6 +650,8 @@ pub struct OverlayView {
     pub batch_rename: Option<batch_rename::BatchRenameDialog>,
     /// Confirmation dialog with a real consequence, if open.
     pub confirm: Option<ConfirmDialog>,
+    /// Operation error summary dialog with retry / admin-retry actions, if open.
+    pub op_error_summary: Option<OpErrorSummary>,
     /// Connect to Server (SMB) modal dialog, if open.
     pub network_connect: Option<network_connect::NetworkConnectDialog>,
     /// Full properties dialog, if open.
@@ -6683,6 +6707,68 @@ mod tests {
             rt.pointer_up(x, y);
             let _ = rt.frame(0.016);
             assert_drag_is_over(&rt);
+        });
+    }
+
+    /// Without a core, asking for the retry fails at once: the error toast proves it was
+    /// asked for, and nothing can ever reach `pkexec`.
+    fn denied_summary(confirm: bool) -> (Runtime<AppState>, PathBuf) {
+        use cajonera_core::fsops::admin::{AdminOp, AdminRequest, AdminRetryPlan};
+        let (mut state, _, root) = state_with_files();
+        assert!(state.core.is_none());
+        let path = root.join("protected.conf");
+        state.shell.overlays.op_error_summary = Some(OpErrorSummary {
+            operation: t("ops.trash"),
+            completed: 1,
+            errors: vec![OpErrorEntry {
+                path: path.clone(),
+                message: "permission denied".to_owned(),
+            }],
+            retry_requests: Vec::new(),
+            admin_plan: Some(AdminRetryPlan {
+                request: AdminRequest::new(vec![AdminOp::Delete { path: path.clone() }]),
+                requires_permanent_delete_confirm: confirm,
+                affected_paths: vec![path.clone()],
+            }),
+        });
+        (runtime_with(state), path)
+    }
+
+    #[test]
+    fn deleting_as_administrator_always_asks_first() {
+        on_big_stack(|| {
+            for accept in [false, true] {
+                let (mut rt, path) = denied_summary(true);
+                assert!(rt.find("op-error-summary/retry-admin").is_none());
+                assert!(rt.find("op-error-summary/retry").is_none());
+                click_with(&mut rt, "op-error-summary/delete-admin", rune::Mods::NONE);
+                assert!(rt.state.shell.overlays.op_error_summary.is_none());
+                assert!(rt.state.shell.overlays.toasts.is_empty(), "nothing ran yet");
+                let dialog = rt.state.shell.overlays.confirm.as_ref().unwrap();
+                assert_eq!(dialog.action, ConfirmCmd::AdminPermanentDelete);
+                assert!(dialog.message.contains(&path.display().to_string()));
+
+                let button = if accept {
+                    "confirm/ok"
+                } else {
+                    "confirm/cancel"
+                };
+                click_with(&mut rt, button, rune::Mods::NONE);
+                assert!(rt.state.shell.overlays.confirm.is_none());
+                assert_eq!(!rt.state.shell.overlays.toasts.is_empty(), accept);
+                assert!(rt.state.admin_ops.is_empty());
+            }
+        });
+    }
+
+    #[test]
+    fn retrying_as_administrator_runs_from_the_summary() {
+        on_big_stack(|| {
+            let (mut rt, _) = denied_summary(false);
+            click_with(&mut rt, "op-error-summary/retry-admin", rune::Mods::NONE);
+            assert!(rt.state.shell.overlays.op_error_summary.is_none());
+            assert!(rt.state.shell.overlays.confirm.is_none());
+            assert_eq!(rt.state.shell.overlays.toasts.len(), 1);
         });
     }
 }

@@ -493,12 +493,12 @@ fn a_reported_error_keeps_its_item_even_when_the_path_is_gone() {
             status: cajonera_core::OpStatus::Failed,
             files_done: 1,
             bytes_done: 0,
-            errors: vec![cajonera_core::OpError {
-                path: failed.clone(),
-                error: cajonera_core::FsError::PermissionDenied {
+            errors: vec![cajonera_core::OpError::new(
+                failed.clone(),
+                cajonera_core::FsError::PermissionDenied {
                     path: failed.clone(),
                 },
-            }],
+            )],
             elapsed: Duration::ZERO,
         };
         on_op_finished(&mut rt.state, &outcome);

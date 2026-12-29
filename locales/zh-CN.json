@@ -1216,5 +1216,15 @@
   "settings.portal_picker_restore_confirm": "要从备份恢复之前的文件选择器门户配置吗？",
   "integration.portal_picker_restored": "已恢复之前的文件选择器配置。",
   "integration.portal_picker_failed": "无法配置文件选择器门户：{{error}}",
-  "integration.portal_picker_restore_failed": "无法恢复之前的文件选择器配置：{{error}}"
+  "integration.portal_picker_restore_failed": "无法恢复之前的文件选择器配置：{{error}}",
+  "ops.error.summary_title": "{{operation}} — 错误",
+  "ops.admin.retry_as_admin": "以管理员身份重试",
+  "ops.admin.delete_as_admin": "以管理员身份删除…",
+  "ops.admin.delete_confirm_title": "以管理员身份永久删除？",
+  "ops.admin.delete_confirm_message": "回收站不适用于 {{count}} 个受保护的项目。以管理员身份删除后无法撤销：\n{{items}}",
+  "ops.admin.delete_confirm_button": "以管理员身份删除",
+  "ops.admin.done": "已以管理员身份完成：已完成 {{completed}} 项",
+  "ops.admin.cancelled": "已取消管理员身份验证",
+  "ops.admin.not_authorized": "管理员身份验证失败",
+  "ops.admin.failed": "以管理员身份重试失败：{{error}}"
 }

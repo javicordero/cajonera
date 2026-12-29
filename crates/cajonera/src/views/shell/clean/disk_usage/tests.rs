@@ -214,10 +214,10 @@ fn a_trashed_item_leaves_the_map_without_a_new_scan() {
     let failed = outcome(
         &state,
         OpStatus::Failed,
-        vec![OpError {
-            path: root.path().join("media/film"),
-            error: cajonera_core::FsError::NoSpace,
-        }],
+        vec![OpError::new(
+            root.path().join("media/film"),
+            cajonera_core::FsError::NoSpace,
+        )],
     );
     assert!(on_op_finished(&mut state, &failed));
     assert_eq!(state.clean.disk_usage.selected, Some(film));

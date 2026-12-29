@@ -1216,5 +1216,15 @@
   "settings.portal_picker_restore_confirm": "Restaurar a configuração anterior do seletor de arquivos a partir do backup?",
   "integration.portal_picker_restored": "A configuração anterior do seletor de arquivos foi restaurada.",
   "integration.portal_picker_failed": "Não foi possível configurar o portal do seletor de arquivos: {{error}}",
-  "integration.portal_picker_restore_failed": "Não foi possível restaurar a configuração anterior do seletor: {{error}}"
+  "integration.portal_picker_restore_failed": "Não foi possível restaurar a configuração anterior do seletor: {{error}}",
+  "ops.error.summary_title": "{{operation}} — erros",
+  "ops.admin.retry_as_admin": "Tentar novamente como administrador",
+  "ops.admin.delete_as_admin": "Excluir como administrador…",
+  "ops.admin.delete_confirm_title": "Excluir permanentemente como administrador?",
+  "ops.admin.delete_confirm_message": "A Lixeira não está disponível para {{count}} item(ns) protegido(s). Excluir como administrador não pode ser desfeito:\n{{items}}",
+  "ops.admin.delete_confirm_button": "Excluir como administrador",
+  "ops.admin.done": "Concluído como administrador: {{completed}} concluído(s)",
+  "ops.admin.cancelled": "A autenticação de administrador foi cancelada",
+  "ops.admin.not_authorized": "Falha na autenticação de administrador",
+  "ops.admin.failed": "Falha ao tentar novamente como administrador: {{error}}"
 }

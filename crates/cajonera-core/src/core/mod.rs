@@ -480,6 +480,7 @@ impl Dispatcher {
             } => self
                 .ops
                 .save_clipboard_image(&self.shared, id, directory, stem, png),
+            Command::AdminFsOp { id, request } => ops::run_admin(&self.shared, id, request),
             Command::Undo {
                 id,
                 direction,

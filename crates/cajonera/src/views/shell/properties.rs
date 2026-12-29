@@ -54,6 +54,7 @@ pub struct PropertiesView {
     pub(super) folder_hex: rune::TextEdit,
     digest: Option<String>,
     error: Option<String>,
+    permission_denied: bool,
 }
 
 fn label(key: &str) -> String {
@@ -86,10 +87,18 @@ pub(crate) enum Task {
     Details(Reply<Rows>, Arc<()>),
     Hash(Reply<std::io::Result<String>>, Progress),
     Save(Reply<std::io::Result<()>>),
+    SaveAdmin(
+        Reply<
+            Result<
+                cajonera_core::fsops::admin::AdminResponse,
+                cajonera_core::fsops::admin::AdminInvokeError,
+            >,
+        >,
+    ),
 }
 
 fn close(s: &mut AppState) {
-    if matches!(s.property_task, Some(Task::Save(_))) {
+    if matches!(s.property_task, Some(Task::Save(_) | Task::SaveAdmin(_))) {
         return;
     }
     s.properties_job = None;
@@ -110,7 +119,7 @@ pub(super) fn open_volume(s: &mut AppState, path: &Path) {
 }
 
 fn open(s: &mut AppState, targets: Vec<PathBuf>, volume: Option<Volume>) {
-    if targets.is_empty() || matches!(s.property_task, Some(Task::Save(_))) {
+    if targets.is_empty() || matches!(s.property_task, Some(Task::Save(_) | Task::SaveAdmin(_))) {
         return;
     }
     close(s);
@@ -212,11 +221,49 @@ pub(crate) fn poll(s: &mut AppState) -> bool {
         }
         Some(Task::Save(reply)) => reply.take().map(|r| match r {
             Ok(Ok(())) => {
+                view.error = None;
+                view.permission_denied = false;
                 if let Some(a) = &mut view.access {
                     a.mode = view.mode;
                 }
             }
-            Ok(Err(e)) => view.error = Some(e.to_string()),
+            Ok(Err(e)) => {
+                view.permission_denied = cajonera_core::fsops::admin::is_io_permission_error(&e);
+                view.error = Some(e.to_string());
+            }
+            Err(e) => {
+                view.permission_denied = false;
+                view.error = Some(e.to_string());
+            }
+        }),
+        Some(Task::SaveAdmin(reply)) => reply.take().map(|r| match r {
+            Ok(Ok(response)) => {
+                if let Some(first) = response.results.first()
+                    && first.ok
+                {
+                    view.error = None;
+                    view.permission_denied = false;
+                    if let Some(a) = &mut view.access {
+                        a.mode = view.mode;
+                    }
+                } else {
+                    view.permission_denied = false;
+                    view.error = response
+                        .results
+                        .first()
+                        .and_then(|item| item.error_message.clone())
+                        .or_else(|| Some(t("ops.error.unknown")));
+                }
+            }
+            Ok(Err(cajonera_core::fsops::admin::AdminInvokeError::Cancelled)) => {
+                view.error = Some(t("ops.admin.cancelled"));
+            }
+            Ok(Err(cajonera_core::fsops::admin::AdminInvokeError::NotAuthorized { .. })) => {
+                view.error = Some(t("ops.admin.not_authorized"));
+            }
+            Ok(Err(e)) => {
+                view.error = Some(t_args("ops.admin.failed", &[("error", e.to_string())]));
+            }
             Err(e) => view.error = Some(e.to_string()),
         }),
         None => None,
@@ -370,10 +417,35 @@ fn save_mode(s: &mut AppState) {
     let path = v.paths[0].clone();
     let mode = v.mode;
     v.error = None;
+    v.permission_denied = false;
     match spawn_reply("properties-permissions", s.wake.clone(), move || {
         access.apply(&path, mode)
     }) {
         Ok(reply) => s.property_task = Some(Task::Save(reply)),
+        Err(e) => v.error = Some(e.to_string()),
+    }
+}
+
+fn save_mode_as_admin(s: &mut AppState) {
+    let Some(v) = &mut s.shell.overlays.properties else {
+        return;
+    };
+    let Some(access) = v.access.clone() else {
+        return;
+    };
+    if s.property_task.is_some() || access.mode == v.mode {
+        return;
+    }
+    let path = v.paths[0].clone();
+    let mode = (access.mode & 0o7000) | (v.mode & 0o777);
+    let request = cajonera_core::fsops::admin::AdminRequest::new(vec![
+        cajonera_core::fsops::admin::AdminOp::SetPermissions { path, mode },
+    ]);
+    v.error = None;
+    match spawn_reply("properties-permissions-admin", s.wake.clone(), move || {
+        cajonera_core::fsops::admin::invoke_pkexec(&request)
+    }) {
+        Ok(reply) => s.property_task = Some(Task::SaveAdmin(reply)),
         Err(e) => v.error = Some(e.to_string()),
     }
 }

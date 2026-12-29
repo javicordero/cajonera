@@ -586,7 +586,7 @@ Every per-entry error is recorded with: operation, source path, destination path
 
 | Condition | Detection | Behavior | User choices | Default |
 |---|---|---|---|---|
-| **Permission denied** | `EACCES`/`EPERM` | Per-item error; continue | Retry, Skip, Cancel | Skip |
+| **Permission denied** | `EACCES`/`EPERM` | Per-item error; continue | Retry, Retry as Administrator (Linux with `pkexec`), Skip, Cancel | Skip |
 | **Locked / in use** (Windows sharing violation; Linux `EBUSY`/`ETXTBSY`) | OS error | Per-item error with "The file is in use by another program" | Retry, Skip, Cancel | Skip |
 | **Disk full** | `ENOSPC` | Job pauses with a dialog; partial file removed | Retry, Cancel job | Cancel |
 | **I/O error** | `EIO` and other OS errors | Per-item error; continue | Retry, Skip, Cancel | Skip |
@@ -602,6 +602,17 @@ Every per-entry error is recorded with: operation, source path, destination path
 | **Cancellation** | User action | Stops after the current item; partial file removed | View summary, Retry failed | — |
 
 Error surfacing: a toast for single-item errors, a summary dialog for jobs with any failure (`X completed, Y failed, Z skipped`) with an expandable list and **Retry failed items**.
+
+On Linux, when `pkexec` is available on `PATH` and one or more items failed with `EACCES` or `EPERM`, the error summary (and the Properties permission editor) also offers **Retry as Administrator**:
+
+- Cajonera never elevates its UI process or stores credentials. It starts a minimal helper mode of its own binary (`pkexec <cajonera> --cajonera-admin-helper`) without a shell, sends it one validated JSON request over stdin and reads one result per item from stdout. Paths never appear in the command line.
+- **Only the denied steps are repeated**, down to the entry inside a folder. Items that finished, or that failed for another reason, are left alone. A move across devices whose copy is already in place only removes its source, and only while that source still matches the copy. A batch rename is still all or nothing.
+- An existing item is replaced or merged only if that was already accepted in the original operation; otherwise it is kept and reported as failed.
+- Files and folders copied this way belong to root and lose `setuid`, `setgid` and security attributes. Moves keep the owner. The retry is not part of the undo history.
+- When **Move to Trash** is denied for system files, where the user's Trash does not apply, the summary offers **Delete as Administrator…** instead, which asks to confirm the permanent deletion before `pkexec` starts.
+- Dismissing the polkit prompt reports the cancellation and changes nothing.
+
+System packages install `packaging/linux/org.cajonera.fileops.policy` under `/usr/share/polkit-1/actions/`; other installs use polkit's generic prompt.
 
 ### 4.13 Progress and cancellation
 

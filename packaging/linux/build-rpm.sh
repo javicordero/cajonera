@@ -139,6 +139,7 @@ SPEC
 Recommends: mesa-vulkan-drivers
 Recommends: fontconfig
 Recommends: /usr/bin/ffmpeg
+Recommends: /usr/bin/pkexec
 Recommends: hicolor-icon-theme
 
 %description

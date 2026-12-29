@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Cajonera</vendor>
+  <vendor_url>https://github.com/javicordero/cajonera</vendor_url>
+
+  <action id="org.cajonera.fileops.admin-helper">
+    <description>Run a privileged file operation in Cajonera</description>
+    <description xml:lang="es">Ejecutar una operación de archivos con privilegios en Cajonera</description>
+    <message>Authentication is required to retry the failed file operation as administrator</message>
+    <message xml:lang="es">Se requiere autenticación para reintentar como administrador la operación de archivos fallida</message>
+    <icon_name>cajonera</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/cajonera</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">--cajonera-admin-helper</annotate>
+  </action>
+</policyconfig>

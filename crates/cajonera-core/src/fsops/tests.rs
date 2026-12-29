@@ -67,6 +67,7 @@ fn run_configured(
             journal: None,
             bin: None,
             changes: Default::default(),
+            privileged: false,
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
@@ -436,6 +437,7 @@ fn cancel_mid_copy_leaves_no_partial_final_file() {
             journal: None,
             bin: None,
             changes: Default::default(),
+            privileged: false,
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
@@ -856,6 +858,7 @@ fn journal_records_start_temps_and_end() {
             bin: None,
             changes: Default::default(),
             journal: Some(&mut journal),
+            privileged: false,
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
@@ -1069,6 +1072,7 @@ fn cancelled_overwrite_copy_keeps_the_old_directory() {
             journal: None,
             bin: None,
             changes: Default::default(),
+            privileged: false,
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
@@ -1230,4 +1234,71 @@ proptest! {
             prop_assert_eq!(fs::read(copied).unwrap(), content);
         }
     }
+}
+
+/// A socket: an entry the engine reports as failed on any platform with Unix files.
+#[cfg(unix)]
+fn socket(path: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::os::unix::net::UnixListener::bind(path).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_entry_names_its_step_and_its_final_target() {
+    use crate::events::StepAction;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("tree");
+    let into = dir.path().join("into");
+    write(&source.join("sub/fine.txt"), "fine");
+    socket(&source.join("sub/bad"));
+    write(&into.join("tree/old.txt"), "old");
+
+    // Replacing the folder stages it under another name, which must not leak out.
+    let mut resolver = ScriptedResolver::new([ConflictDecision::Overwrite]);
+    let run = run_with(
+        request(
+            OpKind::Copy,
+            vec![source.clone()],
+            Destination::IntoDir(into.clone()),
+            ConflictPolicy::Ask,
+        ),
+        &mut resolver,
+    );
+    let [error] = run.outcome.errors.as_slice() else {
+        panic!("one entry failed: {:?}", run.outcome.errors);
+    };
+    let step = error.step.as_ref().expect("a copy reports its step");
+    assert_eq!(step.source, source.join("sub/bad"));
+    assert_eq!(step.target, into.join("tree/sub/bad"));
+    assert_eq!(step.action, StepAction::Create);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_across_devices_fails_as_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("tree");
+    let into = dir.path().join("into");
+    write(&source.join("fine.txt"), "fine");
+    socket(&source.join("bad"));
+    fs::create_dir(&into).unwrap();
+    let mut resolver = ScriptedResolver::new([]);
+    let run = run_configured(
+        request(
+            OpKind::Move,
+            vec![source.clone()],
+            Destination::IntoDir(into.clone()),
+            ConflictPolicy::Ask,
+        ),
+        &mut resolver,
+        |ctx| ctx.force_cross_device = true,
+    );
+    assert!(!run.outcome.errors.is_empty());
+    for error in &run.outcome.errors {
+        let step = error.step.as_ref().expect("a move reports its step");
+        assert_eq!(step.source, source);
+        assert_eq!(step.target, into.join("tree"));
+    }
+    assert!(source.join("fine.txt").exists() && !into.join("tree").exists());
 }

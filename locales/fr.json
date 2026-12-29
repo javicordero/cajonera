@@ -1216,5 +1216,15 @@
   "settings.portal_picker_restore_confirm": "Restaurer la configuration précédente du sélecteur de fichiers depuis la sauvegarde ?",
   "integration.portal_picker_restored": "La configuration précédente du sélecteur de fichiers a été restaurée.",
   "integration.portal_picker_failed": "Impossible de configurer le portail du sélecteur de fichiers : {{error}}",
-  "integration.portal_picker_restore_failed": "Impossible de restaurer la configuration précédente du sélecteur : {{error}}"
+  "integration.portal_picker_restore_failed": "Impossible de restaurer la configuration précédente du sélecteur : {{error}}",
+  "ops.error.summary_title": "{{operation}} — erreurs",
+  "ops.admin.retry_as_admin": "Réessayer en tant qu’administrateur",
+  "ops.admin.delete_as_admin": "Supprimer en tant qu’administrateur…",
+  "ops.admin.delete_confirm_title": "Supprimer définitivement en tant qu’administrateur ?",
+  "ops.admin.delete_confirm_message": "La corbeille n’est pas disponible pour {{count}} élément(s) protégé(s). La suppression en tant qu’administrateur est irréversible :\n{{items}}",
+  "ops.admin.delete_confirm_button": "Supprimer en tant qu’administrateur",
+  "ops.admin.done": "Terminé en tant qu’administrateur : {{completed}} effectué(s)",
+  "ops.admin.cancelled": "Authentification administrateur annulée",
+  "ops.admin.not_authorized": "Échec de l’authentification administrateur",
+  "ops.admin.failed": "Échec de la nouvelle tentative en tant qu’administrateur : {{error}}"
 }

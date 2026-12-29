@@ -96,6 +96,7 @@ pub(super) fn open_filter_menu(s: &mut AppState, tx: &mut Tx) {
         || overlays.name_dialog.is_some()
         || overlays.batch_rename.is_some()
         || overlays.confirm.is_some()
+        || overlays.op_error_summary.is_some()
     {
         return;
     }

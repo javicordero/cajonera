@@ -5,7 +5,7 @@ use super::keys::{
 };
 use super::overlays::{
     confirm_overlay, conflict_overlay, context_menu, dialog_overlay, journal_cleanup_overlay,
-    name_dialog_overlay, search_results_body, task_center, toasts,
+    name_dialog_overlay, op_error_summary_overlay, search_results_body, task_center, toasts,
 };
 use super::*;
 use std::rc::Rc;
@@ -312,6 +312,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     }
     if let Some(confirm) = &m.overlays.confirm {
         root = root.child(confirm_overlay(confirm, appearance));
+    }
+    if let Some(summary) = &m.overlays.op_error_summary {
+        root = root.child(op_error_summary_overlay(summary, appearance));
     }
     if let Some(dialog) = &m.overlays.network_connect {
         root = root.child(super::network_connect::view(s, dialog, appearance));

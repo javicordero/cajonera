@@ -18,6 +18,7 @@
 //! - per-file errors are aggregated, fatal errors (`ENOSPC`, destination vanished) abort;
 //! - cancellation is cooperative: between entries and inside every 64 KiB copy chunk.
 
+pub mod admin;
 mod batch_rename;
 pub mod bin;
 mod conflict;
@@ -40,8 +41,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::events::{
-    ConflictDecision, ConflictMetadata, ConflictPolicy, Destination, FsError, FsOpRequest,
-    OpConflict, OpError, OpKind, OpOptions, OpOutcome, OpPhase, OpProgress, OpStatus,
+    ConflictDecision, ConflictMetadata, ConflictPolicy, Destination, FailedStep, FsError,
+    FsOpRequest, OpConflict, OpError, OpKind, OpOptions, OpOutcome, OpPhase, OpProgress, OpStatus,
+    StepAction,
 };
 use crate::ids::{CancelToken, OpId};
 use crate::model::EntryKind;
@@ -157,6 +159,9 @@ pub struct OpContext<'a> {
     pub bin: Option<&'a mut dyn TrashBin>,
     /// What the operation really changed; filled by [`run`] for the undo history.
     pub changes: ChangeLog,
+    /// Running as root on behalf of a user: a copy never gives root the special mode bits
+    /// or the security attributes of a file it did not own.
+    pub privileged: bool,
     /// Minimum time between coalesced progress events.
     pub progress_interval: Duration,
     /// Test-only: force the cross-device move path on a single filesystem.
@@ -182,6 +187,7 @@ impl<'a> OpContext<'a> {
             journal: None,
             bin: None,
             changes: ChangeLog::default(),
+            privileged: false,
             progress_interval: Duration::from_millis(100),
             #[cfg(test)]
             force_cross_device: false,
@@ -385,6 +391,15 @@ pub(crate) struct Job<'a> {
     pub apply_to_all: Option<ConflictDecision>,
     pub stopped: Option<Stop>,
     pub visited: std::collections::HashSet<file_id::FileId>,
+    /// The step running now, attached to the errors it records.
+    pub step: Option<FailedStep>,
+    /// The step covers a whole tree: its entries do not become steps of their own.
+    pub step_pinned: bool,
+    /// Staging folder being filled and the name it will take.
+    pub staged: Option<(PathBuf, PathBuf)>,
+    pub privileged: bool,
+    /// Give copied entries the owner of their source (a privileged move across devices).
+    pub keep_owner: bool,
     /// Copy chunk buffer reused across files so a many-small-files job does not allocate
     /// 64 KiB per file.
     pub buffer: Vec<u8>,
@@ -414,6 +429,11 @@ impl<'a> Job<'a> {
             apply_to_all: None,
             stopped: None,
             visited: std::collections::HashSet::new(),
+            step: None,
+            step_pinned: false,
+            staged: None,
+            privileged: ctx.privileged,
+            keep_owner: false,
             buffer: Vec::new(),
             #[cfg(test)]
             force_cross_device: ctx.force_cross_device,
@@ -443,6 +463,36 @@ impl Job<'_> {
         }
     }
 
+    /// Remember the step about to run, under the name its target will finally have.
+    pub(crate) fn begin_step(&mut self, source: &Path, target: &Path, action: StepAction) {
+        if self.step_pinned {
+            return;
+        }
+        let target = match &self.staged {
+            Some((staging, target_root)) => match target.strip_prefix(staging) {
+                Ok(rest) if rest.as_os_str().is_empty() => target_root.clone(),
+                Ok(rest) => target_root.join(rest),
+                Err(_) => target.to_path_buf(),
+            },
+            None => target.to_path_buf(),
+        };
+        self.step = Some(FailedStep {
+            source: source.to_path_buf(),
+            target,
+            action,
+        });
+    }
+
+    /// Remember the step once the conflict on its target was decided.
+    pub(crate) fn begin_decided_step(&mut self, source: &Path, action: &TargetAction) {
+        match action {
+            TargetAction::Create(target) => self.begin_step(source, target, StepAction::Create),
+            TargetAction::Overwrite(target) => self.begin_step(source, target, StepAction::Replace),
+            TargetAction::Merge(target) => self.begin_step(source, target, StepAction::Merge),
+            TargetAction::Skip => {}
+        }
+    }
+
     pub(crate) fn stop(&mut self, stop: Stop) {
         if self.stopped.is_none() {
             self.stopped = Some(stop);
@@ -467,7 +517,11 @@ impl Job<'_> {
         // Keep memory bounded on a tree where every file fails: the progress error
         // count stays exact, the detailed list keeps the first entries.
         if self.errors.len() < MAX_RECORDED_ERRORS {
-            self.errors.push(OpError { path, error });
+            self.errors.push(OpError {
+                path,
+                error,
+                step: self.step.clone(),
+            });
         }
         self.progress.errors += 1;
         self.emit(true);
@@ -831,7 +885,7 @@ fn failed_outcome(
         status: OpStatus::Failed,
         files_done: 0,
         bytes_done: 0,
-        errors: vec![OpError { path, error }],
+        errors: vec![OpError::new(path, error)],
         elapsed: started.elapsed(),
     }
 }
