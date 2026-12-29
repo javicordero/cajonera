@@ -400,6 +400,8 @@ pub struct AppState {
     pub drag_pane_hover: Option<PaneId>,
     /// How much of its toolbar each pane has room for, from its last layout.
     pub pane_room: HashMap<u32, crate::views::toolbar::Room>,
+    /// Width each command bar has for its buttons, from its last layout.
+    pub command_bar_width: HashMap<u32, f32>,
     /// Row clicked in a pane that then took the keyboard: a second click on it
     /// completes the double click the view swap would otherwise split.
     pub inactive_click: Option<(PaneId, PathBuf, std::time::Instant)>,

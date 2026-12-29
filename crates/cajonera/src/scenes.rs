@@ -28,6 +28,9 @@
 //!   `--size 640x900` shows it in a narrow window;
 //! - `drawer` (and `-light`) the `files` scene with seven items in the
 //!   drawer, one of them missing, folded and unfolded.
+//! - `toolbar-custom` (and `-light`) the `files` scene with a customized command bar;
+//!   narrow windows show what goes to the More menu;
+//! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window.
 
 use std::path::{Path, PathBuf};
 
@@ -99,6 +102,10 @@ pub const ALL: &[Scene] = &[
     ("folder-view-inherited-light", folder_view_inherited_light),
     ("preferences-files", preferences_files),
     ("preferences-files-light", preferences_files_light),
+    ("toolbar-custom", toolbar_custom),
+    ("toolbar-custom-light", toolbar_custom_light),
+    ("toolbar-editor", toolbar_editor),
+    ("toolbar-editor-light", toolbar_editor_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -563,6 +570,41 @@ fn preferences_files_light(state: &mut AppState) {
 
 fn files_light(state: &mut AppState) {
     files_with(state, Appearance::Light);
+}
+
+fn toolbar_custom_with(state: &mut AppState, appearance: Appearance) {
+    files_with(state, appearance);
+    state.config = Some(cajonera_core::config::ConfigFile::from_source(
+        fixture("files").join("config.toml"),
+        r#"
+[toolbar]
+items = [
+  "command_bar.new", "separator",
+  "ops.copy", "ops.copy_path", "ops.paste", "ops.duplicate", "ops.rename", "separator",
+  "ops.open_terminal", "view.show_hidden", "nav.reload", "future.action", "separator",
+  "ops.trash", "command_bar.sort",
+]
+labels = ["command_bar.new", "ops.copy_path", "ops.open_terminal"]
+"#,
+    ));
+}
+
+fn toolbar_custom(state: &mut AppState) {
+    toolbar_custom_with(state, Appearance::Dark);
+}
+
+fn toolbar_custom_light(state: &mut AppState) {
+    toolbar_custom_with(state, Appearance::Light);
+}
+
+fn toolbar_editor(state: &mut AppState) {
+    toolbar_custom(state);
+    state.shell.overlays.toolbar_editor = Some(Default::default());
+}
+
+fn toolbar_editor_light(state: &mut AppState) {
+    toolbar_custom_light(state);
+    state.shell.overlays.toolbar_editor = Some(Default::default());
 }
 
 fn multipane_setup(

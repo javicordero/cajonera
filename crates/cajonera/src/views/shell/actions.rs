@@ -5,9 +5,6 @@
 //! once. Ids are the ones `docs/shortcuts.md` reserves for `[keymap.override]` and are
 //! stored in `config.toml`: never rename or reuse one.
 
-// Entries only the toolbar editor offers have no other reader yet.
-#![allow(dead_code)]
-
 use super::command_bar::CommandMenu;
 use super::keys::menu_entry;
 use super::{MenuCmd, MenuItemView, icons};
@@ -580,6 +577,15 @@ pub(super) fn placeable(id: &str) -> Option<&'static Action> {
         .find(|action| action.placeable && action.id == id)
 }
 
+/// The actions the toolbar editor offers. Sending to a device needs a service that not
+/// every system has.
+pub(super) fn offered(kde_connect: bool) -> impl Iterator<Item = &'static Action> {
+    CATALOG
+        .iter()
+        .copied()
+        .filter(move |action| action.placeable && (kde_connect || action.id != SEND_KDE_CONNECT.id))
+}
+
 type Rows = &'static [Option<&'static Action>];
 
 static NEW_ROWS: Rows = &[Some(&NEW_FOLDER), Some(&NEW_FILE)];
@@ -654,6 +660,24 @@ mod tests {
                 action.id
             );
         }
+    }
+
+    #[test]
+    fn the_default_bar_only_names_placeable_actions() {
+        use cajonera_core::config::toolbar::{DEFAULT_ITEMS, DEFAULT_LABELS, TOOLBAR_SEPARATOR};
+        for id in DEFAULT_ITEMS.iter().chain(DEFAULT_LABELS) {
+            assert!(*id == TOOLBAR_SEPARATOR || placeable(id).is_some(), "{id}");
+        }
+        assert!(CATALOG.iter().all(|action| action.id != TOOLBAR_SEPARATOR));
+        assert!(placeable("trash.empty").is_none(), "only the Trash has it");
+        assert!(placeable("future.action").is_none());
+    }
+
+    #[test]
+    fn the_editor_offers_devices_only_where_they_can_be_reached() {
+        let offers = |kde| offered(kde).any(|action| action.id == SEND_KDE_CONNECT.id);
+        assert!(offers(true) && !offers(false));
+        assert!(offered(true).all(|action| action.placeable));
     }
 
     /// Two icon-only buttons side by side must not look the same.

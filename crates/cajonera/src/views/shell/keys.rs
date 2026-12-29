@@ -40,6 +40,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
     if s.shell.overlays.name_dialog.is_some()
         || s.shell.overlays.confirm.is_some()
         || s.shell.overlays.sidebar_properties.is_some()
+        || (s.shell.overlays.toolbar_editor.is_some() && !s.shell.overlays.toolbar_editor_window)
     {
         return false;
     }
@@ -1043,6 +1044,17 @@ pub(super) fn run_menu_cmd_on(
             super::trash::reload(s);
         }
         MenuCmd::CommandMenu(menu) => super::command_bar::open_menu(s, menu, tx),
+        MenuCmd::CustomizeToolbar => super::toolbar_editor::open(s, tx),
+        MenuCmd::RemoveToolbarItem => {
+            if let Some(id) = arg {
+                super::command_bar::remove_item(s, id, tx);
+            }
+        }
+        MenuCmd::ToggleToolbarLabel => {
+            if let Some(id) = arg {
+                super::command_bar::toggle_label(s, id);
+            }
+        }
         MenuCmd::ToggleTag => {
             if let Some(tag_id) = arg {
                 let paths = match target {
@@ -1901,6 +1913,9 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
             state.trash_selection();
             true
         }
+        // The command bar has a menu of its own, which the focused button opens.
+        Key::ContextMenu if tx.focus_within("command-bar") => false,
+        Key::Function(10) if mods.shift && tx.focus_within("command-bar") => false,
         Key::ContextMenu => {
             open_context_menu(state, None, tx);
             true

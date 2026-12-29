@@ -274,6 +274,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     {
         root = root.child(sidebar_properties::view(s, dialog, appearance));
     }
+    if let Some(editor) = &m.overlays.toolbar_editor
+        && !m.overlays.toolbar_editor_window
+    {
+        root = root.child(super::toolbar_editor::view(s, editor, appearance));
+    }
     if let Some(bm_overlay) = bookmarks::overlays(s, appearance) {
         root = root.child(bm_overlay);
     }

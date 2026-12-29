@@ -594,6 +594,16 @@ pub mod icons {
         r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.8"/><path d="M3.1 10.4Q1.9 10.2 1.9 8.8V3.6Q1.9 1.9 3.6 1.9H8.8Q10.2 1.9 10.4 3.1M8.5 11.8L11 7.7"/></g>"#
     );
     icon!(
+        SEPARATOR,
+        "separator",
+        r#"<path d="M8 2.8V13.2M3.4 8H4.6M11.4 8H12.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>"#
+    );
+    icon!(
+        TEXT,
+        "text",
+        r#"<path d="M3.2 4.6V3.2H12.8V4.6M8 3.2V12.8M6.4 12.8H9.6" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
         DUPLICATE,
         "duplicate",
         r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.8"/><path d="M3.1 10.4Q1.9 10.2 1.9 8.8V3.6Q1.9 1.9 3.6 1.9H8.8Q10.2 1.9 10.4 3.1M9.75 7.9V11.6M7.9 9.75H11.6"/></g>"#
