@@ -1286,5 +1286,21 @@
   "settings.actions.template.convert-png": "Convertir %f en PNG",
   "settings.actions.template.git-status": "État Git dans %p",
   "settings.actions.template.archive-tar": "Créer une archive tar.gz",
-  "settings.actions.issue.interpreter_code": "Un nom de fichier ne peut pas se trouver dans le code de {{program}}. Placez le marqueur après le code, comme argument."
+  "settings.actions.issue.interpreter_code": "Un nom de fichier ne peut pas se trouver dans le code de {{program}}. Placez le marqueur après le code, comme argument.",
+  "conflict.newer_only": "Plus récents uniquement",
+  "conflict.newer_only_desc": "Remplacer uniquement si la source est plus récente que la destination",
+  "conflict.rename_existing": "Renommer l’existant",
+  "conflict.rename_existing_desc": "Renommer la destination existante pour la conserver et placer la source ici",
+  "conflict.batch.title.one": "1 conflit détecté",
+  "conflict.batch.title.other": "{{count}} conflits détectés",
+  "conflict.batch.subtitle": "Choisissez une action pour tous les conflits ou examinez-les un par un.",
+  "conflict.batch.summary": "{{newer}} plus récents · {{older}} plus anciens · {{same}} même date",
+  "conflict.batch.truncated": "Affichage des {{count}} premiers conflits. Il peut y en avoir d’autres.",
+  "conflict.batch.review_each": "Examiner un par un",
+  "conflict.age.newer": "Source plus récente",
+  "conflict.age.older": "Source plus ancienne",
+  "conflict.age.same": "Même date",
+  "conflict.meta_line": "{{size}} · {{date}}",
+  "settings.verify_after_copy": "Vérifier les fichiers après la copie",
+  "tasks.verify_after_copy": "Vérifier après copie"
 }

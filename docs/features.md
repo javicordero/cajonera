@@ -574,28 +574,35 @@ Holding the pointer over a folder row for ~450 ms opens an anchored panel listin
 
 A conflict exists when the destination path already exists for copy, move, restore, or rename. Duplicate never conflicts because it auto-names.
 
-**Default: ask.** The conflict dialog shows source and destination with name, type, size, and modified time, and the buttons:
+**Pre-scan (copy and move):** when the conflict policy is `Ask`, the engine scans destination paths off the UI thread before transferring any bytes (respecting cancellation, skipping same-inode pairs, and capping very large overlapping trees). When conflicts exist, a grouped conflict dialog lists the conflicting items with size, modified date, and whether the source is **newer**, **older**, or the **same date** as the destination. The user can apply one policy to all conflicts at once, switch to **Review one by one**, or **Cancel** before any file is touched.
+
+**Default: ask.** The conflict dialog shows source and destination with name, type, size, modified time, and relative age, and the buttons:
 
 | Choice | Semantics |
 |---|---|
 | **Replace** (default focus: **Skip**) | Overwrites the destination entry. Files: write to a temp file in the destination directory, fsync, rename over the target (atomic on both platforms). Directories: only allowed if the destination is an empty directory or via Merge. A file never replaces a directory and vice versa; in that case Replace is disabled with an explanation. Symlink destination: the link itself is replaced, never its target (warning shown). |
+| **Newer only** | Overwrites only when the source has a strictly newer modification time than the destination; older or equal files are skipped. For directories, merges contents file by file; when moving a directory in Newer only mode, the source directory is preserved if older files remained unmoved. Type mismatches (file vs directory) are skipped. |
 | **Skip** | Leaves the destination untouched, continues with the next item. |
 | **Keep both** | Copies/moves under the next free name: `name (2).ext`, `name (3).ext`… |
+| **Rename existing** | Moves/renames the existing destination to the next free numbered name (`name (2).ext`, `name (3).ext`…, or `folder (2)` for directories) so the incoming source takes the original destination path. |
 | **Merge** (only when source and destination are both directories) | Recursively merges contents; inner conflicts go through the same dialog (or the apply-to-all decision). |
-| **Apply to all remaining conflicts** (checkbox) | Repeats the chosen decision for the rest of this job. Replace is never applied to a type mismatch; those fall back to asking. |
+| **Apply to all remaining conflicts** (checkbox) | Repeats the chosen decision for the rest of this job. Replace, Merge, and Newer only are never applied to a type mismatch; those fall back to skipping or asking. |
 | **Cancel** | Cancels the whole job after the current file; completed items stay. |
 
 Rules:
 - **Never silent overwrite.** Even a same-inode copy is detected and reported as "same file", skipped.
 - The dialog is modal to the job only; browsing continues.
-- Multiple conflicts in one job queue dialogs one at a time; the progress panel shows "waiting for decision".
+- Multiple conflicts in one job are pre-scanned into a grouped dialog for copy/move (with an option to review one by one); otherwise dialogs queue one at a time while the progress panel shows "waiting for decision".
 - Rename conflicts use Replace / Choose another name / Skip (no merge/keep both).
 - Restore conflicts use Replace / Skip / Keep both.
 
 **Acceptance criteria**
 - Copying a file over an identical name always shows the dialog first.
-- "Apply to all" repeats the decision and skips type mismatches with a second dialog.
+- Pre-scan detects destination conflicts before transferring bytes and can be cancelled cleanly.
+- "Apply to all" repeats the decision and skips type mismatches without replacing a file with a directory or vice versa.
 - Replacing a file is atomic: a crash leaves either the old or the new content, never a truncated file.
+- Newer only overwrites strictly newer files, skips older/equal ones, merges directories file by file, and keeps the source folder on move when older files remain.
+- Rename existing moves the existing destination to `name (2).ext` and places the source at the original name.
 - Skip leaves the destination byte-identical.
 - Keep both never overwrites and produces `(2)`, `(3)`, … suffixes.
 - Merging two directories preserves files unique to each side.
@@ -645,6 +652,7 @@ System packages install `packaging/linux/org.cajonera.fileops.policy` under `/us
   - reports `Cancelled: X completed, Y failed` and offers **Retry failed items**.
 - Cancel is cooperative: the dialog closes immediately, the job stops within one chunk, and the summary appears when it has stopped.
 - Queued jobs can be cancelled before they start.
+- **Verify after copy** (`operations.verify_after_copy`, toggleable in Settings → Files and directly in the Task Center): when enabled, each copied file is flushed (`sync_all`), re-read from disk, and checked against the source's SHA-256 digest before replacing or finalizing the destination. On any mismatch, the corrupt destination/temp file is removed, an error is reported, and a cross-device move never deletes the original source.
 - Pause/resume and copy resume are later.
 
 **Acceptance criteria**
@@ -941,6 +949,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `navigation.terminal` | string \| `auto` | `auto` | Terminal command (see §11). |
 | `navigation.click_mode` | `double` \| `single` | `double` | Whether a single click or double click opens files and folders. |
 | `operations.confirm_trash` | bool | false | Ask for confirmation before moving items to the Trash. |
+| `operations.verify_after_copy` | bool | false | Flush, re-read from disk, and verify SHA-256 integrity after copying each file. |
 | `favorites.paths` | array of strings | `[]` | Pinned sidebar folders: absolute paths in insertion order (see §1.1). Hand-editable; relative paths and non-folders are ignored on load. |
 | `home.new_tab` | `home` \| `current` \| `folder` | `home` | What a new tab opens. |
 | `home.new_tab_folder` | string | unset | Folder for `home.new_tab = "folder"`; without one the home page opens. |

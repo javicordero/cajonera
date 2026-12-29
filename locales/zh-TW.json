@@ -1286,5 +1286,21 @@
   "settings.actions.template.convert-png": "將 %f 轉換為 PNG",
   "settings.actions.template.git-status": "%p 的 Git 狀態",
   "settings.actions.template.archive-tar": "建立 tar.gz 封存檔",
-  "settings.actions.issue.interpreter_code": "檔案名稱不能放在 {{program}} 的程式碼中。請將預留位置作為引數放在程式碼之後。"
+  "settings.actions.issue.interpreter_code": "檔案名稱不能放在 {{program}} 的程式碼中。請將預留位置作為引數放在程式碼之後。",
+  "conflict.newer_only": "僅覆寫較舊檔案",
+  "conflict.newer_only_desc": "僅在來源檔案比目標檔案更新時才覆寫",
+  "conflict.rename_existing": "重新命名現有項目",
+  "conflict.rename_existing_desc": "重新命名現有目標以保留它，並將來源檔案放到此位置",
+  "conflict.batch.title.one": "找到 1 個衝突",
+  "conflict.batch.title.other": "找到 {{count}} 個衝突",
+  "conflict.batch.subtitle": "為所有衝突選擇一項動作，或逐一檢視處理。",
+  "conflict.batch.summary": "{{newer}} 個較新 · {{older}} 個較舊 · {{same}} 個日期相同",
+  "conflict.batch.truncated": "僅顯示前 {{count}} 個衝突，可能還有更多。",
+  "conflict.batch.review_each": "逐一檢視",
+  "conflict.age.newer": "來源較新",
+  "conflict.age.older": "來源較舊",
+  "conflict.age.same": "日期相同",
+  "conflict.meta_line": "{{size}} · {{date}}",
+  "settings.verify_after_copy": "複製後驗證檔案",
+  "tasks.verify_after_copy": "複製後驗證"
 }

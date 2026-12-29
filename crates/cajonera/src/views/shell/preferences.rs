@@ -624,6 +624,7 @@ pub(crate) fn apply_saved_config(s: &mut AppState, file: cajonera_core::config::
     {
         s.recursive_search = config.search.recursive_default;
     }
+    s.verify_after_copy = config.operations.verify_after_copy;
     let hidden = config.appearance.show_hidden;
     let folders_first = config.appearance.folders_first;
     s.config = Some(file);
@@ -2753,6 +2754,14 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             "settings.confirm_trash",
                             c.operations.confirm_trash,
                             |c| c.operations.confirm_trash = !c.operations.confirm_trash,
+                        ))
+                        .child(rune_settings::divider(look.border))
+                        .child(option(
+                            "settings.verify_after_copy",
+                            c.operations.verify_after_copy,
+                            |c| {
+                                c.operations.verify_after_copy = !c.operations.verify_after_copy;
+                            },
                         ))
                         .child(rune_settings::divider(look.border))
                         .child(option(

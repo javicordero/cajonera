@@ -1286,5 +1286,21 @@
   "settings.actions.template.convert-png": "Convert %f to PNG",
   "settings.actions.template.git-status": "Git status in %p",
   "settings.actions.template.archive-tar": "Create tar.gz archive",
-  "settings.actions.issue.interpreter_code": "A file name cannot go inside the code of {{program}}. Put the placeholder after the code, as an argument."
+  "settings.actions.issue.interpreter_code": "A file name cannot go inside the code of {{program}}. Put the placeholder after the code, as an argument.",
+  "conflict.newer_only": "Newer Only",
+  "conflict.newer_only_desc": "Overwrite only when the source is newer than the destination",
+  "conflict.rename_existing": "Rename Existing",
+  "conflict.rename_existing_desc": "Rename the existing destination to keep it and place the source here",
+  "conflict.batch.title.one": "1 conflict found",
+  "conflict.batch.title.other": "{{count}} conflicts found",
+  "conflict.batch.subtitle": "Choose an action for all conflicts or review them one by one.",
+  "conflict.batch.summary": "{{newer}} newer · {{older}} older · {{same}} same date",
+  "conflict.batch.truncated": "Showing the first {{count}} conflicts. More may exist.",
+  "conflict.batch.review_each": "Review One by One",
+  "conflict.age.newer": "Source newer",
+  "conflict.age.older": "Source older",
+  "conflict.age.same": "Same date",
+  "conflict.meta_line": "{{size}} · {{date}}",
+  "settings.verify_after_copy": "Verify files after copying",
+  "tasks.verify_after_copy": "Verify after copy"
 }

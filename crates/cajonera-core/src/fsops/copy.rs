@@ -4,6 +4,8 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
+
 use crate::events::{FsError, StepAction};
 use crate::model::EntryKind;
 
@@ -276,15 +278,42 @@ impl Job<'_> {
         if buffer.len() < CHUNK {
             buffer.resize(CHUNK, 0);
         }
+        let mut source_hasher = self.options.verify_after_copy.then(Sha256::new);
         let streamed = {
             let mut writer = temp.as_file();
-            self.copy_stream(&mut reader, &mut writer, source, target, &mut buffer)
+            self.copy_stream(
+                &mut reader,
+                &mut writer,
+                source,
+                target,
+                &mut buffer,
+                source_hasher.as_mut(),
+            )
         };
+        if let Err(flow) = streamed {
+            self.buffer = buffer;
+            drop(temp);
+            self.journal_temp_removed(&temp_path_recorded);
+            return Err(flow);
+        }
+        if let Err(error) = temp.as_file().sync_all() {
+            self.buffer = buffer;
+            drop(temp);
+            self.journal_temp_removed(&temp_path_recorded);
+            return Err(fatal_io(target, error));
+        }
+
+        if let Some(hasher) = source_hasher {
+            let expected = hasher.finalize();
+            let verified = self.verify_written_hash(temp.path(), target, &expected, &mut buffer);
+            if let Err(flow) = verified {
+                self.buffer = buffer;
+                drop(temp);
+                self.journal_temp_removed(&temp_path_recorded);
+                return Err(flow);
+            }
+        }
         self.buffer = buffer;
-        streamed?;
-        temp.as_file()
-            .sync_all()
-            .map_err(|error| fatal_io(target, error))?;
 
         let trusted = self.keep_owner(temp.path(), meta);
         if self.options.preserve_metadata {
@@ -331,6 +360,7 @@ impl Job<'_> {
         source: &Path,
         target: &Path,
         buffer: &mut [u8],
+        mut hasher: Option<&mut Sha256>,
     ) -> Result<(), FlowError> {
         loop {
             if self.cancel.is_cancelled() {
@@ -343,12 +373,58 @@ impl Job<'_> {
             if read == 0 {
                 return Ok(());
             }
+            if let Some(hasher) = hasher.as_deref_mut() {
+                hasher.update(&buffer[..read]);
+            }
             writer
                 .write_all(&buffer[..read])
                 .map_err(|error| fatal_io(target, error))?;
             self.progress.bytes_done += read as u64;
             self.emit(false);
         }
+    }
+
+    /// Re-read the flushed destination file from disk and compare its SHA-256 digest
+    /// against `expected`.
+    fn verify_written_hash(
+        &mut self,
+        written_path: &Path,
+        target: &Path,
+        expected: &[u8],
+        buffer: &mut [u8],
+    ) -> Result<(), FlowError> {
+        #[cfg(test)]
+        if self.fail_hash_verify {
+            return Err(FlowError::Io(FsError::Io {
+                path: target.to_path_buf(),
+                source: io::Error::other("post-copy hash verification failed: digest mismatch"),
+            }));
+        }
+
+        let mut reader =
+            File::open(written_path).map_err(|error| FlowError::Io(map_io(target, error)))?;
+        let mut hasher = Sha256::new();
+        loop {
+            if self.cancel.is_cancelled() {
+                self.stop(Stop::Cancelled);
+                return Err(FlowError::Cancel);
+            }
+            let read = reader
+                .read(buffer)
+                .map_err(|error| FlowError::Io(map_io(target, error)))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        let actual = hasher.finalize();
+        if actual.as_slice() != expected {
+            return Err(FlowError::Io(FsError::Io {
+                path: target.to_path_buf(),
+                source: io::Error::other("post-copy hash verification failed: digest mismatch"),
+            }));
+        }
+        Ok(())
     }
 
     /// Copy a symlink as a symlink (never traversed by default).

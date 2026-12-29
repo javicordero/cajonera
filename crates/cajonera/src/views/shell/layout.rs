@@ -4,8 +4,9 @@ use super::keys::{
     activate_pane, dismiss_transients, mouse_nav, mouse_nav_pane, open_context_menu, shortcut,
 };
 use super::overlays::{
-    confirm_overlay, conflict_overlay, context_menu, dialog_overlay, journal_cleanup_overlay,
-    name_dialog_overlay, op_error_summary_overlay, search_results_body, task_center, toasts,
+    confirm_overlay, conflict_batch_overlay, conflict_overlay, context_menu, dialog_overlay,
+    journal_cleanup_overlay, name_dialog_overlay, op_error_summary_overlay, search_results_body,
+    task_center, toasts,
 };
 use super::*;
 use std::rc::Rc;
@@ -345,6 +346,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     // dialog is the only path that ever deletes anything.
     if s.journal_cleanup_pending {
         root = root.child(journal_cleanup_overlay(s, appearance));
+    }
+    if s.conflict_batch.is_some() {
+        root = root.child(conflict_batch_overlay(s, appearance));
     }
     if s.conflict.is_some() {
         root = root.child(conflict_overlay(s, appearance));

@@ -41,9 +41,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::events::{
-    ConflictDecision, ConflictMetadata, ConflictPolicy, Destination, FailedStep, FsError,
-    FsOpRequest, OpConflict, OpError, OpKind, OpOptions, OpOutcome, OpPhase, OpProgress, OpStatus,
-    StepAction,
+    ConflictBatchDecision, ConflictDecision, ConflictMetadata, ConflictPolicy, Destination,
+    FailedStep, FsError, FsOpRequest, OpConflict, OpError, OpKind, OpOptions, OpOutcome, OpPhase,
+    OpProgress, OpStatus, StepAction,
 };
 use crate::ids::{CancelToken, OpId};
 use crate::model::EntryKind;
@@ -54,8 +54,8 @@ pub use batch_rename::{
     CaseTransform, SiblingNames, preview_batch_rename,
 };
 pub use conflict::{
-    ChannelResolver, ConflictAnswer, ConflictResolver, NameStyle, PolicyResolver, ScriptedResolver,
-    unique_name,
+    ChannelResolver, ConflictAnswer, ConflictResolver, MAX_PRESCAN_CONFLICTS, NameStyle,
+    PolicyResolver, ScriptedResolver, prescan_conflicts, unique_name,
 };
 pub use create::{NameError, save_clipboard_image, validate_name};
 pub use journal::{Journal, JournalRecord, JournalRecovery, PendingRename, RecoveredOp};
@@ -170,6 +170,9 @@ pub struct OpContext<'a> {
     /// Test-only: fail after copying to exercise the cross-device rollback.
     #[cfg(test)]
     pub fail_verify: bool,
+    /// Test-only: simulate a post-copy SHA-256 hash mismatch.
+    #[cfg(test)]
+    pub fail_hash_verify: bool,
 }
 
 impl<'a> OpContext<'a> {
@@ -193,6 +196,8 @@ impl<'a> OpContext<'a> {
             force_cross_device: false,
             #[cfg(test)]
             fail_verify: false,
+            #[cfg(test)]
+            fail_hash_verify: false,
         }
     }
 
@@ -296,6 +301,34 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     job.progress.bytes_total = Some(plan.pairs.iter().map(|p| p.bytes).sum());
     job.progress.phase = OpPhase::Planning;
     job.emit(true);
+
+    // Pre-scan destination conflicts before transferring any files for Copy/Move when
+    // the policy is Ask. Respects cancellation and allows applying one policy to all or
+    // falling back to one-by-one prompts.
+    let mut skip_execution = false;
+    if matches!(kind, OpKind::Copy | OpKind::Move)
+        && plan.options.conflict == ConflictPolicy::Ask
+        && !job.cancel.is_cancelled()
+    {
+        let batch = prescan_conflicts(id, kind, &plan.pairs, &job.cancel);
+        if job.cancel.is_cancelled() {
+            job.stop(Stop::Cancelled);
+            skip_execution = true;
+        } else if !batch.conflicts.is_empty() {
+            match job.resolver.decide_batch(&batch, &job.cancel) {
+                ConflictBatchDecision::Cancel
+                | ConflictBatchDecision::ApplyAll(ConflictDecision::Cancel) => {
+                    job.stop(Stop::Cancelled);
+                    skip_execution = true;
+                }
+                ConflictBatchDecision::ApplyAll(decision) => {
+                    job.apply_to_all = Some(decision);
+                }
+                ConflictBatchDecision::ReviewOneByOne => {}
+            }
+        }
+    }
+
     job.progress.phase = OpPhase::Running;
 
     let files_total = job.progress.files_total;
@@ -310,15 +343,17 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
         ));
     }
 
-    match kind {
-        OpKind::Copy => job.copy_pairs(&plan.pairs),
-        OpKind::Duplicate => job.duplicate_pairs(&plan.pairs),
-        OpKind::Move => job.move_pairs(&plan.pairs),
-        OpKind::Trash => job.trash_pairs(&plan.pairs),
-        OpKind::Delete => job.delete_pairs(&plan.pairs),
-        OpKind::RestoreTrash => job.restore_pairs(&plan.pairs),
-        OpKind::Rename => job.rename_pairs(&plan.pairs),
-        OpKind::CreateDir | OpKind::CreateFile => job.create_pair(&plan.pairs, kind),
+    if !skip_execution {
+        match kind {
+            OpKind::Copy => job.copy_pairs(&plan.pairs),
+            OpKind::Duplicate => job.duplicate_pairs(&plan.pairs),
+            OpKind::Move => job.move_pairs(&plan.pairs),
+            OpKind::Trash => job.trash_pairs(&plan.pairs),
+            OpKind::Delete => job.delete_pairs(&plan.pairs),
+            OpKind::RestoreTrash => job.restore_pairs(&plan.pairs),
+            OpKind::Rename => job.rename_pairs(&plan.pairs),
+            OpKind::CreateDir | OpKind::CreateFile => job.create_pair(&plan.pairs, kind),
+        }
     }
 
     job.progress.phase = OpPhase::Finalizing;
@@ -407,6 +442,8 @@ pub(crate) struct Job<'a> {
     pub force_cross_device: bool,
     #[cfg(test)]
     pub fail_verify: bool,
+    #[cfg(test)]
+    pub fail_hash_verify: bool,
 }
 
 impl<'a> Job<'a> {
@@ -439,6 +476,8 @@ impl<'a> Job<'a> {
             force_cross_device: ctx.force_cross_device,
             #[cfg(test)]
             fail_verify: ctx.fail_verify,
+            #[cfg(test)]
+            fail_hash_verify: ctx.fail_hash_verify,
         }
     }
 }
@@ -573,6 +612,8 @@ impl Job<'_> {
                 ConflictPolicy::Rename => Some(ConflictDecision::Rename),
                 ConflictPolicy::KeepBoth => Some(ConflictDecision::KeepBoth),
                 ConflictPolicy::Merge => Some(ConflictDecision::Merge),
+                ConflictPolicy::NewerOnly => Some(ConflictDecision::NewerOnly),
+                ConflictPolicy::RenameExisting => Some(ConflictDecision::RenameExisting),
             };
             match policy {
                 Some(decision) => decision,
@@ -595,6 +636,38 @@ impl Job<'_> {
             ConflictDecision::Overwrite => Ok(TargetAction::Overwrite(target.to_path_buf())),
             ConflictDecision::Skip => Ok(TargetAction::Skip),
             ConflictDecision::Merge => Ok(TargetAction::Merge(target.to_path_buf())),
+            ConflictDecision::NewerOnly => {
+                if source_kind == EntryKind::Dir && destination_kind == EntryKind::Dir {
+                    Ok(TargetAction::Merge(target.to_path_buf()))
+                } else {
+                    let src_mtime = fs::symlink_metadata(source)
+                        .ok()
+                        .and_then(|meta| meta.modified().ok());
+                    let dst_mtime = fs::symlink_metadata(target)
+                        .ok()
+                        .and_then(|meta| meta.modified().ok());
+                    match (src_mtime, dst_mtime) {
+                        (Some(src), Some(dst)) if src > dst => {
+                            Ok(TargetAction::Overwrite(target.to_path_buf()))
+                        }
+                        _ => Ok(TargetAction::Skip),
+                    }
+                }
+            }
+            ConflictDecision::RenameExisting => {
+                let parent = target.parent().unwrap_or_else(|| Path::new("."));
+                let name = target.file_name().unwrap_or_default();
+                let relocated = unique_name(
+                    parent,
+                    name,
+                    NameStyle::Numbered,
+                    destination_kind == EntryKind::Dir,
+                );
+                fs::rename(target, &relocated)
+                    .map_err(|error| FlowError::Io(map_io(target, error)))?;
+                self.changes.moved(target, &relocated, false);
+                Ok(TargetAction::Create(target.to_path_buf()))
+            }
             ConflictDecision::Rename | ConflictDecision::KeepBoth => {
                 let style = if decision == ConflictDecision::Rename {
                     NameStyle::Numbered
@@ -642,7 +715,7 @@ impl Job<'_> {
     }
 }
 
-/// Type mismatches (file vs directory) never Replace or Merge.
+/// Type mismatches (file vs directory) never Replace, Merge, or NewerOnly.
 pub(crate) fn normalize_decision(
     source: EntryKind,
     destination: EntryKind,
@@ -653,7 +726,9 @@ pub(crate) fn normalize_decision(
     if source_dir != destination_dir {
         // Replacing or merging across kinds is never safe; renaming aside is.
         return match decision {
-            ConflictDecision::Overwrite | ConflictDecision::Merge => ConflictDecision::Skip,
+            ConflictDecision::Overwrite | ConflictDecision::Merge | ConflictDecision::NewerOnly => {
+                ConflictDecision::Skip
+            }
             other => other,
         };
     }

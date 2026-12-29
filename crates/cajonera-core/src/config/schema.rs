@@ -66,7 +66,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ),
     ("search", &["recursive_default"]),
     ("navigation", &["terminal", "click_mode"]),
-    ("operations", &["confirm_trash"]),
+    ("operations", &["confirm_trash", "verify_after_copy"]),
     ("keymap", &["override"]),
     ("favorites", &["paths"]),
     (
@@ -380,6 +380,8 @@ impl Default for Navigation {
 pub struct Operations {
     /// Ask for confirmation before moving items to the Trash.
     pub confirm_trash: bool,
+    /// Flush, re-read from disk and verify SHA-256 hash after copying each file.
+    pub verify_after_copy: bool,
 }
 
 impl Navigation {
@@ -559,6 +561,13 @@ impl Config {
             operations,
             "confirm_trash",
             "operations.confirm_trash",
+            false,
+            &mut issues,
+        );
+        config.operations.verify_after_copy = take_bool(
+            operations,
+            "verify_after_copy",
+            "operations.verify_after_copy",
             false,
             &mut issues,
         );

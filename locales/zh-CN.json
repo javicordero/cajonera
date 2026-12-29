@@ -1286,5 +1286,21 @@
   "settings.actions.template.convert-png": "将 %f 转换为 PNG",
   "settings.actions.template.git-status": "%p 的 Git 状态",
   "settings.actions.template.archive-tar": "创建 tar.gz 压缩包",
-  "settings.actions.issue.interpreter_code": "文件名不能放在 {{program}} 的代码中。请将占位符作为参数放在代码之后。"
+  "settings.actions.issue.interpreter_code": "文件名不能放在 {{program}} 的代码中。请将占位符作为参数放在代码之后。",
+  "conflict.newer_only": "仅覆盖较旧文件",
+  "conflict.newer_only_desc": "仅当源文件比目标文件更新时才覆盖",
+  "conflict.rename_existing": "重命名现有项",
+  "conflict.rename_existing_desc": "重命名现有目标以保留它，并将源文件放到此位置",
+  "conflict.batch.title.one": "发现 1 个冲突",
+  "conflict.batch.title.other": "发现 {{count}} 个冲突",
+  "conflict.batch.subtitle": "为所有冲突选择一个操作，或逐个查看处理。",
+  "conflict.batch.summary": "{{newer}} 个较新 · {{older}} 个较旧 · {{same}} 个日期相同",
+  "conflict.batch.truncated": "仅显示前 {{count}} 个冲突，可能还有更多。",
+  "conflict.batch.review_each": "逐个查看",
+  "conflict.age.newer": "源文件较新",
+  "conflict.age.older": "源文件较旧",
+  "conflict.age.same": "日期相同",
+  "conflict.meta_line": "{{size}} · {{date}}",
+  "settings.verify_after_copy": "复制后校验文件",
+  "tasks.verify_after_copy": "复制后校验"
 }

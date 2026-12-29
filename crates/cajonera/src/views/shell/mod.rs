@@ -1259,14 +1259,18 @@ mod tests {
                 destination: PathBuf::from("C:/dst/folder"),
                 source_kind: Some(cajonera_core::EntryKind::Dir),
                 destination_kind: Some(cajonera_core::EntryKind::Dir),
+                metadata: cajonera_core::ConflictMetadata::default(),
                 multiple: true,
+                from_batch: false,
             });
             let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
             let _ = rt.frame(0.0);
             assert!(rt.find("overlay/conflict").is_some());
             for key in [
                 "conflict/replace",
+                "conflict/newer-only",
                 "conflict/rename",
+                "conflict/rename-existing",
                 "conflict/keep-both",
                 "conflict/merge",
                 "conflict/cancel",
@@ -1287,13 +1291,17 @@ mod tests {
                 destination: PathBuf::from("C:/dst/a.txt"),
                 source_kind: Some(cajonera_core::EntryKind::File),
                 destination_kind: Some(cajonera_core::EntryKind::File),
+                metadata: cajonera_core::ConflictMetadata::default(),
                 multiple: false,
+                from_batch: false,
             });
             let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
             let _ = rt.frame(0.0);
             assert!(rt.find("conflict/replace").is_some());
+            assert!(rt.find("conflict/newer-only").is_some());
             assert!(rt.find("conflict/skip").is_some());
             assert!(rt.find("conflict/rename").is_some());
+            assert!(rt.find("conflict/rename-existing").is_some());
             assert!(rt.find("conflict/keep-both").is_some());
             assert!(rt.find("conflict/cancel").is_some());
             assert!(
