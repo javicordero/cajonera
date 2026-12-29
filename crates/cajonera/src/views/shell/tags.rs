@@ -130,7 +130,7 @@ pub fn rebuild_sections(s: &mut AppState) {
             SidebarRowView {
                 id: format!("{ROW_TAG_PREFIX}{}", tag.id),
                 label: tag.name.clone(),
-                color_dot: Some(tag.color.clone()),
+                tag_color: Some(tag.color.clone()),
                 detail: (count > 0).then(|| count.to_string()),
                 ..SidebarRowView::default()
             }
@@ -216,6 +216,18 @@ pub fn exit(s: &mut AppState) {
     }
     s.tags.filter_edit = rune::TextEdit::default();
     s.shell.sidebar.active = s.active_folder_row();
+}
+
+/// A drop only adds assignments, even when every source already has this tag.
+pub(crate) fn assign_tag_on_paths(s: &mut AppState, paths: &[PathBuf], tag_id: &str) {
+    let mut changed = false;
+    for path in paths {
+        changed |= s.tags.library.set_tag(path, tag_id, true);
+    }
+    if changed {
+        library_changed(s);
+        rebuild_sections(s);
+    }
 }
 
 /// Toggle `tag_id` across `paths` using batch semantics (if every path has the tag,
@@ -723,7 +735,7 @@ mod tests {
             .iter()
             .find(|row| row.id == "tags:blue")
             .expect("blue row present");
-        assert_eq!(blue.color_dot.as_deref(), Some("#3B82F6"));
+        assert_eq!(blue.tag_color.as_deref(), Some("#3B82F6"));
         assert_eq!(blue.detail.as_deref(), Some("1"));
 
         let recents_sec = s
@@ -739,6 +751,24 @@ mod tests {
             recents_sec.rows[0].id,
             format!("{ROW_RECENT_PREFIX}{}", folder.display())
         );
+    }
+
+    #[test]
+    fn dropping_a_mixed_selection_twice_only_adds_the_target_tag() {
+        let mut s = AppState::default();
+        install(
+            &mut s,
+            TagLibrary::with_defaults(),
+            RecentFolders::default(),
+        );
+        let paths = [test_folder("docs"), test_folder("note.txt")];
+        s.tags.library.set_tag(&paths[0], "red", true);
+        s.tags.library.set_tag(&paths[1], "blue", true);
+        for _ in 0..2 {
+            assign_tag_on_paths(&mut s, &paths, "red");
+            assert_eq!(s.tags.library.count_for_tag("red"), 2);
+            assert!(s.tags.library.has_tag(&paths[1], "blue"));
+        }
     }
 
     #[test]
