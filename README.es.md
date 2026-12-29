@@ -28,68 +28,236 @@
 <p align="center"><a href="README.md">English</a> · <b>Español</b> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.it.md">Italiano</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
 <p align="center">
-  <a href="#funciones-destacadas">Funciones</a> ·
-  <a href="#personalización">Personalización</a> ·
-  <a href="#my-pc-my-software">El proyecto</a> ·
-  <a href="#descargar-cajonera-073">Descargar</a> ·
+  <a href="#funciones">Funciones</a> ·
+  <a href="#a-tu-gusto">A tu gusto</a> ·
+  <a href="#descargar">Descargar</a> ·
+  <a href="#instalación">Instalación</a> ·
+  <a href="#atajos">Atajos</a> ·
   <a href="#rendimiento">Rendimiento</a> ·
-  <a href="#instalar-con-ia">Instalar con IA</a> ·
-  <a href="#instalación-manual">Instalación manual</a> ·
-  <a href="#atajos">Atajos</a>
+  <a href="#my-pc-my-software">El proyecto</a>
 </p>
 
-**Estado:** v0.8.0 añade barras de pestañas por panel, acoplamiento en paneles divididos con guías, arrastre de pestañas entre ventanas (`Ctrl+N`) y una corrección en listados de red. [Abre una incidencia](https://github.com/javicordero/cajonera/issues/new) o escríbeme en [X](https://x.com/javicordero_dev).
+<p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4"><img src="Cajonera-004-es.webp" width="100%" alt="Cajonera en acción: archivos reunidos en el cajón, pestañas arrastradas a paneles, carpetas que se asoman, seis temas y una bola de papel a la papelera"></a></p>
 
-[![Cajonera en acción: carpetas que se asoman, un arrastre en cascada, cuatro paneles y una bola de papel a la papelera](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4)
+<p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4"><b>▶ Ver el vídeo con sonido</b></a> · 2:06 · 1080p60 · 30 MB</p>
 
-[Descargar el vídeo con sonido](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4) · 0:39 · MP4 · 1080p60 · 15 MB
+**Estado:** la v0.8.0 es una pre-alfa. Trae una barra de pestañas en cada panel, acoplamiento con guías y pestañas que se arrastran entre ventanas. [Abre una incidencia](https://github.com/javicordero/cajonera/issues/new) o escríbeme en [X](https://x.com/javicordero_dev).
 
-## Funciones destacadas
-
-<table>
-  <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade-es.webp" width="560" alt="Arrastrando una foto por cuatro niveles de carpetas en cascada y soltándola dentro de la última, ya abierta, en un solo gesto"><br><b>Mueve archivos entre carpetas y sus subcarpetas</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en cascada. Sueltas donde quieras en un solo gesto.</td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/drawer-es.webp" width="560" alt="Reuniendo en el cajón carteles, documentos y multimedia de tres carpetas, quitando uno y moviendo el resto a una cuarta"><br><b>El cajón</b><br>Reúne archivos de varias carpetas y cópialos o muévelos todos juntos a otra.</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/peek-es.webp" alt="Carpetas que asoman sus fotos al pasar el cursor por encima"><br><b>Carpetas que enseñan lo que guardan</b><br>Pasa por encima y asoman sus archivos.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/stack-es.webp" alt="Tres fotos seleccionadas con un recuadro y arrastradas en pila a una carpeta"><br><b>Arrastra archivos en pila</b><br>Selecciona varios y muévelos todos a la vez.</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/panes-es.webp" alt="Dividiendo la ventana hasta cuatro paneles y arrastrando fotos de uno a otro"><br><b>Paneles múltiples</b><br>Uno, dos en columnas, dos en filas, tres o cuatro. Arrastra archivos de uno a otro y guarda tus disposiciones.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/photos-es.webp" alt="Una carpeta que pasa a la vista Fotos, recorre tres años y salta de vuelta a un mes"><br><b>Vista Fotos</b><br>Tus imágenes sin recortar, con una línea de tiempo para saltar a cualquier mes o año.</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/space-es.webp" alt="Limpiando cachés seguras y eligiendo después una descarga grande en Archivos pesados"><br><b>Liberar espacio</b><br>Limpia cachés seguras y revisa lo que más pesa antes de borrar nada.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" alt="Un documento arrugado en una bola de papel y encestado en una papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encéstalo, gran pamplina.</td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews-es.webp" width="400" alt="Una carpeta de Descargas cuyos iconos crecen y enseñan la página, la portada o el fotograma de cada archivo"><br><b>Reconoce cada archivo de un vistazo</b><br>Ves la página, la portada o el fotograma que guarda, o un icono de su tipo.</td>
-  </tr>
-</table>
-
-- **Inicio**: una pestaña nueva abre lo que hayas fijado, tus favoritos, distribuciones, recientes y discos, con un campo para ir a cualquier carpeta.
-- **Búsqueda por categorías**: sin índice, con miniaturas y teclado; busca en la carpeta o en sus subcarpetas.
-- **Un menú contextual con buscador**: haz clic derecho y escribe para encontrar una acción, y fija arriba las que más uses.
-- **Marcadores web**: guarda enlaces en colecciones junto a tus carpetas.
-- **Dispositivos conectados**: envía archivos con KDE Connect y explora dispositivos SFTP vinculados cuando estén disponibles.
-- **Ubicaciones de red**: abre desde la barra lateral montajes de red existentes y conexiones recordadas de Windows; Cajonera no busca servidores ni crea conexiones.
-- **Vistas**: detalles, lista, iconos y columnas, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`). Cada carpeta puede recordar su vista y su orden, y aplicarlos a las carpetas de dentro (`Ctrl+Shift+S`).
-- **Más información y ajustes**: consulta los formatos en Propiedades, completa rutas desde las migas de pan y personaliza iconos y colores de carpetas.
-- **Barra de herramientas a tu medida**: haz clic derecho en ella para elegir sus acciones, su orden y cuáles muestran texto.
-- **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
-- **A tu escritorio**: tema oscuro, claro o del sistema, en español, inglés, francés, alemán, italiano, portugués de Brasil, chino simplificado y tradicional, japonés y coreano.
-
-## Personalización
+## Funciones
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/colors-es.webp" alt="Cambiando Cajonera de oscuro a claro y a gris oscuro en Configuración, eligiendo el color de acento y el tinte de fondo en ruedas de color, poniendo una imagen de fondo y bajando la opacidad de la ventana"><br><b>Personalízala a tu gusto</b><br>Elige tema claro, oscuro o gris oscuro, el color de acento y el tinte de fondo, pon una imagen de fondo y ajusta la opacidad de la ventana, todo con vista previa en vivo.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/sidebar-es.webp" alt="Personalizando la barra lateral en su ventana de propiedades: mostrando Etiquetas, arrastrando Dispositivos al panel inferior, eligiendo iconos y colores en ruedas de color y activando los divisores de sección"><br><b>Barra lateral a tu gusto</b><br>Coloca las secciones en el panel superior o inferior, elige sus iconos y colores, muestra etiquetas y recientes y ajusta la densidad.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/drawer-es.webp" width="100%" alt="Archivos de Enero, Retratos y Diseño que se sueltan en el cajón y se copian juntos a Selección"><br><b>El cajón</b><br>Recoge archivos de carpetas distintas, sigue navegando con el cajón abierto y cópialos o muévelos todos juntos a otra.</td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/tabs-es.webp" width="100%" alt="Pestañas arrastradas al lado, debajo y encima hasta formar cuatro paneles, y una copiada con Ctrl"><br><b>Pestañas que se vuelven paneles</b><br>Arrastra una pestaña a cualquier borde y se queda ahí, hasta cuatro paneles con sus propias pestañas. Con <code>Ctrl</code>, se copia.</td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/cascade-es.webp" width="100%" alt="Una foto sobre una carpeta: sus subcarpetas se abren una tras otra hasta soltarla tres niveles más abajo"><br><b>Carpetas en cascada</b><br>Mantén un archivo sobre una carpeta y sus subcarpetas se abren en fila. Suéltalo tan adentro como quieras, en un solo arrastre.</td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/search-es.webp" width="100%" alt="Ctrl+P desde la carpeta Diseño: al escribir Luna aparece una foto guardada en Archivo, Agosto, y salta hasta ella"><br><b>Busca en todo el PC con <code>Ctrl+P</code></b><br>Estés donde estés, encuentra archivos y carpetas en cualquier sitio del ordenador y te lleva hasta ellos.</td>
   </tr>
 </table>
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/windows-es.webp" width="100%" alt="Una pestaña que sale de la ventana, se abre en la suya y vuelve"><br><b>Pestañas entre ventanas</b><br>Sácala y se abre en su propia ventana. Devuélvela cuando quieras.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/stack-es.webp" width="100%" alt="Tres fotos arrastradas en pila que cambian de pestaña antes de soltarse"><br><b>Arrastra archivos en pila</b><br>Mueve varios a la vez y cambia de pestaña sin soltarlos.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/peek-es.webp" width="100%" alt="Carpetas de las que asoman sus fotos al pasar el cursor"><br><b>Carpetas que enseñan lo que guardan</b><br>Pasa por encima y sus archivos se asoman, sin abrirla.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/quick-look-es.webp" width="100%" alt="La barra espaciadora abre una foto y después un texto en vista rápida"><br><b>Vista rápida</b><br>Pulsa <code>Espacio</code> para ver una foto o leer un texto, y otra vez para cerrar.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/photos-es.webp" width="100%" alt="La vista Fotos con imágenes panorámicas, verticales y cuadradas, bajando por los meses"><br><b>Vista Fotos</b><br>Cada foto entera, sin recortar, con una línea de tiempo para saltar a cualquier mes.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/previews-es.webp" width="100%" alt="Iconos que crecen y enseñan la portada de un PDF, una hoja de cálculo, una foto, un vídeo y un libro"><br><b>Reconoce cada archivo de un vistazo</b><br>La página, la portada o el fotograma que guarda, o un icono de su tipo. <code>Ctrl</code> + rueda cambia el tamaño.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/space-es.webp" width="100%" alt="Liberar espacio encuentra dos copias de la misma foto y elige una"><br><b>Liberar espacio</b><br>Limpia cachés seguras, revisa lo que más pesa y encuentra duplicados. Siempre queda una copia.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" width="100%" alt="Un boceto arrugado en una bola de papel que toca el aro y entra en la papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encesta. Una gran pamplina.</td>
+  </tr>
+</table>
+
+## A tu gusto
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/themes-es.webp" width="100%" alt="La misma ventana en morado, rosa claro, verde, azul claro, melocotón claro y medianoche"><br><b>Tus colores</b><br>Oscuro, claro o gris, con tu color de acento, tinte de fondo, imagen y opacidad.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/views-es.webp" width="100%" alt="Recordar aquí deja una carpeta en fotos y otra en lista"><br><b>Cada carpeta con su vista</b><br>Esta en fotos y aquella en lista. Recuerda la vista y el orden, y puede aplicarlos a las carpetas de dentro.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/home-es.webp" width="100%" alt="Una carpeta fijada en Inicio y un bloque oculto que vuelve a mostrarse"><br><b>Un Inicio propio</b><br>Fijados, favoritos, distribuciones, recientes, discos y etiquetas en cada pestaña nueva. Mueve u oculta cada bloque.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/menu-es.webp" width="100%" alt="Se escribe en el menú contextual para encontrar Añadir al cajón y se fija arriba"><br><b>Un menú con buscador</b><br>Haz clic derecho, escribe para encontrar una acción y fija las que más usas.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/toolbar-es.webp" width="100%" alt="El botón Compartir arrastrado a la barra de herramientas"><br><b>Tu barra de herramientas</b><br>Elige sus botones, el orden y cuáles muestran texto.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/shortcuts-es.webp" width="100%" alt="El atajo para buscar en todo el equipo cambia de Ctrl+P a Ctrl+K"><br><b>Tus atajos</b><br>Cambia las teclas de cada acción desde Configuración.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/identity-es.webp" width="100%" alt="Una carpeta pintada de rosa, otra con un gato de icono y un archivo con etiqueta"><br><b>Colores, iconos y etiquetas</b><br>Pinta una carpeta, ponle una imagen de icono y etiqueta tus archivos.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/sidebar-es.webp" width="100%" alt="Los iconos de la barra lateral pasan de morado a naranja en una rueda de color"><br><b>Barra lateral a tu gusto</b><br>Ordena sus secciones en dos paneles y elige iconos, colores y densidad.</td>
+  </tr>
+</table>
+
+## Y muchas funciones más
+
+**Moverte y encontrar**
+
+- **Cuatro vistas:** detalles, lista, iconos y columnas, con el tamaño de las carpetas y los archivos ocultos (`Ctrl+H`).
+- **Filtros:** por tipo, fecha y tamaño, y puedes guardar los que repites.
+- **Buscar en una carpeta:** mientras escribes, con o sin subcarpetas (`Ctrl+Shift+F`).
+- **Panel de vista previa:** imagen, texto y datos del archivo elegido (`F11`).
+- **Distribuciones guardadas:** abre tu conjunto de paneles y carpetas cuando lo necesites.
+- **Sesión:** vuelve a abrirse con las mismas pestañas y paneles. `Ctrl+Alt+W` recupera una pestaña cerrada.
+- **Marcadores web:** enlaces en colecciones, junto a tus carpetas.
+
+**Trabajar con archivos**
+
+- **Deshacer y rehacer:** `Ctrl+Z` y `Ctrl+Shift+Z`, con historial (`Ctrl+Alt+Z`).
+- **Copias bajo control:** progreso, cancelación y tú decides en cada conflicto: omitir, renombrar, conservar ambos, combinar o reemplazar.
+- **Papelera:** mira lo que hay dentro y restáuralo.
+- **Propiedades:** tamaño en disco, permisos, datos de fotos, vídeos y PDF, y SHA-256.
+
+**Tu equipo y lo que conectas**
+
+- **Discos:** el espacio libre, a la vista. En Linux, móntalos y expúlsalos desde la barra lateral.
+- **Red:** abre carpetas de red ya montadas en tu sistema (SMB, NFS, SSHFS, WebDAV) y las conexiones que recuerda Windows. No busca servidores ni crea conexiones.
+- **Móvil:** envía archivos con KDE Connect y explora dispositivos vinculados, en Linux.
+- **Tu sistema:** abre con cualquier aplicación, una terminal en la carpeta (`F4`) y Cajonera como gestor predeterminado, si quieres.
+- **Diez idiomas:** español, inglés, francés, alemán, italiano, portugués de Brasil, chino simplificado y tradicional, japonés y coreano.
+
+## Descargar
+
+**Cajonera 0.8.0**
+
+Linux requiere glibc 2.35 o posterior (Ubuntu 22.04 o más reciente). El instalador de Windows es por usuario y no está firmado, así que SmartScreen puede avisar.
+
+| Plataforma | Descarga directa |
+| --- | --- |
+| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [Paquete (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera_0.8.0-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [Paquete (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera-0.8.0-1.x86_64.rpm) |
+| Linux x86_64 | [Instalación por usuario (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.AppImage) |
+| macOS · Apple Silicon (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-arm64.zip) |
+| macOS · Intel (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-x86_64.zip) |
+
+Las versiones ZIP portátiles de Windows se extraen en una carpeta con permisos de escritura. Mantén `portable.txt` junto al ejecutable para guardar configuración, estado y caché en `data/`; al quitarlo se vuelve a `%APPDATA%` y `%LOCALAPPDATA%` sin migrar datos. Para actualizar, descarga otro ZIP y conserva `data/`.
+
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.8.0/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.8.0.md)
+
+Todavía falta probarlo en un escritorio KDE Plasma real y en más equipos Windows: cualquier informe ayuda.
+
+## Instalación
+
+En Windows, abre el instalador. En Linux, ejecuta la orden de tu distribución junto al paquete descargado (el `.rpm` no va firmado):
+
+```sh
+sudo apt install ./cajonera_0.8.0-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.8.0-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.8.0-1.x86_64.rpm      # openSUSE
+```
+
+<details>
+<summary><b>macOS (experimental)</b></summary>
+
+El soporte de macOS es experimental para Apple Silicon (`aarch64`) e Intel (`x86_64`). Usa renderizado Metal y atajos nativos con `⌘`. La vista integrada de Papelera lee `~/.Trash` y ofrece un acceso directo a Ajustes de Privacidad para Acceso total al disco, además de un respaldo en Finder. Cajonera puede revelar elementos en Finder, abrir Terminal y explorar volúmenes externos.
+
+Descarga el ZIP de tu Mac en la [tabla de descargas](#descargar), ábrelo y mueve `Cajonera.app` a `~/Applications`. Apple no ha verificado la app, así que macOS la bloquea la primera vez: tras intentar abrirla, ve a **Ajustes del Sistema → Privacidad y seguridad** y pulsa **Abrir igualmente**.
+
+También puedes compilarla desde el código fuente y empaquetar el ZIP:
+
+```sh
+cargo build --release -p cajonera
+bash packaging/macos/build.sh target/release/cajonera
+```
+
+Instala para el usuario actual en `~/Applications`. El instalador pregunta de forma interactiva, con `[y/N]` (No) por defecto, antes de cambiar el explorador predeterminado; crea una copia de seguridad automática y puede restaurar Finder limpiamente:
+
+```sh
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.8.0-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --restore-default-file-manager
+```
+
+El bundle solo tiene una firma provisional ad-hoc: todavía no tiene firma Developer ID ni notarización. La app no se actualiza sola: descarga el ZIP nuevo de cada versión.
+
+</details>
+
+<details>
+<summary><b>Compilar desde el código</b></summary>
+
+Necesitas [rustup](https://rustup.rs/) (el repositorio fija Rust **1.100.1**), Git y, en Linux, `libxkbcommon`, `wayland` y un controlador Vulkan que funcione. Con `ffprobe` y `pdfinfo` en el PATH, Propiedades muestra más detalles de multimedia y PDF.
+
+```sh
+git clone https://github.com/javicordero/cajonera.git
+cd cajonera
+cargo build --release --locked -p cajonera
+./packaging/install.sh      # Linux, instala en ~/.local
+```
+
+En Windows x64 el ejecutable queda en `target\release\cajonera.exe`. Para generar los paquetes, consulta [Empaquetado](packaging/README.md).
+
+</details>
+
+<details>
+<summary><b>Instalar con IA</b></summary>
+
+Para instalar desde el código en Linux, copia este bloque en un agente con acceso a la terminal.
+
+```text
+Instala Cajonera para mi usuario de Linux desde el repositorio público
+https://github.com/javicordero/cajonera (v0.8.0).
+Comprueba los requisitos de docs/install.md: rustup selecciona Rust 1.100.1
+desde rust-toolchain.toml, y Linux necesita libxkbcommon, wayland y un
+controlador Vulkan que funcione. Usa una copia limpia y no uses sudo.
+Desde la raíz del repositorio, detente si falla algún paso:
+cargo build --release --locked -p cajonera
+./packaging/install.sh
+Comprueba el ejecutable y la entrada de escritorio:
+test -x ~/.local/bin/cajonera
+test -f ~/.local/share/applications/cajonera.desktop
+Dime cómo abrirlo o qué falta.
+```
+
+</details>
+
+## Atajos
+
+| Acción | Teclas |
+| --- | --- |
+| Nueva pestaña / cerrar pestaña | `Ctrl+T` / `Ctrl+W` |
+| Mover pestaña a la izquierda / derecha | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| Nueva ventana | `Ctrl+N` |
+| Dividir a la derecha / abajo | `Alt+Shift+→` / `Alt+Shift+↓` |
+| 1, 2 verticales, 2 horizontales, 3 o 4 paneles | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
+| Ir al panel 1–4 / cerrar panel | `Alt+1…4` / `Alt+Shift+W` |
+| Buscar en todo el PC | `Ctrl+P` |
+| Editar la ruta / buscar | `Ctrl+L` / `Ctrl+F` |
+| Buscar en subcarpetas | `Ctrl+Shift+F` |
+| Archivos ocultos | `Ctrl+H` |
+| Vista rápida | `Espacio` |
+| Deshacer / rehacer | `Ctrl+Z` / `Ctrl+Shift+Z` |
+| Vista previa / propiedades | `F11` / `Alt+Enter` |
+| Terminal aquí / configuración | `F4` / `Ctrl+,` |
+
+[Todos los atajos](docs/shortcuts.md).
+
+## Rendimiento
+
+Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), sin navegador embebido. Las carpetas grandes se listan en streaming y las vistas solo dibujan lo visible.
+
+**Windows 11 · sobremesa · Ryzen 7 7800X3D · RTX 4080 SUPER**
+
+| Medida | Resultado |
+| :--- | ---: |
+| Primer fotograma (mediana, 6 arranques) | **0,23 s** |
+| Memoria en reposo | **115 MiB** |
+| Memoria con 10.000 elementos | **121 MiB** |
+| CPU en reposo | **0,1 %** de un núcleo |
+
+Son escenas de demostración, no carpetas reales, y el equipo es potente: en el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
 
 ## My PC, My Software
 
@@ -111,127 +279,9 @@ Instalé un Arch Linux vacío y empecé a desarrollar cada aplicación que neces
 
 [Descubre My PC, My Software →](https://mypcmysoftware.com/)
 
-## Descargar Cajonera 0.8.0
-
-Linux requiere glibc 2.35 o posterior (Ubuntu 22.04 o más reciente). El instalador de Windows es por usuario y no está firmado, así que SmartScreen puede avisar.
-
-| Plataforma | Descarga directa |
-| --- | --- |
-| Windows x64 | [Instalador (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-setup.exe) |
-| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-portable.zip) |
-| Debian / Ubuntu amd64 | [Paquete (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera_0.8.0-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [Paquete (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera-0.8.0-1.x86_64.rpm) |
-| Linux x86_64 | [Instalación por usuario (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.AppImage) |
-| macOS · Apple Silicon (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-arm64.zip) |
-| macOS · Intel (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-x86_64.zip) |
-
-Las versiones ZIP portátiles de Windows se extraen en una carpeta con permisos de escritura. Mantén `portable.txt` junto al ejecutable para guardar configuración, estado y caché en `data/`; al quitarlo se vuelve a `%APPDATA%` y `%LOCALAPPDATA%` sin migrar datos. Para actualizar, descarga otro ZIP y conserva `data/`.
-
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.8.0/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.8.0.md)
-
-Todavía falta probarlo en un escritorio KDE Plasma real y en más equipos Windows: cualquier informe ayuda.
-
-## Soporte experimental para macOS
-
-El soporte de macOS es experimental para Apple Silicon (`aarch64`) e Intel (`x86_64`). Usa renderizado Metal y atajos nativos con `⌘`. La vista integrada de Papelera lee `~/.Trash` y ofrece un acceso directo a Ajustes de Privacidad para Acceso total al disco, además de un respaldo en Finder. Cajonera puede revelar elementos en Finder, abrir Terminal y explorar volúmenes externos.
-
-Descarga el ZIP de tu Mac en la [tabla de descargas](#descargar-cajonera-073), ábrelo y mueve `Cajonera.app` a `~/Applications`. Apple no ha verificado la app, así que macOS la bloquea la primera vez: tras intentar abrirla, ve a **Ajustes del Sistema → Privacidad y seguridad** y pulsa **Abrir igualmente**.
-
-También puedes compilarla desde el código fuente y empaquetar el ZIP:
-
-```sh
-cargo build --release -p cajonera
-bash packaging/macos/build.sh target/release/cajonera
-```
-
-Instala para el usuario actual en `~/Applications`. El instalador pregunta de forma interactiva, con `[y/N]` (No) por defecto, antes de cambiar el explorador predeterminado; crea una copia de seguridad automática y puede restaurar Finder limpiamente:
-
-```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.8.0-macos-$(uname -m).zip"
-bash packaging/macos/install.sh --restore-default-file-manager
-```
-
-El bundle solo tiene una firma provisional ad-hoc: todavía no tiene firma Developer ID ni notarización. La app no se actualiza sola: descarga el ZIP nuevo de cada versión.
-
-## Rendimiento
-
-Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), sin navegador embebido. Las carpetas grandes se listan en streaming y las vistas solo dibujan lo visible.
-
-**Windows 11 · sobremesa · Ryzen 7 7800X3D · RTX 4080 SUPER**
-
-| Medida | Resultado |
-| :--- | ---: |
-| Primer fotograma (mediana, 6 arranques) | **0,23 s** |
-| Memoria en reposo | **115 MiB** |
-| Memoria con 10.000 elementos | **121 MiB** |
-| CPU en reposo | **0,1 %** de un núcleo |
-
-Son escenas de demostración, no carpetas reales, y el equipo es potente: en el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
-
-## Instalar con IA
-
-Para instalar desde el código en Linux, copia este bloque en un agente con acceso a la terminal.
-
-```text
-Instala Cajonera para mi usuario de Linux desde el repositorio público
-https://github.com/javicordero/cajonera (v0.8.0).
-Comprueba los requisitos de docs/install.md: rustup selecciona Rust 1.100.1
-desde rust-toolchain.toml, y Linux necesita libxkbcommon, wayland y un
-controlador Vulkan que funcione. Usa una copia limpia y no uses sudo.
-Desde la raíz del repositorio, detente si falla algún paso:
-cargo build --release --locked -p cajonera
-./packaging/install.sh
-Comprueba el ejecutable y la entrada de escritorio:
-test -x ~/.local/bin/cajonera
-test -f ~/.local/share/applications/cajonera.desktop
-Dime cómo abrirlo o qué falta.
-```
-
-## Instalación manual
-
-Con los paquetes de Linux ya [descargados](#descargar-cajonera-073), ejecuta la orden de tu distribución. El `.rpm` no va firmado:
-
-```sh
-sudo apt install ./cajonera_0.8.0-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.8.0-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.8.0-1.x86_64.rpm      # openSUSE
-```
-
-Para compilarlo tú:
-
-Necesitas [rustup](https://rustup.rs/) (el repositorio fija Rust **1.100.1**), Git y, en Linux, `libxkbcommon`, `wayland` y un controlador Vulkan que funcione. Con `ffprobe` y `pdfinfo` en el PATH, Propiedades muestra más detalles de multimedia y PDF.
-
-```sh
-git clone https://github.com/javicordero/cajonera.git
-cd cajonera
-cargo build --release --locked -p cajonera
-./packaging/install.sh      # Linux, instala en ~/.local
-```
-
-En Windows x64 el ejecutable queda en `target\release\cajonera.exe`. Para generar los paquetes, consulta [Empaquetado](packaging/README.md).
-
-## Atajos
-
-| Acción | Teclas |
-| --- | --- |
-| Nueva pestaña / cerrar pestaña | `Ctrl+T` / `Ctrl+W` |
-| Mover pestaña a la izquierda / derecha | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
-| Nueva ventana | `Ctrl+N` |
-| Dividir a la derecha / abajo | `Alt+Shift+→` / `Alt+Shift+↓` |
-| 1, 2 verticales, 2 horizontales, 3 o 4 paneles | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
-| Ir al panel 1–4 / cerrar panel | `Alt+1…4` / `Alt+Shift+W` |
-| Editar la ruta / buscar | `Ctrl+L` / `Ctrl+F` |
-| Buscar en subcarpetas | `Ctrl+Shift+F` |
-| Archivos ocultos | `Ctrl+H` |
-| Vista previa / propiedades | `F11` / `Alt+Enter` |
-| Terminal aquí / configuración | `F4` / `Ctrl+,` |
-
-[Todos los atajos](docs/shortcuts.md).
-
 ## Documentación y privacidad
 
-Cajonera no tiene cuentas ni telemetría. La configuración, la sesión y las miniaturas se guardan en tu equipo, los archivos borrados van a la Papelera del sistema y la búsqueda no mantiene un índice.
+Cajonera no tiene cuentas ni telemetría. La configuración, la sesión y las miniaturas se guardan en tu equipo, y los archivos borrados van a la Papelera del sistema. `Ctrl+P` guarda en local un índice con los nombres de archivos y carpetas, nunca con su contenido.
 
 [Instalación](docs/install.md) · [Compilación](docs/build.md) · [Funciones](docs/features.md) · [Arquitectura](docs/architecture.md) · [Diseño](docs/design.md) · [Rendimiento](docs/performance.md) · [Licencia MIT](LICENSE)
 

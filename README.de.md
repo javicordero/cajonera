@@ -28,68 +28,237 @@
 <p align="center"><a href="README.md">English</a> · <a href="README.es.md">Español</a> · <a href="README.fr.md">Français</a> · <b>Deutsch</b> · <a href="README.it.md">Italiano</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
 <p align="center">
-  <a href="#highlights">Highlights</a> ·
+  <a href="#funktionen">Funktionen</a> ·
   <a href="#anpassung">Anpassung</a> ·
-  <a href="#my-pc-my-software">Das Projekt</a> ·
-  <a href="#cajonera-073-herunterladen">Herunterladen</a> ·
+  <a href="#herunterladen">Herunterladen</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#tastenkürzel">Tastenkürzel</a> ·
   <a href="#leistung">Leistung</a> ·
-  <a href="#mit-ki-installieren">Mit KI installieren</a> ·
-  <a href="#manuelle-installation">Manuelle Installation</a> ·
-  <a href="#tastenkürzel">Tastenkürzel</a>
+  <a href="#my-pc-my-software">Das Projekt</a>
 </p>
 
-**Status:** v0.8.0 bringt Tab-Leisten pro Panel, Split-Docking mit Hilfslinien, Tab-Drag zwischen Fenstern (`Ctrl+N`) und eine Korrektur für Netzwerk-Verzeichnisse. [Melden Sie ein Problem](https://github.com/javicordero/cajonera/issues/new) oder schreiben Sie mir auf [X](https://x.com/javicordero_dev).
+<p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4"><img src="Cajonera-004.webp" width="100%" alt="Cajonera in Aktion: in der Schublade gesammelte Dateien, in geteilte Bereiche gezogene Tabs, Ordner, die ihren Inhalt zeigen, sechs Designs und eine Papierkugel im Papierkorb"></a></p>
 
-[![Cajonera in Aktion: Ordner, die ihren Inhalt zeigen, kaskadierendes Ziehen, vier Bereiche und eine Papierkugel im Papierkorb](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4)
+<p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4"><b>▶ Video mit Ton ansehen</b></a> · 2:06 · 1080p60 · 30 MB</p>
 
-[Video mit Ton herunterladen](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4) · 0:39 · MP4 · 1080p60 · 15 MB
+**Status:** v0.8.0 ist eine Pre-Alpha. Sie bringt eine Tab-Leiste in jeden Bereich, Andocken mit Hilfslinien und Tabs, die sich zwischen Fenstern ziehen lassen. [Melden Sie ein Problem](https://github.com/javicordero/cajonera/issues/new) oder schreiben Sie mir auf [X](https://x.com/javicordero_dev).
 
-## Highlights
+## Funktionen
 
 <table>
   <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/cascade.webp" width="560" alt="Ein Foto wird durch vier Ebenen kaskadierender Ordner gezogen und in einer einzigen Geste im zuletzt geöffneten abgelegt"><br><b>Dateien zwischen Ordnern und Unterordnern verschieben</b><br>Halten Sie eine Datei über einen Ordner, und seine Unterordner öffnen sich kaskadierend. Legen Sie sie in einer Geste ab, wo Sie möchten.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/drawer.webp" width="100%" alt="Dateien aus Januar, Porträts und Design werden in die Schublade gelegt und zusammen nach Auswahl kopiert"><br><b>Die Schublade</b><br>Sammeln Sie Dateien aus verschiedenen Ordnern, navigieren Sie bei offener Schublade weiter und kopieren oder verschieben Sie dann alle an einen Ort.</td>
   </tr>
   <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/drawer.webp" width="560" alt="Poster, Dokumente und Medien aus drei Ordnern werden in der Schublade gesammelt, eines wird entnommen und der Rest in einen vierten Ordner verschoben"><br><b>Die Schublade</b><br>Sammeln Sie Dateien aus mehreren Ordnern und kopieren oder verschieben Sie dann alle an einen Ort.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/tabs.webp" width="100%" alt="Tabs werden zur Seite, nach unten und nach oben gezogen, bis vier Bereiche entstehen, und einer wird mit Ctrl kopiert"><br><b>Tabs, die zu Bereichen werden</b><br>Ziehen Sie einen Tab an einen beliebigen Rand und er dockt dort an, bis zu vier Bereiche mit eigenen Tabs. Mit <code>Ctrl</code> wird er kopiert.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/peek.webp" alt="Ordner, deren Fotos hervorschauen, wenn der Mauszeiger darüberfährt"><br><b>Ordner, die zeigen, was in ihnen steckt</b><br>Zeigen Sie darauf, und die Dateien schauen heraus.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" alt="Drei mit einem Rahmen ausgewählte Fotos werden als Stapel in einen Ordner gezogen"><br><b>Dateien als Stapel ziehen</b><br>Wählen Sie mehrere aus und verschieben Sie alle auf einmal.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/cascade.webp" width="100%" alt="Ein Foto wird über einen Ordner gehalten: Die Unterordner öffnen sich nacheinander, bis es drei Ebenen tiefer abgelegt wird"><br><b>Kaskadierende Ordner</b><br>Halten Sie eine Datei über einen Ordner und seine Unterordner öffnen sich der Reihe nach. Legen Sie sie in einem einzigen Zug so tief ab, wie Sie möchten.</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/panes.webp" alt="Das Fenster wird in bis zu vier Bereiche geteilt, und Fotos werden von einem in den anderen gezogen"><br><b>Mehrere Bereiche</b><br>Einer, zwei in Spalten, zwei in Zeilen, drei oder vier. Ziehen Sie Dateien von einem in den anderen und speichern Sie Ihre Layouts.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" alt="Ein Ordner wechselt zur Fotoansicht, scrollt durch drei Jahre und springt zu einem Monat zurück"><br><b>Fotoansicht</b><br>Ihre Bilder ohne Zuschnitt, mit einer Zeitleiste für den Sprung zu jedem Monat oder Jahr.</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/space.webp" alt="Sichere Caches werden bereinigt, danach wird unter Große Elemente ein großer Download ausgewählt"><br><b>Speicherplatz freigeben</b><br>Löschen Sie sichere Caches und prüfen Sie die größten Elemente, bevor Sie etwas löschen.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" alt="Ein Dokument wird zu einer Papierkugel zerknüllt und in einen Papierkorb geworfen"><br><b>In den Papierkorb werfen</b><br>Datei zerknüllen und den Korb treffen: herrlicher Unsinn.</td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center" valign="top"><img src="docs/assets/features/previews.webp" width="400" alt="Ein Downloads-Ordner, dessen Symbole wachsen und Seite, Cover oder Einzelbild jeder Datei zeigen"><br><b>Jede Datei auf einen Blick erkennen</b><br>Sie sehen die Seite, das Cover oder das Einzelbild darin, oder ein Symbol für den Typ.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P im Ordner Design: Beim Tippen von Luna erscheint ein Foto aus Archiv, August, und man springt direkt dorthin"><br><b>Den ganzen PC mit <code>Ctrl+P</code> durchsuchen</b><br>Egal wo Sie sind: Dateien und Ordner werden überall auf dem Computer gefunden, und Sie springen direkt dorthin.</td>
   </tr>
 </table>
 
-- **Startseite**: Ein neuer Tab zeigt angeheftete Dateien und Ordner, Favoriten, Layouts, zuletzt verwendete Elemente und Laufwerke, mit einem Feld, um zu jedem Ordner zu springen.
-- **Suche nach Kategorien**: ohne Index, mit Miniaturansichten und Tastaturnavigation; aktueller Ordner oder Unterordner.
-- **Ein durchsuchbares Kontextmenü**: Klicken Sie mit der rechten Maustaste und tippen Sie, um eine Aktion zu finden, und heften Sie die meistgenutzten oben an.
-- **Web-Lesezeichen**: Bewahren Sie Links in Sammlungen neben Ihren Ordnern auf.
-- **Verbundene Geräte**: Senden Sie Dateien mit KDE Connect und durchsuchen Sie gekoppelte SFTP-Geräte, sofern verfügbar.
-- **Netzwerkorte**: Öffnen Sie vorhandene Netzwerkeinhängungen des Systems und gespeicherte Windows-Verbindungen aus der Seitenleiste; Cajonera sucht keine Server und erstellt keine Verbindungen.
-- **Ansichten**: Details, Liste, Symbole und Spalten, Gruppierung nach Art, Ordnergrößen, Tabs und Vorschau (`F11`). Jeder Ordner kann sich seine Ansicht und Sortierung merken und sie auf die enthaltenen Ordner anwenden (`Ctrl+Shift+S`).
-- **Mehr nützliche Details**: Sehen Sie Dateiformate in den Eigenschaften, vervollständigen Sie Pfade in der Pfadleiste und passen Sie Symbole und Farben von Ordnern an.
-- **Ihre eigene Symbolleiste**: Mit einem Rechtsklick legen Sie Aktionen, Reihenfolge und angezeigten Text fest.
-- **Sichere Vorgänge**: Konflikte, Fortschritt, Abbruch und ein Papierkorb, aus dem Sie wiederherstellen können.
-- **Passt zu Ihrem Desktop**: dunkles, helles oder Systemdesign, auf Englisch, Spanisch, Französisch, Deutsch, Italienisch, brasilianischem Portugiesisch, vereinfachtem und traditionellem Chinesisch, Japanisch und Koreanisch.
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Ein aus dem Fenster gezogener Tab wird zu einem neuen Fenster und kehrt dann zurück"><br><b>Tabs zwischen Fenstern</b><br>Ziehen Sie einen heraus und er öffnet sich in einem eigenen Fenster. Holen Sie ihn zurück, wann Sie möchten.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Drei Fotos werden als Stapel gezogen, dabei wird vor dem Ablegen der Tab gewechselt"><br><b>Dateien als Stapel ziehen</b><br>Verschieben Sie mehrere auf einmal und wechseln Sie den Tab, ohne loszulassen.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/peek.webp" width="100%" alt="Ordner, deren Fotos hervorschauen, wenn der Mauszeiger darüberfährt"><br><b>Ordner, die zeigen, was in ihnen steckt</b><br>Fahren Sie über einen Ordner und seine Dateien schauen heraus, ohne ihn zu öffnen.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="Die Leertaste öffnet ein Foto und danach eine Textdatei in der Schnellvorschau"><br><b>Schnellvorschau</b><br>Mit der <code>Leertaste</code> sehen Sie ein Foto an oder lesen eine Textdatei, mit einem weiteren Druck schließen Sie sie.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="Die Fotoansicht mit Panorama-, Hochformat- und quadratischen Bildern beim Scrollen durch die Monate"><br><b>Fotoansicht</b><br>Jedes Bild unbeschnitten, mit einer Zeitleiste für den Sprung zu jedem Monat.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="Symbole werden größer und zeigen das Deckblatt eines PDFs, eine Tabelle, ein Foto, ein Videobild und ein Buchcover"><br><b>Jede Datei auf einen Blick erkennen</b><br>Die Seite, das Cover oder das Einzelbild darin, oder ein Symbol für den Typ. <code>Ctrl</code> + Mausrad ändert die Größe.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="Speicherplatz freigeben findet zwei Kopien desselben Fotos und wählt eine davon aus"><br><b>Speicherplatz freigeben</b><br>Löschen Sie sichere Caches, prüfen Sie die größten Dateien und finden Sie Duplikate. Eine Kopie bleibt immer erhalten.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="Eine zu einer Papierkugel zerknüllte Skizze berührt den Rand und fällt in den Papierkorb"><br><b>In den Papierkorb werfen</b><br>Datei zerknüllen und den Korb treffen. Herrlicher Unsinn.</td>
+  </tr>
+</table>
 
 ## Anpassung
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/assets/features/colors.webp" alt="Cajonera wechselt in den Einstellungen von Dunkel zu Hell zu Dunkelgrau; danach werden Akzentfarbe und Hintergrundtönung auf Farbrädern gewählt, ein Hintergrundbild hinzugefügt und die Fensterdeckkraft verringert"><br><b>Ganz nach Ihrem Geschmack</b><br>Wählen Sie ein helles, dunkles oder dunkelgraues Design, Ihre Akzentfarbe und Hintergrundtönung, fügen Sie ein Hintergrundbild hinzu und passen Sie die Fensterdeckkraft an, alles mit Live-Vorschau.</td>
-    <td width="50%" valign="top"><img src="docs/assets/features/sidebar.webp" alt="Anpassen der Seitenleiste in ihrem Eigenschaftenfenster: Tags einblenden, Geräte in den unteren Bereich ziehen, Symbole und Farben auf Farbrädern wählen und Trennlinien einschalten"><br><b>Eine Seitenleiste nach Ihrer Art</b><br>Ordnen Sie Abschnitte im oberen und unteren Bereich an, wählen Sie Symbole und Farben, zeigen Sie Tags und zuletzt Verwendetes und stellen Sie die Dichte ein.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/themes.webp" width="100%" alt="Dasselbe Fenster in Violett, Hellrosa, Grün, Hellblau, hellem Pfirsich und Mitternachtsblau"><br><b>Ihre Farben</b><br>Dunkel, hell oder grau, mit Ihrer Akzentfarbe, Hintergrundtönung, Bild und Deckkraft.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/views.webp" width="100%" alt="Hier merken behält einen Ordner als Fotos und einen anderen als Liste"><br><b>Jeder Ordner mit eigener Ansicht</b><br>Hier Fotos, dort eine Liste. Ansicht und Sortierung werden gemerkt und lassen sich auf die enthaltenen Ordner anwenden.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/home.webp" width="100%" alt="Ein Ordner wird an die Startseite angeheftet und ein ausgeblendeter Block wieder angezeigt"><br><b>Eine eigene Startseite</b><br>Angeheftetes, Favoriten, Layouts, zuletzt Verwendetes, Laufwerke und Tags in jedem neuen Tab. Jeden Block verschieben oder ausblenden.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/menu.webp" width="100%" alt="Im Kontextmenü wird getippt, um In die Schublade legen zu finden, und die Aktion oben angeheftet"><br><b>Ein durchsuchbares Menü</b><br>Rechtsklick, tippen, um eine Aktion zu finden, und die meistgenutzten anheften.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/toolbar.webp" width="100%" alt="Die Schaltfläche Teilen wird in die Symbolleiste gezogen"><br><b>Ihre eigene Symbolleiste</b><br>Wählen Sie die Schaltflächen, ihre Reihenfolge und welche Text anzeigen.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/shortcuts.webp" width="100%" alt="Das Tastenkürzel für die Suche im ganzen PC wird von Ctrl+P auf Ctrl+K geändert"><br><b>Eigene Tastenkürzel</b><br>Ändern Sie in den Einstellungen die Tasten für jede Aktion.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/identity.webp" width="100%" alt="Ein rosa eingefärbter Ordner, ein anderer mit einer Katze als Symbol und eine Datei mit Tag"><br><b>Farben, Symbole und Tags</b><br>Färben Sie einen Ordner ein, geben Sie ihm ein Bild als Symbol und versehen Sie Dateien mit Tags.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/sidebar.webp" width="100%" alt="Die Symbole der Seitenleistenabschnitte wechseln auf einem Farbrad von Violett zu Orange"><br><b>Eine Seitenleiste nach Ihrer Art</b><br>Verteilen Sie die Abschnitte auf zwei Bereiche und wählen Sie Symbole, Farben und Dichte.</td>
   </tr>
 </table>
+
+## Und noch viel mehr
+
+**Navigieren und finden**
+
+- **Vier Ansichten:** Details, Liste, Symbole und Spalten, mit Ordnergrößen und versteckten Dateien (`Ctrl+H`).
+- **Filter:** nach Typ, Datum und Größe, und häufig genutzte lassen sich speichern.
+- **Suche im Ordner:** schon beim Tippen, mit oder ohne Unterordner (`Ctrl+Shift+F`).
+- **Vorschaubereich:** Bild, Text und Angaben zur ausgewählten Datei (`F11`).
+- **Gespeicherte Layouts:** öffnen Sie Ihre Zusammenstellung aus Bereichen und Ordnern, wann immer Sie sie brauchen.
+- **Sitzung:** Die App öffnet sich wieder mit denselben Tabs und Bereichen. `Ctrl+Alt+W` holt einen geschlossenen Tab zurück.
+- **Web-Lesezeichen:** bewahren Sie Links in Sammlungen neben Ihren Ordnern auf.
+
+**Mit Dateien arbeiten**
+
+- **Rückgängig und Wiederholen:** `Ctrl+Z` und `Ctrl+Shift+Z`, mit Verlauf (`Ctrl+Alt+Z`).
+- **Kopieren unter Kontrolle:** Fortschritt, Abbruch und eine Wahl bei jedem Konflikt: überspringen, umbenennen, beide behalten, zusammenführen oder ersetzen.
+- **Papierkorb:** sehen Sie nach, was darin liegt, und stellen Sie es wieder her.
+- **Eigenschaften:** Größe auf Datenträger, Berechtigungen, Angaben zu Fotos, Videos und PDFs sowie SHA-256.
+
+**Ihr Computer und mehr**
+
+- **Laufwerke:** freier Speicherplatz auf einen Blick. Unter Linux hängen Sie sie über die Seitenleiste ein und werfen sie aus.
+- **Netzwerk:** öffnet bereits im System eingehängte Netzwerkordner (SMB, NFS, SSHFS, WebDAV) und die von Windows gespeicherten Verbindungen. Es sucht keine Server und erstellt keine Verbindungen.
+- **Smartphones:** sendet Dateien mit KDE Connect und durchsucht gekoppelte Geräte, unter Linux.
+- **Ihr System:** mit jeder beliebigen App öffnen, ein Terminal im Ordner (`F4`) und Cajonera als Standard-Dateimanager, wenn Sie möchten.
+- **Zehn Sprachen:** Englisch, Spanisch, Französisch, Deutsch, Italienisch, brasilianisches Portugiesisch, vereinfachtes und traditionelles Chinesisch, Japanisch und Koreanisch.
+
+## Herunterladen
+
+**Cajonera 0.8.0**
+
+Linux benötigt glibc 2.35 oder neuer (Ubuntu 22.04 oder neuer). Das Windows-Installationsprogramm gilt pro Benutzer und ist nicht signiert, daher kann SmartScreen warnen.
+
+| Plattform | Direkter Download |
+| --- | --- |
+| Windows x64 | [Installationsprogramm (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [Paket (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera_0.8.0-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [Paket (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera-0.8.0-1.x86_64.rpm) |
+| Linux x86_64 | [Installation pro Benutzer (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.AppImage) |
+| macOS · Apple Silicon (experimentell) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-arm64.zip) |
+| macOS · Intel (experimentell) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-x86_64.zip) |
+
+Die portablen ZIP-Versionen für Windows entpacken Sie in einen beschreibbaren Ordner. Lassen Sie `portable.txt` neben der ausführbaren Datei, damit Einstellungen, Status und Cache in `data/` gespeichert werden; ohne die Datei gelten wieder `%APPDATA%` und `%LOCALAPPDATA%`, ohne dass Daten übertragen werden. Zum Aktualisieren laden Sie ein neues ZIP herunter und behalten `data/`.
+
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.8.0/SHA256SUMS) · [Versionshinweise](docs/release-notes-0.8.0.md)
+
+Tests auf einem echten KDE-Plasma-Desktop und auf weiteren Windows-Rechnern stehen noch aus: Jede Rückmeldung hilft.
+
+## Installation
+
+Unter Windows öffnen Sie das Installationsprogramm. Unter Linux führen Sie den Befehl für Ihre Distribution dort aus, wo das heruntergeladene Paket liegt (das `.rpm` ist nicht signiert):
+
+```sh
+sudo apt install ./cajonera_0.8.0-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.8.0-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.8.0-1.x86_64.rpm      # openSUSE
+```
+
+<details>
+<summary><b>macOS (experimentell)</b></summary>
+
+Die macOS-Unterstützung ist auf Apple Silicon (`aarch64`) und Intel (`x86_64`) experimentell. Sie nutzt Metal-Rendering und native `⌘`-Kurzbefehle. Die integrierte Papierkorbansicht liest `~/.Trash`; außerdem gibt es einen direkten Weg zu den Datenschutzeinstellungen für den Festplattenvollzugriff und den Finder als Ausweichlösung. Cajonera kann Elemente im Finder anzeigen, das Terminal öffnen und externe Volumes durchsuchen.
+
+Laden Sie das ZIP für Ihren Mac aus den [Downloads](#herunterladen), öffnen Sie es und verschieben Sie `Cajonera.app` nach `~/Applications`. Apple hat die App nicht überprüft, daher blockiert macOS sie beim ersten Mal: Versuchen Sie, sie zu öffnen, gehen Sie dann zu **Systemeinstellungen → Datenschutz & Sicherheit** und klicken Sie auf **Dennoch öffnen**.
+
+Sie können die App auch aus dem Quellcode bauen und das ZIP erstellen:
+
+```sh
+cargo build --release -p cajonera
+bash packaging/macos/build.sh target/release/cajonera
+```
+
+Installieren Sie sie für den aktuellen Benutzer in `~/Applications`. Das Installationsprogramm fragt nach, mit `[y/N]` (Nein) als Vorgabe, bevor es den Standard-Dateimanager ändert; es legt automatisch eine Sicherung an und kann den Finder sauber wiederherstellen:
+
+```sh
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.8.0-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --restore-default-file-manager
+```
+
+Das Bundle hat nur eine vorläufige Ad-hoc-Signatur: keine Developer-ID-Signatur und keine Notarisierung. Die App aktualisiert sich nicht selbst: Laden Sie für jede Version das neue ZIP herunter.
+
+</details>
+
+<details>
+<summary><b>Aus dem Quellcode kompilieren</b></summary>
+
+Sie benötigen [rustup](https://rustup.rs/) (das Repository legt Rust **1.100.1** fest), Git und unter Linux `libxkbcommon`, `wayland` und einen funktionierenden Vulkan-Treiber. Mit `ffprobe` und `pdfinfo` im PATH zeigen die Eigenschaften zusätzliche Medien- und PDF-Details.
+
+```sh
+git clone https://github.com/javicordero/cajonera.git
+cd cajonera
+cargo build --release --locked -p cajonera
+./packaging/install.sh      # Linux, installiert nach ~/.local
+```
+
+Unter Windows x64 ist die ausführbare Datei `target\release\cajonera.exe`. Zum Erstellen der Pakete siehe [Paketierung](packaging/README.md).
+
+</details>
+
+<details>
+<summary><b>Mit KI installieren</b></summary>
+
+Um unter Linux aus dem Quellcode zu installieren, fügen Sie diesen Block in einen Agenten mit Terminalzugriff ein.
+
+```text
+Installiere Cajonera für meinen Linux-Benutzer aus dem öffentlichen Repository
+https://github.com/javicordero/cajonera (v0.8.0).
+Prüfe die Voraussetzungen in docs/install.md: rustup wählt Rust 1.100.1
+aus rust-toolchain.toml, und Linux benötigt libxkbcommon, wayland und
+einen funktionierenden Vulkan-Treiber. Verwende eine saubere Kopie und
+kein sudo. Brich im Stammverzeichnis des Repositorys ab, wenn ein
+Schritt fehlschlägt:
+cargo build --release --locked -p cajonera
+./packaging/install.sh
+Prüfe die ausführbare Datei und den Desktop-Eintrag:
+test -x ~/.local/bin/cajonera
+test -f ~/.local/share/applications/cajonera.desktop
+Sag mir, wie ich es öffne oder was fehlt.
+```
+
+</details>
+
+## Tastenkürzel
+
+| Aktion | Tasten |
+| --- | --- |
+| Neuer Tab / Tab schließen | `Ctrl+T` / `Ctrl+W` |
+| Tab nach links / rechts verschieben | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| Neues Fenster | `Ctrl+N` |
+| Nach rechts / unten teilen | `Alt+Shift+→` / `Alt+Shift+↓` |
+| 1, 2 vertikale, 2 horizontale, 3 oder 4 Bereiche | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
+| Bereich 1–4 aktivieren / Bereich schließen | `Alt+1…4` / `Alt+Shift+W` |
+| Den ganzen PC durchsuchen | `Ctrl+P` |
+| Ort bearbeiten / suchen | `Ctrl+L` / `Ctrl+F` |
+| Unterordner durchsuchen | `Ctrl+Shift+F` |
+| Versteckte Dateien | `Ctrl+H` |
+| Schnellvorschau | `Leertaste` |
+| Rückgängig / wiederherstellen | `Ctrl+Z` / `Ctrl+Shift+Z` |
+| Vorschau / Eigenschaften | `F11` / `Alt+Enter` |
+| Terminal hier / Einstellungen | `F4` / `Ctrl+,` |
+
+[Alle Tastenkürzel](docs/shortcuts.md).
+
+## Leistung
+
+Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, und die Ansichten zeichnen nur, was sichtbar ist.
+
+**Windows 11 · Desktop-PC · Ryzen 7 7800X3D · RTX 4080 SUPER**
+
+| Messwert | Ergebnis |
+| :--- | ---: |
+| Erstes Bild (Median, 6 Starts) | **0,23 s** |
+| Speicher im Leerlauf | **115 MiB** |
+| Speicher mit 10.000 Einträgen | **121 MiB** |
+| CPU im Leerlauf | **0,1 %** eines Kerns |
+
+Das sind Demoszenen, keine echten Ordner, auf einem schnellen Rechner: Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und Details](docs/performance.md).
 
 ## My PC, My Software
 
@@ -111,126 +280,9 @@ Ich begann mit einer nackten Arch-Linux-Installation und entwickelte nach und na
 
 [My PC, My Software entdecken →](https://mypcmysoftware.com/en/)
 
-## Cajonera 0.8.0 herunterladen
-
-Linux benötigt glibc 2.35 oder neuer (Ubuntu 22.04 oder neuer). Das Windows-Installationsprogramm gilt pro Benutzer und ist nicht signiert, daher kann SmartScreen warnen.
-
-| Plattform | Direkter Download |
-| --- | --- |
-| Windows x64 | [Installationsprogramm (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-setup.exe) |
-| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-portable.zip) |
-| Debian / Ubuntu amd64 | [Paket (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera_0.8.0-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [Paket (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera-0.8.0-1.x86_64.rpm) |
-| Linux x86_64 | [Installation pro Benutzer (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.AppImage) |
-| macOS · Apple Silicon (experimentell) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-arm64.zip) |
-| macOS · Intel (experimentell) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-x86_64.zip) |
-
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.8.0/SHA256SUMS) · [Versionshinweise](docs/release-notes-0.8.0.md)
-
-Tests auf einem echten KDE-Plasma-Desktop und auf weiteren Windows-Rechnern stehen noch aus: Jede Rückmeldung hilft.
-
-## Experimental macOS support
-
-macOS support is experimental on Apple Silicon (`aarch64`) and Intel (`x86_64`). It uses Metal rendering and native `⌘` shortcuts. The integrated Trash view reads `~/.Trash`; it also provides a direct shortcut to Privacy Settings for Full Disk Access and a Finder fallback. Cajonera can reveal items in Finder, open Terminal, and browse external volumes.
-
-Get the ZIP for your Mac from the [downloads](#cajonera-073-herunterladen), open it and move `Cajonera.app` to `~/Applications`. Apple has not checked the app, so macOS blocks it the first time: after trying to open it, go to **System Settings → Privacy & Security** and press **Open Anyway**.
-
-You can also build the app from source and package the ZIP:
-
-```sh
-cargo build --release -p cajonera
-bash packaging/macos/build.sh target/release/cajonera
-```
-
-Install for the current user in `~/Applications`. The installer asks interactively, with `[y/N]` defaulting to No, before changing the default file manager; it creates an automatic backup and can cleanly restore Finder:
-
-```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.8.0-macos-$(uname -m).zip"
-bash packaging/macos/install.sh --restore-default-file-manager
-```
-
-The bundle has a provisional ad-hoc signature only: it has no Developer ID signature or notarization. The app does not update itself: download the new ZIP of each version.
-
-## Leistung
-
-Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, und die Ansichten zeichnen nur, was sichtbar ist.
-
-**Windows 11 · Desktop-PC · Ryzen 7 7800X3D · RTX 4080 SUPER**
-
-| Messwert | Ergebnis |
-| :--- | ---: |
-| Erstes Bild (Median, 6 Starts) | **0,23 s** |
-| Speicher im Leerlauf | **115 MiB** |
-| Speicher mit 10.000 Einträgen | **121 MiB** |
-| CPU im Leerlauf | **0,1 %** eines Kerns |
-
-Das sind Demoszenen, keine echten Ordner, auf einem schnellen Rechner: Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und Details](docs/performance.md).
-
-## Mit KI installieren
-
-Um unter Linux aus dem Quellcode zu installieren, fügen Sie diesen Block in einen Agenten mit Terminalzugriff ein.
-
-```text
-Installiere Cajonera für meinen Linux-Benutzer aus dem öffentlichen Repository
-https://github.com/javicordero/cajonera (v0.8.0).
-Prüfe die Voraussetzungen in docs/install.md: rustup wählt Rust 1.100.1
-aus rust-toolchain.toml, und Linux benötigt libxkbcommon, wayland und
-einen funktionierenden Vulkan-Treiber. Verwende eine saubere Kopie und
-kein sudo. Brich im Stammverzeichnis des Repositorys ab, wenn ein
-Schritt fehlschlägt:
-cargo build --release --locked -p cajonera
-./packaging/install.sh
-Prüfe die ausführbare Datei und den Desktop-Eintrag:
-test -x ~/.local/bin/cajonera
-test -f ~/.local/share/applications/cajonera.desktop
-Sag mir, wie ich es öffne oder was fehlt.
-```
-
-## Manuelle Installation
-
-Führen Sie mit einem Linux-Paket aus den [Downloads](#cajonera-073-herunterladen) den Befehl für Ihre Distribution aus. Das `.rpm` ist nicht signiert:
-
-```sh
-sudo apt install ./cajonera_0.8.0-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.8.0-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.8.0-1.x86_64.rpm      # openSUSE
-```
-
-Um es selbst zu kompilieren:
-
-Sie benötigen [rustup](https://rustup.rs/) (das Repository legt Rust **1.100.1** fest), Git und unter Linux `libxkbcommon`, `wayland` und einen funktionierenden Vulkan-Treiber. Mit `ffprobe` und `pdfinfo` im PATH zeigen die Eigenschaften zusätzliche Medien- und PDF-Details.
-
-```sh
-git clone https://github.com/javicordero/cajonera.git
-cd cajonera
-cargo build --release --locked -p cajonera
-./packaging/install.sh      # Linux, installiert nach ~/.local
-```
-
-Unter Windows x64 ist die ausführbare Datei `target\release\cajonera.exe`. Zum Erstellen der Pakete siehe [Paketierung](packaging/README.md).
-
-## Tastenkürzel
-
-| Aktion | Tasten |
-| --- | --- |
-| Neuer Tab / Tab schließen | `Ctrl+T` / `Ctrl+W` |
-| Tab nach links / rechts verschieben | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
-| Neues Fenster | `Ctrl+N` |
-| Nach rechts / unten teilen | `Alt+Shift+→` / `Alt+Shift+↓` |
-| 1, 2 vertikale, 2 horizontale, 3 oder 4 Bereiche | `Alt+Shift+U` / `V` / `H` / `T` / `C` |
-| Bereich 1–4 aktivieren / Bereich schließen | `Alt+1…4` / `Alt+Shift+W` |
-| Ort bearbeiten / suchen | `Ctrl+L` / `Ctrl+F` |
-| Unterordner durchsuchen | `Ctrl+Shift+F` |
-| Versteckte Dateien | `Ctrl+H` |
-| Vorschau / Eigenschaften | `F11` / `Alt+Enter` |
-| Terminal hier / Einstellungen | `F4` / `Ctrl+,` |
-
-[Alle Tastenkürzel](docs/shortcuts.md).
-
 ## Dokumentation und Datenschutz
 
-Cajonera kennt keine Konten und keine Telemetrie. Einstellungen, Sitzung und Miniaturansichten bleiben auf Ihrem Computer, gelöschte Dateien kommen in den Papierkorb des Systems und die Suche führt keinen Index.
+Cajonera kennt keine Konten und keine Telemetrie. Einstellungen, Sitzung und Miniaturansichten bleiben auf Ihrem Computer, und gelöschte Dateien kommen in den Papierkorb des Systems. `Ctrl+P` führt lokal einen Index der Datei- und Ordnernamen, nie ihrer Inhalte.
 
 [Installation](docs/install.md) · [Kompilieren](docs/build.md) · [Funktionen](docs/features.md) · [Architektur](docs/architecture.md) · [Gestaltung](docs/design.md) · [Leistung](docs/performance.md) · [MIT-Lizenz](LICENSE)
 
