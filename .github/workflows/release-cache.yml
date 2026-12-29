@@ -65,16 +65,16 @@ jobs:
             target: ""
             native: true
             test_args: "--workspace"
-          - os: macos-26
-            label: macos-26, aarch64-apple-darwin
-            shared_key: release-v2-aarch64-apple-darwin
-            target: aarch64-apple-darwin
-            native: true
-            test_args: "-p cajonera-core -p rune-updater"
-          - os: macos-26
-            label: macos-26, x86_64-apple-darwin
+          - os: macos-15-intel
+            label: macos-15-intel, x86_64-apple-darwin
             shared_key: release-v2-x86_64-apple-darwin
             target: x86_64-apple-darwin
+            native: true
+            test_args: "-p cajonera-core -p rune-updater"
+          - os: macos-15-intel
+            label: macos-15-intel, aarch64-apple-darwin
+            shared_key: release-v2-aarch64-apple-darwin
+            target: aarch64-apple-darwin
             native: false
             test_args: ""
     runs-on: ${{ matrix.os }}

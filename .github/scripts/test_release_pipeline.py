@@ -224,14 +224,14 @@ class TestActiveRunGuards(unittest.TestCase):
                 "jobs": [
                     {"name": "detect", "status": "completed", "labels": ["ubuntu-latest"]},
                     {
-                        "name": "warm (macos-26, aarch64-apple-darwin)",
+                        "name": "warm (macos-15-intel, aarch64-apple-darwin)",
                         "status": "completed",
-                        "labels": ["macos-26"],
+                        "labels": ["macos-15-intel"],
                     },
                     {
-                        "name": "warm (macos-26, x86_64-apple-darwin)",
+                        "name": "warm (macos-15-intel, x86_64-apple-darwin)",
                         "status": "in_progress",
-                        "labels": ["macos-26"],
+                        "labels": ["macos-15-intel"],
                     },
                 ]
             }
@@ -389,14 +389,14 @@ class TestCandidateEvidence(unittest.TestCase):
                             "status": "completed",
                             "conclusion": "success",
                             "run_attempt": 1,
-                            "labels": ["macos-26"],
+                            "labels": ["macos-15-intel"],
                         },
                         {
                             "name": "macos / build (macos-x86_64)",
                             "status": "completed",
                             "conclusion": "success",
                             "run_attempt": 1,
-                            "labels": ["macos-26"],
+                            "labels": ["macos-15-intel"],
                         },
                     ])
                     return data
@@ -407,12 +407,12 @@ class TestCandidateEvidence(unittest.TestCase):
                 "42",
                 "abc123",
                 "cajonera",
-                ["ubuntu-22.04", "windows-latest", "macos-26", "macos-26"],
+                ["ubuntu-22.04", "windows-latest", "macos-15-intel", "macos-15-intel"],
                 dist,
                 api_fn=fake_api,
             )
             self.assertEqual(
-                res["matched_os"]["macos-26"],
+                res["matched_os"]["macos-15-intel"],
                 ["macos / build (macos-arm64)", "macos / build (macos-x86_64)"],
             )
 
@@ -425,7 +425,7 @@ class TestCandidateEvidence(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "distinct macOS"):
                 rp.verify_candidate_evidence(
                     "javicordero/cajonera", "42", "abc123", "cajonera",
-                    ["macos-26", "macos-26"], dist, api_fn=duplicate_arch,
+                    ["macos-15-intel", "macos-15-intel"], dist, api_fn=duplicate_arch,
                 )
 
     def test_macos_workflow_listed_in_warm_triggers(self):

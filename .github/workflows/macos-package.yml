@@ -26,15 +26,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
-            target: aarch64-apple-darwin
-            arch: arm64
-            native: true
-          # Keep Intel compilation off the slower native runner.
-          # macos.yml retains native Intel smoke and keyboard tests.
-          - runner: macos-26
+          # Build both macOS release ZIPs on Intel: GitHub's hosted macOS arm64 pool
+          # frequently cancels jobs at 15 min due to capacity constraints, while
+          # macos-15-intel starts reliably, runs native x86_64 tests/smoke, and
+          # cross-compiles arm64 (verified with lipo + codesign).
+          - runner: macos-15-intel
             target: x86_64-apple-darwin
             arch: x86_64
+            native: true
+          - runner: macos-15-intel
+            target: aarch64-apple-darwin
+            arch: arm64
             native: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
