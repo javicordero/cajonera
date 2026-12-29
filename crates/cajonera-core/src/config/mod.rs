@@ -54,6 +54,10 @@ use std::path::{Path, PathBuf};
 /// Directory name under each XDG/known-folder root.
 pub const APP_DIR: &str = "cajonera";
 
+/// Directory name used instead of [`APP_DIR`] by development builds, so a branch under
+/// test never rewrites the settings or the session of the installed application.
+pub const DEV_APP_DIR: &str = "cajonera-dev";
+
 /// Why the per-user directories could not be resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error(
@@ -67,6 +71,7 @@ pub struct PathsError;
 /// `$XDG_STATE_HOME/cajonera` and `$XDG_CACHE_HOME/cajonera` (defaults
 /// `~/.config`, `~/.local/state`, `~/.cache`). On Windows `directories` maps them to
 /// `%APPDATA%\cajonera` for config and `%LOCALAPPDATA%\cajonera` for state/cache.
+/// Development builds use `cajonera-dev` under the same roots ([`DEV_APP_DIR`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paths {
     config_dir: PathBuf,
@@ -80,20 +85,19 @@ impl Paths {
     /// Fails instead of guessing: a relative fallback would silently write into the
     /// working directory. Callers that cannot provide a home use [`Paths::with_roots`].
     pub fn discover() -> Result<Self, PathsError> {
-        if let Some(paths) = std::env::current_exe()
-            .ok()
-            .and_then(|exe| Self::portable_for_exe(&exe))
-        {
+        let exe = std::env::current_exe().ok();
+        if let Some(paths) = exe.as_deref().and_then(Self::portable_for_exe) {
             return Ok(paths);
         }
+        let app_dir = app_dir_for(exe.as_deref(), cfg!(debug_assertions));
         let base = directories::BaseDirs::new().ok_or(PathsError)?;
         let state_root = base
             .state_dir()
             .map_or_else(|| base.data_local_dir().to_path_buf(), Path::to_path_buf);
         Ok(Self {
-            config_dir: base.config_dir().join(APP_DIR),
-            state_dir: state_root.join(APP_DIR),
-            cache_dir: base.cache_dir().join(APP_DIR),
+            config_dir: base.config_dir().join(app_dir),
+            state_dir: state_root.join(app_dir),
+            cache_dir: base.cache_dir().join(app_dir),
         })
     }
 
@@ -196,6 +200,22 @@ impl Paths {
     }
 }
 
+/// The application directory name for the running executable.
+///
+/// Debug builds are always development builds. An optimized build is one while it still
+/// sits in Cargo's output directory, which Cargo marks with a `.cargo-lock` file;
+/// installers and packages copy the executable elsewhere, without that file.
+fn app_dir_for(exe: Option<&Path>, debug_build: bool) -> &'static str {
+    let in_cargo_output = exe
+        .and_then(Path::parent)
+        .is_some_and(|dir| dir.join(".cargo-lock").is_file());
+    if debug_build || in_cargo_output {
+        DEV_APP_DIR
+    } else {
+        APP_DIR
+    }
+}
+
 /// The default `config.toml` path on this machine.
 pub fn config_path() -> Result<PathBuf, PathsError> {
     Ok(Paths::discover()?.config_file())
@@ -246,27 +266,45 @@ mod tests {
     }
 
     #[test]
+    fn development_builds_keep_their_own_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let exe = temp.path().join("cajonera");
+        assert_eq!(app_dir_for(Some(&exe), false), APP_DIR, "installed");
+        assert_eq!(app_dir_for(None, false), APP_DIR, "unknown executable");
+        assert_eq!(app_dir_for(Some(&exe), true), DEV_APP_DIR, "debug");
+
+        std::fs::write(temp.path().join(".cargo-lock"), "").unwrap();
+        assert_eq!(
+            app_dir_for(Some(&exe), false),
+            DEV_APP_DIR,
+            "optimized, still in Cargo's output directory"
+        );
+    }
+
+    #[test]
     fn discover_lands_under_the_application_directory() {
         // The `directories` crate resolves XDG variables on Linux and known folders on
         // Windows; the exact root depends on the host, the suffix does not.
         let paths = Paths::discover().expect("this host resolves a home directory");
-        assert!(paths.config_dir().ends_with(APP_DIR));
-        assert!(paths.state_dir().ends_with(APP_DIR));
-        assert!(paths.cache_dir().ends_with(APP_DIR));
+        let exe = std::env::current_exe().ok();
+        let app_dir = app_dir_for(exe.as_deref(), cfg!(debug_assertions));
+        assert!(paths.config_dir().ends_with(app_dir));
+        assert!(paths.state_dir().ends_with(app_dir));
+        assert!(paths.cache_dir().ends_with(app_dir));
         assert!(
             paths
                 .config_file()
-                .ends_with(Path::new(APP_DIR).join("config.toml"))
+                .ends_with(Path::new(app_dir).join("config.toml"))
         );
         assert!(
             paths
                 .session_file()
-                .ends_with(Path::new(APP_DIR).join("session.toml"))
+                .ends_with(Path::new(app_dir).join("session.toml"))
         );
         assert!(
             paths
                 .journal_dir()
-                .ends_with(Path::new(APP_DIR).join("journal"))
+                .ends_with(Path::new(app_dir).join("journal"))
         );
     }
 
