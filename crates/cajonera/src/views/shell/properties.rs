@@ -436,12 +436,15 @@ fn build(mut v: PropertiesView) -> PropertiesView {
             if let Some(model) = &health.model {
                 v.details.push((label("disk_model"), model.clone()));
             }
-            let status_key = match health.status {
-                cajonera_core::mounts::smart::SmartStatus::Ok => "smart_ok",
-                cajonera_core::mounts::smart::SmartStatus::Warning => "smart_warning",
-                cajonera_core::mounts::smart::SmartStatus::Failing => "smart_failing",
-            };
-            v.details.push((label("smart_status"), label(status_key)));
+            if let Some(status) = health.status {
+                use cajonera_core::mounts::smart::SmartStatus;
+                let status_key = match status {
+                    SmartStatus::Ok => "smart_ok",
+                    SmartStatus::Warning => "smart_warning",
+                    SmartStatus::Failing => "smart_failing",
+                };
+                v.details.push((label("smart_status"), label(status_key)));
+            }
             if let Some(temp) = health.temperature_c {
                 v.details.push((label("temperature"), format!("{temp} °C")));
             }

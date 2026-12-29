@@ -1180,16 +1180,19 @@ pub(crate) fn format_volume_tooltip(volume: &cajonera_core::Volume) -> Option<St
     if let Some(model) = &health.model {
         lines.push(model.clone());
     }
-    let status_key = match health.status {
-        cajonera_core::mounts::smart::SmartStatus::Ok => "dialog.properties.smart_ok",
-        cajonera_core::mounts::smart::SmartStatus::Warning => "dialog.properties.smart_warning",
-        cajonera_core::mounts::smart::SmartStatus::Failing => "dialog.properties.smart_failing",
-    };
-    lines.push(format!(
-        "{}: {}",
-        i18n::t("dialog.properties.smart_status"),
-        i18n::t(status_key)
-    ));
+    if let Some(status) = health.status {
+        use cajonera_core::mounts::smart::SmartStatus;
+        let status_key = match status {
+            SmartStatus::Ok => "dialog.properties.smart_ok",
+            SmartStatus::Warning => "dialog.properties.smart_warning",
+            SmartStatus::Failing => "dialog.properties.smart_failing",
+        };
+        lines.push(format!(
+            "{}: {}",
+            i18n::t("dialog.properties.smart_status"),
+            i18n::t(status_key)
+        ));
+    }
     if let Some(temp) = health.temperature_c {
         lines.push(format!(
             "{}: {} °C",
@@ -1204,7 +1207,7 @@ pub(crate) fn format_volume_tooltip(volume: &cajonera_core::Volume) -> Option<St
             hours
         ));
     }
-    Some(lines.join("\n"))
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volume]) {
@@ -1283,7 +1286,7 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
                     health_status: if network {
                         None
                     } else {
-                        volume.health.as_ref().map(|h| h.status)
+                        volume.health.as_ref().and_then(|h| h.status)
                     },
                     hidden_dimmed: is_hidden,
                     ..SidebarRowView::default()
@@ -2465,7 +2468,7 @@ mod tests {
                 model: Some("Samsung SSD 980 PRO".into()),
                 temperature_c: Some(61),
                 power_on_hours: Some(1200),
-                status: SmartStatus::Warning,
+                status: Some(SmartStatus::Warning),
             }),
         };
         assert_eq!(format_volume_tooltip(&plain), None);
@@ -2473,6 +2476,17 @@ mod tests {
         assert!(tip.contains("Samsung SSD 980 PRO"));
         assert!(tip.contains("61 °C"));
         assert!(tip.contains("1200 h"));
+
+        // Without a SMART reading only the model is shown, never a health claim.
+        let mut model_only = hot.clone();
+        model_only.health = Some(DiskHealth {
+            model: Some("Kingston DataTraveler".into()),
+            ..DiskHealth::default()
+        });
+        assert_eq!(
+            format_volume_tooltip(&model_only).as_deref(),
+            Some("Kingston DataTraveler")
+        );
 
         apply_volumes(&mut state, &[plain, hot]);
         let devices = state

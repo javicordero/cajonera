@@ -310,6 +310,10 @@ fn parse_ata_props(mut props: HashMap<String, OwnedVariant>) -> RawAtaSmart {
             .remove("SmartEnabled")
             .and_then(|v| bool::try_from(v).ok())
             .unwrap_or(false),
+        smart_updated: props
+            .remove("SmartUpdated")
+            .and_then(|v| u64::try_from(v).ok())
+            .unwrap_or(0),
         smart_failing: props
             .remove("SmartFailing")
             .and_then(|v| bool::try_from(v).ok())
@@ -333,6 +337,10 @@ fn parse_ata_props(mut props: HashMap<String, OwnedVariant>) -> RawAtaSmart {
 
 fn parse_nvme_props(mut props: HashMap<String, OwnedVariant>) -> RawNvmeSmart {
     RawNvmeSmart {
+        smart_updated: props
+            .remove("SmartUpdated")
+            .and_then(|v| u64::try_from(v).ok())
+            .unwrap_or(0),
         temperature_k: props
             .remove("SmartTemperature")
             .and_then(|v| u16::try_from(v).ok()),

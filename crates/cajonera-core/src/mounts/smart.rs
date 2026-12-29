@@ -32,14 +32,16 @@ pub struct DiskHealth {
     pub temperature_c: Option<i32>,
     /// Cumulative power-on hours, when reported.
     pub power_on_hours: Option<u64>,
-    /// Evaluated health status.
-    pub status: SmartStatus,
+    /// Evaluated health status, or `None` when the drive has no SMART reading.
+    pub status: Option<SmartStatus>,
 }
 
 /// Raw properties read from `org.freedesktop.UDisks2.Drive.Ata`.
 #[derive(Clone, Debug, Default)]
 pub struct RawAtaSmart {
     pub smart_enabled: bool,
+    /// Unix time of the last SMART read (`0` when never read).
+    pub smart_updated: u64,
     pub smart_failing: bool,
     /// Temperature in Kelvin (`0.0` when unavailable).
     pub temperature_k: Option<f64>,
@@ -52,6 +54,8 @@ pub struct RawAtaSmart {
 /// Raw properties read from `org.freedesktop.UDisks2.NVMe.Controller`.
 #[derive(Clone, Debug, Default)]
 pub struct RawNvmeSmart {
+    /// Unix time of the last SMART read (`0` when never read).
+    pub smart_updated: u64,
     /// Temperature in Kelvin (`0` when unavailable).
     pub temperature_k: Option<u16>,
     /// Cumulative power-on hours (`0` when unavailable).
@@ -104,6 +108,9 @@ pub fn evaluate_status(
 
 /// Assemble a [`DiskHealth`] summary from raw udisks2 Drive/ATA/NVMe properties.
 ///
+/// A drive whose SMART data is disabled or was never read keeps its model but gets
+/// no status: its default property values must not be shown as a healthy disk.
+///
 /// Returns `None` when the drive exposes neither a model name nor any SMART metrics
 /// (for example simple USB flash drives or virtual block devices).
 pub fn build_health(
@@ -116,35 +123,32 @@ pub fn build_health(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
-    let (temperature_c, power_on_hours, status) = if let Some(ata) = ata {
-        let temp = ata.temperature_k.and_then(kelvin_to_celsius);
-        let hours = ata.power_on_seconds.and_then(power_on_seconds_to_hours);
-        let status = evaluate_status(
-            ata.smart_failing,
-            ata.num_attributes_failing,
-            ata.num_bad_sectors,
-            false,
-            temp,
-        );
-        (temp, hours, status)
-    } else if let Some(nvme) = nvme {
-        let temp = nvme
-            .temperature_k
-            .filter(|&k| k > 0)
-            .and_then(|k| kelvin_to_celsius(f64::from(k)));
-        let hours = nvme.power_on_hours.filter(|&h| h > 0);
-        let has_warning = nvme.critical_warnings.iter().any(|w| !w.trim().is_empty());
-        let status = evaluate_status(false, 0, 0, has_warning, temp);
-        (temp, hours, status)
-    } else {
-        (None, None, SmartStatus::Ok)
-    };
+    let (temperature_c, power_on_hours, status) =
+        if let Some(ata) = ata.filter(|ata| ata.smart_enabled && ata.smart_updated > 0) {
+            let temp = ata.temperature_k.and_then(kelvin_to_celsius);
+            let hours = ata.power_on_seconds.and_then(power_on_seconds_to_hours);
+            let status = evaluate_status(
+                ata.smart_failing,
+                ata.num_attributes_failing,
+                ata.num_bad_sectors,
+                false,
+                temp,
+            );
+            (temp, hours, Some(status))
+        } else if let Some(nvme) = nvme.filter(|nvme| nvme.smart_updated > 0) {
+            let temp = nvme
+                .temperature_k
+                .filter(|&k| k > 0)
+                .and_then(|k| kelvin_to_celsius(f64::from(k)));
+            let hours = nvme.power_on_hours.filter(|&h| h > 0);
+            let has_warning = nvme.critical_warnings.iter().any(|w| !w.trim().is_empty());
+            let status = evaluate_status(false, 0, 0, has_warning, temp);
+            (temp, hours, Some(status))
+        } else {
+            (None, None, None)
+        };
 
-    if model.is_none()
-        && temperature_c.is_none()
-        && power_on_hours.is_none()
-        && status == SmartStatus::Ok
-    {
+    if model.is_none() && status.is_none() {
         return None;
     }
 
@@ -225,16 +229,32 @@ mod tests {
         assert_eq!(build_health(None, None, None), None);
         assert_eq!(build_health(Some("   "), None, None), None);
 
-        // Drive with model only (no SMART) still keeps model and Ok status.
+        // Drive with model only (no SMART) keeps the model without claiming a status.
         let model_only = build_health(Some("  Kingston DataTraveler  "), None, None).unwrap();
         assert_eq!(model_only.model.as_deref(), Some("Kingston DataTraveler"));
         assert_eq!(model_only.temperature_c, None);
         assert_eq!(model_only.power_on_hours, None);
-        assert_eq!(model_only.status, SmartStatus::Ok);
+        assert_eq!(model_only.status, None);
+
+        // SMART disabled or never read: the default values say nothing.
+        for (smart_enabled, smart_updated) in [(false, 1), (true, 0)] {
+            let unread = RawAtaSmart {
+                smart_enabled,
+                smart_updated,
+                ..RawAtaSmart::default()
+            };
+            let h = build_health(Some("USB bridge"), Some(&unread), None).unwrap();
+            assert_eq!(h.status, None);
+            assert_eq!(build_health(None, Some(&unread), None), None);
+        }
+        let unread = RawNvmeSmart::default();
+        let h = build_health(Some("NVMe"), None, Some(&unread)).unwrap();
+        assert_eq!(h.status, None);
 
         // Healthy ATA drive.
         let ata = RawAtaSmart {
             smart_enabled: true,
+            smart_updated: 1,
             smart_failing: false,
             temperature_k: Some(313.15), // 40 C
             power_on_seconds: Some(7200 * 100),
@@ -244,10 +264,11 @@ mod tests {
         let h = build_health(Some("WDC WD20EZAZ"), Some(&ata), None).unwrap();
         assert_eq!(h.temperature_c, Some(40));
         assert_eq!(h.power_on_hours, Some(200));
-        assert_eq!(h.status, SmartStatus::Ok);
+        assert_eq!(h.status, Some(SmartStatus::Ok));
 
         // Hot NVMe drive with critical warning.
         let nvme = RawNvmeSmart {
+            smart_updated: 1,
             temperature_k: Some(333), // ~60 C
             power_on_hours: Some(1500),
             critical_warnings: vec!["temperature".to_owned()],
@@ -255,10 +276,11 @@ mod tests {
         let h = build_health(Some("Samsung SSD 980 PRO"), None, Some(&nvme)).unwrap();
         assert_eq!(h.temperature_c, Some(60));
         assert_eq!(h.power_on_hours, Some(1500));
-        assert_eq!(h.status, SmartStatus::Failing);
+        assert_eq!(h.status, Some(SmartStatus::Failing));
 
         // Warm NVMe without critical warning -> Warning.
         let warm_nvme = RawNvmeSmart {
+            smart_updated: 1,
             temperature_k: Some(330), // ~57 C
             power_on_hours: Some(0),
             critical_warnings: Vec::new(),
@@ -266,6 +288,6 @@ mod tests {
         let h = build_health(Some("Crucial P5"), None, Some(&warm_nvme)).unwrap();
         assert_eq!(h.temperature_c, Some(57));
         assert_eq!(h.power_on_hours, None);
-        assert_eq!(h.status, SmartStatus::Warning);
+        assert_eq!(h.status, Some(SmartStatus::Warning));
     }
 }

@@ -1353,7 +1353,11 @@ fn row_view(
     };
 
     if icons_only {
-        line = line.help(r.tooltip.clone().unwrap_or_else(|| r.label.clone()));
+        // The label is not drawn here, so the tooltip has to name the row.
+        line = line.help(match &r.tooltip {
+            Some(tooltip) => format!("{}\n{tooltip}", r.label),
+            None => r.label.clone(),
+        });
     } else {
         line = line.child(
             txt(r.label.clone(), TYPE_BODY, fg.ink())
