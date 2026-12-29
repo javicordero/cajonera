@@ -12,11 +12,11 @@
 <p align="center">Native file manager for Linux, Windows and macOS · Pre-alpha · Project #004 in <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.3"><img alt="Linux · 0.7.3" src="https://img.shields.io/badge/Linux-0.7.3-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.3"><img alt="Windows x64 · 0.7.3" src="https://img.shields.io/badge/Windows_x64-0.7.3-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.3"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.8.0"><img alt="Linux · 0.8.0" src="https://img.shields.io/badge/Linux-0.8.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.8.0"><img alt="Windows x64 · 0.8.0" src="https://img.shields.io/badge/Windows_x64-0.8.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.8.0"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.7.3.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.8.0.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -38,7 +38,7 @@
   <a href="#shortcuts">Shortcuts</a>
 </p>
 
-**Status:** v0.7.3 adds a Filter menu, a search across the whole PC (`Ctrl+P`), colored tags, a home page and a command bar you can customize. [Open an issue](https://github.com/javicordero/cajonera/issues/new) or reach me on [X](https://x.com/javicordero_dev).
+**Status:** v0.8.0 adds per-panel tab bars, split docking with live guides, multi-window tab drag (`Ctrl+N`) and a network listing fix. [Open an issue](https://github.com/javicordero/cajonera/issues/new) or reach me on [X](https://x.com/javicordero_dev).
 
 [![Cajonera in action: folders that peek, a cascading drag, four panes and a paper ball in the bin](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4)
 
@@ -111,24 +111,24 @@ I started with a bare Arch Linux install and began building every app I needed.
 
 [Explore My PC, My Software →](https://mypcmysoftware.com/en/)
 
-## Download Cajonera 0.7.3
+## Download Cajonera 0.8.0
 
 Linux needs glibc 2.35 or later (Ubuntu 22.04 or newer). The Windows installer is per user and unsigned, so SmartScreen may warn.
 
 | Platform | Direct download |
 | --- | --- |
-| Windows x64 | [Installer (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-x64-setup.exe) |
-| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-x64-portable.zip) |
-| Debian / Ubuntu amd64 | [Package (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/cajonera_0.7.3-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [Package (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/cajonera-0.7.3-1.x86_64.rpm) |
-| Linux x86_64 | [Per-user install (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-x86_64.AppImage) |
-| macOS · Apple Silicon (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-macos-arm64.zip) |
-| macOS · Intel (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-macos-x86_64.zip) |
+| Windows x64 | [Installer (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [Package (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera_0.8.0-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [Package (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera-0.8.0-1.x86_64.rpm) |
+| Linux x86_64 | [Per-user install (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.AppImage) |
+| macOS · Apple Silicon (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-arm64.zip) |
+| macOS · Intel (experimental) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-x86_64.zip) |
 
 Windows portable ZIP builds can be extracted to a writable folder. Keep `portable.txt` beside the executable to store settings, state and cache in `data/`; removing it returns to `%APPDATA%` and `%LOCALAPPDATA%` without migrating data. Update by downloading a new ZIP and preserving `data/`.
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.3/SHA256SUMS) · [Release notes](docs/release-notes-0.7.3.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.8.0/SHA256SUMS) · [Release notes](docs/release-notes-0.8.0.md)
 
 It still needs testing on a real KDE Plasma desktop and on more Windows machines: any report helps.
 
@@ -148,7 +148,7 @@ bash packaging/macos/build.sh target/release/cajonera
 Install for the current user in `~/Applications`. The installer asks interactively, with `[y/N]` defaulting to No, before changing the default file manager; it creates an automatic backup and can cleanly restore Finder:
 
 ```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.7.3-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.8.0-macos-$(uname -m).zip"
 bash packaging/macos/install.sh --restore-default-file-manager
 ```
 
@@ -175,7 +175,7 @@ To install from source on Linux, paste this block into an agent with terminal ac
 
 ```text
 Install Cajonera for my Linux user from the public repository
-https://github.com/javicordero/cajonera (v0.7.3).
+https://github.com/javicordero/cajonera (v0.8.0).
 Check the requirements in docs/install.md: rustup selects Rust 1.100.1
 from rust-toolchain.toml, and Linux needs libxkbcommon, wayland and a
 working Vulkan driver. Use a clean copy and do not use sudo.
@@ -193,9 +193,9 @@ Tell me how to open it or what is missing.
 With a Linux package from the [downloads](#download-cajonera-073), run the command for your distribution. The `.rpm` is not signed:
 
 ```sh
-sudo apt install ./cajonera_0.7.3-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.7.3-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.7.3-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.8.0-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.8.0-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.8.0-1.x86_64.rpm      # openSUSE
 ```
 
 To build it yourself:

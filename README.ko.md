@@ -12,11 +12,11 @@
 <p align="center">Linux, Windows 및 macOS용 네이티브 파일 관리자 · 프리알파 · <em>My PC, My Software</em>의 프로젝트 #004</p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.3"><img alt="Linux · 0.7.3" src="https://img.shields.io/badge/Linux-0.7.3-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.3"><img alt="Windows x64 · 0.7.3" src="https://img.shields.io/badge/Windows_x64-0.7.3-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.3"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.8.0"><img alt="Linux · 0.8.0" src="https://img.shields.io/badge/Linux-0.8.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.8.0"><img alt="Windows x64 · 0.8.0" src="https://img.shields.io/badge/Windows_x64-0.8.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.8.0"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.7.3.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.8.0.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -38,7 +38,7 @@
   <a href="#단축키">단축키</a>
 </p>
 
-**상태:** v0.7.3에는 필터 메뉴, PC 전체 검색(`Ctrl+P`), 색상 태그, 홈 페이지, 사용자 지정할 수 있는 명령 모음이 추가되었습니다. [이슈를 등록](https://github.com/javicordero/cajonera/issues/new)하거나 [X](https://x.com/javicordero_dev)로 연락해 주세요.
+**상태:** v0.8.0에는 패널별 탭 표시줄, 안내선이 있는 분할 도킹, 다중 창 탭 드래그(`Ctrl+N`), 네트워크 목록 수정이 추가되었습니다. [이슈를 등록](https://github.com/javicordero/cajonera/issues/new)하거나 [X](https://x.com/javicordero_dev)로 연락해 주세요.
 
 [![Cajonera 시연: 내용이 살짝 보이는 폴더, 단계별로 펼쳐지는 드래그, 네 개의 창, 휴지통에 들어가는 종이 공](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4)
 
@@ -111,22 +111,22 @@ Cajonera는 **My PC, My Software**의 프로젝트 **#004**입니다.
 
 [My PC, My Software 둘러보기 →](https://mypcmysoftware.com/en/)
 
-## Cajonera 0.7.3 다운로드
+## Cajonera 0.8.0 다운로드
 
 Linux에는 glibc 2.35 이상(Ubuntu 22.04 이상)이 필요합니다. Windows 설치 프로그램은 사용자별로 설치되며 서명되지 않아 SmartScreen 경고가 표시될 수 있습니다.
 
 | 플랫폼 | 직접 다운로드 |
 | --- | --- |
-| Windows x64 | [설치 프로그램 (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-x64-setup.exe) |
-| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-x64-portable.zip) |
-| Debian / Ubuntu amd64 | [패키지 (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/cajonera_0.7.3-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [패키지 (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/cajonera-0.7.3-1.x86_64.rpm) |
-| Linux x86_64 | [사용자별 설치 (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-x86_64.AppImage) |
-| macOS · Apple Silicon (실험적) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-macos-arm64.zip) |
-| macOS · Intel (실험적) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.7.3/Cajonera-0.7.3-macos-x86_64.zip) |
+| Windows x64 | [설치 프로그램 (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [패키지 (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera_0.8.0-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [패키지 (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/cajonera-0.8.0-1.x86_64.rpm) |
+| Linux x86_64 | [사용자별 설치 (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-x86_64.AppImage) |
+| macOS · Apple Silicon (실험적) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-arm64.zip) |
+| macOS · Intel (실험적) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.8.0/Cajonera-0.8.0-macos-x86_64.zip) |
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.3/SHA256SUMS) · [릴리스 노트](docs/release-notes-0.7.3.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.8.0/SHA256SUMS) · [릴리스 노트](docs/release-notes-0.8.0.md)
 
 실제 KDE Plasma 데스크톱과 더 많은 Windows 컴퓨터에서 테스트가 필요합니다. 어떤 의견이든 도움이 됩니다.
 
@@ -146,7 +146,7 @@ bash packaging/macos/build.sh target/release/cajonera
 Install for the current user in `~/Applications`. The installer asks interactively, with `[y/N]` defaulting to No, before changing the default file manager; it creates an automatic backup and can cleanly restore Finder:
 
 ```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.7.3-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.8.0-macos-$(uname -m).zip"
 bash packaging/macos/install.sh --restore-default-file-manager
 ```
 
@@ -173,7 +173,7 @@ Linux에서 소스로 설치하려면 터미널을 사용할 수 있는 에이�
 
 ```text
 다음 공개 저장소에서 내 Linux 사용자 계정에 Cajonera를 설치해 줘:
-https://github.com/javicordero/cajonera (v0.7.3).
+https://github.com/javicordero/cajonera (v0.8.0).
 docs/install.md의 요구 사항을 확인해 줘. rustup은 rust-toolchain.toml에서
 Rust 1.100.1을 선택하고, Linux에는 libxkbcommon, wayland, 작동하는
 Vulkan 드라이버가 필요해. 깨끗한 사본을 사용하고 sudo는 쓰지 마.
@@ -191,9 +191,9 @@ test -f ~/.local/share/applications/cajonera.desktop
 [다운로드](#cajonera-073-다운로드)한 Linux 패키지로 배포판에 맞는 명령을 실행하세요. `.rpm`은 서명되지 않았습니다.
 
 ```sh
-sudo apt install ./cajonera_0.7.3-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.7.3-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.7.3-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.8.0-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.8.0-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.8.0-1.x86_64.rpm      # openSUSE
 ```
 
 직접 빌드하려면:
