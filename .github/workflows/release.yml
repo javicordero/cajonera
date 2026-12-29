@@ -329,8 +329,8 @@ jobs:
           --app cajonera
           --expected-os ubuntu-22.04
           --expected-os windows-latest
-          --expected-os macos-26
-          --expected-os macos-26
+          --expected-os macos-15-intel
+          --expected-os macos-15-intel
           --dist-dir dist
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.mode == 'build'
