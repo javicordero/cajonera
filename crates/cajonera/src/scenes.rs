@@ -30,6 +30,8 @@
 //!   drawer, one of them missing, folded and unfolded;
 //! - `toolbar-custom` (and `-light`) the `files` scene with a customized command bar;
 //!   narrow windows show what goes to the More menu;
+//! - `filter` (and `-light`) the `files` scene filtered by two tags and an extension;
+//!   `filter-menu` and `filter-tags-light` with the menu and its Type or Tags submenu open;
 //! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window;
 //! - `context-menu` (and `-light`) the file menu with its search field and two
 //!   pinned entries; `context-menu-search` (and `-light`) after typing "co", and
@@ -110,6 +112,12 @@ pub const ALL: &[Scene] = &[
     ("preferences-files-light", preferences_files_light),
     ("preferences-shortcuts", preferences_shortcuts),
     ("preferences-shortcuts-light", preferences_shortcuts_light),
+    ("filter", |s| filter(s, Appearance::Dark)),
+    ("filter-light", |s| filter(s, Appearance::Light)),
+    ("filter-menu", |s| filter_menu(s, Appearance::Dark, false)),
+    ("filter-tags-light", |s| {
+        filter_menu(s, Appearance::Light, true)
+    }),
     ("toolbar-custom", toolbar_custom),
     ("toolbar-custom-light", toolbar_custom_light),
     ("toolbar-editor", toolbar_editor),
@@ -190,6 +198,7 @@ fn entry(id: u32, path: PathBuf, kind: EntryKind, size: Option<u64>) -> FileEntr
             source: cajonera_core::MimeSource::Extension,
         });
     FileEntry {
+        readonly: false,
         id,
         path,
         name,
@@ -644,6 +653,37 @@ fn toolbar_custom_light(state: &mut AppState) {
     toolbar_custom_with(state, Appearance::Light);
 }
 
+fn filter(state: &mut AppState, appearance: Appearance) {
+    use crate::views::files::filter::FilterAction;
+    files_with(state, appearance);
+    let paths: Vec<PathBuf> = state
+        .files_pane()
+        .map(|files| files.entries().iter().map(|e| e.path.clone()).collect())
+        .unwrap_or_default();
+    state.tags.library = cajonera_core::tags::TagLibrary::with_defaults();
+    for (path, tag) in paths.iter().zip(["green", "red", "blue", "red", "blue"]) {
+        state.tags.library.set_tag(path, tag, true);
+    }
+    for action in [
+        FilterAction::ToggleTag("red".into()),
+        FilterAction::ToggleTag("blue".into()),
+        FilterAction::ToggleExtension("png".into()),
+        FilterAction::ToggleExtension("txt".into()),
+    ] {
+        state.change_filter(action);
+    }
+}
+
+fn filter_menu(state: &mut AppState, appearance: Appearance, tags: bool) {
+    filter(state, appearance);
+    let submenu = if tags {
+        "nav.sidebar.tags"
+    } else {
+        "view.sort.type"
+    };
+    crate::views::shell::filter_menu_preview(state, (487.0, 131.0), submenu);
+}
+
 fn toolbar_editor(state: &mut AppState) {
     toolbar_custom(state);
     state.shell.overlays.toolbar_editor = Some(Default::default());
@@ -989,6 +1029,8 @@ fn search_categorized_with(state: &mut AppState, appearance: Appearance) {
             .map(|n| n.to_os_string())
             .unwrap_or_default();
         SearchHit {
+            metadata: None,
+            hidden: false,
             path,
             name,
             kind,

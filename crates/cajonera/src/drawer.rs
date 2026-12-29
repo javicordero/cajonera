@@ -316,6 +316,7 @@ fn entry_for(state: &AppState, path: &Path) -> FileEntry {
 pub(crate) fn bare_entry(path: &Path, kind: EntryKind) -> FileEntry {
     let name = path.file_name().unwrap_or(path.as_os_str()).to_os_string();
     FileEntry {
+        readonly: false,
         id: 0,
         hidden: cajonera_core::fs::is_hidden_name(&name),
         path: path.to_path_buf(),

@@ -107,6 +107,9 @@ impl SearchOptions {
 /// One search result with the metadata known during the walk.
 #[derive(Clone, Debug)]
 pub struct SearchMatch {
+    pub hidden: bool,
+    /// Absent when the entry disappeared or metadata was inaccessible.
+    pub readonly: Option<bool>,
     pub path: PathBuf,
     pub name: std::ffi::OsString,
     pub parent: PathBuf,
@@ -120,6 +123,16 @@ pub struct SearchMatch {
 impl From<SearchMatch> for SearchHit {
     fn from(hit: SearchMatch) -> Self {
         Self {
+            hidden: hit.hidden,
+            metadata: hit.readonly.map(|readonly| crate::events::MetaUpdate {
+                id: 0,
+                readonly,
+                size: hit.size.filter(|_| hit.kind == EntryKind::File),
+                modified: hit.modified,
+                mime: None,
+                icon: None,
+                meta: crate::model::MetaState::Ready,
+            }),
             path: hit.path,
             name: hit.name,
             kind: hit.kind,
@@ -297,13 +310,15 @@ fn run<'a>(job: &'a SearchJob, mut sink: Sink<'a>) -> SearchSummary {
         // Degenerate root: a single file.
         if let Some(name) = root.file_name() {
             let relative = Path::new(name);
-            if (options.show_hidden || !is_hidden_name(name))
+            if (options.show_hidden || !hidden_hit(Some(&root_meta), name))
                 && job.filters.includes(relative)
                 && !job.filters.excludes(relative)
                 && let Some(score) = matcher.score_os(name)
             {
                 summary.found = 1;
                 let hit = SearchMatch {
+                    hidden: hidden_hit(Some(&root_meta), name),
+                    readonly: Some(root_meta.permissions().readonly()),
                     path: root.to_path_buf(),
                     name: name.to_os_string(),
                     parent: root.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -395,29 +410,33 @@ impl Scan<'_> {
     }
 
     fn hit(&mut self, path: PathBuf, name: &OsStr, kind: EntryKind, score: u32) -> bool {
-        let hit = SearchHit {
+        let meta = path.symlink_metadata().ok();
+        let hidden = hidden_hit(meta.as_ref(), name);
+        let readonly = meta.as_ref().map(|m| m.permissions().readonly());
+        let size = meta.as_ref().filter(|m| !m.is_dir()).map(|m| m.len());
+        let modified = meta.and_then(|m| m.modified().ok());
+        let hit = SearchMatch {
+            parent: match self.sink {
+                Sink::Detailed(..) => path.parent().unwrap_or(Path::new("")).to_owned(),
+                Sink::Ui(..) => PathBuf::new(),
+            },
             path,
+            hidden,
+            readonly,
             name: name.to_owned(),
             kind,
             score,
+            size,
+            modified,
         };
         self.summary.found += 1;
         let len = match &mut self.sink {
             Sink::Detailed(_, batch) => {
-                let meta = hit.path.symlink_metadata().ok();
-                batch.push(SearchMatch {
-                    parent: hit.path.parent().unwrap_or(Path::new("")).to_owned(),
-                    path: hit.path,
-                    name: hit.name,
-                    kind,
-                    score,
-                    size: meta.as_ref().filter(|m| !m.is_dir()).map(|m| m.len()),
-                    modified: meta.and_then(|m| m.modified().ok()),
-                });
+                batch.push(hit);
                 batch.len()
             }
             Sink::Ui(_, batch) => {
-                batch.push(hit);
+                batch.push(hit.into());
                 batch.len()
             }
         };
@@ -622,11 +641,19 @@ fn build_globset(patterns: &[String]) -> Result<Option<GlobSet>, globset::Error>
 
 fn kind_of(file_type: Option<std::fs::FileType>) -> EntryKind {
     match file_type {
-        Some(kind) if kind.is_dir() => EntryKind::Dir,
         Some(kind) if kind.is_symlink() => EntryKind::Symlink,
+        Some(kind) if kind.is_dir() => EntryKind::Dir,
         Some(kind) if kind.is_file() => EntryKind::File,
         _ => EntryKind::Other,
     }
+}
+
+fn hidden_hit(_meta: Option<&std::fs::Metadata>, name: &OsStr) -> bool {
+    #[cfg(windows)]
+    if _meta.is_some_and(crate::fs::entry::hidden_attribute) {
+        return true;
+    }
+    is_hidden_name(name)
 }
 
 fn is_hidden_name(name: &OsStr) -> bool {

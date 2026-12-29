@@ -765,6 +765,7 @@ pub fn list_cascade(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
             Err(_) => continue,
         };
         let mut entry = FileEntry {
+            readonly: false,
             id: entries.len() as EntryId,
             path,
             name,

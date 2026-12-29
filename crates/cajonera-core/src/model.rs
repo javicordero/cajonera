@@ -60,6 +60,7 @@ pub struct FileEntry {
     pub name: OsString,
     pub kind: EntryKind,
     pub hidden: bool,
+    pub readonly: bool,
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
     pub mime: Option<MimeInfo>,

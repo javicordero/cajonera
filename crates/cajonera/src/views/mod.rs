@@ -298,6 +298,11 @@ pub mod icons {
         r#"<path d="M8 13V3M4 7l4-4 4 4" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
+        FILTER,
+        "filter",
+        r#"<path d="M1.8 2.5h12.4L9.4 8v4.3L6.6 14V8Z" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linejoin="round"/>"#
+    );
+    icon!(
         SORT,
         "sort",
         r#"<path d="M5.2 12.5V3.5M2.6 6.1L5.2 3.5l2.6 2.6M10.8 3.5v9M8.2 9.9l2.6 2.6 2.6-2.6" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#

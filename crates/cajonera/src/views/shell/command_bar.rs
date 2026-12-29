@@ -1,7 +1,7 @@
 //! The command bar directly beneath the toolbar:
-//! `+ New ⌄ | Cut Copy Paste Rename Share Trash | Sort ⌄ ••• ⌄` unless `[toolbar]` in the
+//! `+ New ⌄ | Cut Copy Paste Rename Share Trash | Sort ⌄ Filter ⌄ ••• ⌄` unless `[toolbar]` in the
 //! configuration says otherwise. What does not fit goes to the top of the `•••` menu,
-//! which is always there.
+//! which is always there. The active filters follow the buttons while there is room.
 //!
 //! Its buttons and menus come from the action catalog (`actions.rs`). Every one reuses
 //! the shell's existing `MenuCmd` dispatch and modal menu overlay, so keyboard
@@ -9,11 +9,13 @@
 //! across single and split panes.
 
 use super::actions::{self, Action, Context, Place};
+use super::filter_menu::{Chip, filter_chips};
 use super::keys::{activate_pane, file_view_key, open_command_menu, run_menu_cmd};
 use super::{Ink, MenuCmd, MenuItemView, MenuView, PaneView, glyph, icons, metrics, txt};
-use crate::i18n::t;
+use crate::i18n::{t, t_args};
 use crate::state::AppState;
-use crate::theme::{self, TYPE_BODY_MEDIUM};
+use crate::theme::{self, TYPE_BODY_MEDIUM, TYPE_SMALL};
+use crate::views::files::filter::FilterAction;
 use crate::views::toolbar::Room;
 use cajonera_core::config::toolbar::TOOLBAR_SEPARATOR;
 use rune::{El, Tx, el, row};
@@ -25,6 +27,8 @@ pub enum CommandMenu {
     New,
     /// `⇅ Sort ⌄`: sort key and direction.
     Sort,
+    /// `Filter ⌄`: criteria for the listing (`filter_menu.rs`).
+    Filter,
     /// `••• ⌄`: secondary selection and folder actions.
     More,
 }
@@ -74,10 +78,35 @@ pub(super) fn open_menu(s: &mut AppState, kind: CommandMenu, tx: &mut Tx) {
     };
     let context = Context::of_pane(s, pane.id);
     let style = Style::of_pane(s, pane, s.shell.narrow, s.appearance());
-    let menu = menu_model(kind, &context, &Buttons::of_pane(s, &context, style).hidden);
     let point = s.shell.overlays.menu_point;
+    if kind == CommandMenu::Filter {
+        let trigger = s.shell.overlays.menu_trigger.take().unwrap_or_default();
+        super::filter_menu::open_at(s, point, trigger, tx);
+        return;
+    }
+    let menu = menu_model(kind, &context, &Buttons::of_pane(s, &context, style).hidden);
     let trigger = s.shell.overlays.menu_trigger.take().unwrap_or_default();
     open_command_menu(s, menu, point, trigger, tx);
+}
+
+/// Open the filter menu from the keyboard, below its button when the bar shows it.
+pub(super) fn open_filter_menu(s: &mut AppState, tx: &mut Tx) {
+    let overlays = &s.shell.overlays;
+    if !super::filter_menu::available(s)
+        || overlays.name_dialog.is_some()
+        || overlays.confirm.is_some()
+    {
+        return;
+    }
+    let Some(pane) = s.active_pane_id() else {
+        return;
+    };
+    let key = format!("{}/{}", bar_key(s, pane.0), actions::FILTER.key);
+    tx.read_layout(key, |s: &mut AppState, rect, tx| {
+        let point = rect.map(|r| (r[0], r[1] + r[3] + 2.0));
+        let trigger = file_view_key(s);
+        super::filter_menu::open_at(s, point, trigger, tx);
+    });
 }
 
 /// How the buttons of one bar are drawn.
@@ -478,6 +507,152 @@ fn more_button(context: &Context, overflow: bool, prefix: &str, style: Style) ->
     button
 }
 
+const CHIP_H: f32 = 25.0;
+const CHIP_GAP: f32 = 5.0;
+const CHIP_PADDING: f32 = 9.0;
+const CHIP_INNER_GAP: f32 = 6.0;
+const CHIP_CLOSE: f32 = 12.0;
+const CHIP_DOT: f32 = 9.0;
+/// Longer names, which only tags have, end in an ellipsis.
+const CHIP_TEXT_MAX: f32 = 150.0;
+
+fn small_width(text: &str) -> f32 {
+    rune::text::measure(text, &[], TYPE_SMALL.rune(), None)
+        .0
+        .ceil()
+}
+
+fn chip_width(chip: &Chip) -> f32 {
+    let dot = if chip.dot.is_some() {
+        CHIP_DOT + CHIP_INNER_GAP
+    } else {
+        0.0
+    };
+    2.0 * CHIP_PADDING
+        + dot
+        + small_width(&chip.label).min(CHIP_TEXT_MAX)
+        + CHIP_INNER_GAP
+        + CHIP_CLOSE
+}
+
+/// A pill of the filters: what it holds goes between its paddings.
+fn pill(key: String, width: f32, label: String, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    row()
+        .key(key)
+        .w(width)
+        .min_w(width)
+        .h(CHIP_H)
+        .px(CHIP_PADDING)
+        .gap(CHIP_INNER_GAP)
+        .center_y()
+        .radius(theme::RADIUS_MD)
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .focusable(true)
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .cursor(rune::Cursor::Pointer)
+}
+
+/// The active filters that fit in `room`. The other ones are counted by a last pill,
+/// which opens the menu.
+fn filter_strip(s: &AppState, room: f32, prefix: &str, style: Style) -> Option<El> {
+    let pane = cajonera_core::PaneId(style.pane);
+    let chips = filter_chips(s.files.get(&pane)?, &s.tags.library);
+    let total = chips.len();
+    if total == 0 {
+        return None;
+    }
+    let p = style.appearance.palette();
+    let more_width = 2.0 * CHIP_PADDING + small_width(&format!("+{total}"));
+    let widths: Vec<f32> = chips.iter().map(chip_width).collect();
+    let used: f32 = widths.iter().map(|width| width + CHIP_GAP).sum();
+    let mut count = fitting(&widths, CHIP_GAP, room);
+    if count < total {
+        count = fitting(&widths, CHIP_GAP, room - more_width - CHIP_GAP);
+        if room < more_width + CHIP_GAP {
+            return None;
+        }
+    }
+    let mut strip = row().key("filters").h_full().center_y().gap(CHIP_GAP);
+    for (index, (chip, width)) in chips.into_iter().zip(widths).take(count).enumerate() {
+        let label = t_args("filter_row.remove", &[("name", chip.label.clone())]);
+        let mut pill = pill(
+            format!("{prefix}/filters/{index}"),
+            width,
+            label,
+            style.appearance,
+        )
+        .fill(p.accent_muted.ink())
+        .hover_fill(p.selection.ink());
+        if let Some(color) = chip.dot {
+            pill = pill.child(
+                el().size(CHIP_DOT, CHIP_DOT)
+                    .radius(CHIP_DOT / 2.0)
+                    .fill(color.ink())
+                    .border(1.0, p.border_subtle.ink())
+                    .a11y_hidden(),
+            );
+        }
+        let remove = chip.remove;
+        strip = strip.child(
+            pill.child(
+                txt(chip.label, TYPE_SMALL, p.text_primary.ink())
+                    .grow(1.0)
+                    .shrink()
+                    .truncate(),
+            )
+            .child(glyph(&icons::CLOSE, CHIP_CLOSE, p.accent.ink()))
+            .on_press(move |s: &mut AppState, _: &mut Tx| {
+                activate_pane(s, style.pane);
+                s.change_filter(remove.clone());
+            }),
+        );
+    }
+    if count < total {
+        let key = format!("{prefix}/filters/more");
+        strip = strip.child(
+            pill(
+                key.clone(),
+                more_width,
+                t("filter_menu.title"),
+                style.appearance,
+            )
+            .fill(p.accent_muted.ink())
+            .hover_fill(p.selection.ink())
+            .child(txt(
+                format!("+{}", total - count),
+                TYPE_SMALL,
+                p.text_primary.ink(),
+            ))
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                press(s, tx, style.pane, &key, actions::FILTER.command);
+            }),
+        );
+    } else if total > 1 {
+        let label = t("filter_row.clear");
+        let width = 2.0 * CHIP_PADDING + small_width(&label);
+        if used + width <= room {
+            strip = strip.child(
+                pill(
+                    format!("{prefix}/filters/clear"),
+                    width,
+                    label.clone(),
+                    style.appearance,
+                )
+                .hover_fill(p.surface_hover.ink())
+                .child(txt(label, TYPE_SMALL, p.text_secondary.ink()))
+                .on_press(move |s: &mut AppState, _: &mut Tx| {
+                    activate_pane(s, style.pane);
+                    s.change_filter(FilterAction::Clear);
+                }),
+            );
+        }
+    }
+    Some(strip)
+}
+
 /// Grid or list switch at the end of the bar in Bookmarks.
 fn bookmark_layouts(s: &AppState, appearance: theme::Appearance) -> El {
     use super::bookmarks::BookmarkLayout;
@@ -568,11 +743,29 @@ pub(super) fn view(
             }
         });
     let end = buttons.shown.len();
+    // What the buttons leave free. Unknown until the first layout.
+    let used: f32 = buttons
+        .shown
+        .iter()
+        .map(|item| match item {
+            Some(button) => button_width(button, &context, style),
+            None => SEPARATOR_W,
+        } + style.gap())
+        .sum();
+    let free = s
+        .command_bar_width
+        .get(&id)
+        .map(|room| room - used - more_width(style) - style.gap());
     for (index, item) in buttons.shown.into_iter().enumerate() {
         actions = actions.child(match item {
             Some(button) => action_button(button, &context, &prefix, style),
             None => separator(index),
         });
+    }
+    if context.filters > 0
+        && let Some(strip) = free.and_then(|free| filter_strip(s, free, &prefix, style))
+    {
+        actions = actions.child(strip);
     }
     actions = actions.child(more_button(
         &context,
@@ -644,6 +837,7 @@ mod tests {
 
     fn sample_entry(id: u32, name: &str, kind: EntryKind) -> FileEntry {
         FileEntry {
+            readonly: false,
             id,
             name: name.into(),
             path: PathBuf::from(format!("/tmp/{name}")),
@@ -741,6 +935,7 @@ mod tests {
                     "shell/chrome-top/command-bar/share",
                     "shell/chrome-top/command-bar/trash",
                     "shell/chrome-top/command-bar/sort",
+                    "shell/chrome-top/command-bar/filter",
                     "shell/chrome-top/command-bar/more",
                 ] {
                     assert!(rt.presented(key).is_some(), "missing {key}");
@@ -1004,6 +1199,207 @@ mod tests {
             let _ = rt.frame(0.0);
             assert_eq!(menu_keys(&rt)[0], "sort-name");
             assert!(rt.state.shell.overlays.menu_point.is_some());
+        });
+    }
+
+    /// An open folder with every kind of filter pill, one of them a tag.
+    fn filtered(width: f32) -> Runtime<AppState> {
+        let mut state = AppState::default();
+        state
+            .workspace
+            .open_tab(std::env::temp_dir(), cajonera_core::ViewMode::Details);
+        state.sync_shell();
+        let id = state.active_pane_id().unwrap();
+        let mut files = FilesPane::new(theme::Appearance::Dark);
+        let entry = sample_entry(1, "a.txt", EntryKind::File);
+        state.tags.library = cajonera_core::tags::TagLibrary::with_defaults();
+        state.tags.library.set_tag(&entry.path, "red", true);
+        files.set_entries(vec![entry, sample_entry(2, "b.txt", EntryKind::File)]);
+        state.files.insert(id, files);
+        for action in [
+            FilterAction::ToggleTag("red".into()),
+            FilterAction::ToggleExtension("txt".into()),
+            FilterAction::ToggleExtension("a-rather-long-extension".into()),
+        ] {
+            state.change_filter(action);
+        }
+        assert_eq!(state.files_pane().unwrap().entries().len(), 1);
+        runtime(state, width)
+    }
+
+    #[test]
+    fn filter_pills_stay_between_the_filter_button_and_more() {
+        on_big_stack(|| {
+            let mut rt = filtered(1800.0);
+            let pill = |n: usize| format!("{BAR}/filters/{n}");
+            let button = rect(&rt, &format!("{BAR}/filter"));
+            let first = rect(&rt, &pill(0));
+            assert!(first[0] >= button[0] + button[2]);
+            let clear = rect(&rt, &format!("{BAR}/filters/clear"));
+            let more = rect(&rt, &format!("{BAR}/more"));
+            assert!(clear[0] + clear[2] <= more[0]);
+            let bar = rect(&rt, BAR);
+            assert!(first[1] >= bar[1] && first[1] + first[3] <= bar[1] + bar[3]);
+            assert!(first[2] < 90.0, "as wide as its text: {first:?}");
+
+            rt.click(&pill(0));
+            let _ = rt.frame(1.0);
+            let left =
+                |rt: &Runtime<AppState>| rt.state.files_pane().unwrap().filters().active_count();
+            assert_eq!(left(&rt), 2, "the tag is gone");
+            assert_eq!(rt.state.files_pane().unwrap().entries().len(), 2);
+            rt.click(&format!("{BAR}/filters/clear"));
+            let _ = rt.frame(1.1);
+            assert_eq!(left(&rt), 0);
+            assert!(rt.presented(&pill(0)).is_none());
+        });
+    }
+
+    #[test]
+    fn filter_pills_without_room_are_counted() {
+        on_big_stack(|| {
+            for width in [420.0, 700.0, 900.0, 1100.0, 1180.0, 1300.0, 1450.0, 1600.0] {
+                let mut rt = filtered(width);
+                let more = rect(&rt, &format!("{BAR}/more"));
+                let end = ["toolbar/views", "toolbar/layouts", "toolbar/overflow"]
+                    .iter()
+                    .filter_map(|key| rt.presented(key))
+                    .map(|(rect, _)| rect[0])
+                    .fold(width, f32::min);
+                assert!(more[0] + more[2] <= end + 0.5, "More is cut at {width}");
+                let shown = (0..3)
+                    .filter(|n| rt.presented(&format!("{BAR}/filters/{n}")).is_some())
+                    .count();
+                let rest = format!("{BAR}/filters/more");
+                assert!(shown == 3 || shown == 0 || rt.presented(&rest).is_some());
+                if rt.presented(&rest).is_some() {
+                    rt.click(&rest);
+                    let _ = rt.frame(1.0);
+                    assert!(menu_keys(&rt).contains(&"nav.sidebar.tags".to_owned()));
+                }
+            }
+        });
+    }
+
+    /// The filter menu open from its shortcut, and a clock for the frames that follow.
+    fn filter_menu() -> (Runtime<AppState>, f64) {
+        let mut rt = filtered(1600.0);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command('l'),
+            mods: rune::Mods {
+                cmd: true,
+                ctrl: true,
+                shift: true,
+                ..rune::Mods::NONE
+            },
+        });
+        let mut now = 1.0;
+        frames(&mut rt, &mut now);
+        (rt, now)
+    }
+
+    fn frames(rt: &mut Runtime<AppState>, now: &mut f64) {
+        for _ in 0..3 {
+            *now += 0.1;
+            let _ = rt.frame(*now);
+        }
+    }
+
+    fn press(rt: &mut Runtime<AppState>, now: &mut f64, key: rune::Key) {
+        rt.key(rune::KeyEvent {
+            key,
+            mods: rune::Mods::NONE,
+        });
+        frames(rt, now);
+    }
+
+    /// Move the pointer over `key` and leave it there for `ms`.
+    fn rest_on(rt: &mut Runtime<AppState>, now: &mut f64, key: &str, ms: u64) {
+        let [x, y, w, h] = rect(rt, key);
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        frames(rt, now);
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        rt.update(|s, tx| {
+            super::super::floating_menu::poll(s, tx);
+        });
+        frames(rt, now);
+    }
+
+    fn filters(rt: &Runtime<AppState>) -> usize {
+        rt.state.files_pane().unwrap().filters().active_count()
+    }
+
+    #[test]
+    fn filter_submenus_open_beside_the_entry_under_the_pointer() {
+        on_big_stack(|| {
+            let (mut rt, mut now) = filter_menu();
+            let button = rect(&rt, &format!("{BAR}/filter"));
+            assert_eq!(rt.state.shell.overlays.menu_point.unwrap().0, button[0]);
+            assert!(rt.presented("overlay/submenu").is_none());
+
+            rest_on(&mut rt, &mut now, "menu/view.sort.type", 150);
+            let (menu, submenu) = (rect(&rt, "overlay/menu"), rect(&rt, "overlay/submenu"));
+            assert!(submenu[0] >= menu[0] + menu[2] - 8.0, "beside the menu");
+            let (parent, first) = (rect(&rt, "menu/view.sort.type"), rect(&rt, "menu/folders"));
+            assert!((parent[1] - first[1]).abs() <= 1.0, "{parent:?} {first:?}");
+
+            // Crossing another entry on the way to the submenu does not change it.
+            rest_on(&mut rt, &mut now, "menu/nav.sidebar.tags", 0);
+            rest_on(&mut rt, &mut now, "menu/images", 300);
+            assert!(rt.presented("menu/images").is_some());
+            // Resting there does.
+            rest_on(&mut rt, &mut now, "menu/nav.sidebar.tags", 300);
+            assert!(rt.presented("menu/images").is_none());
+
+            // Several tags can be chosen without opening the menu again.
+            for (key, active) in [("blue", 4), ("green", 5), ("blue", 4)] {
+                rt.click(&format!("menu/filter-tag-{key}"));
+                frames(&mut rt, &mut now);
+                assert_eq!(filters(&rt), active);
+                assert!(rt.presented("overlay/submenu").is_some());
+            }
+            let menu = rt.state.shell.overlays.menu.as_ref().unwrap();
+            let tags = menu.items.iter().find(|i| i.key == "nav.sidebar.tags");
+            assert_eq!(tags.unwrap().shortcut.as_deref(), Some("2"));
+
+            // An entry without a submenu closes the open one, and pressing it the menu.
+            rest_on(&mut rt, &mut now, "menu/filter-clear", 300);
+            assert!(rt.presented("overlay/submenu").is_none());
+            rt.click("menu/filter-clear");
+            frames(&mut rt, &mut now);
+            assert_eq!(filters(&rt), 0);
+            assert!(rt.presented("overlay/menu").is_none());
+        });
+    }
+
+    #[test]
+    fn filter_submenus_work_from_the_keyboard() {
+        use rune::Key;
+        on_big_stack(|| {
+            let (mut rt, mut now) = filter_menu();
+            press(&mut rt, &mut now, Key::Down);
+            press(&mut rt, &mut now, Key::Up);
+            press(&mut rt, &mut now, Key::Right);
+            assert!(rt.presented("overlay/submenu").is_some());
+            press(&mut rt, &mut now, Key::Down);
+            press(&mut rt, &mut now, Key::Down);
+            press(&mut rt, &mut now, Key::Enter);
+            assert_eq!(filters(&rt), 4, "images, after folders and executables");
+            press(&mut rt, &mut now, Key::Left);
+            assert!(rt.presented("overlay/submenu").is_none());
+            assert!(rt.presented("overlay/menu").is_some());
+
+            // The keyboard is back on its entry: the next one is the date.
+            press(&mut rt, &mut now, Key::Down);
+            press(&mut rt, &mut now, Key::Enter);
+            assert!(rt.presented("menu/date-Today").is_some());
+            press(&mut rt, &mut now, Key::Escape);
+            assert!(rt.presented("overlay/submenu").is_none());
+            assert!(rt.presented("overlay/menu").is_some());
+            press(&mut rt, &mut now, Key::Right);
+            press(&mut rt, &mut now, Key::Enter);
+            assert_eq!(filters(&rt), 5);
+            assert!(rt.presented("overlay/menu").is_none(), "only one date fits");
         });
     }
 

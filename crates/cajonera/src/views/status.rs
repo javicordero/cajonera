@@ -44,6 +44,8 @@ pub struct StatusView {
     pub items: u64,
     /// The active pane shows the home page: there are no items to count.
     pub home: bool,
+    /// Listing size before active filters.
+    pub unfiltered_items: Option<u64>,
     /// Results while a search replaces the listing.
     pub search_results: Option<u64>,
     /// Selected entries.
@@ -83,6 +85,7 @@ impl StatusView {
         Self {
             items: 12,
             home: false,
+            unfiltered_items: None,
             search_results: None,
             selected: 3,
             selected_size: 1_258_291,
@@ -114,7 +117,7 @@ impl StatusView {
 pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
 
-    let left_text = if m.selected > 0 {
+    let mut left_text = if m.selected > 0 {
         t_args(
             &plural_key("view.status.selected", m.selected),
             &[
@@ -129,6 +132,21 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
     } else {
         plural("view.status.items", m.items)
     };
+
+    if let Some(total) = m.unfiltered_items {
+        let visible = t_args(
+            "filter_row.visible",
+            &[
+                ("count", m.search_results.unwrap_or(m.items).to_string()),
+                ("total", total.to_string()),
+            ],
+        );
+        left_text = if m.selected > 0 {
+            format!("{visible}  ·  {left_text}")
+        } else {
+            visible
+        };
+    }
 
     let mut left = row().key("status/left").shrink().gap(8.0).center_y().child(
         txt(

@@ -225,14 +225,14 @@ pub fn toggle_tag_on_paths(s: &mut AppState, paths: &[PathBuf], tag_id: &str) {
         return;
     }
     s.tags.library.toggle_tag_batch(paths, tag_id);
-    persist_tags(s);
+    library_changed(s);
     rebuild_sections(s);
 }
 
 /// Create a new custom colored tag, persist, and rebuild sidebar sections.
 pub fn create_tag(s: &mut AppState, name: &str, color: &str) -> Option<String> {
     let id = s.tags.library.add_tag(name, color)?;
-    persist_tags(s);
+    library_changed(s);
     rebuild_sections(s);
     s.sync_shell();
     Some(id)
@@ -243,7 +243,7 @@ pub fn update_tag(s: &mut AppState, id: &str, name: &str, color: &str) -> bool {
     if !s.tags.library.update_tag(id, name, color) {
         return false;
     }
-    persist_tags(s);
+    library_changed(s);
     rebuild_sections(s);
     s.sync_shell();
     true
@@ -263,7 +263,7 @@ pub fn delete_tag(s: &mut AppState, id: &str) -> bool {
     if s.tags.settings.confirm_delete.as_deref() == Some(id) {
         s.tags.settings.confirm_delete = None;
     }
-    persist_tags(s);
+    library_changed(s);
     rebuild_sections(s);
     s.sync_shell();
     true
@@ -278,7 +278,7 @@ pub fn reset_defaults(s: &mut AppState) {
     {
         exit(s);
     }
-    persist_tags(s);
+    library_changed(s);
     rebuild_sections(s);
     s.sync_shell();
 }
@@ -290,7 +290,7 @@ pub fn paths_moved(s: &mut AppState, moves: &[(PathBuf, PathBuf)]) -> bool {
         changed |= s.tags.library.relocate_path(from, to);
     }
     if changed {
-        persist_tags(s);
+        library_changed(s);
         rebuild_sections(s);
     }
     changed
@@ -381,7 +381,9 @@ pub(super) fn clear_recents(s: &mut AppState) {
     }
 }
 
-fn persist_tags(s: &mut AppState) {
+/// Save the library and update the panes filtered by tag.
+fn library_changed(s: &mut AppState) {
+    s.refresh_tag_filters();
     if let Some(paths) = &s.paths {
         let store = TagStore::new(paths.tags_file());
         if let Err(err) = store.save(&s.tags.library) {

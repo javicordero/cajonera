@@ -271,6 +271,8 @@ fn set_row(s: &AppState, set: &DuplicateSet, first: bool, a: theme::Appearance) 
             .pixels_fit(pixels, SurfaceFit::Fit),
         None => {
             let entry = hit_entry(&SearchHit {
+                metadata: None,
+                hidden: false,
                 path: set
                     .copies
                     .first()

@@ -24,6 +24,7 @@
 pub mod columns;
 pub mod details;
 pub mod empty;
+pub mod filter;
 pub mod grid;
 pub mod kind;
 pub mod list;
@@ -793,6 +794,7 @@ pub struct FilesPane {
     appearance: Appearance,
     focused: bool,
     sort: SortSpec,
+    filters: filter::FilterSpec,
     filter: String,
     filter_lower: String,
     location: Option<PathBuf>,
@@ -849,6 +851,7 @@ fn entry_visible(
     lower: &str,
     omitted: &HashSet<PathBuf>,
     active_kind: Option<FileKind>,
+    filters: &filter::FilterSpec,
 ) -> bool {
     if omitted.contains(&entry.path) {
         return false;
@@ -858,7 +861,7 @@ fn entry_visible(
     {
         return false;
     }
-    matches_filter(entry, lower)
+    matches_filter(entry, lower) && filters.matches(entry)
 }
 
 impl FilesPane {
@@ -983,6 +986,7 @@ impl FilesPane {
         self.use_listing = true;
         self.entries.clear();
         self.omitted.clear();
+        self.filters = filter::FilterSpec::default();
         self.filter.clear();
         self.filter_lower.clear();
         self.files.selection.clear();
@@ -1046,6 +1050,7 @@ impl FilesPane {
                 if let Some(entry) = pending.get_mut(update.id as usize)
                     && entry.id == update.id
                 {
+                    entry.readonly = update.readonly;
                     entry.size = update.size;
                     entry.modified = update.modified;
                     entry.mime = update.mime;
@@ -1060,6 +1065,8 @@ impl FilesPane {
         self.files.selection.invalidate();
         self.files.visible_dirty = true;
         let mut mime_changed = false;
+        let mut membership_changed = false;
+        let check_membership = self.filters.depends_on_metadata();
         for update in updates {
             if let Some(entry) = self.listing.get_mut(update.id as usize)
                 && entry.id == update.id
@@ -1069,6 +1076,9 @@ impl FilesPane {
                 {
                     mime_changed = true;
                 }
+                let was_match =
+                    check_membership && !membership_changed && self.filters.matches(entry);
+                entry.readonly = update.readonly;
                 entry.size = update.size;
                 entry.modified = update.modified;
                 entry.mime = update.mime;
@@ -1076,6 +1086,9 @@ impl FilesPane {
                     entry.icon = icon;
                 }
                 entry.meta = update.meta;
+                if check_membership && !membership_changed {
+                    membership_changed = was_match != self.filters.matches(entry);
+                }
                 if !self.use_listing
                     && let Ok(i) = self.entries.binary_search_by_key(&entry.id, |e| e.id)
                 {
@@ -1088,9 +1101,10 @@ impl FilesPane {
                 || (self.files.mode == ViewMode::Grid && self.files.grid.group_by_kind))
         {
             self.files.entries_changed();
-            if self.active_kind().is_some() {
-                self.refilter();
-            }
+            membership_changed |= self.active_kind().is_some();
+        }
+        if membership_changed {
+            self.refilter();
         }
     }
 
@@ -1163,6 +1177,7 @@ impl FilesPane {
             appearance,
             focused: true,
             sort: SortSpec::default(),
+            filters: filter::FilterSpec::default(),
             filter: String::new(),
             filter_lower: String::new(),
             location: None,
@@ -1198,6 +1213,7 @@ impl FilesPane {
         self.files.grid.exit_kind();
         self.files.grid.reset_folds();
         self.files.photos.reset_for_directory();
+        self.filters = filter::FilterSpec::default();
         self.filter.clear();
         self.filter_lower.clear();
         self.omitted.clear();
@@ -1275,11 +1291,18 @@ impl FilesPane {
             return;
         }
         let active_kind = self.active_kind();
+        let matches = |e: &FileEntry| {
+            entry_visible(
+                e,
+                &self.filter_lower,
+                &self.omitted,
+                active_kind,
+                &self.filters,
+            )
+        };
         if self.files.grid.has_folds() {
             self.files.grid.project(
-                entries
-                    .iter()
-                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted, active_kind)),
+                entries.iter().filter(|e| matches(e)),
                 &mut self.entries,
                 true,
             );
@@ -1287,45 +1310,27 @@ impl FilesPane {
             self.files.visible_dirty = true;
             return;
         }
-        let filtered =
-            !self.filter_lower.is_empty() || !self.omitted.is_empty() || active_kind.is_some();
+        let filtered = !self.filters.is_empty()
+            || !self.filter_lower.is_empty()
+            || !self.omitted.is_empty()
+            || active_kind.is_some();
         if self.use_listing && filtered {
-            let gap = entries
-                .iter()
-                .position(|e| !entry_visible(e, &self.filter_lower, &self.omitted, active_kind));
+            let gap = entries.iter().position(|e| !matches(e));
             if let Some(gap) = gap {
                 let mut visible: Vec<FileEntry> = self
                     .listing
                     .iter()
-                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted, active_kind))
+                    .filter(|e| matches(e))
                     .cloned()
                     .collect();
-                visible.extend(
-                    entries[..gap]
-                        .iter()
-                        .filter(|e| {
-                            entry_visible(e, &self.filter_lower, &self.omitted, active_kind)
-                        })
-                        .cloned(),
-                );
-                visible.extend(
-                    entries[gap + 1..]
-                        .iter()
-                        .filter(|e| {
-                            entry_visible(e, &self.filter_lower, &self.omitted, active_kind)
-                        })
-                        .cloned(),
-                );
+                visible.extend(entries[..gap].iter().filter(|e| matches(e)).cloned());
+                visible.extend(entries[gap + 1..].iter().filter(|e| matches(e)).cloned());
                 self.use_listing = false;
                 self.entries = visible;
             }
         } else if !self.use_listing {
-            self.entries.extend(
-                entries
-                    .iter()
-                    .filter(|e| entry_visible(e, &self.filter_lower, &self.omitted, active_kind))
-                    .cloned(),
-            );
+            self.entries
+                .extend(entries.iter().filter(|e| matches(e)).cloned());
         }
         self.listing.extend(entries);
         self.files.visible_dirty = true;
@@ -1380,7 +1385,10 @@ impl FilesPane {
         }
         self.filter_lower = lower;
         self.files.visible_dirty = true;
-        if self.files.grid.reset_folds() || !self.omitted.is_empty() || self.active_kind().is_some()
+        if self.files.grid.reset_folds()
+            || !self.filters.is_empty()
+            || !self.omitted.is_empty()
+            || self.active_kind().is_some()
         {
             self.refilter();
             return;
@@ -1443,7 +1451,6 @@ impl FilesPane {
     }
 
     /// The current filter text.
-    #[cfg(test)]
     pub fn filter(&self) -> &str {
         &self.filter
     }
@@ -1717,7 +1724,7 @@ impl FilesPane {
             self.files.grid.project(
                 self.listing
                     .iter()
-                    .filter(|e| entry_visible(e, filter, omitted, active_kind)),
+                    .filter(|e| entry_visible(e, filter, omitted, active_kind, &self.filters)),
                 &mut self.entries,
                 false,
             );
@@ -1730,7 +1737,7 @@ impl FilesPane {
         }
         let gap = self.listing[matched..]
             .iter()
-            .position(|e| !entry_visible(e, filter, omitted, active_kind))
+            .position(|e| !entry_visible(e, filter, omitted, active_kind, &self.filters))
             .map(|offset| matched + offset);
         let Some(gap) = gap else {
             if !self.use_listing {
@@ -1745,7 +1752,7 @@ impl FilesPane {
         visible.extend(
             self.listing[gap + 1..]
                 .iter()
-                .filter(|e| entry_visible(e, filter, &self.omitted, active_kind))
+                .filter(|e| entry_visible(e, filter, &self.omitted, active_kind, &self.filters))
                 .cloned(),
         );
         if self.use_listing || rows_delta(&self.entries, &visible) == RowsDelta::Rekeyed {
@@ -2650,6 +2657,7 @@ mod tests {
             name: name.into(),
             kind: EntryKind::File,
             hidden: false,
+            readonly: false,
             size: Some(u64::from(i) * 10),
             modified: None,
             mime: None,
@@ -3484,6 +3492,7 @@ mod tests {
             name: name.into(),
             kind,
             hidden: false,
+            readonly: false,
             size: Some(256),
             modified: None,
             mime: mime.map(|m| cajonera_core::MimeInfo {
@@ -3635,6 +3644,7 @@ mod tests {
         // Metadata batch reveals that `mystery` is actually a PNG (magic sniff):
         // it enters the active Images slice automatically.
         pane.update_metadata(vec![cajonera_core::MetaUpdate {
+            readonly: false,
             id: 1,
             size: Some(512),
             modified: None,

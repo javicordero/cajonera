@@ -11,7 +11,9 @@ use super::tr;
 use crate::theme::{Color, Palette};
 
 /// Virtual category bucket for loose files in Icons view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum FileKind {
     /// Raster and vector images.
     Images,
@@ -404,6 +406,7 @@ mod tests {
             name: name.into(),
             kind: EntryKind::File,
             hidden: false,
+            readonly: false,
             size: Some(128),
             modified: None,
             mime: mime.map(|m| MimeInfo {

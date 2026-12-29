@@ -436,6 +436,7 @@ mod tests {
                 EntryKind::File
             },
             hidden: false,
+            readonly: false,
             size: Some(u64::from(i) * 10),
             modified: None,
             mime: None,

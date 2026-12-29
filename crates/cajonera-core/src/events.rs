@@ -85,6 +85,7 @@ pub enum FsEvent {
 /// Metadata filled in after the initial listing.
 #[derive(Clone, Debug)]
 pub struct MetaUpdate {
+    pub readonly: bool,
     pub id: EntryId,
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
@@ -242,6 +243,8 @@ impl Default for SearchQuery {
 
 #[derive(Clone, Debug)]
 pub struct SearchHit {
+    pub hidden: bool,
+    pub metadata: Option<MetaUpdate>,
     pub path: PathBuf,
     pub name: OsString,
     pub kind: EntryKind,

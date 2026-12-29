@@ -74,6 +74,7 @@ impl PaneView {
 /// What a context-menu entry does when pressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MenuCmd {
+    Filter(filter_menu::FilterCommand),
     /// Informational entry only.
     #[default]
     None,
@@ -307,6 +308,10 @@ pub struct MenuItemView {
     pub arg: Option<String>,
     /// Optional hex color (`#RRGGBB`) rendered as a small dot beside the label.
     pub color_dot: Option<String>,
+    /// Entries that open beside this one, which then has no action of its own.
+    pub submenu: Option<Box<MenuView>>,
+    /// Pressing it leaves the menu open, to choose several.
+    pub keep_open: bool,
 }
 
 pub(super) fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
@@ -327,7 +332,7 @@ impl MenuView {
     pub(super) fn has_leading_marks(&self) -> bool {
         self.items
             .iter()
-            .any(|item| item.checked || overlays::menu_icon(&item.key).is_some())
+            .any(|item| item.checked || item.keep_open || overlays::menu_icon(&item.key).is_some())
     }
 }
 
@@ -363,6 +368,12 @@ impl MenuItemView {
     /// Attach a color swatch dot (`#RRGGBB`) to this menu item.
     pub fn color_dot(mut self, hex: impl Into<String>) -> Self {
         self.color_dot = Some(hex.into());
+        self
+    }
+
+    /// The same item opening `menu` beside it.
+    pub fn submenu(mut self, menu: MenuView) -> Self {
+        self.submenu = Some(Box::new(menu));
         self
     }
 
@@ -403,6 +414,7 @@ pub struct DialogView {
 /// What the name-entry dialog will do with the typed name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum NameKind {
+    Filter(&'static str, Vec<String>, bool),
     /// Create a folder in the active pane.
     #[default]
     NewFolder,
@@ -463,6 +475,7 @@ impl NameDialog {
     /// Title of the dialog in the current catalog.
     pub fn title(&self) -> String {
         match self.kind {
+            NameKind::Filter(mode, ..) => filter_dialog::title(mode),
             NameKind::NewFolder => t("ops.new_folder"),
             NameKind::NewFile => t("ops.new_file"),
             NameKind::Rename(_) => t("dialog.rename.title"),
@@ -575,6 +588,10 @@ pub struct OverlayView {
     pub menu_search: Option<menu_search::MenuSearch>,
     /// Bumped by [`Self::open_menu`], so a menu's popup is never confused with the next one.
     pub menu_serial: u64,
+    /// Bumped by [`Self::refresh_menu`], for the popup to show the new entries.
+    pub menu_version: u64,
+    /// Submenu of the open menu.
+    pub submenu: submenu::Submenu,
     /// Where the context menu was requested (window points); None anchors it top right.
     pub menu_point: Option<(f32, f32)>,
     /// Key of the control that opened the context menu (focus returns to it when it closes).
@@ -619,8 +636,17 @@ impl OverlayView {
         self.menu = Some(menu);
         self.menu_search = None;
         self.menu_serial = self.menu_serial.wrapping_add(1);
+        self.submenu = submenu::Submenu::default();
         self.menu_point = point;
         self.menu_trigger = trigger;
+    }
+
+    /// Replace the entries of the open menu, leaving it and its submenu where they are.
+    pub(super) fn refresh_menu(&mut self, menu: MenuView) {
+        if self.menu.is_some() {
+            self.menu = Some(menu);
+            self.menu_version = self.menu_version.wrapping_add(1);
+        }
     }
 }
 
@@ -872,6 +898,9 @@ pub mod clean;
 mod command_bar;
 pub(crate) mod devices;
 mod drawer;
+mod filter_dialog;
+mod filter_menu;
+pub(crate) use filter_menu::preview as filter_menu_preview;
 pub mod floating_menu;
 pub(crate) mod home;
 pub(crate) mod icon_overrides;
@@ -881,6 +910,7 @@ mod layout;
 pub(crate) mod menu_search;
 pub mod network_connect;
 mod overlays;
+pub(crate) use overlays::hit_entry;
 pub(crate) use overlays::rename_editor;
 mod path;
 pub mod preferences;
@@ -888,6 +918,7 @@ pub(crate) mod properties;
 pub(crate) mod quick_open;
 pub(crate) mod sidebar_properties;
 pub(crate) mod sidebar_sections;
+mod submenu;
 pub(crate) mod tags;
 pub(crate) mod toolbar_editor;
 pub mod trash;
@@ -1510,6 +1541,7 @@ mod tests {
             state.files_pane_mut().change_directory(
                 root.clone(),
                 vec![FileEntry {
+                    readonly: false,
                     id: 1,
                     path: root.join("src"),
                     name: "src".into(),
@@ -1573,6 +1605,7 @@ mod tests {
 
     fn entry(id: u32, path: PathBuf) -> cajonera_core::FileEntry {
         cajonera_core::FileEntry {
+            readonly: false,
             id,
             name: path.file_name().unwrap_or_default().to_os_string(),
             path,
@@ -1887,12 +1920,16 @@ mod tests {
                 root.clone(),
                 vec![
                     cajonera_core::SearchHit {
+                        metadata: None,
+                        hidden: false,
                         path: root.join("docs").join("a.txt"),
                         name: "a.txt".into(),
                         kind: cajonera_core::EntryKind::File,
                         score: 1,
                     },
                     cajonera_core::SearchHit {
+                        metadata: None,
+                        hidden: false,
                         path: root.join("b.txt"),
                         name: "b.txt".into(),
                         kind: cajonera_core::EntryKind::File,
@@ -1966,6 +2003,8 @@ mod tests {
                 "docs".into(),
                 root.clone(),
                 vec![cajonera_core::SearchHit {
+                    metadata: None,
+                    hidden: false,
                     path: root.join("docs"),
                     name: "docs".into(),
                     kind: cajonera_core::EntryKind::Dir,
@@ -2027,6 +2066,8 @@ mod tests {
                 PathBuf::from("C:/root"),
                 (0..2000)
                     .map(|i| cajonera_core::SearchHit {
+                        metadata: None,
+                        hidden: false,
                         path: PathBuf::from(format!("C:/root/dir/file-{i}.txt")),
                         name: format!("file-{i}.txt").into(),
                         kind: cajonera_core::EntryKind::File,
@@ -2102,18 +2143,24 @@ mod tests {
                 root.clone(),
                 vec![
                     SearchHit {
+                        metadata: None,
+                        hidden: false,
                         path: doc_path.clone(),
                         name: "item.pdf".into(),
                         kind: EntryKind::File,
                         score: 30,
                     },
                     SearchHit {
+                        metadata: None,
+                        hidden: false,
                         path: img_path.clone(),
                         name: "item.png".into(),
                         kind: EntryKind::File,
                         score: 40,
                     },
                     SearchHit {
+                        metadata: None,
+                        hidden: false,
                         path: folder_path.clone(),
                         name: "item-folder".into(),
                         kind: EntryKind::Dir,
@@ -3568,6 +3615,7 @@ mod tests {
 
     fn dir_entry(id: u32, path: PathBuf) -> cajonera_core::FileEntry {
         cajonera_core::FileEntry {
+            readonly: false,
             kind: cajonera_core::EntryKind::Dir,
             size: None,
             ..entry(id, path)

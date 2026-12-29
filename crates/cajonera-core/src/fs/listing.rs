@@ -111,6 +111,11 @@ pub fn stream_directory(
 
         let name = dir_entry.file_name();
         let hidden = is_hidden_name(&name);
+        #[cfg(windows)]
+        let hidden = hidden
+            || dir_entry
+                .metadata()
+                .is_ok_and(|m| super::entry::hidden_attribute(&m));
         if hidden && !options.show_hidden {
             filtered = true;
             continue;
@@ -134,6 +139,7 @@ pub fn stream_directory(
             name,
             kind,
             hidden,
+            readonly: false,
             size: None,
             modified: None,
             mime: None,

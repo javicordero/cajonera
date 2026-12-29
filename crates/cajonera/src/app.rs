@@ -158,6 +158,7 @@ mod tests {
             state.sync_shell();
             let entries: Vec<FileEntry> = (0..8)
                 .map(|i| FileEntry {
+                    readonly: false,
                     id: i as u32 + 1,
                     path: root.join(format!("f{i}")),
                     name: format!("f{i}").into(),
@@ -216,6 +217,7 @@ mod tests {
             state.sync_shell();
             state.set_icon_size(64);
             let entries = vec![FileEntry {
+                readonly: false,
                 id: 1,
                 path: root.join("song.mp3"),
                 name: "song.mp3".into(),

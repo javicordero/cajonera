@@ -394,6 +394,8 @@ mod tests {
             .map(|n| n.to_os_string())
             .unwrap_or_default();
         SearchHit {
+            metadata: None,
+            hidden: false,
             path,
             name,
             kind,

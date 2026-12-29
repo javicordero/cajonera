@@ -516,6 +516,14 @@ pub(super) fn name_dialog_overlay(
         .unwrap_or(look.accent);
 
     let mut input = name_field(dialog, appearance);
+    if let NameKind::Filter(mode, ..) = dialog.kind {
+        let hint = match mode {
+            "date" => "2026-01-01 .. 2026-01-31".to_owned(),
+            "size" => "1 MiB .. 100 MiB".to_owned(),
+            _ => t("range.name"),
+        };
+        input = input.placeholder(hint, look.muted);
+    }
     if is_section {
         input = input.placeholder(t("sidebar.section_name_placeholder"), look.muted);
     }
@@ -566,6 +574,41 @@ pub(super) fn name_dialog_overlay(
             .child(section_icon_picker(look, selected_icon))
             .child(section_color_picker(look, selected_color));
     } else {
+        if let NameKind::Filter(mode, names, error) = &dialog.kind {
+            if !names.is_empty() && *mode == "load" {
+                let mut list = col()
+                    .key("filter/presets")
+                    .w_full()
+                    .h((names.len() as f32 * 40.).min(240.))
+                    .gap(4.)
+                    .scroll(rune::ScrollSpec::default());
+                for name in names {
+                    let load = name.clone();
+                    let remove = name.clone();
+                    list = list.child(
+                        row()
+                            .gap(6.)
+                            .w_full()
+                            .child(
+                                text_button(name.clone(), appearance, false, move |s, tx| {
+                                    filter_dialog::commit(s, "load", &load, tx)
+                                })
+                                .grow(1.),
+                            )
+                            .child(text_button(
+                                t("range.delete"),
+                                appearance,
+                                false,
+                                move |s, tx| filter_dialog::commit(s, "delete", &remove, tx),
+                            )),
+                    );
+                }
+                body = body.child(list);
+            }
+            if *error {
+                body = body.child(txt(t("range.error"), TYPE_BODY, p.text_primary.ink()));
+            }
+        }
         body = body.child(input_box);
     }
 
@@ -1220,7 +1263,7 @@ fn parent_relative(root: &std::path::Path, hit: &cajonera_core::SearchHit) -> Op
 /// A hit seen as a listing entry, so result rows reuse the main view's
 /// themed/thumbnail/placeholder icon logic. The MIME type is guessed from
 /// the path extension, mirroring how core metadata builds it.
-pub(super) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
+pub(crate) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEntry {
     let mime_text = match hit.kind {
         cajonera_core::EntryKind::Dir => Some("inode/directory".to_owned()),
         cajonera_core::EntryKind::Symlink => Some("inode/symlink".to_owned()),
@@ -1230,13 +1273,14 @@ pub(super) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEn
         cajonera_core::EntryKind::Other => None,
     };
     cajonera_core::FileEntry {
+        readonly: hit.metadata.as_ref().is_some_and(|m| m.readonly),
         id: 0,
         path: hit.path.clone(),
         name: hit.name.clone(),
         kind: hit.kind,
-        hidden: hit.name.to_string_lossy().starts_with('.'),
-        size: None,
-        modified: None,
+        hidden: hit.hidden,
+        size: hit.metadata.as_ref().and_then(|m| m.size),
+        modified: hit.metadata.as_ref().and_then(|m| m.modified),
         mime: mime_text.map(|text| cajonera_core::MimeInfo {
             mime: text,
             source: cajonera_core::MimeSource::Extension,
@@ -1350,11 +1394,13 @@ fn menu_items_max_h(menu: &MenuView, window_height: f32) -> f32 {
 pub(super) fn context_menu(
     menu: &MenuView,
     search: Option<&super::menu_search::MenuSearch>,
+    submenu: Option<super::submenu::Open>,
     point: Option<(f32, f32)>,
     trigger: Option<&str>,
     window_height: f32,
     appearance: theme::Appearance,
 ) -> El {
+    let has_submenus = menu.has_submenus();
     let surface = match search {
         Some(search) => super::menu_search::in_window(menu, search, window_height, appearance),
         None => {
@@ -1364,6 +1410,11 @@ pub(super) fn context_menu(
                 if item.separator {
                     return row;
                 }
+                let row = if has_submenus {
+                    super::submenu::window_entry(row, item, index, submenu, appearance)
+                } else {
+                    row
+                };
                 // Closes first: an action may open a dialog in the same change, and
                 // that dialog (not the menu trigger) keeps focus. The anchor is
                 // kept for a follow-up submenu (Open with).
@@ -1371,6 +1422,8 @@ pub(super) fn context_menu(
                     super::menu_search::run(s, index, tx);
                 })
             })
+            // Up/Down, Home/End and type-ahead, as in the native popup.
+            .focus_group()
         }
     };
     let mut m = surface
@@ -1406,11 +1459,21 @@ pub(super) const MENU_ITEM_PAD: f32 = 10.0;
 /// Item padding at the end edge: wider than the 10pt scroll bar strip, so the bar
 /// never covers a shortcut.
 pub(super) const MENU_ITEM_PAD_END: f32 = 12.0;
+/// Mark of an entry with a submenu.
+const MENU_CHEVRON_W: f32 = 11.0;
 /// Leading slot for the check mark, only in menus with a checked item.
 const MENU_LEADING_W: f32 = 15.0;
 
 pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
     Some(match key {
+        "view.sort.type" => &icons::FOLDER,
+        "view.sort.modified" => &icons::CLOCK,
+        "view.sort.size" => &icons::DRIVE,
+        "dialog.properties.attributes" => &icons::STATUS_INFO,
+        "nav.sidebar.tags" => &icons::TAG,
+        "dialog.properties.extension" => &icons::DOCUMENT,
+        "filter-saved" => &icons::BOOKMARK,
+        "filter-clear" => &icons::CLOSE,
         "open" | "open-with" => &icons::EXTERNAL_LINK,
         "new-folder" => &icons::FOLDER,
         "new-file" => &icons::DOCUMENT,
@@ -1440,9 +1503,47 @@ pub(super) fn menu_surface(
     max_h: Option<f32>,
     item: impl Fn(usize, &MenuItemView) -> El,
 ) -> El {
+    surface("overlay/menu", menu, appearance, max_h, item)
+        .focusable(true)
+        .autofocus()
+        // Drawn outside the border, it would show at the corners of the native popup.
+        .no_focus_ring()
+}
+
+/// [`menu_surface`] of a submenu, which leaves the focus in its menu.
+pub(super) fn submenu_surface(
+    menu: &MenuView,
+    appearance: theme::Appearance,
+    max_h: Option<f32>,
+    item: impl Fn(usize, &MenuItemView) -> El,
+) -> El {
+    surface(
+        "overlay/submenu",
+        menu,
+        appearance,
+        max_h,
+        |index, entry| {
+            let row = item(index, entry);
+            if entry.separator {
+                // The menu has separators with the same index.
+                row.key(format!("submenu/separator-{index}"))
+            } else {
+                row
+            }
+        },
+    )
+}
+
+fn surface(
+    key: &str,
+    menu: &MenuView,
+    appearance: theme::Appearance,
+    max_h: Option<f32>,
+    item: impl Fn(usize, &MenuItemView) -> El,
+) -> El {
     let p = appearance.palette();
     let mut m = col()
-        .key("overlay/menu")
+        .key(key.to_owned())
         // Content-sized (at least 252pt): the widest
         // label+shortcut row decides, so no item clips its shortcut.
         .min_w(MENU_MIN_W)
@@ -1450,8 +1551,6 @@ pub(super) fn menu_surface(
         .radius(theme::RADIUS_LG)
         .fill(p.surface_overlay.ink())
         .border(1.0, p.border.ink())
-        .focusable(true)
-        .autofocus()
         .role("menu");
     if let Some(title) = &menu.title {
         m = m.child(
@@ -1462,7 +1561,7 @@ pub(super) fn menu_surface(
     }
     // Keep the scroll area strictly inside the opaque menu surface so the
     // scrollbar wrapper never makes the outer popup background transparent.
-    let mut items = col().key("overlay/menu/items").gap(MENU_GAP);
+    let mut items = col().key(format!("{key}/items")).gap(MENU_GAP);
     items = match max_h {
         Some(max_h) => items.max_h(max_h).shrink().min_h(0.0),
         None => items.w_full().grow(1.0).min_h(0.0),
@@ -1509,6 +1608,9 @@ pub(super) fn menu_size(menu: &MenuView) -> (f32, f32) {
             + MENU_ITEM_PAD_END;
         if let Some(shortcut) = &item.shortcut {
             row += MENU_ITEM_PAD + width_of(shortcut, TYPE_SMALL.rune().mono());
+        }
+        if item.submenu.is_some() {
+            row += MENU_ITEM_PAD + MENU_CHEVRON_W;
         }
         width = width.max(row);
     }
@@ -1604,6 +1706,13 @@ pub(super) fn menu_row(
     row = row.child(label.grow(1.0).shrink().truncate());
     if let Some(shortcut) = &item.shortcut {
         row = row.child(mono(shortcut.clone(), TYPE_SMALL, p.text_muted.ink()));
+    }
+    if item.submenu.is_some() {
+        row = row.child(super::glyph(
+            &icons::CHEVRON_RIGHT,
+            MENU_CHEVRON_W,
+            p.text_muted.ink(),
+        ));
     }
     row
 }

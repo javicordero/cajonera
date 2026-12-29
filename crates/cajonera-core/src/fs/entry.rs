@@ -10,9 +10,15 @@ use crate::model::EntryKind;
 
 /// Hidden by name: a leading dot (the Unix convention, also honored on Windows).
 ///
-/// The Windows `FILE_ATTRIBUTE_HIDDEN` check is added later by the platform module.
+/// Windows callers also check the hidden file attribute.
 pub fn is_hidden_name(name: &OsStr) -> bool {
     name.as_encoded_bytes().first() == Some(&b'.')
+}
+
+#[cfg(windows)]
+pub(crate) fn hidden_attribute(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    metadata.file_attributes() & 0x2 != 0
 }
 
 /// Classify a `read_dir`/`metadata` file type. Symlinks stay [`EntryKind::Symlink`]:

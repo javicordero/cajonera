@@ -77,7 +77,6 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     let lift_chrome = m.panes.len() == 1;
     if lift_chrome && let Some(pane) = m.panes.first() {
         let id = pane.id;
-        let searching = pane.active && s.search.is_some();
         let mut chrome_top = col()
             .key("shell/chrome-top")
             .w_full()
@@ -94,9 +93,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
                 s.pane_room.get(&id).copied().unwrap_or_default(),
                 appearance,
             ));
-        if !searching {
-            chrome_top = chrome_top.child(command_bar::view(s, pane, appearance, m.narrow, true));
-        }
+        chrome_top = chrome_top.child(command_bar::view(s, pane, appearance, m.narrow, true));
         root = root.child(chrome_top);
     }
 
@@ -133,6 +130,12 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if let Some(files) = s.files_pane() {
         let summary = files.summary();
         status.items = files.entries().len() as u64;
+        if !files.filters().is_empty() || (s.search.is_none() && !files.filter().is_empty()) {
+            status.unfiltered_items = Some(match &s.search {
+                Some(search) => search.total_hits() as u64,
+                None => files.unfiltered_count() as u64,
+            });
+        }
         status.selected = summary.count;
         status.selected_size = summary.size;
     }
@@ -229,11 +232,20 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         root = root.child(context_menu(
             menu,
             m.overlays.menu_search.as_ref(),
+            m.overlays.submenu.open,
             m.overlays.menu_point,
             m.overlays.menu_trigger.as_deref(),
             s.window_size.get().1,
             appearance,
         ));
+        if let Some(submenu) = super::submenu::in_window(
+            menu,
+            m.overlays.submenu.open,
+            s.window_size.get().1,
+            appearance,
+        ) {
+            root = root.child(submenu);
+        }
     } else if let (Some(menu), Some(search)) = (&m.overlays.menu, &m.overlays.menu_search) {
         root = root.child(super::menu_search::catcher(
             menu,
@@ -558,7 +570,6 @@ pub(super) fn pane_view(
     // (the inspector can shrink it faster than its fixed-width search field)
     // must never paint over the neighbouring divider or inspector panel.
     let is_swap_target = s.drag_pane_hover == Some(cajonera_core::PaneId(id));
-    let searching = pane.active && s.search.is_some();
     let mut view = col()
         .key(format!("pane/{}", pane.id))
         .grow(1.0)
@@ -615,7 +626,7 @@ pub(super) fn pane_view(
             // which would drop the element under the pointer mid-gesture. A
             // primary press there waits for the release (or becomes a drag).
             let top_chrome = if show_chrome {
-                metrics::TOOLBAR + if searching { 0.0 } else { metrics::COMMAND_BAR }
+                metrics::TOOLBAR + metrics::COMMAND_BAR
             } else {
                 0.0
             };
@@ -652,9 +663,7 @@ pub(super) fn pane_view(
             s.pane_room.get(&id).copied().unwrap_or_default(),
             appearance,
         ));
-        if !searching {
-            view = view.child(command_bar::view(s, pane, appearance, narrow, false));
-        }
+        view = view.child(command_bar::view(s, pane, appearance, narrow, false));
     }
     let content = pane_content(s, pane, appearance, narrow);
     let content = if pane.active {

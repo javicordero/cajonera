@@ -685,3 +685,28 @@ fn cancellation_during_delivery_is_preserved_when_receiver_closes() {
     assert!(summary.cancelled && summary.receiver_closed);
     assert_eq!(summary.delivered, 0);
 }
+
+#[test]
+fn ui_hits_carry_filter_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    write_file(dir.path(), "sub/.notes.txt");
+    let path = dir.path().join("sub/.notes.txt");
+    let permissions = fs::metadata(&path).unwrap().permissions();
+    let mut readonly = permissions.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&path, readonly).unwrap();
+    let mut options = opts(dir.path(), "notes");
+    options.show_hidden = true;
+    let mut hits = Vec::new();
+    SearchJob::new(options).unwrap().run_ui(|batch| {
+        hits.extend(batch);
+        true
+    });
+    fs::set_permissions(&path, permissions).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].hidden);
+    let meta = hits[0].metadata.as_ref().unwrap();
+    assert!(meta.readonly);
+    assert_eq!(meta.size, Some(1));
+    assert!(meta.modified.is_some());
+}

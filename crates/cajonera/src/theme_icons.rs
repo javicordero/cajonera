@@ -174,6 +174,7 @@ mod imp {
 
         fn entry(icon: &str, mime: Option<&str>, name: &str) -> FileEntry {
             FileEntry {
+                readonly: false,
                 id: 1,
                 path: PathBuf::from(name),
                 name: name.into(),

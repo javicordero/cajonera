@@ -297,6 +297,7 @@ mod tests {
             name: OsString::from(name),
             kind,
             hidden: false,
+            readonly: false,
             size,
             modified: modified.map(|secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
             mime: mime.map(|mime| MimeInfo {

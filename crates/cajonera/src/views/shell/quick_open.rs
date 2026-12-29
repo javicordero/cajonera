@@ -981,6 +981,7 @@ fn global_hit_entry(hit: &GlobalHit) -> FileEntry {
         name: hit.name.clone(),
         kind: hit.kind,
         hidden: hit.name.to_string_lossy().starts_with('.'),
+        readonly: false,
         size: None,
         modified: None,
         mime: mime_text.map(|text| MimeInfo {

@@ -639,6 +639,7 @@ pub(super) fn run_menu_cmd_on(
     tx: &mut Tx,
 ) {
     match cmd {
+        MenuCmd::Filter(command) => command.run(s, arg, tx),
         MenuCmd::None => {}
         MenuCmd::Open => {
             // Every selected entry opens: the first folder navigates the
@@ -1354,6 +1355,10 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         return;
     };
     let name = dialog.text.text.trim().to_owned();
+    if let NameKind::Filter(mode, ..) = dialog.kind {
+        super::filter_dialog::commit(s, mode, &name, tx);
+        return;
+    }
     if let NameKind::RenameSidebarAlias(path) = dialog.kind {
         super::sidebar_sections::set_alias(s, &path, (!name.is_empty()).then_some(name.as_str()));
         s.shell.overlays.name_dialog = None;
@@ -1418,6 +1423,7 @@ pub(super) fn commit_name_dialog(s: &mut AppState, tx: &mut Tx) {
         }
         NameKind::NewSidebarSection
         | NameKind::RenameSidebarSection(_)
+        | NameKind::Filter(..)
         | NameKind::RenameSidebarAlias(_) => unreachable!(),
     }
     s.shell.overlays.name_dialog = None;
@@ -1910,6 +1916,7 @@ fn run_shortcut_action(
         SA::Redo => undo::run(state, UndoDirection::Redo),
         SA::UndoHistory => undo::open(state, tx),
         SA::OpenTrash => trash::open(state),
+        SA::FilterMenu => super::command_bar::open_filter_menu(state, tx),
         SA::ToggleHidden => state.toggle_show_hidden(),
         SA::ToggleSidebar => state.toggle_sidebar(),
         SA::TogglePreview => {

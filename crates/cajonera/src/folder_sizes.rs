@@ -577,6 +577,7 @@ mod tests {
         files.change_directory(
             root.path().to_path_buf(),
             vec![FileEntry {
+                readonly: false,
                 id: 0,
                 path: sub.clone(),
                 name: "child".into(),
@@ -647,6 +648,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(id, path)| FileEntry {
+                    readonly: false,
                     id: id as _,
                     path: path.clone(),
                     name: path.file_name().unwrap().to_owned(),

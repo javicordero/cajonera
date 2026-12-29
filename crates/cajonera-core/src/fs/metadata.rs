@@ -53,6 +53,7 @@ fn fill_metadata_inner(
                 modified: metadata.modified().ok(),
                 icon: icon_name(path, &mime),
                 mime,
+                readonly: metadata.permissions().readonly(),
                 meta: MetaState::Ready,
             };
             (update, None)
@@ -65,6 +66,7 @@ fn fill_metadata_inner(
                 modified: None,
                 icon: icon_name(path, &mime),
                 mime,
+                readonly: false,
                 meta: MetaState::Failed,
             };
             let error = EntryError {

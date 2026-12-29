@@ -8,7 +8,7 @@
 //! All stores take an explicit path and write atomically via
 //! [`crate::config::atomic_write`], so tests never touch real user directories.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -121,6 +121,25 @@ impl TagLibrary {
             return Vec::new();
         };
         ids.iter().filter_map(|id| self.tag(id)).collect()
+    }
+
+    /// The assignments of paths that carry any of `ids`, without tag definitions. A
+    /// view keeps this small copy to filter its entries with [`Self::is_tagged`].
+    pub fn assigned_to(&self, ids: &BTreeSet<String>) -> Self {
+        Self {
+            tags: Vec::new(),
+            assignments: self
+                .assignments
+                .iter()
+                .filter(|(_, assigned)| assigned.iter().any(|id| ids.contains(id)))
+                .map(|(path, assigned)| (path.clone(), assigned.clone()))
+                .collect(),
+        }
+    }
+
+    /// Whether `path` has any assignment.
+    pub fn is_tagged(&self, path: &Path) -> bool {
+        self.find_assignment_key(path).is_some()
     }
 
     /// Whether `path` currently has `tag_id` assigned.

@@ -355,6 +355,7 @@ pub enum ShortcutAction {
     OpenTrash,
 
     // View & Interface
+    FilterMenu,
     ToggleHidden,
     ToggleSidebar,
     TogglePreview,
@@ -666,6 +667,14 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
         true,
     ),
     // View & Interface
+    def(
+        ShortcutAction::FilterMenu,
+        "filter_menu.title",
+        ShortcutGroup::View,
+        KeyMods::CTRL_SHIFT,
+        KeyCode::Char('l'),
+        false,
+    ),
     #[cfg(target_os = "macos")]
     def(
         ShortcutAction::ToggleHidden,

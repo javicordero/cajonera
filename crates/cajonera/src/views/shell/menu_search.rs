@@ -820,7 +820,7 @@ fn pinned_ids(s: &AppState) -> Vec<String> {
 }
 
 /// Whether the open menu is in its own popup rather than in the window.
-fn is_native(s: &AppState) -> bool {
+pub(super) fn is_native(s: &AppState) -> bool {
     !s.floating_menu
         .draws_in_window(s.shell.overlays.menu_serial)
 }
@@ -923,6 +923,10 @@ pub(super) fn run(s: &mut AppState, index: usize, tx: &mut Tx) {
         (None, _) => None,
     }
     .cloned();
+    if item.as_ref().is_some_and(|item| item.submenu.is_some()) {
+        super::submenu::open(s, index, false, tx);
+        return;
+    }
     // Close first: the action may open a dialog or another menu.
     close(s, tx);
     if let Some(item) = item.filter(selectable) {

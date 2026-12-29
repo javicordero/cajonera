@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rune::{
-    Anim, Cx, El, Key, KeyEvent, PopupActionSender, PopupAnchorEdge, PopupAnchorRect,
+    Anim, Cx, El, Key, KeyEvent, PopupAction, PopupActionSender, PopupAnchorEdge, PopupAnchorRect,
     PopupConstraintAdjustment, PopupDismissReason, PopupFallbackReason, PopupGrabPolicy,
     PopupGravity, PopupHost, PopupId, PopupNotification, PopupOutcome, PopupPlacement, PopupSpec,
     Tx, WindowHandle,
@@ -26,7 +26,8 @@ use super::super::toolbar::{
 };
 use super::close_overflow;
 use super::menu_search::{self, Action, MenuSearch};
-use super::overlays::{menu_item, menu_size, menu_surface};
+use super::overlays::{MENU_PAD, menu_item, menu_size, menu_surface, submenu_surface};
+use super::submenu::{self, selectable};
 use super::{MenuItemView, MenuView};
 use crate::state::AppState;
 use crate::theme;
@@ -38,6 +39,16 @@ const PIN: &str = "pin";
 /// Move the pinned entry whose index is the payload one place.
 const PIN_UP: &str = "pin-up";
 const PIN_DOWN: &str = "pin-down";
+/// The pointer entered or left the entry whose index is the payload.
+const HOVER: &str = "hover";
+const LEAVE: &str = "leave";
+/// Open the submenu of the entry whose index is the payload, with or without the keyboard.
+const OPEN: &str = "open";
+const OPEN_KEYBOARD: &str = "open-keyboard";
+/// Close the open submenu.
+const CLOSE: &str = "close";
+/// The pointer entered the submenu.
+const ENTERED: &str = "entered";
 
 /// Bounded wakes while waiting for background GPU handover to finish if a menu
 /// opened during the first frames (`30 * 50 ms = 1.5 s`).
@@ -72,6 +83,18 @@ pub struct FloatingMenu {
     host: Option<PopupHost>,
     surface: Surface,
     search: SearchLink,
+    submenu: Option<SubmenuPopup>,
+    /// What the popup of the menu shows: `menu_version` and the entry marked as open.
+    shown: (u64, Option<usize>),
+}
+
+/// The popup of the open submenu, nested in the one of its menu.
+struct SubmenuPopup {
+    id: PopupId,
+    open: submenu::Open,
+    /// `menu_version` it shows.
+    version: u64,
+    size: (f32, f32),
 }
 
 /// Keeps the search of the window and the one in the popup in step: both can hear keys.
@@ -93,6 +116,7 @@ impl FloatingMenu {
         host.set_waker(wake);
         self.host = Some(host);
         self.surface = Surface::Closed;
+        self.submenu = None;
     }
 
     /// The parent window gained or lost focus.
@@ -108,6 +132,7 @@ impl FloatingMenu {
             host.handle_parent_closed();
         }
         self.surface = Surface::Closed;
+        self.submenu = None;
     }
 
     /// Whether the shell has to draw the context menu opened as `serial` itself.
@@ -144,7 +169,16 @@ impl FloatingMenu {
 
 /// Retained state of the popup's own view.
 enum PopupKind {
-    Context(MenuView),
+    Context {
+        menu: MenuView,
+        /// Entry whose submenu is on screen.
+        open: Option<usize>,
+    },
+    Submenu {
+        menu: MenuView,
+        /// Opened from the keyboard: its first entry gets the focus.
+        keyboard: bool,
+    },
     Search {
         menu: MenuView,
         search: Box<MenuSearch>,
@@ -164,6 +198,8 @@ struct MenuPopup {
 
 impl MenuPopup {
     fn emit(&self, id: &str, index: usize) {
+        #[cfg(test)]
+        tests::HEARD.with_borrow_mut(|heard| heard.push((id.to_owned(), index)));
         if let Some(sender) = &self.sender {
             sender.emit_with(id, index.to_string());
         }
@@ -172,7 +208,12 @@ impl MenuPopup {
 
 fn popup_view(s: &MenuPopup, _: &mut Cx<MenuPopup>) -> El {
     match &s.kind {
-        PopupKind::Context(menu) => popup_tree(menu, s.appearance, s.sender.as_ref()),
+        PopupKind::Context { menu, open } => {
+            popup_tree(menu, *open, s.appearance, s.sender.as_ref())
+        }
+        PopupKind::Submenu { menu, keyboard } => {
+            submenu_popup_tree(menu, *keyboard, s.appearance, s.sender.as_ref())
+        }
         PopupKind::Search { menu, search, .. } => {
             let tree = search_popup_tree(menu, search, s.appearance);
             if s.opaque {
@@ -188,18 +229,34 @@ fn popup_view(s: &MenuPopup, _: &mut Cx<MenuPopup>) -> El {
 
 fn popup_tree(
     menu: &MenuView,
+    open: Option<usize>,
     appearance: theme::Appearance,
     sender: Option<&PopupActionSender>,
 ) -> El {
     let first = menu.items.iter().position(selectable);
+    let has_submenus = menu.has_submenus();
     // The surface already has the menu's size, or less when the monitor is short:
     // fill it and let the items scroll.
     menu_surface(menu, appearance, None, |index, item| {
-        let row = menu_item(item, appearance, index, menu.has_leading_marks());
+        let mut row = menu_item(item, appearance, index, menu.has_leading_marks());
+        if has_submenus && !item.separator {
+            row = row.on_hover_change(move |s: &mut MenuPopup, over, _: &mut Tx| {
+                s.emit(if over { HOVER } else { LEAVE }, index);
+            });
+        }
         if !selectable(item) {
             return row;
         }
+        if has_submenus {
+            row = submenu_keys(row, item, index, open);
+        }
+        if open == Some(index) {
+            row = submenu::mark_open(row, appearance);
+        }
         let row = match sender {
+            Some(sender) if item.submenu.is_some() => {
+                row.on_press(sender.on_press_with(OPEN, index.to_string()))
+            }
             Some(sender) => row.on_press(sender.on_press_with_dismiss(PICK, index.to_string())),
             None => row,
         };
@@ -209,10 +266,70 @@ fn popup_tree(
             row
         }
     })
-    // Up/Down, Home/End and type-ahead; in the window the menu's modal gives these.
+    // Up/Down, Home/End and type-ahead; the menu inside the window has the same group.
     .focus_group()
     // The native popup runs in its own Runtime outside app::view and steps with dt = 0.0,
     // so the default hover fade-out never finishes and visited items stay highlighted.
+    .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
+    .w_full()
+    .h_full()
+}
+
+/// The keys that open and close submenus, on an entry of the menu.
+fn submenu_keys(row: El, item: &MenuItemView, index: usize, open: Option<usize>) -> El {
+    let entry = item.clone();
+    row.on_key(move |s: &mut MenuPopup, ev: &KeyEvent, _: &mut Tx| {
+        match submenu::step(&entry, open, ev) {
+            Some(submenu::Step::Open) => {
+                s.emit(OPEN_KEYBOARD, index);
+                true
+            }
+            Some(submenu::Step::Close { consumed }) => {
+                s.emit(CLOSE, index);
+                consumed
+            }
+            None => false,
+        }
+    })
+}
+
+/// A submenu. Its presses do not dismiss it: the menu closes both, or none when the
+/// entry is one of several choices.
+fn submenu_popup_tree(
+    menu: &MenuView,
+    keyboard: bool,
+    appearance: theme::Appearance,
+    sender: Option<&PopupActionSender>,
+) -> El {
+    let first = menu.items.iter().position(selectable).filter(|_| keyboard);
+    submenu_surface(menu, appearance, None, |index, item| {
+        let row = menu_item(item, appearance, index, menu.has_leading_marks());
+        if !selectable(item) {
+            return row;
+        }
+        let row = match sender {
+            Some(sender) => row.on_press(sender.on_press_with(PICK, index.to_string())),
+            None => row,
+        };
+        if first == Some(index) {
+            row.autofocus()
+        } else {
+            row
+        }
+    })
+    .focus_group()
+    .on_hover_change(|s: &mut MenuPopup, over, _: &mut Tx| {
+        if over {
+            s.emit(ENTERED, 0);
+        }
+    })
+    .on_key(|s: &mut MenuPopup, ev: &KeyEvent, _: &mut Tx| {
+        let back = submenu::goes_back(ev);
+        if back {
+            s.emit(CLOSE, 0);
+        }
+        back
+    })
     .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
     .w_full()
     .h_full()
@@ -321,8 +438,18 @@ fn overflow_popup_tree(
     .h_full()
 }
 
-fn selectable(item: &MenuItemView) -> bool {
-    item.enabled && !item.separator
+/// Placement of a submenu of `size` beside the entry at `index` of `menu`, in points of
+/// the menu's popup: on the other side when the monitor has no room on the right.
+fn submenu_placement(menu: &MenuView, index: usize, size: (f32, f32)) -> PopupPlacement {
+    let (width, height) = menu_size(menu);
+    // The first entries line up, and the surfaces overlap a little: no gap to cross.
+    let top = submenu::entry_top(menu, index) - MENU_PAD;
+    let rect = PopupAnchorRect::new(2.0, top, width - 4.0, metrics::MENU_ROW + MENU_PAD * 2.0);
+    PopupPlacement::new(rect, size)
+        .anchor(PopupAnchorEdge::TopRight)
+        .gravity(PopupGravity::BottomRight)
+        .constraints(PopupConstraintAdjustment::ALL)
+        .parent_size(width, height)
 }
 
 /// One coordinate of the anchor rect: kept inside the window so the platform's wire
@@ -402,11 +529,13 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     // What the window heard goes first: the popup's keys apply on top of it.
     show_search(state);
     let Some(host) = &mut state.floating_menu.host else {
-        return false;
+        return submenu::settle(state, tx);
     };
     let notes = host.poll_events();
     let actions = host.drain_actions();
     let mut changed = take_search(state, tx);
+    changed |= hear_submenu(state, &notes, &actions, tx);
+    changed |= submenu::settle(state, tx);
 
     if let Surface::Native { id, target } = state.floating_menu.surface {
         let picked = actions
@@ -494,11 +623,216 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     }
 
     changed |= sync(state, tx);
+    changed |= sync_submenu(state);
     show_search(state);
     if let Some(host) = &mut state.floating_menu.host {
         let _ = host.schedule_retry_wake(tx);
     }
     changed
+}
+
+/// Apply what happened in the popups of the menu and its submenu.
+fn hear_submenu(
+    state: &mut AppState,
+    notes: &[PopupNotification],
+    actions: &[PopupAction],
+    tx: &mut Tx,
+) -> bool {
+    let Surface::Native {
+        id: menu,
+        target: Target::ContextMenu { serial },
+    } = state.floating_menu.surface
+    else {
+        return false;
+    };
+    let current = |state: &AppState| {
+        state.shell.overlays.menu.is_some() && state.shell.overlays.menu_serial == serial
+    };
+    let child = state.floating_menu.submenu.as_ref().map(|child| child.id);
+    let mut changed = false;
+    for action in actions {
+        if !current(state) {
+            break;
+        }
+        let Some(index) = action.payload().and_then(|index| index.parse().ok()) else {
+            continue;
+        };
+        if action.popup_id() == menu {
+            match action.id() {
+                HOVER => submenu::hover(state, index, true, tx),
+                LEAVE => submenu::hover(state, index, false, tx),
+                OPEN => submenu::open(state, index, false, tx),
+                OPEN_KEYBOARD => submenu::open(state, index, true, tx),
+                CLOSE => submenu::close(state, tx),
+                _ => continue,
+            }
+        } else if Some(action.popup_id()) == child {
+            match action.id() {
+                ENTERED => submenu::entered(state),
+                CLOSE => submenu::close(state, tx),
+                PICK => submenu::run(state, index, tx),
+                _ => continue,
+            }
+        } else {
+            continue;
+        }
+        changed = true;
+    }
+    for note in notes {
+        match note {
+            PopupNotification::Dismissed { id, .. } if Some(*id) == child => {
+                state.floating_menu.submenu = None;
+                if current(state) {
+                    submenu::close(state, tx);
+                }
+                changed = true;
+            }
+            PopupNotification::FallbackRequired { id, reason } if Some(*id) == child => {
+                tracing::warn!(?reason, "submenu surface failed; menu goes to the window");
+                draw_in_window(state);
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// Move the open menu and its submenu from their popups to the window.
+fn draw_in_window(state: &mut AppState) {
+    let floating = &mut state.floating_menu;
+    let Surface::Native { id, target } = floating.surface else {
+        return;
+    };
+    if let Some(host) = &mut floating.host {
+        host.dismiss(id, PopupDismissReason::Programmatic);
+    }
+    floating.submenu = None;
+    floating.surface = Surface::InWindow {
+        target,
+        retry_remaining: 0,
+    };
+}
+
+/// Open, update or dismiss the popup of the submenu, and mark its entry in the menu.
+fn sync_submenu(state: &mut AppState) -> bool {
+    let appearance = state.appearance();
+    let overlays = &state.shell.overlays;
+    let floating = &mut state.floating_menu;
+    let Some(host) = &mut floating.host else {
+        return false;
+    };
+    let shown = match floating.surface {
+        Surface::Native {
+            id,
+            target: Target::ContextMenu { serial },
+        } if serial == overlays.menu_serial && overlays.menu_search.is_none() => {
+            overlays.menu.as_ref().map(|menu| (id, menu))
+        }
+        _ => None,
+    };
+    let Some((id, menu)) = shown else {
+        return match floating.submenu.take() {
+            Some(child) => {
+                host.dismiss(child.id, PopupDismissReason::Programmatic);
+                true
+            }
+            None => false,
+        };
+    };
+    let version = overlays.menu_version;
+    let wanted = overlays
+        .submenu
+        .open
+        .and_then(|open| Some((open, menu.submenu(open.parent)?)));
+    let mut changed = false;
+
+    let marked = (version, wanted.map(|(open, _)| open.parent));
+    if floating.shown != marked {
+        host.update_popup_state(id, |popup: &mut MenuPopup| {
+            popup.kind = PopupKind::Context {
+                menu: menu.clone(),
+                open: marked.1,
+            };
+        });
+        floating.shown = marked;
+        changed = true;
+    }
+
+    if let Some(child) = &mut floating.submenu {
+        match wanted {
+            Some((open, submenu)) if open == child.open => {
+                if child.version != version {
+                    child.version = version;
+                    host.update_popup_state(child.id, |popup: &mut MenuPopup| {
+                        popup.kind = PopupKind::Submenu {
+                            menu: submenu.clone(),
+                            keyboard: open.keyboard,
+                        };
+                    });
+                    let size = submenu::size(submenu);
+                    if size != child.size {
+                        child.size = size;
+                        let place = submenu_placement(menu, open.parent, size);
+                        let _ = host.reposition(child.id, place);
+                    }
+                    changed = true;
+                }
+                return changed;
+            }
+            _ => {
+                host.dismiss(child.id, PopupDismissReason::Programmatic);
+                floating.submenu = None;
+                changed = true;
+            }
+        }
+    }
+    let Some((open, submenu)) = wanted else {
+        return changed;
+    };
+    let size = submenu::size(submenu);
+    // Opened by the pointer, the keys stay in the menu.
+    let grab = if open.keyboard {
+        PopupGrabPolicy::PreferGrab
+    } else {
+        PopupGrabPolicy::None
+    };
+    let spec = PopupSpec::nested(id, submenu_placement(menu, open.parent, size))
+        .grab(grab)
+        // A press on the menu is for the menu, which closes its submenu with it.
+        .dismiss_on_outside_click(false);
+    let outcome = host.open_stateful(
+        &spec,
+        |sender| MenuPopup {
+            kind: PopupKind::Submenu {
+                menu: submenu.clone(),
+                keyboard: open.keyboard,
+            },
+            appearance,
+            opaque: false,
+            sender: Some(sender),
+        },
+        popup_view,
+    );
+    match outcome {
+        PopupOutcome::Native(handle) => {
+            floating.submenu = Some(SubmenuPopup {
+                id: handle.id(),
+                open,
+                version,
+                size,
+            });
+        }
+        // The menu is not on screen yet: the poll after it appears opens the submenu.
+        PopupOutcome::FallbackInWindow(PopupFallbackReason::ParentPopupNotMapped) => {
+            return changed;
+        }
+        PopupOutcome::FallbackInWindow(reason) => {
+            tracing::warn!(?reason, "submenu has no popup; menu goes to the window");
+            draw_in_window(state);
+        }
+    }
+    true
 }
 
 /// Bring the popup's search in line with the window's.
@@ -646,7 +980,8 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
                     .menu_trigger
                     .clone()
                     .map(|trigger| (trigger, state.shell.overlays.menu_point.is_none()));
-                (place, PopupKind::Context(menu), restore)
+                state.floating_menu.shown = (state.shell.overlays.menu_version, None);
+                (place, PopupKind::Context { menu, open: None }, restore)
             }
         }
         Target::OverflowMenu { pane_id } => {
@@ -721,6 +1056,124 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// What the popups of a test emitted.
+        pub(super) static HEARD: RefCell<Vec<(String, usize)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn popup(kind: PopupKind, size: (f32, f32)) -> rune::Runtime<MenuPopup> {
+        let popup = MenuPopup {
+            kind,
+            appearance: theme::Appearance::Light,
+            opaque: false,
+            sender: None,
+        };
+        let mut rt = rune::Runtime::new(popup, popup_view, size, rune::Env::new(false, 1.0));
+        let _ = rt.frame(0.0);
+        let _ = rt.frame(0.0);
+        rt
+    }
+
+    /// What the popup says when the pointer goes to `key`.
+    fn point_at(rt: &mut rune::Runtime<MenuPopup>, key: &str) -> Vec<(String, usize)> {
+        let (x, y) = rt.find(key).expect("entry on screen");
+        rt.pointer_move(x, y);
+        let _ = rt.frame(0.0);
+        HEARD.take()
+    }
+
+    #[test]
+    fn popups_say_which_entry_the_pointer_is_on() {
+        let submenu = MenuView {
+            title: None,
+            items: vec![MenuItemView::new("one", "One")],
+        };
+        let menu = MenuView {
+            title: None,
+            items: vec![
+                MenuItemView::new("first", "First").submenu(submenu.clone()),
+                MenuItemView::separator(),
+                MenuItemView::new("second", "Second").submenu(submenu.clone()),
+            ],
+        };
+        let size = menu_size(&menu);
+        let context = PopupKind::Context {
+            menu: menu.clone(),
+            open: None,
+        };
+        let mut rt = popup(context, size);
+        assert!(point_at(&mut rt, "menu/first").contains(&(HOVER.to_owned(), 0)));
+        let next = point_at(&mut rt, "menu/second");
+        assert!(next.contains(&(LEAVE.to_owned(), 0)), "{next:?}");
+        assert!(next.contains(&(HOVER.to_owned(), 2)), "{next:?}");
+
+        // The submenu goes beside the row that is on screen.
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("menu/second"))
+            .expect("row")
+            .target;
+        assert!((submenu::entry_top(&menu, 2) - row[1]).abs() <= 1.0);
+        let place = submenu_placement(&menu, 2, submenu::size(&submenu));
+        assert_eq!(place.get_anchor(), PopupAnchorEdge::TopRight);
+        assert_eq!(place.get_gravity(), PopupGravity::BottomRight);
+
+        let mut rt = popup(
+            PopupKind::Submenu {
+                menu: submenu.clone(),
+                keyboard: false,
+            },
+            submenu::size(&submenu),
+        );
+        assert_eq!(point_at(&mut rt, "menu/one"), [(ENTERED.to_owned(), 0)]);
+    }
+
+    /// The entries with the focus once the popup host has given it.
+    fn focused(rt: &mut rune::Runtime<MenuPopup>) -> Vec<String> {
+        let (core, mut driver) = rt.split_mut();
+        core.focus_autofocus(&mut driver);
+        let _ = rt.frame(0.0);
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.focused)
+            .filter_map(|e| e.key)
+            .collect()
+    }
+
+    #[test]
+    fn a_submenu_marks_an_entry_only_when_the_keyboard_opened_it() {
+        let submenu = MenuView {
+            title: None,
+            items: vec![
+                MenuItemView::new("one", "One"),
+                MenuItemView::new("two", "Two"),
+            ],
+        };
+        for (keyboard, marked) in [(false, &[][..]), (true, &["menu/one"][..])] {
+            let kind = PopupKind::Submenu {
+                menu: submenu.clone(),
+                keyboard,
+            };
+            let mut rt = popup(kind, submenu::size(&submenu));
+            assert_eq!(focused(&mut rt), marked);
+        }
+
+        // The menu marks none either, until a key is pressed.
+        let menu = MenuView {
+            title: None,
+            items: vec![MenuItemView::new("first", "First").submenu(submenu)],
+        };
+        let size = menu_size(&menu);
+        let mut rt = popup(PopupKind::Context { menu, open: None }, size);
+        assert_eq!(focused(&mut rt), ["overlay/menu"]);
+        hear(&mut rt, Key::Down);
+        assert_eq!(focused(&mut rt), ["menu/first"]);
+        HEARD.take();
+        hear(&mut rt, Key::Right);
+        assert_eq!(HEARD.take(), [(OPEN_KEYBOARD.to_owned(), 0)]);
+    }
+
     #[test]
     fn point_menu_anchors_a_1x1_rect_at_the_press() {
         let placement = placement(Some((10.0, 20.0)), (200.0, 300.0), (1100.0, 720.0));
@@ -785,6 +1238,8 @@ mod tests {
                 target: None,
                 arg: None,
                 color_dot: None,
+                submenu: None,
+                keep_open: false,
                 enabled,
                 danger: false,
                 separator: false,
@@ -793,7 +1248,7 @@ mod tests {
         }
 
         fn test_view(menu: &MenuView, _: &mut Cx<MenuView>) -> El {
-            popup_tree(menu, theme::Appearance::Light, None)
+            popup_tree(menu, None, theme::Appearance::Light, None)
         }
 
         let menu = MenuView {

@@ -1305,6 +1305,7 @@ mod tests {
 
     fn entry(id: u32, name: &str) -> FileEntry {
         FileEntry {
+            readonly: false,
             id,
             path: PathBuf::from(name),
             name: name.into(),
@@ -1382,6 +1383,7 @@ mod tests {
                 pane,
                 generation: Generation(1),
                 updates: vec![MetaUpdate {
+                    readonly: false,
                     id: 0,
                     size: Some(42),
                     modified: None,
@@ -1891,12 +1893,16 @@ mod tests {
             root,
             vec![
                 SearchHit {
+                    metadata: None,
+                    hidden: false,
                     path: img.clone(),
                     name: "photo.png".into(),
                     kind: EntryKind::File,
                     score: 10,
                 },
                 SearchHit {
+                    metadata: None,
+                    hidden: false,
                     path: doc,
                     name: "notes.pdf".into(),
                     kind: EntryKind::File,
@@ -1934,6 +1940,7 @@ mod tests {
             },
         );
         let entry = cajonera_core::FileEntry {
+            readonly: false,
             id: 0,
             path: img,
             name: "photo.png".into(),

@@ -679,6 +679,7 @@ mod tests {
             name: "b".into(),
             kind: cajonera_core::EntryKind::Dir,
             hidden: false,
+            readonly: false,
             size: None,
             modified: None,
             mime: None,

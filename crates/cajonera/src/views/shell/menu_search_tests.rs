@@ -548,6 +548,7 @@ fn applications_start_loading_with_the_first_letter() {
             name: "a.txt".into(),
             kind: cajonera_core::EntryKind::File,
             hidden: false,
+            readonly: false,
             size: Some(1),
             modified: None,
             mime: None,

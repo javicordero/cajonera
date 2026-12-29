@@ -23,10 +23,11 @@ pub const DEFAULT_ITEMS: &[&str] = &[
     "ops.trash",
     TOOLBAR_SEPARATOR,
     "command_bar.sort",
+    "command_bar.filter",
 ];
 
 /// Actions that show their name by default.
-pub const DEFAULT_LABELS: &[&str] = &["command_bar.new", "command_bar.sort"];
+pub const DEFAULT_LABELS: &[&str] = &["command_bar.new", "command_bar.sort", "command_bar.filter"];
 
 /// `[toolbar]`
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

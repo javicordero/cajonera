@@ -637,6 +637,7 @@ mod tests {
             name: OsString::from(format!("f{id}")),
             kind: if dir { EntryKind::Dir } else { EntryKind::File },
             hidden: false,
+            readonly: false,
             size: Some(1024),
             modified: None,
             mime: None,

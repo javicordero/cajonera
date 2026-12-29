@@ -106,6 +106,7 @@ mod tests {
             name: OsString::from(name),
             kind: EntryKind::File,
             hidden: false,
+            readonly: false,
             size: None,
             modified: None,
             mime: None,

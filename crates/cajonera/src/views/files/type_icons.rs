@@ -485,6 +485,7 @@ mod tests {
             name: name.into(),
             kind: EntryKind::File,
             hidden: false,
+            readonly: false,
             size: Some(1),
             modified: None,
             mime: mime.map(|mime| MimeInfo {

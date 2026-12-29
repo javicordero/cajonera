@@ -39,6 +39,9 @@ pub(super) struct Context {
     pub(super) kde_connect: bool,
     pub(super) calculating_sizes: bool,
     pub(super) folder_sizes_enabled: bool,
+    /// Active filters of the pane, and whether it has a listing to filter.
+    pub(super) filters: usize,
+    pub(super) filterable: bool,
     pub(super) trash_items: usize,
     pub(super) trash_selected: bool,
     pub(super) trash_loading: bool,
@@ -77,6 +80,10 @@ impl Context {
         context.single_file = matches!(single, Some(EntryKind::File));
         context.single_folder = single.is_some_and(EntryKind::is_dir);
         context.sort = files.sort();
+        context.filterable = context.place == Place::Folder && s.tags.active_tag.is_none();
+        if context.filterable {
+            context.filters = files.filters().active_count();
+        }
         context.calculating_sizes = s.folder_sizes.calculating_all();
         context.folder_sizes_enabled = context.place == Place::Folder
             && crate::folder_sizes::mode(s) != cajonera_core::config::FolderSizes::Off
@@ -110,6 +117,7 @@ enum When {
     FolderSizes,
     /// Any view with an order of its own.
     Sortable,
+    Filterable,
     TrashIdle,
     TrashNotEmpty,
     TrashSelection,
@@ -189,6 +197,9 @@ impl Action {
             MenuCmd::ToggleCalculateFolderSizes if context.calculating_sizes => {
                 t("sizes.cancel_all")
             }
+            MenuCmd::CommandMenu(CommandMenu::Filter) if context.filters > 0 => {
+                format!("{} ({})", self.title(), context.filters)
+            }
             _ => self.title(),
         }
     }
@@ -218,6 +229,7 @@ impl Action {
             When::KdeConnect => context.kde_connect && selection,
             When::FolderSizes => context.folder_sizes_enabled && context.entries > 0,
             When::Sortable => return matches!(context.place, Place::Folder | Place::Trash),
+            When::Filterable => context.filterable,
             When::Bookmarks => return context.place == Place::Bookmarks,
             When::TrashIdle => return context.place == Place::Trash && !context.trash_loading,
             When::TrashNotEmpty => {
@@ -236,6 +248,7 @@ impl Action {
     pub(super) fn checked(&self, context: &Context) -> bool {
         match self.command {
             MenuCmd::ToggleHidden => context.show_hidden,
+            MenuCmd::CommandMenu(CommandMenu::Filter) => context.filters > 0,
             MenuCmd::SortBy(by) => context.sort.by == by,
             MenuCmd::SortReverse(reverse) => context.sort.reverse == reverse,
             _ => false,
@@ -289,6 +302,15 @@ pub(super) static SORT: Action = Action::new(
     MenuCmd::CommandMenu(CommandMenu::Sort),
     When::Sortable,
 );
+pub(super) static FILTER: Action = Action::new(
+    "command_bar.filter",
+    "filter",
+    &icons::FILTER,
+    MenuCmd::CommandMenu(CommandMenu::Filter),
+    When::Filterable,
+)
+.label("filter_menu.title")
+.shortcut("Ctrl+Shift+L");
 pub(super) static NEW_FOLDER: Action = Action::new(
     "ops.new_folder",
     "new-folder",
@@ -551,6 +573,7 @@ pub(super) static CATALOG: &[&Action] = &[
     &SELECT_ALL,
     &DESELECT_ALL,
     &SORT,
+    &FILTER,
     &TOGGLE_HIDDEN,
     &RELOAD,
     &FIND_DUPLICATES,
@@ -620,6 +643,8 @@ pub(super) fn menu_actions(menu: CommandMenu) -> Rows {
         CommandMenu::New => NEW_ROWS,
         CommandMenu::Sort => SORT_ROWS,
         CommandMenu::More => MORE_ROWS,
+        // Built with the listing in view (`filter_menu.rs`).
+        CommandMenu::Filter => &[],
     }
 }
 

@@ -34,6 +34,7 @@ mod tests {
             name: OsString::from(format!("entry{id}")),
             kind,
             hidden: false,
+            readonly: false,
             size,
             modified: None,
             mime: Some(MimeInfo {

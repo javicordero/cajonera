@@ -69,6 +69,8 @@ pub struct SearchUi {
     pub root: PathBuf,
     /// Matches received so far, in arrival order, at most [`SEARCH_HIT_LIMIT`].
     pub hits: Vec<cajonera_core::SearchHit>,
+    // Retain original arrival order only while a structured filter is active.
+    all_hits: Option<Vec<cajonera_core::SearchHit>>,
     /// Categorized virtual list rows (section headers interleaved with ranked hits).
     pub rows: Vec<crate::search_results::SearchRow>,
     /// Monotonic version bumped whenever `rows` is rebuilt so virtual lists rekey.
@@ -88,6 +90,28 @@ pub struct SearchUi {
 }
 
 impl SearchUi {
+    pub fn total_hits(&self) -> usize {
+        self.all_hits.as_ref().unwrap_or(&self.hits).len()
+    }
+
+    fn filter_hits(&mut self, spec: &crate::views::files::filter::FilterSpec) {
+        if spec.is_empty() {
+            if let Some(all) = self.all_hits.take() {
+                self.hits = all;
+            }
+        } else {
+            let all = self
+                .all_hits
+                .get_or_insert_with(|| std::mem::take(&mut self.hits));
+            self.hits = all
+                .iter()
+                .filter(|hit| spec.matches(&crate::views::shell::hit_entry(hit)))
+                .cloned()
+                .collect();
+        }
+        self.rebuild_rows(|_| None);
+    }
+
     /// Start an empty search state for one recursive query.
     pub fn new(id: SearchId, generation: Generation, query: String, root: PathBuf) -> Self {
         Self {
@@ -96,6 +120,7 @@ impl SearchUi {
             query,
             root,
             hits: Vec::new(),
+            all_hits: None,
             rows: Vec::new(),
             rows_version: 0,
             cursor_path: None,
@@ -667,6 +692,63 @@ impl AppState {
             return;
         }
         crate::views::shell::home::record_file(self, path);
+    }
+
+    pub fn change_filter(&mut self, action: crate::views::files::filter::FilterAction) {
+        let Some(files) = self.active_pane_id().and_then(|id| self.files.get_mut(&id)) else {
+            return;
+        };
+        files.change_filter(action, &self.tags.library);
+        self.refilter_search();
+    }
+
+    /// Update the panes filtered by tag after changing the tags or their assignments.
+    pub fn refresh_tag_filters(&mut self) {
+        let active = self.active_pane_id();
+        let mut active_changed = false;
+        for (id, files) in &mut self.files {
+            if files.tags_changed(&self.tags.library) && Some(*id) == active {
+                active_changed = true;
+            }
+        }
+        if active_changed {
+            self.refilter_search();
+        }
+    }
+
+    /// Apply the filters of the active pane to the results of its search.
+    fn refilter_search(&mut self) {
+        let Some(files) = self.active_pane_id().and_then(|id| self.files.get(&id)) else {
+            return;
+        };
+        if let Some(search) = &mut self.search {
+            search.filter_hits(files.filters());
+            search.has_nested_hits = search
+                .hits
+                .iter()
+                .any(|hit| hit.path.parent().is_some_and(|p| p != search.root));
+            self.shell.status.search_results = Some(search.hits.len() as u64);
+        }
+    }
+
+    pub fn filter_extension_counts(&self) -> Vec<(String, usize)> {
+        if let Some(search) = &self.search {
+            let mut counts = std::collections::BTreeMap::new();
+            for hit in search.all_hits.as_ref().unwrap_or(&search.hits) {
+                if !hit.kind.is_dir()
+                    && let Some(ext) = hit.path.extension().filter(|ext| !ext.is_empty())
+                {
+                    *counts
+                        .entry(ext.to_string_lossy().to_lowercase())
+                        .or_default() += 1;
+                }
+            }
+            return counts.into_iter().collect();
+        }
+        self.active_pane_id()
+            .and_then(|id| self.files.get(&id))
+            .map(|f| f.extension_counts())
+            .unwrap_or_default()
     }
 
     /// Push the toolbar query into the active pane's incremental filter.
@@ -1619,10 +1701,22 @@ impl AppState {
             return;
         }
         let start = search.hits.len();
-        search.hits.extend(
-            hits.into_iter()
-                .take(SEARCH_HIT_LIMIT.saturating_sub(start)),
-        );
+        let incoming = hits
+            .into_iter()
+            .take(SEARCH_HIT_LIMIT.saturating_sub(search.total_hits()));
+        if let Some(spec) = files.map(|f| f.filters()).filter(|spec| !spec.is_empty()) {
+            let all = search
+                .all_hits
+                .get_or_insert_with(|| std::mem::take(&mut search.hits));
+            for hit in incoming {
+                if spec.matches(&crate::views::shell::hit_entry(&hit)) {
+                    search.hits.push(hit.clone());
+                }
+                all.push(hit);
+            }
+        } else {
+            search.hits.extend(incoming);
+        }
         if !search.has_nested_hits {
             search.has_nested_hits = search.hits[start..].iter().any(|hit| {
                 hit.path
@@ -4124,6 +4218,7 @@ mod tests {
 
     fn file_entry(id: u32, path: PathBuf) -> FileEntry {
         FileEntry {
+            readonly: false,
             id,
             name: path.file_name().unwrap_or_default().to_os_string(),
             path,
@@ -4247,6 +4342,53 @@ mod tests {
     }
 
     #[test]
+    fn recursive_filters_retain_unmatched_batches_and_restore_order() {
+        use crate::views::files::filter::FilterAction;
+        let root = std::env::temp_dir();
+        let (mut state, pane) = state_with_pane(&root);
+        state
+            .files
+            .insert(pane, FilesPane::new(crate::theme::Appearance::Dark));
+        state.search = Some(SearchUi::new(
+            SearchId(1),
+            Generation(1),
+            "a".into(),
+            root.clone(),
+        ));
+        let hit = |name: &str| cajonera_core::SearchHit {
+            path: root.join("nested").join(name),
+            name: name.into(),
+            kind: cajonera_core::EntryKind::File,
+            score: 1,
+            metadata: None,
+            hidden: false,
+        };
+        state.push_search_hits(SearchId(1), Generation(1), vec![hit("a.pdf"), hit("a.JPG")]);
+        state.change_filter(FilterAction::ToggleExtension("jpg".into()));
+        state.push_search_hits(
+            SearchId(1),
+            Generation(1),
+            vec![hit("aa.pdf"), hit("aa.jpg")],
+        );
+        assert_eq!(state.search_hits().len(), 2);
+        assert_eq!(
+            state.filter_extension_counts(),
+            vec![("jpg".into(), 2), ("pdf".into(), 2)]
+        );
+        state.change_filter(FilterAction::Clear);
+        assert_eq!(state.search_hits().len(), 4);
+        assert_eq!(state.search_hits()[2].name, "aa.pdf");
+
+        state.tags.library = cajonera_core::tags::TagLibrary::with_defaults();
+        state.change_filter(FilterAction::ToggleTag("red".into()));
+        assert!(state.search_hits().is_empty());
+        let tagged = root.join("nested").join("aa.pdf");
+        crate::views::shell::tags::toggle_tag_on_paths(&mut state, &[tagged], "red");
+        assert_eq!(state.search_hits().len(), 1, "tagging updates the results");
+        assert_eq!(state.search_hits()[0].name, "aa.pdf");
+    }
+
+    #[test]
     fn search_hits_are_bounded_and_exposed_to_views() {
         let (mut state, _) = state_with_pane(&std::env::temp_dir().join("cajonera-search-test"));
         state.search = Some(SearchUi::new(
@@ -4257,6 +4399,8 @@ mod tests {
         ));
         let hits: Vec<cajonera_core::SearchHit> = (0..(SEARCH_HIT_LIMIT + 10))
             .map(|index| cajonera_core::SearchHit {
+                metadata: None,
+                hidden: false,
                 path: PathBuf::from(format!("hit-{index}")),
                 name: format!("hit-{index}").into(),
                 kind: cajonera_core::EntryKind::File,
@@ -4286,6 +4430,8 @@ mod tests {
             "sub".into(),
             dir.clone(),
             vec![cajonera_core::SearchHit {
+                metadata: None,
+                hidden: false,
                 path: sub.clone(),
                 name: "sub".into(),
                 kind: cajonera_core::EntryKind::Dir,
