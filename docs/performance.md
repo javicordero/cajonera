@@ -23,6 +23,45 @@ sixth launch. Not the target machine.
 The first frame is much slower than the 32-42 ms of the 2026-12-11 baseline
 below and exceeds its 100 ms budget. The cause has not been investigated.
 
+## PC index in mapped segments (2026-12-29)
+
+Same Windows development machine, `global_search_bench` in release, whole PC
+(4.16 million entries), warm file cache. Each `warm` run is a new process. Not
+Linux and not the target machine.
+
+| | single file read into memory (`v1`) | mapped segments (`v2`) |
+|---|---|---|
+| size on disk | 220.9 MiB | 151.6 MiB |
+| open the saved index | 233-236 ms | 5.8-6.7 ms |
+| private memory once open | 238.5 MiB | 1.8 MiB |
+| private memory after the queries | 241.1 MiB | 1.9-2.0 MiB |
+| working set after the queries | 246.3 MiB | 145.7 MiB |
+| peak private memory of a full scan | 400.9-402.5 MiB | 101.3-102.5 MiB |
+| full scan | 10.1-10.8 s | 10.7-11.7 s |
+
+The working set of `v2` is almost all mapped file pages, which the system can
+drop without writing them anywhere. A refresh of a saved index used to hold the
+old and the new one in private memory; now both are mapped files.
+
+Query time stayed in the same range. Median of 21 runs, both measured in the
+same minute:
+
+| query | `v1` | `v2` |
+|---|---|---|
+| `cargo` | 12.8 ms | 12.6-13.3 ms |
+| `readme`, documents | 10.9 ms | 10.2-10.6 ms |
+| `src/main` | 16.9 ms | 13.2-13.5 ms |
+| `png`, images (581k matches) | 32.9 ms | 20.3-20.7 ms |
+| `budget 2026` | 4.6 ms | 5.7-6.0 ms |
+| `cajonera`, folders | 3.4 ms | 4.4-4.7 ms |
+
+The first query after opening `v2` took 20-21 ms, because it also brings the
+pages in. Checking every checksum in the background took 36-39 ms. Not measured:
+a cold file cache, a hard disk, Linux and macOS.
+
+    cargo run --release -p cajonera-core --example global_search_bench -- build <cache>
+    cargo run --release -p cajonera-core --example global_search_bench -- warm <cache>
+
 ## 0.5.4 startup investigation and core pool check (2026-12-25)
 
 Same Windows development machine (Ryzen 7 7800X3D, RTX 4080 SUPER, Windows 11),

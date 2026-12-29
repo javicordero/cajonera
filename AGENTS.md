@@ -10,10 +10,12 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
 
 ## Arquitectura real
 
-- Workspace Cargo con tres crates: `crates/cajonera-core` (servicios y
+- Workspace Cargo con cuatro crates: `crates/cajonera-core` (servicios y
   contratos del núcleo: `fs`, `fsops`, `nav`, `search`, `thumb`, `watch`,
   `config`, sesión y plataforma Linux; sin Rune, GPU ni ventana),
-  `crates/cajonera` (aplicación Rune, vistas y binario `cajonera`) y
+  `crates/cajonera` (aplicación Rune, vistas y binario `cajonera`),
+  `crates/cajonera-mmap` (mapas de solo lectura de archivos inmutables; aísla
+  el `unsafe` que el núcleo prohíbe) y
   `crates/cajonera-winshare` (puentes aislados de shell en Windows: Share UI
   y miniaturas), además de las crates locales vendored en
   `vendor/rune-settings` y `vendor/rune-updater`.

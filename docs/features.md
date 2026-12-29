@@ -874,7 +874,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 ### 6.1 Search across the PC
 
 - `Ctrl+P` (`⌘+P` on macOS, configurable) opens a large search panel over the window for files and folders anywhere on the PC. Space separates words that must all match; a `/` matches against the path. The pills filter by category.
-- **Index:** names and folders only, never contents. It is kept in memory and saved as `global-index.v1.bin` in Cajonera's cache folder. There is no daemon: it only exists while Cajonera runs.
+- **Index:** names and folders only, never contents. It is saved in the `global-index.v2` folder of Cajonera's cache and searched there through read-only memory maps, so it does not occupy memory of its own. It stays in memory instead if it cannot be saved, or if the cache is on a network or removable drive. The first index saved in this format deletes the `global-index.v1.bin` of older versions. There is no daemon: Cajonera only reads and updates it while it runs.
 - **When it is built:** the first time you open Quick Open on Linux, Windows or macOS. Idle startup never loads or builds the PC index. A saved index older than three minutes is used at once and refreshed in the background. `Ctrl+R` in the panel rebuilds it. Changes made after that do not show until the next refresh.
 - **Order:** personal folders first, then the rest of the home folder and other local drives, then system, hidden and dependency folders. Results appear while indexing.
 - **Left out:** browser, GPU and crash caches, the trash, virtual file systems, removable and network drives on Windows, and `/Volumes` on macOS. Symbolic links are not followed.
