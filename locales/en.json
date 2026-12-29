@@ -351,6 +351,7 @@
   "ops.new_file": "New File",
   "ops.new_folder": "New Folder",
   "ops.nothing_to_paste": "There is nothing to paste",
+  "ops.image_pasted": "Saved {{name}}",
   "ops.open": "Open",
   "ops.open_containing_folder": "Open Containing Folder",
   "ops.open_new_tab": "Open in New Tab",

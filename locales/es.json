@@ -351,6 +351,7 @@
   "ops.new_file": "Nuevo archivo",
   "ops.new_folder": "Nueva carpeta",
   "ops.nothing_to_paste": "No hay nada que pegar",
+  "ops.image_pasted": "Guardado {{name}}",
   "ops.open": "Abrir",
   "ops.open_containing_folder": "Abrir carpeta contenedora",
   "ops.open_new_tab": "Abrir en una pestaña nueva",

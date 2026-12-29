@@ -505,10 +505,32 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 .get_mut(&pane)
                 .is_some_and(|files| files.apply_order(&order));
             let dirs_sorted = state.apply_folder_size_sort(pane);
-            if applied {
+            let selected = if let Some(target) = state.pending_select.get(&pane).cloned() {
+                let in_same_folder = state
+                    .pane(pane)
+                    .and_then(|p| p.nav.current.folder())
+                    .is_some_and(|dir| target.parent() == Some(dir));
+                if !in_same_folder {
+                    state.pending_select.remove(&pane);
+                    false
+                } else if let Some(files) = state.files.get_mut(&pane) {
+                    if files.entries().iter().any(|e| e.path == target) {
+                        state.pending_select.remove(&pane);
+                        files.files_mut().selection.select_only(&target);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if applied || selected {
                 state.refresh_pane_content(pane);
             }
-            applied || dirs_sorted
+            applied || dirs_sorted || selected
         }
         UiEvent::ListingDone {
             pane,
@@ -672,7 +694,20 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             state.conflict_apply_to_all = false;
             true
         }
+        UiEvent::ClipboardImageSaved { id, path } => {
+            state.created_image_paths.insert(id.0, path.clone());
+            if let Some(pane) = state.active_pane_id()
+                && state
+                    .pane(pane)
+                    .and_then(|p| p.nav.current.folder())
+                    .is_some_and(|dir| path.parent() == Some(dir))
+            {
+                state.pending_select.insert(pane, path);
+            }
+            false
+        }
         UiEvent::OpFinished(outcome) => {
+            let created_image = state.created_image_paths.remove(&outcome.id.0);
             crate::views::shell::clean::on_op_finished(state, &outcome);
             crate::drawer::on_op_finished(state, &outcome);
             if let Some(roots) = state.op_roots.get(&outcome.id.0) {
@@ -734,6 +769,14 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 OpStatus::Failed => ToastLevel::Error,
             };
             let message = match outcome.status {
+                OpStatus::Completed if outcome.errors.is_empty() && created_image.is_some() => {
+                    let name = created_image
+                        .as_deref()
+                        .and_then(std::path::Path::file_name)
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    i18n::t_args("ops.image_pasted", &[("name", name)])
+                }
                 OpStatus::Completed => i18n::t_args(
                     "ops.progress.done",
                     &[
@@ -2510,5 +2553,73 @@ mod tests {
         assert_eq!(devices.rows[0].health_status, None);
         assert!(devices.rows[1].tooltip.is_some());
         assert_eq!(devices.rows[1].health_status, Some(SmartStatus::Warning));
+    }
+
+    #[test]
+    fn clipboard_image_saved_toasts_filename_and_selects_on_sort() {
+        use cajonera_core::{OpId, OpOutcome};
+        let mut state = state_with_pane();
+        let pane = state.active_pane_id().unwrap();
+        let dir = state.active_folder().unwrap().to_path_buf();
+        let created = dir.join("clipboard-20261229-160000.png");
+        state.start_listing(pane, dir.clone());
+        let generation = state.pane_generations[&pane];
+
+        assert!(!apply_event(
+            &mut state,
+            UiEvent::ClipboardImageSaved {
+                id: OpId(7),
+                path: created.clone(),
+            },
+        ));
+        assert_eq!(state.pending_select.get(&pane), Some(&created));
+
+        assert!(apply_event(
+            &mut state,
+            UiEvent::OpFinished(OpOutcome {
+                id: OpId(7),
+                status: OpStatus::Completed,
+                files_done: 1,
+                bytes_done: 42,
+                errors: Vec::new(),
+                elapsed: std::time::Duration::from_millis(1),
+            }),
+        ));
+        let toast = state.toasts.last().expect("toast emitted");
+        assert!(
+            toast.contains("clipboard-20261229-160000.png"),
+            "unexpected toast: {toast}"
+        );
+
+        let mut e0 = entry(0, "a.txt");
+        e0.path = dir.join("a.txt");
+        let mut e1 = entry(1, "clipboard-20261229-160000.png");
+        e1.path = created.clone();
+        apply_event(
+            &mut state,
+            UiEvent::ListingBatch {
+                pane,
+                generation,
+                entries: vec![e0, e1],
+            },
+        );
+        assert!(apply_event(
+            &mut state,
+            UiEvent::Sorted {
+                pane,
+                generation,
+                order: vec![0, 1],
+            },
+        ));
+        assert!(!state.pending_select.contains_key(&pane));
+        let selected: Vec<_> = state
+            .files
+            .get(&pane)
+            .unwrap()
+            .files()
+            .selection
+            .selected()
+            .collect();
+        assert_eq!(selected, vec![created.as_path()]);
     }
 }

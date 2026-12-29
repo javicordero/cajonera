@@ -472,6 +472,14 @@ impl Dispatcher {
                 sort,
             } => self.listing.sort(&self.shared, pane, generation, sort),
             Command::FsOp { id, request } => self.ops.run(&self.shared, id, request),
+            Command::SaveClipboardImage {
+                id,
+                directory,
+                stem,
+                png,
+            } => self
+                .ops
+                .save_clipboard_image(&self.shared, id, directory, stem, png),
             Command::Undo {
                 id,
                 direction,

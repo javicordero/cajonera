@@ -89,6 +89,12 @@ enum OpsJob {
         id: OpId,
         request: FsOpRequest,
     },
+    SaveClipboardImage {
+        id: OpId,
+        directory: PathBuf,
+        stem: String,
+        png: Vec<u8>,
+    },
     Clean {
         id: OpId,
         targets: Vec<PathBuf>,
@@ -131,6 +137,26 @@ impl OpsWorker {
     /// to the UI thread.
     pub(crate) fn run(&self, shared: &Shared, id: OpId, request: FsOpRequest) {
         self.enqueue(shared, OpsJob::Run { id, request });
+    }
+
+    /// Queue saving clipboard PNG bytes into `directory` under a collision-free name.
+    pub(crate) fn save_clipboard_image(
+        &self,
+        shared: &Shared,
+        id: OpId,
+        directory: PathBuf,
+        stem: String,
+        png: Vec<u8>,
+    ) {
+        self.enqueue(
+            shared,
+            OpsJob::SaveClipboardImage {
+                id,
+                directory,
+                stem,
+                png,
+            },
+        );
     }
 
     /// Queue a Smart Clean operation that collects non-symlink children off the UI
@@ -349,6 +375,25 @@ fn ops_worker(
                 run_op(&shared, &registry, state_dir, &mut undo, id, kind, |ctx| {
                     run(request, ctx)
                 })
+            }
+            OpsJob::SaveClipboardImage {
+                id,
+                directory,
+                stem,
+                png,
+            } => {
+                let bin = &mut undo.bin;
+                let (outcome, saved, changes) =
+                    with_context(&shared, &registry, state_dir, id, bin, |ctx| {
+                        let (outcome, saved) =
+                            crate::fsops::save_clipboard_image(&directory, &stem, &png, ctx);
+                        (outcome, saved, std::mem::take(&mut ctx.changes))
+                    });
+                undo.record(&shared, OpKind::CreateFile, &outcome, changes);
+                if let Some(path) = saved {
+                    shared.send(UiEvent::ClipboardImageSaved { id, path });
+                }
+                shared.send(UiEvent::OpFinished(outcome));
             }
             OpsJob::Clean { id, targets, mode } => {
                 let kind = match mode {

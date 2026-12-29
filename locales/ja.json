@@ -351,6 +351,7 @@
   "ops.new_file": "新しいファイル",
   "ops.new_folder": "新しいフォルダー",
   "ops.nothing_to_paste": "貼り付けるものがありません",
+  "ops.image_pasted": "{{name}} を保存しました",
   "ops.open": "開く",
   "ops.open_containing_folder": "項目のあるフォルダーを開く",
   "ops.open_new_tab": "新しいタブで開く",

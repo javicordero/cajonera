@@ -351,6 +351,7 @@
   "ops.new_file": "Novo arquivo",
   "ops.new_folder": "Nova pasta",
   "ops.nothing_to_paste": "Não há nada para colar",
+  "ops.image_pasted": "Salvo {{name}}",
   "ops.open": "Abrir",
   "ops.open_containing_folder": "Abrir pasta do item",
   "ops.open_new_tab": "Abrir em nova aba",

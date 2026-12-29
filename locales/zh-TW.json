@@ -351,6 +351,7 @@
   "ops.new_file": "新增檔案",
   "ops.new_folder": "新增資料夾",
   "ops.nothing_to_paste": "沒有可貼上的內容",
+  "ops.image_pasted": "已儲存 {{name}}",
   "ops.open": "開啟",
   "ops.open_containing_folder": "開啟所在資料夾",
   "ops.open_new_tab": "在新分頁中開啟",

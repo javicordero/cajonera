@@ -192,7 +192,7 @@ fn validate_name_opt(name: Option<&std::ffi::OsStr>) -> Result<(), FsOpsError> {
 }
 
 /// Ensure `dir` exists and is writable, or that its nearest existing ancestor is.
-fn ensure_destination(dir: &Path) -> Result<(), FsOpsError> {
+pub(crate) fn ensure_destination(dir: &Path) -> Result<(), FsOpsError> {
     let mut probe = dir;
     loop {
         match fs::metadata(probe) {

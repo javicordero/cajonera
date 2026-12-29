@@ -617,7 +617,7 @@ fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
 
 fn paste_files(s: &mut AppState, tx: &mut Tx) {
     let Some(id) = s.active_pane_id() else { return };
-    let Some(dest) = s.active_folder().map(Path::to_path_buf) else {
+    let Some(dest) = s.current_folder_for_op() else {
         return;
     };
     let generation = s.clipboard_revision;
@@ -629,13 +629,21 @@ fn paste_files(s: &mut AppState, tx: &mut Tx) {
             return;
         }
         let files = content.files();
-        if !(files.is_empty()
-            && content.is_empty()
-            && s.owns_clipboard()
-            && !s.clipboard.is_empty())
-        {
+        if !files.is_empty() {
             s.accept_files(files);
+            s.paste();
+            return;
         }
+        if content.is_empty() && s.owns_clipboard() && !s.clipboard.is_empty() {
+            s.paste();
+            return;
+        }
+        if let Some(image) = content.image() {
+            s.clear_clipboard();
+            s.paste_image(image.png().to_vec());
+            return;
+        }
+        s.accept_files(files);
         s.paste();
     });
 }
