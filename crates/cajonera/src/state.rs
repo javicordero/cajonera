@@ -987,10 +987,7 @@ impl AppState {
         if let Some(view) = self.shell.panes.iter_mut().find(|view| view.id == pane.0) {
             view.toolbar.search = SearchField::default();
         }
-        self.send(Command::WatchDir {
-            pane,
-            path: PathBuf::new(),
-        });
+        self.send(Command::ReleasePane { pane });
         self.send(Command::RefreshVolumes);
         crate::views::shell::home::opened(self, pane);
         self.refresh_pane_content(pane);
@@ -1207,10 +1204,7 @@ impl AppState {
             }
         }
         for pane in leaving {
-            self.send(Command::WatchDir {
-                pane,
-                path: PathBuf::new(),
-            });
+            self.send(Command::ReleasePane { pane });
             self.pane_generations.remove(&pane);
             self.pending_recent.remove(&pane);
             self.deferred_network_panes.remove(&pane);
@@ -2810,10 +2804,7 @@ impl AppState {
             if after.contains(&pane) {
                 continue;
             }
-            self.send(Command::WatchDir {
-                pane,
-                path: PathBuf::new(),
-            });
+            self.send(Command::ReleasePane { pane });
             self.histories.remove(&pane);
             self.pane_generations.remove(&pane);
             self.pending_recent.remove(&pane);
@@ -3070,10 +3061,7 @@ impl AppState {
             return;
         }
         for pane in closed_panes {
-            self.send(Command::WatchDir {
-                pane,
-                path: PathBuf::new(),
-            });
+            self.send(Command::ReleasePane { pane });
             self.histories.remove(&pane);
             self.pane_generations.remove(&pane);
             self.pending_recent.remove(&pane);

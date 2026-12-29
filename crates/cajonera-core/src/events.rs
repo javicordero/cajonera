@@ -318,10 +318,14 @@ pub enum Command {
         generation: Generation,
     },
     /// Watch (or stop watching, with an empty `path`) the directory a pane shows.
-    /// An empty path also releases the pane's listing buffer and cancels its listing.
+    /// Does not cancel or release an active listing.
     WatchDir {
         pane: PaneId,
         path: PathBuf,
+    },
+    /// Stop watching a pane, cancel any in-flight listing, and free its listing buffer.
+    ReleasePane {
+        pane: PaneId,
     },
     SortDir {
         pane: PaneId,

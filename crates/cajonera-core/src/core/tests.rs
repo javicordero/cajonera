@@ -807,3 +807,87 @@ fn files_report_where_they_went_when_moved_and_undone() {
     let undone = |event: &UiEvent| matches!(event, UiEvent::UndoFinished(_));
     assert_eq!(moved(undone), Some(vec![(to, from)]));
 }
+
+#[test]
+fn unwatching_a_pane_does_not_cancel_its_listing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("alpha.txt"), b"a").unwrap();
+    fs::write(dir.path().join("beta.txt"), b"bb").unwrap();
+
+    let core = start();
+    let pane = PaneId(42);
+    let generation = Generation(1);
+
+    // Network and mapped drives disable watching immediately after requesting a
+    // listing. Stopping the watcher must not cancel the listing or drop its
+    // sort buffer.
+    core.commands
+        .send(Command::ListDir {
+            pane,
+            path: dir.path().to_path_buf(),
+            generation,
+        })
+        .unwrap();
+    core.commands
+        .send(Command::WatchDir {
+            pane,
+            path: std::path::PathBuf::new(),
+        })
+        .unwrap();
+
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::ListingDone { pane: p, generation: g, .. } if *p == pane && *g == generation),
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            UiEvent::ListingDone { pane: p, generation: g, stats }
+                if *p == pane && *g == generation && stats.entries == 2
+        )),
+        "expected ListingDone with 2 entries, got: {events:?}"
+    );
+
+    core.commands
+        .send(Command::SortDir {
+            pane,
+            generation,
+            sort: SortSpec::default(),
+        })
+        .unwrap();
+    let sort_events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::Sorted { pane: p, generation: g, .. } if *p == pane && *g == generation),
+    );
+    assert!(
+        sort_events.iter().any(|event| matches!(
+            event,
+            UiEvent::Sorted { pane: p, generation: g, order }
+                if *p == pane && *g == generation && order.len() == 2
+        )),
+        "expected Sorted after unwatching, got: {sort_events:?}"
+    );
+
+    // Releasing the pane drops its listing buffer so later sorts are ignored.
+    core.commands.send(Command::ReleasePane { pane }).unwrap();
+    core.commands
+        .send(Command::SortDir {
+            pane,
+            generation,
+            sort: SortSpec::default(),
+        })
+        .unwrap();
+    let after_release = collect_until(
+        &core.events,
+        Duration::from_millis(150),
+        |event| matches!(event, UiEvent::Sorted { pane: p, .. } if *p == pane),
+    );
+    assert!(
+        !after_release
+            .iter()
+            .any(|event| matches!(event, UiEvent::Sorted { pane: p, .. } if *p == pane)),
+        "expected ReleasePane to free the listing buffer, got: {after_release:?}"
+    );
+}

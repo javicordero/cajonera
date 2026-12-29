@@ -436,11 +436,14 @@ impl Dispatcher {
             Command::WatchDir { pane, path } => {
                 if path.as_os_str().is_empty() {
                     self.watch_paths.remove(&pane);
-                    // The pane is gone: free its listing buffer and cancel its task.
-                    self.listing.release(pane);
                 } else {
                     self.watch_paths.insert(pane, normalize_path(&path));
                 }
+                self.sync_watch_scope();
+            }
+            Command::ReleasePane { pane } => {
+                self.watch_paths.remove(&pane);
+                self.listing.release(pane);
                 self.sync_watch_scope();
             }
             Command::SortDir {
