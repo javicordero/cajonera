@@ -12,10 +12,10 @@
 <p align="center">Linux와 Windows용 네이티브 파일 관리자 · 프리알파 · <em>My PC, My Software</em>의 프로젝트 #004</p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.1"><img alt="Linux · 0.7.1" src="https://img.shields.io/badge/Linux-0.7.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.1"><img alt="Windows x64 · 0.7.1" src="https://img.shields.io/badge/Windows_x64-0.7.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Linux · 0.7.2" src="https://img.shields.io/badge/Linux-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Windows x64 · 0.7.2" src="https://img.shields.io/badge/Windows_x64-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.7.1.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.7.2.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -30,14 +30,14 @@
   <a href="#주요-기능">주요 기능</a> ·
   <a href="#사용자-지정">사용자 지정</a> ·
   <a href="#my-pc-my-software">프로젝트 소개</a> ·
-  <a href="#cajonera-071-다운로드">다운로드</a> ·
+  <a href="#cajonera-072-다운로드">다운로드</a> ·
   <a href="#성능">성능</a> ·
   <a href="#ai로-설치">AI로 설치</a> ·
   <a href="#수동-설치">수동 설치</a> ·
   <a href="#단축키">단축키</a>
 </p>
 
-**상태:** v0.7.1에서는 두 테마 모두 보라색 강조 색상이 돌아왔고 어둡게가 기본 테마가 되었습니다. 이전의 분홍색 테마는 사용자 지정 · 밝은 장미색으로 사용할 수 있습니다. [이슈를 등록](https://github.com/javicordero/cajonera/issues/new)하거나 [X](https://x.com/javicordero_dev)로 연락해 주세요.
+**상태:** v0.7.2에서는 두 테마 모두 보라색 강조 색상이 돌아왔고 어둡게가 기본 테마가 되었습니다. 이전의 분홍색 테마는 사용자 지정 · 밝은 장미색으로 사용할 수 있습니다. [이슈를 등록](https://github.com/javicordero/cajonera/issues/new)하거나 [X](https://x.com/javicordero_dev)로 연락해 주세요.
 
 [![Cajonera 시연: 내용이 살짝 보이는 폴더, 단계별로 펼쳐지는 드래그, 네 개의 창, 휴지통에 들어가는 종이 공](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4)
 
@@ -107,19 +107,20 @@ Cajonera는 **My PC, My Software**의 프로젝트 **#004**입니다.
 
 [My PC, My Software 둘러보기 →](https://mypcmysoftware.com/en/)
 
-## Cajonera 0.7.1 다운로드
+## Cajonera 0.7.2 다운로드
 
 Linux에는 glibc 2.35 이상(Ubuntu 22.04 이상)이 필요합니다. Windows 설치 프로그램은 사용자별로 설치되며 서명되지 않아 SmartScreen 경고가 표시될 수 있습니다.
 
 | 플랫폼 | 직접 다운로드 |
 | --- | --- |
-| Windows x64 | [설치 프로그램 (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x64-setup.exe) |
-| Debian / Ubuntu amd64 | [패키지 (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/cajonera_0.7.1-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [패키지 (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/cajonera-0.7.1-1.x86_64.rpm) |
-| Linux x86_64 | [사용자별 설치 (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.AppImage) |
+| Windows x64 | [설치 프로그램 (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [패키지 (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/cajonera_0.7.2-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [패키지 (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/cajonera-0.7.2-1.x86_64.rpm) |
+| Linux x86_64 | [사용자별 설치 (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x86_64.AppImage) |
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.1/SHA256SUMS) · [릴리스 노트](docs/release-notes-0.7.1.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.2/SHA256SUMS) · [릴리스 노트](docs/release-notes-0.7.2.md)
 
 실제 KDE Plasma 데스크톱과 더 많은 Windows 컴퓨터에서 테스트가 필요합니다. 어떤 의견이든 도움이 됩니다.
 
@@ -144,7 +145,7 @@ Linux에서 소스로 설치하려면 터미널을 사용할 수 있는 에이�
 
 ```text
 다음 공개 저장소에서 내 Linux 사용자 계정에 Cajonera를 설치해 줘:
-https://github.com/javicordero/cajonera (v0.7.1).
+https://github.com/javicordero/cajonera (v0.7.2).
 docs/install.md의 요구 사항을 확인해 줘. rustup은 rust-toolchain.toml에서
 Rust 1.100.1을 선택하고, Linux에는 libxkbcommon, wayland, 작동하는
 Vulkan 드라이버가 필요해. 깨끗한 사본을 사용하고 sudo는 쓰지 마.
@@ -159,12 +160,12 @@ test -f ~/.local/share/applications/cajonera.desktop
 
 ## 수동 설치
 
-[다운로드](#cajonera-071-다운로드)한 Linux 패키지로 배포판에 맞는 명령을 실행하세요. `.rpm`은 서명되지 않았습니다.
+[다운로드](#cajonera-072-다운로드)한 Linux 패키지로 배포판에 맞는 명령을 실행하세요. `.rpm`은 서명되지 않았습니다.
 
 ```sh
-sudo apt install ./cajonera_0.7.1-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.7.1-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.7.1-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.7.2-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.7.2-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.7.2-1.x86_64.rpm      # openSUSE
 ```
 
 직접 빌드하려면:

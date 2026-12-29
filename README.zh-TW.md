@@ -12,10 +12,10 @@
 <p align="center">適用於 Linux 和 Windows 的原生檔案管理員 · 早期開發階段 (Pre-alpha) · <em>My PC, My Software</em> 的第 004 號專案</p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.1"><img alt="Linux · 0.7.1" src="https://img.shields.io/badge/Linux-0.7.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.1"><img alt="Windows x64 · 0.7.1" src="https://img.shields.io/badge/Windows_x64-0.7.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Linux · 0.7.2" src="https://img.shields.io/badge/Linux-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Windows x64 · 0.7.2" src="https://img.shields.io/badge/Windows_x64-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.7.1.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.7.2.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -30,14 +30,14 @@
   <a href="#特色">特色</a> ·
   <a href="#個人化">個人化</a> ·
   <a href="#my-pc-my-software">專案介紹</a> ·
-  <a href="#下載-cajonera-071">下載</a> ·
+  <a href="#下載-cajonera-072">下載</a> ·
   <a href="#效能">效能</a> ·
   <a href="#使用-ai-安裝">使用 AI 安裝</a> ·
   <a href="#手動安裝">手動安裝</a> ·
   <a href="#快速鍵">快速鍵</a>
 </p>
 
-**狀態：** v0.7.1 在兩種佈景主題中恢復了紫色強調色，並將深色設為預設。先前的粉紅色佈景主題現名為「自訂 · 淺玫瑰」。歡迎[提出 issue](https://github.com/javicordero/cajonera/issues/new)，或在 [X](https://x.com/javicordero_dev) 上與我聯絡。
+**狀態：** v0.7.2 在兩種佈景主題中恢復了紫色強調色，並將深色設為預設。先前的粉紅色佈景主題現名為「自訂 · 淺玫瑰」。歡迎[提出 issue](https://github.com/javicordero/cajonera/issues/new)，或在 [X](https://x.com/javicordero_dev) 上與我聯絡。
 
 [![Cajonera 實際操作：露出內容的資料夾、層層展開的拖曳、四個窗格，以及丟進垃圾桶的紙團](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4)
 
@@ -107,19 +107,20 @@ Cajonera 是 **My PC, My Software** 的第 **004** 號專案。
 
 [探索 My PC, My Software →](https://mypcmysoftware.com/en/)
 
-## 下載 Cajonera 0.7.1
+## 下載 Cajonera 0.7.2
 
 Linux 需要 glibc 2.35 或更新版本（Ubuntu 22.04 或更新版本）。Windows 安裝程式僅為目前的使用者安裝且未經簽署，因此 SmartScreen 可能會發出警告。
 
 | 平台 | 直接下載 |
 | --- | --- |
-| Windows x64 | [安裝程式 (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x64-setup.exe) |
-| Debian / Ubuntu amd64 | [套件 (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/cajonera_0.7.1-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [套件 (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/cajonera-0.7.1-1.x86_64.rpm) |
-| Linux x86_64 | [個別使用者安裝 (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.AppImage) |
+| Windows x64 | [安裝程式 (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [套件 (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/cajonera_0.7.2-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [套件 (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/cajonera-0.7.2-1.x86_64.rpm) |
+| Linux x86_64 | [個別使用者安裝 (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x86_64.AppImage) |
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.1/SHA256SUMS) · [版本資訊](docs/release-notes-0.7.1.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.2/SHA256SUMS) · [版本資訊](docs/release-notes-0.7.2.md)
 
 仍需在實際的 KDE Plasma 桌面和更多 Windows 電腦上測試：任何回報都有幫助。
 
@@ -144,7 +145,7 @@ Cajonera 以 Rust 撰寫，採用 [Rune](https://github.com/anomalyco/rune)，�
 
 ```text
 請從以下公開儲存庫為我的 Linux 使用者安裝 Cajonera：
-https://github.com/javicordero/cajonera (v0.7.1).
+https://github.com/javicordero/cajonera (v0.7.2).
 檢查 docs/install.md 中的需求：rustup 會依據 rust-toolchain.toml 選擇
 Rust 1.100.1，Linux 需要 libxkbcommon、wayland 和可用的 Vulkan 驅動程式。
 請使用乾淨的複本，不要使用 sudo。
@@ -159,12 +160,12 @@ test -f ~/.local/share/applications/cajonera.desktop
 
 ## 手動安裝
 
-[下載](#下載-cajonera-071) Linux 套件後，執行適用於您發行版的命令。`.rpm` 未經簽署：
+[下載](#下載-cajonera-072) Linux 套件後，執行適用於您發行版的命令。`.rpm` 未經簽署：
 
 ```sh
-sudo apt install ./cajonera_0.7.1-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.7.1-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.7.1-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.7.2-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.7.2-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.7.2-1.x86_64.rpm      # openSUSE
 ```
 
 自行建置：

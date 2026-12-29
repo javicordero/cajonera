@@ -12,10 +12,10 @@
 <p align="center">Nativer Dateimanager für Linux und Windows · Pre-Alpha · Projekt Nr. 004 von <em>My PC, My Software</em></p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.1"><img alt="Linux · 0.7.1" src="https://img.shields.io/badge/Linux-0.7.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.1"><img alt="Windows x64 · 0.7.1" src="https://img.shields.io/badge/Windows_x64-0.7.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Linux · 0.7.2" src="https://img.shields.io/badge/Linux-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Windows x64 · 0.7.2" src="https://img.shields.io/badge/Windows_x64-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.7.1.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.7.2.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -30,14 +30,14 @@
   <a href="#highlights">Highlights</a> ·
   <a href="#anpassung">Anpassung</a> ·
   <a href="#my-pc-my-software">Das Projekt</a> ·
-  <a href="#cajonera-071-herunterladen">Herunterladen</a> ·
+  <a href="#cajonera-072-herunterladen">Herunterladen</a> ·
   <a href="#leistung">Leistung</a> ·
   <a href="#mit-ki-installieren">Mit KI installieren</a> ·
   <a href="#manuelle-installation">Manuelle Installation</a> ·
   <a href="#tastenkürzel">Tastenkürzel</a>
 </p>
 
-**Status:** v0.7.1 bringt die violetten Akzente in beiden Designs zurück und macht Dunkel zum Standard. Das bisherige rosa Design ist als Angepasst · Helles Rosé verfügbar. [Melden Sie ein Problem](https://github.com/javicordero/cajonera/issues/new) oder schreiben Sie mir auf [X](https://x.com/javicordero_dev).
+**Status:** v0.7.2 bringt die violetten Akzente in beiden Designs zurück und macht Dunkel zum Standard. Das bisherige rosa Design ist als Angepasst · Helles Rosé verfügbar. [Melden Sie ein Problem](https://github.com/javicordero/cajonera/issues/new) oder schreiben Sie mir auf [X](https://x.com/javicordero_dev).
 
 [![Cajonera in Aktion: Ordner, die ihren Inhalt zeigen, kaskadierendes Ziehen, vier Bereiche und eine Papierkugel im Papierkorb](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.webp)](https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4)
 
@@ -107,19 +107,20 @@ Ich begann mit einer nackten Arch-Linux-Installation und entwickelte nach und na
 
 [My PC, My Software entdecken →](https://mypcmysoftware.com/en/)
 
-## Cajonera 0.7.1 herunterladen
+## Cajonera 0.7.2 herunterladen
 
 Linux benötigt glibc 2.35 oder neuer (Ubuntu 22.04 oder neuer). Das Windows-Installationsprogramm gilt pro Benutzer und ist nicht signiert, daher kann SmartScreen warnen.
 
 | Plattform | Direkter Download |
 | --- | --- |
-| Windows x64 | [Installationsprogramm (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x64-setup.exe) |
-| Debian / Ubuntu amd64 | [Paket (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/cajonera_0.7.1-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [Paket (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/cajonera-0.7.1-1.x86_64.rpm) |
-| Linux x86_64 | [Installation pro Benutzer (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.AppImage) |
+| Windows x64 | [Installationsprogramm (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [Paket (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/cajonera_0.7.2-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [Paket (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/cajonera-0.7.2-1.x86_64.rpm) |
+| Linux x86_64 | [Installation pro Benutzer (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.2/Cajonera-0.7.2-x86_64.AppImage) |
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.1/SHA256SUMS) · [Versionshinweise](docs/release-notes-0.7.1.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.2/SHA256SUMS) · [Versionshinweise](docs/release-notes-0.7.2.md)
 
 Tests auf einem echten KDE-Plasma-Desktop und auf weiteren Windows-Rechnern stehen noch aus: Jede Rückmeldung hilft.
 
@@ -144,7 +145,7 @@ Um unter Linux aus dem Quellcode zu installieren, fügen Sie diesen Block in ein
 
 ```text
 Installiere Cajonera für meinen Linux-Benutzer aus dem öffentlichen Repository
-https://github.com/javicordero/cajonera (v0.7.1).
+https://github.com/javicordero/cajonera (v0.7.2).
 Prüfe die Voraussetzungen in docs/install.md: rustup wählt Rust 1.100.1
 aus rust-toolchain.toml, und Linux benötigt libxkbcommon, wayland und
 einen funktionierenden Vulkan-Treiber. Verwende eine saubere Kopie und
@@ -160,12 +161,12 @@ Sag mir, wie ich es öffne oder was fehlt.
 
 ## Manuelle Installation
 
-Führen Sie mit einem Linux-Paket aus den [Downloads](#cajonera-071-herunterladen) den Befehl für Ihre Distribution aus. Das `.rpm` ist nicht signiert:
+Führen Sie mit einem Linux-Paket aus den [Downloads](#cajonera-072-herunterladen) den Befehl für Ihre Distribution aus. Das `.rpm` ist nicht signiert:
 
 ```sh
-sudo apt install ./cajonera_0.7.1-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.7.1-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.7.1-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.7.2-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.7.2-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.7.2-1.x86_64.rpm      # openSUSE
 ```
 
 Um es selbst zu kompilieren:

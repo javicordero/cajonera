@@ -59,7 +59,7 @@ bash packaging/linux/build-appimage.sh --skip-build   # needs linuxdeploy + appi
 .\packaging\build-installer.ps1 -SkipBuild
 ```
 
-Linux artifacts land in `packaging/linux/out/` and the Windows installer in `packaging/out/`. The version comes from `[workspace.package]` in `Cargo.toml`; the workflow also checks `AppVersion` in `packaging/cajonera.iss`. No release has been published yet.
+Linux artifacts land in `packaging/linux/out/` and the Windows installer and portable ZIP in `packaging/out/`. The version comes from `[workspace.package]` in `Cargo.toml`; the workflow also checks `AppVersion` in `packaging/cajonera.iss`.
 
 ## Rune dev loop
 
