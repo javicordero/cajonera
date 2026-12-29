@@ -66,6 +66,9 @@ pub struct Config {
     /// On-disk thumbnail cache root (`$XDG_CACHE_HOME/cajonera/thumbnails`). The
     /// thumbnail subsystem is disabled when this is `None`.
     pub thumb_cache: Option<PathBuf>,
+    /// On-disk cache directory root (`$XDG_CACHE_HOME/cajonera`), used for archive
+    /// single-entry extraction cache.
+    pub cache_dir: Option<PathBuf>,
     /// On-disk binary cache for the `Ctrl+P` PC-wide filename index.
     pub global_index_cache: Option<PathBuf>,
     /// Per-user state directory; filesystem operations write their JSONL journal
@@ -89,6 +92,7 @@ impl Default for Config {
             },
             thumbnail_renderer: crate::thumb::render_thumbnail,
             thumb_cache: None,
+            cache_dir: None,
             global_index_cache: None,
             state_dir: None,
         }
@@ -179,6 +183,7 @@ impl CoreHandle {
                 volume_monitor(volume_shared, volume_rx);
             })?;
 
+        let cache_dir = config.cache_dir.clone();
         let dispatcher_shared = Arc::clone(&shared);
         let dispatcher = std::thread::Builder::new()
             .name("cajonera-dispatch".to_owned())
@@ -192,6 +197,7 @@ impl CoreHandle {
                     clean,
                     duplicates,
                     thumb,
+                    cache_dir,
                     watcher: None,
                     watch_tx,
                     watch_rx,
@@ -405,6 +411,7 @@ struct Dispatcher {
     clean: CleanController,
     duplicates: DuplicateController,
     thumb: ThumbHost,
+    cache_dir: Option<PathBuf>,
     watcher: Option<WatcherService>,
     watch_tx: Sender<WatchEvent>,
     watch_rx: Receiver<WatchEvent>,
@@ -453,6 +460,14 @@ impl Dispatcher {
                 path,
                 generation,
             } => self.listing.list(&self.shared, pane, path, generation),
+            Command::ListArchive {
+                pane,
+                archive,
+                inner,
+                generation,
+            } => self
+                .listing
+                .list_archive(&self.shared, pane, archive, inner, generation),
             Command::WatchDir { pane, path } => {
                 if path.as_os_str().is_empty() {
                     self.watch_paths.remove(&pane);
@@ -481,6 +496,15 @@ impl Dispatcher {
                 .ops
                 .save_clipboard_image(&self.shared, id, directory, stem, png),
             Command::AdminFsOp { id, request } => ops::run_admin(&self.shared, id, request),
+            Command::ExtractArchive { id, request } => {
+                self.ops.extract_archive(&self.shared, id, request)
+            }
+            Command::CompressArchive { id, request } => {
+                self.ops.compress_archive(&self.shared, id, request)
+            }
+            Command::OpenArchiveEntry { archive, inner } => {
+                ops::open_archive_entry(&self.shared, archive, inner, self.cache_dir.clone())
+            }
             Command::Undo {
                 id,
                 direction,

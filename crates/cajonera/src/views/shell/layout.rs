@@ -30,7 +30,11 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
         .on_escape(|s: &mut AppState, tx: &mut Tx| {
             if s.is_picker() {
                 super::picker_escape(s, tx);
-            } else if !dismiss_transients(s, tx) {
+            } else if dismiss_transients(s, tx) {
+                // Transient popup closed.
+            } else if s.windows.picker.is_some() {
+                super::folder_picker::cancel(s, tx);
+            } else {
                 tx.blur();
             }
         })
@@ -148,6 +152,8 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     root = root.child(body.child(area));
     if s.is_picker() {
         root = root.child(crate::picker::bottom_bar(s, appearance));
+    } else if let Some(picker) = &s.windows.picker {
+        root = root.child(super::folder_picker::bar(s, picker, appearance));
     }
 
     let mut status = m.status.clone();
@@ -319,6 +325,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     }
     if let Some(dialog) = &m.overlays.network_connect {
         root = root.child(super::network_connect::view(s, dialog, appearance));
+    }
+    if let Some(dialog) = &m.overlays.compress_dialog {
+        root = root.child(super::archive::compress_view(dialog, appearance));
     }
     if let Some(properties) = &m.overlays.properties {
         root = root.child(properties::view(s, properties, appearance));
@@ -839,8 +848,17 @@ pub(super) fn pane_content(
         .key(format!("pane/{}/content", pane.id))
         .w_full()
         .grow(1.0)
-        .min_h(0.0)
-        .child(body);
+        .min_h(0.0);
+    if !(pane.active && s.search.is_some())
+        && let Some((archive, _)) = s
+            .pane(cajonera_core::PaneId(pane.id))
+            .and_then(|p| p.nav.current.archive())
+    {
+        content = content.child(super::archive::readonly_banner(
+            archive, pane.id, appearance,
+        ));
+    }
+    content = content.child(body);
     if !theme::custom().translucent() {
         content = content.fill(p.bg.ink());
     }
@@ -1378,6 +1396,10 @@ pub(crate) fn pane_drag_source(el: El, pane: cajonera_core::PaneId, path: &std::
     let payload = move |s: &AppState, path: &std::path::Path| {
         if s.drag.carried.is_some() {
             return files::FilesHost::file_drag_payload(s, path);
+        }
+        // There is no file on disk to carry out of an archive.
+        if s.is_archive_pane(pane) {
+            return None;
         }
         files::FilesHost::file_drag_payload(s.files.get(&pane)?, path)
     };

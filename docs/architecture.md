@@ -24,7 +24,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 8. **Everything user-facing is translatable and themeable.** Ten UI languages, with English as the source; the default theme is dark, with optional system tracking.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
-**Non-goals for v1:** persistent search index, archive browsing, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
+**Non-goals for v1:** persistent search index, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
 
 ---
 
@@ -56,6 +56,7 @@ cajonera/                                  # repo root (workspace)
 │   │       ├── model.rs · events.rs · ids.rs
 │   │       ├── core/                      # mod.rs (dispatcher), event.rs, listing.rs, ops.rs, search.rs, thumb.rs, tests.rs
 │   │       ├── fs/                        # cancel, entry, listing, metadata, sort, stats
+│   │       ├── archive/                   # list, extract, compress, decode, rar, zip_write, chunks, pool, safety, time, bsdtar, tests
 │   │       ├── fsops/                     # copy, move_op, trash, delete, rename, create, conflict, progress, journal, validate, tests
 │   │       ├── nav/                       # history, path
 │   │       ├── session/                   # workspace, snapshot, restore, store
@@ -168,6 +169,7 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `core` | `CoreHandle`, `Wake` trait, startup/shutdown, command dispatcher, worker registry | Thread lifecycle, channels, per-pane cancellation registry | No UI types |
 | `fs` | Directory listing, metadata fill, sort, hidden/filter rules, directory stats | Streaming `read_dir`, parallel `stat`, pure sort functions | No copy/move |
 | `fsops` | Copy, move, duplicate, trash, restore, permanent delete, rename, create, conflict policy, progress, cancellation, journal | All destructive and long-running file semantics | No UI; asks the UI through conflict events |
+| `archive` | Archive listing, extraction, single-file cache extraction, compression, path safety checks, the ordered worker pool that both directions share, optional `bsdtar` for `.iso` | Everything read from or written to an archive | Never changes an existing archive; conflicts and progress go through `fsops::OpContext` |
 | `nav` | Back/forward/up history semantics, path normalization, breadcrumb segments | Navigation state transitions | No listing |
 | `session` | Tab/pane tree operations, session snapshot (de)serialization, restore validation | Tabs, splits, active pane, window/sidebar geometry | No live directory data |
 | `search` | In-listing filter and recursive on-demand search, matcher, result ranking, cancellation | Matching and walking policy | No index |
@@ -327,7 +329,11 @@ pub struct NavigationState {
 }
 
 // crates/cajonera-core/src/nav/location.rs
-pub enum Location { Home, Folder(PathBuf) }
+pub enum Location {
+    Home,
+    Folder(PathBuf),
+    Archive { archive: PathBuf, inner: PathBuf },   // read-only; `inner` is empty at its root
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ViewMode { Details, List, Icons }

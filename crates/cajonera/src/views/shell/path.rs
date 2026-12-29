@@ -33,6 +33,7 @@ pub(super) fn path_segments(path: &Path, home: Option<&Path>) -> Vec<breadcrumbs
             id: acc.display().to_string(),
             label,
             path: acc.display().to_string(),
+            location: None,
             current: acc == path,
             home: is_home,
         });

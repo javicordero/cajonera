@@ -441,7 +441,7 @@ pub struct AppState {
         rune::task::Reply<(
             PaneId,
             String,
-            PathBuf,
+            Location,
             crate::views::breadcrumbs::PathError,
         )>,
     >,
@@ -739,6 +739,46 @@ impl AppState {
         None
     }
 
+    /// Where opening `path` leads without leaving Cajonera: a folder, an archive that can be
+    /// browsed, or a folder of the archive `pane` shows. `None` for everything else.
+    pub fn place_of(&self, pane: PaneId, path: &Path, is_dir: bool) -> Option<Location> {
+        if let Some((archive, inner)) = self.archived(pane, path) {
+            return is_dir.then(|| Location::in_archive(archive, inner));
+        }
+        if is_dir {
+            Some(path.into())
+        } else {
+            cajonera_core::archive::can_browse(path).then(|| Location::in_archive(path, ""))
+        }
+    }
+
+    /// The archive `pane` shows and the place of `path` inside it.
+    fn archived(&self, pane: PaneId, path: &Path) -> Option<(PathBuf, PathBuf)> {
+        let (archive, _) = self.pane(pane)?.nav.current.archive()?;
+        let inner = path.strip_prefix(archive).ok()?;
+        (!inner.as_os_str().is_empty()).then(|| (archive.to_path_buf(), inner.to_path_buf()))
+    }
+
+    /// Open an item in `pane`: folders and archives in place, files with their application.
+    /// Returns whether the pane went somewhere.
+    pub fn open_item(&mut self, pane: PaneId, path: &Path, is_dir: bool) -> bool {
+        if let Some(place) = self.place_of(pane, path, is_dir) {
+            let entered = !is_dir;
+            self.open_path(pane, place, true);
+            if entered {
+                crate::views::shell::home::record_file(self, path);
+            }
+            return true;
+        }
+        match self.archived(pane, path) {
+            Some((archive, inner)) => {
+                self.send(Command::OpenArchiveEntry { archive, inner });
+            }
+            None => self.open_external(path),
+        }
+        false
+    }
+
     pub fn open_external(&mut self, path: &Path) {
         if !self.send(Command::OpenPath {
             path: path.to_path_buf(),
@@ -911,6 +951,9 @@ impl AppState {
     pub fn window_title(&self) -> String {
         if let Some(picker) = &self.picker {
             return format!("{} — Cajonera", picker.mode().window_title());
+        }
+        if let Some(picker) = &self.windows.picker {
+            return format!("{} — Cajonera", picker.title);
         }
         self.workspace.active_pane().map_or_else(
             || "Cajonera".to_owned(),
@@ -1095,13 +1138,40 @@ impl AppState {
     /// Start one listing generation for \`pane\` and subscribe the watcher to it. On the
     /// home page there is no folder to list: the page is shown again instead.
     pub fn start_listing(&mut self, pane: PaneId, location: impl Into<Location>) {
-        let Location::Folder(path) = location.into() else {
-            self.show_home(pane);
-            return;
-        };
+        match location.into() {
+            Location::Home => {
+                self.show_home(pane);
+            }
+            Location::Archive { archive, inner } => {
+                self.start_archive_listing(pane, archive, inner);
+            }
+            Location::Folder(path) => {
+                self.start_folder_listing(pane, path);
+            }
+        }
+    }
+
+    fn start_archive_listing(&mut self, pane: PaneId, archive: PathBuf, inner: PathBuf) {
+        self.deferred_network_panes.remove(&pane);
+        let generation = self.begin_listing(pane, &archive.join(&inner));
+        self.send(Command::ListArchive {
+            pane,
+            archive,
+            inner,
+            generation,
+        });
+        // The entries only exist inside the archive: there is no folder to watch.
+        self.send(Command::WatchDir {
+            pane,
+            path: PathBuf::new(),
+        });
+        self.refresh_pane_content(pane);
+    }
+
+    /// Prepare `pane` for a new listing of `path`, which may be a folder inside an archive.
+    fn begin_listing(&mut self, pane: PaneId, path: &Path) -> Generation {
         let generation = self.generations.next();
         self.pending_recent.remove(&pane);
-        let deferred_network = self.deferred_network_panes.remove(&pane);
         self.pane_generations.insert(pane, generation);
         self.dirty_panes.remove(&pane);
 
@@ -1110,9 +1180,9 @@ impl AppState {
         // (reload, watcher) keeps them, as the selection is path-keyed.
         let appearance = self.appearance();
         let show_hidden = self.show_hidden;
-        let switched = self.files.get(&pane).and_then(FilesPane::location) != Some(path.as_path());
+        let switched = self.files.get(&pane).and_then(FilesPane::location) != Some(path);
         let look = switched
-            .then(|| crate::folder_views::enter(self, pane, &path))
+            .then(|| crate::folder_views::enter(self, pane, path))
             .flatten();
         let buffered = self.pane(pane).is_some_and(|p| {
             // Grouped tiles jump between sections if we paint read_dir order, and a
@@ -1122,7 +1192,7 @@ impl AppState {
         let files = self.mount_files_pane(pane);
         files.set_appearance(appearance);
         if switched {
-            files.change_directory(path.clone(), Vec::new());
+            files.change_directory(path.to_path_buf(), Vec::new());
             if let Some(look) = look {
                 crate::folder_views::dress(files, look);
             }
@@ -1154,6 +1224,12 @@ impl AppState {
             state.dir.error = None;
             state.dir.show_hidden = show_hidden;
         }
+        generation
+    }
+
+    fn start_folder_listing(&mut self, pane: PaneId, path: PathBuf) {
+        let deferred_network = self.deferred_network_panes.remove(&pane);
+        let generation = self.begin_listing(pane, &path);
         self.send(Command::ListDir {
             pane,
             path: path.clone(),
@@ -1646,6 +1722,7 @@ impl AppState {
         } else {
             self.shell.sidebar.active = self.active_folder_row();
         }
+        self.shell.status.read_only = self.active_archive().is_some();
     }
 
     fn project_pane(
@@ -1677,12 +1754,13 @@ impl AppState {
             .get(&pane.id)
             .and_then(FilesPane::active_kind)
             .map(crate::views::files::FileKind::label);
-        let mut crumb_segments = pane
-            .nav
-            .current
-            .folder()
-            .map(|path| segments(path, self.home.as_deref()))
-            .unwrap_or_default();
+        let mut crumb_segments = match &pane.nav.current {
+            Location::Home => Vec::new(),
+            Location::Folder(path) => segments(path, self.home.as_deref()),
+            Location::Archive { archive, inner } => {
+                archive_segments(archive, inner, self.home.as_deref())
+            }
+        };
         if virtual_kind.is_some()
             && let Some(last) = crumb_segments.last_mut()
         {
@@ -1700,7 +1778,7 @@ impl AppState {
                 sidebar_collapsed: self.shell.sidebar.collapsed,
                 back: virtual_kind.is_some() || history.is_some_and(History::can_back),
                 forward: history.is_some_and(History::can_forward),
-                up: virtual_kind.is_some() || pane.nav.current.parent().is_some(),
+                up: virtual_kind.is_some() || pane.nav.current.parent_location().is_some(),
                 path: BreadcrumbsView {
                     segments: crumb_segments,
                     home_page: pane.nav.current.is_home(),
@@ -1711,7 +1789,7 @@ impl AppState {
                     ..BreadcrumbsView::default()
                 },
                 search,
-                view: toolbar_view(pane.view),
+                view: toolbar_view(shown_view(pane)),
                 group_by_kind,
                 narrow: self.shell.narrow,
                 overflow_open,
@@ -1755,7 +1833,7 @@ impl AppState {
                 reason: error.clone().unwrap_or_default(),
             },
         };
-        let mode = state.view;
+        let mode = shown_view(state);
         let sort = state.dir.sort;
         let content = PaneContent {
             state: content_state(&state.dir.state, items > 0),
@@ -1972,8 +2050,11 @@ impl AppState {
             if let Some(pane) = self.active_pane_id() {
                 self.open_path(pane, hit.path, true);
             }
-        } else {
-            self.open_external(&hit.path);
+        } else if let Some(pane) = self.active_pane_id() {
+            if self.place_of(pane, &hit.path, false).is_some() {
+                self.clear_search();
+            }
+            self.open_item(pane, &hit.path, false);
         }
         true
     }
@@ -2699,7 +2780,7 @@ impl AppState {
             self.set_status(t_args("ops.invalid_name", &[("name", new_name.to_owned())]));
             return None;
         }
-        if path.file_name().is_some_and(|current| current == name) {
+        if path.file_name().is_some_and(|current| current == name) || self.refuse_in_archive() {
             return None;
         }
         self.run_op(rename_request(path, name))
@@ -2732,6 +2813,9 @@ impl AppState {
     /// The folder an operation of the active pane writes to. The home page has none, and
     /// says so instead of doing nothing.
     pub(crate) fn current_folder_for_op(&mut self) -> Option<PathBuf> {
+        if self.refuse_in_archive() {
+            return None;
+        }
         let folder = self.active_folder().map(Path::to_path_buf);
         if folder.is_none() && self.on_home() {
             self.push_toast(ToastLevel::Info, t("home.needs_folder"));
@@ -2761,8 +2845,172 @@ impl AppState {
             OpKind::Rename => "ops.rename",
             OpKind::CreateDir => "ops.new_folder",
             OpKind::CreateFile => "ops.new_file",
+            OpKind::ExtractArchive => "ops.extract",
+            OpKind::CompressArchive => "ops.compress",
         };
         t(key)
+    }
+
+    // ---- archive operations ---------------------------------------------------------
+
+    /// True if `pane` is currently browsing inside a read-only archive.
+    pub fn is_archive_pane(&self, pane: PaneId) -> bool {
+        self.pane(pane).is_some_and(|p| p.nav.current.is_archive())
+    }
+
+    /// The archive and the folder inside it that the active pane shows. `None` while the
+    /// Trash, the bookmarks or a tag cover it.
+    pub fn active_archive(&self) -> Option<(&Path, &Path)> {
+        if self.trash.open || self.bookmarks.active || self.tags.active_tag.is_some() {
+            return None;
+        }
+        self.pane(self.active_pane_id()?)?.nav.current.archive()
+    }
+
+    /// Whether `path` is inside an archive on screen, where nothing can be written.
+    pub fn is_inside_archive(&self, path: &Path) -> bool {
+        self.visible_panes().into_iter().any(|pane| {
+            self.pane(pane)
+                .and_then(|pane| pane.nav.current.archive())
+                .is_some_and(|(archive, _)| path.starts_with(archive))
+        })
+    }
+
+    /// Say that an archive is read-only when the active pane shows one. Returns whether the
+    /// action has to stop there.
+    pub fn refuse_in_archive(&mut self) -> bool {
+        let refuse = self.active_archive().is_some();
+        if refuse {
+            self.push_toast(ToastLevel::Info, t("archive.read_only"));
+        }
+        refuse
+    }
+
+    /// Navigate the active pane to an explicit [`Location`] (folder, home, or archive).
+    pub fn open_active_location(&mut self, location: Location) {
+        crate::views::shell::tags::exit(self);
+        if let Some(pane) = self.active_pane_id() {
+            self.open_path(pane, location, true);
+        }
+    }
+
+    /// Start extracting an archive (all entries or selected inner paths) in the ops worker.
+    pub fn start_extract_archive(
+        &mut self,
+        archive: PathBuf,
+        destination: PathBuf,
+        entries: Option<Vec<PathBuf>>,
+    ) -> Option<u64> {
+        let id = self.allocate_operation();
+        self.track_operation(id, OpKind::ExtractArchive);
+        self.op_multi.insert(id);
+        if let Some(tab) = self.workspace.active_tab().map(|tab| tab.id) {
+            self.op_tabs.insert(id, tab);
+            self.refresh_tab_status();
+        }
+        let roots = vec![destination.clone()];
+        self.op_roots.insert(id, roots.clone());
+        self.send(Command::RegisterOpRoots {
+            id: cajonera_core::OpId(id),
+            roots,
+        });
+        let request = cajonera_core::archive::ExtractRequest {
+            archive,
+            destination,
+            entries,
+            conflict: cajonera_core::ConflictPolicy::Ask,
+        };
+        if !self.send(Command::ExtractArchive {
+            id: cajonera_core::OpId(id),
+            request,
+        }) {
+            self.push_toast(ToastLevel::Error, t("ops.error.unknown"));
+            self.op_roots.remove(&id);
+            self.finish_op(id);
+            return None;
+        }
+        Some(id)
+    }
+
+    /// Start compressing `sources` into `destination` in the ops worker. `conflict` says what
+    /// to do when `destination` exists.
+    pub fn start_compress_archive(
+        &mut self,
+        sources: Vec<PathBuf>,
+        destination: PathBuf,
+        format: cajonera_core::archive::CompressFormat,
+        level: cajonera_core::archive::CompressionLevel,
+        conflict: cajonera_core::ConflictPolicy,
+    ) -> Option<u64> {
+        if sources.is_empty() {
+            return None;
+        }
+        let id = self.allocate_operation();
+        self.track_operation(id, OpKind::CompressArchive);
+        if let Some(tab) = self.workspace.active_tab().map(|tab| tab.id) {
+            self.op_tabs.insert(id, tab);
+            self.refresh_tab_status();
+        }
+        if let Some(parent) = destination.parent() {
+            let roots = vec![parent.to_path_buf()];
+            self.op_roots.insert(id, roots.clone());
+            self.send(Command::RegisterOpRoots {
+                id: cajonera_core::OpId(id),
+                roots,
+            });
+        }
+        let request = cajonera_core::archive::CompressRequest {
+            sources,
+            destination,
+            format,
+            level,
+            conflict,
+        };
+        if !self.send(Command::CompressArchive {
+            id: cajonera_core::OpId(id),
+            request,
+        }) {
+            self.push_toast(ToastLevel::Error, t("ops.error.unknown"));
+            self.op_roots.remove(&id);
+            self.finish_op(id);
+            return None;
+        }
+        Some(id)
+    }
+
+    /// Last chosen archive format and level from `config.toml`.
+    pub fn last_archive_prefs(
+        &self,
+    ) -> (
+        cajonera_core::archive::CompressFormat,
+        cajonera_core::archive::CompressionLevel,
+    ) {
+        self.config
+            .as_ref()
+            .map(|c| {
+                (
+                    c.config().operations.archive_format,
+                    c.config().operations.archive_level,
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    /// Persist the user's chosen archive format and level into `config.toml`.
+    pub fn save_archive_prefs(
+        &mut self,
+        format: cajonera_core::archive::CompressFormat,
+        level: cajonera_core::archive::CompressionLevel,
+    ) {
+        if let Some(file) = self.config.as_mut() {
+            let ops = &mut file.config_mut().operations;
+            if ops.archive_format == format && ops.archive_level == level {
+                return;
+            }
+            ops.archive_format = format;
+            ops.archive_level = level;
+            let _ = file.save();
+        }
     }
 
     // ---- journal recovery -----------------------------------------------------------
@@ -3018,7 +3266,10 @@ impl AppState {
         let Some(pane) = self.active_pane_id() else {
             return;
         };
-        if let Some(parent) = self.pane(pane).and_then(|state| state.nav.current.parent()) {
+        if let Some(parent) = self
+            .pane(pane)
+            .and_then(|state| state.nav.current.parent_location())
+        {
             self.open_path(pane, parent, true);
         }
     }
@@ -3611,6 +3862,10 @@ impl AppState {
             return;
         };
         let view = mode.model();
+        if self.is_archive_pane(pane_id) && !works_in_archives(view) {
+            self.push_toast(ToastLevel::Info, t("archive.view_unavailable"));
+            return;
+        }
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.view = view;
         }
@@ -3709,10 +3964,18 @@ impl AppState {
         match rune::task::spawn_reply("validate-path", self.wake.clone(), move || {
             let error = match path.metadata() {
                 Ok(m) if m.is_dir() => PathError::None,
-                Ok(_) => PathError::NotFolder,
-                Err(_) => PathError::NotFound,
+                found => {
+                    if let Some(place) = cajonera_core::archive::locate(&path) {
+                        return (id, text, place, PathError::None);
+                    }
+                    if found.is_ok() {
+                        PathError::NotFolder
+                    } else {
+                        PathError::NotFound
+                    }
+                }
             };
-            (id, text, path, error)
+            (id, text, Location::Folder(path), error)
         }) {
             Ok(reply) => self.path_check = Some(reply),
             Err(error) => self.push_toast(ToastLevel::Error, error.to_string()),
@@ -3933,7 +4196,7 @@ impl FilesHost for AppState {
         self.reveal_in_columns(PaneId(pane), path, is_dir, menu, tx);
         if menu.is_none() {
             if !is_dir && self.single_click() && tx.mods() == rune::Mods::NONE {
-                self.open_external(path);
+                self.open_item(PaneId(pane), path, false);
             } else if let Some(files) = self.pane_files_mut(pane) {
                 files.columns.note_press(path, is_dir, tx.press_point());
             }
@@ -3941,9 +4204,8 @@ impl FilesHost for AppState {
     }
 
     fn open_entry(&mut self, path: &Path, is_dir: bool, _tx: &mut Tx) {
-        match self.active_pane_id() {
-            Some(pane) if is_dir => self.open_path(pane, path.to_path_buf(), true),
-            _ => self.open_external(path),
+        if let Some(pane) = self.active_pane_id() {
+            self.open_item(pane, path, is_dir);
         }
     }
 
@@ -3962,7 +4224,7 @@ impl FilesHost for AppState {
         let Some(entry) = self.selected_entry() else {
             return false;
         };
-        if entry.kind != cajonera_core::EntryKind::File {
+        if entry.kind != cajonera_core::EntryKind::File || self.active_archive().is_some() {
             return false;
         }
         self.quick_preview = Some(entry.path.clone());
@@ -4069,11 +4331,8 @@ impl FilesHost for AppState {
         };
         // The kind comes from the listing already in memory: a stat here could
         // block on a slow or network filesystem.
-        if self.entry_kind(path) == Some(cajonera_core::EntryKind::Dir) {
-            self.open_path(pane, path.to_path_buf(), true);
-        } else {
-            self.open_external(path);
-        }
+        let is_dir = self.entry_kind(path) == Some(cajonera_core::EntryKind::Dir);
+        self.open_item(pane, path, is_dir);
     }
 
     fn toggle_grid_section(&mut self, section: usize, dir: bool) {
@@ -4203,7 +4462,7 @@ fn selection_request(
 
 /// A file name the UI can hand to the core: non-empty, not a dot entry and free of
 /// separators or NUL. The core validates again before touching the disk.
-fn valid_entry_name(name: &str) -> bool {
+pub(crate) fn valid_entry_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
@@ -4300,7 +4559,7 @@ fn window_title_for(location: &Location, home: Option<&Path>) -> String {
         Location::Folder(path) if home.is_some_and(|home| nav::same_location(path, home)) => {
             t("nav.home")
         }
-        Location::Folder(path) => session::tab_title_for_path(path),
+        location => session::tab_title(location),
     };
     if label.is_empty() {
         "Cajonera".to_owned()
@@ -4318,8 +4577,61 @@ fn segments(path: &Path, home: Option<&Path>) -> Vec<Segment> {
             home: crumb.label == "~",
             current: crumb.path == path,
             path: crumb.path.display().to_string(),
+            location: None,
         })
         .collect()
+}
+
+/// Columns and Photos read folders and pictures straight from the disk.
+fn works_in_archives(view: ViewMode) -> bool {
+    !matches!(view, ViewMode::Columns | ViewMode::Photos)
+}
+
+/// The view `pane` is drawn with. Its own comes back when it leaves the archive.
+fn shown_view(pane: &PaneState) -> ViewMode {
+    match pane.view {
+        view if !pane.nav.current.is_archive() || works_in_archives(view) => view,
+        ViewMode::Photos => ViewMode::Grid,
+        _ => ViewMode::Details,
+    }
+}
+
+fn archive_segments(archive: &Path, inner: &Path, home: Option<&Path>) -> Vec<Segment> {
+    let mut out = archive
+        .parent()
+        .map(|parent| segments(parent, home))
+        .unwrap_or_default();
+    for segment in &mut out {
+        segment.current = false;
+    }
+    // The archive itself and every folder on the way to `inner`.
+    let mut parts: Vec<&Path> = inner.ancestors().collect();
+    parts.reverse();
+    out.extend(parts.into_iter().map(|part| {
+        let full = archive.join(part);
+        let label = if part.as_os_str().is_empty() {
+            archive.file_name()
+        } else {
+            part.file_name()
+        };
+        let path = if part.as_os_str().is_empty() {
+            archive.display().to_string()
+        } else {
+            full.display().to_string()
+        };
+        Segment {
+            id: path.clone(),
+            label: label.map_or_else(
+                || path.clone(),
+                |label| label.to_string_lossy().into_owned(),
+            ),
+            path,
+            location: Some(Location::in_archive(archive, part)),
+            current: part == inner,
+            home: false,
+        }
+    }));
+    out
 }
 
 fn toolbar_view(mode: ViewMode) -> ToolbarViewMode {

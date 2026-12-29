@@ -353,6 +353,7 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
             OpKind::RestoreTrash => job.restore_pairs(&plan.pairs),
             OpKind::Rename => job.rename_pairs(&plan.pairs),
             OpKind::CreateDir | OpKind::CreateFile => job.create_pair(&plan.pairs, kind),
+            OpKind::ExtractArchive | OpKind::CompressArchive => {}
         }
     }
 

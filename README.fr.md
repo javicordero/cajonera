@@ -117,6 +117,7 @@
 - **Annuler et rétablir :** `Ctrl+Z` et `Ctrl+Shift+Z`, avec un historique (`Ctrl+Alt+Z`).
 - **Copies sous contrôle :** progression, annulation et un choix à chaque conflit : ignorer, renommer, conserver les deux, fusionner ou remplacer.
 - **Coller des images :** `Ctrl+V` enregistre une capture d’écran ou une image copiée en PNG dans le dossier actuel.
+- **Archives :** parcourez les fichiers `.zip`, `.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`, `.7z`, `.rar` (et `.iso` lorsque `bsdtar` est disponible) comme des dossiers en lecture seule, ouvrez les fichiers qu’ils contiennent, extrayez en toute sécurité avec un sélecteur de dossiers intégré et compressez en parallèle en ZIP, tar.gz, tar.xz, tar.zst, 7z et RAR.
 - **Corbeille :** voyez ce qu’elle contient et restaurez-le.
 - **Propriétés :** taille sur le disque, autorisations, informations sur les photos, vidéos et PDF, et SHA-256.
 

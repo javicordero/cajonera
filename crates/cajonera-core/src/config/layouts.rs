@@ -87,6 +87,12 @@ impl SavedLayoutNode {
         match node {
             PaneNode::Leaf(group) => match group.active_pane().map(|pane| &pane.nav.current) {
                 Some(Location::Folder(path)) => Self::Leaf { path: path.clone() },
+                Some(Location::Archive { archive, .. }) => archive
+                    .parent()
+                    .map(|p| Self::Leaf {
+                        path: p.to_path_buf(),
+                    })
+                    .unwrap_or(Self::Home),
                 Some(Location::Home) | None => Self::Home,
             },
             PaneNode::Split {

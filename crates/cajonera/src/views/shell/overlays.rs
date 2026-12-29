@@ -1735,6 +1735,8 @@ pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
         "filter-saved" => &icons::BOOKMARK,
         "filter-clear" => &icons::CLOSE,
         "open" | "open-with" => &icons::EXTERNAL_LINK,
+        "compress-to" => &icons::ARCHIVE,
+        "extract-here" | "extract-to" => &icons::PACKAGE,
         "new-folder" => &icons::FOLDER,
         "new-file" => &icons::DOCUMENT,
         "cut" => &icons::CUT,

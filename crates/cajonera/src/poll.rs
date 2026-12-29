@@ -155,20 +155,20 @@ fn drain_file_actions(state: &mut AppState) -> bool {
 fn apply_file_action(state: &mut AppState, pane: PaneId, action: FilesAction) -> bool {
     match action {
         FilesAction::Open(path) => {
-            // Decide from the listing in memory, then hand the launch to the
-            // operations worker: opening a file can block on a portal round trip.
-            if state.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir) {
-                state.open_path(pane, path, true);
-                true
-            } else if state.is_picker() {
+            // Decide from the listing in memory; a file is launched by the operations
+            // worker, as opening it can block on a portal round trip.
+            let is_dir = state.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir);
+            if !is_dir && state.is_picker() {
                 crate::picker::activate_file(state, path)
             } else {
-                state.open_external(&path);
-                false
+                state.open_item(pane, &path, is_dir)
             }
         }
         FilesAction::OpenParent => {
-            let Some(parent) = state.pane(pane).and_then(|pane| pane.nav.current.parent()) else {
+            let Some(parent) = state
+                .pane(pane)
+                .and_then(|pane| pane.nav.current.parent_location())
+            else {
                 return false;
             };
             state.open_path(pane, parent, true);
@@ -1194,7 +1194,8 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
             Some(files) => files.files_mut().thumb_scan_due_preserving(scale, pinned),
             None => continue,
         };
-        if !due {
+        // The files of an archive are not on disk.
+        if !due || state.is_archive_pane(pane) {
             continue;
         }
         let (class, wanted, cancel_stale) = match state.files.get_mut(&pane) {
@@ -1379,7 +1380,10 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(entry) = state.selected_entry() else {
         return false;
     };
-    if entry.kind != cajonera_core::EntryKind::File || !crate::views::files::has_thumbnail(entry) {
+    if entry.kind != cajonera_core::EntryKind::File
+        || state.is_archive_pane(pane)
+        || !crate::views::files::has_thumbnail(entry)
+    {
         return false;
     }
     let scale = tx.scale();

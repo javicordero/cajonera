@@ -113,6 +113,8 @@ pub enum OpKind {
     Rename,
     CreateDir,
     CreateFile,
+    ExtractArchive,
+    CompressArchive,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -411,6 +413,13 @@ pub enum Command {
         path: PathBuf,
         generation: Generation,
     },
+    /// List a read-only directory inside an archive file (`inner` empty = archive root).
+    ListArchive {
+        pane: PaneId,
+        archive: PathBuf,
+        inner: PathBuf,
+        generation: Generation,
+    },
     /// Watch (or stop watching, with an empty `path`) the directory a pane shows.
     /// Does not cancel or release an active listing.
     WatchDir {
@@ -443,6 +452,21 @@ pub enum Command {
     AdminFsOp {
         id: OpId,
         request: crate::fsops::admin::AdminRequest,
+    },
+    /// Safely extract an archive (with zip-slip protection, conflicts, progress and cancel).
+    ExtractArchive {
+        id: OpId,
+        request: crate::archive::ExtractRequest,
+    },
+    /// Compress files/folders into an archive with progress and cancel.
+    CompressArchive {
+        id: OpId,
+        request: crate::archive::CompressRequest,
+    },
+    /// Extract a single file from an archive into the managed cache and open it with the OS default app.
+    OpenArchiveEntry {
+        archive: PathBuf,
+        inner: PathBuf,
     },
     /// Undo or redo `step`, only if it is still the next one of its list. Runs in the
     /// operations queue under its own id and answers with UndoFinished.

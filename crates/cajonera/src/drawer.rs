@@ -369,6 +369,9 @@ pub fn count_label(count: usize) -> String {
 /// The Add to drawer command: the search result under the cursor, or the active
 /// pane's selection. With nothing to add it moves the keyboard to the drawer.
 pub fn add_selection(state: &mut AppState, tx: &mut Tx) {
+    if state.refuse_in_archive() {
+        return;
+    }
     let paths = match &state.search {
         Some(search) => search.cursor_path.clone().into_iter().collect(),
         None => state.selection_in_order(),
@@ -384,6 +387,9 @@ pub fn add_selection(state: &mut AppState, tx: &mut Tx) {
 
 /// Copies or moves the items into the active pane's folder.
 pub fn bring_here(state: &mut AppState, kind: OpKind) {
+    if state.refuse_in_archive() {
+        return;
+    }
     let Some(target) = state.active_folder().map(Path::to_path_buf) else {
         state.push_toast(ToastLevel::Info, t("home.needs_folder"));
         return;

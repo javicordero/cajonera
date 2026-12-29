@@ -117,6 +117,7 @@
 - **Desfazer e refazer:** `Ctrl+Z` e `Ctrl+Shift+Z`, com histórico (`Ctrl+Alt+Z`).
 - **Cópias sob controle:** progresso, cancelamento e uma escolha em cada conflito: ignorar, renomear, manter os dois, mesclar ou substituir.
 - **Colar imagens:** `Ctrl+V` salva uma captura de tela ou imagem copiada como PNG na pasta atual.
+- **Arquivos compactados:** navegue por `.zip`, `.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`, `.7z`, `.rar` (e `.iso` quando `bsdtar` estiver disponível) como pastas somente leitura, abra arquivos dentro deles, extraia com segurança usando um seletor de pastas integrado e compacte em paralelo para ZIP, tar.gz, tar.xz, tar.zst, 7z e RAR.
 - **Lixeira:** veja o que há dentro e restaure.
 - **Propriedades:** tamanho em disco, permissões, detalhes de fotos, vídeos e PDF, e SHA-256.
 

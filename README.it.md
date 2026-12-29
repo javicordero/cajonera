@@ -117,6 +117,7 @@
 - **Annulla e ripeti:** `Ctrl+Z` e `Ctrl+Shift+Z`, con una cronologia (`Ctrl+Alt+Z`).
 - **Copie sotto controllo:** avanzamento, annullamento e una scelta per ogni conflitto: ignora, rinomina, mantieni entrambi, unisci o sostituisci.
 - **Incolla immagini:** `Ctrl+V` salva uno screenshot o un’immagine copiata come PNG nella cartella corrente.
+- **Archivi:** sfoglia `.zip`, `.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`, `.7z`, `.rar` (e `.iso` quando `bsdtar` è disponibile) come cartelle di sola lettura, apri i file al loro interno, estrai in sicurezza con un selettore di cartelle integrato e comprimi in parallelo in ZIP, tar.gz, tar.xz, tar.zst, 7z e RAR.
 - **Cestino:** guarda cosa contiene e ripristinalo.
 - **Proprietà:** dimensioni su disco, permessi, dettagli di foto, video e PDF, e SHA-256.
 

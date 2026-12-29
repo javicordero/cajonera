@@ -251,6 +251,16 @@ pub enum MenuCmd {
     TrashEmpty,
     /// Reload the trash listing.
     TrashReload,
+    /// Open the menu with the formats to compress to.
+    CompressMenu,
+    /// Compress selected entries directly into a specific archive format.
+    CompressFormat(cajonera_core::archive::CompressFormat),
+    /// Open the custom compression dialog (format + level + name).
+    CompressCustom,
+    /// Extract the selected archive (or open archive) into its containing folder.
+    ExtractHere,
+    /// Pick a destination folder and extract the selected archive (or open archive) there.
+    ExtractTo,
     /// Sort the active pane by the given key, preserving direction.
     SortBy(cajonera_core::SortBy),
     ToggleCalculateFolderSizes,
@@ -660,6 +670,8 @@ pub struct OverlayView {
     pub op_error_summary: Option<OpErrorSummary>,
     /// Connect to Server (SMB) modal dialog, if open.
     pub network_connect: Option<network_connect::NetworkConnectDialog>,
+    /// Custom archive compression modal dialog, if open.
+    pub compress_dialog: Option<archive::CompressDialog>,
     /// Full properties dialog, if open.
     pub properties: Option<PropertiesView>,
     /// Sidebar properties dialog, if open.
@@ -954,6 +966,7 @@ impl ShellView {
 
 /// The user's home directory, from the platform environment variable.
 mod actions;
+pub mod archive;
 pub(crate) mod batch_rename;
 pub(crate) mod bookmarks;
 pub(crate) mod cascade;
@@ -967,6 +980,7 @@ mod filter_dialog;
 mod filter_menu;
 pub(crate) use filter_menu::preview as filter_menu_preview;
 pub mod floating_menu;
+pub mod folder_picker;
 pub(crate) mod home;
 pub(crate) mod icon_overrides;
 pub(crate) mod kdeconnect;

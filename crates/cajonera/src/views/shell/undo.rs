@@ -211,7 +211,10 @@ fn describe(step: &UndoStepView) -> String {
         OpKind::CreateDir => "undo.step.new_folder",
         OpKind::CreateFile => "undo.step.new_file",
         // Neither leaves anything to undo.
-        OpKind::Delete | OpKind::RestoreTrash => return AppState::op_label(step.kind),
+        OpKind::Delete
+        | OpKind::RestoreTrash
+        | OpKind::ExtractArchive
+        | OpKind::CompressArchive => return AppState::op_label(step.kind),
     };
     let target = step.target.as_deref().unwrap_or(&step.path);
     let target = match step.kind {
@@ -423,7 +426,9 @@ fn step_row(step: &UndoStepView, direction: UndoDirection, next: bool, a: theme:
         OpKind::Rename => &icons::RENAME,
         OpKind::CreateDir => &icons::FOLDER,
         OpKind::CreateFile => &icons::DOCUMENT,
-        OpKind::Move | OpKind::RestoreTrash => &icons::ARROW_RIGHT,
+        OpKind::Move | OpKind::RestoreTrash | OpKind::ExtractArchive | OpKind::CompressArchive => {
+            &icons::ARROW_RIGHT
+        }
     };
     let what = describe(step);
     let place = place(step);

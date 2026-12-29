@@ -1032,6 +1032,12 @@ Status-bar button: activity icon 12 + count badge (16px pill, `accent.muted` bg,
 
 560px wide. Title "An item named main.rs already exists." Two cards side by side (Source / Existing) with icon, name, size, modified; source card 1px accent border. Actions: `Replace`, `Skip`, `Keep both` (renames to `main (2).rs`), `Merge` (only when both are folders), `Cancel`; checkbox "Apply to all remaining items"; a `Compare` link. Rename conflicts show `Replace` / `Choose another name` / `Skip` instead. Destructive `Replace` uses danger.
 
+## 5.26 Archive bar, compression dialog and folder window
+
+- Bar above the files while a pane shows an archive: same metrics as the Trash banner (§5.24). Text `Viewing archive “name” (read-only)`, one line, truncated; action right: `Extract To…` (secondary).
+- Compression dialog, 420px wide: name field with the resulting file name below it in 12/16 `text.muted` (an error replaces it in `danger`), then two rows of exclusive 28px choices that share the width, Format and Compression level. The chosen one has `accent.muted` fill and `accent` border. Actions: `Cancel`, `Compress`.
+- Folder window (**Extract To…**): an explorer window of 920x600 centered on its owner and always above it. Bar of 48px above the status bar, `surface` fill and top `border.subtle`: folder icon in `accent`, what it is for in body medium, the folder in `text.secondary`, truncated, and at the right `New Folder`, `Cancel` (secondary) and the action (`accent`). With no folder on screen (Home, Trash, inside an archive) a note replaces the path and the action is disabled.
+
 ---
 
 # 6. Iconography
@@ -1463,7 +1469,7 @@ Known implementation risks: the icon grid is app-assembled, not a kit widget; fi
 
 **In v1:** List / Details / Icons views with configurable icon size; tabs; split view (side-by-side default, stacked allowed); sidebar with places, bookmarks, devices, trash; breadcrumbs + editable path; on-demand search (this folder, optionally subfolders); context menus; preview/info panel; status bar + task center + toasts; trash; settings; properties; English and Spanish; dark and light themes.
 
-**Out of v1 (P1/P2):** gallery view, archive browsing, tags, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, cross-window tab dragging.
+**Out of v1 (P1/P2):** gallery view, tags, quick-look overlay, column reordering, in-app shortcut remapping (config overrides are v1), global search index, theme following the KDE accent, tray icon, background daemon, cross-window tab dragging.
 
 **Open decisions to validate with prototypes:**
 1. Preview panel on by default for the first run, or off? (Current spec: off, remembered.)

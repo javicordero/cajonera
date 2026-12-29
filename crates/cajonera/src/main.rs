@@ -201,6 +201,7 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
             menus.update(move |state, _| {
                 state.window = Some(window.clone());
                 state.windows.register_window(window.clone());
+                windows::attach_picker(state);
                 state.floating_menu.bind(window, move || wake.wake());
                 state.raise_settings();
             });
@@ -212,7 +213,12 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
             });
         })
         .on_window_event(windows::on_window_event)
-        .on_focus(|state, focused, _| state.floating_menu.parent_focus_changed(focused))
+        .on_focus(|state, focused, _| {
+            state.floating_menu.parent_focus_changed(focused);
+            if focused {
+                windows::focus_picker(state);
+            }
+        })
         .on_modifiers(|state, mods, tx| {
             if state
                 .tab_dock

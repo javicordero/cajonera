@@ -40,6 +40,12 @@ enum ListingJob {
         path: PathBuf,
         generation: Generation,
     },
+    ListArchive {
+        pane: PaneId,
+        archive: PathBuf,
+        inner: PathBuf,
+        generation: Generation,
+    },
     Sort {
         pane: PaneId,
         generation: Generation,
@@ -95,6 +101,33 @@ impl ListingPool {
             ListingJob::List {
                 pane,
                 path,
+                generation,
+            },
+        );
+    }
+
+    /// Start a new virtual archive listing generation for `pane`.
+    pub(crate) fn list_archive(
+        &self,
+        shared: &Shared,
+        pane: PaneId,
+        archive: PathBuf,
+        inner: PathBuf,
+        generation: Generation,
+    ) {
+        {
+            let mut slots = self.slots.lock();
+            let slot = slots.entry(pane).or_default();
+            slot.generation = generation;
+            slot.entries = Arc::default();
+            let _ = slot.guard.begin(generation);
+        }
+        self.enqueue(
+            shared,
+            ListingJob::ListArchive {
+                pane,
+                archive,
+                inner,
                 generation,
             },
         );
@@ -158,6 +191,12 @@ fn listing_worker(
                 path,
                 generation,
             } => run_listing(&shared, &slots, pane, path, generation),
+            ListingJob::ListArchive {
+                pane,
+                archive,
+                inner,
+                generation,
+            } => run_archive_listing(&shared, &slots, pane, archive, inner, generation),
             ListingJob::Sort {
                 pane,
                 generation,
@@ -261,6 +300,87 @@ fn run_listing(
                 pane,
                 generation,
                 stats: outcome.stats,
+            });
+        }
+        Err(error) => {
+            if task.is_current() && !shared.cancelled() {
+                shared.send(UiEvent::ListingFailed {
+                    pane,
+                    generation,
+                    error,
+                });
+            }
+        }
+    }
+}
+
+fn run_archive_listing(
+    shared: &Arc<Shared>,
+    slots: &Arc<Mutex<HashMap<PaneId, ListingSlot>>>,
+    pane: PaneId,
+    archive: PathBuf,
+    inner: PathBuf,
+    generation: Generation,
+) {
+    let task = {
+        let mut slots = slots.lock();
+        let Some(slot) = slots.get_mut(&pane) else {
+            return;
+        };
+        if slot.generation != generation {
+            return;
+        }
+        slot.guard.begin(generation)
+    };
+    if !task.is_current() {
+        return;
+    }
+
+    match crate::archive::list_dir(&archive, &inner, shared.show_hidden(), &|| {
+        !task.is_current() || shared.cancelled()
+    }) {
+        Ok(entries) => {
+            if !task.is_current() || shared.cancelled() {
+                return;
+            }
+            let mut stats = crate::model::DirStats {
+                complete_bytes: true,
+                entries: entries.len() as u64,
+                files: 0,
+                dirs: 0,
+                bytes: 0,
+            };
+            for entry in &entries {
+                if entry.kind.is_dir() {
+                    stats.dirs += 1;
+                } else {
+                    stats.files += 1;
+                    stats.bytes = stats.bytes.saturating_add(entry.size.unwrap_or(0));
+                }
+            }
+            {
+                let mut slots = slots.lock();
+                let Some(slot) = slots.get_mut(&pane) else {
+                    return;
+                };
+                if slot.generation != generation {
+                    return;
+                }
+                slot.entries = Arc::new(entries.iter().map(SortEntry::from_entry).collect());
+            }
+            if !entries.is_empty()
+                && !shared.send(UiEvent::ListingBatch {
+                    pane,
+                    generation,
+                    entries,
+                })
+            {
+                return;
+            }
+            shared.send(UiEvent::ListingDone {
+                pane,
+                generation,
+                stats,
             });
         }
         Err(error) => {

@@ -42,6 +42,26 @@ pub fn cursor_screen_position() -> Option<(i32, i32)> {
     None
 }
 
+/// Make `owner` own `window`, two top-level window handles of this process: the system then
+/// keeps `window` above it, and hides it when `owner` is minimized.
+#[cfg(windows)]
+pub fn set_window_owner(window: isize, owner: isize) -> io::Result<()> {
+    use windows::Win32::Foundation::{GetLastError, HWND, SetLastError, WIN32_ERROR};
+    use windows::Win32::UI::WindowsAndMessaging::{GWLP_HWNDPARENT, SetWindowLongPtrW};
+    // SAFETY: plain calls on window handles, which the system validates. The previous owner
+    // may be null, so only the last error tells a failure.
+    unsafe {
+        SetLastError(WIN32_ERROR(0));
+        if SetWindowLongPtrW(HWND(window as *mut _), GWLP_HWNDPARENT, owner) == 0 {
+            let error = GetLastError();
+            if error != WIN32_ERROR(0) {
+                return Err(io::Error::from_raw_os_error(error.0 as i32));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The shell's thumbnail for `path` (the one Explorer shows), as `(width, height, rgba)`
 /// fitting a `max_edge` square. Fails when no thumbnail provider handles the file.
 ///

@@ -506,10 +506,14 @@ pub fn tab_title_for_path(path: &Path) -> String {
 /// Tab title for a pane location. The home page has none here: its name is translated
 /// by the UI.
 pub fn tab_title(location: &Location) -> String {
-    location
-        .folder()
-        .map(tab_title_for_path)
-        .unwrap_or_default()
+    match location {
+        Location::Home => String::new(),
+        Location::Folder(path) => tab_title_for_path(path),
+        Location::Archive { archive, inner } if inner.as_os_str().is_empty() => {
+            tab_title_for_path(archive)
+        }
+        Location::Archive { inner, .. } => tab_title_for_path(inner),
+    }
 }
 
 pub(crate) fn empty_directory_model() -> DirectoryModel {

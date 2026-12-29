@@ -331,12 +331,15 @@ pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
     if !visible {
         return false;
     }
-
     let look = FontLook::of(state, scale);
-    let current = state.selected_entry().filter(|e| {
-        e.kind == EntryKind::File
-            && (RichPreviewKind::of(&e.path).is_some() || !crate::views::files::has_thumbnail(e))
-    });
+    let current = state
+        .selected_entry()
+        .filter(|_| state.active_archive().is_none())
+        .filter(|e| {
+            e.kind == EntryKind::File
+                && (RichPreviewKind::of(&e.path).is_some()
+                    || !crate::views::files::has_thumbnail(e))
+        });
     let generation = state.workspace.active_pane().map(|p| p.dir.generation);
     let desired = current.zip(generation).map(|(entry, generation)| {
         let font =

@@ -23,6 +23,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Large directories and watching (2.6) | **Partial** | Streaming listing in batches + metadata pass, generation checks, virtualized views, watcher with coalesced re-listing and rescan on overflow. Changes are applied by re-listing, not incrementally per event. |
 | Selection (3) | **Implemented** | Click/Ctrl/Shift, arrows, Ctrl+arrows, Shift+arrows, PageUp/Down, Home/End, Space, Ctrl+A, Ctrl+Shift+A, marquee in every view. |
 | File operations (4) | **Partial** | Core engine implements copy, move, duplicate, trash, restore, delete, rename and create with conflicts, progress, cancellation and journal, and is heavily tested. The UI starts copy, cut, paste, rename, trash, permanent delete and new folder/file from the context menu and their shortcuts, shows progress/finished events, and answers conflicts in a dialog (Skip, Rename, Keep both, Merge, Replace, Cancel, apply-to-all). Duplicate, restore from Trash, and undo/redo with a history panel are available; undo has only been run on Windows. The drawer (4.19) gathers items from several folders and copies or moves them together. |
+| Archives (4.22) | **Implemented** | Read-only browsing, opening one file through the cache, extraction with zip-slip protection and compression to ZIP, tar.gz, tar.xz, tar.zst, 7z and RAR. `.iso` needs `bsdtar`. The interface has only been run on Windows. |
 | Trash view (5) | **Partial** | On-demand listing, restore by native item, confirmed purge of a revalidated snapshot. |
 | Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into the pane's main file area in place of the listing, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
@@ -683,7 +684,7 @@ System packages install `packaging/linux/org.cajonera.fileops.policy` under `/us
 
 ### 4.15 Open with default / another app
 
-- Enter or double-click: folders navigate in-app; files are handed to the OS default app (`xdg-open`/GIO on Linux, `open` on Windows). Cajonera itself never executes a file.
+- Enter or double-click: folders and archives (§4.22) navigate in-app; other files are handed to the OS default app (`xdg-open`/GIO on Linux, `open` on Windows). Cajonera itself never executes a file.
 - Context menu **Open with…** (single file): a submenu listing the installed applications that declare the file's MIME type (from `.desktop` files on Linux), default handler first. A trailing **Set as Default Application…** entry opens the same list; choosing there writes the user association (`mimeapps.list`, through the core `mimeapps` writer, which backs up the previous file) and then opens the file with that app. With more than eight applications the list has the search field of §4.21, without pinning. No per-app icons in this release.
 - MIME detection: extension (`mime_guess`) then magic bytes (`infer`); unknown → `application/octet-stream` → "Unknown file type" with the Open With dialog.
 - If no app is found: message with "Open with…" and "Open containing folder".
@@ -804,6 +805,23 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - After moving a folder to the Trash, the sizes of the folders above it and the totals match a new scan.
 - `Enter`, `Delete` and `Backspace` with nothing selected do nothing, in the map or in the panes behind it.
 
+### 4.23 Archives
+
+- **Browsing:** `Enter` or a double-click on an archive opens it in the pane as a read-only folder: subfolders, back, forward, up, tabs, breadcrumbs, sorting and the name filter work as on disk. A path that goes inside an archive can also be typed in the path bar. **Open with…** still hands the whole archive to another application.
+- **Formats:** `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z` and `.rar` (all versions, and sets of volumes from any of their files) are built in. `.iso` needs `bsdtar` (libarchive) in `PATH`, or the `tar.exe` that Windows includes; without it, it opens with its default application. The extension decides the format. On Windows, that `tar.exe` cannot read names with characters outside the system code page (Japanese names on a Spanish system): they are not listed, and extracting reports them. Archives protected with a password are not supported.
+- **Read-only:** a bar above the files says so and offers **Extract To…** for the whole archive. Everything that writes, or that needs the file on disk (copy, cut, paste, rename, Trash, new, properties, drag, preview, drawer, terminal), does nothing except say that the files have to be extracted first. The Columns and Photos views read the disk, so an archive opens in Details or Icons instead; the pane gets its view back on leaving.
+- **Opening a file** inside an archive extracts that file to the cache folder and opens the copy with its default application. The copy is read-only, so that changes are not lost in the cache by mistake. Copies not used for seven days are removed.
+- **Extracting:** **Extract Here** puts the files next to the archive, **Extract To…** opens a Cajonera window to choose the folder, with its sidebar, tabs and search. The bar at its bottom shows the folder that will be used (the one selected, or the one on screen) and has **New Folder**, **Cancel** (`Escape`) and **Extract**. That window is not part of the saved session. Inside an archive, both take the selection from the menu, or everything when nothing is selected. Conflicts, progress, cancellation and partial failures work as in any other operation (§4.11–§4.13). Undo does not cover extracting or compressing.
+- **Safety:** entries with an absolute path or `..`, and links that point outside the destination, are rejected and reported; the rest is extracted. Nothing is written through a link. A file only gets its name once its contents are complete and verified: large files, and those that replace another, are written to a temporary name first. On Windows, symbolic links are reported instead of created.
+- **Compressing:** **Compress to…** opens a menu in the same place with ZIP, tar.gz, tar.xz, tar.zst, 7z, RAR and **Custom…**. The formats start at once, next to the selected items, with the last level used; if the name is taken the new archive gets a number. **Custom…** asks for the name, the format and the level (Fast, Normal, Maximum), remembers format and level (`operations.archive_*`, §10), and asks before replacing a file. RAR archives are written in the RAR 5 format, by an implementation independent of WinRAR. 7z does not store links.
+- **Speed:** compressing uses all the cores but one, in every format; the LZMA formats (tar.xz and 7z) take up to about 2 GB of memory to do so. Extracting writes several files at once, and also decodes in parallel what the archive allows: ZIP always, and tar.xz, tar.zst and 7z when they were compressed in blocks, as Cajonera and most multithreaded tools do. gzip can only be decoded in order. `cargo run --release -p cajonera-core --example archive_bench` measures it (`docs/performance.md`).
+
+**Acceptance criteria**
+- An archive with an entry named `../../evil` extracts its other files and creates nothing outside the destination.
+- Compressing a folder and extracting the result gives back the same tree, in every format and level.
+- Cancelling either operation leaves no partial file and no temporary one.
+- No command changes an archive that is open.
+
 ---
 
 ## 5. Trash (view)
@@ -914,6 +932,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
   - `last` (default): restore the previous session.
   - `home`: always open a single tab at the home folder.
 - A pane on the home page is saved with a `home` flag next to its path, which is empty. Sessions saved before the page existed have no flag and open as before.
+- A pane inside an archive is saved as the folder that holds the archive.
 - Missing restored path → nearest existing ancestor, with a toast naming the original path. Corrupt session file → Home with a notice.
 - Only the last focused window is restored; extra windows are later.
 - A crashed session with an unfinished operation journal shows the interruption notice (§4.1).
@@ -950,6 +969,8 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `navigation.click_mode` | `double` \| `single` | `double` | Whether a single click or double click opens files and folders. |
 | `operations.confirm_trash` | bool | false | Ask for confirmation before moving items to the Trash. |
 | `operations.verify_after_copy` | bool | false | Flush, re-read from disk, and verify SHA-256 integrity after copying each file. |
+| `operations.archive_format` | `zip` \| `tar.gz` \| `tar.xz` \| `tar.zst` \| `7z` \| `rar` | `zip` | Format selected in the compression dialog; the last one used. |
+| `operations.archive_level` | `fast` \| `normal` \| `maximum` | `normal` | Compression level; the last one picked in the dialog. |
 | `favorites.paths` | array of strings | `[]` | Pinned sidebar folders: absolute paths in insertion order (see §1.1). Hand-editable; relative paths and non-folders are ignored on load. |
 | `home.new_tab` | `home` \| `current` \| `folder` | `home` | What a new tab opens. |
 | `home.new_tab_folder` | string | unset | Folder for `home.new_tab = "folder"`; without one the home page opens. |
@@ -1074,7 +1095,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 Explicitly **not** in v1:
 
 - New remote connections: SFTP, SMB, WebDAV, FTP, MTP phones, cloud drives; network discovery. Existing system mounts are listed in Network (§1.1).
-- Archive browsing/extraction (zip, tar, 7z) and virtual folders.
+- Changing an existing archive, and archives protected with a password. Reading, extracting and creating them is §4.22.
 - Content search (grep) and indexed search services.
 - Tags, labels, ratings, comments, color labels.
 - Tree view in the file pane.
@@ -1090,7 +1111,7 @@ Explicitly **not** in v1:
 - Mobile and web targets.
 - Following the system UI language automatically (English is the default; the other languages are selectable).
 
-**Later list (ordered by expected value):** SFTP/SMB, archive browsing, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
+**Later list (ordered by expected value):** SFTP/SMB, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
 
 ---
 

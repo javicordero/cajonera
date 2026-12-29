@@ -18,6 +18,8 @@ pub struct Segment {
     pub label: String,
     /// Absolute path this segment navigates to.
     pub path: String,
+    /// Optional explicit location (used for archive segments).
+    pub location: Option<cajonera_core::nav::Location>,
     /// Whether this is the current directory.
     pub current: bool,
     /// Whether this is the home segment (draws the home icon).
@@ -118,6 +120,7 @@ impl BreadcrumbsView {
             id: path.into(),
             label: label.into(),
             path: path.into(),
+            location: None,
             current,
             home,
         };
@@ -294,7 +297,14 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press({
             let path = s.path.clone();
-            move |st: &mut AppState, _: &mut Tx| st.navigate(path.clone())
+            let location = s.location.clone();
+            move |st: &mut AppState, _: &mut Tx| {
+                if let Some(loc) = location.clone() {
+                    st.open_active_location(loc);
+                } else {
+                    st.navigate(path.clone());
+                }
+            }
         })
         .on_secondary_press({
             let path = std::path::PathBuf::from(&s.path);

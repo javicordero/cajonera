@@ -117,6 +117,7 @@
 - **Undo and redo:** `Ctrl+Z` and `Ctrl+Shift+Z`, with a history (`Ctrl+Alt+Z`).
 - **Copies under control:** progress, cancellation and a choice for each conflict: skip, rename, keep both, merge or replace.
 - **Paste images:** `Ctrl+V` saves a screenshot or copied image as a PNG in the current folder.
+- **Archives:** browse `.zip`, `.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`, `.7z`, `.rar` (and `.iso` when `bsdtar` is available) as read-only folders, open files inside them, extract safely with an in-app folder picker, and compress in parallel to ZIP, tar.gz, tar.xz, tar.zst, 7z and RAR.
 - **Trash:** see what is inside and restore it.
 - **Properties:** size on disk, permissions, photo, video and PDF details, and SHA-256.
 

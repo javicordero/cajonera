@@ -16,14 +16,24 @@ pub enum Location {
     Home,
     /// A folder on disk (or on a mounted remote).
     Folder(PathBuf),
+    /// A read-only virtual location inside an archive file (`inner` is empty at archive root).
+    Archive { archive: PathBuf, inner: PathBuf },
 }
 
 impl Location {
-    /// The folder shown, or `None` on the home page.
+    /// The folder shown, or `None` on the home page or inside an archive.
     pub fn folder(&self) -> Option<&Path> {
         match self {
-            Self::Home => None,
+            Self::Home | Self::Archive { .. } => None,
             Self::Folder(path) => Some(path),
+        }
+    }
+
+    /// The archive file and internal relative directory when browsing an archive.
+    pub fn archive(&self) -> Option<(&Path, &Path)> {
+        match self {
+            Self::Archive { archive, inner } => Some((archive, inner)),
+            Self::Home | Self::Folder(_) => None,
         }
     }
 
@@ -31,9 +41,42 @@ impl Location {
         matches!(self, Self::Home)
     }
 
-    /// The folder above. `None` on the home page and at a filesystem root.
+    pub fn is_archive(&self) -> bool {
+        matches!(self, Self::Archive { .. })
+    }
+
+    /// Construct a normalized archive location.
+    pub fn in_archive(archive: impl Into<PathBuf>, inner: impl Into<PathBuf>) -> Self {
+        Self::Archive {
+            archive: archive.into(),
+            inner: inner.into(),
+        }
+        .normalized()
+    }
+
+    /// The folder above on disk. `None` on the home page, inside an archive, or at a filesystem root.
     pub fn parent(&self) -> Option<PathBuf> {
         self.folder()?.parent().map(Path::to_path_buf)
+    }
+
+    /// The parent [`Location`]: steps up one subfolder inside an archive, exits the archive
+    /// root to its containing folder on disk, or steps up one folder on disk.
+    pub fn parent_location(&self) -> Option<Self> {
+        match self {
+            Self::Home => None,
+            Self::Folder(path) => path.parent().map(|p| Self::Folder(p.to_path_buf())),
+            Self::Archive { archive, inner } => {
+                if inner.as_os_str().is_empty() {
+                    archive.parent().map(|p| Self::Folder(p.to_path_buf()))
+                } else {
+                    let parent_inner = inner.parent().map(Path::to_path_buf).unwrap_or_default();
+                    Some(Self::Archive {
+                        archive: archive.clone(),
+                        inner: parent_inner,
+                    })
+                }
+            }
+        }
     }
 
     /// The same location with its path normalized. Never touches the disk.
@@ -42,6 +85,10 @@ impl Location {
         match self {
             Self::Home => Self::Home,
             Self::Folder(path) => Self::Folder(normalize_path(&path)),
+            Self::Archive { archive, inner } => Self::Archive {
+                archive: normalize_path(&archive),
+                inner: crate::archive::safety::normalize_inner_dir(&inner).unwrap_or_default(),
+            },
         }
     }
 }
@@ -53,6 +100,13 @@ impl fmt::Display for Location {
         match self {
             Self::Home => Ok(()),
             Self::Folder(path) => path.display().fmt(f),
+            Self::Archive { archive, inner } => {
+                if inner.as_os_str().is_empty() {
+                    archive.display().fmt(f)
+                } else {
+                    write!(f, "{}/{}", archive.display(), inner.display())
+                }
+            }
         }
     }
 }

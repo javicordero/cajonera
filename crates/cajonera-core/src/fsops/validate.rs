@@ -247,6 +247,11 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                 bytes: 0,
             });
         }
+        OpKind::ExtractArchive | OpKind::CompressArchive => {
+            return Err(FsOpsError::InvalidRequest(
+                "archive operations must run via archive::extract or archive::compress".to_owned(),
+            ));
+        }
     }
 
     Ok(Plan {

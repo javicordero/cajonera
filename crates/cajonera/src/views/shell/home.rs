@@ -689,7 +689,11 @@ fn activate(s: &mut AppState, pane: u32, target: &Target, new_tab: bool, tx: &mu
             s.navigate_to(path.clone());
             focus_file_view(s, tx);
         }
-        Target::File(path) => s.open_external(path),
+        Target::File(path) => {
+            if s.open_item(PaneId(pane), path, false) {
+                focus_file_view(s, tx);
+            }
+        }
         Target::Device(id) => {
             if let Some(device) = id.strip_prefix(super::kdeconnect::ROW_KDECONNECT_PREFIX) {
                 super::kdeconnect::activate_sidebar_row(s, device);
@@ -797,7 +801,7 @@ pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
             changed = true;
             match folder {
                 Some(true) => activate(s, pane, &Target::Folder(path), false, tx),
-                Some(false) => s.open_external(&path),
+                Some(false) => activate(s, pane, &Target::File(path), false, tx),
                 None => {
                     if let Some(search) = s.home_page.boxes.get_mut(&pane) {
                         search.not_found = Some(text);
@@ -1357,8 +1361,10 @@ pub(super) fn run_menu_cmd(
             }
         }
         MenuCmd::OpenTargetFile => {
-            if let Some(path) = target {
-                s.open_external(path);
+            if let (Some(path), Some(pane)) = (target, s.active_pane_id())
+                && s.open_item(pane, path, false)
+            {
+                focus_file_view(s, tx);
             }
         }
         MenuCmd::OpenLayout | MenuCmd::OpenLayoutInNewTab => {
