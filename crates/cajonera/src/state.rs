@@ -1915,11 +1915,7 @@ impl AppState {
                 .unwrap_or_else(|| hit.path.clone())
         };
         self.clear_search();
-        let view = self
-            .active_pane_id()
-            .and_then(|pane| self.pane(pane))
-            .map(|pane| pane.normal_view().0)
-            .unwrap_or_default();
+        let view = self.default_view();
         self.exit_virtual_views();
         self.workspace.open_tab(&target_dir, view);
         self.mark_session_dirty();
@@ -2832,6 +2828,37 @@ impl AppState {
         }
     }
 
+    // OK closes Settings before its worker finishes. Use the accepted draft for
+    // new panes until the save succeeds or fails. Never read an unconfirmed edit.
+    fn new_pane_config(&self) -> Option<&cajonera_core::config::Config> {
+        if let Some(crate::views::shell::preferences::Panel::Saving(config)) =
+            &self.shell.overlays.preferences
+        {
+            return Some(config);
+        }
+        self.config.as_ref().map(|file| file.config())
+    }
+
+    fn new_tab_location(&self, current: Option<&Location>) -> Location {
+        self.new_pane_config().map_or(Location::Home, |config| {
+            config.home.new_tab_location(current)
+        })
+    }
+
+    pub(crate) fn default_view(&self) -> ViewMode {
+        match self
+            .new_pane_config()
+            .map(|config| config.views.default_mode)
+            .unwrap_or_default()
+        {
+            cajonera_core::config::DefaultView::Details => ViewMode::Details,
+            cajonera_core::config::DefaultView::List => ViewMode::List,
+            cajonera_core::config::DefaultView::Icons => ViewMode::Grid,
+            cajonera_core::config::DefaultView::Photos => ViewMode::Photos,
+            cajonera_core::config::DefaultView::Columns => ViewMode::Columns,
+        }
+    }
+
     /// Open a tab in the active panel where `home.new_tab` says.
     pub fn new_tab(&mut self) {
         if let Some(group) = self.workspace.active_group_id() {
@@ -2839,8 +2866,8 @@ impl AppState {
             return;
         }
         self.exit_virtual_views();
-        let location = self.home_config().new_tab_location(None);
-        self.workspace.open_tab(location, ViewMode::Details);
+        let location = self.new_tab_location(None);
+        self.workspace.open_tab(location, self.default_view());
         self.mark_session_dirty();
         self.sync_shell();
         self.activate_visible_panes();
@@ -2854,13 +2881,8 @@ impl AppState {
             .group(group)
             .and_then(PaneGroup::active_pane)
             .map(|pane| &pane.nav.current);
-        let location = self.home_config().new_tab_location(current);
-        let view = self
-            .workspace
-            .group(group)
-            .and_then(PaneGroup::active_pane)
-            .map(|pane| pane.normal_view().0)
-            .unwrap_or(ViewMode::Details);
+        let location = self.new_tab_location(current);
+        let view = self.default_view();
         if self
             .workspace
             .open_tab_in_group(group, location.clone(), view)
@@ -2920,7 +2942,7 @@ impl AppState {
             self.workspace.close_split_active();
         } else if let Some(pane) = self.workspace.active_pane() {
             let path = pane.nav.current.clone();
-            let view = pane.normal_view().0;
+            let view = self.default_view();
             let _ =
                 self.workspace
                     .split_active(cajonera_core::SplitAxis::Horizontal, 0.5, path, view);
@@ -2938,7 +2960,7 @@ impl AppState {
             return false;
         };
         let path = pane.nav.current.clone();
-        let view = pane.normal_view().0;
+        let view = self.default_view();
         if self.workspace.split_active(axis, 0.5, path, view).is_err() {
             return false;
         }
@@ -2966,11 +2988,7 @@ impl AppState {
     pub fn apply_layout_preset(&mut self, preset: cajonera_core::session::LayoutPreset) {
         let before = self.workspace.all_pane_ids();
         let fallback_path = self.home.clone().unwrap_or_default();
-        let fallback_view = self
-            .workspace
-            .active_pane()
-            .map(|pane| pane.normal_view().0)
-            .unwrap_or(ViewMode::Details);
+        let fallback_view = self.default_view();
         if !self
             .workspace
             .apply_preset_active(preset, &fallback_path, fallback_view)

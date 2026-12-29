@@ -247,11 +247,7 @@ pub(crate) fn open_hit_new_tab(s: &mut AppState, index: usize, tx: &mut Tx) {
             .unwrap_or_else(|| hit.path.clone())
     };
     s.clear_search();
-    let view = s
-        .active_pane_id()
-        .and_then(|pane| s.pane(pane))
-        .map(|pane| pane.normal_view().0)
-        .unwrap_or_default();
+    let view = s.default_view();
     s.exit_virtual_views();
     s.workspace.open_tab(&target_dir, view);
     s.mark_session_dirty();
