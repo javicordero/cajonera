@@ -279,5 +279,6 @@ focused, Command-Up opens the parent, Command-Down or Command-O opens the
 selection, Command-I opens properties and Command-R reveals the cursor item
 in Finder. Command-Delete (backspace) moves the selection to Trash.
 Shift-Command-Period toggles hidden files. Command-H is reserved for macOS.
+Command-P opens the search across the PC.
 F4 uses Terminal when no terminal override is configured. The Trash sidebar
 entry opens the system Trash in Finder, where items can be put back.
