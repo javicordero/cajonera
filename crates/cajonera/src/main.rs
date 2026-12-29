@@ -14,6 +14,7 @@ mod drawer;
 mod files_drag;
 mod folder_highlights;
 mod folder_sizes;
+mod folder_views;
 mod i18n;
 mod poll;
 mod preview;
@@ -106,6 +107,7 @@ fn main() {
             if let Some(mut core) = state.core.take() {
                 core.shutdown();
             }
+            state.folder_views.finish();
             rune_updater::on_quit();
         })
         .on_ready(move |window| {

@@ -68,6 +68,8 @@ pub struct StatusView {
     pub trash_count: Option<u64>,
     /// Transient inline message (an error keeps the listing visible).
     pub message: Option<String>,
+    /// The open folder has a saved view, its own or an inherited one.
+    pub folder_view: Option<crate::folder_views::Hint>,
     /// Narrow window: no center slot, no clipboard.
     pub narrow: bool,
 }
@@ -99,6 +101,7 @@ impl StatusView {
             recovered_tasks: 0,
             trash_count: None,
             message: None,
+            folder_view: None,
             narrow: false,
         }
     }
@@ -154,6 +157,9 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
     };
 
     let mut right = row().key("status/right").shrink().gap(10.0).center_y();
+    if let Some(hint) = &m.folder_view {
+        right = right.child(folder_view_button(hint, m.narrow, appearance));
+    }
     if !m.narrow && m.clipboard > 0 {
         right = right.child(
             row()
@@ -261,6 +267,47 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
         .child(left)
         .child(center)
         .child(right)
+}
+
+/// Says that this folder has a saved view and opens the menu to change it.
+fn folder_view_button(
+    hint: &crate::folder_views::Hint,
+    narrow: bool,
+    appearance: theme::Appearance,
+) -> El {
+    const KEY: &str = "status-bar/status/right/folder-view";
+    let p = appearance.palette();
+    let text = if hint.changed {
+        t_args("folder_view.hint.changed", &[("view", hint.label.clone())])
+    } else {
+        hint.label.clone()
+    };
+    let mut button = row()
+        .key("folder-view")
+        .h(20.0)
+        .px(4.0)
+        .gap(5.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .focusable(true)
+        .role("button")
+        .label(text.clone())
+        .help(t("folder_view.menu"))
+        .cursor(rune::Cursor::Pointer)
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .on_press(|_: &mut AppState, tx: &mut Tx| {
+            tx.read_layout(KEY, |s: &mut AppState, rect: Option<[f32; 4]>, tx| {
+                let point = rect.map(|r| (r[0], r[1]));
+                super::shell::open_folder_view_menu(s, point, KEY.into(), tx);
+            });
+        })
+        .child(super::glyph(&icons::FOLDER_VIEW, 12.0, p.text_muted.ink()));
+    if !narrow {
+        button = button.child(txt(text, TYPE_SMALL, p.text_secondary.ink()).truncate());
+    }
+    button
 }
 
 fn operation_slot(m: &StatusView, appearance: theme::Appearance) -> El {

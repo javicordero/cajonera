@@ -343,6 +343,11 @@ pub mod icons {
         r#"<path d="M1.5 4.2Q1.5 2.6 3.1 2.6H6L7.8 4.4H13Q14.5 4.4 14.5 6V12Q14.5 13.5 13 13.5H3Q1.5 13.5 1.5 12Z" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5" cy="9" r="0.9" fill="currentColor"/><circle cx="8" cy="9" r="0.9" fill="currentColor"/><circle cx="11" cy="9" r="0.9" fill="currentColor"/>"#
     );
     icon!(
+        FOLDER_VIEW,
+        "folder-view",
+        r#"<path d="M1.5 4.2Q1.5 2.6 3.1 2.6H6L7.8 4.4H13Q14.5 4.4 14.5 6V12Q14.5 13.5 13 13.5H3Q1.5 13.5 1.5 12ZM4.6 7.6H11.4M4.6 10.4H9" stroke="currentColor" stroke-width="1.25" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
+    );
+    icon!(
         MORE,
         "more",
         r#"<circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/>"#

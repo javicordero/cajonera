@@ -18,6 +18,10 @@
 //! - `drag-cascade` a real temp tree (`Clients/2025/Invoices` + a PDF at the
 //!   root) with a live core, so a scripted headless drag can spring-load the
 //!   cascade panels and drop the file three levels deep.
+//! - `folder-view` a folder with its own view, `-menu` with its menu open,
+//!   `-picker` with the options of the Icons view and `-inherited-light` a folder
+//!   inside it, changed but not saved;
+//! - `preferences-files` (and `-light`) the Files tab of Settings;
 //! - `toasts` (and `-light`) a long warning, an error and a success with Undo;
 //! - `drawer` (and `-light`) the `files` scene with seven items in the
 //!   drawer, one of them missing, folded and unfolded.
@@ -81,6 +85,12 @@ pub const ALL: &[Scene] = &[
     ("columns-light", columns_light),
     ("file-types", file_types),
     ("file-types-light", file_types_light),
+    ("folder-view", folder_view),
+    ("folder-view-menu", folder_view_menu),
+    ("folder-view-picker", folder_view_picker),
+    ("folder-view-inherited-light", folder_view_inherited_light),
+    ("preferences-files", preferences_files),
+    ("preferences-files-light", preferences_files_light),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -278,6 +288,82 @@ fn preferences_updates(state: &mut AppState) {
     use crate::views::shell::preferences::{SettingsTab, switch_tab};
     preferences(state);
     switch_tab(state, SettingsTab::Updates);
+}
+
+/// The `files` scene in large icons, saved for the folder and the ones inside.
+fn folder_view_with(state: &mut AppState, appearance: Appearance) {
+    use crate::folder_views::{FolderViewCmd, pick_icon_size, run};
+    files_with(state, appearance);
+    state.set_view_mode(crate::views::toolbar::ViewMode::Icons);
+    pick_icon_size(state, 96);
+    run(state, FolderViewCmd::ToggleBelow);
+    state.shell.overlays.toasts.clear();
+}
+
+fn folder_view(state: &mut AppState) {
+    folder_view_with(state, Appearance::Dark);
+}
+
+fn folder_view_menu(state: &mut AppState) {
+    folder_view(state);
+    if let Some(menu) = crate::folder_views::menu_model(state) {
+        let trigger = "status-bar/status/right/folder-view".to_owned();
+        state
+            .shell
+            .overlays
+            .open_menu(menu, Some((880.0, 730.0)), Some(trigger));
+    }
+}
+
+fn folder_view_picker(state: &mut AppState) {
+    folder_view(state);
+    state.view_hover.picker = Some(crate::views::toolbar::ViewMode::Icons);
+}
+
+fn folder_view_inherited_light(state: &mut AppState) {
+    folder_view_with(state, Appearance::Light);
+    let Some((pane, root)) = state
+        .workspace
+        .active_pane()
+        .map(|pane| (pane.id, pane.nav.current.clone()))
+    else {
+        return;
+    };
+    let projects = root.join("projects");
+    state.open_path(pane, projects.clone(), true);
+    if let Some(files) = state.files.get_mut(&pane) {
+        let readme = projects.join("readme.md");
+        files.change_directory(projects, vec![entry(0, readme, EntryKind::File, Some(11))]);
+    }
+    if let Some(pane) = state.pane_mut(pane) {
+        pane.dir.state = ListingState::Complete;
+    }
+    state.refresh_pane_content(pane);
+    state.set_view_mode(crate::views::toolbar::ViewMode::List);
+}
+
+fn preferences_files_with(state: &mut AppState, appearance: Appearance) {
+    use crate::views::shell::preferences::{SettingsTab, open, switch_tab};
+    folder_view_with(state, appearance);
+    // Settings previews the theme of its own form, read from the config.
+    let theme = match appearance {
+        Appearance::Light => "light",
+        _ => "dark",
+    };
+    state.config = Some(cajonera_core::config::ConfigFile::from_source(
+        "config.toml",
+        &format!("[appearance]\ntheme = \"{theme}\""),
+    ));
+    open(state, true);
+    switch_tab(state, SettingsTab::Files);
+}
+
+fn preferences_files(state: &mut AppState) {
+    preferences_files_with(state, Appearance::Dark);
+}
+
+fn preferences_files_light(state: &mut AppState) {
+    preferences_files_with(state, Appearance::Light);
 }
 
 fn files_light(state: &mut AppState) {

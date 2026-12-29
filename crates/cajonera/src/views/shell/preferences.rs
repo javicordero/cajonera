@@ -305,6 +305,7 @@ fn wheel_point_for_color(color: theme::Color, size: f32) -> (f32, f32) {
 }
 
 pub fn open(s: &mut AppState, settings: bool) {
+    s.folder_views.confirm_clear = false;
     let panel = if !settings {
         Panel::Shortcuts
     } else if s.saving.is_some() {
@@ -468,6 +469,7 @@ fn pick_backdrop_image(s: &mut AppState, tx: &mut Tx) {
 
 pub fn switch_tab(s: &mut AppState, next: SettingsTab) {
     s.shell.overlays.window.choice.close();
+    s.folder_views.confirm_clear = false;
     if let Some(Panel::Settings { tab, .. }) = &mut s.shell.overlays.preferences {
         *tab = next;
     }
@@ -504,6 +506,46 @@ pub fn launch(s: &mut AppState, tx: &mut Tx, settings: bool) {
     }
 }
 
+/// How many folders keep a view of their own, and the button that forgets them all. It acts
+/// at once, so it asks for a second press instead of waiting for Save.
+fn folder_views_row(s: &AppState, look: rune_settings::Look) -> El {
+    let title = t("settings.folder_views");
+    let count = s.folder_views.library.len();
+    let count_label = i18n::plural("settings.folder_views.count", count as u64);
+    let confirm = s.folder_views.confirm_clear;
+    let label = t(if confirm {
+        "settings.folder_views.confirm"
+    } else {
+        "settings.folder_views.clear"
+    });
+    let mut clear = look
+        .button(&label, false)
+        .key("settings.folder_views.clear")
+        .h(26.0)
+        .label(format!("{title}: {label}"))
+        .on_press(|s: &mut AppState| {
+            if s.folder_views.confirm_clear {
+                crate::folder_views::clear(s);
+            } else {
+                s.folder_views.confirm_clear = true;
+            }
+        });
+    if count == 0 {
+        clear = clear
+            .disabled(true)
+            .focusable(false)
+            .opacity(theme::OPACITY_MUTED);
+    }
+    look.row(
+        &title,
+        row()
+            .gap(10.0)
+            .center_y()
+            .child(txt(count_label, TYPE_SMALL, look.muted))
+            .child(clear),
+    )
+}
+
 fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
     let mut body = look.group(title).key("preferences/shortcuts").py(4.);
     for (key, chord) in [
@@ -534,6 +576,7 @@ fn shortcuts_group(look: rune_settings::Look, title: &str) -> El {
         ("ops.trash", "Del"),
         ("ops.delete", "Shift+Del"),
         ("view.show_hidden", "Ctrl+H"),
+        ("folder_view.menu", "Ctrl+Shift+S"),
     ] {
         body = body.child(rune_settings::shortcut(
             txt(t(key), TYPE_BODY, look.text),
@@ -1398,6 +1441,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             c.search.recursive_default,
                             |c| c.search.recursive_default = !c.search.recursive_default,
                         ))
+                        .child(rune_settings::divider(look.border))
+                        .child(folder_views_row(s, look))
                 }
                 SettingsTab::Shortcuts => shortcuts_group(look, &section_title),
                 SettingsTab::Updates => updates_group(

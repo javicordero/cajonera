@@ -313,8 +313,8 @@ mod tests {
         let en_keys: BTreeSet<&String> = en.keys().collect();
         assert_eq!(
             en.len(),
-            914,
-            "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, photos and columns views, color theme, window opacity, drawer, updates, undo history and journal recovery keys"
+            939,
+            "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, photos and columns views, color theme, window opacity, drawer, updates, undo history, journal recovery and folder view keys"
         );
         for key in en.keys() {
             if let Some(base) = key.strip_suffix(".one") {

@@ -221,6 +221,8 @@ pub enum MenuCmd {
     ToggleCalculateFolderSizes,
     /// Change the active pane's sort direction, preserving the key.
     SortReverse(bool),
+    /// Save, share or drop the view of the open folder.
+    FolderView(crate::folder_views::FolderViewCmd),
 }
 
 /// What a running blocking shell job was asked to do (for its completion handling).
@@ -830,7 +832,7 @@ pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
 }
 
 use self::path::{folder_label, path_segments};
-pub(crate) use keys::{activate_pane, focus_file_view, open_context_menu};
+pub(crate) use keys::{activate_pane, focus_file_view, open_context_menu, open_folder_view_menu};
 pub use keys::{close_breadcrumb_overflow, close_overflow};
 pub(crate) use layout::pane_drag_source;
 pub use layout::view;
@@ -2871,6 +2873,7 @@ mod tests {
                     "find-duplicates",
                     "refresh",
                     "hidden",
+                    "folder-view",
                     "select-all",
                     "",
                     "properties"

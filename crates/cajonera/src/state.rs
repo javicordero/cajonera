@@ -362,6 +362,8 @@ pub struct AppState {
     pub opacity_dragging: bool,
     pub folder_highlights: crate::folder_highlights::FolderHighlights,
     pub folder_sizes: crate::folder_sizes::Sizes,
+    /// Folders that remember their view, and the thread that saves them.
+    pub folder_views: crate::folder_views::FolderViews,
     #[cfg(any(windows, target_os = "linux"))]
     pub trash: crate::views::shell::trash::Trash,
     /// Undo history, its panel and the undo that is running.
@@ -753,11 +755,18 @@ impl AppState {
         }
     }
 
-    /// Apply `appearance.icon_size` to every mounted view (0 leaves the view default).
+    /// Set the normal icon size (0 leaves the view default). It reaches every mounted view
+    /// except the ones of folders with a saved view.
     pub fn set_icon_size(&mut self, icon_size: u16) {
         self.icon_size = icon_size;
-        for files in self.files.values_mut() {
-            files.files_mut().grid.set_icon_size(icon_size);
+        crate::folder_views::normal_icon_size_changed(self, icon_size);
+        let panes: Vec<PaneId> = self.files.keys().copied().collect();
+        for pane in panes {
+            if !crate::folder_views::applied(self, pane)
+                && let Some(files) = self.files.get_mut(&pane)
+            {
+                files.files_mut().grid.set_icon_size(icon_size);
+            }
         }
     }
 
@@ -771,9 +780,12 @@ impl AppState {
     /// Grow (or shrink, when negative) the icons by steps of 8 px, within the sizes the
     /// grid draws, so that every step shows.
     pub fn step_icon_size(&mut self, steps: i32) {
+        let applied = self
+            .active_pane_id()
+            .is_some_and(|pane| crate::folder_views::applied(self, pane));
         let current = match self.icon_size {
-            0 => self.default_icon_size(),
-            size => size,
+            0 if !applied => self.default_icon_size(),
+            _ => crate::folder_views::icon_size(self),
         };
         let change = (steps.unsigned_abs().min(100) * 8) as u16;
         let current = current.clamp(IconSize::MIN, IconSize::MAX);
@@ -782,7 +794,7 @@ impl AppState {
         } else {
             current + change
         };
-        self.set_icon_size(size.clamp(IconSize::MIN, IconSize::MAX));
+        crate::folder_views::pick_icon_size(self, size.clamp(IconSize::MIN, IconSize::MAX));
     }
 
     /// Zoom the icons by `notches` of the wheel. Touchpads and fine wheels send fractions,
@@ -831,16 +843,23 @@ impl AppState {
         // (reload, watcher) keeps them, as the selection is path-keyed.
         let appearance = self.appearance();
         let show_hidden = self.show_hidden;
-        let grouped = self
-            .pane(pane)
-            .is_some_and(|p| matches!(p.view, ViewMode::Grid | ViewMode::Photos));
+        let switched = self.files.get(&pane).and_then(FilesPane::location) != Some(path.as_path());
+        let look = switched
+            .then(|| crate::folder_views::enter(self, pane, &path))
+            .flatten();
+        let buffered = self.pane(pane).is_some_and(|p| {
+            // Grouped tiles jump between sections if we paint read_dir order, and a
+            // folder with a saved view opens already sorted.
+            matches!(p.view, ViewMode::Grid | ViewMode::Photos) || p.folder_view.applied.is_some()
+        });
         let files = self.mount_files_pane(pane);
         files.set_appearance(appearance);
-        let switched = files.location() != Some(path.as_path());
         if switched {
             files.change_directory(path.clone(), Vec::new());
-            // Grouped tiles jump between sections if we paint read_dir order.
-            if grouped {
+            if let Some(look) = look {
+                crate::folder_views::dress(files, look);
+            }
+            if buffered {
                 files.begin_refresh(generation);
             } else {
                 files.begin_stream(generation);
@@ -944,7 +963,6 @@ impl AppState {
             return false;
         };
         let path = target.nav.current.clone();
-        let view = target.view;
         let donor = self.files.iter().find_map(|(id, files)| {
             if *id == pane || !self.pane_generations.contains_key(id) {
                 return None;
@@ -958,23 +976,34 @@ impl AppState {
         let Some(donor) = donor else {
             return false;
         };
-        let Some((sort, stats)) = self
+        let Some((sort, normal_sort, stats)) = self
             .pane(donor)
-            .map(|state| (state.dir.sort, state.dir.stats))
+            .map(|state| (state.dir.sort, state.normal_view().1, state.dir.stats))
         else {
             return false;
         };
+        let Some(look) = crate::folder_views::enter(self, pane, &path) else {
+            return false;
+        };
+        let applied = crate::folder_views::applied(self, pane);
+        if let Some(normal) = self
+            .pane_mut(pane)
+            .and_then(|state| state.folder_view.normal.as_mut())
+        {
+            normal.sort = normal_sort;
+        }
+        if applied && look.sort != sort {
+            // The donor was sorted by hand: list the folder in its saved order instead.
+            return false;
+        }
         let appearance = self.appearance();
-        let icon_size = self.icon_size;
         let Some(source) = self.files.get(&donor) else {
             return false;
         };
         let mut seeded = FilesPane::new(appearance);
         seeded.files_mut().density = self.file_density;
-        if icon_size > 0 {
-            seeded.files_mut().grid.set_icon_size(icon_size);
-        }
-        seeded.set_mode(view);
+        crate::folder_views::dress(&mut seeded, look);
+        seeded.set_mode(look.mode);
         if !seeded.seed_from(source) {
             return false;
         }
@@ -1032,8 +1061,12 @@ impl AppState {
                 let generation = self.generations.next();
                 self.pane_generations.insert(pane, generation);
                 self.deferred_network_panes.insert(pane);
-                self.mount_files_pane(pane)
-                    .change_directory(path, Vec::new());
+                let look = crate::folder_views::enter(self, pane, &path);
+                let files = self.mount_files_pane(pane);
+                files.change_directory(path, Vec::new());
+                if let Some(look) = look {
+                    crate::folder_views::dress(files, look);
+                }
                 if let Some(state) = self.pane_mut(pane) {
                     state.dir.state = ListingState::Failed;
                     state.dir.error = None;
@@ -1642,7 +1675,7 @@ impl AppState {
         let view = self
             .active_pane_id()
             .and_then(|pane| self.pane(pane))
-            .map(|pane| pane.view)
+            .map(|pane| pane.normal_view().0)
             .unwrap_or_default();
         self.exit_virtual_views();
         self.workspace.open_tab(&target_dir, view);
@@ -2513,7 +2546,7 @@ impl AppState {
         let view = self
             .active_pane_id()
             .and_then(|id| self.pane(id))
-            .map(|pane| pane.view)
+            .map(|pane| pane.normal_view().0)
             .unwrap_or(ViewMode::Details);
         self.workspace.open_tab(&path, view);
         self.mark_session_dirty();
@@ -2559,7 +2592,7 @@ impl AppState {
             self.workspace.close_split_active();
         } else if let Some(pane) = self.workspace.active_pane() {
             let path = pane.nav.current.clone();
-            let view = pane.view;
+            let view = pane.normal_view().0;
             let _ =
                 self.workspace
                     .split_active(cajonera_core::SplitAxis::Horizontal, 0.5, path, view);
@@ -2577,7 +2610,7 @@ impl AppState {
             return false;
         };
         let path = pane.nav.current.clone();
-        let view = pane.view;
+        let view = pane.normal_view().0;
         if self.workspace.split_active(axis, 0.5, path, view).is_err() {
             return false;
         }
@@ -2621,7 +2654,7 @@ impl AppState {
         let fallback_view = self
             .workspace
             .active_pane()
-            .map(|pane| pane.view)
+            .map(|pane| pane.normal_view().0)
             .unwrap_or(ViewMode::Details);
         if !self
             .workspace
@@ -2737,7 +2770,7 @@ impl AppState {
         let view = self
             .workspace
             .active_pane()
-            .map(|pane| pane.view)
+            .map(|pane| pane.normal_view().0)
             .unwrap_or(ViewMode::Details);
         if new_tab {
             if self
@@ -2881,7 +2914,7 @@ impl AppState {
         let Some(pane) = self.pane(pane_id) else {
             return;
         };
-        let (path, view) = (pane.nav.current.clone(), pane.view);
+        let (path, view) = (pane.nav.current.clone(), pane.normal_view().0);
         self.exit_virtual_views();
         self.workspace.open_tab(&path, view);
         self.mark_session_dirty();
@@ -2913,13 +2946,7 @@ impl AppState {
         let Some(pane_id) = self.active_pane_id() else {
             return;
         };
-        let view = match mode {
-            ToolbarViewMode::Details => ViewMode::Details,
-            ToolbarViewMode::List => ViewMode::List,
-            ToolbarViewMode::Icons => ViewMode::Grid,
-            ToolbarViewMode::Photos => ViewMode::Photos,
-            ToolbarViewMode::Columns => ViewMode::Columns,
-        };
+        let view = mode.model();
         if let Some(pane) = self.pane_mut(pane_id) {
             pane.view = view;
         }

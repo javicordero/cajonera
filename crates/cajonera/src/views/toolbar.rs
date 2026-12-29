@@ -31,6 +31,17 @@ pub enum ViewMode {
 }
 
 impl ViewMode {
+    /// The mode of the file view it stands for.
+    pub fn model(self) -> cajonera_core::ViewMode {
+        match self {
+            Self::Details => cajonera_core::ViewMode::Details,
+            Self::List => cajonera_core::ViewMode::List,
+            Self::Icons => cajonera_core::ViewMode::Grid,
+            Self::Photos => cajonera_core::ViewMode::Photos,
+            Self::Columns => cajonera_core::ViewMode::Columns,
+        }
+    }
+
     /// Catalog key with the mode's name.
     pub const fn label_key(self) -> &'static str {
         match self {
@@ -703,7 +714,7 @@ const GRID_SIZES: [(&str, u16); 5] = [("XS", 48), ("S", 64), ("M", 80), ("L", 96
 #[derive(Default)]
 pub struct ViewHover {
     trigger: Option<ViewMode>,
-    picker: Option<ViewMode>,
+    pub(crate) picker: Option<ViewMode>,
 }
 
 impl ViewHover {
@@ -763,11 +774,7 @@ pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appea
                 .child(txt(t(mode.label_key()), TYPE_MICRO, p.text_muted.ink()).truncate()),
         );
     if mode == ViewMode::Icons {
-        let size = if s.icon_size == 0 {
-            super::files::grid::IconSize::DEFAULT
-        } else {
-            s.icon_size
-        };
+        let size = crate::folder_views::icon_size(s);
         let nearest = GRID_SIZES
             .iter()
             .min_by_key(|(_, px)| px.abs_diff(size))
@@ -791,12 +798,40 @@ pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appea
                     .child(txt(label.to_owned(), theme::TYPE_SMALL_MEDIUM, ink.ink()))
                     .on_press(move |s: &mut AppState| {
                         s.view_hover = ViewHover::default();
-                        s.set_icon_size(px);
+                        crate::folder_views::pick_icon_size(s, px);
                         s.set_view_mode(mode);
                     })
             }));
         picker = picker
             .child(sizes)
+            .child(el().w_full().h(1.0).my(4.0).fill(p.border_subtle.ink()));
+    }
+    if crate::folder_views::available(s) {
+        use crate::folder_views::{self, FolderViewCmd};
+        let current = s.workspace.active_pane().map(|pane| pane.view);
+        let saved = folder_views::is_saved(s) && current == Some(mode.model());
+        let ink = if saved { p.accent } else { p.text_secondary };
+        let label = t("folder_view.remember_here");
+        picker = picker
+            .child(
+                choice(saved)
+                    .key("toolbar/view-remember")
+                    .w_full()
+                    .px(8.0)
+                    .gap(10.0)
+                    .label(label.clone())
+                    .child(super::glyph(&icons::FOLDER_VIEW, 14.0, ink.ink()))
+                    .child(txt(label, theme::TYPE_SMALL_MEDIUM, ink.ink()).truncate())
+                    .on_press(move |s: &mut AppState| {
+                        s.view_hover = ViewHover::default();
+                        if saved {
+                            folder_views::run(s, FolderViewCmd::UseNormal);
+                        } else {
+                            s.set_view_mode(mode);
+                            folder_views::run(s, FolderViewCmd::Save);
+                        }
+                    }),
+            )
             .child(el().w_full().h(1.0).my(4.0).fill(p.border_subtle.ink()));
     }
     picker.children(FileDensity::ALL.iter().copied().map(|density| {
@@ -872,6 +907,13 @@ pub(crate) fn overflow_menu_items(m: &ToolbarView) -> Vec<OverflowItem> {
             action: OverflowAction::GroupByKind,
         });
     }
+    items.push(OverflowItem::Action {
+        key: "folder-view",
+        icon: &icons::FOLDER_VIEW,
+        label: t("folder_view.menu"),
+        checked: false,
+        action: OverflowAction::FolderView,
+    });
     items.push(OverflowItem::Separator);
     if m.show_split {
         let label = if m.split_active {
@@ -967,6 +1009,9 @@ pub(crate) fn run_overflow_action(s: &mut AppState, action: OverflowAction, tx: 
         // The authoritative path: flips the global flag, re-lists every
         // visible pane and reprojects the shell (toolbar checkbox included).
         OverflowAction::Hidden => s.toggle_show_hidden(),
+        OverflowAction::FolderView => {
+            super::shell::open_folder_view_menu(s, None, "toolbar/overflow".into(), tx);
+        }
         OverflowAction::History => super::shell::undo::open(s, tx),
         OverflowAction::Settings => super::shell::preferences::launch(s, tx, true),
         OverflowAction::Shortcuts => super::shell::preferences::launch(s, tx, false),
@@ -1499,6 +1544,7 @@ pub fn layouts_popover(s: &AppState, appearance: theme::Appearance) -> El {
 pub(crate) enum OverflowAction {
     View(ViewMode),
     GroupByKind,
+    FolderView,
     Split,
     Layouts,
     Preview,

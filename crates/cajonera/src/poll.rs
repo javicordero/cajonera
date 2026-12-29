@@ -59,6 +59,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::bookmarks::poll(state);
     changed |= crate::views::shell::preferences::settle(state);
     changed |= crate::views::shell::preferences::settle_default_file_manager(state);
+    changed |= crate::folder_views::poll(state);
     changed |= state.poll_backdrop();
     state.sync_window_transparency();
     changed |= poll_photo_dimensions(state);
@@ -187,6 +188,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         bookmarks,
         tags,
         recents,
+        folder_views,
         kdeconnect_available,
     } = launch;
     if let Some(core) = core {
@@ -219,6 +221,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     state.shell.sidebar = places;
     crate::views::shell::bookmarks::install(state, bookmarks);
     crate::views::shell::tags::install(state, tags, recents);
+    crate::folder_views::install(state, folder_views);
     crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
     state.shell.localize_sidebar();
     state.shell.sidebar.width = outcome.sidebar.width;
@@ -741,7 +744,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             }
             true
         }
-        UiEvent::FoldersMoved(_) => false,
+        UiEvent::FoldersMoved(moves) => crate::folder_views::folders_moved(state, &moves),
         UiEvent::UndoHistory(history) => {
             crate::views::shell::undo::on_history(state, history);
             true
@@ -863,11 +866,16 @@ fn apply_listing_batch(
     if state.pane_generations.get(&pane) != Some(&generation) {
         return false;
     }
+    let limit = if crate::folder_views::applied(state, pane) {
+        crate::folder_views::BUFFERED_ROWS
+    } else {
+        4096
+    };
     if let Some(files) = state.files.get_mut(&pane)
         && files.is_refreshing()
     {
         files.append_entries(entries);
-        if !files.release_large_grid(generation) {
+        if !files.release_large_listing(generation, limit) {
             return false;
         }
         if let Some(pane_state) = state.pane_mut(pane) {

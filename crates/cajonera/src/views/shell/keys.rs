@@ -1,6 +1,7 @@
 //! Keys and commands: window shortcuts, field keys and menu dispatch.
 
 use super::*;
+use crate::folder_views::FolderViewCmd;
 use rune::PointerButton;
 
 /// Root focus key of the active file view, so closing a transient hands focus back
@@ -61,6 +62,18 @@ pub(super) fn open_command_menu(
         tx.focus_when_shown(format!("menu/{}", first.key), true);
     }
     s.shell.overlays.open_menu(menu, point, Some(trigger));
+}
+
+/// Open the menu that saves the view of the open folder.
+pub(crate) fn open_folder_view_menu(
+    s: &mut AppState,
+    point: Option<(f32, f32)>,
+    trigger: String,
+    tx: &mut Tx,
+) {
+    if let Some(menu) = crate::folder_views::menu_model(s) {
+        open_command_menu(s, menu, point, trigger, tx);
+    }
 }
 
 /// Open the context menu at a window point (None anchors it top right).
@@ -186,6 +199,15 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     s.show_hidden,
                     false,
                     MenuCmd::ToggleHidden,
+                ),
+                menu_entry(
+                    "folder-view",
+                    t("folder_view.menu"),
+                    Some("Ctrl+Shift+S"),
+                    true,
+                    false,
+                    false,
+                    MenuCmd::FolderView(FolderViewCmd::Menu),
                 ),
                 menu_entry(
                     "select-all",
@@ -1020,6 +1042,11 @@ pub(super) fn run_menu_cmd_on(
                 super::tags::remove_recent(s, path);
             }
         }
+        MenuCmd::FolderView(FolderViewCmd::Menu) => {
+            let point = s.shell.overlays.menu_point;
+            open_folder_view_menu(s, point, file_view_key(s), tx);
+        }
+        MenuCmd::FolderView(cmd) => crate::folder_views::run(s, cmd),
         MenuCmd::ToggleCalculateFolderSizes => {
             if s.folder_sizes.calculating_all() {
                 s.folder_sizes.cancel_all();
@@ -1181,7 +1208,7 @@ pub(super) fn open_in_new_tab(s: &mut AppState, path: PathBuf) {
     let view = s
         .active_pane_id()
         .and_then(|pane| s.pane(pane))
-        .map(|pane| pane.view)
+        .map(|pane| pane.normal_view().0)
         .unwrap_or_default();
     s.workspace.open_tab(&path, view);
     s.mark_session_dirty();
@@ -1620,7 +1647,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         }
         Key::Command(c @ ('+' | '=' | '-' | '0')) if mods.cmd && ops_allowed(state, tx) => {
             match c {
-                '0' => state.set_icon_size(state.default_icon_size()),
+                '0' => crate::folder_views::reset_icon_size(state),
                 '-' => state.step_icon_size(-1),
                 _ => state.step_icon_size(1),
             }
@@ -1741,6 +1768,11 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
         }
         Key::Command('h') if mods.cmd && !mods.shift && ops_allowed(state, tx) => {
             state.toggle_show_hidden();
+            true
+        }
+        Key::Command('s') if mods.cmd && mods.shift && !mods.alt && ops_allowed(state, tx) => {
+            let trigger = file_view_key(state);
+            open_folder_view_menu(state, None, trigger, tx);
             true
         }
         Key::Command('f') if mods.cmd && mods.shift => {

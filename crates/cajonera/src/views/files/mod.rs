@@ -994,15 +994,15 @@ impl FilesPane {
         true
     }
 
-    /// Bound the initial grid buffer. Large folders still stream, while
+    /// Bound the initial buffer to `limit` rows. Large folders still stream, while
     /// same-directory refreshes keep the existing rows until the atomic swap.
-    pub(crate) fn release_large_grid(&mut self, generation: Generation) -> bool {
+    pub(crate) fn release_large_listing(&mut self, generation: Generation, limit: usize) -> bool {
         if !matches!(self.files.listing, ListingUi::Loading)
             || !self.listing.is_empty()
             || self
                 .refresh_listing
                 .as_ref()
-                .is_none_or(|rows| rows.len() <= 4096)
+                .is_none_or(|rows| rows.len() <= limit)
         {
             return false;
         }

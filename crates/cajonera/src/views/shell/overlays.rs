@@ -1417,6 +1417,7 @@ pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
         "properties" | "sidebar-properties" => &icons::STATUS_INFO,
         "reload" | "trash-reload" => &icons::RELOAD,
         "add-bookmark" => &icons::BOOKMARK,
+        "folder-view" => &icons::FOLDER_VIEW,
         _ => return None,
     })
 }
