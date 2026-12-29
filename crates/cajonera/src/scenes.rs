@@ -63,6 +63,9 @@ pub const ALL: &[Scene] = &[
     ("files-light", files_light),
     ("search-categorized", search_categorized),
     ("search-categorized-light", search_categorized_light),
+    ("quick-open", quick_open),
+    ("quick-open-light", quick_open_light),
+    ("quick-open-empty", quick_open_empty),
     ("preferences", preferences),
     ("preferences-updates", preferences_updates),
     ("drag-cascade", drag_cascade),
@@ -1732,6 +1735,113 @@ fn bookmarks_list(state: &mut AppState) {
 fn bookmarks_dialog(state: &mut AppState) {
     populate_bookmarks(state, Appearance::Dark);
     crate::views::shell::bookmarks::open_add_dialog(state);
+}
+
+fn quick_open_with(state: &mut AppState, appearance: Appearance, with_results: bool) {
+    use cajonera_core::{GlobalFilter, GlobalHit, GlobalIndexStatus};
+    files_with(state, appearance);
+    let root = state
+        .home
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("/home/demo"));
+    state.quick_open.open = true;
+    state.quick_open.filter = GlobalFilter::All;
+    state.quick_open.index_status = GlobalIndexStatus {
+        indexed_entries: 412_840,
+        indexing: false,
+        complete: true,
+    };
+    if with_results {
+        state.quick_open.query.text = "budget 2026".to_owned();
+        let end = state.quick_open.query.text.len();
+        state.quick_open.query.anchor = end;
+        state.quick_open.query.focus = end;
+        state.quick_open.last_query_text = state.quick_open.query.text.clone();
+        state.quick_open.total_matches = 28;
+        state.quick_open.elapsed_us = 640;
+        state.quick_open.selected = 1;
+        state.quick_open.hits = vec![
+            GlobalHit {
+                path: root.join("Documents").join("Finance").join("Budget 2026"),
+                name: "Budget 2026".into(),
+                kind: EntryKind::Dir,
+                score: 99_000,
+            },
+            GlobalHit {
+                path: root
+                    .join("Documents")
+                    .join("Finance")
+                    .join("Budget 2026")
+                    .join("budget-2026-final.pdf"),
+                name: "budget-2026-final.pdf".into(),
+                kind: EntryKind::File,
+                score: 96_500,
+            },
+            GlobalHit {
+                path: root
+                    .join("Documents")
+                    .join("Finance")
+                    .join("budget_2026_forecast.xlsx"),
+                name: "budget_2026_forecast.xlsx".into(),
+                kind: EntryKind::File,
+                score: 92_100,
+            },
+            GlobalHit {
+                path: root
+                    .join("Projects")
+                    .join("cajonera")
+                    .join("docs")
+                    .join("budget-2026-notes.md"),
+                name: "budget-2026-notes.md".into(),
+                kind: EntryKind::File,
+                score: 88_400,
+            },
+            GlobalHit {
+                path: root
+                    .join("Pictures")
+                    .join("Presentations")
+                    .join("q1-budget-2026-chart.png"),
+                name: "q1-budget-2026-chart.png".into(),
+                kind: EntryKind::File,
+                score: 84_200,
+            },
+            GlobalHit {
+                path: root
+                    .join("Downloads")
+                    .join("Archives")
+                    .join("budget-2026-backup.zip"),
+                name: "budget-2026-backup.zip".into(),
+                kind: EntryKind::File,
+                score: 81_000,
+            },
+            GlobalHit {
+                path: root
+                    .join("Videos")
+                    .join("Meetings")
+                    .join("budget-2026-review.mp4"),
+                name: "budget-2026-review.mp4".into(),
+                kind: EntryKind::File,
+                score: 78_900,
+            },
+        ];
+        state.quick_open.results_version = 1;
+    } else {
+        state.quick_open.query.text.clear();
+        state.quick_open.last_query_text.clear();
+        state.quick_open.hits.clear();
+    }
+}
+
+fn quick_open(state: &mut AppState) {
+    quick_open_with(state, Appearance::Dark, true);
+}
+
+fn quick_open_light(state: &mut AppState) {
+    quick_open_with(state, Appearance::Light, true);
+}
+
+fn quick_open_empty(state: &mut AppState) {
+    quick_open_with(state, Appearance::Dark, false);
 }
 
 #[cfg(test)]

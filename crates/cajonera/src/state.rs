@@ -508,6 +508,8 @@ pub struct AppState {
     pub session_dirty: bool,
     /// Running search, if any.
     pub search: Option<SearchUi>,
+    /// PC-wide `Ctrl+P` quick-open global search overlay state.
+    pub quick_open: crate::views::shell::quick_open::QuickOpenState,
     /// Next search id.
     pub next_search: u64,
     /// `search.recursive_default`: initial scope shown by the search field.

@@ -885,6 +885,7 @@ pub(crate) use overlays::rename_editor;
 mod path;
 pub mod preferences;
 pub(crate) mod properties;
+pub(crate) mod quick_open;
 pub(crate) mod sidebar_properties;
 pub(crate) mod sidebar_sections;
 pub(crate) mod tags;

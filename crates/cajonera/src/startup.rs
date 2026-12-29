@@ -81,6 +81,7 @@ fn load(
             }
         }
         options.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
+        options.global_index_cache = Some(paths.cache_dir().join("global-index.v1.bin"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
         let file = ConfigFile::load(paths.config_file());
         notices.extend(file.issues().iter().take(4).map(ToString::to_string));

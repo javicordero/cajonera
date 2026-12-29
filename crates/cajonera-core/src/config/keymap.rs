@@ -333,6 +333,7 @@ pub enum ShortcutAction {
     EditLocation,
     Search,
     SearchRecursive,
+    QuickOpen,
 
     // Files & Editing
     Copy,
@@ -517,6 +518,14 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
         ShortcutGroup::Navigation,
         KeyMods::CTRL_SHIFT,
         KeyCode::Char('f'),
+        false,
+    ),
+    def(
+        ShortcutAction::QuickOpen,
+        "quick_open.title",
+        ShortcutGroup::Navigation,
+        KeyMods::CTRL,
+        KeyCode::Char('p'),
         false,
     ),
     // Files & Editing

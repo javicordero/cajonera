@@ -290,6 +290,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if let Some(bm_overlay) = bookmarks::overlays(s, appearance) {
         root = root.child(bm_overlay);
     }
+    if s.quick_open.open {
+        root = root.child(super::quick_open::view(s, appearance));
+    }
     // Journal cleanup only exists after the user asked for it; the confirm
     // dialog is the only path that ever deletes anything.
     if s.journal_cleanup_pending {
