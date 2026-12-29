@@ -11,7 +11,7 @@ This is a status note, not part of the normative specification: the sections bel
 
 | Area (§) | Status | What exists today |
 |---|---|---|
-| Shell, tabs, panes (1.4, 1.5, 8) | **Partial** | Window shell, tab strip (new/close/switch/activate), per-pane toolbar, and rendering/restoring of one or two panes per tab. The split opens and closes from the toolbar overflow menu; F3 toggles the split and Shift+F3 switches orientation. Tab drag reorder and divider keyboard resize are also pending. |
+| Shell, tabs, panes (1.4, 1.5, 8) | **Partial** | Window shell, tab strip (new/close/switch/activate), per-pane toolbar, and rendering/restoring of one or two panes per tab. The split opens and closes from the toolbar overflow menu; F3 toggles the split and Shift+F3 switches orientation. Waiting on a tab with an internal file drag activates it (4.7). Tab drag reorder and divider keyboard resize are also pending. |
 | Sidebar (1.1) | **Partial** | Favorites (pin/unpin via context menu and drag-drop, persisted in config) and mounted volumes render; clicking navigates. Trash opens a virtualized native list on Windows and Linux. Unmount/eject actions are wired with confirmation through udisks2; a capacity hint shows for the first volume with capacity. Folder icons also appear in file views and Properties. |
 | Path bar and breadcrumbs (1.2) | **Partial** | Breadcrumb trail, editable path field, Enter/Escape, and inline validation of the typed path: `PathError` reports a missing path or a non-folder in the field. Suggestions appear as you type. |
 | Back/forward/up, history (1.3) | **Implemented** | Per-pane history with buttons and Alt+Left/Right/Up; history menu and selection snapshots are partial. |
@@ -390,18 +390,21 @@ One status bar per window, always reflecting the active pane:
 **Internal (Cajonera → Cajonera):**
 - Drag the selection: source pane → folder row, sidebar favorite, or cascade panel (see below). Dragging out to the OS exports every selected source.
 - Default action: **move** (the core copies, verifies and removes across mounts). `Ctrl`/`Cmd` = copy. `Shift` has no effect on internal drops yet.
-- Hovering a folder row highlights it as drop target and, after ~75 ms, expands it in place (spring-loaded cascade, below); hovering a tab activates it after 600 ms.
+- Hovering a folder row highlights it as drop target and, after ~75 ms, expands it in place (spring-loaded cascade, below).
+- **Tabs:** holding a file drag, from a pane or from the drawer, over an inactive tab for 600 ms activates it. The tab is highlighted while it waits. The drag goes on, so the items can be dropped on a folder or on the background of the pane that is now active. Leaving the tab, releasing or pressing `Esc` cancels the wait.
+- Releasing on a tab does nothing, active or not: the folder it would reach is not on screen, so no file is moved or copied.
 - Drag preview is a pill with the lead item's name, or a localized count (`3 items`) for multi-item drags.
 - Auto-scroll near view edges.
 - Invalid targets show a "no drop" indicator and no drop occurs: dropping into a file, into the source directory, into itself/descendant, or onto a read-only location (rejected with a message).
 
-**External (OS → Cajonera):** dropping files from another app copies by default; `Shift` moves when permitted. Dropping text is ignored (v1). Dropping onto a folder row targets that folder; dropping on the background targets the current directory.
+**External (OS → Cajonera), pending:** only sidebar sections take outside files today, so waiting on a tab with them does nothing yet. Dropping files from another app copies by default; `Shift` moves when permitted. Dropping text is ignored (v1). Dropping onto a folder row targets that folder; dropping on the background targets the current directory.
 
 **Cajonera → OS:** dragging out exports file URIs with Copy (and Move where the platform allows). The receiving app decides the final action.
 
 **Acceptance criteria**
 - Drag a file from pane A to pane B on the same disk → moved; with Ctrl → copied.
 - Drop onto a folder row places the items inside that folder.
+- Hold a file over another tab until it opens, then drop it on the pane → moved into that tab's folder. Crossing the tab strip without stopping changes nothing.
 - Dropping a folder into its own descendant is refused with a message, no job is created.
 - External drop of a file from the desktop imports it into the current folder.
 - Drop of an unsupported payload shows a rejection indicator.
