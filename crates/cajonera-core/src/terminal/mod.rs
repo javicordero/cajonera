@@ -2,11 +2,13 @@
 //!
 //! Resolution order (first one found on `PATH` wins):
 //! configured command -> `$TERMINAL` -> `xdg-terminal-exec` -> `konsole` ->
-//! `gnome-terminal` -> `kitty` -> `alacritty` -> `xterm`.
+//! `gnome-terminal` -> `kitty` -> `alacritty` -> `xterm`. On Windows the fixed list is
+//! `alacritty` -> `wt` (Windows Terminal) -> `pwsh` -> `powershell` -> `cmd`.
 //!
 //! Each terminal gets its documented exec form. Terminals without a directory
 //! option run `sh -c 'cd <dir> && exec $SHELL'` instead, with the directory
-//! shell-quoted. The argv is always spawned directly (never through a shell on our
+//! shell-quoted. Windows shells take no directory at all: they start in the working
+//! directory of the new process. The argv is always spawned directly (never through a shell on our
 //! side) with the pane directory as the child's working directory.
 
 use std::io;
@@ -27,6 +29,10 @@ pub enum TerminalKind {
     Kitty,
     Alacritty,
     Xterm,
+    /// `wt`, the Windows Terminal launcher.
+    WindowsTerminal,
+    /// `pwsh`, `powershell` or `cmd`: opens its own console in the working directory.
+    WindowsShell,
 }
 
 /// A detected terminal.
@@ -42,14 +48,7 @@ pub struct Terminal {
 impl Terminal {
     fn from_program(program: String, kind: TerminalKind) -> Self {
         let kind = match kind {
-            TerminalKind::Environment => match program.rsplit(['/', '\\']).next() {
-                Some("konsole") => TerminalKind::Konsole,
-                Some("gnome-terminal") => TerminalKind::GnomeTerminal,
-                Some("kitty") => TerminalKind::Kitty,
-                Some("alacritty") => TerminalKind::Alacritty,
-                Some("xterm") => TerminalKind::Xterm,
-                _ => TerminalKind::Environment,
-            },
+            TerminalKind::Environment => known_kind(&program).unwrap_or(kind),
             other => other,
         };
         Self {
@@ -72,6 +71,11 @@ impl Terminal {
                     argv.push(self.program.clone());
                 }
                 if template.contains("%d") {
+                    let dir = if known_kind(&self.program) == Some(TerminalKind::WindowsTerminal) {
+                        escape_wt(&dir)
+                    } else {
+                        dir.into_owned()
+                    };
                     for arg in &mut argv {
                         *arg = expand_dir(arg, &dir);
                     }
@@ -124,6 +128,19 @@ impl Terminal {
             return argv;
         }
 
+        // Windows has no `sh` to wrap the command in; the directory is the option of
+        // Windows Terminal or the working directory of the new console.
+        match self.kind {
+            TerminalKind::WindowsTerminal => {
+                let mut argv = vec![self.program.clone(), "-d".to_owned(), escape_wt(&dir_str)];
+                argv.extend(command.iter().map(|arg| escape_wt(arg)));
+                return argv;
+            }
+            TerminalKind::WindowsShell if command.is_empty() => return vec![self.program.clone()],
+            TerminalKind::WindowsShell => return command.to_vec(),
+            _ => {}
+        }
+
         let mut argv = match self.kind {
             TerminalKind::Konsole => vec![
                 self.program.clone(),
@@ -151,7 +168,10 @@ impl Terminal {
             ],
             TerminalKind::Xterm => vec![self.program.clone(), "-e".to_owned()],
             TerminalKind::XdgTerminalExec => vec![self.program.clone()],
-            TerminalKind::Environment | TerminalKind::Configured => {
+            TerminalKind::Environment
+            | TerminalKind::Configured
+            | TerminalKind::WindowsTerminal
+            | TerminalKind::WindowsShell => {
                 vec![self.program.clone(), "-e".to_owned()]
             }
         };
@@ -189,6 +209,12 @@ impl Terminal {
                 argv.push("-c".to_owned());
                 argv.push(format!("cd {} && exec $SHELL", shell_quote(dir)));
             }
+            TerminalKind::WindowsTerminal => {
+                argv.push("-d".to_owned());
+                argv.push(escape_wt(dir));
+            }
+            // `spawn` already starts it in the directory.
+            TerminalKind::WindowsShell => {}
             TerminalKind::Configured => {
                 // A configured command with no %d is used verbatim; if it happens to
                 // be a known terminal, append its directory option instead.
@@ -205,17 +231,40 @@ impl Terminal {
     }
 }
 
+/// Windows Terminal separates its own commands with `;`, also inside an argument.
+fn escape_wt(value: &str) -> String {
+    value.replace(';', "\\;")
+}
+
 fn known_kind(program: &str) -> Option<TerminalKind> {
-    match program.rsplit(['/', '\\']).next()? {
+    let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
         "konsole" => Some(TerminalKind::Konsole),
         "gnome-terminal" => Some(TerminalKind::GnomeTerminal),
         "kitty" => Some(TerminalKind::Kitty),
         "alacritty" => Some(TerminalKind::Alacritty),
         "xterm" => Some(TerminalKind::Xterm),
         "xdg-terminal-exec" => Some(TerminalKind::XdgTerminalExec),
+        "wt" => Some(TerminalKind::WindowsTerminal),
+        "pwsh" | "powershell" | "cmd" => Some(TerminalKind::WindowsShell),
         _ => None,
     }
 }
+
+/// Terminals tried in order when nothing is configured.
+#[cfg(not(windows))]
+const CANDIDATES: &[&str] = &[
+    "xdg-terminal-exec",
+    "konsole",
+    "gnome-terminal",
+    "kitty",
+    "alacritty",
+    "xterm",
+];
+/// Terminals tried in order when nothing is configured. Alacritty is only there when the
+/// user installed it, so it goes before the ones that come with the system.
+#[cfg(windows)]
+const CANDIDATES: &[&str] = &["alacritty", "wt", "pwsh", "powershell", "cmd"];
 
 /// Detect the terminal to use.
 ///
@@ -227,6 +276,17 @@ pub fn detect(
     path_env: &str,
 ) -> Option<Terminal> {
     if let Some(template) = configured.map(str::trim).filter(|t| !t.is_empty()) {
+        // The path of a program, typed without quotes although it has spaces.
+        if template.contains(char::is_whitespace)
+            && template.contains(['/', '\\'])
+            && find_in_path(template, path_env).is_some()
+        {
+            return Some(Terminal {
+                kind: TerminalKind::Configured,
+                program: template.to_owned(),
+                template: Some(quote_word(template)),
+            });
+        }
         let argv = split_command_line(template);
         if let Some(program) = argv.first()
             && find_in_path(program, path_env).is_some()
@@ -251,32 +311,14 @@ pub fn detect(
         }
     }
 
-    for candidate in [
-        "xdg-terminal-exec",
-        "konsole",
-        "gnome-terminal",
-        "kitty",
-        "alacritty",
-        "xterm",
-    ] {
-        if find_in_path(candidate, path_env).is_some() {
-            let kind = match candidate {
-                "xdg-terminal-exec" => TerminalKind::XdgTerminalExec,
-                "konsole" => TerminalKind::Konsole,
-                "gnome-terminal" => TerminalKind::GnomeTerminal,
-                "kitty" => TerminalKind::Kitty,
-                "alacritty" => TerminalKind::Alacritty,
-                _ => TerminalKind::Xterm,
-            };
-            return Some(Terminal {
-                kind,
-                program: candidate.to_owned(),
-                template: None,
-            });
-        }
-    }
-
-    None
+    CANDIDATES
+        .iter()
+        .find(|candidate| find_in_path(candidate, path_env).is_some())
+        .map(|&candidate| Terminal {
+            kind: known_kind(candidate).unwrap_or(TerminalKind::Environment),
+            program: candidate.to_owned(),
+            template: None,
+        })
 }
 
 /// Spawn the terminal argv with `dir` as its working directory and return its pid.
@@ -294,6 +336,13 @@ pub fn spawn(argv: &[String], dir: &Path) -> io::Result<u32> {
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A shell needs a console of its own; programs with a window ignore this.
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        command.creation_flags(CREATE_NEW_CONSOLE);
     }
     let child = command.spawn()?;
     let pid = child.id();
@@ -352,11 +401,26 @@ pub fn shell_join(args: &[String]) -> String {
         .join(" ")
 }
 
-/// Split a command line into words, honoring single/double quotes and backslashes.
+/// Quote one word so that [`split_command_line`] gives it back unchanged.
+fn quote_word(word: &str) -> String {
+    if cfg!(windows) {
+        // Paths cannot contain double quotes there, and backslashes are literal.
+        format!("\"{word}\"")
+    } else {
+        shell_quote(word)
+    }
+}
+
+/// Split a command line into words, honoring single/double quotes and, except on
+/// Windows, where they separate folders, backslash escapes.
 ///
 /// This is deliberately *not* a shell: no variables, no globbing, no command
 /// substitution. It only exists to turn a configured terminal template into argv.
 pub fn split_command_line(line: &str) -> Vec<String> {
+    split_words(line, !cfg!(windows))
+}
+
+fn split_words(line: &str, backslash_escapes: bool) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
@@ -378,7 +442,7 @@ pub fn split_command_line(line: &str) -> Vec<String> {
                 while let Some(inner) = chars.next() {
                     match inner {
                         '"' => break,
-                        '\\' => {
+                        '\\' if backslash_escapes => {
                             if let Some(escaped) = chars.next() {
                                 word.push(escaped);
                             }
@@ -387,7 +451,7 @@ pub fn split_command_line(line: &str) -> Vec<String> {
                     }
                 }
             }
-            '\\' => {
+            '\\' if backslash_escapes => {
                 in_word = true;
                 if let Some(escaped) = chars.next() {
                     word.push(escaped);
@@ -415,7 +479,17 @@ pub fn split_command_line(line: &str) -> Vec<String> {
 pub fn find_in_path(program: &str, path_env: &str) -> Option<std::path::PathBuf> {
     if program.contains('/') || program.contains('\\') {
         let path = Path::new(program);
-        return is_executable(path).then(|| path.to_path_buf());
+        if is_executable(path) {
+            return Some(path.to_path_buf());
+        }
+        #[cfg(windows)]
+        {
+            let exe = std::path::PathBuf::from(format!("{program}.exe"));
+            if is_executable(&exe) {
+                return Some(exe);
+            }
+        }
+        return None;
     }
     for dir in std::env::split_paths(path_env) {
         if dir.as_os_str().is_empty() {
@@ -504,8 +578,92 @@ mod tests {
             split_command_line("foo 'a b' \"c d\""),
             ["foo", "a b", "c d"]
         );
-        assert_eq!(split_command_line("foo\\ bar"), ["foo bar"]);
+        assert_eq!(split_words("foo\\ bar", true), ["foo bar"]);
         assert!(split_command_line("   ").is_empty());
+    }
+
+    #[test]
+    fn windows_paths_keep_their_backslashes() {
+        assert_eq!(
+            split_words(r"C:\Windows\System32\cmd.exe /k", false),
+            [r"C:\Windows\System32\cmd.exe", "/k"]
+        );
+        assert_eq!(
+            split_words(r#""C:\Program Files\Git\git-bash.exe" "--cd=%d""#, false),
+            [r"C:\Program Files\Git\git-bash.exe", "--cd=%d"]
+        );
+    }
+
+    #[test]
+    fn windows_terminal_gets_the_directory_and_escapes_its_separator() {
+        let mut terminal = Terminal {
+            kind: TerminalKind::WindowsTerminal,
+            program: "wt".into(),
+            template: None,
+        };
+        let dir = Path::new(r"C:\My files\a;b");
+        assert_eq!(terminal.argv(dir), ["wt", "-d", r"C:\My files\a\;b"]);
+
+        terminal.kind = TerminalKind::Configured;
+        for template in ["wt -d %d", "wt"] {
+            terminal.template = Some(template.into());
+            assert_eq!(terminal.argv(dir), ["wt", "-d", r"C:\My files\a\;b"]);
+        }
+    }
+
+    #[test]
+    fn windows_shells_rely_on_the_working_directory() {
+        let shell = |program: &str, template: Option<&str>| Terminal {
+            kind: if template.is_some() {
+                TerminalKind::Configured
+            } else {
+                TerminalKind::WindowsShell
+            },
+            program: program.into(),
+            template: template.map(str::to_owned),
+        };
+        let dir = Path::new(r"C:\My files");
+        assert_eq!(shell("cmd", None).argv(dir), ["cmd"]);
+        assert_eq!(
+            shell("PowerShell.exe", Some("PowerShell.exe -NoLogo")).argv(dir),
+            ["PowerShell.exe", "-NoLogo"]
+        );
+        assert_eq!(
+            shell("cmd", None).argv_for_command(dir, &["tool".into(), "a b".into()]),
+            ["tool", "a b"]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_detection_prefers_windows_terminal_then_the_shells() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = path_env(&[dir.path()]);
+        for (program, kind) in [
+            ("cmd", TerminalKind::WindowsShell),
+            ("powershell", TerminalKind::WindowsShell),
+            ("pwsh", TerminalKind::WindowsShell),
+            ("wt", TerminalKind::WindowsTerminal),
+            ("alacritty", TerminalKind::Alacritty),
+        ] {
+            make_executable(dir.path(), &format!("{program}.exe"));
+            let detected = detect(None, None, &path).unwrap();
+            assert_eq!((detected.program.as_str(), detected.kind), (program, kind));
+        }
+    }
+
+    #[test]
+    fn a_configured_path_with_spaces_needs_no_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("my terminal");
+        std::fs::create_dir(&folder).unwrap();
+        make_executable(&folder, "kitty");
+        let program = folder.join("kitty").to_string_lossy().into_owned();
+        let terminal = detect(Some(&program), None, "").unwrap();
+        assert_eq!(
+            terminal.argv(Path::new("/srv")),
+            [program.as_str(), "--directory", "/srv"]
+        );
     }
 
     #[test]
@@ -609,12 +767,18 @@ mod tests {
         assert_eq!(detected.kind, TerminalKind::Environment);
         assert_eq!(detected.program, "myterm");
 
+        let first = if cfg!(windows) {
+            make_executable(dir.path(), "wt");
+            TerminalKind::WindowsTerminal
+        } else {
+            TerminalKind::Konsole
+        };
         let detected = detect(None, None, &path).unwrap();
-        assert_eq!(detected.kind, TerminalKind::Konsole);
+        assert_eq!(detected.kind, first);
 
         // A configured program that is not installed falls through.
         let detected = detect(Some("not-installed --x"), None, &path).unwrap();
-        assert_eq!(detected.kind, TerminalKind::Konsole);
+        assert_eq!(detected.kind, first);
     }
 
     #[test]
