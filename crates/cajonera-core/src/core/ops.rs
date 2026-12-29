@@ -282,8 +282,15 @@ fn run_op(
         let outcome = work(ctx);
         (outcome, std::mem::take(&mut ctx.changes))
     });
+    folders_moved(shared, crate::undo::moved_folders(&changes.items));
     undo.record(shared, kind, &outcome, changes);
     shared.send(UiEvent::OpFinished(outcome));
+}
+
+fn folders_moved(shared: &Shared, moves: Vec<(PathBuf, PathBuf)>) {
+    if !moves.is_empty() {
+        shared.send(UiEvent::FoldersMoved(moves));
+    }
 }
 
 fn run_clean(targets: &[PathBuf], mode: CleanMode, ctx: &mut OpContext<'_>) -> OpOutcome {
@@ -326,6 +333,15 @@ fn run_undo(
         replay(step, direction, ctx)
     });
     let outcome = replayed.outcome.clone();
+    if let Some(done) = &replayed.done {
+        let mut moves = crate::undo::moved_folders(&done.items);
+        if direction == UndoDirection::Undo {
+            for (from, to) in &mut moves {
+                std::mem::swap(from, to);
+            }
+        }
+        folders_moved(shared, moves);
+    }
     undo.stack.settle(direction, replayed);
     shared.send(UiEvent::UndoHistory(undo.stack.view()));
     shared.send(UiEvent::UndoFinished(outcome));

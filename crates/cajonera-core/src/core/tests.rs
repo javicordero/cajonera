@@ -720,3 +720,50 @@ fn operations_are_undone_and_redone_through_the_core() {
     assert!(matches!(events.last(), Some(UiEvent::UndoHistory(h)) if h.undo.is_empty()));
     assert!(b.exists(), "forgetting a step touches no file");
 }
+
+#[test]
+fn folders_report_where_they_went_when_moved_and_undone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (from, to) = (dir.path().join("Photos"), dir.path().join("Pictures"));
+    fs::create_dir(&from).unwrap();
+    let core = start();
+    let moved = |done: fn(&UiEvent) -> bool| {
+        collect_until(&core.events, TIMEOUT, done)
+            .into_iter()
+            .find_map(|event| match event {
+                UiEvent::FoldersMoved(moves) => Some(moves),
+                _ => None,
+            })
+    };
+
+    let rename = |id, from: &std::path::Path, to: &std::path::Path| Command::FsOp {
+        id: OpId(id),
+        request: FsOpRequest {
+            kind: OpKind::Rename,
+            sources: vec![from.to_path_buf()],
+            destination: Destination::Replace(to.to_path_buf()),
+            options: OpOptions::default(),
+        },
+    };
+    core.commands.send(rename(1, &from, &to)).unwrap();
+    let finished = |event: &UiEvent| matches!(event, UiEvent::OpFinished(_));
+    assert_eq!(moved(finished), Some(vec![(from.clone(), to.clone())]));
+
+    core.commands
+        .send(Command::Undo {
+            id: OpId(2),
+            direction: UndoDirection::Undo,
+            step: UndoStepId(1),
+        })
+        .unwrap();
+    let undone = |event: &UiEvent| matches!(event, UiEvent::UndoFinished(_));
+    assert_eq!(moved(undone), Some(vec![(to, from)]));
+
+    // Files have no view of their own to carry.
+    let file = dir.path().join("a.txt");
+    fs::write(&file, "A").unwrap();
+    core.commands
+        .send(rename(3, &file, &dir.path().join("b.txt")))
+        .unwrap();
+    assert_eq!(moved(finished), None);
+}

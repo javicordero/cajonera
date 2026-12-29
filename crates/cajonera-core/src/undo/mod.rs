@@ -20,7 +20,9 @@ use crate::events::{FsError, OpKind, OpStatus};
 use crate::ids::OpId;
 
 pub use change::ChangeLog;
-pub(crate) use change::{Change, ChangeItem, Fixed, Stamp, Witness, digest, net_paths};
+pub(crate) use change::{
+    Change, ChangeItem, Fixed, Stamp, Witness, digest, moved_folders, net_paths,
+};
 pub use replay::{Replayed, replay};
 pub use trash_bin::{SystemTrash, TrashBin, TrashToken};
 

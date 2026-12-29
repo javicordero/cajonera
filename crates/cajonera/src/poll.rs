@@ -741,6 +741,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             }
             true
         }
+        UiEvent::FoldersMoved(_) => false,
         UiEvent::UndoHistory(history) => {
             crate::views::shell::undo::on_history(state, history);
             true

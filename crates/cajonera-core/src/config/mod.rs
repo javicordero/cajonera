@@ -153,6 +153,11 @@ impl Paths {
         self.state_dir.join("tags.json")
     }
 
+    /// `$XDG_STATE_HOME/cajonera/folder-views.json`: folders that remember their view.
+    pub fn folder_views_file(&self) -> PathBuf {
+        self.state_dir.join("folder-views.json")
+    }
+
     /// `$XDG_STATE_HOME/cajonera/recents.json`: recently visited folders.
     pub fn recents_file(&self) -> PathBuf {
         self.state_dir.join("recents.json")

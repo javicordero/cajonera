@@ -50,12 +50,17 @@ pub(crate) fn tab_snapshot(tab: &TabState) -> TabSnapshot {
 
 fn pane_snapshot(node: &PaneNode) -> PaneSnapshot {
     match node {
-        PaneNode::Leaf(pane) => PaneSnapshot::Leaf(PaneLeafSnapshot {
-            path: pane.nav.current.clone(),
-            view: pane.view,
-            sort: pane.dir.sort,
-            show_hidden: pane.dir.show_hidden,
-        }),
+        PaneNode::Leaf(pane) => {
+            // A folder's saved view is applied again on restore; the session keeps the
+            // normal one.
+            let (view, sort) = pane.normal_view();
+            PaneSnapshot::Leaf(PaneLeafSnapshot {
+                path: pane.nav.current.clone(),
+                view,
+                sort,
+                show_hidden: pane.dir.show_hidden,
+            })
+        }
         PaneNode::Split {
             axis,
             ratio,

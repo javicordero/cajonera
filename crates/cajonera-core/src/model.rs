@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use crate::events::FsError;
+use crate::folder_views::{FolderLook, ViewOrigin};
 use crate::ids::Generation;
 
 /// Stable per-listing entry identifier (index-backed, never a path hash).
@@ -165,9 +166,32 @@ pub struct PaneState {
     pub id: crate::ids::PaneId,
     pub nav: NavigationState,
     pub dir: DirectoryModel,
+    /// The view on screen, which may be the one saved for the folder.
     pub view: ViewMode,
+    pub folder_view: PaneFolderView,
     /// Keyboard cursor; selection itself lives in the UI widgets.
     pub cursor: Option<EntryId>,
+}
+
+/// How a pane got the view on screen, and the normal view it goes back to.
+#[derive(Clone, Debug, Default)]
+pub struct PaneFolderView {
+    pub origin: ViewOrigin,
+    /// The saved view in use. `None` while the pane shows its normal view.
+    pub applied: Option<FolderLook>,
+    /// The normal view when the pane entered this folder.
+    pub normal: Option<FolderLook>,
+}
+
+impl PaneState {
+    /// View and sort of the pane outside folders with a saved view. Session restore and
+    /// new panes use these, so a saved view never leaks out of its folder.
+    pub fn normal_view(&self) -> (ViewMode, SortSpec) {
+        match (&self.folder_view.applied, &self.folder_view.normal) {
+            (Some(_), Some(normal)) => (normal.mode, normal.sort),
+            _ => (self.view, self.dir.sort),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

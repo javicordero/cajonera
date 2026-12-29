@@ -366,6 +366,7 @@ pub(crate) fn new_pane(id: PaneId, path: PathBuf, view: ViewMode) -> PaneState {
         nav: NavigationState::new(path.clone()),
         dir: empty_directory_model(path),
         view,
+        folder_view: Default::default(),
         cursor: None,
     }
 }
@@ -736,7 +737,7 @@ impl Workspace {
             .position(|pane| pane.id == active_id)
             .unwrap_or(0);
         let active_path = existing[active_pos].nav.current.clone();
-        let active_view = existing[active_pos].view;
+        let active_view = existing[active_pos].normal_view().0;
         let target = preset.pane_count();
 
         let mut kept = if existing.len() >= target {
