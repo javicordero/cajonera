@@ -522,6 +522,10 @@ pub fn render_backdrop(source: &Path, max_edge: u32) -> Result<(u32, u32, Vec<u8
 /// Reads only the image header and EXIF orientation to return display
 /// `(width, height)` without decoding pixel data or reopening the file.
 pub fn probe_image_dimensions(source: &Path) -> Option<(u32, u32)> {
+    // Checked before opening: reading the header would download a placeholder.
+    if crate::platform::is_online_only(&std::fs::metadata(source).ok()?) {
+        return None;
+    }
     let file = File::open(source).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > DEFAULT_MAX_SOURCE_BYTES {
@@ -1029,6 +1033,28 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(error, ThumbError::Cancelled));
+    }
+
+    /// `FILE_ATTRIBUTE_OFFLINE` can be set on an ordinary file: a stand-in for a placeholder.
+    #[cfg(windows)]
+    #[test]
+    fn dimension_probe_skips_online_only_files_until_local() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        DynamicImage::new_rgba8(64, 32).save(&path).unwrap();
+        let attrib = |flag: &str| {
+            let done = std::process::Command::new("attrib")
+                .arg(flag)
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        };
+
+        attrib("+O");
+        assert_eq!(probe_image_dimensions(&path), None);
+        attrib("-O");
+        assert_eq!(probe_image_dimensions(&path), Some((64, 32)));
     }
 
     #[test]
