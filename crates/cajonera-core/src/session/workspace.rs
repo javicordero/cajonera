@@ -5,7 +5,7 @@
 //! filled by the listing layer; this module never reads a directory.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,7 @@ use crate::model::{
     DirStats, DirectoryModel, ListingState, NavigationState, PaneNode, PaneSnapshot, PaneState,
     SortSpec, SplitAxis, TabSnapshot, TabState, ViewMode,
 };
-use crate::nav::{nearest_existing_dir, normalize_path};
+use crate::nav::{Location, nearest_existing_dir, normalize_path};
 
 use super::restore::{RestoreIssue, restore_tab};
 use super::snapshot::tab_snapshot;
@@ -346,9 +346,17 @@ pub fn tab_title_for_path(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-pub(crate) fn empty_directory_model(path: PathBuf) -> DirectoryModel {
+/// Tab title for a pane location. The home page has none here: its name is translated
+/// by the UI.
+pub fn tab_title(location: &Location) -> String {
+    location
+        .folder()
+        .map(tab_title_for_path)
+        .unwrap_or_default()
+}
+
+pub(crate) fn empty_directory_model() -> DirectoryModel {
     DirectoryModel {
-        path,
         generation: Generation::default(),
         state: ListingState::Complete,
         entries: Vec::new(),
@@ -360,11 +368,11 @@ pub(crate) fn empty_directory_model(path: PathBuf) -> DirectoryModel {
     }
 }
 
-pub(crate) fn new_pane(id: PaneId, path: PathBuf, view: ViewMode) -> PaneState {
+pub(crate) fn new_pane(id: PaneId, location: impl Into<Location>, view: ViewMode) -> PaneState {
     PaneState {
         id,
-        nav: NavigationState::new(path.clone()),
-        dir: empty_directory_model(path),
+        nav: NavigationState::new(location.into().normalized()),
+        dir: empty_directory_model(),
         view,
         folder_view: Default::default(),
         cursor: None,
@@ -522,15 +530,14 @@ impl Workspace {
         id
     }
 
-    /// Opens a single-pane tab at `path` and activates it.
-    pub fn open_tab(&mut self, path: impl AsRef<Path>, view: ViewMode) -> TabId {
+    /// Opens a single-pane tab at `location` and activates it.
+    pub fn open_tab(&mut self, location: impl Into<Location>, view: ViewMode) -> TabId {
         let pane_id = self.alloc_pane_id();
         let tab_id = self.alloc_tab_id();
-        let path = normalize_path(path.as_ref());
-        let pane = new_pane(pane_id, path.clone(), view);
+        let pane = new_pane(pane_id, location, view);
         let tab = TabState {
             id: tab_id,
-            title: tab_title_for_path(&path),
+            title: tab_title(&pane.nav.current),
             root: PaneNode::Leaf(Box::new(pane)),
             active_pane: pane_id,
         };
@@ -648,7 +655,7 @@ impl Workspace {
         &mut self,
         axis: SplitAxis,
         ratio: f32,
-        path: impl AsRef<Path>,
+        location: impl Into<Location>,
         view: ViewMode,
     ) -> Result<PaneId, WorkspaceError> {
         if self.tabs.is_empty() {
@@ -658,15 +665,15 @@ impl Workspace {
             return Err(WorkspaceError::PaneLimit);
         }
         let active = self.tabs[self.active_tab].active_pane;
-        let path = normalize_path(path.as_ref());
         let pane_id = self.alloc_pane_id();
         let tab = &mut self.tabs[self.active_tab];
-        let new_pane = new_pane(pane_id, path.clone(), view);
+        let new_pane = new_pane(pane_id, location, view);
+        let title = tab_title(&new_pane.nav.current);
         if !split_leaf_in_place(&mut tab.root, active, axis, clamp_ratio(ratio), new_pane) {
             return Err(WorkspaceError::PaneNotFound(active));
         }
         tab.active_pane = pane_id;
-        tab.title = tab_title_for_path(&path);
+        tab.title = title;
         Ok(pane_id)
     }
 
@@ -736,7 +743,7 @@ impl Workspace {
             .iter()
             .position(|pane| pane.id == active_id)
             .unwrap_or(0);
-        let active_path = existing[active_pos].nav.current.clone();
+        let active_location = existing[active_pos].nav.current.clone();
         let active_view = existing[active_pos].normal_view().0;
         let target = preset.pane_count();
 
@@ -754,10 +761,9 @@ impl Workspace {
             existing
         };
 
-        let spawn_path = if active_path.as_os_str().is_empty() {
-            normalize_path(fallback_path.as_ref())
-        } else {
-            active_path
+        let spawn_location = match active_location {
+            Location::Folder(path) if path.as_os_str().is_empty() => fallback_path.as_ref().into(),
+            location => location,
         };
         let spawn_view = if kept.is_empty() {
             fallback_view
@@ -767,7 +773,7 @@ impl Workspace {
 
         while kept.len() < target {
             let pane_id = self.alloc_pane_id();
-            kept.push(new_pane(pane_id, spawn_path.clone(), spawn_view));
+            kept.push(new_pane(pane_id, spawn_location.clone(), spawn_view));
         }
 
         let mut iter = kept.into_iter();
@@ -861,7 +867,7 @@ impl Workspace {
         let root = self.build_node_from_saved(&sanitized, fallback_dir, view);
         let first_pane = pane_leaves(&root).first().copied()?;
         let title = find_pane(&root, first_pane)
-            .map(|pane| tab_title_for_path(&pane.nav.current))
+            .map(|pane| tab_title(&pane.nav.current))
             .unwrap_or_default();
         let tab_id = self.alloc_tab_id();
         self.tabs.push(TabState {
@@ -891,6 +897,10 @@ impl Workspace {
                 };
                 let pane_id = self.alloc_pane_id();
                 PaneNode::Leaf(Box::new(new_pane(pane_id, resolved, view)))
+            }
+            SavedLayoutNode::Home => {
+                let pane_id = self.alloc_pane_id();
+                PaneNode::Leaf(Box::new(new_pane(pane_id, Location::Home, view)))
             }
             SavedLayoutNode::Split {
                 axis,
@@ -967,30 +977,29 @@ impl Workspace {
     }
 
     /// Changes the active pane location (the caller owns the history) and refreshes the
-    /// tab title. Returns the previous path.
+    /// tab title. Returns the previous location.
     ///
     /// The directory model is superseded: entries and their path index are cleared, the
     /// state goes back to `Loading` and `generation` tags the new listing, so a stale
     /// batch from the old location is dropped by the UI.
     pub fn navigate_active_pane(
         &mut self,
-        path: impl AsRef<Path>,
+        location: impl Into<Location>,
         generation: Generation,
-    ) -> Option<PathBuf> {
+    ) -> Option<Location> {
         let active = self.tabs.get(self.active_tab)?.active_pane;
         let tab = self.tabs.get_mut(self.active_tab)?;
-        let path = normalize_path(path.as_ref());
+        let location = location.into().normalized();
         let (previous, title) = {
             let pane = find_pane_mut(&mut tab.root, active)?;
-            let previous = std::mem::replace(&mut pane.nav.current, path.clone());
-            pane.dir.path = path;
+            let previous = std::mem::replace(&mut pane.nav.current, location);
             pane.dir.entries.clear();
             pane.dir.by_path.clear();
             pane.dir.stats = DirStats::default();
             pane.dir.error = None;
             pane.dir.state = ListingState::Loading;
             pane.dir.generation = generation;
-            let title = tab_title_for_path(&pane.nav.current);
+            let title = tab_title(&pane.nav.current);
             (previous, title)
         };
         tab.title = title;
@@ -1002,7 +1011,7 @@ impl Workspace {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             let active = tab.active_pane;
             if let Some(pane) = find_pane(&tab.root, active) {
-                tab.title = tab_title_for_path(&pane.nav.current);
+                tab.title = tab_title(&pane.nav.current);
             }
         }
     }
@@ -1242,7 +1251,7 @@ mod tests {
         let pane = workspace.active_pane().unwrap();
         assert!(pane.dir.sort.reverse);
         assert!(pane.dir.show_hidden);
-        assert_eq!(pane.dir.path, home.path());
+        assert_eq!(pane.nav.current, home.path().to_path_buf());
     }
 
     #[test]

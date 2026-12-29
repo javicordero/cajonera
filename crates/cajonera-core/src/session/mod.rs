@@ -24,5 +24,5 @@ pub use store::{
 pub use workspace::{
     ClosedTab, DEFAULT_SPLIT_RATIO, LayoutPreset, MAX_CLOSED_TABS, MAX_PANES_PER_TAB,
     MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, Workspace, WorkspaceError, clamp_ratio, pane_count,
-    pane_leaves, tab_title_for_path,
+    pane_leaves, tab_title, tab_title_for_path,
 };

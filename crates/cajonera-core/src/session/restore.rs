@@ -18,12 +18,12 @@ use crate::ids::{PaneId, TabId};
 use crate::model::{
     PaneNode, PaneSnapshot, SessionSnapshot, SidebarSnapshot, TabSnapshot, ViewMode, WindowGeometry,
 };
-use crate::nav::normalize_path;
+use crate::nav::{Location, normalize_path};
 
 use super::snapshot::{DEFAULT_SIDEBAR_WIDTH, ScreenBounds, sanitize_geometry, sanitize_sidebar};
 use super::store::{SessionError, snapshot_from_toml};
 use super::workspace::{
-    MAX_PANES_PER_TAB, Workspace, clamp_ratio, find_pane, new_pane, pane_leaves, tab_title_for_path,
+    MAX_PANES_PER_TAB, Workspace, clamp_ratio, find_pane, new_pane, pane_leaves, tab_title,
 };
 
 /// Deepest split nesting restore walks before giving up on a branch.
@@ -457,7 +457,7 @@ pub(crate) fn restore_tab(
     let id = TabId(*next_tab);
     *next_tab = next_tab.saturating_add(1);
     let title = find_pane(&root, active_pane)
-        .map(|pane| tab_title_for_path(&pane.nav.current))
+        .map(|pane| tab_title(&pane.nav.current))
         .unwrap_or_else(|| tab.title.clone());
     Some(crate::model::TabState {
         id,
@@ -480,7 +480,11 @@ fn restore_pane(
     }
     match snapshot {
         PaneSnapshot::Leaf(leaf) => {
-            let resolved = resolve_restore_path(&leaf.path, home, tab_index, report)?;
+            let resolved = if leaf.home {
+                Location::Home
+            } else {
+                resolve_restore_path(&leaf.path, home, tab_index, report)?.into()
+            };
             let id = PaneId(*next_pane);
             *next_pane = next_pane.saturating_add(1);
             let mut pane = new_pane(id, resolved, leaf.view);
@@ -575,6 +579,7 @@ mod tests {
             path: path.to_path_buf(),
             view: ViewMode::Details,
             sort: SortSpec::default(),
+            home: false,
             show_hidden: false,
         })
     }
@@ -634,6 +639,88 @@ mod tests {
         assert_eq!(result, Some(path.clone()));
         assert!(
             matches!(report.as_slice(), [RestoreIssue::DeferredNetwork { original, .. }] if original == &path)
+        );
+    }
+
+    #[test]
+    fn a_pane_on_the_home_page_is_remembered_per_pane() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let mut workspace = Workspace::new();
+        workspace.open_tab(&folder, ViewMode::List);
+        workspace
+            .split_active(SplitAxis::Horizontal, 0.5, Location::Home, ViewMode::List)
+            .unwrap();
+        workspace.open_tab(Location::Home, ViewMode::Details);
+        let snapshot = crate::session::snapshot::snapshot_from_workspace(
+            &workspace,
+            WindowGeometry::default(),
+            SidebarSnapshot::default(),
+        );
+        let toml = snapshot_to_toml(&snapshot).unwrap();
+        assert_eq!(toml.matches("home = true").count(), 2, "{toml}");
+        assert!(!toml.contains("home = false"));
+        let outcome = restore_from_toml(Some(&toml), SessionRestoreMode::Last, tmp.path());
+
+        assert!(outcome.report.is_empty(), "report: {:?}", outcome.report);
+        let tabs = outcome.workspace.tabs();
+        let leaves = pane_leaves(&tabs[0].root);
+        let shown = |pane| find_pane(&tabs[0].root, pane).unwrap().nav.current.clone();
+        assert_eq!(shown(leaves[0]), folder);
+        assert_eq!(shown(leaves[1]), Location::Home);
+        assert!(
+            outcome
+                .workspace
+                .active_pane()
+                .unwrap()
+                .nav
+                .current
+                .is_home()
+        );
+    }
+
+    #[test]
+    fn a_session_from_before_the_home_page_still_opens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = toml::Value::String(tmp.path().display().to_string());
+        let text = format!(
+            r#"schema = 1
+active_tab = 0
+
+[window]
+x = 0
+y = 0
+width = 1100
+height = 720
+maximized = false
+
+[sidebar]
+width = 240.0
+visible = true
+
+[[tabs]]
+title = "old"
+active_pane = 0
+
+[tabs.root.Leaf]
+path = {path}
+view = "Details"
+show_hidden = false
+
+[tabs.root.Leaf.sort]
+by = "Name"
+dirs_first = true
+natural = true
+reverse = false
+"#
+        );
+        let outcome = restore_from_toml(Some(&text), SessionRestoreMode::Last, tmp.path());
+        assert!(outcome.report.is_empty(), "report: {:?}", outcome.report);
+        assert_eq!(
+            outcome.workspace.active_pane().unwrap().nav.current,
+            tmp.path().to_path_buf()
         );
     }
 
@@ -728,8 +815,8 @@ mod tests {
                 .unwrap()
                 .nav
                 .current
-                .as_path(),
-            home
+                .folder(),
+            Some(home)
         );
         match outcome.report.as_slice() {
             [
@@ -763,8 +850,8 @@ mod tests {
                 .unwrap()
                 .nav
                 .current
-                .as_path(),
-            home
+                .folder(),
+            Some(home)
         );
         assert!(matches!(
             outcome.report.as_slice(),
@@ -812,8 +899,8 @@ mod tests {
                 .unwrap()
                 .nav
                 .current
-                .as_path(),
-            tmp.path()
+                .folder(),
+            Some(tmp.path())
         );
         assert!(matches!(
             outcome.report.as_slice(),
@@ -837,8 +924,8 @@ mod tests {
                 .unwrap()
                 .nav
                 .current
-                .as_path(),
-            home
+                .folder(),
+            Some(home)
         );
         match outcome.report.as_slice() {
             [RestoreIssue::Corrupt { reason }] => {
@@ -874,8 +961,8 @@ mod tests {
                 .unwrap()
                 .nav
                 .current
-                .as_path(),
-            tmp.path()
+                .folder(),
+            Some(tmp.path())
         );
     }
 
@@ -1059,8 +1146,8 @@ mod tests {
                 .unwrap()
                 .nav
                 .current
-                .as_path(),
-            tmp.path()
+                .folder(),
+            Some(tmp.path())
         );
         assert!(matches!(
             outcome.report.as_slice(),
@@ -1129,7 +1216,7 @@ mod tests {
     impl RootLeafPath for TabState {
         fn root_leaf_path(&self) -> Option<PathBuf> {
             match &self.root {
-                PaneNode::Leaf(pane) => Some(pane.nav.current.clone()),
+                PaneNode::Leaf(pane) => pane.nav.current.folder().map(Path::to_path_buf),
                 PaneNode::Split { .. } => None,
             }
         }

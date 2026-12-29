@@ -198,6 +198,9 @@ fn merge_known(document: &mut Table, known: Table) {
                         }
                     }
                 }
+                if section == "home" && !fresh.contains_key("new_tab_folder") {
+                    existing.remove("new_tab_folder");
+                }
                 if section == "sidebar" {
                     for &opt in SIDEBAR_OPTIONAL_KEYS {
                         if !fresh.contains_key(opt) {

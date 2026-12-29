@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use super::favorites::{Favorites, normalize_absolute};
+use super::home::HomeConfig;
 use super::icon_overrides::IconOverrides;
 use super::issue::Issue;
 use super::layouts::SavedLayout;
@@ -60,6 +61,10 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("navigation", &["terminal"]),
     ("keymap", &["override"]),
     ("favorites", &["paths"]),
+    (
+        "home",
+        &["new_tab", "new_tab_folder", "blocks", "hidden", "pins"],
+    ),
     (
         "sidebar",
         &[
@@ -300,6 +305,29 @@ pub struct Search {
     pub recursive_default: bool,
 }
 
+setting_enum! {
+    /// `home.new_tab`: what the `+` button and Ctrl+T open.
+    NewTab {
+        Home => "home",
+        Current => "current",
+        Folder => "folder",
+    }
+    default Home
+}
+
+setting_enum! {
+    /// One block of the home page, in the default order.
+    HomeBlock {
+        Pinned => "pinned",
+        Favorites => "favorites",
+        Continue => "continue",
+        Recent => "recent",
+        Disks => "disks",
+        Tags => "tags",
+    }
+    default Pinned
+}
+
 /// `[navigation]`
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -338,6 +366,8 @@ pub struct Keymap {
 pub struct Config {
     /// `[favorites]` pinned sidebar folders (stored in `config.toml`).
     pub favorites: Favorites,
+    /// `[home]` the home page and what a new tab opens.
+    pub home: HomeConfig,
     /// `[sidebar]` user-defined collapsible folder sections (stored in `config.toml`).
     pub sidebar: SidebarConfig,
     /// `[icon-overrides]` per-target custom sidebar icon file names.
@@ -472,6 +502,9 @@ impl Config {
 
         let favorites = section(document, "favorites", &mut issues);
         config.favorites = take_favorites(favorites, &mut issues);
+
+        let home = section(document, "home", &mut issues);
+        config.home = take_home(home, &mut issues);
 
         let sidebar = section(document, "sidebar", &mut issues);
         config.sidebar = take_sidebar(sidebar, &mut issues);
@@ -682,6 +715,92 @@ fn take_favorites(section: Option<&Table>, issues: &mut Vec<Issue>) -> Favorites
                 ),
             ));
             Favorites::default()
+        }
+    }
+}
+
+fn take_home(section: Option<&Table>, issues: &mut Vec<Issue>) -> HomeConfig {
+    let mut home = HomeConfig {
+        new_tab: take_setting(section, "new_tab", "home.new_tab", issues),
+        ..HomeConfig::default()
+    };
+    home.new_tab_folder = take_string(section, "new_tab_folder", "home.new_tab_folder", issues)
+        .filter(|text| !text.trim().is_empty())
+        .and_then(|text| {
+            let folder = normalize_absolute(&PathBuf::from(&text));
+            if folder.is_none() {
+                issues.push(Issue::warning(
+                    "home.new_tab_folder",
+                    format!("`{text}` is not an absolute path; ignoring it"),
+                ));
+            }
+            folder
+        });
+    if let Some(blocks) = take_blocks(section, "blocks", "home.blocks", issues) {
+        home.blocks = blocks;
+        home.complete_blocks();
+    }
+    for block in take_blocks(section, "hidden", "home.hidden", issues).unwrap_or_default() {
+        home.set_hidden(block, true);
+    }
+    match section.and_then(|table| table.get("pins")) {
+        None => {}
+        Some(Value::Array(items)) => {
+            let mut dropped = 0u32;
+            for item in items {
+                match item.get("path").and_then(Value::as_str) {
+                    Some(path) => {
+                        let folder = item.get("folder").and_then(Value::as_bool);
+                        home.pin(&PathBuf::from(path), folder.unwrap_or(false), None);
+                    }
+                    None => dropped += 1,
+                }
+            }
+            if dropped > 0 {
+                issues.push(Issue::warning(
+                    "home.pins",
+                    format!("ignoring {dropped} pin(s) without a `path`"),
+                ));
+            }
+        }
+        Some(other) => issues.push(Issue::warning(
+            "home.pins",
+            format!("expected an array of tables, found {}", describe(other)),
+        )),
+    }
+    home
+}
+
+/// A list of home page blocks; unknown names are reported and left out.
+fn take_blocks(
+    section: Option<&Table>,
+    key: &str,
+    path: &str,
+    issues: &mut Vec<Issue>,
+) -> Option<Vec<HomeBlock>> {
+    match section?.get(key)? {
+        Value::Array(items) => {
+            let blocks: Vec<_> = items
+                .iter()
+                .filter_map(|item| HomeBlock::from_name(item.as_str()?))
+                .collect();
+            if blocks.len() != items.len() {
+                issues.push(Issue::warning(
+                    path,
+                    format!(
+                        "ignoring unknown blocks (expected {})",
+                        HomeBlock::options()
+                    ),
+                ));
+            }
+            Some(blocks)
+        }
+        other => {
+            issues.push(Issue::warning(
+                path,
+                format!("expected an array of strings, found {}", describe(other)),
+            ));
+            None
         }
     }
 }

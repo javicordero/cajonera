@@ -112,6 +112,7 @@ mod tests {
                     path: PathBuf::from("/tmp"),
                     view: ViewMode::List,
                     sort: Default::default(),
+                    home: false,
                     show_hidden: true,
                 }),
                 active_pane: 0,

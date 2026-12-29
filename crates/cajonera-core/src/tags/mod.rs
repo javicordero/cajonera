@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::atomic_write;
 use crate::config::favorites::normalize_absolute;
 
-/// Maximum number of recent folders kept by [`RecentFolders`].
+/// Maximum number of paths kept by [`RecentFolders`] and [`RecentFiles`].
 pub const MAX_RECENTS: usize = 12;
 
 /// Built-in default color tag definitions seeded by [`TagLibrary::with_defaults`].
@@ -326,6 +326,10 @@ impl RecentFolders {
     }
 }
 
+/// The files opened from Cajonera: the same bounded list, in its own store
+/// (`recent-files.json`).
+pub type RecentFiles = RecentFolders;
+
 /// Persistent store for [`RecentFolders`] backed by an atomically written JSON file.
 #[derive(Clone, Debug)]
 pub struct RecentsStore {
@@ -399,7 +403,8 @@ fn normalize_path_string(path: &Path) -> String {
         .into_owned()
 }
 
-fn same_recent_path(left: &Path, right: &Path) -> bool {
+/// Same path, ignoring ASCII case on Windows. Never touches the disk.
+pub fn same_recent_path(left: &Path, right: &Path) -> bool {
     #[cfg(windows)]
     {
         left == right

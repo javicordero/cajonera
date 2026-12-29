@@ -1,13 +1,14 @@
 //! Named multi-pane layouts persisted in `config.toml` (`[[layouts]]`).
 //!
-//! Each saved layout captures the split tree, split ratios and folder path of
-//! every leaf pane, without directory contents or navigation history.
+//! Each saved layout captures the split tree, split ratios and location (a folder or
+//! the home page) of every leaf pane, without directory contents or navigation history.
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::{PaneNode, SplitAxis};
+use crate::nav::Location;
 use crate::session::{MAX_PANES_PER_TAB, clamp_ratio};
 
 /// Maximum nesting depth accepted when loading a hand-edited saved layout.
@@ -37,9 +38,10 @@ impl SavedLayout {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum SavedLayoutNode {
-    Leaf {
-        path: PathBuf,
-    },
+    /// A pane on a folder.
+    Leaf { path: PathBuf },
+    /// A pane on the home page.
+    Home,
     Split {
         axis: SplitAxis,
         ratio: f32,
@@ -52,6 +54,7 @@ impl PartialEq for SavedLayoutNode {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Leaf { path: a }, Self::Leaf { path: b }) => a == b,
+            (Self::Home, Self::Home) => true,
             (
                 Self::Split {
                     axis: a_axis,
@@ -82,8 +85,9 @@ impl SavedLayoutNode {
     /// Converts a live [`PaneNode`] tree into a [`SavedLayoutNode`] tree.
     pub fn from_pane_node(node: &PaneNode) -> Self {
         match node {
-            PaneNode::Leaf(pane) => Self::Leaf {
-                path: pane.nav.current.clone(),
+            PaneNode::Leaf(pane) => match &pane.nav.current {
+                Location::Home => Self::Home,
+                Location::Folder(path) => Self::Leaf { path: path.clone() },
             },
             PaneNode::Split {
                 axis,
@@ -102,7 +106,7 @@ impl SavedLayoutNode {
     /// Number of leaf panes in this layout tree.
     pub fn pane_count(&self) -> usize {
         match self {
-            Self::Leaf { .. } => 1,
+            Self::Leaf { .. } | Self::Home => 1,
             Self::Split { first, second, .. } => first.pane_count() + second.pane_count(),
         }
     }
@@ -120,12 +124,9 @@ impl SavedLayoutNode {
             return None;
         }
         match self {
-            Self::Leaf { path } => {
+            Self::Leaf { .. } | Self::Home => {
                 *count += 1;
-                if *count > MAX_PANES_PER_TAB {
-                    return None;
-                }
-                Some(Self::Leaf { path: path.clone() })
+                (*count <= MAX_PANES_PER_TAB).then(|| self.clone())
             }
             Self::Split {
                 axis,

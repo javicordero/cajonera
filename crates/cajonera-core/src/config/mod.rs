@@ -14,6 +14,7 @@
 
 mod atomic;
 pub mod favorites;
+pub mod home;
 pub mod icon_overrides;
 mod issue;
 pub mod layouts;
@@ -24,13 +25,14 @@ mod store;
 
 pub use atomic::{PersistError, atomic_write};
 pub use favorites::Favorites;
+pub use home::{HomeConfig, Pin};
 pub use icon_overrides::IconOverrides;
 pub use issue::{ErrorReport, Issue, Severity};
 pub use layouts::{SavedLayout, SavedLayoutNode};
 pub use schema::{
     Appearance, Config, DEFAULT_ICON_SIZE, DefaultView, FileDensity, FolderSizes, General,
-    ICON_SIZE_MAX, ICON_SIZE_MIN, Keymap, Language, Navigation, OPACITY_MAX, OPACITY_MIN, Search,
-    SessionRestore, SortDirection, SortKey, TERMINAL_AUTO, Theme, Views,
+    HomeBlock, ICON_SIZE_MAX, ICON_SIZE_MIN, Keymap, Language, Navigation, NewTab, OPACITY_MAX,
+    OPACITY_MIN, Search, SessionRestore, SortDirection, SortKey, TERMINAL_AUTO, Theme, Views,
 };
 pub use session::{DebouncedSave, SESSION_DEBOUNCE, SessionLoad, SessionNotice, SessionStore};
 pub use sidebar::{SidebarConfig, SidebarSectionConfig};
@@ -161,6 +163,12 @@ impl Paths {
     /// `$XDG_STATE_HOME/cajonera/recents.json`: recently visited folders.
     pub fn recents_file(&self) -> PathBuf {
         self.state_dir.join("recents.json")
+    }
+
+    /// `$XDG_STATE_HOME/cajonera/recent-files.json`: files opened from Cajonera. Never
+    /// leaves this computer.
+    pub fn recent_files_file(&self) -> PathBuf {
+        self.state_dir.join("recent-files.json")
     }
 
     /// `$XDG_CACHE_HOME/cajonera/bookmarks/`: bounded local cache of bookmark preview PNGs.

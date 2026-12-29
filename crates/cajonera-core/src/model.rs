@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::events::FsError;
 use crate::folder_views::{FolderLook, ViewOrigin};
 use crate::ids::Generation;
+use crate::nav::Location;
 
 /// Stable per-listing entry identifier (index-backed, never a path hash).
 pub type EntryId = u32;
@@ -121,9 +122,9 @@ pub struct DirStats {
     pub bytes: u64,
 }
 
+/// The listing of a pane. Which folder it lists is `PaneState::nav.current`.
 #[derive(Clone, Debug)]
 pub struct DirectoryModel {
-    pub path: PathBuf,
     pub generation: Generation,
     pub state: ListingState,
     pub entries: Vec<FileEntry>,
@@ -136,15 +137,15 @@ pub struct DirectoryModel {
 
 #[derive(Clone, Debug)]
 pub struct NavigationState {
-    pub current: PathBuf,
-    pub back: Vec<PathBuf>,
-    pub forward: Vec<PathBuf>,
+    pub current: Location,
+    pub back: Vec<Location>,
+    pub forward: Vec<Location>,
 }
 
 impl NavigationState {
-    pub fn new(current: PathBuf) -> Self {
+    pub fn new(current: impl Into<Location>) -> Self {
         Self {
-            current,
+            current: current.into(),
             back: Vec::new(),
             forward: Vec::new(),
         }
@@ -282,7 +283,11 @@ pub enum PaneSnapshot {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PaneLeafSnapshot {
+    /// Empty when `home` is set.
     pub path: PathBuf,
+    /// The pane shows the home page. Absent in older files, and only written when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home: bool,
     pub view: ViewMode,
     pub sort: SortSpec,
     pub show_hidden: bool,

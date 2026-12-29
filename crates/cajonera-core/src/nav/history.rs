@@ -1,11 +1,11 @@
 //! Per-pane navigation history: bounded back/forward stacks with an opaque selection
 //! snapshot per location.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::model::NavigationState;
 
-use super::path::{normalize_path, same_location};
+use super::location::Location;
 
 /// Maximum number of entries kept in each history stack.
 pub const HISTORY_LIMIT: usize = 100;
@@ -25,7 +25,7 @@ pub struct SelectionSnapshot {
 /// One location in a history stack.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HistoryEntry {
-    pub path: PathBuf,
+    pub location: Location,
     pub snapshot: Option<SelectionSnapshot>,
 }
 
@@ -35,7 +35,7 @@ pub struct HistoryEntry {
 /// truncates the forward stack; `back`/`forward` move entries between the stacks.
 #[derive(Clone, Debug)]
 pub struct History {
-    current: PathBuf,
+    current: Location,
     snapshot: Option<SelectionSnapshot>,
     back: Vec<HistoryEntry>,
     forward: Vec<HistoryEntry>,
@@ -43,13 +43,13 @@ pub struct History {
 }
 
 impl History {
-    pub fn new(current: impl AsRef<Path>) -> Self {
+    pub fn new(current: impl Into<Location>) -> Self {
         Self::with_limit(current, HISTORY_LIMIT)
     }
 
-    pub fn with_limit(current: impl AsRef<Path>, limit: usize) -> Self {
+    pub fn with_limit(current: impl Into<Location>, limit: usize) -> Self {
         Self {
-            current: normalize_path(current.as_ref()),
+            current: current.into().normalized(),
             snapshot: None,
             back: Vec::new(),
             forward: Vec::new(),
@@ -57,23 +57,23 @@ impl History {
         }
     }
 
-    /// Builds a history from the plain path stacks kept in the model.
+    /// Builds a history from the plain location stacks kept in the model.
     pub fn from_navigation_state(state: NavigationState) -> Self {
         let mut history = Self::new(state.current);
         let limit = history.limit;
         history.back = state
             .back
             .into_iter()
-            .map(|path| HistoryEntry {
-                path: normalize_path(&path),
+            .map(|location| HistoryEntry {
+                location: location.normalized(),
                 snapshot: None,
             })
             .collect();
         history.forward = state
             .forward
             .into_iter()
-            .map(|path| HistoryEntry {
-                path: normalize_path(&path),
+            .map(|location| HistoryEntry {
+                location: location.normalized(),
                 snapshot: None,
             })
             .collect();
@@ -82,20 +82,24 @@ impl History {
         history
     }
 
-    /// Plain path stacks for the model (`NavigationState` keeps no snapshots).
+    /// Plain location stacks for the model (`NavigationState` keeps no snapshots).
     pub fn navigation_state(&self) -> NavigationState {
         NavigationState {
             current: self.current.clone(),
-            back: self.back.iter().map(|entry| entry.path.clone()).collect(),
+            back: self
+                .back
+                .iter()
+                .map(|entry| entry.location.clone())
+                .collect(),
             forward: self
                 .forward
                 .iter()
-                .map(|entry| entry.path.clone())
+                .map(|entry| entry.location.clone())
                 .collect(),
         }
     }
 
-    pub fn current(&self) -> &Path {
+    pub fn current(&self) -> &Location {
         &self.current
     }
 
@@ -141,28 +145,28 @@ impl History {
 
     /// Entries for the history dropdown: most recent first, capped at
     /// [`HISTORY_MENU_LIMIT`].
-    pub fn menu(&self) -> Vec<&Path> {
+    pub fn menu(&self) -> Vec<&Location> {
         self.back
             .iter()
             .rev()
             .take(HISTORY_MENU_LIMIT)
-            .map(|entry| entry.path.as_path())
+            .map(|entry| &entry.location)
             .collect()
     }
 
-    /// Navigates to `path`.
+    /// Navigates to `target`.
     ///
     /// Returns the previous location when the navigation happened, or `None` when the
-    /// path is already current (refresh keeps both stacks and the forward history).
+    /// location is already current (refresh keeps both stacks and the forward history).
     /// `keep_selection_snapshot` attaches the current selection snapshot to the entry
     /// pushed onto the back stack so `back()` can restore it.
     pub fn navigate(
         &mut self,
-        path: impl AsRef<Path>,
+        target: impl Into<Location>,
         keep_selection_snapshot: bool,
-    ) -> Option<PathBuf> {
-        let next = normalize_path(path.as_ref());
-        if same_location(&next, &self.current) {
+    ) -> Option<Location> {
+        let next = target.into().normalized();
+        if next == self.current {
             return None;
         }
         let snapshot = self.snapshot.take();
@@ -173,7 +177,7 @@ impl History {
         };
         let previous = std::mem::replace(&mut self.current, next);
         self.back.push(HistoryEntry {
-            path: previous.clone(),
+            location: previous.clone(),
             snapshot,
         });
         Self::trim(&mut self.back, self.limit);
@@ -181,12 +185,12 @@ impl History {
         Some(previous)
     }
 
-    /// Goes back one entry. Returns the new current path.
-    pub fn back(&mut self) -> Option<PathBuf> {
+    /// Goes back one entry. Returns the new current location.
+    pub fn back(&mut self) -> Option<Location> {
         let entry = self.back.pop()?;
-        let current = std::mem::replace(&mut self.current, entry.path);
+        let current = std::mem::replace(&mut self.current, entry.location);
         self.forward.push(HistoryEntry {
-            path: current,
+            location: current,
             snapshot: self.snapshot.take(),
         });
         Self::trim(&mut self.forward, self.limit);
@@ -194,12 +198,12 @@ impl History {
         Some(self.current.clone())
     }
 
-    /// Goes forward one entry. Returns the new current path.
-    pub fn forward(&mut self) -> Option<PathBuf> {
+    /// Goes forward one entry. Returns the new current location.
+    pub fn forward(&mut self) -> Option<Location> {
         let entry = self.forward.pop()?;
-        let current = std::mem::replace(&mut self.current, entry.path);
+        let current = std::mem::replace(&mut self.current, entry.location);
         self.back.push(HistoryEntry {
-            path: current,
+            location: current,
             snapshot: self.snapshot.take(),
         });
         Self::trim(&mut self.back, self.limit);
@@ -207,9 +211,10 @@ impl History {
         Some(self.current.clone())
     }
 
-    /// Navigates to the parent directory. Returns `None` at a filesystem root.
-    pub fn up(&mut self) -> Option<PathBuf> {
-        let parent = self.current.parent()?.to_path_buf();
+    /// Navigates to the parent directory. Returns `None` at a filesystem root and on the
+    /// home page.
+    pub fn up(&mut self) -> Option<Location> {
+        let parent = self.current.parent()?;
         self.navigate(parent, true)
     }
 
@@ -223,6 +228,7 @@ impl History {
 
 #[cfg(test)]
 mod tests {
+    use super::super::path::normalize_path;
     use super::*;
 
     fn base() -> PathBuf {
@@ -246,11 +252,11 @@ mod tests {
         let b = base().join("b");
         let mut history = History::new(&a);
 
-        assert_eq!(history.navigate(&b, false), Some(normalize_path(&a)));
+        assert_eq!(history.navigate(&b, false), Some(normalize_path(&a).into()));
         assert_eq!(history.current(), normalize_path(&b).as_path());
-        assert_eq!(history.back(), Some(normalize_path(&a)));
+        assert_eq!(history.back(), Some(normalize_path(&a).into()));
         assert_eq!(history.current(), normalize_path(&a).as_path());
-        assert_eq!(history.forward(), Some(normalize_path(&b)));
+        assert_eq!(history.forward(), Some(normalize_path(&b).into()));
     }
 
     #[test]
@@ -278,7 +284,7 @@ mod tests {
         assert_eq!(history.limit(), HISTORY_LIMIT);
         assert_eq!(history.back_len(), HISTORY_LIMIT);
         // The oldest 50 entries were dropped.
-        assert_eq!(history.back_entries()[0].path, start.join("49"));
+        assert_eq!(history.back_entries()[0].location, start.join("49"));
     }
 
     #[test]
@@ -289,7 +295,7 @@ mod tests {
             history.navigate(start.join(index.to_string()), false);
         }
         assert_eq!(history.back_len(), 3);
-        assert_eq!(history.back_entries()[0].path, start.join("1"));
+        assert_eq!(history.back_entries()[0].location, start.join("1"));
     }
 
     #[test]
@@ -303,9 +309,9 @@ mod tests {
     fn up_navigates_to_parent_and_back_returns() {
         let child = base().join("child");
         let mut history = History::new(&child);
-        assert_eq!(history.up(), Some(normalize_path(&child)));
+        assert_eq!(history.up(), Some(normalize_path(&child).into()));
         assert_eq!(history.current(), base().as_path());
-        assert_eq!(history.back(), Some(normalize_path(&child)));
+        assert_eq!(history.back(), Some(normalize_path(&child).into()));
     }
 
     #[test]
@@ -358,8 +364,27 @@ mod tests {
         }
         let menu = history.menu();
         assert_eq!(menu.len(), HISTORY_MENU_LIMIT);
-        assert_eq!(menu[0], start.join("28"));
-        assert_eq!(menu[24], start.join("4"));
+        assert_eq!(*menu[0], start.join("28"));
+        assert_eq!(*menu[24], start.join("4"));
+    }
+
+    #[test]
+    fn home_is_one_more_stop_in_the_history() {
+        let a = base().join("a");
+        let mut history = History::new(Location::Home);
+        assert_eq!(history.up(), None, "the home page has no parent");
+        assert_eq!(history.navigate(Location::Home, false), None);
+
+        history.navigate(&a, false);
+        assert_eq!(history.back(), Some(Location::Home));
+        assert_eq!(history.forward(), Some(a.clone().into()));
+        history.navigate(Location::Home, false);
+        assert!(history.current().is_home());
+        assert_eq!(history.back(), Some(a.into()));
+
+        let rebuilt = History::from_navigation_state(history.navigation_state());
+        assert_eq!(rebuilt.back_entries()[0].location, Location::Home);
+        assert_eq!(rebuilt.forward_entries()[0].location, Location::Home);
     }
 
     #[test]
@@ -401,11 +426,11 @@ mod tests {
         let start = base();
         let mut state = NavigationState::new(start.clone());
         state.forward = (0..150)
-            .map(|index| start.join(index.to_string()))
+            .map(|index| start.join(index.to_string()).into())
             .collect();
         let history = History::from_navigation_state(state);
         assert_eq!(history.forward_len(), HISTORY_LIMIT);
-        assert_eq!(history.forward_entries()[0].path, start.join("50"));
+        assert_eq!(history.forward_entries()[0].location, start.join("50"));
     }
 
     #[test]
@@ -416,7 +441,7 @@ mod tests {
         history.navigate(start.join("b"), false);
         history.back();
         let menu = history.menu();
-        assert_eq!(menu, vec![start.as_path()]);
+        assert_eq!(menu, vec![&Location::from(start)]);
     }
 
     #[test]

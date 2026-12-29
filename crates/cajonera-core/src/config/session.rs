@@ -300,6 +300,7 @@ mod tests {
                     path: PathBuf::from("/home/user"),
                     view: ViewMode::Details,
                     sort: SortSpec::default(),
+                    home: false,
                     show_hidden: false,
                 }),
                 active_pane: 0,

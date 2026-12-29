@@ -1,6 +1,6 @@
 //! Session snapshots: build one from the live workspace and sanitize its geometry.
 //!
-//! A snapshot stores pane paths, view/sort flags and split ratios; it never stores
+//! A snapshot stores pane locations, view/sort flags and split ratios; it never stores
 //! directory entries, navigation history or the cursor. Restoring and validating a
 //! snapshot lives in [`super::restore`].
 
@@ -55,7 +55,13 @@ fn pane_snapshot(node: &PaneNode) -> PaneSnapshot {
             // normal one.
             let (view, sort) = pane.normal_view();
             PaneSnapshot::Leaf(PaneLeafSnapshot {
-                path: pane.nav.current.clone(),
+                path: pane
+                    .nav
+                    .current
+                    .folder()
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_default(),
+                home: pane.nav.current.is_home(),
                 view,
                 sort,
                 show_hidden: pane.dir.show_hidden,
@@ -241,8 +247,8 @@ mod tests {
         workspace.open_tab(home, ViewMode::Details);
         {
             let pane = workspace.active_pane_mut().unwrap();
-            pane.nav.back.push(visited.clone());
-            pane.nav.forward.push(visited.clone());
+            pane.nav.back.push(visited.clone().into());
+            pane.nav.forward.push(visited.clone().into());
             pane.cursor = Some(7);
             pane.dir.by_path.insert(visited.clone(), 0);
         }
