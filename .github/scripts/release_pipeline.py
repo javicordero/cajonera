@@ -188,6 +188,30 @@ def toolchain_changed(path: str, old_text: str | None, new_text: str | None) -> 
     return old_lines != new_lines
 
 
+def release_profile_lines(manifest: str) -> list[str]:
+    """Return the [profile.release] tables without blank or comment lines.
+
+    Read as text: the release job on ubuntu-22.04 has no tomllib.
+    """
+    lines: list[str] = []
+    in_release = False
+    for raw in manifest.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            in_release = re.match(r"\[profile\.release[\].]", line) is not None
+        if in_release:
+            lines.append(line)
+    return lines
+
+
+def release_profile_changed(old_text: str | None, new_text: str | None) -> bool:
+    if old_text is None or new_text is None:
+        return True
+    return release_profile_lines(old_text) != release_profile_lines(new_text)
+
+
 def detect_warm(event_name: str, before: str, after: str, cwd: Path | None = None) -> tuple[bool, str, list[str]]:
     if event_name != "push":
         return True, f"event:{event_name or 'manual'}", []
@@ -205,6 +229,13 @@ def detect_warm(event_name: str, before: str, after: str, cwd: Path | None = Non
     relevant_workflows = [f for f in changed_files if f in WORKFLOW_FILES]
     if relevant_workflows:
         return True, f"workflow-changed:{relevant_workflows[0]}", changed_files
+
+    # Before Cargo.lock, whose version-only bumps return early.
+    if "Cargo.toml" in changed_files and release_profile_changed(
+        git_show(before, "Cargo.toml", cwd),
+        git_show(after, "Cargo.toml", cwd),
+    ):
+        return True, "release-profile-changed", changed_files
 
     if "Cargo.lock" in changed_files:
         should_warm, reason = classify_lockfile_change(
@@ -262,6 +293,19 @@ def active_warm_matches_os(
             return False
         return True
     return False
+
+
+def cmd_profile_key(args: argparse.Namespace) -> int:
+    """Export the release profile hash for rust-cache to add to its key.
+
+    rust-cache hashes RUST* variables and the manifests of workspace members,
+    but not the virtual root manifest, where the profile lives.
+    """
+    profile = "\n".join(release_profile_lines(Path(args.manifest).read_text(encoding="utf-8")))
+    key = hashlib.sha256(profile.encode("utf-8")).hexdigest()[:16]
+    append_output(os.environ.get("GITHUB_ENV"), {"RUST_CACHE_RELEASE_PROFILE": key})
+    print(f"RUST_CACHE_RELEASE_PROFILE={key}")
+    return 0
 
 
 def cmd_detect_warm(args: argparse.Namespace) -> int:
@@ -604,6 +648,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Release pipeline helpers")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    p_key = sub.add_parser("profile-key")
+    p_key.add_argument("--manifest", default="Cargo.toml")
+
     p_det = sub.add_parser("detect-warm")
     p_det.add_argument("--event", default=None)
     p_det.add_argument("--before", default=None)
@@ -652,6 +699,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     handlers = {
+        "profile-key": cmd_profile_key,
         "detect-warm": cmd_detect_warm,
         "guard-warm": cmd_guard_warm,
         "wait-for-warm": cmd_wait_for_warm,

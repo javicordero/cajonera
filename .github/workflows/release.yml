@@ -132,6 +132,13 @@ jobs:
             --interval 20 \
             --max-wait 1200
           "$PY" .github/scripts/release_pipeline.py mark wait-warm end
+      - name: Add the release profile to the cache key
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
+          "$PY" .github/scripts/release_pipeline.py profile-key
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
