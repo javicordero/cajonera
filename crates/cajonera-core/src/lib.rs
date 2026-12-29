@@ -26,6 +26,7 @@ pub mod model;
 pub mod mounts;
 pub mod nav;
 pub mod network;
+pub mod picker;
 pub mod platform;
 pub mod preview;
 pub mod properties;
