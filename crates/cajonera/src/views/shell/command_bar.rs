@@ -380,10 +380,13 @@ fn action_button(
     let p = style.appearance.palette();
     let enabled = action.enabled(context);
     let name = action.name(context);
-    let (icon_ink, text_ink, chevron_ink) = if enabled {
-        (p.text_secondary, p.text_primary, p.text_muted)
-    } else {
+    let (icon_ink, text_ink, chevron_ink) = if !enabled {
         (p.text_disabled, p.text_disabled, p.text_disabled)
+    } else if action.checked(context) {
+        // What it switches is on, which changes the files in view.
+        (p.accent, p.accent, p.accent)
+    } else {
+        (p.text_secondary, p.text_primary, p.text_muted)
     };
     let mut button = button(name.clone(), action.help(context), enabled, style).child(glyph(
         action.icon,
