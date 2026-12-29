@@ -88,6 +88,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "accent_color",
             "show_clean",
             "show_trash",
+            "show_connect_server",
             "show_capacity",
             "show_device_bars",
             "aliases",
@@ -924,6 +925,13 @@ fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConf
     };
     let show_clean = take_bool(section, "show_clean", "sidebar.show_clean", true, issues);
     let show_trash = take_bool(section, "show_trash", "sidebar.show_trash", true, issues);
+    let show_connect_server = take_bool(
+        section,
+        "show_connect_server",
+        "sidebar.show_connect_server",
+        true,
+        issues,
+    );
     let show_capacity = take_bool(
         section,
         "show_capacity",
@@ -1171,6 +1179,7 @@ fn take_sidebar(section: Option<&Table>, issues: &mut Vec<Issue>) -> SidebarConf
     cfg.accent_color = accent_color;
     cfg.show_clean = show_clean;
     cfg.show_trash = show_trash;
+    cfg.show_connect_server = show_connect_server;
     cfg.show_capacity = show_capacity;
     cfg.show_device_bars = show_device_bars;
     cfg.aliases = aliases;
@@ -1786,6 +1795,7 @@ path = "/tmp/ok"
         assert!(issues.is_empty(), "{issues:?}");
         assert!(defaults.sidebar.show_clean);
         assert!(defaults.sidebar.show_trash);
+        assert!(defaults.sidebar.show_connect_server);
         assert!(defaults.sidebar.show_capacity);
         assert!(defaults.sidebar.show_device_bars);
         assert!(!defaults.sidebar.show_hidden_devices);
@@ -1803,6 +1813,7 @@ path = "/tmp/ok"
 [sidebar]
 show_clean = false
 show_trash = false
+show_connect_server = false
 show_capacity = false
 show_device_bars = false
 show_hidden_devices = true
@@ -1830,6 +1841,7 @@ collapsed = true
         assert!(issues.is_empty(), "{issues:?}");
         assert!(!config.sidebar.show_clean);
         assert!(!config.sidebar.show_trash);
+        assert!(!config.sidebar.show_connect_server);
         assert!(!config.sidebar.show_capacity);
         assert!(!config.sidebar.show_device_bars);
         assert!(config.sidebar.show_hidden_devices);

@@ -40,6 +40,9 @@ pub const CLEAN_SECTION_ID: &str = "clean";
 /// Built-in sidebar utility id for Trash.
 pub const TRASH_SECTION_ID: &str = "trash";
 
+/// Built-in sidebar utility id for the "Connect to server…" shortcut.
+pub const CONNECT_SERVER_SECTION_ID: &str = "connect_server";
+
 /// Default icon identifier for the Bookmarks section.
 pub const DEFAULT_BOOKMARKS_ICON: &str = "bookmark";
 
@@ -320,6 +323,9 @@ pub struct SidebarConfig {
     /// Whether the fixed Trash item is visible at the bottom of the sidebar.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub show_trash: bool,
+    /// Whether the "Connect to server…" utility shortcut is visible in the sidebar.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub show_connect_server: bool,
     /// Whether the disk capacity bar is visible at the bottom of the sidebar.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub show_capacity: bool,
@@ -359,6 +365,7 @@ impl Default for SidebarConfig {
             accent_color: None,
             show_clean: true,
             show_trash: true,
+            show_connect_server: true,
             show_capacity: true,
             show_device_bars: true,
             aliases: BTreeMap::new(),
@@ -699,6 +706,7 @@ impl SidebarConfig {
     /// Defaults to `["clean", "trash"]` when `bottom_order` has not been customized.
     pub fn effective_bottom_order(&self) -> Vec<String> {
         let mut known = self.effective_order();
+        known.push(CONNECT_SERVER_SECTION_ID.to_owned());
         known.push(CLEAN_SECTION_ID.to_owned());
         known.push(TRASH_SECTION_ID.to_owned());
 
@@ -719,6 +727,7 @@ impl SidebarConfig {
     pub fn effective_top_order(&self) -> Vec<String> {
         let bottom = self.effective_bottom_order();
         let mut known = self.effective_order();
+        known.push(CONNECT_SERVER_SECTION_ID.to_owned());
         known.push(CLEAN_SECTION_ID.to_owned());
         known.push(TRASH_SECTION_ID.to_owned());
 
@@ -750,6 +759,7 @@ impl SidebarConfig {
             return false;
         }
         let mut known = self.effective_order();
+        known.push(CONNECT_SERVER_SECTION_ID.to_owned());
         known.push(CLEAN_SECTION_ID.to_owned());
         known.push(TRASH_SECTION_ID.to_owned());
         if !known.iter().any(|entry| entry == view_id) {
@@ -822,6 +832,7 @@ impl SidebarConfig {
         target_index: Option<usize>,
     ) -> bool {
         let mut known = self.effective_order();
+        known.push(CONNECT_SERVER_SECTION_ID.to_owned());
         known.push(CLEAN_SECTION_ID.to_owned());
         known.push(TRASH_SECTION_ID.to_owned());
         if !known.iter().any(|entry| entry == view_id) {
@@ -872,6 +883,7 @@ impl SidebarConfig {
             RECENTS_SECTION_ID => self.recents.hidden,
             CLEAN_SECTION_ID => !self.show_clean,
             TRASH_SECTION_ID => !self.show_trash,
+            CONNECT_SERVER_SECTION_ID => !self.show_connect_server,
             other => other
                 .strip_prefix(CUSTOM_SECTION_PREFIX)
                 .and_then(|raw| self.section(raw))
@@ -931,6 +943,14 @@ impl SidebarConfig {
                     return false;
                 }
                 self.show_trash = show;
+                true
+            }
+            CONNECT_SERVER_SECTION_ID => {
+                let show = !hidden;
+                if self.show_connect_server == show {
+                    return false;
+                }
+                self.show_connect_server = show;
                 true
             }
             other => {
@@ -1294,6 +1314,7 @@ impl SidebarConfig {
         self.accent_color = None;
         self.show_clean = true;
         self.show_trash = true;
+        self.show_connect_server = true;
         self.show_capacity = true;
         self.show_device_bars = true;
         self.hidden_devices.clear();
@@ -1532,6 +1553,7 @@ mod tests {
         assert!(cfg.set_show_dividers(true));
         cfg.show_clean = false;
         cfg.show_trash = false;
+        cfg.show_connect_server = false;
         cfg.show_capacity = false;
         cfg.show_device_bars = false;
 
@@ -1548,6 +1570,7 @@ mod tests {
         assert_eq!(cfg.background_color, None);
         assert!(cfg.show_clean);
         assert!(cfg.show_trash);
+        assert!(cfg.show_connect_server);
         assert!(cfg.show_capacity);
         assert!(cfg.show_device_bars);
         assert!(cfg.hidden_devices.is_empty());
@@ -1567,7 +1590,7 @@ mod tests {
         assert!(!cfg.reorder_or_move_to_zone("unknown", false, Some(0)));
         assert!(!cfg.reorder_or_move_to_zone("unknown", true, None));
 
-        // Initial top: ["custom:favorites", "bookmarks", "devices", "tags", "recents"]
+        // Initial top: ["custom:favorites", "bookmarks", "devices", "network", "tags", "recents", "connect_server"]
         // Initial bottom: ["clean", "trash"]
         assert_eq!(
             cfg.effective_top_order(),
@@ -1577,10 +1600,19 @@ mod tests {
                 "devices",
                 "network",
                 "tags",
-                "recents"
+                "recents",
+                "connect_server"
             ]
         );
         assert_eq!(cfg.effective_bottom_order(), ["clean", "trash"]);
+
+        // Hiding and showing connect_server toggles show_connect_server.
+        assert!(cfg.set_hidden(CONNECT_SERVER_SECTION_ID, true));
+        assert!(cfg.is_hidden(CONNECT_SERVER_SECTION_ID));
+        assert!(!cfg.show_connect_server);
+        assert!(cfg.set_hidden(CONNECT_SERVER_SECTION_ID, false));
+        assert!(!cfg.is_hidden(CONNECT_SERVER_SECTION_ID));
+        assert!(cfg.show_connect_server);
 
         // Reorder within top: drop devices onto index 0.
         assert!(cfg.reorder_or_move_to_zone(DEVICES_SECTION_ID, false, Some(0)));
@@ -1592,7 +1624,8 @@ mod tests {
                 "bookmarks",
                 "network",
                 "tags",
-                "recents"
+                "recents",
+                "connect_server"
             ]
         );
         // Dropping onto same index is a no-op.
@@ -1608,7 +1641,8 @@ mod tests {
                 "devices",
                 "network",
                 "tags",
-                "recents"
+                "recents",
+                "connect_server"
             ]
         );
 
@@ -1640,7 +1674,8 @@ mod tests {
                 "clean",
                 "bookmarks",
                 "devices",
-                "network"
+                "network",
+                "connect_server"
             ]
         );
         assert_eq!(cfg.effective_bottom_order(), ["recents", "tags", "trash"]);
@@ -1655,6 +1690,7 @@ mod tests {
                 "bookmarks",
                 "devices",
                 "network",
+                "connect_server",
                 "tags"
             ]
         );

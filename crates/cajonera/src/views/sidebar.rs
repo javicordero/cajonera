@@ -164,6 +164,8 @@ pub struct SidebarView {
     pub show_clean: bool,
     /// Whether the fixed Trash item is visible at the bottom.
     pub show_trash: bool,
+    /// Whether the "Connect to server…" shortcut is visible.
+    pub show_connect_server: bool,
     /// Whether the disk capacity bar is visible at the bottom.
     pub show_capacity: bool,
     /// Whether mini capacity bars are shown inside device rows.
@@ -194,6 +196,7 @@ impl Default for SidebarView {
             accent_color: None,
             show_clean: true,
             show_trash: true,
+            show_connect_server: true,
             show_capacity: true,
             show_device_bars: true,
             density: SidebarDensity::Normal,
@@ -414,6 +417,61 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
 
     let make_utility_row = |vid: &str| -> Option<El> {
         match vid {
+            "connect_server" if m.show_connect_server => {
+                let mut connect_btn = row()
+                    .key("sidebar/connect-server")
+                    .w_full()
+                    .h(26.0)
+                    .px(metrics::SIDEBAR_PADDING)
+                    .gap(8.0)
+                    .center_y()
+                    .radius(theme::RADIUS_SM)
+                    .hover_fill(p.surface_hover.ink())
+                    .on_press(|st: &mut AppState, tx: &mut Tx| {
+                        super::shell::network_connect::open(st, tx);
+                    })
+                    .on_drag_payload(|_: &AppState| {
+                        Some(rune::DragPayload::new(sidebar_sections::SectionDrag(
+                            "connect_server".into(),
+                        )))
+                    })
+                    .on_secondary_press(|st: &mut AppState, press, tx| {
+                        sidebar_sections::open_utility_menu(
+                            st,
+                            "connect_server".into(),
+                            (press.x, press.y),
+                            "sidebar/connect-server".into(),
+                            tx,
+                        );
+                    });
+                if icons_only {
+                    connect_btn = connect_btn.center().child(
+                        super::glyph(SidebarGlyph::Network.icon(), 13.0, p.text_muted.ink())
+                            .group_color(p.text_primary.ink()),
+                    );
+                } else {
+                    connect_btn = connect_btn
+                        .child(
+                            row().size(16.0, 16.0).center().child(
+                                super::glyph(
+                                    SidebarGlyph::Network.icon(),
+                                    12.0,
+                                    p.text_muted.ink(),
+                                )
+                                .group_color(p.text_primary.ink()),
+                            ),
+                        )
+                        .child(
+                            txt(
+                                t("network.connect.action"),
+                                TYPE_CAPTION,
+                                p.text_muted.ink(),
+                            )
+                            .group_color(p.text_primary.ink()),
+                        );
+                }
+                Some(connect_btn)
+            }
             "clean" if m.show_clean => {
                 let clean = SidebarRowView {
                     id: "clean".into(),
@@ -578,43 +636,6 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         }
         list = list.child(new_btn);
     }
-
-    // Always-accessible "Connect to server…" entry even when the Network section is empty.
-    let mut connect_btn = row()
-        .key("sidebar/connect-server")
-        .w_full()
-        .h(26.0)
-        .px(metrics::SIDEBAR_PADDING)
-        .gap(8.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .hover_fill(p.surface_hover.ink())
-        .on_press(|st: &mut AppState, tx: &mut Tx| {
-            super::shell::network_connect::open(st, tx);
-        });
-    if icons_only {
-        connect_btn = connect_btn.center().child(
-            super::glyph(SidebarGlyph::Network.icon(), 13.0, p.text_muted.ink())
-                .group_color(p.text_primary.ink()),
-        );
-    } else {
-        connect_btn = connect_btn
-            .child(
-                row().size(16.0, 16.0).center().child(
-                    super::glyph(SidebarGlyph::Network.icon(), 12.0, p.text_muted.ink())
-                        .group_color(p.text_primary.ink()),
-                ),
-            )
-            .child(
-                txt(
-                    t("network.connect.action"),
-                    TYPE_CAPTION,
-                    p.text_muted.ink(),
-                )
-                .group_color(p.text_primary.ink()),
-            );
-    }
-    list = list.child(connect_btn);
 
     let mut rendered_top = 0usize;
     for vid in &top_ids {

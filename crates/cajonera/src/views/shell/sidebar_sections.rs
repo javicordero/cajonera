@@ -1016,6 +1016,7 @@ pub(crate) fn apply_section_order(s: &mut AppState) {
         s.shell.sidebar.accent_color = c.accent_color.clone();
         s.shell.sidebar.show_clean = c.show_clean;
         s.shell.sidebar.show_trash = c.show_trash;
+        s.shell.sidebar.show_connect_server = c.show_connect_server;
         s.shell.sidebar.show_capacity = c.show_capacity;
         s.shell.sidebar.show_device_bars = c.show_device_bars;
         s.shell.sidebar.density = c.density;

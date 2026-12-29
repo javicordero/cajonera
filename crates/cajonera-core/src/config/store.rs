@@ -171,6 +171,7 @@ const SIDEBAR_OPTIONAL_KEYS: &[&str] = &[
     "accent_color",
     "show_clean",
     "show_trash",
+    "show_connect_server",
     "show_capacity",
     "show_device_bars",
     "aliases",

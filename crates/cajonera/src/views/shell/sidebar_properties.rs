@@ -3,8 +3,8 @@
 //! `Form::select`, `look.frame`, and interactive HSV color wheels.
 
 use cajonera_core::config::sidebar::{
-    BOOKMARKS_SECTION_ID, CLEAN_SECTION_ID, DEVICES_SECTION_ID, RECENTS_SECTION_ID, SidebarDensity,
-    TAGS_SECTION_ID, TRASH_SECTION_ID,
+    BOOKMARKS_SECTION_ID, CLEAN_SECTION_ID, CONNECT_SERVER_SECTION_ID, DEVICES_SECTION_ID,
+    RECENTS_SECTION_ID, SidebarDensity, TAGS_SECTION_ID, TRASH_SECTION_ID,
 };
 use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
@@ -207,6 +207,9 @@ fn build_layout(
             RECENTS_SECTION_ID => t("nav.sidebar.recents"),
             CLEAN_SECTION_ID => t("nav.sidebar.clean"),
             TRASH_SECTION_ID => t("nav.sidebar.trash"),
+            CONNECT_SERVER_SECTION_ID => {
+                t("network.connect.action").trim_end_matches('…').to_owned()
+            }
             other => super::sidebar_sections::raw_id(other)
                 .and_then(|raw| cfg.section(raw))
                 .map(|sec| sec.name.clone())
@@ -218,6 +221,7 @@ fn build_layout(
         match vid {
             CLEAN_SECTION_ID => Some(&icons::CLEAN),
             TRASH_SECTION_ID => Some(&icons::TRASH),
+            CONNECT_SERVER_SECTION_ID => Some(&icons::GLOBE),
             other => super::sidebar_sections::resolve_icon(cfg.resolved_icon(other).as_deref()),
         }
     };
@@ -274,7 +278,9 @@ fn build_layout(
             let title = item_title(vid);
             let hidden = cfg.is_hidden(vid);
             let icon_ref = item_icon_ref(vid);
-            let is_utility = vid == CLEAN_SECTION_ID || vid == TRASH_SECTION_ID;
+            let is_utility = vid == CLEAN_SECTION_ID
+                || vid == TRASH_SECTION_ID
+                || vid == CONNECT_SERVER_SECTION_ID;
             let is_custom = super::sidebar_sections::is_custom_id(vid);
             let icon_color = if is_utility {
                 look.muted
