@@ -65,10 +65,11 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
 ## Documentación
 
 - Los documentos técnicos de `docs/` están en inglés. El README público existe
-  en inglés (`README.md`) y español (`README.es.md`): mantén ambos con los
-  mismos comandos, alcance, límites y enlaces, y revisa las anclas.
+  en inglés (`README.md`), español (`README.es.md`) y en `README.<tag>.md` para
+  fr, de, it, pt-BR, zh-CN, zh-TW, ja y ko: mantén los diez con los mismos
+  comandos, alcance, límites y enlaces, y revisa las anclas.
 - Las animaciones de `docs/assets/features/` y el banner común
-  `mypc-suite.webp` se usan en ambos README; su procedencia está en
+  `mypc-suite.webp` se usan en todos los README; su procedencia está en
   `docs/assets/README.md`. Usa solo datos de demostración.
 - Los estudios de otras aplicaciones, repositorios o publicaciones no se
   guardan ni se citan aquí, tampoco en código o commits: este repositorio es

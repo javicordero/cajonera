@@ -29,7 +29,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files and search defaults; asynchronous atomic save. |
 | Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with submenu (including setting the default app) is wired; the default-file-manager action is pending; KDE/Wayland runtime behavior is unverified on target hardware. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
-| i18n | **Partial** | 283 keys in English and Spanish with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between Spanish and English. |
+| i18n | **Partial** | 904 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
 
 ---
 
@@ -726,7 +726,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `general.language` | `en` \| `es` | `en` | UI language (docs/i18n.md). |
+| `general.language` | `en` \| `es` \| `fr` \| `de` \| `it` \| `pt-BR` \| `zh-CN` \| `zh-TW` \| `ja` \| `ko` | `en` | UI language (docs/i18n.md). |
 | `general.session_restore` | `last` \| `home` | `last` | Session restore mode. |
 | `appearance.theme` | `dark` \| `light` \| `system` | `light` | Color scheme. |
 | `appearance.opacity` | integer 40–100 | 100 | Window background opacity setting, eased so that small steps stay subtle (see design §10.4). Below 100 the desktop shows through the backgrounds; text, icons, thumbnails, menus and dialogs stay solid. A slider in Settings → Appearance previews it at once. Out-of-range numbers are clamped; other types fall back to 100. |
@@ -842,7 +842,7 @@ Explicitly **not** in v1:
 - Rich previews (paged PDF, office, archives).
 - Drag out of the Trash, drag tabs between windows.
 - Mobile and web targets.
-- Following the system UI language automatically (English is the default; Spanish is selectable).
+- Following the system UI language automatically (English is the default; the other languages are selectable).
 
 **Later list (ordered by expected value):** SFTP/SMB, archive browsing, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, tab tear-out/multi-window session, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
 

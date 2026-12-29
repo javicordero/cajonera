@@ -21,7 +21,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 5. **No speculative abstraction.** Platform code is `cfg`-selected modules rather than a trait hierarchy, with `cajonera-winshare` isolating Windows COM/WinRT shell dependencies from the rest of the workspace.
 6. **Never lose data.** No overwrite without an explicit conflict decision, copies go through a temporary file plus atomic rename, moves across devices copy-verify-then-delete, and every operation reports partial failures.
 7. **Performance is a feature.** Virtualize every list, stream listings incrementally, fill metadata in a second pass, bound every cache, and cancel stale work by generation.
-8. **Everything user-facing is translatable and themeable.** English and Spanish from day one; the default theme is dark, with optional system tracking.
+8. **Everything user-facing is translatable and themeable.** Ten UI languages, with English as the source; the default theme is dark, with optional system tracking.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
 **Non-goals for v1:** persistent search index, multi-window/tab tear-out, archive browsing, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
@@ -39,7 +39,7 @@ cajonera/                                  # repo root (workspace)
 ├── rust-toolchain.toml                    # pinned toolchain (1.100.1)
 ├── .gitignore
 ├── README.md                              # English
-├── README.es.md                           # Spanish
+├── README.<tag>.md                        # es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko
 ├── docs/
 │   ├── architecture.md                    # this document
 │   ├── design.md                          # design system and UX specification
@@ -87,8 +87,8 @@ cajonera/                                  # repo root (workspace)
 │   ├── rune-settings/                     # vendored Rune settings window & widgets
 │   └── rune-updater/                      # vendored Rune update checker/helper
 ├── locales/
-│   ├── en.json
-│   └── es.json
+│   ├── en.json                            # source catalog
+│   └── <tag>.json                         # es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko
 ├── assets/
 │   ├── icons/                            # cajonera.svg, cajonera-symbolic.svg, png/16..512
 │   └── linux/
@@ -544,8 +544,8 @@ AppState (workspace, histories, files, search, ops…)           ▼
 
 ### 5.7 i18n
 
-- `rust-i18n` with `locales/en.json` and `locales/es.json`, English fallback, keys namespaced (`menu.file.copy`, `dialog.conflict.title`, `status.selected`).
-- `general.language` is `en` (default) or `es`. As built, startup negotiation is `CAJONERA_LANG` → configured setting → system locale → English (`i18n::negotiate`). The configured setting is not applied at runtime yet (there is no Settings UI), so with no env override the system locale decides; switching through `i18n::set_language` re-renders immediately.
+- `rust-i18n` with one catalog per language in `locales/` (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko), English fallback, keys namespaced (`menu.file.copy`, `dialog.conflict.title`, `status.selected`).
+- `general.language` holds one of those tags (`en` by default). Resolution order is `CAJONERA_LANG` → configured setting → system locale → English (`i18n::negotiate`); the Settings selector switches through `i18n::set_language`, which re-renders immediately. See `docs/i18n.md` §2.
 - All user-facing strings go through the catalog; no string concatenation for sentences; placeholders for counts and paths.
 - `jiff` formats dates, `human_bytes` formats sizes. Locale-aware collation is deferred; natural sort is case-insensitive and locale-neutral in v1.
 

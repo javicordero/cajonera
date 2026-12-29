@@ -24,7 +24,7 @@
   <a href="https://ko-fi.com/javicordero"><img alt="Apoya su desarrollo en Ko-fi" src="https://img.shields.io/badge/Apoya%20su%20desarrollo%20en%20Ko--fi-5542BA?style=flat&amp;logo=ko-fi&amp;logoColor=white" height="26"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <b>Español</b></p>
+<p align="center"><a href="README.md">English</a> · <b>Español</b> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.it.md">Italiano</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
 <p align="center">
   <a href="#funciones-destacadas">Funciones</a> ·
@@ -76,7 +76,7 @@
 - **Vistas**: detalles, lista, iconos y columnas, agrupar por tipo, tamaños de carpeta, pestañas y vista previa (`F11`).
 - **Más información y ajustes**: consulta los formatos en Propiedades, completa rutas desde las migas de pan y personaliza iconos y colores de carpetas.
 - **Operaciones seguras**: conflictos, progreso, cancelación y Papelera con restauración.
-- **A tu escritorio**: tema oscuro, claro o del sistema, en español e inglés.
+- **A tu escritorio**: tema oscuro, claro o del sistema, en español, inglés, francés, alemán, italiano, portugués de Brasil, chino simplificado y tradicional, japonés y coreano.
 
 ## Personalización
 

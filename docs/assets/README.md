@@ -27,7 +27,7 @@ the documented exception allowed by the icon procedure.
 
 ## `mypc-suite.webp`
 
-Animated banner for the "My PC, My Software" section of both READMEs: the opening
+Animated banner for the "My PC, My Software" section of every README: the opening
 of the project videos, with the vintage computer typing `4 8 15 16 23 42`. It
 names no application, so it does not change when new projects are published. The
 same file is used, byte for byte, by Capturador, Cacharrito and Marco.
@@ -43,8 +43,8 @@ python ../mypc-platform/banner-readme.py docs/assets/mypc-suite.webp
 
 ## `features/`
 
-Animations for the "Highlights" section of both READMEs: `<name>.webp` in
-English and `<name>-es.webp` in Spanish, 800 × 510 px at 12–15 fps, all with demo
+Animations for the "Highlights" section of the READMEs: `<name>.webp` in
+English (used by every README except the Spanish one) and `<name>-es.webp` in Spanish, 800 × 510 px at 12–15 fps, all with demo
 data. They are not screen recordings: the interface is redrawn from the app's
 own measurements, colors and strings on a sample desktop. The exception is
 `drawer`: its window shows frames rendered by the app itself with sample files,

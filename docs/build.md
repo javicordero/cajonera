@@ -101,25 +101,28 @@ CARGO_TARGET_DIR=~/.cache/cajonera-wsl-target cargo test -p cajonera-core
 
 ## Headless Rune runs
 
-Debug builds always include Rune's headless flags; release builds only when Rune's `tooling` feature is enabled (it is not on by default). They render with the real layout engine on a virtual clock, with no display server. The deterministic scenes are `empty`, `files`, `large` (10,000 entries), `error` and `files-light`:
+Rune's headless flags need its `tooling` feature, in debug and release builds alike (it is not on by default). Without it the binary ignores them and opens a real window. They render with the real layout engine on a virtual clock, with no display server. The deterministic scenes are `empty`, `files`, `large` (10,000 entries), `error` and `files-light`:
 
 ```sh
 # List the scenes
-cargo run -p cajonera -- --list-scenes
+cargo run -p cajonera --features rune/tooling -- --list-scenes
 
 # PNG snapshot of one scene
-cargo run -p cajonera -- --snap out.png --scene files --size 1180x760 --scale 1
+cargo run -p cajonera --features rune/tooling -- --snap out.png --scene files --size 1180x760 --scale 1
+
+# The same scene in another language (scenes are in English otherwise)
+CAJONERA_LANG=ja cargo run -p cajonera --features rune/tooling -- --snap out.png --scene files
 
 # PNG snapshot of the shell
-cargo run -p cajonera -- --snap out.png --size 1180x760 --scale 1
+cargo run -p cajonera --features rune/tooling -- --snap out.png --size 1180x760 --scale 1
 
 # Element/layout/accessibility tree as JSON
-cargo run -p cajonera -- --tree tree.json --settle
+cargo run -p cajonera --features rune/tooling -- --tree tree.json --settle
 
 # Scripted input, exporting every N frames
-cargo run -p cajonera -- --script script.json --frames 24 --every 3 --strip strip.png
+cargo run -p cajonera --features rune/tooling -- --script script.json --frames 24 --every 3 --strip strip.png
 
-# Release build with the flags
+# The same in a release build
 cargo run -p cajonera --release --features rune/tooling -- --snap out.png
 ```
 
@@ -127,7 +130,7 @@ cargo run -p cajonera --release --features rune/tooling -- --snap out.png
 
 - **GPU/Vulkan:** if the window fails to open or renders black, update the Vulkan driver first. Rune renders through wgpu, which may pick a different adapter; the exact fallback behavior and environment variables are **unverified (TODO)**.
 - **Headless stack overflow on Windows (debug):** the debug binary can overflow the stack in headless runs on Windows; raise the stack reserve of the built executable with `editbin /STACK:<bytes>` as a workaround, or use a release build.
-- **Unknown headless flags in release:** `--snap`, `--tree` and `--script` only exist in release builds compiled with `--features rune/tooling`.
+- **Headless flags ignored:** `--snap`, `--tree` and `--script` only exist in builds compiled with `--features rune/tooling`.
 - **Pin drift:** errors about conflicting Rune versions mean the `rune` dependency and the `[patch.crates-io]` entries disagree. Align every Rune line to one URL and one rev; `rune pins sync` is the intended tool, and `rune check` verifies the result.
 - **Toolchain mismatch:** run `rustup show`; if 1.100.1 is missing, `rustup toolchain install 1.100.1`.
 - **Cargo lock waits:** another build may hold the target lock. Let it finish instead of deleting `target/`.

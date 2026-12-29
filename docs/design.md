@@ -1313,7 +1313,7 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 
 ## 9.8 Language and localization
 
-- English default; Spanish complete in v1. Strings live in `rust-i18n` catalogs; no concatenation, no hardcoded plurals (CLDR categories).
+- English default; the other nine languages are complete catalogs. Strings live in `rust-i18n` catalogs; no concatenation, no hardcoded plurals (CLDR categories).
 - Layout tolerates 30% text expansion; buttons size to content with a minimum, never a fixed width.
 - Dates, numbers and sizes follow the active UI locale; sizes use binary units (KiB/MiB/GiB).
 - LTR only in v1; layouts use logical start/end so RTL can be added later without redesign.
@@ -1416,7 +1416,7 @@ This table grounds each design area in the capabilities of the pinned Rune revis
 | Theme and tokens | `Kit`/`Theme` tokens or a custom theme module; `Tx::set_color_scheme`, `ColorScheme::System`, `Cx::system_dark()` |
 | Motion | Rune springs, `El::live_*` for opacity/translate, `Tx::instant()` for reduced motion |
 | Fonts | `AppSpec` fonts/families; system family list from `font.ui` |
-| i18n | `rust-i18n` catalogs (English, Spanish), CLDR plural categories |
+| i18n | `rust-i18n` catalogs (ten languages), CLDR plural categories |
 | Accessibility | `El::role`, `label`, `focusable`, `on_a11y_action`, focus routing |
 
 Known implementation risks: the icon grid is app-assembled, not a kit widget; file-manager-grade DnD between panes is app plumbing on top of Rune's primitives; Rune is pre-release and pinned to a `dev` revision.
