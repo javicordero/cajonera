@@ -37,6 +37,7 @@ use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select};
 use crate::events::{Command, FsEvent, Toast, ToastLevel, UiEvent};
 use crate::ids::CancelToken;
 use crate::nav::normalize_path;
+use crate::search::IndexRoots;
 use crate::watch::{WatchConfig, WatchError, WatchEvent, WatcherService};
 
 use clean::CleanController;
@@ -69,8 +70,10 @@ pub struct Config {
     /// On-disk cache directory root (`$XDG_CACHE_HOME/cajonera`), used for archive
     /// single-entry extraction cache.
     pub cache_dir: Option<PathBuf>,
-    /// On-disk binary cache for the `Ctrl+P` PC-wide filename index.
+    /// Directory of the saved `Ctrl+P` PC-wide filename index.
     pub global_index_cache: Option<PathBuf>,
+    /// What that index covers; the whole PC when `None`.
+    pub global_index_roots: Option<IndexRoots>,
     /// Per-user state directory; filesystem operations write their JSONL journal
     /// under `<state_dir>/journal`. Journaling is disabled when `None`.
     pub state_dir: Option<PathBuf>,
@@ -94,6 +97,7 @@ impl Default for Config {
             thumb_cache: None,
             cache_dir: None,
             global_index_cache: None,
+            global_index_roots: None,
             state_dir: None,
         }
     }
@@ -167,8 +171,7 @@ impl CoreHandle {
         let ops_registry = ops.registry();
         let search = SearchController::new(Arc::clone(&shared));
         let search_gate = search.gate();
-        let global_search =
-            GlobalSearchController::new(Arc::clone(&shared), config.global_index_cache.clone());
+        let global_search = GlobalSearchController::new(Arc::clone(&shared), &config);
         let global_search_gate = global_search.gate();
         let clean = CleanController::new(Arc::clone(&shared));
         let clean_gate = clean.gate();

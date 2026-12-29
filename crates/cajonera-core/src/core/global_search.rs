@@ -1,24 +1,23 @@
-//! PC-wide global search controller: flat binary disk cache + zero-downtime
-//! background indexer + latest-wins parallel query runner.
+//! PC-wide global search controller: saved index, background indexer that keeps
+//! serving the previous results, and latest-wins parallel query runner.
 //!
 //! Zero threads or memory are allocated at startup until `EnsureGlobalIndex` or
 //! `GlobalSearch` is sent.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Sender, bounded};
 use parking_lot::Mutex;
 
 use crate::events::UiEvent;
 use crate::ids::{CancelToken, Generation};
-use crate::search::{GlobalIndex, GlobalSearchQuery};
+use crate::search::{GlobalIndex, GlobalSearchQuery, IndexRoots, IndexStore};
 
-use super::Shared;
+use super::{Config, Shared};
 
-/// Maximum age before a warm disk cache triggers a silent background refresh.
+/// Maximum age before a saved index triggers a silent background refresh.
 const CACHE_REFRESH_AGE: Duration = Duration::from_secs(180);
 
 struct QueryJob {
@@ -67,7 +66,8 @@ impl GlobalSearchGate {
 pub(crate) struct GlobalSearchController {
     shared: Arc<Shared>,
     index: Arc<GlobalIndex>,
-    cache_path: Option<PathBuf>,
+    store: Option<Arc<IndexStore>>,
+    roots: Option<IndexRoots>,
     gate: Arc<GlobalSearchGate>,
     active_query: Arc<Mutex<Option<(Generation, GlobalSearchQuery)>>>,
     query_tx: Option<Sender<QueryJob>>,
@@ -76,11 +76,15 @@ pub(crate) struct GlobalSearchController {
 }
 
 impl GlobalSearchController {
-    pub(crate) fn new(shared: Arc<Shared>, cache_path: Option<PathBuf>) -> Self {
+    pub(crate) fn new(shared: Arc<Shared>, config: &Config) -> Self {
         Self {
             shared,
             index: Arc::new(GlobalIndex::new()),
-            cache_path,
+            store: config
+                .global_index_cache
+                .as_ref()
+                .map(|dir| Arc::new(IndexStore::new(dir))),
+            roots: config.global_index_roots.clone(),
             gate: Arc::new(GlobalSearchGate::default()),
             active_query: Arc::new(Mutex::new(None)),
             query_tx: None,
@@ -113,7 +117,8 @@ impl GlobalSearchController {
         self.gate.set_index(cancel.clone());
 
         let index = Arc::clone(&self.index);
-        let cache_path = self.cache_path.clone();
+        let store = self.store.clone();
+        let roots = self.roots.clone();
         let shared = Arc::clone(&self.shared);
         let active_query = Arc::clone(&self.active_query);
         let gate = Arc::clone(&self.gate);
@@ -122,41 +127,53 @@ impl GlobalSearchController {
         match std::thread::Builder::new()
             .name("cajonera-global-index".to_owned())
             .spawn(move || {
-                // Fast path: load warm binary cache from disk in ~40–60 ms so
-                // searches are immediately instant!
-                let mut had_warm_cache = false;
+                let store = store.as_deref();
+                // Fast path: open the saved index so searches work at once.
                 if !force_rebuild
-                    && index.status().indexed_entries == 0
-                    && let Some(path) = &cache_path
-                    && let Ok(loaded) = index.load_from_file(path)
-                    && loaded > 0
+                    && !index.status().complete
+                    && let Some(store) = store
+                    && index.load(store).is_ok_and(|entries| entries > 0)
                 {
-                    had_warm_cache = true;
-                    let cache_is_fresh = cache_age(path).is_some_and(|age| age < CACHE_REFRESH_AGE);
                     shared.send(UiEvent::GlobalIndexProgress(index.status()));
                     trigger_requery(&active_query, &gate, &query_tx);
-                    if cache_is_fresh {
-                        return;
+                    let is_fresh = store.age().is_some_and(|age| age < CACHE_REFRESH_AGE);
+                    if index.verify(store, &cancel) {
+                        if is_fresh {
+                            return;
+                        }
+                    } else {
+                        tracing::warn!("the saved global index is damaged; rebuilding it");
+                        index.clear();
                     }
                 }
 
                 if shared.cancelled() || cancel.is_cancelled() {
                     return;
                 }
+                // Without the lock, another Cajonera is saving its own index right now:
+                // keep serving the saved one, or build one in memory if there is none.
+                let roots = roots.unwrap_or_else(IndexRoots::discover);
+                let update = store.and_then(IndexStore::begin_update);
+                let save = |index: &GlobalIndex| {
+                    if let Some(update) = &update
+                        && let Err(error) = index.save(update)
+                    {
+                        tracing::warn!(%error, "could not save the global index");
+                    }
+                };
 
-                let already_warm = had_warm_cache || index.status().indexed_entries > 0;
-                if already_warm {
-                    // Double-buffered background refresh: keep serving the warm
-                    // cached entries with zero flicker while building fresh shards.
+                if index.status().indexed_entries > 0 {
+                    if update.is_none() && store.is_some() && !force_rebuild {
+                        return;
+                    }
+                    // Keep serving the previous results while building the new ones.
                     index.set_indexing(true);
                     shared.try_send(UiEvent::GlobalIndexProgress(index.status()));
                     let staging = GlobalIndex::new();
-                    staging.build_pc(&cancel, |_| {});
+                    staging.build(roots, update.as_ref(), &cancel, |_| {});
                     if !shared.cancelled() && !cancel.is_cancelled() {
+                        save(&staging);
                         index.replace_from(&staging);
-                        if let Some(path) = &cache_path {
-                            let _ = index.save_to_file(path);
-                        }
                         shared.send(UiEvent::GlobalIndexProgress(index.status()));
                         trigger_requery(&active_query, &gate, &query_tx);
                     } else {
@@ -165,13 +182,13 @@ impl GlobalSearchController {
                     return;
                 }
 
-                // Cold start (no cache on disk yet): stream shards live into `index`
+                // Cold start (nothing saved yet): stream segments live into `index`
                 // so Tier 0 user files become searchable in milliseconds.
                 let last_progress = Mutex::new(Instant::now() - Duration::from_secs(1));
                 let last_requery = Mutex::new(Instant::now() - Duration::from_secs(1));
                 shared.try_send(UiEvent::GlobalIndexProgress(index.status()));
 
-                index.build_pc(&cancel, |_count| {
+                index.build(roots, update.as_ref(), &cancel, |_count| {
                     if shared.cancelled() || cancel.is_cancelled() {
                         return;
                     }
@@ -203,9 +220,7 @@ impl GlobalSearchController {
                 });
 
                 if !shared.cancelled() && !cancel.is_cancelled() {
-                    if let Some(path) = &cache_path {
-                        let _ = index.save_to_file(path);
-                    }
+                    save(&index);
                     shared.send(UiEvent::GlobalIndexProgress(index.status()));
                     trigger_requery(&active_query, &gate, &query_tx);
                 }
@@ -319,9 +334,4 @@ fn trigger_requery(
             cancel: q_cancel,
         });
     }
-}
-
-fn cache_age(path: &Path) -> Option<Duration> {
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    SystemTime::now().duration_since(modified).ok()
 }

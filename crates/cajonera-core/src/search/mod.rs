@@ -21,7 +21,7 @@ mod walk;
 pub use filter::{FilterHit, filter_entries, rank_matches};
 pub use global::{
     DEFAULT_GLOBAL_LIMIT, GlobalFilter, GlobalHit, GlobalIndex, GlobalIndexStatus,
-    GlobalSearchQuery, GlobalSearchResult,
+    GlobalSearchQuery, GlobalSearchResult, IndexRoots, IndexStore, IndexUpdate,
 };
 pub use matcher::{MatchTier, NameMatcher, match_score};
 pub use walk::{

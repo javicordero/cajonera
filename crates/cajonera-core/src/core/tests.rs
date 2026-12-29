@@ -948,3 +948,96 @@ fn unwatching_a_pane_does_not_cancel_its_listing() {
         "expected ReleasePane to free the listing buffer, got: {after_release:?}"
     );
 }
+
+/// Start a core whose PC index covers `root` and is saved in `cache`.
+fn start_indexing(root: &Path, cache: &Path) -> CoreHandle {
+    start_with(Config {
+        global_index_cache: Some(cache.to_path_buf()),
+        global_index_roots: Some(crate::search::IndexRoots {
+            hot: vec![root.to_path_buf()],
+            ..Default::default()
+        }),
+        ..Config::default()
+    })
+}
+
+/// Wait until the PC index is up to date.
+fn index_ready(core: &CoreHandle) {
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::GlobalIndexProgress(s) if s.complete && !s.indexing),
+    );
+    assert!(
+        matches!(events.last(), Some(UiEvent::GlobalIndexProgress(s)) if s.complete),
+        "no finished index: {events:?}"
+    );
+}
+
+/// The names that the PC index has for `text`.
+fn search_index(core: &CoreHandle, generation: u64, text: &str) -> Vec<String> {
+    let generation = Generation(generation);
+    let query = crate::search::GlobalSearchQuery {
+        text: text.to_owned(),
+        ..Default::default()
+    };
+    core.commands
+        .send(Command::GlobalSearch { generation, query })
+        .unwrap();
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::GlobalSearchResults { generation: g, .. } if *g == generation),
+    );
+    match events.last() {
+        Some(UiEvent::GlobalSearchResults { result, .. }) => {
+            let name = |hit: &crate::search::GlobalHit| hit.name.to_string_lossy().into_owned();
+            let mut names: Vec<String> = result.hits.iter().map(name).collect();
+            names.sort();
+            names
+        }
+        _ => panic!("no results: {events:?}"),
+    }
+}
+
+#[test]
+fn global_index_is_saved_reopened_and_rebuilt_on_request() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (root, cache) = (dir.path().join("files"), dir.path().join("index"));
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("report-1.txt"), b"").unwrap();
+    let ensure = |core: &CoreHandle, force_rebuild| {
+        core.commands
+            .send(Command::EnsureGlobalIndex { force_rebuild })
+            .unwrap();
+        index_ready(core);
+    };
+
+    let core = start_indexing(&root, &cache);
+    ensure(&core, false);
+    assert_eq!(search_index(&core, 1, "report"), ["report-1.txt"]);
+    drop(core);
+
+    let core = start_indexing(&root, &cache);
+    ensure(&core, false);
+    assert_eq!(search_index(&core, 1, "report"), ["report-1.txt"]);
+    fs::write(root.join("report-2.txt"), b"").unwrap();
+    ensure(&core, true);
+    assert_eq!(
+        search_index(&core, 2, "report"),
+        ["report-1.txt", "report-2.txt"]
+    );
+    drop(core);
+
+    // Damage every segment: the index must come back complete.
+    for entry in fs::read_dir(&cache).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|ext| ext == "bin") {
+            let bytes = fs::read(entry.path()).unwrap();
+            fs::remove_file(entry.path()).unwrap();
+            fs::write(entry.path(), &bytes[..bytes.len() - 1]).unwrap();
+        }
+    }
+    let core = start_indexing(&root, &cache);
+    ensure(&core, false);
+    assert_eq!(search_index(&core, 1, "report").len(), 2);
+}
