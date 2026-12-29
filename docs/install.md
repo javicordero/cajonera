@@ -41,7 +41,10 @@ On Windows x64, Inno Setup 6 builds the per-user installer in `packaging/out/`:
 ```powershell
 cargo build --release --locked -p cajonera
 .\packaging\build-installer.ps1 -SkipBuild
+.\packaging\build-portable.ps1 -SkipBuild
 ```
+
+The Windows portable ZIP can be extracted to a writable directory. Its `portable.txt` marker enables storage in `data/config`, `data/state` and `data/cache` next to the executable; removing it returns to `%APPDATA%` and `%LOCALAPPDATA%` without migrating data. To update a portable copy outside the managed install directory, download a new archive and keep `data/`.
 
 The `.deb` and the `.rpm` install system-wide under `/usr` and update with the package manager; the tarball, Windows installer and signed updater channel are per-user managed installs; the AppImage is portable and updates with AppImageUpdate or a compatible AppImage manager, or by downloading the new file. The Windows installer is unsigned (SmartScreen may warn). See [Packaging](../packaging/README.md) for details.
 

@@ -119,6 +119,8 @@ Linux needs glibc 2.35 or later (Ubuntu 22.04 or newer). The Windows installer i
 | Linux x86_64 | [Per-user install (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.tar.gz) |
 | Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.AppImage) |
 
+Windows portable ZIP builds can be extracted to a writable folder. Keep `portable.txt` beside the executable to store settings, state and cache in `data/`; removing it returns to `%APPDATA%` and `%LOCALAPPDATA%` without migrating data. Update by downloading a new ZIP and preserving `data/`.
+
 [SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.1/SHA256SUMS) · [Release notes](docs/release-notes-0.7.1.md)
 
 It still needs testing on a real KDE Plasma desktop and on more Windows machines: any report helps.

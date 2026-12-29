@@ -119,6 +119,8 @@ Linux requiere glibc 2.35 o posterior (Ubuntu 22.04 o más reciente). El instala
 | Linux x86_64 | [Instalación por usuario (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.tar.gz) |
 | Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.7.1/Cajonera-0.7.1-x86_64.AppImage) |
 
+Las versiones ZIP portátiles de Windows se extraen en una carpeta con permisos de escritura. Mantén `portable.txt` junto al ejecutable para guardar configuración, estado y caché en `data/`; al quitarlo se vuelve a `%APPDATA%` y `%LOCALAPPDATA%` sin migrar datos. Para actualizar, descarga otro ZIP y conserva `data/`.
+
 [SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.1/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.7.1.md)
 
 Todavía falta probarlo en un escritorio KDE Plasma real y en más equipos Windows: cualquier informe ayuda.
