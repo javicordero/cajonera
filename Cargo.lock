@@ -378,6 +378,7 @@ name = "cajonera-core"
 version = "0.8.1"
 dependencies = [
  "bstr",
+ "cajonera-mmap",
  "cajonera-winshare",
  "crc32fast",
  "crossbeam-channel",
@@ -432,6 +433,14 @@ dependencies = [
  "xdg 3.0.0",
  "zbus",
  "zip",
+]
+
+[[package]]
+name = "cajonera-mmap"
+version = "0.8.1"
+dependencies = [
+ "memmap2",
+ "tempfile",
 ]
 
 [[package]]

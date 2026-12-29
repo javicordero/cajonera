@@ -24,7 +24,7 @@ Cajonera v1 is a single-window desktop file manager: sidebar, toolbar with bread
 8. **Everything user-facing is translatable and themeable.** Ten UI languages, with English as the source; the default theme is dark, with optional system tracking.
 9. **Tests use real filesystems in temporary directories.** Destructive tests never touch personal files.
 
-**Non-goals for v1:** persistent search index, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
+**Non-goals for v1:** an index for folder search, plugin system, office thumbnails, privilege escalation, and mounting arbitrary network shares from the UI (udisks2-covered devices only).
 
 ---
 
@@ -81,6 +81,7 @@ cajonera/                                  # repo root (workspace)
 │   │           ├── sidebar.rs · toolbar.rs · breadcrumbs.rs · tabs.rs · status.rs
 │   │           ├── mod.rs                # layout metrics, glyphs, ShellActions
 │   │           └── files/                # details.rs, list.rs, grid.rs, columns.rs, selection.rs, empty.rs, mod.rs
+│   ├── cajonera-mmap/                     # library: read-only maps of immutable files
 │   └── cajonera-winshare/                 # library: isolated Windows shell bridges (Share UI, shell thumbnails)
 │       ├── Cargo.toml
 │       └── src/
@@ -109,13 +110,14 @@ cajonera/                                  # repo root (workspace)
 - **`cajonera-core` has no Rune, GPU or window dependency.** Its tests (`cargo test -p cajonera-core`) run on any machine, including this Windows host and WSL2, which is where the filesystem, conflict, cancellation, search, config and thumbnail bugs live.
 - **`cajonera` is the Rune shell.** It owns `AppState`, views, theme and key handling, and links `rune` (plus the vendored `vendor/rune-settings` and `vendor/rune-updater` crates). UI behavior is tested with Rune's headless runtime (`Runtime::new`, `rt.frame`, `rt.pointer_down/up`, `rt.find`, `rt.accessibility_json`).
 - **`cajonera-winshare` isolates Windows shell bridges.** Windows-only COM/WinRT integrations (Share UI, shell thumbnails) live in this separate workspace crate so they stay out of `cajonera-core` and Linux builds. General OS-specific platform helpers still live in `cajonera-core/src/platform/` behind `cfg` modules.
-- **Dependency direction is one-way:** `cajonera` → `cajonera-core` (and on Windows, `cajonera` → `cajonera-winshare`). Core never imports Rune, and UI code never performs raw filesystem IO (except reading assets it owns).
+- **`cajonera-mmap` isolates memory maps.** The core forbids `unsafe`, and mapping a file is only sound while nobody changes it. This crate opens files that writers cannot open (Windows share mode) or that nobody has permission to write (Unix), and refuses the rest.
+- **Dependency direction is one-way:** `cajonera` → `cajonera-core` → `cajonera-mmap` (and on Windows, `cajonera` → `cajonera-winshare`). Core never imports Rune, and UI code never performs raw filesystem IO (except reading assets it owns).
 
 ### 2.3 Workspace Cargo.toml (shape)
 
 ```toml
 [workspace]
-members = ["crates/cajonera-core", "crates/cajonera", "crates/cajonera-winshare"]
+members = ["crates/cajonera-core", "crates/cajonera", "crates/cajonera-mmap", "crates/cajonera-winshare"]
 resolver = "3"
 
 [workspace.package]
@@ -126,6 +128,7 @@ rust-version = "1.100"
 [workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "45c195d24a0bd86f388a9f17d3a4446b45262c8f" }
 cajonera-core = { path = "crates/cajonera-core" }
+cajonera-mmap = { path = "crates/cajonera-mmap" }
 cajonera-winshare = { path = "crates/cajonera-winshare" }
 
 # Third-party versions (serde, toml, crossbeam-channel, rayon, notify, trash, image,
@@ -172,7 +175,7 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `archive` | Archive listing, extraction, single-file cache extraction, compression, path safety checks, the ordered worker pool that both directions share, optional `bsdtar` for `.iso` | Everything read from or written to an archive | Never changes an existing archive; conflicts and progress go through `fsops::OpContext` |
 | `nav` | Back/forward/up history semantics, path normalization, breadcrumb segments | Navigation state transitions | No listing |
 | `session` | Tab/pane tree operations, session snapshot (de)serialization, restore validation | Tabs, splits, active pane, window/sidebar geometry | No live directory data |
-| `search` | In-listing filter and recursive on-demand search, matcher, result ranking, cancellation | Matching and walking policy | No index |
+| `search` | In-listing filter and recursive on-demand search, the PC index behind Quick Open (`search::global`, §8.3), matcher, result ranking, cancellation | Matching, walking and index storage policy | No index for folder search |
 | `thumb` | Thumbnail request queue, decode/resize, bounded disk cache, eviction, safety limits | Thumbnail bytes and cache manifests | No GPU upload |
 | `watch` | `notify` watcher setup per visible path, debounce, rename pairing, self-event suppression, overflow handling | Filesystem change stream | Applying changes to the model |
 | `config` | `config.toml` schema, defaults, validation, atomic save; session file store | Configuration and persistence | UI settings widgets |
@@ -742,7 +745,18 @@ pub struct OpProgress {
 - Results show name, path and parent; Enter navigates to the parent and selects the entry; Ctrl+Enter opens in a new tab.
 - Content search (`grep-searcher` + `regex`) is a later feature, not v1.
 
-### 8.3 Why no persistent index in v1
+### 8.3 Index of the search across the PC
+
+Quick Open (`Ctrl+P`) is the only search with an index (`search::global`). It holds names and folders, never contents.
+
+- **Segments.** Scan workers fill independent segments of up to about 65,536 entries. Each is one little-endian buffer that queries read in place: a directory tree of (parent, name) nodes, the listings of the directories it scanned, and 12 bytes plus the name per entry. The parent of a directory is often listed by another worker, so a segment repeats the ancestors it needs up to the root and never points into another segment.
+- **Files.** Every segment is a file of `global-index.v2/`, written once under a new name and then mapped. `manifest.json` names the current generation and is replaced atomically. An update writes new segments, replaces the manifest, swaps the segments in memory and then deletes the unused files. A mapped file is never replaced or truncated by Cajonera.
+- **Validation.** Opening checks the format version, section lengths, offsets, tree order and a checksum of the directory tables without reading the entries. A second checksum over the entries is compared in the background after the first results. Any mismatch discards the saved index and rebuilds it. Reads are bounds-checked, so damage never panics.
+- **Changes from outside.** Windows denies writers while a segment is mapped. Unix segments are read-only files, and their length is checked before each query, because reading past a shortened end would kill the process. The check narrows that window but cannot close it against a program that restores the write permission and truncates the file during a query.
+- **No map.** Network and removable drives can vanish under a map, so there the segments are read into memory. The same happens with the segments of an index that cannot be written.
+- **Several processes.** A file lock admits one writer. Other processes keep serving the generation they opened.
+
+### 8.4 Why no index for folder search in v1
 
 An index must be maintained against external changes, permissions, removals and disk cost, and a stale index is worse than no index. A full-text engine such as `tantivy` is rejected for v1. On-demand parallel walking with early streaming gives fast enough results for the directories a file manager is actually used in, with zero background service. Revisit only if "search my whole home instantly" becomes a product requirement.
 

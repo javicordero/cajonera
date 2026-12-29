@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/cajonera-core", "crates/cajonera", "crates/cajonera-winshare"]
+members = ["crates/cajonera-core", "crates/cajonera", "crates/cajonera-mmap", "crates/cajonera-winshare"]
 resolver = "3"
 
 [workspace.lints.clippy]
@@ -17,6 +17,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "36b98c2d02782d209774e
 
 # Local crates.
 cajonera-core = { path = "crates/cajonera-core" }
+cajonera-mmap = { path = "crates/cajonera-mmap" }
 cajonera-winshare = { path = "crates/cajonera-winshare" }
 
 # Third-party versions are declared here once;
@@ -83,6 +84,7 @@ sevenz-rust2 = { version = "0.30", default-features = false, features = ["aes256
 # search
 nucleo-matcher = "0.3"
 globset = "0.4"
+memmap2 = "0.9"
 
 # desktop / directories
 # 5.4.2 is the first 5.x that never deletes permanently on a Windows drive without a Recycle Bin.

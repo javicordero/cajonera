@@ -29,7 +29,8 @@ trash.workspace = true
 notify.workspace = true
 notify-debouncer-full.workspace = true
 
-# search: matcher, filters, recursive walk
+# search: matcher, filters, recursive walk, mapped PC index
+cajonera-mmap.workspace = true
 globset.workspace = true
 ignore.workspace = true
 nucleo-matcher.workspace = true
