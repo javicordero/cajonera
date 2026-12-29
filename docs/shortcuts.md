@@ -17,6 +17,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+P` PC-wide quick search, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home folder, `Alt+Shift+Home` home page, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
+- **Ctrl+Shift+L** opens the Filter menu for the active file pane. Use **Ctrl+H** to include hidden entries in the listing before filtering by the hidden attribute.
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
 - File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` quick preview, `Ctrl+Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file.
 - `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo file operations, `Ctrl+Alt+Z` Undo History (`Escape` closes it; the undo and redo keys also work inside).
@@ -137,6 +138,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | View: Icons | `Ctrl+Shift+3` | toolbar | — | v1 | |
 | View: Columns | `Ctrl+Shift+4` | toolbar | — | v1 | `←` goes to the parent folder and `→` enters the selected folder. |
 | View: Photos | `Ctrl+Shift+5` | toolbar | — | v1 | |
+| Filter menu | `Ctrl+Shift+L` | command bar | — | v1 | Type, date, size, extension, attributes, tags and saved filters. |
 | Folder view menu | `Ctrl+Shift+S` | context menu, overflow menu, status bar | — | v1 | Save the view for this folder, apply it to the ones inside or go back to the normal one. |
 | Sort by column | not bound | header click | — | later | Clicking a column header sorts in v1; a keyboard sort menu is later. |
 

@@ -195,7 +195,7 @@ Each block's menu moves it up or down or hides it. "Customize Home" at the end o
 
 ### 1.8 Command bar
 
-The bar below the toolbar holds the actions the user chooses. By default: New, Cut, Copy, Paste, Rename, Share, Trash and Sort.
+The bar below the toolbar holds the actions the user chooses. By default: New, Cut, Copy, Paste, Rename, Share, Trash, Sort and Filter.
 
 - **Customize:** right click the bar → **Customize Toolbar…**. The editor lists the available actions on one side and the bar on the other. Add, remove, reorder, insert separators and choose which buttons show their text. Every edit is saved at once and shows on the bar behind.
 - **On a button:** right click → **Remove from Toolbar** or **Show Text**, also when the button is disabled. The Menu key and `Shift+F10` open the same menu for the focused button.
@@ -215,7 +215,7 @@ labels = ["command_bar.new", "ops.copy_path"]
 
 | Ids | Actions |
 |---|---|
-| `command_bar.new`, `command_bar.sort` | New and Sort menus |
+| `command_bar.new`, `command_bar.sort`, `command_bar.filter` | New, Sort and Filter menus |
 | `ops.new_folder`, `ops.new_file` | Create |
 | `ops.cut`, `ops.copy`, `ops.paste`, `ops.copy_path`, `ops.duplicate`, `ops.rename` | Edit |
 | `ops.share`, `ops.send_kde_connect` | Send |
@@ -759,6 +759,10 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - `Ctrl+F` opens the search bar in the active pane (replaces the path bar area); `Esc` closes it and restores the previous view and selection. The search operates on the pane's current directory.
 - **Scope:** searching never reshapes the toolbar: the search field keeps its slot and width and the breadcrumb and navigation actions stay visible, with the field border in the accent color while the query is non-empty; the clear button and Escape end the search and restore the normal listing on the current folder, and opening a result folder ends it too. "Include subfolders" is an icon-only toggle button inside the search field (folder glyph; pressed state shown with the accent-muted fill and accent glyph, name shown as the hover tooltip; accessible name from the same string). Default off (= current directory only), seeded at launch and on Settings save from `search.recursive_default` (§10). The toggle is session-only: turning it on with a typed query starts the recursive search immediately, typing with it already on relaunches it per change (latest wins in the core worker), Enter also starts it, and turning it off cancels any running recursive search and returns to filtering the current listing; it is not persisted by itself — the persisted default is the Settings checkbox. `Ctrl+Shift+F` focuses the search field with recursion on.
 - **Matching:** case-insensitive substring on the entry name. Chinese/Cyrillic/etc. compare by Unicode scalar values after simple case folding. Hidden entries are included only when hidden files are visible. Symlinked directories are never followed.
+- **Filter menu** (Ctrl+Shift+L): choose folders and file categories, extensions with occurrence counts, modified date, file size, attributes and color tags in the active pane. Choices in one group match any selected value. Different groups must all match. The name query still applies. Hidden entries must be visible (Ctrl+H) to be included. Recursive results filter within the existing result limit, including incoming batches. Clear a chip or all criteria to restore matches without another search.
+- The filter menu is a tree: resting the pointer on a group opens its choices beside the menu, on the other side when the monitor has no room. Crossing other groups on the way does not change it. A press, `Enter` or `→` opens a group at once, and `←` or `Escape` goes back. Categories, extensions, attributes and tags leave the menu open to choose several. A long list scrolls.
+- **Active filters** show as pills after the command bar buttons, tags with their color. Pressing one removes it, and with two or more a last button removes all of them. The ones without room are counted by a `+N` pill that opens the menu. Tagging a file, or editing or deleting a tag, updates the listing at once.
+- **Custom ranges** accept a single value or inclusive bounds separated by `..`, with either end optional. Dates use local calendar days (`2026-01-01..2026-01-31`). Sizes accept whole bytes or KiB, MiB and GiB (`1 MiB..100 MiB`). Save named criteria in `filters.json` in the user configuration directory. Saving under an existing name replaces it. Manage filters to apply or delete a preset.
 - **Filtering:** results update as you type (debounced 150 ms). Clearing the field returns to the normal view. Query is trimmed; empty = no search.
 - **Results:** recursive hits replace the pane's file view at full pane width (no floating panel): a virtualized list with the same typed entry icon as the main view and the name; a hit below the search root also shows its parent folder (relative to that root) on a second small line under the name, omitted for hits directly in the root; sortable by the same keys, with path as tiebreaker. While streaming, a slim status line with Stop shows in the same area; the empty/loading and capped/error states render there too.
 - **Streaming:** scanning runs in a worker (`ignore`/`walkdir` without following links); results stream in; the UI stays navigable; the status bar shows `Searching… N results` and a Stop button.
@@ -876,7 +880,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `home.hidden` | array of the same names | `[]` | Hidden blocks. |
 | `home.pins` | array of `{ path, folder }` | `[]` | Items pinned to the home page, in order: an absolute path and whether it is a folder. |
 | `toolbar.items` | array of action ids | the default bar | Command bar buttons in order; `"separator"` draws a divider and may repeat (see §1.8). Absent while the bar is the default one. `[]` leaves only the More menu. |
-| `toolbar.labels` | array of action ids | `["command_bar.new", "command_bar.sort"]` | Buttons that show their text. Order does not matter. |
+| `toolbar.labels` | array of action ids | `["command_bar.new", "command_bar.sort", "command_bar.filter"]` | Buttons that show their text. Order does not matter. |
 | `icon-overrides.*` | string map | `{}` | Custom sidebar icons: target key -> file name inside `<state_dir>/icons/`. Keys are `path:<normalized absolute folder>`, `uuid:<filesystem UUID>` or `mount:<mount point>`; values must be plain file names. Hand-editable; path-like values are ignored on load (see §1.1). |
 | `context-menu.pinned` | array of strings | `[]` | Context menu entries shown first (§4.21), by id, in order. Ids that no menu offers are kept and ignored; anything that is not a string is dropped with a warning. |
 | `keymap.override` | table | `{}` | Action → chord overrides (docs/shortcuts.md). |
