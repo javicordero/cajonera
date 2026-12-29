@@ -41,10 +41,10 @@ pub use photos::PhotosState;
 pub use selection::{NavOutcome, SelectionModel};
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use cajonera_core::{
@@ -178,11 +178,12 @@ pub struct FilesState {
     /// The visible window changed since the last thumbnail scan.
     visible_dirty: bool,
     /// Bounded LRU cache of decoded thumbnail pixels (never decodes PNGs on the UI thread).
-    thumbs: RefCell<ThumbCacheUi>,
+    thumbs: Arc<Mutex<ThumbCacheUi>>,
+    thumb_viewport: Arc<()>,
     /// Entry path -> thumbnail key, learned when a `ThumbReady` is routed back.
     thumb_keys: HashMap<PathBuf, ThumbKey>,
     /// Request generation -> entry path, so `ThumbReady` can be matched to its entry.
-    thumb_pending: HashMap<Generation, PathBuf>,
+    thumb_pending: HashMap<Generation, (PathBuf, Option<ThumbClass>)>,
     /// Paths already requested at `thumb_class`.
     thumb_requested: HashSet<PathBuf>,
     /// Class of the last request round (a zoom or DPI change re-requests).
@@ -217,7 +218,8 @@ impl FilesState {
             rows_version: None,
             visible: 0..0,
             visible_dirty: true,
-            thumbs: RefCell::new(ThumbCacheUi::default()),
+            thumbs: ThumbCacheUi::shared(),
+            thumb_viewport: Arc::default(),
             thumb_keys: HashMap::new(),
             thumb_pending: HashMap::new(),
             thumb_requested: HashSet::new(),
@@ -243,6 +245,7 @@ impl FilesState {
         if self.visible == range {
             return false;
         }
+        self.thumb_viewport = Arc::default();
         self.visible = range;
         self.visible_dirty = true;
         true
@@ -307,6 +310,7 @@ impl FilesState {
             self.thumb_requested.clear();
             self.thumb_pending
                 .retain(|generation, _| Some(*generation) == pinned);
+            self.thumb_viewport = Arc::default();
             self.thumb_keys.clear();
             self.visible_dirty = true;
         }
@@ -334,12 +338,12 @@ impl FilesState {
     ) -> Vec<PathBuf> {
         let mut wanted = Vec::new();
         {
-            let thumbs = self.thumbs.borrow();
+            let mut thumbs = self.thumbs.lock().unwrap();
             for path in paths {
                 let cached = self
                     .thumb_keys
                     .get(path)
-                    .is_some_and(|key| thumbs.contains(*key));
+                    .is_some_and(|key| thumbs.get(*key, &self.thumb_viewport).is_some());
                 if cached || self.thumb_requested.contains(path) {
                     continue;
                 }
@@ -358,15 +362,38 @@ impl FilesState {
 
     /// Remembers which entry a request generation belongs to.
     pub fn note_thumb_request(&mut self, generation: Generation, path: PathBuf) {
+        self.track_thumb_request(generation, path, None);
+    }
+
+    pub(crate) fn track_thumb_request(
+        &mut self,
+        generation: Generation,
+        path: PathBuf,
+        class: Option<ThumbClass>,
+    ) {
         if self.thumb_pending.len() >= THUMB_PENDING_CAP {
             self.thumb_pending.clear();
         }
-        self.thumb_pending.insert(generation, path);
+        self.thumb_pending.insert(generation, (path, class));
+    }
+
+    /// Only file-view requests participate in split-pane coalescing. Inspector
+    /// and search requests have independent size and cancellation policies.
+    pub(crate) fn pending_visible_thumbs(
+        &self,
+    ) -> impl Iterator<Item = ((PathBuf, ThumbClass), Generation)> + '_ {
+        self.thumb_pending
+            .iter()
+            .filter_map(|(&generation, (path, class))| {
+                class.map(|size| ((path.clone(), size), generation))
+            })
     }
 
     /// The entry a request generation was issued for, while it is pending.
     pub fn pending_path(&self, generation: Generation) -> Option<PathBuf> {
-        self.thumb_pending.get(&generation).cloned()
+        self.thumb_pending
+            .get(&generation)
+            .map(|(path, _)| path.clone())
     }
 
     /// Pending request generations, for tests that synthesize `ThumbReady`.
@@ -391,9 +418,22 @@ impl FilesState {
         height: u32,
         rgba: Vec<u8>,
     ) -> bool {
+        self.accept_shared_thumb(generation, path, key, width, height, &mut Some(rgba))
+    }
+
+    /// The first recipient consumes the buffer. Other panes bind the resident key.
+    pub(crate) fn accept_shared_thumb(
+        &mut self,
+        generation: Generation,
+        path: &Path,
+        key: ThumbKey,
+        width: u32,
+        height: u32,
+        rgba: &mut Option<Vec<u8>>,
+    ) -> bool {
         let mut wanted = false;
         self.thumb_pending
-            .retain(|pending_generation, pending_path| {
+            .retain(|pending_generation, (pending_path, _)| {
                 if pending_path.as_path() == path && *pending_generation <= generation {
                     wanted = true;
                     false
@@ -408,17 +448,27 @@ impl FilesState {
         let expected_len = (width as usize)
             .saturating_mul(height as usize)
             .saturating_mul(4);
-        if width == 0 || height == 0 || rgba.len() != expected_len {
+        if width == 0
+            || height == 0
+            || expected_len > ThumbCacheUi::MAX_DECODED_BYTES
+            || rgba.as_ref().is_some_and(|data| data.len() != expected_len)
+        {
             return false;
         }
-        let pixels = Pixels::from_rgba(width, height, rgba);
+        let mut thumbs = self.thumbs.lock().unwrap();
+        if !thumbs.contains(key) {
+            let Some(data) = rgba.take() else {
+                return false;
+            };
+            thumbs.insert(key, Pixels::from_rgba(width, height, data));
+        }
+        // Other panes can evict our keys. Compact stale path hints lazily.
+        if self.thumb_keys.len() >= ThumbCacheUi::CAPACITY {
+            self.thumb_keys.retain(|_, cached| thumbs.contains(*cached));
+        }
+        drop(thumbs);
         self.photos.record_dimensions(path, width, height);
         self.thumb_keys.insert(path.to_path_buf(), key);
-        let evicted = self.thumbs.get_mut().insert(key, pixels);
-        if !evicted.is_empty() {
-            self.thumb_keys
-                .retain(|_, cached| !evicted.contains(cached));
-        }
         true
     }
 
@@ -439,7 +489,12 @@ impl FilesState {
     /// Decoded thumbnail for an entry, if one arrived. O(1) LRU hit; never decodes on the UI thread.
     pub fn thumbnail(&self, entry: &FileEntry) -> Option<Thumbnail> {
         let key = *self.thumb_keys.get(&entry.path)?;
-        self.thumbs.borrow_mut().get(key).map(Thumbnail)
+        self.thumbs
+            .lock()
+            .unwrap()
+            .get(key, &self.thumb_viewport)
+            .cloned()
+            .map(Thumbnail)
     }
 
     /// Drops the cached path-to-thumbnail mapping for a single changed path so
@@ -890,7 +945,7 @@ impl FilesPane {
         self.refresh_listing = None;
         self.files.columns.clear();
         self.files.selection.invalidate();
-        *self.files.thumbs.get_mut() = ThumbCacheUi::default();
+        self.files.thumb_viewport = Arc::default();
         self.files.thumb_keys.clear();
         self.files.thumb_pending.clear();
         self.files.thumb_requested.clear();
@@ -1007,7 +1062,6 @@ impl FilesPane {
             self.files.thumb_class = source.files.thumb_class;
             self.files.thumb_documents = source.files.thumb_documents;
             self.files.thumb_keys = source.files.thumb_keys.clone();
-            *self.files.thumbs.get_mut() = source.files.thumbs.borrow().clone();
         }
         self.files.listing = ListingUi::Ready;
         self.files.entries_changed();
@@ -1228,17 +1282,16 @@ impl FilesPane {
         self.filter_lower.clear();
         self.omitted.clear();
         self.listing = entries;
-        // Thumbnails belong to the directory being left: drop the bytes and the
-        // path/key correlations instead of letting a closed scope stay resident.
+        // Leave shared pixels available to other panes. Forget local correlations.
         self.stream_generation = None;
         self.refresh_listing = None;
-        *self.files.thumbs.get_mut() = ThumbCacheUi::default();
+        self.files.thumb_viewport = Arc::default();
         self.files.thumb_keys.clear();
         self.files.thumb_pending.clear();
         self.files.thumb_requested.clear();
         self.files.thumb_class = None;
         self.files.thumb_cancel_needed = true;
-        self.files.visible = 0..0;
+        self.files.set_visible(0..0);
         self.files.visible_dirty = true;
         self.rebuild();
     }
@@ -1276,7 +1329,7 @@ impl FilesPane {
         self.listing.clear();
         self.entries.clear();
         self.files.grid.reset_folds();
-        self.files.visible = 0..0;
+        self.files.set_visible(0..0);
         self.files.visible_dirty = true;
         // Keep cached thumbnails across same-directory refreshes so unchanged
         // files do not flash back to generic placeholders; changed paths are
@@ -1664,7 +1717,7 @@ impl FilesPane {
                 .map(|entry| entry.path.as_path())
                 .collect();
             let had_pending = !self.files.thumb_pending.is_empty();
-            self.files.thumb_pending.retain(|generation, path| {
+            self.files.thumb_pending.retain(|generation, (path, _)| {
                 Some(*generation) == pinned || keep_paths.contains(path.as_path())
             });
             self.files
@@ -1678,7 +1731,7 @@ impl FilesPane {
         let mut wanted = Vec::new();
         let mut has_more = false;
         {
-            let thumbs = self.files.thumbs.borrow();
+            let mut thumbs = self.files.thumbs.lock().unwrap();
             for entry in &self.entries()[range] {
                 if entry.kind != EntryKind::File || !self.files.requests_thumbnail(entry) {
                     continue;
@@ -1689,7 +1742,7 @@ impl FilesPane {
                     .files
                     .thumb_keys
                     .get(&entry.path)
-                    .is_some_and(|key| thumbs.contains(*key));
+                    .is_some_and(|key| thumbs.get(*key, &self.files.thumb_viewport).is_some());
                 if cached || self.files.thumb_requested.contains(&entry.path) {
                     continue;
                 }
@@ -1836,7 +1889,7 @@ impl FilesHost for FilesPane {
 
     fn toggle_grid_section(&mut self, section: usize, dir: bool) {
         self.files.grid.toggle_section(section, dir);
-        self.files.visible = 0..0;
+        self.files.set_visible(0..0);
         self.files.visible_dirty = true;
         self.refilter();
     }
@@ -3114,6 +3167,55 @@ mod tests {
     }
 
     #[test]
+    fn shared_byte_budget_promotes_visible_hits_and_reloads_evicted_paths() {
+        let mut left = FilesState::default();
+        let mut right = FilesState::default();
+        assert!(Arc::ptr_eq(&left.thumbs, &right.thumbs));
+        let item = |i| image_entry(i, &format!("image-{i}.png"));
+        let load = |files: &mut FilesState, i: u32| {
+            let path = item(i).path;
+            let generation = Generation(u64::from(i));
+            files.note_thumb_request(generation, path.clone());
+            assert!(files.accept_thumb(
+                generation,
+                &path,
+                ThumbKey(i.into()),
+                512,
+                512,
+                vec![0; 1024 * 1024]
+            ));
+        };
+        load(&mut left, 0);
+        assert!(
+            left.plan_thumb_paths([item(0).path.as_path()], 1)
+                .is_empty()
+        );
+        load(&mut left, 1);
+        for i in 2..64 {
+            load(&mut right, i);
+        }
+        load(&mut right, 64);
+        assert_eq!(right.thumbs.lock().unwrap().len(), 64);
+        assert!(left.thumbs.lock().unwrap().contains(ThumbKey(0)));
+        assert!(left.thumbnail(&item(1)).is_none());
+        let path = item(1).path;
+        assert_eq!(
+            left.plan_thumb_paths([path.as_path()], 1),
+            vec![path.clone()]
+        );
+        assert!(left.plan_thumb_paths([path.as_path()], 1).is_empty());
+        load(&mut left, 1);
+        assert!(left.thumbnail(&item(1)).is_some());
+        load(&mut right, 1);
+        assert_eq!(right.thumbs.lock().unwrap().len(), 64);
+        assert!(right.thumbnail(&item(3)).is_some());
+        // After scrolling, the old viewport no longer protects key 0.
+        left.set_visible(2..3);
+        load(&mut right, 65);
+        assert!(left.thumbnail(&item(0)).is_none());
+    }
+
+    #[test]
     fn scrolling_evicts_only_the_oldest_thumbnail_and_its_path() {
         let mut files = FilesState::default();
         let total = (ThumbCacheUi::CAPACITY + 64) as u32;
@@ -3130,7 +3232,7 @@ mod tests {
             assert!(files.thumbnail(&item).is_some());
             let expected = (i as usize + 1).min(ThumbCacheUi::CAPACITY);
             assert_eq!(files.thumb_keys.len(), expected);
-            assert_eq!(files.thumbs.borrow().len(), expected);
+            assert_eq!(files.thumbs.lock().unwrap().len(), expected);
         }
         assert!(files.thumbnail(&image_entry(0, "image-0.png")).is_none());
         assert!(

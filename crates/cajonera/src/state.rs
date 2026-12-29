@@ -250,47 +250,63 @@ impl ClipboardState {
 ///
 /// Storing `Pixels` directly avoids decoding PNGs on the UI thread during `view()`
 /// and avoids keeping duplicate encoded + decoded copies in memory.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct ThumbCacheUi {
     map: HashMap<ThumbKey, ThumbCacheEntry>,
     total_bytes: usize,
     tick: u64,
 }
 
-#[derive(Clone)]
 struct ThumbCacheEntry {
     pixels: Pixels,
     bytes: usize,
     last_used: u64,
+    // A viewport change or suspension releases this preference without pinning bytes.
+    viewport: std::sync::Weak<()>,
 }
 
 impl ThumbCacheUi {
-    /// Maximum number of decoded thumbnails kept in memory per pane.
-    /// Sized to hold several full icon-grid viewports without thrashing on scroll.
+    /// One budget across all windows, tabs and panes. Bound tiny entries too.
     pub(crate) const CAPACITY: usize = 512;
-    /// Maximum decoded RGBA bytes kept in memory per pane (48 MiB).
-    pub(crate) const MAX_DECODED_BYTES: usize = 48 * 1024 * 1024;
+    pub(crate) const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
 
-    /// Inserts decoded `pixels` and returns any least-recently-used keys evicted
-    /// to stay within [`Self::CAPACITY`] and [`Self::MAX_DECODED_BYTES`].
-    pub fn insert(&mut self, key: ThumbKey, pixels: Pixels) -> Vec<ThumbKey> {
+    pub(crate) fn shared() -> Arc<Mutex<Self>> {
+        #[cfg(not(test))]
+        {
+            static CACHE: std::sync::LazyLock<Arc<Mutex<ThumbCacheUi>>> =
+                std::sync::LazyLock::new(Default::default);
+            Arc::clone(&CACHE)
+        }
+        // Independent test scenes use overlapping synthetic keys.
+        #[cfg(test)]
+        {
+            thread_local! {
+                static CACHE: Arc<Mutex<ThumbCacheUi>> = Default::default();
+            }
+            CACHE.with(Arc::clone)
+        }
+    }
+
+    /// Keep the original Rune image identity when workers deliver the same key.
+    pub fn insert(&mut self, key: ThumbKey, pixels: Pixels) {
         let (w, h) = pixels.size();
         let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        if bytes > Self::MAX_DECODED_BYTES || self.contains(key) {
+            return;
+        }
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
-        if let Some(prev) = self.map.insert(
+        self.map.insert(
             key,
             ThumbCacheEntry {
                 pixels,
                 bytes,
                 last_used: tick,
+                viewport: Default::default(),
             },
-        ) {
-            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes);
-        }
+        );
         self.total_bytes = self.total_bytes.saturating_add(bytes);
 
-        let mut evicted = Vec::new();
         while self.map.len() > 1
             && (self.map.len() > Self::CAPACITY || self.total_bytes > Self::MAX_DECODED_BYTES)
         {
@@ -298,27 +314,26 @@ impl ThumbCacheUi {
                 .map
                 .iter()
                 .filter(|&(&k, _)| k != key)
-                .min_by_key(|(_, entry)| entry.last_used)
+                .min_by_key(|(_, entry)| (entry.viewport.strong_count() > 0, entry.last_used))
             else {
                 break;
             };
             if let Some(removed) = self.map.remove(&victim_key) {
                 self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
-                evicted.push(victim_key);
             }
         }
-        evicted
     }
 
-    /// Looks up `key`, promoting it as most-recently-used.
-    pub fn get(&mut self, key: ThumbKey) -> Option<Pixels> {
+    /// Draws and visible scans promote a hit, even when Rune reuses a mounted row.
+    /// If all candidates are visible, ordinary LRU still enforces the hard cap.
+    pub fn get(&mut self, key: ThumbKey, viewport: &Arc<()>) -> Option<&Pixels> {
         let entry = self.map.get_mut(&key)?;
         self.tick = self.tick.wrapping_add(1);
         entry.last_used = self.tick;
-        Some(entry.pixels.clone())
+        entry.viewport = Arc::downgrade(viewport);
+        Some(&entry.pixels)
     }
 
-    /// Whether `key` is currently cached without updating its LRU recency.
     pub fn contains(&self, key: ThumbKey) -> bool {
         self.map.contains_key(&key)
     }

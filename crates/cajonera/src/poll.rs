@@ -958,13 +958,24 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             // The result carries the request generation, not the path: route it
             // back to the entry that asked for it (a path may be pending in more
             // than one pane, so deliver to every pane that wants it).
+            let mut buffer = Some(rgba);
+            let mut delivered = false;
             for files in state.files.values_mut() {
                 if let Some(path) = files.files().pending_path(generation) {
-                    return files
-                        .files_mut()
-                        .accept_thumb(generation, &path, key, width, height, rgba);
+                    delivered |= files.files_mut().accept_shared_thumb(
+                        generation,
+                        &path,
+                        key,
+                        width,
+                        height,
+                        &mut buffer,
+                    );
                 }
             }
+            if delivered {
+                return true;
+            }
+            let Some(rgba) = buffer else { return false };
             if state.drawer.expects_thumb(generation) {
                 return state.drawer.accept_thumb(generation, width, height, rgba);
             }
@@ -1132,8 +1143,9 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
         })
         .flatten();
     let panes = state.visible_panes();
-    let mut queued = false;
-    for pane in panes {
+    let mut batches = Vec::new();
+    let mut cancel = false;
+    for &pane in &panes {
         let pinned = (Some(pane) == active_pane)
             .then_some(inspector_pending)
             .flatten();
@@ -1156,30 +1168,55 @@ fn request_visible_thumbnails(state: &mut AppState, tx: &mut Tx) -> bool {
             }
             None => continue,
         };
-        if cancel_stale {
-            let floor = state.generations.next();
-            state.send(Command::CancelThumbsBefore { generation: floor });
-            state.drawer.thumbs_cancelled();
-            state.clean.duplicates.thumbs_cancelled();
+        cancel |= cancel_stale;
+        if !wanted.is_empty() {
+            batches.push((pane, class, wanted));
         }
-        if wanted.is_empty() {
-            continue;
+    }
+    // A split may join a request from a previous frame. The worker drops
+    // queued duplicates, so all subscribers must share the original generation.
+    let mut requests = std::collections::HashMap::new();
+    if panes.len() > 1 && (cancel || !batches.is_empty()) {
+        for pane in &panes {
+            if let Some(files) = state.files.get(pane) {
+                requests.extend(files.files().pending_visible_thumbs());
+            }
         }
+    }
+    // Cancellation is global. Preserve requests still needed by another pane.
+    if cancel && requests.is_empty() {
+        let floor = state.generations.next();
+        state.send(Command::CancelThumbsBefore { generation: floor });
+        state.drawer.thumbs_cancelled();
+        state.clean.duplicates.thumbs_cancelled();
+    }
+    let mut queued = false;
+    for (pane, class, wanted) in batches {
         // Push in reverse so ThumbQueue's LIFO visible pop decodes top-of-viewport
         // entries first while newer scrolls still preempt older ones.
         for source in wanted.into_iter().rev() {
-            let generation = state.generations.next();
+            let mut enqueue = || {
+                queued = true;
+                let generation = state.generations.next();
+                state.send(Command::ThumbPath {
+                    source: source.clone(),
+                    class,
+                    generation,
+                });
+                generation
+            };
+            let generation = if panes.len() == 1 {
+                enqueue()
+            } else {
+                *requests
+                    .entry((source.clone(), class))
+                    .or_insert_with(enqueue)
+            };
             if let Some(files) = state.files.get_mut(&pane) {
                 files
                     .files_mut()
-                    .note_thumb_request(generation, source.clone());
+                    .track_thumb_request(generation, source, Some(class));
             }
-            state.send(Command::ThumbPath {
-                source,
-                class,
-                generation,
-            });
-            queued = true;
         }
     }
     queued
@@ -2200,6 +2237,53 @@ mod tests {
                 .is_some(),
             "decoded thumbnail is ready for search_hit_row"
         );
+    }
+
+    #[test]
+    fn split_panes_share_a_request_and_suspending_one_preserves_the_other() {
+        for delayed in [false, true] {
+            let mut state = state_with_pane();
+            assert!(state.split_pane(cajonera_core::SplitAxis::Horizontal));
+            let panes = state.visible_panes();
+            assert_eq!(panes.len(), 2);
+            let entry = image_entry(0, "shared.png");
+            for pane in &panes {
+                if delayed && *pane == panes[1] {
+                    assert!(request_visible_thumbnails(&mut state, &mut Tx::default()));
+                }
+                let files = state.files.get_mut(pane).unwrap();
+                files.set_entries(vec![entry.clone()]);
+                files.files_mut().set_visible(0..1);
+            }
+            assert_eq!(
+                request_visible_thumbnails(&mut state, &mut Tx::default()),
+                !delayed
+            );
+            let pending = state.files[&panes[0]].files().pending_generations();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(
+                pending,
+                state.files[&panes[1]].files().pending_generations()
+            );
+            assert!(apply_event(
+                &mut state,
+                UiEvent::ThumbReady {
+                    generation: pending[0],
+                    key: cajonera_core::ThumbKey(42),
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0; 4],
+                    size: 1,
+                }
+            ));
+            for pane in &panes {
+                let files = state.files[pane].files();
+                assert!(files.pending_generations().is_empty());
+                assert!(files.thumbnail(&entry).is_some());
+            }
+            state.files.get_mut(&panes[0]).unwrap().suspend();
+            assert!(state.files[&panes[1]].files().thumbnail(&entry).is_some());
+        }
     }
 
     #[test]
