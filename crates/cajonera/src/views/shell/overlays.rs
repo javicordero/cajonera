@@ -1991,10 +1991,11 @@ fn toast_card(index: usize, toast: &ToastView, appearance: theme::Appearance) ->
         .label(toast.message.clone())
         .child(glyph(icon, 16.0, ink.ink()))
         .child(
+            // Messages carry paths: a word wider than the card has to break.
             txt(toast.message.clone(), TYPE_BODY, p.text_primary.ink())
                 .min_w(0.0)
                 .shrink()
-                .wrap(),
+                .wrap_anywhere(),
         )
         .children(toast.undo.map(|step| undo::toast_button(step, appearance)))
         .children(toast.action.map(|action| {

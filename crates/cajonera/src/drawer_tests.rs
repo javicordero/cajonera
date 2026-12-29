@@ -328,6 +328,23 @@ fn a_toast_never_covers_the_drawer_and_can_be_closed() {
             click(rt, "toast/close/0");
         }
 
+        // A path is one long word: it breaks instead of running under the button.
+        rt.update(|s, _| {
+            s.push_toast(
+                ToastLevel::Warning,
+                format!("C:\\{}", "folder\\".repeat(20)),
+            )
+        });
+        rest(rt);
+        let (card, close) = (rect(rt, "toast/0"), rect(rt, "toast/close/0"));
+        assert!(card[2] <= 360.5 && card[3] > 60.0, "it wraps: {card:?}");
+        assert!(
+            close[0] + close[2] <= card[0] + card[2],
+            "{close:?} {card:?}"
+        );
+        click(rt, "toast/close/0");
+        assert!(rt.state.shell.overlays.toasts.is_empty());
+
         // Each one leaves at its own time.
         rt.update(|s, _| {
             s.push_toast(ToastLevel::Success, "short");
