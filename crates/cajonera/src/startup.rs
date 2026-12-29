@@ -152,7 +152,7 @@ pub fn start(s: &mut AppState) {
             home,
             paths,
             wake,
-            std::env::args_os().nth(1).and_then(parse_requested_folder),
+            requested_folder_from_args(std::env::args_os()),
         )
     }) {
         Ok(job) => s.launch = Some(job),
@@ -186,8 +186,20 @@ pub fn load_fixture(s: &AppState) -> Launch {
     load(s.home.clone(), s.paths.clone(), None, None).unwrap()
 }
 
-// %f / %1 supplies one absolute local path (or a file:// URI). Leave Rune flags
-// and the real home alone.
+// %f / %1 supplies one absolute local path (or a file:// URI). Skip macOS
+// LaunchServices -psn_* arguments and leave Rune flags alone.
+fn requested_folder_from_args(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Option<PathBuf> {
+    for arg in args.into_iter().skip(1) {
+        if arg.to_str().is_some_and(|raw| raw.starts_with("-psn_")) {
+            continue;
+        }
+        return parse_requested_folder(arg);
+    }
+    None
+}
+
 fn parse_requested_folder(arg: std::ffi::OsString) -> Option<PathBuf> {
     let path = if let Some(raw) = arg.to_str() {
         if raw.starts_with('-') {
@@ -377,5 +389,34 @@ mod tests {
                 assert_eq!(workspace.tabs().len(), if restored { 2 } else { 1 });
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn requested_folder_decodes_file_uri_and_skips_macos_psn() {
+        use std::ffi::OsString;
+        assert_eq!(
+            requested_folder_from_args([
+                OsString::from("cajonera"),
+                OsString::from("-psn_0_123456"),
+                OsString::from("file:///Users/demo/M%C3%BAsica%202026"),
+            ]),
+            Some(PathBuf::from("/Users/demo/Música 2026"))
+        );
+        assert_eq!(
+            requested_folder_from_args([
+                OsString::from("cajonera"),
+                OsString::from("file://localhost/tmp/Folder%20A"),
+            ]),
+            Some(PathBuf::from("/tmp/Folder A"))
+        );
+        assert_eq!(
+            requested_folder_from_args([
+                OsString::from("cajonera"),
+                OsString::from("--scene"),
+                OsString::from("/tmp/ignored"),
+            ]),
+            None
+        );
     }
 }

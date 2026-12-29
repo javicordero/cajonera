@@ -35,7 +35,19 @@ cat > "$contents/Info.plist" <<PLIST
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>NSAppleEventsUsageDescription</key><string>Cajonera asks Finder to show the Trash when you select it in the sidebar.</string>
+<key>CFBundleDocumentTypes</key>
+<array>
+  <dict>
+    <key>CFBundleTypeName</key><string>Folder</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key>
+    <array>
+      <string>public.folder</string>
+    </array>
+  </dict>
+</array>
+<key>NSAppleEventsUsageDescription</key><string>Cajonera asks Finder to show items or Trash when requested.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
