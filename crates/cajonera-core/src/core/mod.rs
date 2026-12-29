@@ -445,6 +445,10 @@ impl Dispatcher {
             Command::OpenPath { path } => ops::open_with_default(&self.shared, path),
             #[cfg(target_os = "macos")]
             Command::Finder { reveal } => ops::finder(&self.shared, reveal),
+            #[cfg(target_os = "macos")]
+            Command::OpenFullDiskAccessSettings => {
+                ops::open_full_disk_access_settings(&self.shared)
+            }
             Command::RegisterOpRoots { id, roots } => {
                 if let Some(watcher) = &self.watcher {
                     // Best effort: a full watcher queue retries on the next progress

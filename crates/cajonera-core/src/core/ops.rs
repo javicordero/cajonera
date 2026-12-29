@@ -207,6 +207,14 @@ pub(crate) fn finder(shared: &Arc<Shared>, reveal: Option<PathBuf>) {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) fn open_full_disk_access_settings(shared: &Arc<Shared>) {
+    const URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+    launch(shared, "System Settings".into(), |_| {
+        run_finder(std::process::Command::new("/usr/bin/open").arg(URL))
+    });
+}
+
+#[cfg(target_os = "macos")]
 fn run_finder(command: &mut std::process::Command) -> std::io::Result<()> {
     let output = command.output()?;
     if output.status.success() {

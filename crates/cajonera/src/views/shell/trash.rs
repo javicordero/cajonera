@@ -22,6 +22,7 @@ pub struct Trash {
     items: Vec<Entry>,
     job: Option<Reply<Result<Vec<Entry>, String>>>,
     error: Option<String>,
+    permission_denied: bool,
     mutating: bool,
 }
 
@@ -36,6 +37,7 @@ impl Default for Trash {
             items: Vec::new(),
             job: None,
             error: None,
+            permission_denied: false,
             mutating: false,
         }
     }
@@ -117,6 +119,13 @@ pub(super) fn open_in_finder(s: &mut AppState) {
     let _ = s;
 }
 
+fn open_full_disk_access_settings(s: &mut AppState) {
+    #[cfg(target_os = "macos")]
+    s.send(cajonera_core::Command::OpenFullDiskAccessSettings);
+    #[cfg(not(target_os = "macos"))]
+    let _ = s;
+}
+
 pub(super) fn request_delete(s: &mut AppState, index: usize) {
     if index < s.trash.items.len() && s.trash.job.is_none() {
         s.trash.selected = Some(index);
@@ -193,6 +202,7 @@ fn start(s: &mut AppState, action: Action) {
     trash.selected = None;
     trash.confirm = None;
     trash.error = None;
+    trash.permission_denied = false;
     trash.mutating = !matches!(action, Action::List);
     match rune::task::spawn_reply("native-trash", s.wake.clone(), move || {
         match action {
@@ -235,9 +245,10 @@ pub fn poll(s: &mut AppState) -> bool {
             }
         }
         Err(error) => {
+            let is_perm_denied = error == bin::PERMISSION_DENIED;
             let error = if error == bin::CHANGED {
                 t("trash.changed")
-            } else if error == bin::PERMISSION_DENIED {
+            } else if is_perm_denied {
                 if i18n::current() == i18n::Locale::Es {
                     "macOS impide leer ~/.Trash sin «Acceso total al disco». Concédelo en Ajustes del Sistema → Privacidad y seguridad → Acceso total al disco, o ábrela en Finder.".to_owned()
                 } else {
@@ -247,6 +258,7 @@ pub fn poll(s: &mut AppState) -> bool {
                 error
             };
             if s.trash.open {
+                s.trash.permission_denied = is_perm_denied;
                 s.trash.error = Some(error);
             } else {
                 s.push_toast(ToastLevel::Error, error);
@@ -474,7 +486,20 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     }
 
     if let Some(error) = &trash.error {
-        let mut actions = row().gap(8.0).center_y().child(
+        let mut actions = row().gap(8.0).center_y();
+        if cfg!(target_os = "macos") && trash.permission_denied {
+            let label = if i18n::current() == i18n::Locale::Es {
+                "Abrir ajustes de privacidad"
+            } else {
+                "Open Privacy Settings"
+            };
+            actions = actions.child(
+                look.button(label, true)
+                    .on_press(|s: &mut AppState| open_full_disk_access_settings(s))
+                    .key("trash/open-privacy-settings"),
+            );
+        }
+        actions = actions.child(
             look.button(&t("common.retry"), false)
                 .on_press(|s: &mut AppState| start(s, Action::List))
                 .key("trash/retry"),
