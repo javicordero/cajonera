@@ -70,6 +70,7 @@
   </tr>
 </table>
 
+- **Home page**: a new tab opens your pinned files and folders, favorites, layouts, recent items and disks, with a field to jump to any folder.
 - **Search by category**: no index, with thumbnails and keyboard navigation; current folder or subfolders.
 - **Web bookmarks**: keep links in collections next to your folders.
 - **Connected devices**: send files with KDE Connect and browse paired SFTP devices when available.

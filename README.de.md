@@ -70,6 +70,7 @@
   </tr>
 </table>
 
+- **Startseite**: Ein neuer Tab zeigt angeheftete Dateien und Ordner, Favoriten, Layouts, zuletzt verwendete Elemente und Laufwerke, mit einem Feld, um zu jedem Ordner zu springen.
 - **Suche nach Kategorien**: ohne Index, mit Miniaturansichten und Tastaturnavigation; aktueller Ordner oder Unterordner.
 - **Web-Lesezeichen**: Bewahren Sie Links in Sammlungen neben Ihren Ordnern auf.
 - **Verbundene Geräte**: Senden Sie Dateien mit KDE Connect und durchsuchen Sie gekoppelte SFTP-Geräte, sofern verfügbar.

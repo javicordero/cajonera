@@ -70,6 +70,7 @@
   </tr>
 </table>
 
+- **Início**: uma nova aba mostra arquivos e pastas fixados, favoritos, layouts, itens recentes e discos, com um campo para ir a qualquer pasta.
 - **Pesquisa por categoria**: sem índice, com miniaturas e navegação pelo teclado; pasta atual ou subpastas.
 - **Marcadores da web**: guarde links em coleções ao lado das suas pastas.
 - **Dispositivos conectados**: envie arquivos com o KDE Connect e navegue por dispositivos SFTP pareados quando disponíveis.

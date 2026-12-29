@@ -70,6 +70,7 @@
   </tr>
 </table>
 
+- **Pagina iniziale**: una nuova scheda mostra file e cartelle fissati, preferiti, layout, elementi recenti e dischi, con un campo per andare a qualsiasi cartella.
 - **Ricerca per categoria**: senza indice, con miniature e navigazione da tastiera; cartella corrente o sottocartelle.
 - **Segnalibri web**: conserva i link in raccolte accanto alle tue cartelle.
 - **Dispositivi connessi**: invia file con KDE Connect e sfoglia i dispositivi SFTP associati, quando disponibili.

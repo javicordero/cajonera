@@ -70,6 +70,7 @@
   </tr>
 </table>
 
+- **Accueil** : un nouvel onglet affiche vos fichiers et dossiers épinglés, favoris, dispositions, éléments récents et disques, avec un champ pour aller à n’importe quel dossier.
 - **Recherche par catégorie** : sans index, avec miniatures et navigation au clavier ; dossier actuel ou sous-dossiers.
 - **Marque-pages web** : gardez des liens en collections à côté de vos dossiers.
 - **Appareils connectés** : envoyez des fichiers avec KDE Connect et parcourez les appareils SFTP associés lorsqu’ils sont disponibles.

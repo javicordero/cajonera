@@ -70,6 +70,7 @@
   </tr>
 </table>
 
+- **Inicio**: una pestaña nueva abre lo que hayas fijado, tus favoritos, distribuciones, recientes y discos, con un campo para ir a cualquier carpeta.
 - **Búsqueda por categorías**: sin índice, con miniaturas y teclado; busca en la carpeta o en sus subcarpetas.
 - **Marcadores web**: guarda enlaces en colecciones junto a tus carpetas.
 - **Dispositivos conectados**: envía archivos con KDE Connect y explora dispositivos SFTP vinculados cuando estén disponibles.

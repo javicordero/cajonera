@@ -101,7 +101,7 @@ CARGO_TARGET_DIR=~/.cache/cajonera-wsl-target cargo test -p cajonera-core
 
 ## Headless Rune runs
 
-Rune's headless flags need its `tooling` feature, in debug and release builds alike (it is not on by default). Without it the binary ignores them and opens a real window. They render with the real layout engine on a virtual clock, with no display server. The deterministic scenes are `empty`, `files`, `large` (10,000 entries), `error` and `files-light`:
+Rune's headless flags need its `tooling` feature, in debug and release builds alike (it is not on by default). Without it the binary ignores them and opens a real window. They render with the real layout engine on a virtual clock, with no display server. The deterministic scenes are `empty`, `files`, `large` (10,000 entries), `error`, `files-light` and `home` (`--list-scenes` names them all):
 
 ```sh
 # List the scenes

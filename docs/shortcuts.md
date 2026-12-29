@@ -14,7 +14,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 **Implemented**
 
-- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
+- Global: `Ctrl+B` sidebar, `Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Alt+W` reopen closed tab, `Ctrl+L` edit location, `Ctrl+F` focus search, `Ctrl+Shift+F` recursive search scope, `Ctrl+H` hidden files, `F4` terminal, `Ctrl+Tab` / `Ctrl+Shift+Tab` next/previous tab, `Ctrl+1`…`Ctrl+8` tab N, `Ctrl+9` last tab, `Alt+Left` / `Alt+Right` / `Alt+Up` back/forward/up, `F5` / `Ctrl+R` reload, `Alt+Home` home folder, `Alt+Shift+Home` home page, `F1` shortcuts, `Ctrl+,` settings, `F3` split, `Shift+F3` orientation, `F11` preview, `Alt+1`…`Alt+4` focus pane, `Alt+Shift+Right` / `Alt+Shift+Down` split right/down, `Alt+Shift+W` close pane, `Alt+Shift+U` / `V` / `H` / `T` / `C` single, dual vertical, dual horizontal, three-pane and quad layouts.
 - `Escape`: closes the topmost transient UI in this order: task center, context menu, dialog, toolbar overflow, breadcrumb overflow, path edit, search query; otherwise it releases focus.
 - Path field: `Enter` navigates, `Escape` cancels, `Backspace` edits.
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
@@ -66,6 +66,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Forward | `Alt+Right` | mouse button 9 | `l` | v1 | Per pane. |
 | Up | `Alt+Up` | `Backspace` (outside text fields) | `-` | v1 | `Backspace` is an alternative only in the file view. |
 | Home folder | `Alt+Home` | — | `~` | v1 | |
+| Home page | `Alt+Shift+Home` | — | — | v1 | In the active pane. |
 | Reload | `F5` | `Ctrl+R` | — | v1 | Rescans the pane. |
 | Search in folder | `Ctrl+F` | — | `/` | v1 | Opens the search bar. |
 | Search incl. subfolders | `Ctrl+Shift+F` | — | — | v1 | Opens search with recursion on; toggles scope when the search bar is open. |
@@ -85,7 +86,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 
 | Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
 |---|---|---|---|---|---|
-| New tab | `Ctrl+T` | `+` button | `t` | v1 | Opens the active pane's location. |
+| New tab | `Ctrl+T` | `+` button | `t` | v1 | Opens the home page, or what Settings → General says. |
 | Close tab | `Ctrl+W` | middle-click tab | `q` | v1 | Closing the last tab closes the window. |
 | Next tab | `Ctrl+Tab` | `Ctrl+PageDown` | `J` | v1 | Wheel over the tab bar scrolls the strip, it does not switch tabs. |
 | Previous tab | `Ctrl+Shift+Tab` | `Ctrl+PageUp` | `K` | v1 | |
@@ -190,7 +191,24 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Path bar: cancel | `Esc` | — | — | fixed | Returns to breadcrumbs. |
 | Path bar: completion | `Tab` / `↓` | — | — | fixed | |
 
-## 8. Trash view
+## 8. Home page
+
+| Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
+|---|---|---|---|---|---|
+| Focus the search field | `Ctrl+F` | `Ctrl+Shift+F` | `/` | v1 | |
+| Choose a result | `↑` / `↓` | — | — | fixed | While the field has text. |
+| Open the result | `Enter` | click | — | fixed | |
+| Complete a folder | `→` | — | — | fixed | At the end of the text. |
+| Clear the text | `Esc` | clear button | — | fixed | |
+| Move between items | arrows | `Tab` | — | fixed | |
+| Open an item | `Enter` / `Space` | click | — | fixed | |
+| Open in a new tab | `Ctrl`+click | middle click | — | fixed | Also in the context menu. |
+| Move a pin | `Ctrl+←` / `Ctrl+→` | drag | — | fixed | |
+| Unpin | `Delete` | context menu | — | fixed | Never deletes the file. |
+
+Paste, new file, new folder and terminal need a folder: on the home page their shortcuts only say so.
+
+## 9. Trash view
 
 | Action | Default | Alternative | Vim-style (later preset) | Rebindable | Notes |
 |---|---|---|---|---|---|
@@ -199,7 +217,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Empty Trash | `Ctrl+Shift+Delete` | toolbar button | `:empty` | v1 | Confirmation required. |
 | Select all | `Ctrl+A` | — | `V` | fixed | Copy and cut are disabled in the Trash view. |
 
-## 9. Mouse gestures
+## 10. Mouse gestures
 
 | Gesture | Where | Action |
 |---|---|---|
@@ -228,14 +246,14 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Hover on folder during drag | folder row / cascade panel | Opens a cascade panel of its subfolders after ~75 ms (spring-loaded); dropping there moves (`Ctrl`/`Cmd` copies) into it. |
 | Hover on tab during a file drag | inactive tab | Activates the tab after 600 ms and the drag goes on. Leaving, releasing or `Esc` before that cancels it; releasing on a tab moves nothing. |
 
-## 10. Reserved and unbound
+## 11. Reserved and unbound
 
 - Reserved for later features: `F7`–`F10`, `F12`, `Alt+3`–`Alt+9`.
 - `F11` is the preview panel (not fullscreen); fullscreen is later.
 - `Alt+F4` closes the window (OS convention, not app-defined).
 - Text editing keys (`Home`, `End`, `Ctrl+←`, `Ctrl+Backspace`, select-all in fields, etc.) are fixed platform conventions and are never overridden by file-view bindings while a text field has focus.
 
-## 11. Proposed Vim-style preset (later, not v1)
+## 12. Proposed Vim-style preset (later, not v1)
 
 For planning only: `j/k` move, `h/l` back/forward, `Enter` open, `gg/G` first/last, `v` toggle selection, `V` select all, `y` copy, `x` cut, `p` paste, `dd` trash, `D` permanent delete, `r` rename, `/` search, `n/N` next/prev result (once result stepping exists), `t` new tab, `q` close tab, `J/K` next/prev tab, `1..9` tabs, `Ctrl+W h/l` pane focus, `u` undo, `Y` copy paths, `:` command line (command palette is later). The preset will be reviewed against the default map before implementation.
 

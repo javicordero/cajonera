@@ -312,10 +312,13 @@ pub struct DirectoryModel {
 // crates/cajonera-core/src/model.rs (continued)
 #[derive(Clone, Debug)]
 pub struct NavigationState {
-    pub current: PathBuf,
-    pub back: Vec<PathBuf>,
-    pub forward: Vec<PathBuf>,
+    pub current: Location,
+    pub back: Vec<Location>,
+    pub forward: Vec<Location>,
 }
+
+// crates/cajonera-core/src/nav/location.rs
+pub enum Location { Home, Folder(PathBuf) }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ViewMode { Details, List, Icons }
@@ -346,6 +349,8 @@ pub struct TabState {
     pub active_pane: PaneId,
 }
 ```
+
+The home page has no path, so it is a variant and not a made-up one: code that lists, watches, pastes or creates asks for a folder with `Location::folder()` and handles its absence. A pane on `Location::Home` has no listing or watcher.
 
 Selection is deliberately **not** in core. Rune's `TableState`/`TreeModel` own selection in the UI, and the icons view has its own selection set; core receives concrete paths for operations. `PaneState.cursor` preserves the keyboard cursor across refreshes.
 
@@ -790,7 +795,7 @@ Before an operation, its destination roots are registered with the `OpId`. Watch
 |---|---|
 | Config | `$XDG_CONFIG_HOME/cajonera/config.toml` (default `~/.config/cajonera/`) |
 | Cache | `$XDG_CACHE_HOME/cajonera/` (thumbnails, icon cache manifests) |
-| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `folder-views.json`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, logs) |
+| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `folder-views.json`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, `recent-files.json`, logs) |
 | Data | `$XDG_DATA_HOME/cajonera/` (reserved; no database in v1) |
 
 `directories`/`xdg` provide these paths on Linux; `platform` maps them on Windows later.

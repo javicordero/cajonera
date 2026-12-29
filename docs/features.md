@@ -30,7 +30,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files and search defaults; asynchronous atomic save. |
 | Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu). Open-with submenu (including setting the default app) and the confirmed default-file-manager action in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
 | Accessibility (12) | **Partial** | Roles, labels and focus rings are set in the views; no target-hardware audit has been done. |
-| i18n | **Partial** | 939 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
+| i18n | **Partial** | 982 keys in ten languages (en, es, fr, de, it, pt-BR, zh-CN, zh-TW, ja, ko) with parity; startup negotiates CAJONERA_LANG → setting → system locale → English. Settings switches between them. The eight newest translations are pending native review. |
 
 ---
 
@@ -39,7 +39,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Term | Meaning |
 |---|---|
 | **Entry** | A file, folder, symlink, or other directory item. |
-| **Location** | An absolute local filesystem path. v1 has no remote locations. |
+| **Location** | What a pane shows: the home page (§1.7) or an absolute filesystem path. |
 | **Pane** | An independent browser view with its own location, history, view mode, and selection. |
 | **Tab** | A container holding one pane, or two panes in a split. |
 | **Active pane** | The pane that receives keyboard input. |
@@ -123,12 +123,13 @@ Each pane has its own path bar.
 - Back after navigating restores the prior folder and the prior selection.
 - Up at `/` is disabled.
 - History is per pane and does not leak between split panes.
+- The home page (§1.7) is an entry like any folder: Back and Forward cross between it and folders.
 - Navigating forward after going back truncates the forward stack.
 
 ### 1.4 Tabs
 
 - Tab bar at the top of the window; one tab bar per window. Each tab holds a pane or a split of two panes.
-- New tab (`Ctrl+T`) opens the active pane's current location and becomes active. Middle-click on a folder or sidebar entry opens it in a new tab. `Ctrl+Enter` on a selected folder opens it in a new tab.
+- New tab (`Ctrl+T` or `+`) opens the home page (§1.7) and becomes active; `home.new_tab` (§10) makes it open the current folder or a chosen one instead. "Duplicate tab" always copies the location. Middle-click on a folder or sidebar entry opens it in a new tab. `Ctrl+Enter` on a selected folder opens it in a new tab.
 - Tab title = folder name of the active pane (full path as tooltip); a running job in that tab shows a small progress dot.
 - Close (`Ctrl+W` or close button, middle-click): closes the tab. Closing the last tab closes the window. Closing a tab never cancels a running job: jobs continue in the queue and the window keeps showing progress.
 - Reopen closed tab (`Ctrl+Alt+W` or tab context menu): restores the most recently closed tab at its former position with its panes, split ratios, paths and view modes. Keeps up to 20 closed tabs in memory for the session (covering single close, close others and close to the right). Missing folders fall back the same way as session restore; the context menu entry is disabled when the history is empty.
@@ -162,6 +163,35 @@ Each pane has its own path bar.
 ### 1.6 Open folder in new tab
 
 Available from: folder context menu, `Ctrl+Enter` on a folder, middle-click on a folder, middle-click on sidebar places, and drop target tabs. The new tab opens adjacent to the source tab and is activated. "Open in new window" is later.
+
+### 1.7 Home page
+
+The home page gathers what the user goes back to. It is a location of its own (`Location::Home`), not a folder: each pane can show it, with a folder in the pane beside it, and it has no path that a file operation could receive. It opens with a new tab, with `Alt+Shift+Home`, and with Back and Forward. `Alt+Home` still opens the home folder.
+
+**Search field.** Always first, focused when the page opens. While it has text, results take the place of the blocks: a typed path, folder completions, known items by name, and a search of the home folder last. `↑`/`↓` choose, `Enter` opens, `→` at the end completes a folder and `Esc` clears the text. A typed path is looked up in a worker; one that does not exist shows an error under the field and stays there.
+
+**Blocks**, in the default order. Empty ones are not drawn:
+
+1. **Pinned:** files and folders the user pins, in their own order. Separate from Favorites, which only takes folders. Pin with "Pin to Home" in the context menu of files, folders and sidebar rows, or by dragging them onto the page. Drag a pin to move it.
+2. **Favorites:** the sidebar's list.
+3. **Continue:** saved layouts.
+4. **Recent:** recent folders and the last 12 files opened from Cajonera.
+5. **Disks and Network:** volumes with their free space, and network places.
+6. **Tags and Bookmarks:** tags and web bookmarks.
+
+Each block's menu moves it up or down or hides it. "Customize Home" at the end of the page, or a right-click on its background, lists every block to show it again. Before anything is pinned or opened, the page explains how to fill it.
+
+**Rules**
+
+- Dropping on the page only pins. It never moves or copies files.
+- Paste, new file, new folder, terminal, sorting, view modes and search in folder need a folder: their buttons are disabled, and their shortcuts say so.
+- The page is drawn from memory. A worker checks which items still exist, reads only the entry itself (so nothing kept in the cloud is downloaded) and skips network and automounted paths. A missing pin stays, dimmed and marked "Not available"; missing recent items are hidden.
+- Recent files are kept only on this computer, in `recent-files.json` in the state directory. They can be cleared from the block's menu and from Settings, and removed one by one. Hiding the Recent block stops recording them.
+
+**Acceptance criteria**
+- With a split, one pane shows the home page while the other lists a folder.
+- A disconnected drive or a deleted file does not delay the page.
+- The page is fully usable with the keyboard, and every item has a role and a name.
 
 ---
 
@@ -724,7 +754,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 ## 8. Tabs and panes (interaction summary)
 
 - Tabs: window-level strip; split: per tab.
-- Drag a tab to reorder; middle-click closes; `+` button opens a tab at the active pane's location.
+- Drag a tab to reorder; middle-click closes; `+` button opens the home page (§1.4).
 - Keyboard: Ctrl+T/W/Tab/Shift+Tab/1..9; F3 split; Alt+1/2 pane focus; F6 cycles focus regions (path bar → sidebar → view → other pane → status).
 - Clicking a pane focuses it; the split divider and pane borders are keyboard-focusable (F6) and resizable with arrows.
 - Tab context menu (right-click a tab): Close tab, Close other tabs, Close tabs to the right, Duplicate tab.
@@ -740,14 +770,15 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Not restored: selection, history stacks, scroll offsets (best effort), search state, clipboard, jobs.
 - Setting `general.session_restore`:
   - `last` (default): restore the previous session.
-  - `home`: always open a single tab at Home.
+  - `home`: always open a single tab at the home folder.
+- A pane on the home page is saved with a `home` flag next to its path, which is empty. Sessions saved before the page existed have no flag and open as before.
 - Missing restored path → nearest existing ancestor, with a toast naming the original path. Corrupt session file → Home with a notice.
 - Only the last focused window is restored; extra windows are later.
 - A crashed session with an unfinished operation journal shows the interruption notice (§4.1).
 
 **Acceptance criteria**
 - Quit with two tabs and a split → relaunch restores them.
-- With `general.session_restore = home`, relaunch opens Home.
+- With `general.session_restore = home`, relaunch opens the home folder.
 - Deleting a restored folder before relaunch falls back to its nearest existing ancestor.
 - A corrupt session file does not prevent launch.
 
@@ -775,6 +806,11 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `search.recursive_default` | bool | false | Start searches recursively. |
 | `navigation.terminal` | string \| `auto` | `auto` | Terminal command (see §11). |
 | `favorites.paths` | array of strings | `[]` | Pinned sidebar folders: absolute paths in insertion order (see §1.1). Hand-editable; relative paths and non-folders are ignored on load. |
+| `home.new_tab` | `home` \| `current` \| `folder` | `home` | What a new tab opens. |
+| `home.new_tab_folder` | string | unset | Folder for `home.new_tab = "folder"`; without one the home page opens. |
+| `home.blocks` | array of `pinned` \| `favorites` \| `continue` \| `recent` \| `disks` \| `tags` | in that order | Order of the home page's blocks. Missing ones are appended. |
+| `home.hidden` | array of the same names | `[]` | Hidden blocks. |
+| `home.pins` | array of `{ path, folder }` | `[]` | Items pinned to the home page, in order: an absolute path and whether it is a folder. |
 | `icon-overrides.*` | string map | `{}` | Custom sidebar icons: target key -> file name inside `<state_dir>/icons/`. Keys are `path:<normalized absolute folder>`, `uuid:<filesystem UUID>` or `mount:<mount point>`; values must be plain file names. Hand-editable; path-like values are ignored on load (see §1.1). |
 | `keymap.override` | table | `{}` | Action → chord overrides (docs/shortcuts.md). |
 

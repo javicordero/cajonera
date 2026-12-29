@@ -268,7 +268,17 @@ Search uses the field already in the active pane's toolbar: the field stays in i
 - Empty Trash always asks for confirmation ("Permanently delete 2 items? This can't be undone.") with Cancel focused by default.
 - Empty state: trash icon 48, "The Trash is empty".
 
-## 2.7 Settings dialog
+## 2.7 Home page
+
+One centered column that scrolls under the pane's toolbar: the search field, then the blocks, then "Customize Home". Cells share the width of the column, so the page reflows with its pane.
+
+- **Pinned:** tiles of at least 92pt with a 44pt icon and a name of up to two lines.
+- **Tags:** pills with their color dot.
+- **Everything else:** 48pt cards with a 24pt icon, a name and one line of detail. Disks add their usage bar, in the danger color above 90%.
+- **Results:** full-width rows in place of the blocks. The highlighted one is what `Enter` opens.
+- **Dragging:** an accent line marks where a pin lands, and a note says that dropping pins.
+
+## 2.8 Settings dialog
 
 720x540 (min 560x400), centered over a scrim, radius 10.
 
@@ -290,7 +300,7 @@ Search uses the field already in the active pane's toolbar: the field stays in i
 ```
 
 Sections (the dialog edits `config.toml`; features §10 is the single schema):
-- **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), Terminal command (Auto-detect or an explicit command), Set as default file manager (button with confirmation).
+- **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), New tabs open (Home / Current folder / Another folder), Recent files on Home (Clear), Terminal command (Auto-detect or an explicit command), Set as default file manager (button with confirmation).
 - **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Icon size (16–256, default 64), Folder sizes (Off / On demand / Smart; Smart is the default), Show hidden files, Folders first.
 - **Views:** Default view (Details / List / Icons), Default sort (Name / Size / Type / Modified), Sort direction (Ascending / Descending).
 - **Search:** Include subfolders by default.
@@ -301,7 +311,7 @@ Sections (the dialog edits `config.toml`; features §10 is the single schema):
 
 Layout: nav column 168px, content padding 20px, rows 36px with 12px gaps, labels 13/18 `text.primary`, control column right or below depending on width. Footer 56px with a 1px top border.
 
-## 2.8 Properties dialog
+## 2.9 Properties dialog
 
 A centered modal up to 760 logical pixels wide and 84% of the window height.
 A 180-point sidebar follows Capturador's Settings layout: icon and title,
@@ -319,7 +329,7 @@ on demand. A device has General and Information sections. A multi-selection
 shows totals and read-only permission information. See [the behavior and
 platform limits](features.md#416-properties).
 
-## 2.9 Z-order and overlays
+## 2.10 Z-order and overlays
 
 From bottom to top: window content → sidebar peek overlay → menus and popovers → dialogs (with scrim) → toasts → tooltips → drag preview. Only one modal dialog at a time; menus close on outside press or Esc.
 
