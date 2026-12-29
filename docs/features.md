@@ -858,6 +858,8 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `views.default_sort_direction` | `asc` \| `desc` | `asc` | Sort direction. |
 | `search.recursive_default` | bool | false | Start searches recursively. |
 | `navigation.terminal` | string \| `auto` | `auto` | Terminal command (see §11). |
+| `navigation.click_mode` | `double` \| `single` | `double` | Whether a single click or double click opens files and folders. |
+| `operations.confirm_trash` | bool | false | Ask for confirmation before moving items to the Trash. |
 | `favorites.paths` | array of strings | `[]` | Pinned sidebar folders: absolute paths in insertion order (see §1.1). Hand-editable; relative paths and non-folders are ignored on load. |
 | `home.new_tab` | `home` \| `current` \| `folder` | `home` | What a new tab opens. |
 | `home.new_tab_folder` | string | unset | Folder for `home.new_tab = "folder"`; without one the home page opens. |
