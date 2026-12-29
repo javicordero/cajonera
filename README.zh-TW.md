@@ -58,9 +58,6 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="在「設計」資料夾按 Ctrl+P，輸入 Luna 找到收在「封存／八月」的相片並直接跳過去"><br><b>按 <code>Ctrl+P</code> 搜尋整台電腦</b><br>不管您在哪裡，都能找到電腦上任何位置的檔案和資料夾，直接帶您過去。</td>
   </tr>
-</table>
-
-<table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="把分頁拖出視窗變成新視窗，再拖回去"><br><b>跨視窗的分頁</b><br>拖出去就會在獨立視窗開啟，想拖回來隨時都行。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="三張相片疊成一疊拖曳，放下前先切換分頁"><br><b>整疊拖曳檔案</b><br>一次移動多個檔案，不用放開就能切換分頁。</td>

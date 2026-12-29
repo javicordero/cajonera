@@ -58,9 +58,6 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P dalla cartella Design: digitando Luna compare una foto salvata in Archivio, Agosto, e ci si arriva subito"><br><b>Cerca in tutto il PC con <code>Ctrl+P</code></b><br>Ovunque ti trovi, trova file e cartelle in qualsiasi punto del computer e ti ci porta.</td>
   </tr>
-</table>
-
-<table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Una scheda trascinata fuori dalla finestra diventa una nuova finestra e poi torna indietro"><br><b>Schede tra finestre</b><br>Trascinane una fuori e si apre in una finestra propria. Riportala indietro quando vuoi.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Tre foto trascinate in pila, cambiando scheda prima di rilasciarle"><br><b>Trascina i file in pila</b><br>Spostane diversi insieme e cambia scheda senza lasciarli.</td>

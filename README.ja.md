@@ -58,9 +58,6 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="「デザイン」フォルダーで Ctrl+P を押して Luna と入力し、「アーカイブ」の「8月」にある写真を見つけて移動する様子"><br><b><code>Ctrl+P</code> で PC 全体を検索</b><br>どこにいても、コンピューター内のどこにあるファイルやフォルダーでも見つけて、その場所へ移動します。</td>
   </tr>
-</table>
-
-<table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="タブをウィンドウの外にドラッグすると新しいウィンドウになり、また元に戻る様子"><br><b>ウィンドウ間のタブ</b><br>外にドラッグすると別ウィンドウで開きます。いつでも元に戻せます。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="3 枚の写真を重ねてドラッグし、ドロップする前にタブを切り替える様子"><br><b>ファイルを重ねてドラッグ</b><br>複数のファイルをまとめて移動でき、離さずにタブを切り替えられます。</td>

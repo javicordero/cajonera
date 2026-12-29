@@ -58,9 +58,6 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P im Ordner Design: Beim Tippen von Luna erscheint ein Foto aus Archiv, August, und man springt direkt dorthin"><br><b>Den ganzen PC mit <code>Ctrl+P</code> durchsuchen</b><br>Egal wo Sie sind: Dateien und Ordner werden überall auf dem Computer gefunden, und Sie springen direkt dorthin.</td>
   </tr>
-</table>
-
-<table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Ein aus dem Fenster gezogener Tab wird zu einem neuen Fenster und kehrt dann zurück"><br><b>Tabs zwischen Fenstern</b><br>Ziehen Sie einen heraus und er öffnet sich in einem eigenen Fenster. Holen Sie ihn zurück, wann Sie möchten.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Drei Fotos werden als Stapel gezogen, dabei wird vor dem Ablegen der Tab gewechselt"><br><b>Dateien als Stapel ziehen</b><br>Verschieben Sie mehrere auf einmal und wechseln Sie den Tab, ohne loszulassen.</td>

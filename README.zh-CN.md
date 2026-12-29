@@ -58,9 +58,6 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="在“设计”文件夹中按 Ctrl+P，输入 Luna 找到存放在“归档/八月”中的照片并跳转过去"><br><b>按 <code>Ctrl+P</code> 搜索整台电脑</b><br>无论身在何处，都能找到电脑上任意位置的文件和文件夹，并直接带您过去。</td>
   </tr>
-</table>
-
-<table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="把标签页拖出窗口变成新窗口，再拖回去"><br><b>跨窗口的标签页</b><br>拖出去就在独立窗口中打开，想拖回来随时可以。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="三张照片叠成一摞拖动，放下前先切换标签页"><br><b>成摞拖动文件</b><br>一次移动多个文件，不松手就能切换标签页。</td>

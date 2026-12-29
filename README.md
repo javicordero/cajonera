@@ -58,9 +58,6 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P pressed inside the Design folder: typing Luna finds a photo stored in Archive, August, and jumps to it"><br><b>Search the whole PC with <code>Ctrl+P</code></b><br>Wherever you are, it finds files and folders anywhere on the computer and takes you there.</td>
   </tr>
-</table>
-
-<table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="A tab dragged out of the window becomes a new window and then goes back"><br><b>Tabs between windows</b><br>Drag one outside and it opens in its own window. Drag it back whenever you like.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Three photos dragged as a stack, switching tabs before dropping them"><br><b>Drag files as a stack</b><br>Move several at once, and switch tabs without letting go.</td>

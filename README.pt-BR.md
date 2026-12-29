@@ -58,9 +58,6 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/search.webp" width="100%" alt="Ctrl+P na pasta Design: ao digitar Luna aparece uma foto guardada em Arquivo, Agosto, e vai direto até ela"><br><b>Pesquise no PC inteiro com <code>Ctrl+P</code></b><br>Onde quer que você esteja, ele encontra arquivos e pastas em qualquer lugar do computador e leva você até lá.</td>
   </tr>
-</table>
-
-<table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Uma aba arrastada para fora da janela vira uma nova janela e depois volta"><br><b>Abas entre janelas</b><br>Arraste uma para fora e ela abre em sua própria janela. Traga de volta quando quiser.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Três fotos arrastadas em pilha, trocando de aba antes de soltar"><br><b>Arraste arquivos em pilha</b><br>Mova vários de uma vez e troque de aba sem soltar.</td>

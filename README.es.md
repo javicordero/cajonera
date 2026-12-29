@@ -39,7 +39,7 @@
 
 <p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4"><img src="Cajonera-004-es.webp" width="100%" alt="Cajonera en acción: archivos reunidos en el cajón, pestañas arrastradas a paneles, carpetas que se asoman, seis temas y una bola de papel a la papelera"></a></p>
 
-<p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4"><b>▶ Ver el vídeo con sonido</b></a> · 2:06 · 1080p60 · 30 MB</p>
+<p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004-es.mp4"><b>▶ Ver el vídeo con sonido</b></a> · 2:06 · 1080p60 · 31 MB</p>
 
 **Estado:** la v0.8.0 es una pre-alfa. Trae una barra de pestañas en cada panel, acoplamiento con guías y pestañas que se arrastran entre ventanas. [Abre una incidencia](https://github.com/javicordero/cajonera/issues/new) o escríbeme en [X](https://x.com/javicordero_dev).
 
@@ -58,9 +58,6 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/search-es.webp" width="100%" alt="Ctrl+P desde la carpeta Diseño: al escribir Luna aparece una foto guardada en Archivo, Agosto, y salta hasta ella"><br><b>Busca en todo el PC con <code>Ctrl+P</code></b><br>Estés donde estés, encuentra archivos y carpetas en cualquier sitio del ordenador y te lleva hasta ellos.</td>
   </tr>
-</table>
-
-<table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows-es.webp" width="100%" alt="Una pestaña que sale de la ventana, se abre en la suya y vuelve"><br><b>Pestañas entre ventanas</b><br>Sácala y se abre en su propia ventana. Devuélvela cuando quieras.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack-es.webp" width="100%" alt="Tres fotos arrastradas en pila que cambian de pestaña antes de soltarse"><br><b>Arrastra archivos en pila</b><br>Mueve varios a la vez y cambia de pestaña sin soltarlos.</td>
