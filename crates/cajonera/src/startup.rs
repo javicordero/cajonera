@@ -119,7 +119,7 @@ pub fn start(s: &mut AppState) {
             home,
             paths,
             wake,
-            std::env::args_os().nth(1).map(PathBuf::from),
+            std::env::args_os().nth(1).and_then(parse_requested_folder),
         )
     }) {
         Ok(job) => s.launch = Some(job),
@@ -153,7 +153,112 @@ pub fn load_fixture(s: &AppState) -> Launch {
     load(s.home.clone(), s.paths.clone(), None, None).unwrap()
 }
 
-// %f supplies one absolute local path. Leave Rune flags and the real home alone.
+// %f / %1 supplies one absolute local path (or a file:// URI). Leave Rune flags
+// and the real home alone.
+fn parse_requested_folder(arg: std::ffi::OsString) -> Option<PathBuf> {
+    let path = if let Some(raw) = arg.to_str() {
+        if raw.starts_with('-') {
+            return None;
+        }
+        if let Some(uri_path) = parse_file_uri(raw) {
+            uri_path
+        } else {
+            normalize_shell_path(raw)
+        }
+    } else {
+        PathBuf::from(arg)
+    };
+    let path = if path.is_file() {
+        path.parent()?.to_path_buf()
+    } else {
+        path
+    };
+    path.is_absolute().then_some(path)
+}
+
+fn normalize_shell_path(raw: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        // Windows expands `"%1"` on drive roots like `C:\` into `"C:\"`, which
+        // CommandLineToArgvW parses as `C:"` because `\"` escapes the quote.
+        // Quotes are illegal in Windows paths, so a trailing `"` is always a
+        // trailing backslash.
+        if let Some(stripped) = raw.strip_suffix('"') {
+            let mut fixed = String::with_capacity(stripped.len() + 1);
+            fixed.push_str(stripped);
+            fixed.push('\\');
+            return PathBuf::from(fixed);
+        }
+        let bytes = raw.as_bytes();
+        if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return PathBuf::from(format!("{raw}\\"));
+        }
+    }
+    PathBuf::from(raw)
+}
+
+fn parse_file_uri(raw: &str) -> Option<PathBuf> {
+    let rest = raw
+        .get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
+        .map(|_| &raw[7..])?;
+    let path_part = if let Some(after_localhost) = rest
+        .get(..9)
+        .filter(|host| host.eq_ignore_ascii_case("localhost"))
+        .map(|_| &rest[9..])
+        .filter(|tail| tail.starts_with('/'))
+    {
+        after_localhost
+    } else if rest.starts_with('/') {
+        rest
+    } else {
+        return None;
+    };
+    let decoded = percent_decode(path_part)?;
+    #[cfg(windows)]
+    {
+        let trimmed = decoded.strip_prefix('/').unwrap_or(&decoded);
+        let bytes = trimmed.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            let mut win = trimmed.replace('/', "\\");
+            if win.len() == 2 {
+                win.push('\\');
+            }
+            return Some(PathBuf::from(win));
+        }
+    }
+    Some(PathBuf::from(decoded))
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = hex_val(bytes[i + 1]);
+            let lo = hex_val(bytes[i + 2]);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn open_requested_folder(
     workspace: &mut session::Workspace,
     restored: bool,
@@ -174,10 +279,52 @@ fn open_requested_folder(
     workspace.open_tab(path, cajonera_core::ViewMode::Details);
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
 
+    #[test]
+    fn flags_and_relative_paths_are_ignored() {
+        assert_eq!(parse_requested_folder(OsString::from("--scene")), None);
+        assert_eq!(parse_requested_folder(OsString::from("relative/dir")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_uri_decodes_on_unix() {
+        assert_eq!(
+            parse_requested_folder(OsString::from("file:///tmp/M%C3%BAsica%20%23100%25")),
+            Some(PathBuf::from("/tmp/Música #100%"))
+        );
+        assert_eq!(
+            parse_requested_folder(OsString::from("file://localhost/tmp/docs")),
+            Some(PathBuf::from("/tmp/docs"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_drive_quote_and_file_uri_are_normalized() {
+        assert_eq!(
+            parse_requested_folder(OsString::from(r#"C:""#)),
+            Some(PathBuf::from(r"C:\"))
+        );
+        assert_eq!(
+            parse_requested_folder(OsString::from("D:")),
+            Some(PathBuf::from(r"D:\"))
+        );
+        assert_eq!(
+            parse_requested_folder(OsString::from(r#"C:\Users\Demo""#)),
+            Some(PathBuf::from(r"C:\Users\Demo\"))
+        );
+        assert_eq!(
+            parse_requested_folder(OsString::from("file:///C:/Users/Mi%20Carpeta")),
+            Some(PathBuf::from(r"C:\Users\Mi Carpeta"))
+        );
+    }
+
+    #[cfg(unix)]
     #[test]
     fn desktop_folder_replaces_only_the_default_tab() {
         for restored in [false, true] {

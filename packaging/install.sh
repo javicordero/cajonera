@@ -10,6 +10,29 @@ set -euo pipefail
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="${PREFIX:-$HOME/.local}"
 BINARY="${CAJONERA_BINARY:-$ROOT_DIR/target/release/cajonera}"
+DEFAULT_FM_MODE="ask"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --default-file-manager)
+      DEFAULT_FM_MODE="yes"
+      shift
+      ;;
+    --no-default-file-manager)
+      DEFAULT_FM_MODE="no"
+      shift
+      ;;
+    -h | --help)
+      printf 'Usage: %s [--default-file-manager | --no-default-file-manager]\n' "$0"
+      printf 'Installs Cajonera under PREFIX (default: ~/.local).\n'
+      exit 0
+      ;;
+    *)
+      printf 'error: unknown option: %s (see --help)\n' "$1" >&2
+      exit 1
+      ;;
+  esac
+done
 
 BIN_DIR="$PREFIX/bin"
 APPS_DIR="$PREFIX/share/applications"
@@ -67,34 +90,67 @@ esac
 printf 'Installed Cajonera into %s\n' "$PREFIX"
 
 # Optional: default file manager. Only on explicit user action.
-if [[ -t 0 ]] && command -v xdg-mime >/dev/null 2>&1; then
-  printf '\nSet Cajonera as the default file manager for this user?\n'
-  printf 'This writes inode/directory associations to ~/.config/mimeapps.list (backed up first).\n'
-  read -r -p 'Continue? [y/N] ' answer || answer=n
-  case "$answer" in
-    [yY] | [yY][eE][sS])
-      mimeapps="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
-      if [[ -f "$mimeapps" ]]; then
-        cp -- "$mimeapps" "$mimeapps.bak.$(date +%Y%m%d-%H%M%S)"
-        printf 'Backed up %s\n' "$mimeapps"
-      fi
-      # Arch ships qtpaths outside PATH; xdg-mime's KDE backend needs it.
-      if [[ ${KDE_SESSION_VERSION:-} == 6 && -x /usr/lib/qt6/bin/qtpaths ]]; then
-        export PATH="$PATH:/usr/lib/qt6/bin"
-      fi
-      xdg-mime default cajonera.desktop inode/directory
-      if [[ "$(xdg-mime query default inode/directory)" == cajonera.desktop ]]; then
-        printf 'Cajonera is now the default handler for inode/directory.\n'
-      else
-        printf 'Could not verify the folder association. Check your desktop settings.\n' >&2
-      fi
-      printf 'Note: KDE Plasma may still use its own component chooser; see System Settings > Applications > Default Applications.\n'
-      ;;
-    *)
-      printf 'Keeping the current default file manager.\n'
-      ;;
-  esac
-else
-  printf '\nTo make Cajonera the default file manager later, run:\n'
-  printf '  xdg-mime default cajonera.desktop inode/directory\n'
+set_default_file_manager() {
+  local mimeapps backup current
+  mimeapps="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
+  if [[ -f "$mimeapps" ]]; then
+    backup="$mimeapps.bak.$(date +%Y%m%d-%H%M%S)"
+    cp -- "$mimeapps" "$backup"
+    printf 'Backed up %s to %s\n' "$mimeapps" "$backup"
+  fi
+  if command -v xdg-mime >/dev/null 2>&1; then
+    # Arch ships qtpaths outside PATH; xdg-mime's KDE backend needs it.
+    if [[ ${KDE_SESSION_VERSION:-} == 6 && -x /usr/lib/qt6/bin/qtpaths ]]; then
+      export PATH="$PATH:/usr/lib/qt6/bin"
+    fi
+    xdg-mime default cajonera.desktop inode/directory
+    current="$(xdg-mime query default inode/directory || true)"
+  elif command -v gio >/dev/null 2>&1; then
+    gio mime inode/directory cajonera.desktop >/dev/null
+    current="$(gio mime inode/directory 2>/dev/null | awk 'NR==1 { print $NF }' || true)"
+  else
+    printf 'Could not set the default file manager: neither xdg-mime nor gio is installed.\n' >&2
+    return 1
+  fi
+  if command -v kbuildsycoca6 >/dev/null 2>&1; then
+    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+  fi
+  if [[ "$current" == cajonera.desktop ]]; then
+    printf 'Cajonera is now the default handler for inode/directory.\n'
+  else
+    printf 'Could not verify the folder association. Check your desktop settings.\n' >&2
+  fi
+  printf 'Note: KDE Plasma may still use its own component chooser; see System Settings > Applications > Default Applications.\n'
+}
+
+has_mime_tool=0
+if command -v xdg-mime >/dev/null 2>&1 || command -v gio >/dev/null 2>&1; then
+  has_mime_tool=1
 fi
+
+case "$DEFAULT_FM_MODE" in
+  yes)
+    set_default_file_manager
+    ;;
+  no)
+    printf 'Keeping the current default file manager.\n'
+    ;;
+  ask)
+    if [[ -t 0 && "$has_mime_tool" -eq 1 ]]; then
+      printf '\nSet Cajonera as the default file manager for this user?\n'
+      printf 'This writes inode/directory associations to ~/.config/mimeapps.list (backed up first).\n'
+      read -r -p 'Continue? [y/N] ' answer || answer=n
+      case "$answer" in
+        [yY] | [yY][eE][sS])
+          set_default_file_manager
+          ;;
+        *)
+          printf 'Keeping the current default file manager.\n'
+          ;;
+      esac
+    else
+      printf '\nTo make Cajonera the default file manager later, run:\n'
+      printf '  xdg-mime default cajonera.desktop inode/directory\n'
+    fi
+    ;;
+esac

@@ -43,7 +43,7 @@ RestartApplications=no
 ; Do not reuse the previous task selection on upgrade.
 UsePreviousTasks=no
 UsePreviousAppDir=yes
-ChangesAssociations=no
+ChangesAssociations=yes
 ChangesEnvironment=no
 OutputDir=out
 OutputBaseFilename=Cajonera-{#AppVersion}-x64-setup
@@ -83,6 +83,19 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "defaultfilemanager"; Description: "{cm:SetDefaultFileManager}"; GroupDescription: "{cm:SystemIntegration}"; Flags: unchecked
+
+[Registry]
+; Per-user default file manager registration (no UAC). Uses a dedicated verb
+; under Directory\shell and Drive\shell so virtual Windows shell folders
+; (Control Panel, Recycle Bin, This PC, CLSIDs) continue to open in Explorer
+; and HKLM DelegateExecute does not override the command.
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\cajonera"; ValueType: string; ValueName: ""; ValueData: "{cm:OpenWithCajonera}"; Tasks: defaultfilemanager; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\cajonera"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExeName}"",0"; Tasks: defaultfilemanager
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\cajonera\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: defaultfilemanager
+Root: HKCU; Subkey: "Software\Classes\Drive\shell\cajonera"; ValueType: string; ValueName: ""; ValueData: "{cm:OpenWithCajonera}"; Tasks: defaultfilemanager; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Drive\shell\cajonera"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExeName}"",0"; Tasks: defaultfilemanager
+Root: HKCU; Subkey: "Software\Classes\Drive\shell\cajonera\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: defaultfilemanager
 
 [Files]
 Source: "..\target\release\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -121,5 +134,108 @@ chinesetraditional.RunOpenApp=開啟 Cajonera
 japanese.RunOpenApp=Cajonera を開く
 korean.RunOpenApp=Cajonera 열기
 
+english.SystemIntegration=System integration:
+spanish.SystemIntegration=Integración del sistema:
+french.SystemIntegration=Intégration système :
+german.SystemIntegration=Systemintegration:
+italian.SystemIntegration=Integrazione di sistema:
+brazilianportuguese.SystemIntegration=Integração com o sistema:
+chinesesimplified.SystemIntegration=系统集成：
+chinesetraditional.SystemIntegration=系統整合：
+japanese.SystemIntegration=システム統合:
+korean.SystemIntegration=시스템 통합:
+
+english.SetDefaultFileManager=Set Cajonera as the default file manager (folders and drives)
+spanish.SetDefaultFileManager=Establecer Cajonera como explorador de archivos predeterminado (carpetas y unidades)
+french.SetDefaultFileManager=Définir Cajonera comme gestionnaire de fichiers par défaut (dossiers et lecteurs)
+german.SetDefaultFileManager=Cajonera als Standard-Dateimanager festlegen (Ordner und Laufwerke)
+italian.SetDefaultFileManager=Imposta Cajonera come gestore di file predefinito (cartelle e unità)
+brazilianportuguese.SetDefaultFileManager=Definir o Cajonera como gerenciador de arquivos padrão (pastas e unidades)
+chinesesimplified.SetDefaultFileManager=将 Cajonera 设为默认文件管理器（文件夹和驱动器）
+chinesetraditional.SetDefaultFileManager=將 Cajonera 設為預設檔案管理員（資料夾與磁碟機）
+japanese.SetDefaultFileManager=Cajonera を既定のファイルマネージャーに設定（フォルダーとドライブ）
+korean.SetDefaultFileManager=Cajonera를 기본 파일 관리자로 설정(폴더 및 드라이브)
+
+english.OpenWithCajonera=Open with Cajonera
+spanish.OpenWithCajonera=Abrir con Cajonera
+french.OpenWithCajonera=Ouvrir avec Cajonera
+german.OpenWithCajonera=Mit Cajonera öffnen
+italian.OpenWithCajonera=Apri con Cajonera
+brazilianportuguese.OpenWithCajonera=Abrir com o Cajonera
+chinesesimplified.OpenWithCajonera=使用 Cajonera 打开
+chinesetraditional.OpenWithCajonera=使用 Cajonera 開啟
+japanese.OpenWithCajonera=Cajonera で開く
+korean.OpenWithCajonera=Cajonera로 열기
+
 [Run]
 Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Description: "{cm:RunOpenApp}"; Flags: postinstall nowait skipifsilent unchecked
+
+[Code]
+const
+  InstallerBackupKey = 'Software\Cajonera\Installer';
+  DirectoryShellKey = 'Software\Classes\Directory\shell';
+  DriveShellKey = 'Software\Classes\Drive\shell';
+
+procedure SetShellDefaultWithBackup(const ShellKey, HadValueName, PrevValueName: string);
+var
+  Existing: string;
+begin
+  if not RegValueExists(HKEY_CURRENT_USER, InstallerBackupKey, HadValueName) then
+  begin
+    if RegQueryStringValue(HKEY_CURRENT_USER, ShellKey, '', Existing) then
+    begin
+      if CompareText(Existing, 'cajonera') <> 0 then
+      begin
+        RegWriteDWordValue(HKEY_CURRENT_USER, InstallerBackupKey, HadValueName, 1);
+        RegWriteStringValue(HKEY_CURRENT_USER, InstallerBackupKey, PrevValueName, Existing);
+      end;
+    end
+    else
+    begin
+      RegWriteDWordValue(HKEY_CURRENT_USER, InstallerBackupKey, HadValueName, 0);
+    end;
+  end;
+  RegWriteStringValue(HKEY_CURRENT_USER, ShellKey, '', 'cajonera');
+end;
+
+procedure RestoreShellDefault(const ShellKey, HadValueName, PrevValueName: string);
+var
+  Current, PrevValue: string;
+  HadValue: Cardinal;
+begin
+  if RegQueryStringValue(HKEY_CURRENT_USER, ShellKey, '', Current) and
+     (CompareText(Current, 'cajonera') = 0) then
+  begin
+    if RegQueryDWordValue(HKEY_CURRENT_USER, InstallerBackupKey, HadValueName, HadValue) and
+       (HadValue = 1) and
+       RegQueryStringValue(HKEY_CURRENT_USER, InstallerBackupKey, PrevValueName, PrevValue) then
+    begin
+      RegWriteStringValue(HKEY_CURRENT_USER, ShellKey, '', PrevValue);
+    end
+    else
+    begin
+      RegDeleteValue(HKEY_CURRENT_USER, ShellKey, '');
+      RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, ShellKey);
+    end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('defaultfilemanager') then
+  begin
+    SetShellDefaultWithBackup(DirectoryShellKey, 'PrevDirectoryShellHadValue', 'PrevDirectoryShellDefault');
+    SetShellDefaultWithBackup(DriveShellKey, 'PrevDriveShellHadValue', 'PrevDriveShellDefault');
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RestoreShellDefault(DirectoryShellKey, 'PrevDirectoryShellHadValue', 'PrevDirectoryShellDefault');
+    RestoreShellDefault(DriveShellKey, 'PrevDriveShellHadValue', 'PrevDriveShellDefault');
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, InstallerBackupKey);
+    RegDeleteKeyIfEmpty(HKEY_CURRENT_USER, 'Software\Cajonera');
+  end;
+end;
