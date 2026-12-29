@@ -932,8 +932,9 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 
 - `F4` opens a terminal in the active pane's directory; the context menu opens it in the clicked folder (a file's parent folder for files), and from a sidebar row in that row's folder.
 - Terminal resolution order: `navigation.terminal` setting → `$TERMINAL` → `xdg-terminal-exec` → `konsole` → `gnome-terminal` → `kitty` → `alacritty` → `xterm`. The first found on `PATH` wins. Each terminal uses its documented exec form (`konsole --workdir <dir>`, `gnome-terminal --working-directory=<dir>`); for generic terminals, `sh -c 'cd <dir> && exec $SHELL'`.
-- None found → error dialog "No terminal application was found. Set one in Settings." with a Settings button.
-- The terminal command is fully configurable; a "Detect" button fills in the first found.
+- On Windows the list after `$TERMINAL` is `alacritty` → `wt` (`wt -d <dir>`) → `pwsh` → `powershell` → `cmd`; the shells open a console of their own in the directory. On macOS, Terminal opens when neither the setting nor `$TERMINAL` is set.
+- None found → error message "No terminal application was found. Set one in Settings." with a Settings button.
+- **Settings → Files → Behavior → Terminal Command** sets the command, where `%d` is the directory; empty means automatic. A "Detect" button fills in the first found. On Windows, backslashes in the command are literal.
 
 ### 11.6 Desktop entry, icon, default file manager
 
