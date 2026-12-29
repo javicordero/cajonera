@@ -148,7 +148,6 @@ pub fn tab_strip(
     m: &TabStripView,
     appearance: theme::Appearance,
     chrome: (f32, f32, Option<bool>),
-    locale: crate::i18n::Locale,
     idle: bool,
 ) -> El {
     let p = appearance.palette();
@@ -215,9 +214,9 @@ pub fn tab_strip(
         .child(row().h_full().center_y().child(plus))
         .child(el().key("tabs/spacer").grow(1.0).h_full());
     strip = rune_updater::pill!(
-        on_press,
+        @label on_press,
         strip,
-        locale == crate::i18n::Locale::Es,
+        t("settings.updates.update"),
         p.accent.ink(),
         idle,
         |s: &mut AppState, tx: &mut Tx| {
@@ -485,13 +484,7 @@ mod tests {
         let mut rt = Runtime::new(
             m,
             |m: &TabStripView, _cx| {
-                tab_strip(
-                    m,
-                    crate::theme::Appearance::Dark,
-                    (0.0, 0.0, None),
-                    crate::i18n::Locale::En,
-                    true,
-                )
+                tab_strip(m, crate::theme::Appearance::Dark, (0.0, 0.0, None), true)
             },
             (1180.0, 760.0),
             Env::new(true, 1.0),

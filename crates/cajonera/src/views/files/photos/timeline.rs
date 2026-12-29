@@ -4,36 +4,7 @@ use std::time::SystemTime;
 
 use jiff::civil::Date;
 
-use crate::i18n::Locale;
-
-const MONTHS_EN: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const MONTHS_ES: [&str; 12] = [
-    "Enero",
-    "Febrero",
-    "Marzo",
-    "Abril",
-    "Mayo",
-    "Junio",
-    "Julio",
-    "Agosto",
-    "Septiembre",
-    "Octubre",
-    "Noviembre",
-    "Diciembre",
-];
+use crate::i18n::{self, Locale};
 
 /// Listings covering at most this many days are split by day, longer ones by month.
 const DAILY_SPAN: i32 = 31;
@@ -44,18 +15,31 @@ pub fn local_date(time: SystemTime) -> Option<Date> {
     Some(time.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
 }
 
-/// Name of a month (1 to 12).
-fn month_name(month: i8, locale: Locale) -> &'static str {
-    let names = match locale {
-        Locale::En => &MONTHS_EN,
-        Locale::Es => &MONTHS_ES,
-    };
-    names[(month.clamp(1, 12) - 1) as usize]
+/// Short name of a month (1 to 12).
+pub fn month_abbreviation(month: i8, locale: Locale) -> String {
+    i18n::t_in(locale, &format!("date.month_short.{month}"))
 }
 
-/// First three letters of a month's name.
-pub fn month_abbreviation(month: i8, locale: Locale) -> &'static str {
-    &month_name(month, locale)[..3]
+/// Short name of a month with its year: "Dec 2026".
+pub fn month_badge(month: i8, year: i16, locale: Locale) -> String {
+    i18n::t_args_in(
+        locale,
+        "photos.date.month_short",
+        &[
+            ("month", month_abbreviation(month, locale)),
+            ("year", year.to_string()),
+        ],
+    )
+}
+
+/// Upper-cases the first letter: many languages write months in lower case, but these
+/// names stand alone as titles.
+fn capitalized(text: String) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => text,
+    }
 }
 
 /// Consecutive pictures of one month or day.
@@ -104,19 +88,25 @@ impl Timeline {
     /// Full name of a stretch: "December 2026", "24 December 2026".
     pub fn title(&self, stretch: Stretch, locale: Locale) -> String {
         let Some(date) = stretch.date else {
-            return match locale {
-                Locale::En => "No date".to_owned(),
-                Locale::Es => "Sin fecha".to_owned(),
-            };
+            return i18n::t_in(locale, "photos.no_date");
         };
-        let (day, year) = (date.day(), date.year());
-        let month = month_name(date.month(), locale);
-        match (locale, self.daily) {
-            (Locale::En, true) => format!("{day} {month} {year}"),
-            (Locale::En, false) => format!("{month} {year}"),
-            (Locale::Es, true) => format!("{day} de {} de {year}", month.to_lowercase()),
-            (Locale::Es, false) => format!("{month} de {year}"),
-        }
+        let pattern = if self.daily {
+            "photos.date.day"
+        } else {
+            "photos.date.month"
+        };
+        capitalized(i18n::t_args_in(
+            locale,
+            pattern,
+            &[
+                ("day", date.day().to_string()),
+                (
+                    "month",
+                    i18n::t_in(locale, &format!("date.month.{}", date.month())),
+                ),
+                ("year", date.year().to_string()),
+            ],
+        ))
     }
 
     /// Name of a stretch for tight spaces: "Dec 2026", "24 Dec".
@@ -124,11 +114,17 @@ impl Timeline {
         stretch.date.map_or_else(
             || "–".to_owned(),
             |date| {
-                let month = month_abbreviation(date.month(), locale);
                 if self.daily {
-                    format!("{} {month}", date.day())
+                    i18n::t_args_in(
+                        locale,
+                        "photos.date.day_short",
+                        &[
+                            ("day", date.day().to_string()),
+                            ("month", month_abbreviation(date.month(), locale)),
+                        ],
+                    )
                 } else {
-                    format!("{month} {}", date.year())
+                    month_badge(date.month(), date.year(), locale)
                 }
             },
         )
@@ -201,6 +197,22 @@ mod tests {
             "1 December 2026"
         );
         assert_eq!(timeline.badge(timeline.at(2), Locale::Es), "1 Dic");
+        let titles = i18n::SUPPORTED_LOCALES.map(|l| timeline.title(timeline.at(2), l));
+        assert_eq!(
+            titles,
+            [
+                "1 December 2026",
+                "1 de diciembre de 2026",
+                "1 décembre 2026",
+                "1. Dezember 2026",
+                "1 dicembre 2026",
+                "1 de dezembro de 2026",
+                "2026年12月1日",
+                "2026年12月1日",
+                "2026年12月1日",
+                "2026년 12월 1일",
+            ]
+        );
     }
 
     #[test]

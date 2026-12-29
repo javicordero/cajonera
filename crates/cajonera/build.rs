@@ -6,6 +6,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../packaging/windows/cajonera.rc");
     println!("cargo:rerun-if-changed=../../packaging/windows/cajonera.ico");
+    // `rust_i18n::i18n!` embeds the catalogs without telling Cargo that it read them.
+    println!("cargo:rerun-if-changed=../../locales");
     println!("cargo:rerun-if-env-changed=RC");
     // Rune's debug layout can exceed the 1 MiB default Windows main stack.
     // Reserve address space only; stack pages are committed on demand.

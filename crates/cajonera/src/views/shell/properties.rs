@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::settings_look;
-use crate::i18n::{self, t};
+use crate::i18n::{self, t, t_args};
 use crate::state::AppState;
 use crate::views::files::format_size;
 use cajonera_core::ToastLevel;
@@ -400,10 +400,13 @@ fn size_text(bytes: Option<u64>) -> String {
                 exact.push(ch);
             }
             let mut size = format_size(bytes);
-            if i18n::current() == i18n::Locale::Es {
+            if i18n::current().decimal_comma() {
                 size = size.replace('.', ",");
             }
-            format!("{size} ({exact} bytes)")
+            t_args(
+                "dialog.properties.bytes",
+                &[("size", size), ("bytes", exact)],
+            )
         }
         _ => format_size(bytes),
     }
@@ -569,11 +572,7 @@ fn format_datetime(when: Option<SystemTime>) -> String {
     match jiff::Timestamp::try_from(when) {
         Ok(ts) => ts
             .to_zoned_datetime(jiff::tz::TimeZone::system())
-            .strftime(if i18n::current() == i18n::Locale::Es {
-                "%d/%m/%Y %H:%M"
-            } else {
-                "%Y-%m-%d %H:%M"
-            })
+            .strftime(i18n::current().date_time_format())
             .to_string(),
         Err(_) => "–".to_owned(),
     }

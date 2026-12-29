@@ -140,10 +140,7 @@ pub fn open(s: &mut AppState, settings: bool) {
             .as_ref()
             .map(|f| f.config().clone())
             .unwrap_or_default();
-        config.general.language = match i18n::current() {
-            i18n::Locale::Es => Language::Es,
-            i18n::Locale::En => Language::En,
-        };
+        config.general.language = Language::from_name(i18n::current().tag()).unwrap_or_default();
         let initial_accent = config
             .appearance
             .active_accent()
@@ -233,9 +230,13 @@ pub fn settle(s: &mut AppState) -> bool {
     true
 }
 
-fn pick_language(s: &mut AppState, es: bool) {
-    if let Some(Panel::Settings { config: d, .. }) = &mut s.shell.overlays.preferences {
-        d.general.language = if es { Language::Es } else { Language::En };
+fn pick_language(s: &mut AppState, index: usize) {
+    if let Some(Panel::Settings { config: d, .. }) = &mut s.shell.overlays.preferences
+        && let Some(language) = i18n::SUPPORTED_LOCALES
+            .get(index)
+            .and_then(|locale| Language::from_name(locale.tag()))
+    {
+        d.general.language = language;
     }
 }
 
@@ -756,10 +757,13 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         }
     };
 
-    let footer = rune_settings::version(
-        matches!(i18n::current(), i18n::Locale::Es),
-        env!("CARGO_PKG_VERSION"),
+    let footer = rune_settings::version_label(
+        t_args(
+            "app.version",
+            &[("version", env!("CARGO_PKG_VERSION").to_owned())],
+        ),
         look.muted,
+        rune::Family::Sans,
     );
 
     match panel {
@@ -837,14 +841,19 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
 
             let body = match active_tab {
                 SettingsTab::General => {
-                    let es = matches!(c.general.language, Language::Es);
-                    let lang_label = if es { "Idioma" } else { "Language" };
+                    // The label already reads in the language being picked.
+                    let picked = i18n::Locale::from_tag(c.general.language.name())
+                        .unwrap_or(i18n::DEFAULT_LOCALE);
+                    let lang_label = i18n::t_in(picked, "settings.language");
                     let lang_select = form.select(
                         "settings-language",
-                        lang_label,
-                        &["English", "Español"],
-                        usize::from(es),
-                        |s, i| pick_language(s, i == 1),
+                        &lang_label,
+                        &i18n::SUPPORTED_LOCALES.map(i18n::Locale::endonym),
+                        i18n::SUPPORTED_LOCALES
+                            .iter()
+                            .position(|locale| *locale == picked)
+                            .unwrap_or_default(),
+                        pick_language,
                     );
                     let theme_title = t("settings.theme");
                     let theme_select = form.select(
@@ -864,7 +873,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     look.group(&section_title)
                         .key("preferences/general")
                         .py(4.)
-                        .child(look.row(lang_label, lang_select))
+                        .child(look.row(&lang_label, lang_select))
                         .child(rune_settings::divider(look.border))
                         .child(look.row(&theme_title, theme_select))
                 }
@@ -1222,10 +1231,9 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 .w_full()
                 .gap(14.)
                 .child(body);
-            let es = matches!(i18n::current(), i18n::Locale::Es);
-            let framed = look.confirm(
+            let framed = look.confirm_labeled(
                 scroll_body,
-                es,
+                [&t("common.cancel"), &t("common.ok")],
                 "preferences/close",
                 "preferences/save",
                 close,

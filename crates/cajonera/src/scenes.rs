@@ -87,7 +87,7 @@ pub const ALL: &[Scene] = &[
 fn reset(state: &mut AppState, root: &Path, appearance: Appearance) {
     // Scenes run before app::setup; pin English first so every label the scene
     // builds is deterministic regardless of the machine's locale.
-    crate::i18n::set_language(crate::i18n::Locale::En);
+    crate::i18n::set_scene_language();
     state.workspace = Workspace::new();
     state.workspace.open_tab(root, ViewMode::Details);
     state.home = Some(root.to_path_buf());

@@ -313,8 +313,9 @@ impl<S: 'static> Form<S> {
                     }
                     true
                 });
+            // Tall enough for the ten languages; it scrolls when the window is shorter.
             if n > 8 {
-                list = list.max_h(240.).scroll(rune::ScrollSpec::default())
+                list = list.max_h(360.).scroll(rune::ScrollSpec::default())
             }
             for (i, &name) in options.iter().enumerate() {
                 let pick = pick.clone();
@@ -389,15 +390,16 @@ pub fn version(es: bool, number: &str, color: Color) -> El {
     version_with_family(es, number, color, rune::Family::Sans)
 }
 pub fn version_with_family(es: bool, number: &str, color: Color, family: rune::Family) -> El {
-    col().px(14.).py(12.).gap(2.).child(
-        text(format!(
-            "{} {}",
-            if es { "Versión" } else { "Version" },
-            number
-        ))
-        .font(CAPTION.family(family))
-        .color(color),
-    )
+    let word = if es { "Versión" } else { "Version" };
+    version_label(format!("{word} {number}"), color, family)
+}
+/// The version footer with a label the host already translated.
+pub fn version_label(label: String, color: Color, family: rune::Family) -> El {
+    col()
+        .px(14.)
+        .py(12.)
+        .gap(2.)
+        .child(text(label).font(CAPTION.family(family)).color(color))
 }
 pub fn shortcut(action: El, chord: El) -> El {
     field().child(action.grow(1.)).child(chord)
@@ -528,14 +530,29 @@ impl Look {
         cancel: fn(&mut S, &mut rune::Tx),
         accept: fn(&mut S, &mut rune::Tx),
     ) -> El {
+        let labels = if es {
+            ["Cancelar", "Aceptar"]
+        } else {
+            ["Cancel", "OK"]
+        };
+        self.confirm_labeled(body, labels, cancel_key, accept_key, cancel, accept)
+    }
+    /// [`Self::confirm`] with cancel and accept labels the host already translated.
+    pub fn confirm_labeled<S: 'static>(
+        self,
+        body: El,
+        [cancel_label, accept_label]: [&str; 2],
+        cancel_key: &str,
+        accept_key: &str,
+        cancel: fn(&mut S, &mut rune::Tx),
+        accept: fn(&mut S, &mut rune::Tx),
+    ) -> El {
         let cancel = press(
-            self.button(if es { "Cancelar" } else { "Cancel" }, false)
-                .key(cancel_key.to_owned()),
+            self.button(cancel_label, false).key(cancel_key.to_owned()),
             cancel,
         );
         let accept = press(
-            self.button(if es { "Aceptar" } else { "OK" }, true)
-                .key(accept_key.to_owned()),
+            self.button(accept_label, true).key(accept_key.to_owned()),
             accept,
         );
         self.frame(body, self.bar("").child(cancel).child(accept))

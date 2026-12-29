@@ -150,7 +150,18 @@ macro_rules! setting_enum {
 
 setting_enum! {
     /// UI language (`docs/i18n.md` §2).
-    Language { En => "en", Es => "es" } default En
+    Language {
+        En => "en",
+        Es => "es",
+        Fr => "fr",
+        De => "de",
+        It => "it",
+        PtBr => "pt-BR",
+        ZhCn => "zh-CN",
+        ZhTw => "zh-TW",
+        Ja => "ja",
+        Ko => "ko",
+    } default En
 }
 
 setting_enum! {
@@ -1243,7 +1254,7 @@ mod tests {
     #[test]
     fn invalid_enums_fall_back_to_defaults() {
         let (config, issues) = parse(
-            "[general]\nlanguage = \"fr\"\n[appearance]\ntheme = \"neon\"\n[views]\ndefault_mode = 3\n",
+            "[general]\nlanguage = \"xx\"\n[appearance]\ntheme = \"neon\"\n[views]\ndefault_mode = 3\n",
         );
         assert_eq!(config.general.language, Language::En);
         assert_eq!(config.appearance.theme, Theme::Dark);
@@ -1257,6 +1268,10 @@ mod tests {
             parse("[general]\nlanguage = \"ES\"\n[appearance]\ntheme = \"Light\"\n");
         assert_eq!(config.general.language, Language::Es);
         assert_eq!(config.appearance.theme, Theme::Light);
+        assert!(issues.is_empty());
+
+        let (config, issues) = parse("[general]\nlanguage = \"zh-cn\"\n");
+        assert_eq!(config.general.language, Language::ZhCn);
         assert!(issues.is_empty());
     }
 

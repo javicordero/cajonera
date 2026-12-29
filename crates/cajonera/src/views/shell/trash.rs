@@ -272,25 +272,15 @@ fn format_deleted(secs: i64) -> String {
     match jiff::Timestamp::from_second(secs) {
         Ok(ts) => ts
             .to_zoned_datetime(jiff::tz::TimeZone::system())
-            .strftime(if i18n::current() == i18n::Locale::Es {
-                "%d/%m/%Y %H:%M"
-            } else {
-                "%Y-%m-%d %H:%M"
-            })
+            .strftime(i18n::current().date_time_format())
             .to_string(),
         Err(_) => "–".to_owned(),
     }
 }
 
 fn entry_type_label(entry: &Entry) -> String {
-    let es = i18n::current() == i18n::Locale::Es;
     if entry.is_dir {
-        return if es {
-            "Carpeta de archivos"
-        } else {
-            "File folder"
-        }
-        .to_owned();
+        return t("trash.type.folder");
     }
     let name = entry.item.name.to_string_lossy();
     let ext = std::path::Path::new(name.as_ref())
@@ -298,14 +288,8 @@ fn entry_type_label(entry: &Entry) -> String {
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_uppercase());
     match ext {
-        Some(ext) if !ext.is_empty() => {
-            if es {
-                format!("Archivo {ext}")
-            } else {
-                format!("{ext} File")
-            }
-        }
-        _ => if es { "Archivo" } else { "File" }.to_owned(),
+        Some(ext) if !ext.is_empty() => t_args("trash.type.file_ext", &[("ext", ext)]),
+        _ => t("trash.type.file"),
     }
 }
 
@@ -331,17 +315,7 @@ fn format_entry_size(entry: &Entry) -> String {
     if let Some(bytes) = entry.size_bytes {
         format_size(Some(bytes))
     } else if let Some(count) = entry.entry_count {
-        if i18n::current() == i18n::Locale::Es {
-            if count == 1 {
-                "1 elem.".to_owned()
-            } else {
-                format!("{count} elem.")
-            }
-        } else if count == 1 {
-            "1 item".to_owned()
-        } else {
-            format!("{count} items")
-        }
+        i18n::plural("trash.items", count as u64)
     } else {
         "–".to_owned()
     }
@@ -376,18 +350,11 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     .get(index)
                     .map(|e| e.item.name.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let es = i18n::current() == i18n::Locale::Es;
-                let title = if es {
-                    format!("¿Eliminar permanentemente «{name}»?")
-                } else {
-                    format!("Permanently delete “{name}”?")
-                };
-                let msg = if es {
-                    "Esta acción no se puede deshacer.".to_owned()
-                } else {
-                    "This action cannot be undone.".to_owned()
-                };
-                (title, msg, t("ops.delete"))
+                (
+                    t_args("trash.delete_title", &[("name", name)]),
+                    t("trash.delete_message"),
+                    t("ops.delete"),
+                )
             }
         };
         root = root.child(
@@ -477,11 +444,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         );
     }
 
-    let type_header = if i18n::current() == i18n::Locale::Es {
-        "Tipo de elemento"
-    } else {
-        "Type"
-    };
+    let type_header = t("trash.column.type");
     let columns = row()
         .key("trash/columns")
         .w_full()

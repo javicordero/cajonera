@@ -69,7 +69,7 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             idle,
             update_ready,
         ),
-        || tabs::tab_strip(&m.tabs, appearance, chrome, locale, idle),
+        || tabs::tab_strip(&m.tabs, appearance, chrome, idle),
     ));
 
     let lift_chrome = m.panes.len() == 1;

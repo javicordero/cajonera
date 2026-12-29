@@ -13,7 +13,7 @@ use cajonera_core::{FileEntry, SortBy};
 use rune::{El, Key, KeyEvent, Phase, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::ScrollBar as _;
 
-use self::timeline::{Stretch, Timeline, local_date, month_abbreviation};
+use self::timeline::{Stretch, Timeline, local_date, month_abbreviation, month_badge};
 use self::wall::{SHAPES, Step, Tile, Wall};
 use super::grid::{Marquee, MarqueeRect};
 use super::kind::{self, FileKind};
@@ -753,14 +753,13 @@ fn month_jump_popover<S: FilesHost>(
             row()
                 .gap(4.0)
                 .children(months.iter().map(|&(month, first)| {
-                    let name = month_abbreviation(month, locale);
                     chip(
                         format!("photos/jump/{year}/{month}"),
-                        name.to_owned(),
+                        month_abbreviation(month, locale),
                         false,
                         p,
                     )
-                    .label(format!("{name} {year}"))
+                    .label(month_badge(month, year, locale))
                     .w(52.0)
                     .on_press(jump_to::<S>(pane, wall, first))
                 }))

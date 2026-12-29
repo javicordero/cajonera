@@ -26,7 +26,7 @@ pub fn setup(state: &mut AppState, waker: Waker) {
         // marked startup Ready. Do not read user config/session or start core
         // threads: the snapshot must be deterministic and touch nothing personal.
         // English is pinned so the environment's locale never changes a snap.
-        crate::i18n::set_language(crate::i18n::Locale::En);
+        crate::i18n::set_scene_language();
         return;
     }
     state.shell = ShellView::from_state(state);

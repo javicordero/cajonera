@@ -11,7 +11,7 @@ use rune_kit::ScrollBar as _;
 
 use super::keys::focus_file_view;
 use super::{SidebarPropertiesDialog, SidebarPropertiesTab, settings_look};
-use crate::i18n::{self, t, t_args};
+use crate::i18n::{t, t_args};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_CAPTION};
 use crate::views::{Ink, glyph, icons, txt};
@@ -1092,10 +1092,13 @@ fn build_layout(
             .on_press(move |st: &mut AppState| switch_tab(st, SidebarPropertiesTab::Appearance)),
         );
 
-    let footer = rune_settings::version(
-        matches!(i18n::current(), i18n::Locale::Es),
-        env!("CARGO_PKG_VERSION"),
+    let footer = rune_settings::version_label(
+        t_args(
+            "app.version",
+            &[("version", env!("CARGO_PKG_VERSION").to_owned())],
+        ),
         look.muted,
+        rune::Family::Sans,
     );
 
     let side = look
