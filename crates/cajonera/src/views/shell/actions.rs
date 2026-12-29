@@ -107,7 +107,6 @@ enum When {
     /// The folder is not empty.
     Entries,
     Selection,
-    SingleItem,
     SingleFile,
     SingleFolder,
     /// A selection, on a system with a share sheet.
@@ -222,7 +221,6 @@ impl Action {
             When::Folder => true,
             When::Entries => context.entries > 0,
             When::Selection => selection,
-            When::SingleItem => context.count == 1,
             When::SingleFile => context.single_file,
             When::SingleFolder => context.single_folder,
             When::Shareable => cfg!(windows) && selection,
@@ -350,7 +348,7 @@ pub(super) static RENAME: Action = Action::new(
     "rename",
     &icons::RENAME,
     MenuCmd::Rename,
-    When::SingleItem,
+    When::Selection,
 )
 .shortcut("F2");
 pub(super) static SHARE: Action = Action::new(
@@ -748,7 +746,7 @@ mod tests {
             (&SELECT_ALL, [true, true, true, true]),
             (&COPY, [false, true, true, true]),
             (&COPY_PATH, [false, true, true, true]),
-            (&RENAME, [false, true, true, false]),
+            (&RENAME, [false, true, true, true]),
             (&OPEN_WITH, [false, true, false, false]),
             (&OPEN_NEW_TAB, [false, false, true, false]),
             (&SEND_KDE_CONNECT, [false, false, false, false]),

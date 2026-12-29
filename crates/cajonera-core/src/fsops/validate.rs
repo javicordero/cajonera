@@ -1,6 +1,7 @@
 //! Request validation: sources, destinations and names are checked before any byte is
 //! written or any entry removed.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -72,6 +73,11 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                     let parent = target.parent().unwrap_or_else(|| Path::new("."));
                     ensure_destination(parent)?;
                 }
+                Destination::Targets(_) => {
+                    return Err(FsOpsError::InvalidRequest(
+                        "per-item targets are only supported for rename".to_owned(),
+                    ));
+                }
             }
             for source in &request.sources {
                 let meta = fs::symlink_metadata(source).map_err(|source_err| {
@@ -89,6 +95,7 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                 let target = match &request.destination {
                     Destination::IntoDir(dir) => dir.join(name),
                     Destination::Replace(target) => target.clone(),
+                    Destination::Targets(_) => unreachable!(),
                 };
                 if meta.is_dir() {
                     let source_canonical = canonicalize_lenient(source);
@@ -110,46 +117,107 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                 });
             }
         }
-        OpKind::Rename => {
-            if request.sources.len() != 1 {
-                return Err(FsOpsError::InvalidRequest(
-                    "rename needs exactly one source".to_owned(),
-                ));
-            }
-            let source = &request.sources[0];
-            let meta =
-                fs::symlink_metadata(source).map_err(|source_err| FsOpsError::SourceMissing {
-                    path: source.clone(),
-                    source: source_err,
-                })?;
-            let target = match &request.destination {
-                Destination::Replace(target) => target.clone(),
-                Destination::IntoDir(dir) => dir.join(source.file_name().ok_or_else(|| {
-                    FsOpsError::InvalidRequest("source has no file name".to_owned())
-                })?),
-            };
-            validate_name_opt(target.file_name())?;
-            let parent = target.parent().unwrap_or_else(|| Path::new("."));
-            ensure_destination(parent)?;
-            if meta.is_dir() {
-                let source_canonical = canonicalize_lenient(source);
-                let target_canonical = canonicalize_lenient(&target);
-                if target_canonical.starts_with(&source_canonical)
-                    && target_canonical != source_canonical
-                {
-                    return Err(FsOpsError::DestinationInsideSource {
-                        source_path: source.clone(),
-                        destination: target,
+        OpKind::Rename => match &request.destination {
+            Destination::Targets(targets) => {
+                if request.sources.len() != targets.len() {
+                    return Err(FsOpsError::InvalidRequest(
+                        "batch rename requires one target per source".to_owned(),
+                    ));
+                }
+                let sources: HashSet<&Path> =
+                    request.sources.iter().map(PathBuf::as_path).collect();
+                if sources.len() != request.sources.len() {
+                    return Err(FsOpsError::InvalidRequest(
+                        "the same entry is listed twice".to_owned(),
+                    ));
+                }
+                let mut parents = HashSet::new();
+                let mut names = HashSet::new();
+                for (source, target) in request.sources.iter().zip(targets) {
+                    let meta = fs::symlink_metadata(source).map_err(|source_err| {
+                        FsOpsError::SourceMissing {
+                            path: source.clone(),
+                            source: source_err,
+                        }
+                    })?;
+                    validate_name_opt(target.file_name())?;
+                    let parent = source.parent();
+                    if parent.is_none() || parent != target.parent() {
+                        return Err(FsOpsError::InvalidRequest(format!(
+                            "a batch rename keeps every entry in its folder: {}",
+                            source.display()
+                        )));
+                    }
+                    if let Some(parent) = parent
+                        && parents.insert(parent)
+                    {
+                        // Renaming a folder would change the path of the entries inside it
+                        // half way through the batch.
+                        if let Some(outer) = parent.ancestors().find(|dir| sources.contains(dir)) {
+                            return Err(FsOpsError::InvalidRequest(format!(
+                                "{} is inside another renamed folder: {}",
+                                source.display(),
+                                outer.display()
+                            )));
+                        }
+                    }
+                    if !names.insert(target) {
+                        return Err(FsOpsError::InvalidRequest(format!(
+                            "duplicate rename target: {}",
+                            target.display()
+                        )));
+                    }
+                    pairs.push(PlanPair {
+                        source: source.clone(),
+                        target: target.clone(),
+                        entries: 1,
+                        bytes: meta.len(),
                     });
                 }
             }
-            pairs.push(PlanPair {
-                source: source.clone(),
-                target,
-                entries: 1,
-                bytes: meta.len(),
-            });
-        }
+            Destination::Replace(_) | Destination::IntoDir(_) => {
+                if request.sources.len() != 1 {
+                    return Err(FsOpsError::InvalidRequest(
+                        "rename needs exactly one source".to_owned(),
+                    ));
+                }
+                let source = &request.sources[0];
+                let meta = fs::symlink_metadata(source).map_err(|source_err| {
+                    FsOpsError::SourceMissing {
+                        path: source.clone(),
+                        source: source_err,
+                    }
+                })?;
+                let target = match &request.destination {
+                    Destination::Replace(target) => target.clone(),
+                    Destination::IntoDir(dir) => dir.join(source.file_name().ok_or_else(|| {
+                        FsOpsError::InvalidRequest("source has no file name".to_owned())
+                    })?),
+                    Destination::Targets(_) => unreachable!(),
+                };
+                validate_name_opt(target.file_name())?;
+                let parent = target.parent().unwrap_or_else(|| Path::new("."));
+                ensure_destination(parent)?;
+                if meta.is_dir() {
+                    let source_canonical = canonicalize_lenient(source);
+                    let target_canonical = canonicalize_lenient(&target);
+                    if target_canonical.starts_with(&source_canonical)
+                        && target_canonical != source_canonical
+                    {
+                        return Err(FsOpsError::DestinationInsideSource {
+                            source_path: source.clone(),
+                            destination: target,
+                        });
+                    }
+                }
+                pairs.push(PlanPair {
+                    source: source.clone(),
+                    target,
+                    entries: 1,
+                    bytes: meta.len(),
+                });
+            }
+        },
         OpKind::CreateDir | OpKind::CreateFile => {
             let target = match &request.destination {
                 Destination::Replace(target) => target.clone(),
@@ -162,6 +230,11 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                             FsOpsError::InvalidRequest("create needs a name".to_owned())
                         })?;
                     dir.join(name)
+                }
+                Destination::Targets(_) => {
+                    return Err(FsOpsError::InvalidRequest(
+                        "per-item targets are only supported for rename".to_owned(),
+                    ));
                 }
             };
             validate_name_opt(target.file_name())?;

@@ -298,6 +298,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
             m.sidebar.accent_color.as_deref(),
         ));
     }
+    if let Some(dialog) = &m.overlays.batch_rename {
+        root = root.child(super::batch_rename::view(s, dialog, appearance));
+    }
     if let Some(confirm) = &m.overlays.confirm {
         root = root.child(confirm_overlay(confirm, appearance));
     }

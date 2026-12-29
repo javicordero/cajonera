@@ -98,6 +98,8 @@ pub struct MetaUpdate {
 pub enum Destination {
     IntoDir(PathBuf),
     Replace(PathBuf),
+    /// Explicit per-source target paths (1-to-1 with `FsOpRequest::sources`), used by batch rename.
+    Targets(Vec<PathBuf>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

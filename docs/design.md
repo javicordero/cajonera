@@ -429,6 +429,7 @@ Grid container padding 12, gap 4, cell padding 5. Grid names use two 12/16 lines
 | Properties dialog | 760 wide, max 84% height | Sidebar 180, body padding 20, metadata rows 34. |
 | Confirm dialog | 420 wide | Padding 20, buttons right. |
 | Conflict dialog | 560 wide | Side-by-side file comparison. |
+| Batch rename dialog | 760 wide, max 680 high | Preview rows 28; in a small window it keeps 24 to each edge and the part between the title and the buttons scrolls. |
 | Context menu | 240–320 wide | Padding 4, item 28. |
 | Task center popover | 360 wide, max 420 high | Anchored above the status bar, right. |
 | Toast | Fits its text, max 360 wide | Bottom-right, 16 margin, gap 8, max 3. |

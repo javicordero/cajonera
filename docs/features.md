@@ -432,10 +432,18 @@ A folder can keep its own view: view mode, sort order, icon size and grouping by
 
 ### 4.3 Rename
 
-- `F2` or context menu, single selection only (multi-selection shows "Select a single item to rename"). Grid, List and Details edit the name in place, with the extension excluded from the initial selection. Other views and search use the rename dialog.
-- Enter commits, Escape cancels, clicking outside commits. Empty/unchanged name = no-op.
+- `F2` or context menu:
+  - **Single selection:** Grid, List and Details edit the name in place, with the extension excluded from the initial selection. Other views and search use the rename dialog.
+  - **Multi-selection (`selection.len() > 1`):** opens the **Batch Rename** modal dialog with:
+    - **Template** tokens: `{name}` (stem without extension), `{ext}` (extension; with none, the dot before it goes too), `{orig}` (full original name), `{n}` / `{n:W}` (counter with configurable start, step and zero-padding), `{date}` / `{time}` (modification date/time), and `{parent}` (parent folder name).
+    - **Find & Replace** (literal text, case-sensitive or case-insensitive, stem-only or including extension).
+    - **Case transformation** (unchanged, lowercase, UPPERCASE, Title Case).
+    - **Live preview** ("Current → New") with the changed entries and the problem of each one: a name that is not valid (§4.2), a name used twice in the batch, a name taken on disk (hidden entries included), or an entry inside another selected folder, which can happen in search results. Swaps and chains are allowed. **Apply** stays disabled until every problem is solved.
+    - **All or nothing:** swaps, chains (`a → b`, `b → c`) and changes of case go through journaled temporary names. If a rename fails or the operation is cancelled, the ones already made are taken back; an existing entry is never replaced.
+    - **Undo and redo** treat the batch as one step. Every entry and destination is checked first, and if one of them changed nothing is renamed. Tags and folder views follow each entry, also in a swap.
+- Enter commits, Escape cancels, clicking outside commits (single-item inline rename). Empty/unchanged name = no-op.
 - Name validation as in §4.2.
-- Target exists: conflict dialog with **Replace** (only if the target is not a non-empty directory), **Choose another name**, **Skip**. Never silent.
+- Target exists (single-item rename): conflict dialog with **Replace** (only if the target is not a non-empty directory), **Choose another name**, **Skip**. Never silent.
 - Renaming a symlink renames the link itself.
 - Case-only rename on case-insensitive filesystems is performed via a temporary name.
 - While an item is renamed, the watcher event is suppressed; the view updates optimistically.
@@ -443,8 +451,11 @@ A folder can keep its own view: view mode, sort order, icon size and grouping by
 - If the item vanished before commit: message and the editor closes.
 
 **Acceptance criteria**
-- F2 selects the stem up to the last dot (`report.tar` in `report.tar.gz`) and leaves the extension unselected.
-- Renaming to an existing name always shows the conflict dialog.
+- F2 on a single item selects the stem up to the last dot (`report.tar` in `report.tar.gz`) and leaves the extension unselected.
+- F2 or context-menu Rename on multiple selected items opens the Batch Rename dialog with live preview and disables Apply on invalid names or collisions.
+- A batch with swaps and chains is undone and redone in one step.
+- A batch that fails or is cancelled leaves every name as it was, with no temporary files.
+- Renaming to an existing name (single item) always shows the conflict dialog.
 - Escape restores the original name with no filesystem change.
 - Case-only rename works on a case-insensitive filesystem.
 

@@ -173,6 +173,18 @@ impl ChangeLog {
         );
     }
 
+    /// One rename of a batch. A batch is recorded once it is over, when an entry that passed
+    /// through a temporary name is already `at` its last one.
+    pub(crate) fn stepped(&mut self, from: &Path, to: &Path, at: &Path) {
+        self.push(
+            Change::Moved {
+                from: from.to_path_buf(),
+                to: to.to_path_buf(),
+            },
+            || Witness::Item(Stamp::of(at)),
+        );
+    }
+
     /// A move across disks whose source could not be removed afterwards.
     pub(crate) fn source_left(&mut self, source: &Path, target: &Path, overwrote: bool) {
         if overwrote {

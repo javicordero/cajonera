@@ -15,6 +15,7 @@ tracing.workspace = true
 # fs: listing, metadata, sort (non-UTF-8 names, timestamps, parallel stat)
 bstr.workspace = true
 file-id.workspace = true
+jiff.workspace = true
 rayon.workspace = true
 same-file.workspace = true
 sha2.workspace = true
