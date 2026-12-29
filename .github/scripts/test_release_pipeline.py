@@ -166,6 +166,21 @@ class TestCacheClassification(unittest.TestCase):
             state, _ = rp.classify_cache_state("false", Path(tmp) / "target", "release", Path(tmp) / ".cargo")
             self.assertEqual(state, "partial")
 
+    def test_partial_hit_with_target_triple_deps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deps = Path(tmp) / "target" / "x86_64-apple-darwin" / "release" / "deps"
+            deps.mkdir(parents=True)
+            (deps / "libfoo.rlib").write_bytes(b"123")
+            state, details = rp.classify_cache_state(
+                "false",
+                Path(tmp) / "target",
+                "release",
+                Path(tmp) / ".cargo",
+                target="x86_64-apple-darwin",
+            )
+            self.assertEqual(state, "partial")
+            self.assertTrue(details["deps_present"])
+
     def test_absent_when_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             state, _ = rp.classify_cache_state("false", Path(tmp) / "target", "release", Path(tmp) / ".cargo")
@@ -201,6 +216,35 @@ class TestActiveRunGuards(unittest.TestCase):
         )
         self.assertTrue(
             rp.active_warm_matches_os("o/r", {"id": 9, "status": "in_progress"}, "windows-latest", api_fn=fake_api)
+        )
+
+    def test_wait_distinguishes_macos_targets_on_same_runner(self):
+        def fake_api(_endpoint):
+            return {
+                "jobs": [
+                    {"name": "detect", "status": "completed", "labels": ["ubuntu-latest"]},
+                    {
+                        "name": "warm (macos-26, aarch64-apple-darwin)",
+                        "status": "completed",
+                        "labels": ["macos-26"],
+                    },
+                    {
+                        "name": "warm (macos-26, x86_64-apple-darwin)",
+                        "status": "in_progress",
+                        "labels": ["macos-26"],
+                    },
+                ]
+            }
+
+        self.assertFalse(
+            rp.active_warm_matches_os(
+                "o/r", {"id": 9, "status": "in_progress"}, "aarch64-apple-darwin", api_fn=fake_api
+            )
+        )
+        self.assertTrue(
+            rp.active_warm_matches_os(
+                "o/r", {"id": 9, "status": "in_progress"}, "x86_64-apple-darwin", api_fn=fake_api
+            )
         )
 
 
@@ -329,6 +373,63 @@ class TestCandidateEvidence(unittest.TestCase):
                     dist,
                     api_fn=fake_api,
                 )
+
+    def test_multiple_jobs_on_same_macos_runner_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            (dist / "cajonera-linux-x86_64.bin").write_bytes(b"linux")
+            (dist / "cajonera-windows-x86_64.bin").write_bytes(b"win")
+
+            def fake_api(endpoint):
+                if endpoint.endswith("/jobs?per_page=100"):
+                    data = self._base_jobs()
+                    data["jobs"].extend([
+                        {
+                            "name": "macos / build (macos-arm64)",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_attempt": 1,
+                            "labels": ["macos-26"],
+                        },
+                        {
+                            "name": "macos / build (macos-x86_64)",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "run_attempt": 1,
+                            "labels": ["macos-26"],
+                        },
+                    ])
+                    return data
+                return self._base_run()
+
+            res = rp.verify_candidate_evidence(
+                "javicordero/cajonera",
+                "42",
+                "abc123",
+                "cajonera",
+                ["ubuntu-22.04", "windows-latest", "macos-26", "macos-26"],
+                dist,
+                api_fn=fake_api,
+            )
+            self.assertEqual(
+                res["matched_os"]["macos-26"],
+                ["macos / build (macos-arm64)", "macos / build (macos-x86_64)"],
+            )
+
+            def duplicate_arch(path):
+                data = fake_api(path)
+                if "jobs" in data:
+                    data["jobs"][-1]["name"] = data["jobs"][-2]["name"]
+                return data
+
+            with self.assertRaisesRegex(ValueError, "distinct macOS"):
+                rp.verify_candidate_evidence(
+                    "javicordero/cajonera", "42", "abc123", "cajonera",
+                    ["macos-26", "macos-26"], dist, api_fn=duplicate_arch,
+                )
+
+    def test_macos_workflow_listed_in_warm_triggers(self):
+        self.assertIn(".github/workflows/macos-package.yml", rp.WORKFLOW_FILES)
 
 
 if __name__ == "__main__":

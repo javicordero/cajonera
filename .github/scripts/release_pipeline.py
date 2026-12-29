@@ -26,6 +26,7 @@ TOOLCHAIN_FILES = {"rust-toolchain.toml", "rust-toolchain"}
 WORKFLOW_FILES = {
     ".github/workflows/release-cache.yml",
     ".github/workflows/release.yml",
+    ".github/workflows/macos-package.yml",
     ".github/scripts/release_pipeline.py",
 }
 
@@ -369,8 +370,14 @@ def cmd_wait_for_warm(args: argparse.Namespace) -> int:
     return 0
 
 
-def classify_cache_state(cache_hit: str, target_dir: Path, profile: str, cargo_home: Path | None) -> tuple[str, dict]:
-    deps_dir = target_dir / profile / "deps"
+def classify_cache_state(
+    cache_hit: str,
+    target_dir: Path,
+    profile: str,
+    cargo_home: Path | None,
+    target: str | None = None,
+) -> tuple[str, dict]:
+    deps_dir = (target_dir / target / profile / "deps") if target else (target_dir / profile / "deps")
     rustc_info = target_dir / ".rustc_info.json"
     registry_cache = (cargo_home / "registry" / "cache") if cargo_home else None
     deps_present = deps_dir.is_dir() and any(deps_dir.iterdir())
@@ -398,20 +405,23 @@ def classify_cache_state(cache_hit: str, target_dir: Path, profile: str, cargo_h
 def cmd_classify_cache(args: argparse.Namespace) -> int:
     env = os.environ
     cargo_home_raw = env.get("CARGO_HOME") or str(Path.home() / ".cargo")
+    target = (args.target or "").strip() or None
     state, details = classify_cache_state(
         args.cache_hit or "",
         Path(args.target_dir),
         args.profile,
         Path(cargo_home_raw),
+        target=target,
     )
     append_output(env.get("GITHUB_OUTPUT"), {"cache_state": state})
     print(json.dumps(details))
+    deps_label = f"target/{target}/{args.profile}/deps" if target else f"target/{args.profile}/deps"
     append_summary(
         env.get("GITHUB_STEP_SUMMARY"),
         "### Cache restoration\n\n"
         f"- **state:** `{state}`\n"
         f"- **rust-cache `cache-hit`:** `{details['cache_hit_output']}`\n"
-        f"- **target/{args.profile}/deps present:** `{details['deps_present']}`\n"
+        f"- **`{deps_label}` present:** `{details['deps_present']}`\n"
         f"- **registry cache present:** `{details['registry_present']}`\n",
     )
     return 0
@@ -527,8 +537,8 @@ def verify_candidate_evidence(
         raise ValueError(f"Candidate run failed trust checks: {', '.join(failed)}")
 
     jobs = api_fn(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
-    matched_os: dict[str, str] = {}
-    for os_label in expected_os:
+    matched_os: dict[str, str | list[str]] = {}
+    for os_label, expected_count in Counter(expected_os).items():
         matches = [
             j for j in jobs
             if j.get("status") == "completed"
@@ -537,9 +547,15 @@ def verify_candidate_evidence(
             and os_label in [str(l) for l in j.get("labels", [])]
             and "build" in str(j.get("name", "")).lower()
         ]
-        if len(matches) != 1:
-            raise ValueError(f"Expected 1 successful build job for {os_label}, found {len(matches)}")
-        matched_os[os_label] = str(matches[0].get("name", ""))
+        if len(matches) != expected_count:
+            raise ValueError(
+                f"Expected {expected_count} successful build job(s) for {os_label}, found {len(matches)}"
+            )
+        names = sorted(str(m.get("name", "")) for m in matches)
+        if os_label.startswith("macos-") and expected_count == 2:
+            if names != ["macos / build (macos-arm64)", "macos / build (macos-x86_64)"]:
+                raise ValueError("Expected distinct macOS arm64 and x86_64 builds")
+        matched_os[os_label] = names[0] if expected_count == 1 else names
 
     if not dist_dir.is_dir():
         raise ValueError("Missing dist directory after restore")
@@ -608,6 +624,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cache.add_argument("--cache-hit", default="")
     p_cache.add_argument("--target-dir", default="target")
     p_cache.add_argument("--profile", default="release")
+    p_cache.add_argument("--target", default="")
 
     p_mark = sub.add_parser("mark")
     p_mark.add_argument("phase")

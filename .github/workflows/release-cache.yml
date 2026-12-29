@@ -9,6 +9,7 @@ on:
       - 'rust-toolchain'
       - '.github/workflows/release-cache.yml'
       - '.github/workflows/release.yml'
+      - '.github/workflows/macos-package.yml'
       - '.github/scripts/release_pipeline.py'
   workflow_dispatch:
 
@@ -41,16 +42,41 @@ jobs:
         run: python3 .github/scripts/release_pipeline.py detect-warm
 
   warm:
+    name: warm (${{ matrix.label }})
     needs: [detect]
     if: needs.detect.outputs.should_warm == 'true'
     # Separate from release.yml so warming never cancels or displaces pending releases.
     concurrency:
-      group: release-cache-warm-${{ matrix.os }}
+      group: release-cache-warm-${{ matrix.os }}-${{ matrix.target || 'native' }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        include:
+          - os: ubuntu-22.04
+            label: ubuntu-22.04
+            shared_key: release-v2
+            target: ""
+            native: true
+            test_args: "--workspace"
+          - os: windows-latest
+            label: windows-latest
+            shared_key: release-v2
+            target: ""
+            native: true
+            test_args: "--workspace"
+          - os: macos-26
+            label: macos-26, aarch64-apple-darwin
+            shared_key: release-v2-aarch64-apple-darwin
+            target: aarch64-apple-darwin
+            native: true
+            test_args: "-p cajonera-core -p rune-updater"
+          - os: macos-26
+            label: macos-26, x86_64-apple-darwin
+            shared_key: release-v2-x86_64-apple-darwin
+            target: x86_64-apple-darwin
+            native: false
+            test_args: ""
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -78,11 +104,22 @@ jobs:
       - if: steps.guard.outputs.proceed == 'true' && runner.os == 'Linux'
         name: Use lld linker on Linux
         run: echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+      - if: steps.guard.outputs.proceed == 'true' && runner.os == 'macOS'
+        name: Setup macOS Rust toolchain and target
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          if [[ -n "${{ matrix.target }}" ]]; then
+            echo "CARGO_BUILD_TARGET=${{ matrix.target }}" >> "$GITHUB_ENV"
+            if [[ "${{ matrix.native }}" != "true" ]]; then
+              rustup target add "${{ matrix.target }}"
+            fi
+          fi
       - id: rust-cache
         if: steps.guard.outputs.proceed == 'true'
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-v2
+          shared-key: ${{ matrix.shared_key }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: true
       - id: cache-state
@@ -95,8 +132,9 @@ jobs:
           if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py classify-cache \
             --cache-hit "${{ steps.rust-cache.outputs.cache-hit }}" \
-            --profile release
-      - if: steps.guard.outputs.proceed == 'true'
+            --profile release \
+            --target "${{ matrix.target }}"
+      - if: steps.guard.outputs.proceed == 'true' && matrix.test_args != ''
         name: Compile release test dependencies
         shell: bash
         run: |
@@ -104,7 +142,7 @@ jobs:
           PY=python3
           if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark test-deps start
-          cargo test --release --locked --workspace --no-run
+          cargo test --release --locked ${{ matrix.test_args }} --no-run
           "$PY" .github/scripts/release_pipeline.py mark test-deps end
       - if: steps.guard.outputs.proceed == 'true'
         name: Compile release binary
@@ -124,8 +162,8 @@ jobs:
           PY=python3
           if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py record-metrics \
-            --job "warm (${{ matrix.os }})" \
+            --job "warm (${{ matrix.label }})" \
             --os "${{ matrix.os }}" \
             --profile release \
-            --shared-key release-v2 \
+            --shared-key "${{ matrix.shared_key }}" \
             --cache-state "${{ steps.cache-state.outputs.cache_state || 'unknown' }}"

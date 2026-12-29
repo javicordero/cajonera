@@ -1,5 +1,5 @@
 # Release ZIPs for macOS. Shared by release.yml and the macOS pull request checks, so
-# what a tag publishes has already been built and opened the same way.
+# both paths build and verify the same ZIPs.
 name: macOS packages
 on:
   workflow_call:
@@ -11,13 +11,16 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
+  LC_ALL: C.UTF-8
 
 jobs:
   package:
-    name: build (${{ matrix.runner }})
+    name: build (macos-${{ matrix.arch }})
     strategy:
       # GitHub may have no free runner for one of them: only that one has to run again.
       fail-fast: false
@@ -26,9 +29,13 @@ jobs:
           - runner: macos-26
             target: aarch64-apple-darwin
             arch: arm64
-          - runner: macos-15-intel
+            native: true
+          # Keep Intel compilation off the slower native runner.
+          # macos.yml retains native Intel smoke and keyboard tests.
+          - runner: macos-26
             target: x86_64-apple-darwin
             arch: x86_64
+            native: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
@@ -37,23 +44,83 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify native toolchain
+      - name: Setup Rust toolchain
         run: |
           rustup toolchain install
-          rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
+          if [[ "${{ matrix.native }}" == "true" ]]; then
+            rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
+          else
+            rustup target add "$CARGO_BUILD_TARGET"
+          fi
+      - id: wait-warm
+        name: Wait for active warm cache run on this target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_pipeline.py mark wait-warm start
+          python3 .github/scripts/release_pipeline.py wait-for-warm \
+            --workflow release-cache.yml \
+            --os "${{ matrix.target }}" \
+            --interval 20 \
+            --max-wait 1200
+          python3 .github/scripts/release_pipeline.py mark wait-warm end
+      - id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-v2-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-targets: true
+      - id: cache-state
+        name: Classify cache restoration
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_pipeline.py classify-cache \
+            --cache-hit "${{ steps.rust-cache.outputs.cache-hit }}" \
+            --profile release \
+            --target "${{ matrix.target }}"
       - name: Test core
-        run: cargo test --release --locked -p cajonera-core -p rune-updater -- --quiet
+        if: matrix.native
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_pipeline.py mark tests start
+          cargo test --release --locked -p cajonera-core -p rune-updater -- --quiet
+          python3 .github/scripts/release_pipeline.py mark tests end
       # Without an update feed: only a Developer ID signed bundle can update itself.
       - name: Build release binary
-        run: cargo build --release --locked -p cajonera
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_pipeline.py mark build start
+          cargo build --release --locked -p cajonera
+          python3 .github/scripts/release_pipeline.py mark build end
       - name: Package the app
         run: bash packaging/macos/build.sh "target/$CARGO_BUILD_TARGET/release/cajonera"
       - name: Verify the archive and open its window
+        if: matrix.native
         timeout-minutes: 5
         run: bash packaging/macos/smoke.sh packaging/out/Cajonera-*-macos-${{ matrix.arch }}.zip --window-only
+      - name: Verify the cross-compiled archive
+        if: ${{ !matrix.native }}
+        run: |
+          set -euo pipefail
+          ditto -x -k packaging/out/Cajonera-*-macos-${{ matrix.arch }}.zip "$RUNNER_TEMP/verify-${{ matrix.arch }}"
+          app="$RUNNER_TEMP/verify-${{ matrix.arch }}/Cajonera.app"
+          xcrun lipo "$app/Contents/MacOS/cajonera" -verify_arch "${{ matrix.arch }}"
+          codesign --verify --strict --deep --all-architectures "$app"
       - uses: actions/upload-artifact@v4
         with:
           name: release-macos-${{ matrix.arch }}${{ inputs.suffix }}
           path: packaging/out/Cajonera-*-macos-${{ matrix.arch }}.zip
           retention-days: 3
           if-no-files-found: error
+      - if: always()
+        name: Record build metrics and artifact hashes
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_pipeline.py record-metrics \
+            --job "build (macos-${{ matrix.arch }})" \
+            --os "${{ matrix.runner }}" \
+            --profile release \
+            --shared-key "release-v2-${{ matrix.target }}" \
+            --cache-state "${{ steps.cache-state.outputs.cache_state || 'unknown' }}" \
+            --dist-dir packaging/out

@@ -286,6 +286,9 @@ jobs:
   macos:
     needs: [plan]
     if: needs.plan.outputs.mode == 'build'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/macos-package.yml
     with:
       suffix: ${{ needs.plan.outputs.suffix }}
@@ -327,7 +330,7 @@ jobs:
           --expected-os ubuntu-22.04
           --expected-os windows-latest
           --expected-os macos-26
-          --expected-os macos-15-intel
+          --expected-os macos-26
           --dist-dir dist
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.mode == 'build'

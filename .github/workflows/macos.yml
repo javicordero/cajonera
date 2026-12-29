@@ -40,6 +40,9 @@ jobs:
           rustup toolchain install
           rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
           xcrun --show-sdk-version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-ci-native-${{ matrix.target }}
       - name: Build Cajonera
         run: cargo build --locked -p cajonera --bin cajonera --features smoke
       - name: Package native test bundle
@@ -63,6 +66,9 @@ jobs:
   release-package:
     if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')
     name: Release package
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/macos-package.yml
 
   cross-arm64:
@@ -81,6 +87,9 @@ jobs:
           rustup toolchain install
           rustup target add "$CARGO_BUILD_TARGET"
           xcrun --sdk macosx --show-sdk-version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-ci-cross-arm64
       - name: Cross-compile and package
         run: |
           cargo build --locked -p cajonera --bin cajonera --features smoke
