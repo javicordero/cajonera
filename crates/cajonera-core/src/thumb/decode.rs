@@ -523,6 +523,7 @@ pub fn render_backdrop(source: &Path, max_edge: u32) -> Result<(u32, u32, Vec<u8
 /// `(width, height)` without decoding pixel data or reopening the file.
 pub fn probe_image_dimensions(source: &Path) -> Option<(u32, u32)> {
     // Checked before opening: reading the header would download a placeholder.
+    #[cfg(windows)]
     if crate::platform::is_online_only(&std::fs::metadata(source).ok()?) {
         return None;
     }
