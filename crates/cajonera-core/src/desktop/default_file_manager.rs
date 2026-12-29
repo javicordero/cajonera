@@ -277,7 +277,171 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+    use std::{
+        fs,
+        io::Write,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+
+    const BUNDLE_ID: &str = "com.github.javicordero.cajonera";
+    const BACKUP_FILE: &str = "default-file-manager-backup.json";
+
+    #[derive(Debug, Default, Serialize, Deserialize)]
+    struct Backup {
+        #[serde(default)]
+        previous_ns_file_viewer: Option<String>,
+    }
+
+    fn backup_path() -> io::Result<PathBuf> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::other("HOME directory unavailable"))?;
+        Ok(home
+            .join("Library")
+            .join("Application Support")
+            .join("cajonera")
+            .join(BACKUP_FILE))
+    }
+
+    fn read_viewer() -> io::Result<Option<String>> {
+        let output = Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "NSFileViewer"])
+            .output()?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        Ok((!value.is_empty()).then_some(value))
+    }
+
+    fn write_viewer(bundle_id: &str) -> io::Result<()> {
+        let status = Command::new("/usr/bin/defaults")
+            .args(["write", "-g", "NSFileViewer", "-string", bundle_id])
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::other(format!(
+                "defaults write NSFileViewer exited with {status}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn delete_viewer() -> io::Result<()> {
+        let status = Command::new("/usr/bin/defaults")
+            .args(["delete", "-g", "NSFileViewer"])
+            .status()?;
+        if !status.success() && read_viewer()?.is_some() {
+            return Err(io::Error::other(format!(
+                "defaults delete NSFileViewer exited with {status}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn write_backup(path: &Path, backup: &Backup) -> io::Result<()> {
+        let dir = path
+            .parent()
+            .ok_or_else(|| io::Error::other("invalid backup path"))?;
+        fs::create_dir_all(dir)?;
+        let text = serde_json::to_string_pretty(backup).map_err(io::Error::other)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(text.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist(path).map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    fn read_backup(path: &Path) -> io::Result<Option<Backup>> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(Some(
+                serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+            )),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn save_backup_if_needed(path: &Path, current: Option<&str>) -> io::Result<()> {
+        if path.exists() || current == Some(BUNDLE_ID) {
+            return Ok(());
+        }
+        write_backup(
+            path,
+            &Backup {
+                previous_ns_file_viewer: current.map(str::to_owned),
+            },
+        )
+    }
+
+    pub fn is_default() -> io::Result<bool> {
+        Ok(read_viewer()?.as_deref() == Some(BUNDLE_ID))
+    }
+
+    pub fn set_default() -> io::Result<()> {
+        let current = read_viewer()?;
+        let path = backup_path()?;
+        save_backup_if_needed(&path, current.as_deref())?;
+        write_viewer(BUNDLE_ID)
+    }
+
+    pub fn restore() -> io::Result<()> {
+        let path = backup_path()?;
+        let backup = read_backup(&path)?;
+        if read_viewer()?.as_deref() == Some(BUNDLE_ID) {
+            match backup
+                .as_ref()
+                .and_then(|b| b.previous_ns_file_viewer.as_deref())
+                .filter(|v| !v.is_empty() && *v != BUNDLE_ID)
+            {
+                Some(prev) => write_viewer(prev)?,
+                None => delete_viewer()?,
+            }
+        }
+        if backup.is_some() {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn repeated_backup_preserves_original_viewer() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(BACKUP_FILE);
+            save_backup_if_needed(&path, Some("com.apple.finder")).unwrap();
+            save_backup_if_needed(&path, Some(BUNDLE_ID)).unwrap();
+            save_backup_if_needed(&path, Some("com.example.other")).unwrap();
+            let saved = read_backup(&path).unwrap().unwrap();
+            assert_eq!(
+                saved.previous_ns_file_viewer.as_deref(),
+                Some("com.apple.finder")
+            );
+        }
+
+        #[test]
+        fn backup_handles_installer_extra_fields() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(BACKUP_FILE);
+            fs::write(
+                &path,
+                r#"{"previous_ns_file_viewer": null, "previous_public_folder_handlers": []}"#,
+            )
+            .unwrap();
+            let saved = read_backup(&path).unwrap().unwrap();
+            assert_eq!(saved.previous_ns_file_viewer, None);
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     use super::*;
     fn unsupported() -> io::Error {

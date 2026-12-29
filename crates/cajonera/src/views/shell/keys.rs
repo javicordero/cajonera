@@ -225,7 +225,11 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                 menu_entry(
                     "select-all",
                     t("ops.select_all"),
-                    Some("Ctrl+A"),
+                    Some(if cfg!(target_os = "macos") {
+                        "⌘+A"
+                    } else {
+                        "Ctrl+A"
+                    }),
                     entries > 0,
                     false,
                     false,
@@ -491,7 +495,11 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "select-all",
             t("ops.select_all"),
-            Some("Ctrl+A"),
+            Some(if cfg!(target_os = "macos") {
+                "⌘+A"
+            } else {
+                "Ctrl+A"
+            }),
             entries > 0,
             false,
             false,
@@ -500,7 +508,11 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         menu_entry(
             "deselect-all",
             t("ops.deselect_all"),
-            Some("Ctrl+Shift+A"),
+            Some(if cfg!(target_os = "macos") {
+                "⌘+Shift+A"
+            } else {
+                "Ctrl+Shift+A"
+            }),
             selection > 0,
             false,
             false,
@@ -1751,11 +1763,6 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
     if let Some(chord) = chord_from_event(ev)
         && let Some(action) = state.keymap.resolve(chord)
     {
-        #[cfg(target_os = "macos")]
-        if action == SA::ToggleHidden && !state.keymap.is_overridden(SA::ToggleHidden) {
-            // Cmd+H hides the app on macOS unless explicitly rebound.
-            return false;
-        }
         if action.def().requires_ops && !ops_allowed(state, tx) {
             return false;
         }

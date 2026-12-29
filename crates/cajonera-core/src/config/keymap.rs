@@ -262,7 +262,11 @@ impl KeyChord {
     pub fn display(self) -> String {
         let mut parts = Vec::with_capacity(5);
         if self.mods.ctrl {
-            parts.push("Ctrl".to_owned());
+            parts.push(if cfg!(target_os = "macos") {
+                "⌘".to_owned()
+            } else {
+                "Ctrl".to_owned()
+            });
         }
         if self.mods.alt {
             parts.push("Alt".to_owned());
@@ -653,6 +657,16 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
         true,
     ),
     // View & Interface
+    #[cfg(target_os = "macos")]
+    def(
+        ShortcutAction::ToggleHidden,
+        "view.show_hidden",
+        ShortcutGroup::View,
+        KeyMods::CTRL_SHIFT,
+        KeyCode::Char('.'),
+        true,
+    ),
+    #[cfg(not(target_os = "macos"))]
     def(
         ShortcutAction::ToggleHidden,
         "view.show_hidden",
@@ -1187,7 +1201,11 @@ mod tests {
         );
         assert_eq!(
             KeyChord::new(KeyMods::CTRL_SHIFT, KeyCode::Char('n')).display(),
-            "Ctrl+Shift+N"
+            if cfg!(target_os = "macos") {
+                "⌘+Shift+N"
+            } else {
+                "Ctrl+Shift+N"
+            }
         );
         assert_eq!(
             KeyChord::new(KeyMods::NONE, KeyCode::Delete).display(),

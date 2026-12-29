@@ -210,7 +210,6 @@ fn all_panes(s: &AppState) -> Vec<PaneId> {
 
 /// The folder on screen. `None` while the pane shows Trash, bookmarks, a tag or Home.
 fn open_folder(s: &AppState) -> Option<&PaneState> {
-    #[cfg(any(windows, target_os = "linux"))]
     if s.trash.open {
         return None;
     }

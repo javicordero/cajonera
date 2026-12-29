@@ -2912,7 +2912,14 @@ mod tests {
             }
             let m = menu_rect(&rt);
             assert!(m[3] <= 400.0, "the in-window menu still fits: {m:?}");
-            let shortcut = text_rect(&rt, "Ctrl+C");
+            let shortcut = text_rect(
+                &rt,
+                if cfg!(target_os = "macos") {
+                    "⌘+C"
+                } else {
+                    "Ctrl+C"
+                },
+            );
             // 1pt border side, 4pt padding, 10pt scroll bar strip.
             assert!(
                 shortcut[0] + shortcut[2] <= m[0] + m[2] - 14.0,

@@ -18,7 +18,7 @@ env:
 
 jobs:
   native:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feat/macos-support'
+    if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')
     strategy:
       fail-fast: false
       matrix:
@@ -61,7 +61,7 @@ jobs:
         run: cargo test --locked -p cajonera --bin cajonera hidden_files_shortcut_respects_search_focus -- --quiet
 
   cross-arm64:
-    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feat/macos-support'
+    if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')
     name: Build Apple Silicon package on Intel
     runs-on: macos-15-intel
     timeout-minutes: 45

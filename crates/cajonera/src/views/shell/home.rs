@@ -183,7 +183,6 @@ pub(super) fn search_key(pane: u32) -> String {
 /// Whether the keyboard is on a home page: the active pane shows it and none of the
 /// views that cover the panes is open.
 pub(super) fn showing(s: &AppState) -> bool {
-    #[cfg(any(windows, target_os = "linux"))]
     if s.trash.open {
         return false;
     }
@@ -1216,14 +1215,22 @@ fn path_menu(s: &AppState, items: &mut Vec<MenuItemView>, item: &Item, path: &Pa
             (
                 "home-pin-earlier",
                 "home.pin_earlier",
-                "Ctrl+←",
+                if cfg!(target_os = "macos") {
+                    "⌘+←"
+                } else {
+                    "Ctrl+←"
+                },
                 place > 0,
                 MenuCmd::PinEarlier,
             ),
             (
                 "home-pin-later",
                 "home.pin_later",
-                "Ctrl+→",
+                if cfg!(target_os = "macos") {
+                    "⌘+→"
+                } else {
+                    "Ctrl+→"
+                },
                 place + 1 < home.pins.len(),
                 MenuCmd::PinLater,
             ),
