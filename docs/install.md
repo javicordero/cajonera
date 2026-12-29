@@ -113,6 +113,8 @@ On Linux, Cajonera uses the XDG paths:
 | State | `$XDG_STATE_HOME/cajonera/` (session, operation journal, logs) |
 | Data | `$XDG_DATA_HOME/cajonera/` (reserved; no database in v1) |
 
+Development builds use `cajonera-dev` instead of `cajonera` in the configuration, state and cache roots of every platform, so trying a branch never changes the settings or the session of the installed application. A development build is any debug build, or a release build that is run from Cargo's output directory (`target/release`). Nothing is copied between the two directories. Once installed or packaged, the same release executable uses `cajonera`.
+
 ## Uninstall
 
 - **Manual install:** remove the binary, the desktop entry and the installed icons.

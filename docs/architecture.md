@@ -807,11 +807,11 @@ Before an operation, its destination roots are registered with the `OpId`. Watch
 | State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `folder-views.json`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, `recent-files.json`, logs) |
 | Data | `$XDG_DATA_HOME/cajonera/` (reserved; no database in v1) |
 
-`directories`/`xdg` provide these paths on Linux; `platform` maps them on Windows later.
+`directories`/`xdg` provide these paths on Linux; `platform` maps them on Windows later. Development builds replace `cajonera` with `cajonera-dev` in the config, cache and state roots (`config::Paths::discover`): debug builds always, and release builds while they sit next to Cargo's `.cargo-lock`. A `portable.txt` marker takes precedence.
 
 ### 11.2 config.toml
 
-The single config schema (keys, types, defaults and validation) is normative in [`features.md` §10](features.md). This document keeps no second draft: `cajonera-core::config` implements that schema with `serde(default)` so partial files work, preserves unknown keys, clamps values, and saves atomically (temp file + rename). A broken config starts the app with defaults and a toast.
+The single config schema (keys, types, defaults and validation) is normative in [`features.md` §10](features.md). This document keeps no second draft: `cajonera-core::config` implements that schema with `serde(default)` so partial files work, preserves unknown keys, clamps values, and saves atomically (temp file + rename). A broken config starts the app with defaults and a toast. Unknown keys are only logged: they usually come from a newer version and need no action.
 
 ### 11.3 Session
 
