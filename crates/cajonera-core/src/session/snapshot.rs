@@ -60,14 +60,15 @@ fn pane_leaf_snapshot(pane: &PaneState) -> PaneLeafSnapshot {
     // A folder's saved view is applied again on restore; the session keeps the
     // normal one.
     let (view, sort) = pane.normal_view();
+    let location = &pane.nav.current;
     PaneLeafSnapshot {
-        path: pane
-            .nav
-            .current
+        // An archive may be gone by the next start: go back to the folder that holds it.
+        path: location
             .folder()
+            .or_else(|| location.archive()?.0.parent())
             .map(std::path::Path::to_path_buf)
             .unwrap_or_default(),
-        home: pane.nav.current.is_home(),
+        home: location.is_home(),
         view,
         sort,
         show_hidden: pane.dir.show_hidden,

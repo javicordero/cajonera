@@ -38,7 +38,10 @@
 //! - `batch-rename` (and `-light`) the batch rename dialog with one name already taken;
 //! - `context-menu` (and `-light`) the file menu with its search field and two
 //!   pinned entries; `context-menu-search` (and `-light`) after typing "co", and
-//!   `context-menu-empty` when nothing matches.
+//!   `context-menu-empty` when nothing matches;
+//! - `archive` (and `-light`) inside an archive, `archive-menu` with the menu of a file and
+//!   `archive-compress` (and `-light`) the custom compression dialog;
+//!   `folder-picker` (and `-light`) a window opened to choose a folder.
 
 use std::path::{Path, PathBuf};
 
@@ -151,6 +154,19 @@ pub const ALL: &[Scene] = &[
     ("context-menu", |s| context_menu(s, Appearance::Dark, "")),
     ("context-menu-light", |s| {
         context_menu(s, Appearance::Light, "")
+    }),
+    ("archive", |s| archive(s, Appearance::Dark)),
+    ("archive-light", |s| archive(s, Appearance::Light)),
+    ("archive-menu", archive_menu),
+    ("archive-compress", |s| {
+        archive_compress(s, Appearance::Dark)
+    }),
+    ("archive-compress-light", |s| {
+        archive_compress(s, Appearance::Light)
+    }),
+    ("folder-picker", |s| folder_picker(s, Appearance::Dark)),
+    ("folder-picker-light", |s| {
+        folder_picker(s, Appearance::Light)
     }),
     ("context-menu-search", |s| {
         context_menu(s, Appearance::Dark, "co")
@@ -1231,6 +1247,74 @@ fn context_menu(state: &mut AppState, appearance: Appearance, query: &str) {
     let files = state.files_pane_mut();
     files.files_mut().selection.select_only(&file);
     crate::views::shell::menu_search::scene(state, &["copy-path", "rename"], query);
+}
+
+/// The root of an archive. Nothing is read: the entries are made up.
+fn archive(state: &mut AppState, appearance: Appearance) {
+    use cajonera_core::nav::Location;
+
+    files_with(state, appearance);
+    let archive = fixture("files").join("project-assets.tar.zst");
+    let entries = [
+        ("fonts", None),
+        ("screenshots", None),
+        ("changelog.md", Some(2_310)),
+        ("logo.svg", Some(5_480)),
+        ("mockup.png", Some(1_840_000)),
+        ("palette.json", Some(912)),
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(|((name, size), id)| {
+        let kind = if size.is_some() {
+            EntryKind::File
+        } else {
+            EntryKind::Dir
+        };
+        entry(id, archive.join(name), kind, size)
+    })
+    .collect();
+    let generation = state.generations.next();
+    state
+        .workspace
+        .navigate_active_pane(Location::in_archive(&archive, ""), generation);
+    mount(state, entries, ListingState::Complete, None);
+}
+
+fn archive_menu(state: &mut AppState) {
+    archive(state, Appearance::Dark);
+    let file = fixture("files")
+        .join("project-assets.tar.zst")
+        .join("changelog.md");
+    let files = state.files_pane_mut();
+    files.files_mut().selection.select_only(&file);
+    crate::views::shell::menu_search::scene(state, &[], "");
+}
+
+fn archive_compress(state: &mut AppState, appearance: Appearance) {
+    files_with(state, appearance);
+    let root = fixture("files");
+    state.shell.overlays.compress_dialog = Some(crate::views::shell::archive::CompressDialog {
+        sources: vec![root.join("projects")],
+        folder: root,
+        name: rune::TextEdit::new("projects"),
+        format: cajonera_core::archive::CompressFormat::TarZst,
+        level: cajonera_core::archive::CompressionLevel::Normal,
+        error: None,
+    });
+}
+
+fn folder_picker(state: &mut AppState, appearance: Appearance) {
+    files_with(state, appearance);
+    state.windows.picker = Some(crate::views::shell::folder_picker::FolderPicker {
+        owner: 0,
+        title: crate::i18n::t_args(
+            "archive.extract.title",
+            &[("name", "project-assets.zip".to_owned())],
+        ),
+        button: crate::i18n::t("ops.extract"),
+        accept: None,
+    });
 }
 
 fn toasts(state: &mut AppState) {

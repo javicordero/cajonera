@@ -41,6 +41,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
         || s.shell.overlays.batch_rename.is_some()
         || s.shell.overlays.confirm.is_some()
         || s.shell.overlays.op_error_summary.is_some()
+        || s.shell.overlays.compress_dialog.is_some()
         || s.shell.overlays.sidebar_properties.is_some()
         || (s.shell.overlays.toolbar_editor.is_some() && !s.shell.overlays.toolbar_editor_window)
     {
@@ -167,6 +168,67 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     use cajonera_core::config::ShortcutAction as SA;
     let sc = |action: SA| s.shortcut_label(action);
     if selection == 0 {
+        if s.active_archive().is_some() {
+            return MenuView {
+                title: None,
+                items: vec![
+                    menu_entry(
+                        "extract-here",
+                        t("archive.extract_here"),
+                        None,
+                        true,
+                        false,
+                        false,
+                        MenuCmd::ExtractHere,
+                    ),
+                    menu_entry(
+                        "extract-to",
+                        t("archive.extract_to"),
+                        None,
+                        true,
+                        false,
+                        false,
+                        MenuCmd::ExtractTo,
+                    ),
+                    MenuItemView::separator(),
+                    menu_entry(
+                        "refresh",
+                        t("nav.reload"),
+                        Some(&sc(SA::Reload)),
+                        true,
+                        false,
+                        false,
+                        MenuCmd::Refresh,
+                    ),
+                    menu_entry(
+                        "hidden",
+                        if s.show_hidden {
+                            t("view.hide_hidden")
+                        } else {
+                            t("view.show_hidden")
+                        },
+                        Some(&sc(SA::ToggleHidden)),
+                        true,
+                        s.show_hidden,
+                        false,
+                        MenuCmd::ToggleHidden,
+                    ),
+                    menu_entry(
+                        "select-all",
+                        t("ops.select_all"),
+                        Some(if cfg!(target_os = "macos") {
+                            "⌘+A"
+                        } else {
+                            "Ctrl+A"
+                        }),
+                        entries > 0,
+                        false,
+                        false,
+                        MenuCmd::SelectAll,
+                    ),
+                ],
+            };
+        }
         let mut menu = MenuView {
             title: None,
             items: vec![
@@ -267,6 +329,51 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     }
     let single = selection == 1;
     let cursor = cursor_path(s);
+    if s.active_archive().is_some() {
+        return MenuView {
+            title: None,
+            items: vec![
+                menu_entry(
+                    "open",
+                    t("ops.open"),
+                    Some("Enter"),
+                    selection > 0,
+                    false,
+                    false,
+                    MenuCmd::Open,
+                ),
+                MenuItemView::separator(),
+                menu_entry(
+                    "extract-here",
+                    t("archive.extract_here"),
+                    None,
+                    true,
+                    false,
+                    false,
+                    MenuCmd::ExtractHere,
+                ),
+                menu_entry(
+                    "extract-to",
+                    t("archive.extract_to"),
+                    None,
+                    true,
+                    false,
+                    false,
+                    MenuCmd::ExtractTo,
+                ),
+                MenuItemView::separator(),
+                menu_entry(
+                    "copy-path",
+                    t("ops.copy_path"),
+                    Some(&sc(SA::CopyPath)),
+                    selection > 0,
+                    false,
+                    false,
+                    MenuCmd::CopyPath,
+                ),
+            ],
+        };
+    }
     let cursor_kind = cursor.as_ref().and_then(|path| s.entry_kind(path));
     let cursor_dir = cursor_kind.is_some_and(cajonera_core::EntryKind::is_dir);
     let cursor_file = matches!(cursor_kind, Some(cajonera_core::EntryKind::File));
@@ -362,6 +469,35 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             MenuCmd::Duplicate,
         ),
         MenuItemView::separator(),
+        MenuItemView::new("compress-to", t("archive.compress_to")).action(MenuCmd::CompressMenu),
+    ];
+    if single
+        && cursor_file
+        && cursor
+            .as_deref()
+            .is_some_and(cajonera_core::archive::can_browse)
+    {
+        items.push(menu_entry(
+            "extract-here",
+            t("archive.extract_here"),
+            None,
+            true,
+            false,
+            false,
+            MenuCmd::ExtractHere,
+        ));
+        items.push(menu_entry(
+            "extract-to",
+            t("archive.extract_to"),
+            None,
+            true,
+            false,
+            false,
+            MenuCmd::ExtractTo,
+        ));
+    }
+    items.extend([
+        MenuItemView::separator(),
         menu_entry(
             "rename",
             t("ops.rename"),
@@ -380,7 +516,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             MenuCmd::Share,
         ),
-    ];
+    ]);
     if s.kdeconnect_available {
         let has_sendable_file = !super::kdeconnect::sendable_paths(s, None).is_empty();
         items.push(menu_entry(
@@ -668,6 +804,35 @@ pub(super) fn run_menu_cmd(s: &mut AppState, cmd: MenuCmd, tx: &mut Tx) {
     run_menu_cmd_on(s, cmd, None, None, tx);
 }
 
+/// Whether `cmd` writes to the folder shown or hands its files to something that needs them
+/// on disk. Neither works inside an archive.
+fn needs_disk(cmd: MenuCmd) -> bool {
+    matches!(
+        cmd,
+        MenuCmd::Copy
+            | MenuCmd::Cut
+            | MenuCmd::Paste
+            | MenuCmd::Duplicate
+            | MenuCmd::Rename
+            | MenuCmd::NewFolder
+            | MenuCmd::NewFile
+            | MenuCmd::Trash
+            | MenuCmd::ThrowToTrash
+            | MenuCmd::Delete
+            | MenuCmd::Share
+            | MenuCmd::SendViaKdeConnect
+            | MenuCmd::AddToDrawer
+            | MenuCmd::OpenTerminal
+            | MenuCmd::OpenWith
+            | MenuCmd::SetDefaultApp
+            | MenuCmd::FindDuplicates
+            | MenuCmd::Properties
+            | MenuCmd::CompressMenu
+            | MenuCmd::CompressFormat(_)
+            | MenuCmd::CompressCustom
+    )
+}
+
 /// Run one menu entry bound to an explicit target path (a sidebar Favorites
 /// row), or to the file view's cursor entry when the target is `None`.
 pub(super) fn run_menu_cmd_on(
@@ -677,6 +842,9 @@ pub(super) fn run_menu_cmd_on(
     arg: Option<&str>,
     tx: &mut Tx,
 ) {
+    if target.is_none() && needs_disk(cmd) && s.refuse_in_archive() {
+        return;
+    }
     match cmd {
         MenuCmd::Filter(command) => command.run(s, arg, tx),
         MenuCmd::Shortcut(action) => {
@@ -686,7 +854,7 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::Open => {
             // Every selected entry opens: the first folder navigates the
             // active pane, further folders get new tabs, files launch.
-            let mut paths = match target {
+            let paths = match target {
                 Some(path) => vec![path.to_path_buf()],
                 None => {
                     let selected = s.selection_in_order();
@@ -697,31 +865,49 @@ pub(super) fn run_menu_cmd_on(
                     }
                 }
             };
+            let Some(pane) = s.active_pane_id() else {
+                return;
+            };
             if s.is_picker() {
                 // One step: enter a folder, or choose the selection.
-                paths.truncate(1);
-            }
-            let mut navigated = false;
-            for path in paths {
-                if s.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir) {
-                    if !navigated {
-                        if let Some(pane) = s.active_pane_id() {
-                            s.open_path(pane, path, true);
-                            navigated = true;
-                        }
+                if let Some(path) = paths.into_iter().next() {
+                    if s.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir) {
+                        s.open_path(pane, path, true);
                     } else {
-                        open_in_new_tab(s, path);
+                        crate::picker::activate_file(s, path);
                     }
-                } else if s.is_picker() {
-                    crate::picker::activate_file(s, path);
-                } else {
-                    s.open_external(&path);
+                }
+                return;
+            }
+            // Resolved first: opening one of them changes what the pane shows.
+            let paths: Vec<_> = paths
+                .into_iter()
+                .map(|path| {
+                    let is_dir = s.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir);
+                    let place = s.place_of(pane, &path, is_dir);
+                    (path, is_dir, place)
+                })
+                .collect();
+            let (places, files): (Vec<_>, Vec<_>) =
+                paths.into_iter().partition(|(.., place)| place.is_some());
+            for (path, is_dir, _) in files {
+                s.open_item(pane, &path, is_dir);
+            }
+            for (index, (path, is_dir, place)) in places.into_iter().enumerate() {
+                match place {
+                    Some(place) if index > 0 => open_in_new_tab(s, place),
+                    _ => {
+                        s.open_item(pane, &path, is_dir);
+                    }
                 }
             }
         }
         MenuCmd::OpenTab => {
-            if let Some(path) = cursor_path(s) {
-                open_in_new_tab(s, path);
+            if let (Some(pane), Some(path)) = (s.active_pane_id(), cursor_path(s)) {
+                let is_dir = s.entry_kind(&path) == Some(cajonera_core::EntryKind::Dir);
+                if let Some(place) = s.place_of(pane, &path, is_dir) {
+                    open_in_new_tab(s, place);
+                }
             }
         }
         MenuCmd::Copy => {
@@ -1128,6 +1314,29 @@ pub(super) fn run_menu_cmd_on(
         MenuCmd::TrashReload => {
             super::trash::reload(s);
         }
+        MenuCmd::CompressMenu => {
+            let point = s.shell.overlays.menu_point;
+            let menu = super::archive::compress_menu();
+            open_command_menu(s, menu, point, file_view_key(s), tx);
+        }
+        MenuCmd::CompressFormat(format) => {
+            let sources = s.selection_in_order();
+            super::archive::compress_quick(s, sources, format);
+        }
+        MenuCmd::CompressCustom => {
+            let sources = s.selection_in_order();
+            super::archive::open_compress_dialog(s, sources, tx);
+        }
+        MenuCmd::ExtractHere => {
+            if let Some((archive, entries)) = super::archive::extraction_source(s, target) {
+                super::archive::extract_here(s, archive, entries);
+            }
+        }
+        MenuCmd::ExtractTo => {
+            if let Some((archive, entries)) = super::archive::extraction_source(s, target) {
+                super::archive::extract_to(s, archive, entries);
+            }
+        }
         MenuCmd::CommandMenu(menu) => super::command_bar::open_menu(s, menu, tx),
         MenuCmd::CustomizeToolbar => super::toolbar_editor::open(s, tx),
         MenuCmd::RemoveToolbarItem => {
@@ -1373,10 +1582,10 @@ fn file_uri(path: &Path) -> String {
     }
     uri
 }
-/// Open a folder in a background tab, mirroring AppState::new_tab for a given path.
-pub(super) fn open_in_new_tab(s: &mut AppState, path: PathBuf) {
+/// Open a folder or an archive in a tab, mirroring AppState::new_tab for a given path.
+pub(super) fn open_in_new_tab(s: &mut AppState, place: impl Into<cajonera_core::nav::Location>) {
     let view = s.default_view();
-    s.workspace.open_tab(&path, view);
+    s.workspace.open_tab(place, view);
     s.mark_session_dirty();
     s.sync_shell();
     s.activate_visible_panes();
@@ -1559,6 +1768,9 @@ pub(super) fn request_delete(s: &mut AppState) {
 /// module (detect + spawn with the directory as cwd). No terminal is faked: when
 /// none is installed a message says so and leads to the setting.
 pub(super) fn open_terminal(s: &mut AppState) {
+    if s.refuse_in_archive() {
+        return;
+    }
     open_terminal_at(s, None);
 }
 
@@ -1867,7 +2079,7 @@ pub(super) fn shortcut(state: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool
     if ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && ops_allowed(state, tx) {
         match (&ev.key, ev.mods.shift) {
             (Key::Backspace, false) => {
-                request_trash(state);
+                run_menu_cmd(state, MenuCmd::Trash, tx);
                 return true;
             }
             (Key::Up, false) => {
@@ -2006,18 +2218,16 @@ fn run_shortcut_action(
             }
             tx.focus("toolbar/search", true);
         }
-        SA::Copy => publish_files(state, tx, false),
-        SA::Cut => publish_files(state, tx, true),
-        SA::Paste => paste_files(state, tx),
-        SA::Duplicate => {
-            state.duplicate_selection();
-        }
+        SA::Copy => run_menu_cmd(state, MenuCmd::Copy, tx),
+        SA::Cut => run_menu_cmd(state, MenuCmd::Cut, tx),
+        SA::Paste => run_menu_cmd(state, MenuCmd::Paste, tx),
+        SA::Duplicate => run_menu_cmd(state, MenuCmd::Duplicate, tx),
         SA::CopyPath => run_menu_cmd(state, MenuCmd::CopyPath, tx),
-        SA::Rename => open_rename_dialog(state, tx),
-        SA::NewFolder => open_name_dialog(state, NameKind::NewFolder, tx),
-        SA::NewFile => open_name_dialog(state, NameKind::NewFile, tx),
-        SA::Trash => request_trash(state),
-        SA::Delete => request_delete(state),
+        SA::Rename => run_menu_cmd(state, MenuCmd::Rename, tx),
+        SA::NewFolder => run_menu_cmd(state, MenuCmd::NewFolder, tx),
+        SA::NewFile => run_menu_cmd(state, MenuCmd::NewFile, tx),
+        SA::Trash => run_menu_cmd(state, MenuCmd::Trash, tx),
+        SA::Delete => run_menu_cmd(state, MenuCmd::Delete, tx),
         SA::Properties => run_menu_cmd(state, MenuCmd::Properties, tx),
         SA::OpenTerminal => open_terminal(state),
         SA::AddToDrawer => run_menu_cmd(state, MenuCmd::AddToDrawer, tx),
@@ -2221,6 +2431,11 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     }
     if state.shell.overlays.name_dialog.is_some() {
         state.shell.overlays.name_dialog = None;
+        focus_file_view(state, tx);
+        return true;
+    }
+    if state.shell.overlays.compress_dialog.is_some() {
+        state.shell.overlays.compress_dialog = None;
         focus_file_view(state, tx);
         return true;
     }

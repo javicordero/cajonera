@@ -98,6 +98,7 @@ fn load(
             }
         }
         options.thumb_cache = Some(paths.cache_dir().join("thumbnails"));
+        options.cache_dir = Some(paths.cache_dir().to_path_buf());
         options.global_index_cache = Some(paths.cache_dir().join("global-index.v1.bin"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
         let mut file = ConfigFile::load(paths.config_file());

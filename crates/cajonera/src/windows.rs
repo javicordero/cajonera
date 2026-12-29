@@ -3,13 +3,14 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     rc::Rc,
 };
 
 use cajonera_core::{
-    Command, GroupId, SessionSnapshot, SidebarSnapshot, TabId, TabState, ToastLevel,
+    Command, GroupId, SessionSnapshot, SidebarSnapshot, TabId, TabState, ToastLevel, ViewMode,
     WindowSnapshot,
-    nav::History,
+    nav::{History, Location},
     session::{DockSide, Workspace, snapshot_from_workspace},
 };
 use rune::{CloseResponse, El, Tx, WindowHandle, WindowOptions, WindowSpec, col, el, row};
@@ -23,6 +24,7 @@ use crate::{
         Ink as _,
         files::FilesPane,
         glyph, icons,
+        shell::folder_picker::FolderPicker,
         tabs::{DraggingTab, TabDockUi},
         txt,
     },
@@ -214,6 +216,8 @@ struct Family {
     saver: Option<SessionSaver>,
     active_drag: Option<ActiveTabDrag>,
     tear_out_ghost: Option<TearOutGhost>,
+    /// Window that chooses a folder for each window that asked.
+    pickers: BTreeMap<u64, (u64, WindowHandle)>,
     cross_requests: BTreeMap<u64, CrossTransferRequest>,
     cross_deliveries: BTreeMap<u64, CrossTransferDelivery>,
     quitting: bool,
@@ -315,6 +319,8 @@ pub(crate) struct Explorer {
     outgoing: Option<Outgoing>,
     incoming: Option<Transfer>,
     launch: Option<Box<Launch>>,
+    /// This window is here only to choose a folder.
+    pub picker: Option<FolderPicker>,
 }
 
 impl Explorer {
@@ -367,6 +373,9 @@ impl Explorer {
     }
 
     pub fn record(&self, snapshot: SessionSnapshot) {
+        if self.picker.is_some() {
+            return;
+        }
         let mut family = self.family.borrow_mut();
         family.snapshots.insert(self.id, snapshot);
         family.save();
@@ -657,7 +666,7 @@ struct Outgoing {
     transfer: Transfer,
 }
 
-fn open(s: &AppState, windows: Explorer, position: Option<(i32, i32)>) -> WindowHandle {
+fn spec(s: &AppState, windows: Explorer) -> WindowSpec<AppState> {
     let key = format!("explorer-{}", windows.id);
     let child = AppState {
         windows,
@@ -665,12 +674,40 @@ fn open(s: &AppState, windows: Explorer, position: Option<(i32, i32)>) -> Window
         home: s.home.clone(),
         ..AppState::default()
     };
-    let mut spec = WindowSpec::from_app(key, crate::explorer_app(false)).state(child);
+    WindowSpec::from_app(key, crate::explorer_app(false)).state(child)
+}
+
+fn open(s: &AppState, windows: Explorer, position: Option<(i32, i32)>) -> WindowHandle {
+    let mut spec = spec(s, windows);
     if let Some(pos) = position {
         let options = spec.options.clone().position(pos);
         spec = spec.options(options);
     }
     rune::open_window(spec)
+}
+
+/// The start of a window with one tab at `location`, that looks like this one.
+fn start_at(s: &AppState, location: Location) -> SessionStart {
+    let view = s
+        .workspace
+        .active_pane()
+        .map_or(ViewMode::Details, |pane| pane.normal_view().0);
+    let mut workspace = Workspace::new();
+    workspace.open_tab(location, view);
+    let snapshot = snapshot_from_workspace(
+        &workspace,
+        Default::default(),
+        SidebarSnapshot {
+            width: s.shell.sidebar.resolved_width(),
+            visible: !s.shell.sidebar_collapsed,
+        },
+    );
+    SessionStart::Restore(Box::new(WindowSnapshot {
+        window: snapshot.window,
+        sidebar: snapshot.sidebar,
+        layout: snapshot.layout.expect("new tab"),
+        active_group: 0,
+    }))
 }
 
 pub(crate) fn new_window(s: &AppState) {
@@ -681,27 +718,120 @@ pub(crate) fn new_window(s: &AppState) {
     let Some(pane) = s.workspace.active_pane() else {
         return;
     };
-    let mut workspace = Workspace::new();
-    workspace.open_tab(pane.nav.current.clone(), pane.normal_view().0);
-    let snapshot = snapshot_from_workspace(
-        &workspace,
-        Default::default(),
-        SidebarSnapshot {
-            width: s.shell.sidebar.resolved_width(),
-            visible: !s.shell.sidebar_collapsed,
-        },
-    );
-    let window = WindowSnapshot {
-        window: snapshot.window,
-        sidebar: snapshot.sidebar,
-        layout: snapshot.layout.expect("new tab"),
-        active_group: 0,
+    let start = start_at(s, pane.nav.current.clone());
+    open(s, s.windows.child(start), None);
+}
+
+/// Logical size of the window that chooses a folder.
+const PICKER_SIZE: (f64, f64) = (920.0, 600.0);
+
+/// Open a window at `folder` to choose one. `title` says what for, `button` chooses it and
+/// `accept` runs in this window with it.
+pub(crate) fn pick_folder(
+    s: &AppState,
+    folder: PathBuf,
+    title: String,
+    button: String,
+    accept: impl FnOnce(&mut AppState, PathBuf, &mut Tx) + Send + 'static,
+) {
+    close_picker(s);
+    let owner = s.windows.id;
+    let mut child = s.windows.child(start_at(s, Location::Folder(folder)));
+    child.picker = Some(FolderPicker {
+        owner,
+        title,
+        button,
+        accept: Some(Box::new(accept)),
+    });
+    let id = child.id;
+    let mut spec = spec(s, child);
+    if let Some(window) = &s.window {
+        if let Some(place) = window.placement() {
+            let (w, h) = (PICKER_SIZE.0 * place.scale, PICKER_SIZE.1 * place.scale);
+            let middle = |start: i32, length: u32, size: f64| {
+                start.saturating_add(((f64::from(length) - size) / 2.0) as i32)
+            };
+            let options = spec
+                .options
+                .clone()
+                .physical_size((w as u32, h as u32))
+                .position((
+                    middle(place.content_position.0, place.content_size.0, w),
+                    middle(place.content_position.1, place.content_size.1, h).max(0),
+                ));
+            spec = spec.options(options);
+        }
+        // This is for Linux; see `attach_picker` and `focus_picker`.
+        spec = spec.transient_for(window.clone()).modal(true);
+    }
+    let handle = rune::open_window(spec);
+    s.windows
+        .family
+        .borrow_mut()
+        .pickers
+        .insert(owner, (id, handle));
+}
+
+/// On Windows, tie the window that chooses a folder to its owner: the system keeps it above
+/// and minimizes both together. Runs whenever the native window is created.
+pub(crate) fn attach_picker(s: &AppState) {
+    let (Some(picker), Some(window)) = (&s.windows.picker, &s.window) else {
+        return;
     };
-    open(
-        s,
-        s.windows.child(SessionStart::Restore(Box::new(window))),
-        None,
-    );
+    #[cfg(windows)]
+    {
+        use rune::raw_window_handle::RawWindowHandle;
+        let native = |window: &WindowHandle| {
+            window
+                .with_raw_handle(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                    _ => None,
+                })
+                .ok()
+                .flatten()
+        };
+        let family = s.windows.family.borrow();
+        let owner = family.window_handles.get(&picker.owner).and_then(native);
+        if let (Some(window), Some(owner)) = (native(window), owner)
+            && let Err(error) = cajonera_winshare::set_window_owner(window, owner)
+        {
+            tracing::warn!(%error, "the folder window is not tied to its owner");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (picker, window);
+}
+
+/// Bring forward the window that chooses a folder for this one, if there is one.
+pub(crate) fn focus_picker(s: &AppState) {
+    let family = s.windows.family.borrow();
+    let picker = family.pickers.get(&s.windows.id);
+    let open = picker.filter(|(_, window)| !window.is_closed());
+    if let Some((_, window)) = open {
+        window.focus();
+    }
+}
+
+/// Close the window that chooses a folder for this one.
+fn close_picker(s: &AppState) {
+    let picker = s.windows.family.borrow_mut().pickers.remove(&s.windows.id);
+    if let Some((_, window)) = picker {
+        window.close();
+    }
+}
+
+/// End this window, opened to choose a folder, with `folder` or without any.
+pub(crate) fn finish_picker(s: &mut AppState, folder: Option<PathBuf>, tx: &mut Tx) {
+    let Some(picker) = &mut s.windows.picker else {
+        return;
+    };
+    if let Some(folder) = folder
+        && let Some(host) = s.windows.family.borrow().hosts.get(&picker.owner)
+        && let Some(accept) = picker.accept.take()
+    {
+        host.update(move |owner, tx| accept(owner, folder, tx));
+    }
+    tx.close_window();
 }
 
 pub(crate) fn restore(s: &AppState, snapshot: WindowSnapshot) {
@@ -1164,8 +1294,19 @@ pub(crate) fn closed(s: &mut AppState, _: &mut Tx) {
         publish_config(s);
     }
     s.windows.end_tab_drag();
+    close_picker(s);
     {
         let mut family = s.windows.family.borrow_mut();
+        if let Some(picker) = &s.windows.picker
+            && family
+                .pickers
+                .get(&picker.owner)
+                .is_some_and(|(id, _)| *id == s.windows.id)
+            && family.pickers.remove(&picker.owner).is_some()
+            && let Some(owner) = family.window_handles.get(&picker.owner)
+        {
+            owner.focus();
+        }
         family.hosts.remove(&s.windows.id);
         family.window_handles.remove(&s.windows.id);
     }
@@ -1396,6 +1537,55 @@ mod tests {
             );
             assert_eq!(runtime.state.active_folder(), Some(dir.path()));
             assert!(runtime.state.show_hidden);
+        });
+    }
+
+    #[test]
+    fn a_picker_gives_its_folder_to_the_owner_and_stays_out_of_the_session() {
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let owner = AppState {
+                startup: Startup::Ready,
+                ..Default::default()
+            };
+            let mut child = owner.windows.child(SessionStart::Detach);
+            child.picker = Some(FolderPicker {
+                owner: owner.windows.id,
+                title: "Choose".into(),
+                button: "OK".into(),
+                accept: Some(Box::new(|s, folder, _| {
+                    s.set_status(folder.display().to_string());
+                })),
+            });
+            let mut picker = AppState {
+                startup: Startup::Ready,
+                windows: child,
+                ..Default::default()
+            };
+            let app = rune::App::new(rune::AppSpec::new(
+                "owner",
+                (640., 480.),
+                AppState::default,
+                |_, _| rune::el(),
+            ));
+            owner.windows.register(app.handle());
+            let mut runtime = app
+                .init(move || owner)
+                .headless_runtime((640., 480.), rune::Env::new(true, 1.));
+
+            picker.workspace.open_tab(dir.path(), ViewMode::Details);
+            picker.mark_session_dirty();
+            picker.schedule_session_save();
+            assert!(picker.windows.family.borrow().snapshots.is_empty());
+            assert_eq!(picker.window_title(), "Choose — Cajonera");
+
+            let mut tx = Tx::default();
+            finish_picker(&mut picker, None, &mut tx);
+            let _ = runtime.frame(0.);
+            let before = runtime.state.shell.status.message.clone();
+            finish_picker(&mut picker, Some(dir.path().into()), &mut tx);
+            let _ = runtime.frame(0.);
+            assert_ne!(runtime.state.shell.status.message, before);
         });
     }
 

@@ -66,7 +66,15 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ),
     ("search", &["recursive_default"]),
     ("navigation", &["terminal", "click_mode"]),
-    ("operations", &["confirm_trash", "verify_after_copy"]),
+    (
+        "operations",
+        &[
+            "confirm_trash",
+            "verify_after_copy",
+            "archive_format",
+            "archive_level",
+        ],
+    ),
     ("keymap", &["override"]),
     ("favorites", &["paths"]),
     (
@@ -382,6 +390,10 @@ pub struct Operations {
     pub confirm_trash: bool,
     /// Flush, re-read from disk and verify SHA-256 hash after copying each file.
     pub verify_after_copy: bool,
+    /// Last chosen archive format for custom compression.
+    pub archive_format: crate::archive::CompressFormat,
+    /// Last chosen compression level preset for custom compression.
+    pub archive_level: crate::archive::CompressionLevel,
 }
 
 impl Navigation {
@@ -571,6 +583,32 @@ impl Config {
             false,
             &mut issues,
         );
+        if let Some(raw) = operations
+            .and_then(|t| t.get("archive_format"))
+            .and_then(Value::as_str)
+        {
+            if let Some(fmt) = crate::archive::CompressFormat::from_name(raw) {
+                config.operations.archive_format = fmt;
+            } else {
+                issues.push(Issue::warning(
+                    "operations.archive_format",
+                    format!("unknown archive format {raw:?}; using default"),
+                ));
+            }
+        }
+        if let Some(raw) = operations
+            .and_then(|t| t.get("archive_level"))
+            .and_then(Value::as_str)
+        {
+            if let Some(level) = crate::archive::CompressionLevel::from_name(raw) {
+                config.operations.archive_level = level;
+            } else {
+                issues.push(Issue::warning(
+                    "operations.archive_level",
+                    format!("unknown compression level {raw:?}; using default"),
+                ));
+            }
+        }
 
         let keymap = section(document, "keymap", &mut issues);
         config.keymap.overrides = take_keymap(keymap, &mut issues);

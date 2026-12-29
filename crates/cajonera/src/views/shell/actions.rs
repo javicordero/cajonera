@@ -23,9 +23,17 @@ pub(super) const PATH_SEPARATOR: &str = " › ";
 pub(super) enum Place {
     #[default]
     Folder,
+    Archive,
     Home,
     Trash,
     Bookmarks,
+}
+
+impl Place {
+    /// Whether it shows files, on disk or inside an archive.
+    pub(super) fn lists_files(self) -> bool {
+        matches!(self, Self::Folder | Self::Archive)
+    }
 }
 
 /// Everything an action needs to know to name itself and to tell whether it can run.
@@ -115,6 +123,8 @@ impl Context {
         let pane_id = PaneId(pane_id);
         if s.is_home_pane(pane_id) {
             context.place = Place::Home;
+        } else if s.is_archive_pane(pane_id) && s.tags.active_tag.is_none() {
+            context.place = Place::Archive;
         }
         if s.trash.open {
             context.place = Place::Trash;
@@ -416,7 +426,9 @@ impl Action {
             When::Shareable => cfg!(windows) && selection,
             When::KdeConnect => context.kde_connect && selection,
             When::FolderSizes => context.folder_sizes_enabled && context.entries > 0,
-            When::Sortable => return matches!(context.place, Place::Folder | Place::Trash),
+            When::Sortable => {
+                return context.place.lists_files() || context.place == Place::Trash;
+            }
             When::Filterable => context.filterable,
             When::Bookmarks => return context.place == Place::Bookmarks,
             When::TrashIdle => return context.place == Place::Trash && !context.trash_loading,
@@ -429,7 +441,25 @@ impl Action {
                 return context.place == Place::Trash && context.trash_selected;
             }
         };
-        here && context.place == Place::Folder
+        here && match context.place {
+            Place::Folder => true,
+            Place::Archive => self.reads_only(),
+            Place::Home | Place::Trash | Place::Bookmarks => false,
+        }
+    }
+
+    /// Whether it neither writes nor needs the files on disk, so that it also works inside
+    /// an archive.
+    fn reads_only(&self) -> bool {
+        matches!(
+            self.command,
+            MenuCmd::OpenTab
+                | MenuCmd::CopyPath
+                | MenuCmd::SelectAll
+                | MenuCmd::DeselectAll
+                | MenuCmd::ToggleHidden
+                | MenuCmd::Refresh
+        )
     }
 
     /// Whether what it switches is on.
@@ -958,7 +988,7 @@ static BOOKMARK_BUTTONS: &[&Action] = &[&NEW_COLLECTION, &ADD_BOOKMARK];
 /// Buttons that belong to `place` itself and follow the bar only there.
 pub(super) fn place_actions(place: Place) -> &'static [&'static Action] {
     match place {
-        Place::Folder | Place::Home => &[],
+        Place::Folder | Place::Archive | Place::Home => &[],
         Place::Trash => TRASH_BUTTONS,
         Place::Bookmarks => BOOKMARK_BUTTONS,
     }

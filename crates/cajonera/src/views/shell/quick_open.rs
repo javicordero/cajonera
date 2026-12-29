@@ -199,7 +199,10 @@ pub(crate) fn activate_hit(s: &mut AppState, index: usize, tx: &mut Tx) {
             s.open_path(pane, hit.path, true);
         }
     } else {
-        s.open_external(&hit.path);
+        s.clear_search();
+        if let Some(pane) = s.active_pane_id() {
+            s.open_item(pane, &hit.path, false);
+        }
     }
 }
 

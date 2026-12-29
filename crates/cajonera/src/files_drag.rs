@@ -540,6 +540,11 @@ pub fn hover_insert(state: &mut AppState, level: usize, y: f32, label: &str) {
 
 /// Applies a drop on `target`. Defaults to moving; Ctrl copies.
 pub fn drop_on_target(state: &mut AppState, payload: &FileDrag, target: &Path, copy: bool) {
+    if state.is_inside_archive(target) {
+        end_drag(state);
+        state.push_toast(ToastLevel::Info, t("archive.read_only"));
+        return;
+    }
     if payload.from_drawer {
         state.drag.clear();
         sync_hover(state);

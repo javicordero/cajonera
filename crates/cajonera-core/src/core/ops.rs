@@ -110,6 +110,14 @@ enum OpsJob {
         stem: String,
         png: Vec<u8>,
     },
+    ExtractArchive {
+        id: OpId,
+        request: crate::archive::ExtractRequest,
+    },
+    CompressArchive {
+        id: OpId,
+        request: crate::archive::CompressRequest,
+    },
     Clean {
         id: OpId,
         targets: Vec<PathBuf>,
@@ -172,6 +180,24 @@ impl OpsWorker {
                 png,
             },
         );
+    }
+
+    pub(crate) fn extract_archive(
+        &self,
+        shared: &Shared,
+        id: OpId,
+        request: crate::archive::ExtractRequest,
+    ) {
+        self.enqueue(shared, OpsJob::ExtractArchive { id, request });
+    }
+
+    pub(crate) fn compress_archive(
+        &self,
+        shared: &Shared,
+        id: OpId,
+        request: crate::archive::CompressRequest,
+    ) {
+        self.enqueue(shared, OpsJob::CompressArchive { id, request });
     }
 
     /// Queue a Smart Clean operation that collects non-symlink children off the UI
@@ -247,6 +273,43 @@ pub(crate) fn run_admin(
                 error.to_string(),
             )),
         });
+    }
+}
+
+/// Extract a single file from an archive into the managed cache and open it with the OS
+/// default application on a detached thread (never blocking the UI or ops queue).
+pub(crate) fn open_archive_entry(
+    shared: &Arc<Shared>,
+    archive: PathBuf,
+    inner: PathBuf,
+    cache_dir: Option<PathBuf>,
+) {
+    let worker_shared = Arc::clone(shared);
+    let label = inner.display().to_string();
+    let thread_label = label.clone();
+    let spawned = std::thread::Builder::new()
+        .name("cajonera-open-archive".to_owned())
+        .spawn(move || {
+            let cache_root =
+                cache_dir.unwrap_or_else(|| std::env::temp_dir().join("cajonera-cache"));
+            match crate::archive::extract_entry_to_cache(&archive, &inner, &cache_root, &|| {
+                worker_shared.cancelled()
+            }) {
+                Ok(extracted) => {
+                    if let Err(error) = crate::desktop::open_path(&extracted) {
+                        open_failed(&worker_shared, &thread_label, &error);
+                    }
+                }
+                Err(error) => {
+                    worker_shared.try_send(UiEvent::Toast(crate::events::Toast {
+                        level: crate::events::ToastLevel::Error,
+                        message: format!("could not open {thread_label}: {error}"),
+                    }));
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        open_failed(shared, &label, &error);
     }
 }
 
@@ -432,6 +495,20 @@ fn ops_worker(
                 if let Some(path) = saved {
                     shared.send(UiEvent::ClipboardImageSaved { id, path });
                 }
+                shared.send(UiEvent::OpFinished(outcome));
+            }
+            OpsJob::ExtractArchive { id, request } => {
+                let outcome =
+                    with_context(&shared, &registry, state_dir, id, &mut undo.bin, |ctx| {
+                        crate::archive::extract(request, ctx)
+                    });
+                shared.send(UiEvent::OpFinished(outcome));
+            }
+            OpsJob::CompressArchive { id, request } => {
+                let outcome =
+                    with_context(&shared, &registry, state_dir, id, &mut undo.bin, |ctx| {
+                        crate::archive::compress(request, ctx)
+                    });
                 shared.send(UiEvent::OpFinished(outcome));
             }
             OpsJob::Clean { id, targets, mode } => {

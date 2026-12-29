@@ -786,6 +786,7 @@ pub fn build_normal_retry(original: &FsOpRequest, outcome: &OpOutcome) -> Vec<Fs
             }]
         }
         OpKind::CreateDir | OpKind::CreateFile => vec![original.clone()],
+        OpKind::ExtractArchive | OpKind::CompressArchive => Vec::new(),
     }
 }
 
@@ -873,7 +874,7 @@ pub fn build_admin_retry(original: &FsOpRequest, outcome: &OpOutcome) -> Option<
                 AdminOp::CreateFile { path }
             }]
         }
-        OpKind::RestoreTrash => return None,
+        OpKind::RestoreTrash | OpKind::ExtractArchive | OpKind::CompressArchive => return None,
     };
 
     let affected_paths = items

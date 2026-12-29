@@ -42,7 +42,7 @@ fn menu_model(kind: CommandMenu, context: &Context, hidden: &[Button]) -> MenuVi
         rows.push(None);
     }
     // The rest of `••• ⌄` acts on a folder.
-    if kind != CommandMenu::More || context.place == Place::Folder {
+    if kind != CommandMenu::More || context.place.lists_files() {
         rows.extend(actions::menu_actions(kind).iter().filter(|row| {
             row.is_none_or(|action| !hidden.iter().any(|button| button.action.id == action.id))
         }));
@@ -481,7 +481,7 @@ fn place_button(action: &'static Action, context: &Context, prefix: &str, style:
 
 fn more_button(context: &Context, overflow: bool, prefix: &str, style: Style) -> El {
     let p = style.appearance.palette();
-    let enabled = overflow || context.place == Place::Folder;
+    let enabled = overflow || context.place.lists_files();
     let (icon_ink, chevron_ink) = if enabled {
         (p.text_secondary, p.text_muted)
     } else {
