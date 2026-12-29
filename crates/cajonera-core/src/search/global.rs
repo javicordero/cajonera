@@ -1246,7 +1246,6 @@ fn is_hot_home_folder(name: &str) -> bool {
 #[cfg(target_os = "linux")]
 fn read_dir_linux(dir: &Path, on_child: &mut impl FnMut(&str, EntryKind, bool) -> bool) {
     use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
-    use std::os::unix::ffi::OsStrExt;
 
     const FLAGS: OFlags = OFlags::RDONLY
         .union(OFlags::DIRECTORY)
