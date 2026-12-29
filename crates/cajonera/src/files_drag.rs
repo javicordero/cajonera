@@ -600,6 +600,7 @@ pub fn end_drag(state: &mut AppState) {
     // A drag that only hovered a sidebar section (no cascade state) must
     // still drop its highlight when the session ends.
     state.shell.sidebar.drop_hover_section = None;
+    state.shell.sidebar.drop_hover_tag = None;
     state.shell.sidebar.pinned_drag_preview = None;
     state.shell.sidebar.section_order_preview = None;
     if state.drag.is_active() {

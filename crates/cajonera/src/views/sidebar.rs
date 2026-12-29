@@ -84,8 +84,8 @@ pub struct SidebarRowView {
     pub icon_key: Option<String>,
     /// Backing device path (device rows), for mount actions.
     pub device_source: Option<PathBuf>,
-    /// Optional hex color (`#RRGGBB`) rendered as a small color dot on tag rows.
-    pub color_dot: Option<String>,
+    /// Optional tint for the tag glyph.
+    pub tag_color: Option<String>,
     /// Optional 0.0..=1.0 used capacity ratio for device rows to render a mini progress bar.
     pub capacity_ratio: Option<f32>,
     /// When `show_hidden_devices` is enabled and a device is hidden, render slightly dimmed.
@@ -150,6 +150,7 @@ pub struct SidebarView {
     pub capacity: Option<CapacityHint>,
     /// Section view id currently highlighted for an external OS folder drop.
     pub drop_hover_section: Option<String>,
+    pub drop_hover_tag: Option<String>,
     /// Window scale for the physical-pixel insertion marker.
     pub drop_scale: f32,
     /// Temporary order shown while dragging pinned folders.
@@ -189,6 +190,7 @@ impl Default for SidebarView {
             active: None,
             capacity: None,
             drop_hover_section: None,
+            drop_hover_tag: None,
             drop_scale: 1.0,
             pinned_drag_preview: None,
             section_order_preview: None,
@@ -283,6 +285,7 @@ impl SidebarView {
                 total: 512 * 1024 * 1024 * 1024,
             }),
             drop_hover_section: None,
+            drop_hover_tag: None,
             drop_scale: 1.0,
             pinned_drag_preview: None,
             section_order_preview: None,
@@ -1310,7 +1313,10 @@ fn row_view(
     } else if r.hidden_dimmed {
         line = line.opacity(0.52);
     }
-    if r.drop_target || folder_drop {
+    if r.drop_target
+        || folder_drop
+        || (in_tags && s.shell.sidebar.drop_hover_tag.as_deref() == Some(r.id.as_str()))
+    {
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
 
@@ -1336,15 +1342,10 @@ fn row_view(
                 .radius(3.0)
                 .pixels_fit(pixels, rune::SurfaceFit::Fit),
         )
-    } else if let Some(hex) = &r.color_dot
+    } else if let Some(hex) = &r.tag_color
         && let Some(dot_color) = theme::Color::parse_hex(hex)
     {
-        line.child(
-            row()
-                .size(16.0, 16.0)
-                .center()
-                .child(el().size(8.0, 8.0).radius(4.0).fill(dot_color.ink())),
-        )
+        line.child(super::glyph(&super::icons::TAG, 16.0, dot_color.ink()))
     } else {
         let icon = r.glyph.icon();
         line.child(super::glyph(icon, 16.0, icon_fg.ink()))
@@ -1526,6 +1527,37 @@ fn row_view(
         && let Some(tag_id) = r.id.strip_prefix(crate::views::shell::tags::ROW_TAG_PREFIX)
     {
         let tag_id = tag_id.to_owned();
+        let hover_id = r.id.clone();
+        let drop_id = tag_id.clone();
+        let enabled = !r.disabled;
+        line = line
+            .accepts_payload(move |_: &AppState, payload: &rune::DragPayload| {
+                enabled
+                    && payload
+                        .downcast_ref::<crate::files_drag::FileDrag>()
+                        .is_some_and(|drag| !drag.sources.is_empty())
+            })
+            .on_payload_hover(
+                move |s: &mut AppState, hover: &rune::PayloadHover, _: &mut Tx| {
+                    let target = &mut s.shell.sidebar.drop_hover_tag;
+                    if hover.over() {
+                        *target = Some(hover_id.clone());
+                    } else if target.as_ref() == Some(&hover_id) {
+                        *target = None;
+                    }
+                },
+            )
+            .on_payload_drop(
+                move |s: &mut AppState,
+                      payload: &rune::DragPayload,
+                      _: rune::PointerEvent,
+                      _: &mut Tx| {
+                    s.shell.sidebar.drop_hover_tag = None;
+                    if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
+                        super::shell::tags::assign_tag_on_paths(s, &drag.sources, &drop_id);
+                    }
+                },
+            );
         let trigger = row_key;
         line = line.on_secondary_press(move |s: &mut AppState, press, tx| {
             crate::views::shell::tags::open_tag_row_menu(

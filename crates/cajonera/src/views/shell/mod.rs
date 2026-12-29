@@ -4105,6 +4105,33 @@ mod tests {
     }
 
     #[test]
+    fn dragging_a_file_onto_a_tag_highlights_then_assigns_without_moving() {
+        on_big_stack(|| {
+            let tree = TempTree::new("tag-drop");
+            let root = tree.path();
+            let source = root.join("a.txt");
+            std::fs::write(&source, b"hello").unwrap();
+            let mut state = drag_state(root, vec![entry(0, source.clone())]);
+            state.shell.sidebar = discover_sidebar();
+            state.shell.sidebar.sections.clear();
+            state.tags.library = cajonera_core::tags::TagLibrary::with_defaults();
+            tags::rebuild_sections(&mut state);
+            let mut rt = runtime_with(state);
+            start_drag_from(&mut rt, &format!("handle/{}", source.display()));
+            let (x, y) = hover_row(&mut rt, "sidebar/row/tags:red");
+            assert_eq!(
+                rt.state.shell.sidebar.drop_hover_tag.as_deref(),
+                Some("tags:red")
+            );
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert!(rt.state.shell.sidebar.drop_hover_tag.is_none());
+            assert!(rt.state.tags.library.has_tag(&source, "red"));
+            assert_eq!(std::fs::read(&source).unwrap(), b"hello");
+        });
+    }
+
+    #[test]
     fn dragging_a_file_onto_a_favorite_moves_it_into_that_folder() {
         on_big_stack(|| {
             let tree = TempTree::new("favorite-drop");
