@@ -44,16 +44,18 @@ python ../mypc-platform/banner-readme.py docs/assets/mypc-suite.webp
 ## `features/`
 
 Animations for the feature tables of the READMEs: `<name>.webp` in English (used
-by every README except the Spanish one) and `<name>-es.webp` in Spanish. 12.5 fps;
+by every README except the Spanish one) and `<name>-es.webp` in Spanish. 20 fps;
 960 × 540 px for the four full-width ones (`drawer`, `tabs`, `cascade`,
 `search`) and 720 × 405 px for the rest.
 
 They show the real app: recordings of Cajonera 0.7.3 (the tab, home and cascade
-scenes, with the tab bars released in 0.8.0) with sample files, placed in a 3D
-scene that adds the camera, the cursor, the keycaps and the labels. The cats in
-the sample files are original illustrations made for these videos.
+scenes, with the tab bars released in 0.8.0) with sample files, in a fixed frame
+and with no labels or effects. Only the pointer is drawn on top. `themes` is a
+sequence of screenshots. The cats in the sample files are original illustrations
+made for these videos.
 
 `Cajonera-004.mp4` and `Cajonera-004-es.mp4` in the repository root are the video
-linked from the top of each README, edited from the same recordings, and the
-`.webp` next to each one is its silent preview. In the video, the NAS, phone and
-operating system scenes are illustrations, not recordings.
+linked from the top of each README, edited from the same recordings with a
+camera, keycaps and labels, and the `.webp` next to each one is its silent
+preview. In the video, the NAS, phone and operating system scenes are
+illustrations, not recordings.
