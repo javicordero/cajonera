@@ -9,11 +9,12 @@
 
 <p align="center"><strong>모든 폴더를 제 서랍에.</strong></p>
 
-<p align="center">Linux와 Windows용 네이티브 파일 관리자 · 프리알파 · <em>My PC, My Software</em>의 프로젝트 #004</p>
+<p align="center">Linux, Windows 및 macOS용 네이티브 파일 관리자 · 프리알파 · <em>My PC, My Software</em>의 프로젝트 #004</p>
 
 <p align="center">
   <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Linux · 0.7.2" src="https://img.shields.io/badge/Linux-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
   <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Windows x64 · 0.7.2" src="https://img.shields.io/badge/Windows_x64-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
   <a href="docs/release-notes-0.7.2.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
@@ -123,6 +124,26 @@ Linux에는 glibc 2.35 이상(Ubuntu 22.04 이상)이 필요합니다. Windows �
 [SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.2/SHA256SUMS) · [릴리스 노트](docs/release-notes-0.7.2.md)
 
 실제 KDE Plasma 데스크톱과 더 많은 Windows 컴퓨터에서 테스트가 필요합니다. 어떤 의견이든 도움이 됩니다.
+
+## Experimental macOS support
+
+macOS support is experimental on Apple Silicon (`aarch64`) and Intel (`x86_64`). It uses Metal rendering and native `⌘` shortcuts. The integrated Trash view reads `~/.Trash`; it also provides a direct shortcut to Privacy Settings for Full Disk Access and a Finder fallback. Cajonera can reveal items in Finder, open Terminal, and browse external volumes.
+
+Build the app from source and package an `.app` ZIP:
+
+```sh
+cargo build --release -p cajonera
+bash packaging/macos/build.sh target/release/cajonera
+```
+
+Install for the current user in `~/Applications`. The installer asks interactively, with `[y/N]` defaulting to No, before changing the default file manager; it creates an automatic backup and can cleanly restore Finder:
+
+```sh
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.7.2-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --restore-default-file-manager
+```
+
+The bundle has a provisional ad-hoc signature only: it has no Developer ID signature or notarization. Gatekeeper may warn when opening downloaded copies, and there is no notarized update feed yet.
 
 ## 성능
 

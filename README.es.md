@@ -9,11 +9,12 @@
 
 <p align="center"><strong>Cada carpeta en su cajón.</strong></p>
 
-<p align="center">Gestor de archivos nativo para Linux y Windows · Pre-alfa · Proyecto #004 de <em>My PC, My Software</em></p>
+<p align="center">Gestor de archivos nativo para Linux, Windows y macOS · Pre-alfa · Proyecto #004 de <em>My PC, My Software</em></p>
 
 <p align="center">
   <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Linux · 0.7.2" src="https://img.shields.io/badge/Linux-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
   <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Windows x64 · 0.7.2" src="https://img.shields.io/badge/Windows_x64-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
   <a href="docs/release-notes-0.7.2.md"><img alt="Pre-alfa" src="https://img.shields.io/badge/Pre--alfa-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
@@ -125,6 +126,26 @@ Las versiones ZIP portátiles de Windows se extraen en una carpeta con permisos 
 [SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.2/SHA256SUMS) · [Notas de la versión](docs/release-notes-0.7.2.md)
 
 Todavía falta probarlo en un escritorio KDE Plasma real y en más equipos Windows: cualquier informe ayuda.
+
+## Soporte experimental para macOS
+
+El soporte de macOS es experimental para Apple Silicon (`aarch64`) e Intel (`x86_64`). Usa renderizado Metal y atajos nativos con `⌘`. La vista integrada de Papelera lee `~/.Trash` y ofrece un acceso directo a Ajustes de Privacidad para Acceso total al disco, además de un respaldo en Finder. Cajonera puede revelar elementos en Finder, abrir Terminal y explorar volúmenes externos.
+
+Compila desde el código fuente y empaqueta un ZIP con el bundle `.app`:
+
+```sh
+cargo build --release -p cajonera
+bash packaging/macos/build.sh target/release/cajonera
+```
+
+Instala para el usuario actual en `~/Applications`. El instalador pregunta de forma interactiva, con `[y/N]` (No) por defecto, antes de cambiar el explorador predeterminado; crea una copia de seguridad automática y puede restaurar Finder limpiamente:
+
+```sh
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.7.2-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --restore-default-file-manager
+```
+
+El bundle solo tiene una firma provisional ad-hoc: todavía no tiene firma Developer ID ni notarización. Gatekeeper puede avisar al abrir copias descargadas y aún no hay un feed de actualizaciones notarizado.
 
 ## Rendimiento
 

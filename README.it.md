@@ -9,11 +9,12 @@
 
 <p align="center"><strong>Ogni cartella nel suo cassetto.</strong></p>
 
-<p align="center">Gestore di file nativo per Linux e Windows · Pre-alpha · Progetto n. 004 di <em>My PC, My Software</em></p>
+<p align="center">Gestore di file nativo per Linux, Windows e macOS · Pre-alpha · Progetto n. 004 di <em>My PC, My Software</em></p>
 
 <p align="center">
   <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Linux · 0.7.2" src="https://img.shields.io/badge/Linux-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
   <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="Windows x64 · 0.7.2" src="https://img.shields.io/badge/Windows_x64-0.7.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.7.2"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
   <a href="docs/release-notes-0.7.2.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
@@ -123,6 +124,26 @@ Linux richiede glibc 2.35 o successiva (Ubuntu 22.04 o più recente). Il program
 [SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.7.2/SHA256SUMS) · [Note di rilascio](docs/release-notes-0.7.2.md)
 
 Deve ancora essere provato su un vero desktop KDE Plasma e su altri computer Windows: ogni segnalazione è utile.
+
+## Experimental macOS support
+
+macOS support is experimental on Apple Silicon (`aarch64`) and Intel (`x86_64`). It uses Metal rendering and native `⌘` shortcuts. The integrated Trash view reads `~/.Trash`; it also provides a direct shortcut to Privacy Settings for Full Disk Access and a Finder fallback. Cajonera can reveal items in Finder, open Terminal, and browse external volumes.
+
+Build the app from source and package an `.app` ZIP:
+
+```sh
+cargo build --release -p cajonera
+bash packaging/macos/build.sh target/release/cajonera
+```
+
+Install for the current user in `~/Applications`. The installer asks interactively, with `[y/N]` defaulting to No, before changing the default file manager; it creates an automatic backup and can cleanly restore Finder:
+
+```sh
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.7.2-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --restore-default-file-manager
+```
+
+The bundle has a provisional ad-hoc signature only: it has no Developer ID signature or notarization. Gatekeeper may warn when opening downloaded copies, and there is no notarized update feed yet.
 
 ## Prestazioni
 
