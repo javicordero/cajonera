@@ -762,6 +762,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 - Groups are split by a 1x20 line in `border.subtle`. A separator with nothing on one side is not drawn.
 - Buttons that do not fit move to the More menu, never cut. The view controls at the end keep their place.
 - Two actions that can go in the bar never share an icon.
+- While what a button switches is on, its icon, text and chevron use `accent`.
 
 **Segmented view switcher** (container 26 high, 2px padding, radius 6, background `surface.inset`, border 1px `border`; segments 26x22, radius 4, icon 16)
 
