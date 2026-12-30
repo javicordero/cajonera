@@ -48,6 +48,20 @@ pub fn open_path(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Open a web link with the default browser, without waiting for the browser to close.
+///
+/// Takes a URL that was already validated. Blocking: call it from a worker.
+pub(crate) fn open_url(url: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        launch::open_url(url)
+    }
+    #[cfg(not(unix))]
+    {
+        open::that(url)
+    }
+}
+
 /// The folder that opening `path` leads to: `path` itself for a folder or a link to one,
 /// and the target of a Windows shortcut. `None` for everything else.
 ///

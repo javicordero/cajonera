@@ -91,6 +91,84 @@ pub fn open_path(path: &Path) -> io::Result<()> {
     open::that(path)
 }
 
+/// How long the portal may take to accept a link before `open` (xdg-open) gets its turn.
+#[cfg(target_os = "linux")]
+const PORTAL_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long to wait for the portal's answer about a link. It is longer than
+/// [`PORTAL_CALL_TIMEOUT`], so a portal that never took the request fails first.
+#[cfg(target_os = "linux")]
+const PORTAL_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long a launcher may take to fail before the link counts as handed over.
+#[cfg(target_os = "linux")]
+const LAUNCHER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Open a web link with the default browser.
+///
+/// The portal is tried first, then the `open` (xdg-open) chain, as in [`open_path`].
+/// Neither is waited for until the end: `xdg-open` can last as long as the browser it
+/// starts, and the portal as long as its application chooser.
+///
+/// Blocking for a few seconds at most on Linux: call it from a worker.
+pub fn open_url(url: &str) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        if portal_available() {
+            let target = url.to_owned();
+            // The thread outlives a slow answer: closing its connection would also close
+            // the application chooser.
+            let answer = wait_at_most("portal-open-url", PORTAL_ANSWER_TIMEOUT, move || {
+                zbus::block_on(async {
+                    let connection = zbus::connection::Builder::session()
+                        .method_timeout(PORTAL_CALL_TIMEOUT)
+                        .build()
+                        .await?;
+                    open_url_via_portal(&connection, &target).await
+                })
+            })?;
+            match answer {
+                // No answer yet: the portal has the link and may be asking which browser to use.
+                None | Some(Ok(PortalAnswer::Opened | PortalAnswer::Cancelled)) => return Ok(()),
+                Some(Ok(PortalAnswer::Failed)) => {
+                    tracing::warn!("the portal could not open the link; trying xdg-open");
+                }
+                Some(Err(error)) => {
+                    tracing::warn!(%error, "the portal call failed; trying xdg-open");
+                }
+            }
+        }
+        open::that_detached_with_timeout(url, LAUNCHER_TIMEOUT)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        open::that(url)
+    }
+}
+
+/// Run `job` on a thread of its own and return its result, or `None` when it is still
+/// running after `timeout`. The thread is left to finish.
+#[cfg(target_os = "linux")]
+fn wait_at_most<T: Send + 'static>(
+    name: &str,
+    timeout: std::time::Duration,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<Option<T>> {
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+
+    let (sender, receiver) = sync_channel(1);
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            let _ = sender.send(job());
+        })?;
+    match receiver.recv_timeout(timeout) {
+        Ok(result) => Ok(Some(result)),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Err(RecvTimeoutError::Disconnected) => Err(io::Error::other("the worker stopped")),
+    }
+}
+
 /// Open the descriptor handed to the portal. `NONBLOCK` keeps a FIFO without a
 /// writer from blocking forever.
 #[cfg(target_os = "linux")]
@@ -113,20 +191,48 @@ enum PortalAnswer {
 
 /// Ask the OpenURI portal to open a file and wait for its answer.
 ///
-/// `OpenFile` takes a descriptor because `OpenURI` rejects `file://` URIs. The method
-/// reply only says that the request was accepted: the result arrives later in the
-/// `Response` signal, so the subscription has to exist before the call.
+/// `OpenFile` takes a descriptor because `OpenURI` rejects `file://` URIs.
 #[cfg(target_os = "linux")]
 async fn open_via_portal(
     connection: &zbus::Connection,
     file: &std::os::fd::OwnedFd,
     writable: bool,
 ) -> zbus::Result<PortalAnswer> {
+    use zbus::wire::{Fd, Variant};
+
+    // Lets a sandboxed application save the file; the portal opens it read-only otherwise.
+    let options = std::collections::HashMap::from([("writable", Variant::from(writable))]);
+    portal_request(connection, "OpenFile", &("", Fd::from(file), options)).await
+}
+
+/// Ask the OpenURI portal to open a web link and wait for its answer.
+#[cfg(target_os = "linux")]
+async fn open_url_via_portal(
+    connection: &zbus::Connection,
+    url: &str,
+) -> zbus::Result<PortalAnswer> {
+    let options = std::collections::HashMap::<&str, zbus::wire::Variant<'_>>::new();
+    portal_request(connection, "OpenURI", &("", url, options)).await
+}
+
+/// Call a method of the OpenURI portal and wait for its answer.
+///
+/// The method reply only says that the request was accepted: the result arrives later in
+/// the `Response` signal, so the subscription has to exist before the call.
+#[cfg(target_os = "linux")]
+async fn portal_request<B>(
+    connection: &zbus::Connection,
+    method: &str,
+    body: &B,
+) -> zbus::Result<PortalAnswer>
+where
+    B: serde::Serialize + zbus::wire::DynamicType,
+{
     use std::collections::HashMap;
     use std::pin::Pin;
 
     use zbus::export::futures_core::Stream;
-    use zbus::wire::{Fd, OwnedObjectPath, OwnedVariant, Variant};
+    use zbus::wire::{OwnedObjectPath, OwnedVariant};
 
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
 
@@ -138,15 +244,13 @@ async fn open_via_portal(
         .build()?;
     let mut responses = zbus::MessageStream::for_match_rule(rule, connection, None).await?;
 
-    // Lets a sandboxed application save the file; the portal opens it read-only otherwise.
-    let options = HashMap::from([("writable", Variant::from(writable))]);
     let reply = connection
         .call_method(
             Some(PORTAL),
             "/org/freedesktop/portal/desktop",
             Some("org.freedesktop.portal.OpenURI"),
-            "OpenFile",
-            &("", Fd::from(file), options),
+            method,
+            body,
         )
         .await?;
     let request: OwnedObjectPath = reply.body().deserialize()?;
@@ -322,6 +426,8 @@ mod tests {
 
         const REQUEST: &str = "/org/freedesktop/portal/desktop/request/1_1/t";
 
+        const LINK: &str = "https://example.com/a?b=c#d";
+
         struct Bus {
             daemon: Child,
             address: String,
@@ -377,6 +483,29 @@ mod tests {
                 if content != "drawer" || !writable {
                     return Err(zbus::fdo::Error::InvalidArgs("unexpected call".to_owned()));
                 }
+                self.answer(connection).await
+            }
+
+            #[zbus(name = "OpenURI")]
+            async fn open_uri(
+                &self,
+                _parent: &str,
+                uri: &str,
+                _options: HashMap<String, OwnedVariant>,
+                #[zbus(connection)] connection: &zbus::Connection,
+            ) -> zbus::fdo::Result<OwnedObjectPath> {
+                if uri != LINK {
+                    return Err(zbus::fdo::Error::InvalidArgs("unexpected call".to_owned()));
+                }
+                self.answer(connection).await
+            }
+        }
+
+        impl FakePortal {
+            async fn answer(
+                &self,
+                connection: &zbus::Connection,
+            ) -> zbus::fdo::Result<OwnedObjectPath> {
                 // Another request ends first, and ours before its method reply: both
                 // orders are allowed.
                 for (path, code) in [("/other/request", 0), (REQUEST, self.code)] {
@@ -420,10 +549,37 @@ mod tests {
                         .build()
                         .await?;
                     let file = open_for_portal(&path).unwrap();
-                    open_via_portal(&client, &file, true).await
+                    let file = open_via_portal(&client, &file, true).await?;
+                    let link = open_url_via_portal(&client, LINK).await?;
+                    zbus::Result::Ok((file, link))
                 });
-                assert_eq!(answer.unwrap(), expected, "response code {code}");
+                assert_eq!(
+                    answer.unwrap(),
+                    (expected, expected),
+                    "response code {code}"
+                );
             }
+        }
+
+        #[test]
+        fn a_slow_answer_does_not_hold_the_caller() {
+            use std::sync::mpsc::channel;
+            use std::time::Duration;
+
+            let quick = wait_at_most("quick", Duration::from_secs(30), || 7).unwrap();
+            assert_eq!(quick, Some(7));
+
+            // The job cannot end until the caller is back.
+            let (release, released) = channel::<()>();
+            let (done, finished) = channel();
+            let slow = wait_at_most("slow", Duration::from_millis(20), move || {
+                released.recv().unwrap();
+                done.send(()).unwrap();
+            })
+            .unwrap();
+            assert_eq!(slow, None);
+            release.send(()).unwrap();
+            finished.recv_timeout(Duration::from_secs(30)).unwrap();
         }
 
         #[test]
