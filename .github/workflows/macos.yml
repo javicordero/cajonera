@@ -2,6 +2,14 @@ name: Experimental macOS build
 
 on:
   workflow_dispatch:
+  # Seed one reusable test cache on main instead of saving per-PR archives.
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - '**/Cargo.toml'
+      - rust-toolchain*
+      - .github/workflows/macos.yml
   pull_request:
     branches: [main]
 
@@ -9,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.ref }}
+  group: macos-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -17,8 +25,34 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  quick:
+    name: macOS core and keyboard tests
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.head_ref, 'macos'))
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify native toolchain
+        run: |
+          rustup toolchain install
+          rustc -vV | grep -Fx 'host: aarch64-apple-darwin'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-ci-native-aarch64-apple-darwin
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Test core and updater
+        run: cargo test --locked -p cajonera-core -p rune-updater -- --quiet
+      - name: Test macOS keyboard handling
+        if: success() || failure()
+        run: cargo test --locked -p cajonera --bin cajonera hidden_files_shortcut_respects_search_focus -- --quiet
+
+  # Exercise both native windows, cross compilation and release ZIPs on demand.
   native:
-    if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -41,8 +75,10 @@ jobs:
           rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
           xcrun --show-sdk-version
       - uses: Swatinem/rust-cache@v2
+        if: matrix.target == 'aarch64-apple-darwin'
         with:
           shared-key: macos-ci-native-${{ matrix.target }}
+          save-if: 'false'
       - name: Build Cajonera
         run: cargo build --locked -p cajonera --bin cajonera --features smoke
       - name: Package native test bundle
@@ -67,7 +103,7 @@ jobs:
         run: cargo test --locked -p cajonera --test preview_worker -- --quiet
 
   release-package:
-    if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')
+    if: github.event_name == 'workflow_dispatch'
     name: Release package
     permissions:
       contents: read
@@ -75,7 +111,7 @@ jobs:
     uses: ./.github/workflows/macos-package.yml
 
   cross-arm64:
-    if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')
+    if: github.event_name == 'workflow_dispatch'
     name: Build Apple Silicon package on Intel
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -90,9 +126,6 @@ jobs:
           rustup toolchain install
           rustup target add "$CARGO_BUILD_TARGET"
           xcrun --sdk macosx --show-sdk-version
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: macos-ci-cross-arm64
       - name: Cross-compile and package
         run: |
           cargo build --locked -p cajonera --bin cajonera --features smoke

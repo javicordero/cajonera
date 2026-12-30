@@ -556,6 +556,40 @@ def cmd_record_metrics(args: argparse.Namespace) -> int:
     return 0
 
 
+def candidate_ticket(run_id: str, suffix: str, result: dict) -> str:
+    # Same canonical inventory as candidate.py. The publisher independently
+    # verifies the completed run and the downloaded ZIPs before signing.
+    platforms = ("linux", "windows", "macos-arm64", "macos-x86_64")
+    expected = sorted(f"release-{platform}{suffix}" for platform in platforms)
+    files = sorted(result["artifacts"], key=lambda a: a["name"])
+    if result["total_count"] != len(files) or [a["name"] for a in files] != expected:
+        raise ValueError("Incomplete or unexpected candidate inventory")
+    for item in files:
+        if item["expired"] or not re.fullmatch(r"sha256:[a-f0-9]{64}", item["digest"] or ""):
+            raise ValueError("Expired candidate or missing artifact digest")
+    rows = [[a["id"], a["name"], a["digest"]] for a in files]
+    return f"candidate:{run_id}:{hashlib.sha256(json.dumps(rows).encode()).hexdigest()}"
+
+
+def cmd_candidate_summary(args: argparse.Namespace) -> int:
+    env = os.environ
+    repo, run_id = env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"]
+    result = gh_api(f"repos/{repo}/actions/runs/{run_id}/artifacts")
+    ticket = candidate_ticket(run_id, env["SUFFIX"], result)
+    version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", version):
+        raise ValueError("Invalid version")
+    append_summary(
+        env["GITHUB_STEP_SUMMARY"],
+        "### Release candidate\n\n"
+        "After the run succeeds, review and test all four artifacts. "
+        "To publish the reviewed commit within three days, use this annotated tag.\n\n"
+        f"```bash\ngit tag -a v{version} {env['GITHUB_SHA']} -m '{ticket}'\n"
+        f"git push origin refs/tags/v{version}\n```\n",
+    )
+    return 0
+
+
 def verify_candidate_evidence(
     repo: str,
     run_id: str,
@@ -583,14 +617,17 @@ def verify_candidate_evidence(
     jobs = api_fn(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
     matched_os: dict[str, str | list[str]] = {}
     for os_label, expected_count in Counter(expected_os).items():
-        matches = [
+        successful = [
             j for j in jobs
             if j.get("status") == "completed"
             and j.get("conclusion") == "success"
             and j.get("run_attempt") == 1
             and os_label in [str(l) for l in j.get("labels", [])]
-            and "build" in str(j.get("name", "")).lower()
         ]
+        if not os_label.startswith("macos-"):
+            if not any(j.get("name") == f"test ({os_label})" for j in successful):
+                raise ValueError(f"Missing successful release tests for {os_label}")
+        matches = [j for j in successful if "build" in str(j.get("name", "")).lower()]
         if len(matches) != expected_count:
             raise ValueError(
                 f"Expected {expected_count} successful build job(s) for {os_label}, found {len(matches)}"
@@ -664,8 +701,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_wait.add_argument("--repo", default=None)
     p_wait.add_argument("--workflow", default="release-cache.yml")
     p_wait.add_argument("--os", default=None)
-    p_wait.add_argument("--interval", type=int, default=20)
-    p_wait.add_argument("--max-wait", type=int, default=1200)
+    p_wait.add_argument("--interval", type=int, default=10)
+    p_wait.add_argument("--max-wait", type=int, default=30)
 
     p_cache = sub.add_parser("classify-cache")
     p_cache.add_argument("--cache-hit", default="")
@@ -684,6 +721,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--shared-key", default="release-v2")
     p_rec.add_argument("--cache-state", default="unknown")
     p_rec.add_argument("--dist-dir", default=None)
+
+    sub.add_parser("candidate-summary")
 
     p_ver = sub.add_parser("verify-candidate-jobs")
     p_ver.add_argument("--repo", default=None)
@@ -706,6 +745,7 @@ def main(argv: list[str] | None = None) -> int:
         "classify-cache": cmd_classify_cache,
         "mark": cmd_mark,
         "record-metrics": cmd_record_metrics,
+        "candidate-summary": cmd_candidate_summary,
         "verify-candidate-jobs": cmd_verify_candidate_jobs,
     }
     return handlers[args.cmd](args)
