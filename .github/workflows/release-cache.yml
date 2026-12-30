@@ -59,16 +59,34 @@ jobs:
             shared_key: release-v2
             target: ""
             native: true
+            test_args: ""
+          - os: ubuntu-22.04
+            label: ubuntu-22.04-tests
+            shared_key: release-v2-tests
+            target: ""
+            native: true
             test_args: "--workspace"
           - os: windows-latest
             label: windows-latest
             shared_key: release-v2
             target: ""
             native: true
+            test_args: ""
+          - os: windows-latest
+            label: windows-latest-tests
+            shared_key: release-v2-tests
+            target: ""
+            native: true
             test_args: "--workspace"
           - os: macos-15-intel
             label: macos-15-intel, x86_64-apple-darwin
             shared_key: release-v2-x86_64-apple-darwin
+            target: x86_64-apple-darwin
+            native: true
+            test_args: ""
+          - os: macos-15-intel
+            label: macos-15-intel, x86_64-apple-darwin-tests
+            shared_key: release-v2-x86_64-apple-darwin-tests
             target: x86_64-apple-darwin
             native: true
             test_args: "-p cajonera-core -p rune-updater"
@@ -151,17 +169,24 @@ jobs:
           PY=python3
           if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark test-deps start
-          cargo test --release --locked ${{ matrix.test_args }} --no-run
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo test --release --locked ${{ matrix.test_args }} --no-run
           "$PY" .github/scripts/release_pipeline.py mark test-deps end
-      - if: steps.guard.outputs.proceed == 'true'
-        name: Compile release binary
+      - if: steps.guard.outputs.proceed == 'true' && matrix.test_args == ''
+        name: Warm binary dependencies without linking the application
         shell: bash
         run: |
           set -euo pipefail
           PY=python3
           if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
           "$PY" .github/scripts/release_pipeline.py mark build start
-          cargo build --release --locked -p cajonera
+          # A throwaway target resolves the same normal dependencies and features.
+          # Keep this out of the shipped targets and the workspace cache.
+          manifest=crates/cajonera/Cargo.toml
+          cp "$manifest" "$RUNNER_TEMP/cajonera.toml"
+          trap 'cp "$RUNNER_TEMP/cajonera.toml" "$manifest"' EXIT
+          printf '\n[[bin]]\nname = "cache-dependencies"\npath = "cache_dependencies.rs"\n' >> "$manifest"
+          printf 'fn main() {}\n' > crates/cajonera/cache_dependencies.rs
+          cargo build --release --locked -p cajonera --bin cache-dependencies
           "$PY" .github/scripts/release_pipeline.py mark build end
       - if: always() && steps.guard.outputs.proceed == 'true'
         name: Record warm metrics

@@ -598,11 +598,12 @@ def verify_candidate_evidence(
     expected_os: list[str],
     dist_dir: Path,
     api_fn=gh_api,
+    release_branch: str | None = None,
 ) -> dict:
     run = api_fn(f"repos/{repo}/actions/runs/{run_id}")
     checks = {
-        "event": run.get("event") == "workflow_dispatch",
-        "branch": run.get("head_branch") == "main",
+        "event": run.get("event") == ("push" if release_branch else "workflow_dispatch"),
+        "branch": run.get("head_branch") == (release_branch or "main"),
         "sha": run.get("head_sha") == sha,
         "conclusion": run.get("conclusion") == "success",
         "status": run.get("status") == "completed",
@@ -624,7 +625,10 @@ def verify_candidate_evidence(
             and j.get("run_attempt") == 1
             and os_label in [str(l) for l in j.get("labels", [])]
         ]
-        if not os_label.startswith("macos-"):
+        if os_label.startswith("macos-"):
+            if not any(j.get("name") == "macos / test (macos-x86_64)" for j in successful):
+                raise ValueError("Missing successful macOS release tests")
+        else:
             if not any(j.get("name") == f"test ({os_label})" for j in successful):
                 raise ValueError(f"Missing successful release tests for {os_label}")
         matches = [j for j in successful if "build" in str(j.get("name", "")).lower()]
