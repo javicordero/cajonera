@@ -2,7 +2,7 @@
 
 Packaging for Cajonera on Linux, Windows x64 and macOS (experimental), following the common
 desktop pattern used by Capturador, Marco and Cacharrito. Releases are
-published from tags matching the workspace version (0.8.1 is the current release; v1 is
+published from tags matching the workspace version (0.8.2 is the current release; v1 is
 still in development). The product target remains Arch Linux + KDE Plasma +
 Wayland.
 
@@ -14,7 +14,7 @@ Run the window test on the target architecture. The package uses the repository 
 ```sh
 cargo build --locked -p cajonera --bin cajonera --features smoke
 bash packaging/macos/build.sh target/debug/cajonera
-bash packaging/macos/smoke.sh "packaging/out/Cajonera-0.8.1-macos-$(uname -m).zip"
+bash packaging/macos/smoke.sh "packaging/out/Cajonera-0.8.2-macos-$(uname -m).zip"
 ```
 
 An independent Intel job also builds the Apple Silicon ZIP when ARM runners
@@ -40,7 +40,7 @@ System Settings → Privacy & Security. They have no update feed.
 To install a built `.app` or `.zip` into `~/Applications` on macOS:
 
 ```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.8.1-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.8.2-macos-$(uname -m).zip"
 ```
 
 The bundle declares `public.folder` (`LSHandlerRank=Alternate`) in `Info.plist`.
