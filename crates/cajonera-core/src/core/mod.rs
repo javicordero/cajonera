@@ -580,6 +580,7 @@ impl Dispatcher {
                 self.global_search.query(generation, query);
             }
             Command::CancelGlobalSearch => self.global_search.cancel_query(),
+            Command::CloseGlobalSearch => self.global_search.close(),
             Command::StartCleanScan { id, generation } => self.clean.start(id, generation),
             Command::CancelCleanScan { id } => self.clean.cancel_id(id),
             Command::StartHeavyScan { id, generation } => self.clean.start_heavy(id, generation),

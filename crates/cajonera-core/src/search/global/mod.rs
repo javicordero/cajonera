@@ -169,6 +169,8 @@ pub struct GlobalIndex {
 struct Origin {
     /// The saved generation, or `None` if this index was never saved.
     id: Option<u64>,
+    /// An incremental update may fail to save even when the base generation exists.
+    dirty: bool,
     times: IndexTimes,
 }
 
@@ -191,6 +193,14 @@ impl GlobalIndex {
 
     pub fn clear(&self) {
         self.set_segments(Vec::new(), false);
+    }
+
+    /// Drop file mappings and heap-backed copies that can be reopened from disk.
+    pub(crate) fn release_saved(&self) {
+        let origin = *self.origin.lock();
+        if origin.id.is_some() && !origin.dirty {
+            self.clear();
+        }
     }
 
     fn set_segments(&self, segments: Vec<Arc<Segment>>, complete: bool) {
@@ -220,6 +230,7 @@ impl GlobalIndex {
         let saved = store.load()?;
         *self.origin.lock() = Origin {
             id: Some(saved.id),
+            dirty: false,
             times: saved.times,
         };
         self.set_segments(saved.segments, true);
@@ -230,7 +241,9 @@ impl GlobalIndex {
     pub fn save(&self, update: &IndexUpdate) -> io::Result<()> {
         let times = self.origin.lock().times;
         let id = update.commit(&self.segments.read().clone(), times)?;
-        self.origin.lock().id = Some(id);
+        let mut origin = self.origin.lock();
+        origin.id = Some(id);
+        origin.dirty = false;
         Ok(())
     }
 
@@ -294,6 +307,7 @@ impl GlobalIndex {
         };
         let changed = run(&mut refresh)?;
         if changed {
+            self.origin.lock().dirty = true;
             self.set_segments(refresh.segments, true);
         }
         Ok(changed)
@@ -322,6 +336,7 @@ impl GlobalIndex {
         let now = unix_now();
         *self.origin.lock() = Origin {
             id: None,
+            dirty: false,
             times: IndexTimes {
                 built: now,
                 checked: [now; 3],
@@ -729,6 +744,33 @@ mod tests {
     fn overwrite(path: &Path, bytes: &[u8]) {
         let _ = std::fs::remove_file(path);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn idle_release_keeps_unsaved_builds_and_incremental_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("files");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("first.txt"), b"").unwrap();
+        let cancel = CancelToken::default();
+        let memory = GlobalIndex::new();
+        memory.build(&roots(&root), None, &cancel, |_| {});
+        memory.release_saved();
+        assert_eq!(search(&memory, "first"), ["first.txt"]);
+
+        let store = IndexStore::new(dir.path().join("cache"));
+        let index = save_index(&root, &store);
+        let second = root.join("second.txt");
+        std::fs::write(&second, b"").unwrap();
+        let mut changes = IndexChanges::default();
+        changes.entry(&second);
+        assert!(
+            index
+                .apply_changes(&changes, &roots(&root), None, &cancel)
+                .unwrap()
+        );
+        index.release_saved();
+        assert_eq!(search(&index, "second"), ["second.txt"]);
     }
 
     #[test]

@@ -690,7 +690,7 @@ mod tests {
             size: None,
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
         };
         let mut columns = state(3, at(&["a"]));

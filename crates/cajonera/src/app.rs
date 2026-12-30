@@ -173,7 +173,7 @@ mod tests {
                     size: None,
                     modified: None,
                     mime: None,
-                    icon: String::new(),
+                    icon: Default::default(),
                     meta: MetaState::Pending,
                 })
                 .collect();
@@ -232,7 +232,7 @@ mod tests {
                 size: None,
                 modified: None,
                 mime: None,
-                icon: String::new(),
+                icon: Default::default(),
                 meta: MetaState::Pending,
             }];
             let files = state.files_pane_mut();

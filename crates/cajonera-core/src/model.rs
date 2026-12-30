@@ -3,11 +3,13 @@
 //! Nothing here performs IO, spawns threads or depends on Rune: it is the inspectable
 //! state that both sides exchange.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
 use crate::events::FsError;
@@ -46,9 +48,119 @@ pub enum MimeSource {
     SharedMimeInfo,
 }
 
+/// Bounded string interner for high-repetition metadata strings (MIME types,
+/// freedesktop icon names) shared across thousands of [`FileEntry`] and `SortEntry`
+/// records.
+pub fn intern_str(s: &str) -> Arc<str> {
+    const MAX_INTERNED: usize = 4096;
+    if s.is_empty() {
+        static EMPTY: OnceLock<Arc<str>> = OnceLock::new();
+        return Arc::clone(EMPTY.get_or_init(|| Arc::from("")));
+    }
+    static TABLE: OnceLock<RwLock<HashSet<Arc<str>>>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| RwLock::new(HashSet::new()));
+    if let Some(existing) = table.read().get(s) {
+        return Arc::clone(existing);
+    }
+    let mut guard = table.write();
+    if let Some(existing) = guard.get(s) {
+        return Arc::clone(existing);
+    }
+    let arc: Arc<str> = Arc::from(s);
+    if guard.len() < MAX_INTERNED {
+        guard.insert(Arc::clone(&arc));
+    }
+    arc
+}
+
+/// Immutable, interned UTF-8 string backed by `Arc<str>`.
+///
+/// Cloning is an atomic refcount increment with zero heap allocations, and
+/// `Deref<Target = str>` + `PartialEq<&str>` keep call sites ergonomic.
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct SharedStr(Arc<str>);
+
+impl SharedStr {
+    pub fn new(s: &str) -> Self {
+        Self(intern_str(s))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for SharedStr {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl std::ops::Deref for SharedStr {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for SharedStr {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for SharedStr {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SharedStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::fmt::Debug for SharedStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, f)
+    }
+}
+
+impl From<&str> for SharedStr {
+    fn from(s: &str) -> Self {
+        Self::new(s)
+    }
+}
+
+impl From<String> for SharedStr {
+    fn from(s: String) -> Self {
+        Self::new(&s)
+    }
+}
+
+impl PartialEq<str> for SharedStr {
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl PartialEq<&str> for SharedStr {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.0 == *other
+    }
+}
+
+impl PartialEq<String> for SharedStr {
+    fn eq(&self, other: &String) -> bool {
+        &*self.0 == other.as_str()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MimeInfo {
-    pub mime: String,
+    pub mime: SharedStr,
     pub source: MimeSource,
 }
 
@@ -65,7 +177,7 @@ pub struct FileEntry {
     pub modified: Option<SystemTime>,
     pub mime: Option<MimeInfo>,
     /// Freedesktop icon name.
-    pub icon: String,
+    pub icon: SharedStr,
     pub meta: MetaState,
 }
 

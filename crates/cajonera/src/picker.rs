@@ -1010,7 +1010,7 @@ mod tests {
                 size: None,
                 modified: None,
                 mime: None,
-                icon: String::new(),
+                icon: Default::default(),
                 meta: MetaState::Ready,
             });
         }

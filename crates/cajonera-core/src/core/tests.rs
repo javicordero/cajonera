@@ -1017,6 +1017,17 @@ fn global_index_is_saved_reopened_and_rebuilt() {
     let core = start_indexing(&root, &cache);
     assert!(!cache.exists(), "nothing is indexed before it is needed");
     open_index(&core, false);
+    // The first streamed hit can arrive before the manifest is committed.
+    // Shutting down then cancels the build and removes its unsaved segments.
+    let ready = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::GlobalIndexProgress(status) if status.complete),
+    );
+    assert!(matches!(
+        ready.last(),
+        Some(UiEvent::GlobalIndexProgress(status)) if status.complete
+    ));
     index_has(&core, "report", &["report-1.txt"]);
     drop(core);
     let saved = index_files(&cache);

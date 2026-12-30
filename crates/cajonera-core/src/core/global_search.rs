@@ -33,6 +33,8 @@ const REST_AGE: Duration = Duration::from_secs(15 * 60);
 const BUILD_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Changes made while Quick Open shows results are gathered this long and applied together.
 const CHANGE_DELAY: Duration = Duration::from_millis(750);
+/// Keep mappings warm across a quick close/reopen without verifying every file again.
+const INDEX_IDLE: Duration = Duration::from_secs(10);
 
 struct QueryJob {
     generation: Generation,
@@ -40,9 +42,10 @@ struct QueryJob {
     cancel: CancelToken,
 }
 
-/// Bring the index up to date, or build it again from nothing if `rebuild`.
-struct IndexJob {
-    rebuild: bool,
+enum IndexJob {
+    Open,
+    Rebuild,
+    Close,
 }
 
 /// Shared cancellation gate so `CoreHandle::shutdown` can stop indexing immediately.
@@ -143,7 +146,7 @@ impl GlobalSearchController {
             let context = Arc::clone(context);
             match std::thread::Builder::new()
                 .name("cajonera-global-index".to_owned())
-                .spawn(move || context.index_worker(&jobs))
+                .spawn(move || context.index_worker(&jobs, INDEX_IDLE))
             {
                 Ok(handle) => {
                     self.index_tx = Some(tx);
@@ -156,8 +159,10 @@ impl GlobalSearchController {
             }
         }
         if let Some(tx) = &self.index_tx {
-            let _ = tx.send(IndexJob {
-                rebuild: force_rebuild,
+            let _ = tx.send(if force_rebuild {
+                IndexJob::Rebuild
+            } else {
+                IndexJob::Open
             });
         }
     }
@@ -183,6 +188,13 @@ impl GlobalSearchController {
     pub(crate) fn cancel_query(&mut self) {
         *self.context.active_query.lock() = None;
         self.context.gate.cancel_query();
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.cancel_query();
+        if let Some(tx) = &self.index_tx {
+            let _ = tx.send(IndexJob::Close);
+        }
     }
 
     fn ensure_query_worker(&mut self) {
@@ -266,11 +278,14 @@ impl Context {
         self.run_active_query();
     }
 
-    fn index_worker(&self, jobs: &Receiver<IndexJob>) {
+    fn index_worker(&self, jobs: &Receiver<IndexJob>, idle: Duration) {
+        let mut release_pending = false;
         loop {
             // Changes only matter while results are on screen. The rest of the time they
             // wait for the next opening, so a closed Quick Open costs nothing.
-            let job = if self.active_query.lock().is_some() {
+            let job = if release_pending {
+                jobs.recv_timeout(idle)
+            } else if self.active_query.lock().is_some() {
                 jobs.recv_timeout(CHANGE_DELAY)
             } else {
                 jobs.recv().map_err(|_| RecvTimeoutError::Disconnected)
@@ -282,14 +297,27 @@ impl Context {
             }
             match job {
                 Ok(first) => {
-                    let rebuild = jobs
-                        .try_iter()
-                        .fold(first.rebuild, |all, job| all | job.rebuild);
+                    // The last panel state wins. An explicit rebuild still runs
+                    // even if the user closes the panel before we get to it.
+                    let mut rebuild = false;
+                    for job in std::iter::once(first).chain(jobs.try_iter()) {
+                        rebuild |= matches!(job, IndexJob::Rebuild);
+                        release_pending = matches!(job, IndexJob::Close);
+                    }
+                    if release_pending && !rebuild {
+                        continue;
+                    }
                     if rebuild || !self.open_saved(&cancel) {
                         self.rebuild(&cancel);
                     } else {
                         self.update(&cancel);
                     }
+                }
+                Err(RecvTimeoutError::Timeout) if release_pending => {
+                    // This worker is the sole writer. Never unmap in the middle of
+                    // a refresh or discard changes queued for the next opening.
+                    self.index.release_saved();
+                    release_pending = false;
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     if self.index.status().complete && !self.shared.index_changes.lock().is_empty()
@@ -475,4 +503,62 @@ impl Context {
             self.announce();
         }
     }
+}
+
+#[test]
+fn idle_close_unmaps_the_index_and_reopen_applies_pending_changes() {
+    struct NoopWake;
+    impl super::Wake for NoopWake {
+        fn wake(&self) {}
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("files");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("first.txt"), b"").unwrap();
+    let shared = Arc::new(Shared {
+        events: bounded(8).0,
+        wake: Arc::new(NoopWake),
+        cancel: CancelToken::default(),
+        show_hidden: Default::default(),
+        index_changes: Mutex::default(),
+    });
+    let config = Config {
+        global_index_cache: Some(dir.path().join("index")),
+        global_index_roots: Some(IndexRoots {
+            hot: vec![root.clone()],
+            ..Default::default()
+        }),
+        ..Config::default()
+    };
+    let mut search = GlobalSearchController::new(shared, &config);
+    let context = Arc::clone(&search.context);
+    search.close();
+    assert!(search.index_thread.is_none() && search.query_thread.is_none());
+    context.rebuild(&CancelToken::default());
+    assert_eq!(context.index.status().indexed_entries, 1);
+    search.cancel_query();
+    assert!(context.index.status().complete);
+
+    let second = root.join("second.txt");
+    std::fs::write(&second, b"").unwrap();
+    context.shared.index_changes.lock().entry(&second);
+    let (tx, jobs) = unbounded();
+    search.index_tx = Some(tx);
+    search.close();
+    let worker = Arc::clone(&context);
+    search.index_thread = Some(std::thread::spawn(move || {
+        worker.index_worker(&jobs, Duration::ZERO)
+    }));
+    let wait = |count| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while context.index.status().indexed_entries != count {
+            assert!(Instant::now() < deadline, "expected {count} entries");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(0);
+    assert!(!context.shared.index_changes.lock().is_empty());
+    search.ensure_index(false);
+    wait(2);
 }

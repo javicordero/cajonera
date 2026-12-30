@@ -187,6 +187,17 @@ impl Sizes {
     pub fn started(&self) -> bool {
         self.worker.is_some()
     }
+
+    /// Stops the idle folder-size worker so its up-to-16 MiB directory-stamp cache
+    /// and thread stack are returned to the OS under memory pressure or rest.
+    pub fn drop_idle_worker(&mut self) {
+        if self.pending.is_none() && self.running.is_empty() && !self.all_active {
+            self.worker = None;
+            self.changes.dirty.clear();
+            self.changes.listings.clear();
+        }
+    }
+
     fn cancel(&mut self) {
         if let Some(token) = &self.pending {
             token.cancel();
@@ -588,7 +599,7 @@ mod tests {
                 size: None,
                 modified: None,
                 mime: None,
-                icon: String::new(),
+                icon: Default::default(),
                 meta: MetaState::Ready,
             }],
         );
@@ -659,7 +670,7 @@ mod tests {
                     size: None,
                     modified: None,
                     mime: None,
-                    icon: String::new(),
+                    icon: Default::default(),
                     meta: MetaState::Ready,
                 })
                 .collect(),

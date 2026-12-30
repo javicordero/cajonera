@@ -15,7 +15,9 @@ use cajonera_core::{Command, Generation, ListingState, OpStatus, PaneId, UiEvent
 use rune::Tx;
 
 use crate::i18n;
-use crate::state::{AppState, SAVER_DEBOUNCE, SessionSaver, Startup, sort_from_config};
+use crate::state::{
+    AppState, SAVER_DEBOUNCE, SessionSaver, Startup, ThumbCacheUi, sort_from_config,
+};
 use crate::views::files::{FilesAction, FilesHost};
 use crate::views::shell::PaneLoadState;
 use crate::views::sidebar::{CapacityHint, SidebarGlyph, SidebarRowView, SidebarSectionView};
@@ -128,6 +130,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         let _ = request_visible_thumbnails(state, tx);
     }
     let _ = request_inspector_thumbnail(state, tx);
+    trim_thumb_cache(state, tx);
     // The window title follows the active pane's folder (Alt-Tab/taskbar);
     // sync_window_title only calls set_title when the folder actually changed.
     state.sync_window_title(tx);
@@ -437,13 +440,85 @@ fn track_visibility(state: &mut AppState, tx: &mut Tx) {
     if state.visible == Some(visible) {
         return;
     }
+    let was_hidden = state.visible == Some(false);
     let first = state.visible.is_none();
     state.visible = Some(visible);
+    if was_hidden && visible {
+        for files in state.files.values_mut() {
+            files.files_mut().mark_visible_dirty();
+        }
+    }
     // The first observation matches the watcher's default (active); only an actual
     // change - or a window that starts hidden - needs to reach the core.
     if !first || !visible {
         state.send(Command::SetVisible { visible });
     }
+}
+
+/// Releases decoded thumbnails no longer referenced by any active viewport after the
+/// idle window (or immediately when the window is hidden), scheduling a single wakeup
+/// only while off-viewport entries remain.
+fn trim_thumb_cache(state: &mut AppState, tx: &mut Tx) {
+    let max_age = if state.visible == Some(false) {
+        Duration::ZERO
+    } else {
+        ThumbCacheUi::IDLE_RELEASE
+    };
+    if let Some(delay) = trim_thumb_cache_with_age(state, max_age) {
+        tx.wake_after(delay);
+    }
+}
+
+fn trim_thumb_cache_with_age(state: &mut AppState, max_age: Duration) -> Option<Duration> {
+    let shared = ThumbCacheUi::shared();
+    let mut thumbs = shared.lock().unwrap();
+    let (removed, next_due) = thumbs.trim_off_viewport(Instant::now(), max_age);
+    if removed > 0 {
+        for files in state.files.values_mut() {
+            files.files_mut().prune_stale_thumb_keys(&thumbs);
+        }
+    }
+    drop(thumbs);
+    next_due
+}
+
+/// Rune `TrimUnused` hook (~30 s during sustained active use): trims stale off-viewport
+/// thumbnails without touching visible panes or interrupting scrolling.
+pub fn on_active_trim(state: &mut AppState, _tx: &mut Tx) -> bool {
+    let _ = trim_thumb_cache_with_age(state, ThumbCacheUi::IDLE_RELEASE);
+    false
+}
+
+/// Rune `GiveBackUnused` hook (idle rest): releases off-viewport thumbnails, idle folder
+/// hover highlights, unused Details row-text caches and the idle folder-size worker.
+pub fn on_rest(state: &mut AppState, _tx: &mut Tx) -> bool {
+    let _ = trim_thumb_cache_with_age(state, Duration::ZERO);
+    state.folder_highlights.trim_idle();
+    let hidden = state.visible == Some(false);
+    for files in state.files.values_mut() {
+        if hidden || files.mode() != ViewMode::Details {
+            files.files_mut().details.clear_cache();
+        }
+    }
+    if hidden {
+        state.folder_sizes.drop_idle_worker();
+    }
+    false
+}
+
+/// Rune low-memory hook: aggressively drops all non-visible UI and worker caches.
+pub fn on_memory_warning(state: &mut AppState, _tx: &mut Tx) -> bool {
+    let _ = trim_thumb_cache_with_age(state, Duration::ZERO);
+    state.folder_highlights.clear_all();
+    for files in state.files.values_mut() {
+        files.files_mut().details.clear_cache();
+    }
+    state.folder_sizes.drop_idle_worker();
+    if !state.quick_open.open {
+        state.quick_open.reset_results();
+        state.send(Command::CloseGlobalSearch);
+    }
+    false
 }
 
 // ---- event drain --------------------------------------------------------------------
@@ -1635,7 +1710,7 @@ mod tests {
             size: None,
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: cajonera_core::MetaState::Pending,
         }
     }
@@ -2270,7 +2345,7 @@ mod tests {
             size: None,
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
         };
         assert!(

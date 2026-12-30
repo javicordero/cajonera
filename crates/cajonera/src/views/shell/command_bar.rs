@@ -848,7 +848,7 @@ mod tests {
             size: Some(128),
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
         }
     }

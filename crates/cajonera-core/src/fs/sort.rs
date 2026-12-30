@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use bstr::BStr;
 
 use crate::events::MetaUpdate;
-use crate::model::{EntryId, EntryKind, FileEntry, SortBy, SortSpec};
+use crate::model::{EntryId, EntryKind, FileEntry, SharedStr, SortBy, SortSpec};
 
 use super::cancel::Task;
 
@@ -27,7 +27,7 @@ pub struct SortEntry {
     pub kind: EntryKind,
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
-    pub mime: Option<String>,
+    pub mime: Option<SharedStr>,
 }
 
 impl SortEntry {
@@ -301,10 +301,10 @@ mod tests {
             size,
             modified: modified.map(|secs| SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
             mime: mime.map(|mime| MimeInfo {
-                mime: mime.to_owned(),
+                mime: mime.into(),
                 source: MimeSource::Extension,
             }),
-            icon: String::new(),
+            icon: Default::default(),
             meta: if size.is_some() || kind == EntryKind::Dir {
                 MetaState::Ready
             } else {

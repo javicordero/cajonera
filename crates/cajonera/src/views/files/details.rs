@@ -96,7 +96,7 @@ struct CachedRow {
     name: OsString,
     size: Option<u64>,
     modified: Option<SystemTime>,
-    mime: Option<String>,
+    mime: Option<cajonera_core::model::SharedStr>,
     locale: Locale,
     today: Date,
     text: RowText,
@@ -165,6 +165,12 @@ impl DetailsState {
             marquee: super::grid::Marquee::default(),
             text_cache: RowTextCache::default(),
         }
+    }
+
+    /// Drops cached formatted row text so directory switches and suspended tabs
+    /// release strings from previous listings.
+    pub fn clear_cache(&mut self) {
+        *self.text_cache.rows.borrow_mut() = HashMap::new();
     }
 
     /// Hides Type below 900 px and Modified below 760 px (design §3.4), with hysteresis.
@@ -641,7 +647,7 @@ mod tests {
             size: Some(1024),
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: MetaState::Ready,
         }
     }

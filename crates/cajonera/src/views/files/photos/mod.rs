@@ -104,9 +104,11 @@ impl PhotosState {
         }
     }
 
-    /// Clears directory-specific probing state when navigating to a new folder.
+    /// Clears directory-specific probing and aspect state when navigating to a new folder.
     pub fn reset_for_directory(&mut self) {
-        self.probed.clear();
+        self.aspects = HashMap::new();
+        self.aspects_version = self.aspects_version.wrapping_add(1);
+        self.probed = HashSet::new();
         self.visible_bands = 0..0;
         self.jump_open = false;
         self.marquee.cancel();

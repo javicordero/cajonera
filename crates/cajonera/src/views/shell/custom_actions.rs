@@ -277,7 +277,7 @@ pub(super) fn action_context(s: &AppState) -> Option<ActionContext> {
             .map(|entry| ActionItem {
                 path: entry.path.clone(),
                 is_dir: entry.kind.is_dir(),
-                mime: entry.mime.as_ref().map(|m| m.mime.clone()),
+                mime: entry.mime.as_ref().map(|m| m.mime.as_str().to_owned()),
             })
             .collect()
     });
@@ -1247,7 +1247,7 @@ mod tests {
             size: Some(128),
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             hidden: false,
             readonly: false,
             meta: MetaState::Ready,

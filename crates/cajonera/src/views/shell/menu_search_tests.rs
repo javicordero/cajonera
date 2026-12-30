@@ -552,7 +552,7 @@ fn applications_start_loading_with_the_first_letter() {
             size: Some(1),
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: cajonera_core::SharedStr::default(),
             meta: cajonera_core::MetaState::Ready,
         };
         let files = state.files_pane_mut();

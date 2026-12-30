@@ -38,10 +38,10 @@ mod tests {
             size,
             modified: None,
             mime: Some(MimeInfo {
-                mime: "application/octet-stream".to_owned(),
+                mime: "application/octet-stream".into(),
                 source: MimeSource::Extension,
             }),
-            icon: String::new(),
+            icon: Default::default(),
             meta: MetaState::Ready,
         }
     }

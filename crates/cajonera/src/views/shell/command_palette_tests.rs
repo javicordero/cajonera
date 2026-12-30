@@ -41,7 +41,7 @@ fn file(id: u32, name: &str, kind: EntryKind) -> FileEntry {
         size: Some(1),
         modified: None,
         mime: None,
-        icon: String::new(),
+        icon: Default::default(),
         meta: MetaState::Ready,
     }
 }

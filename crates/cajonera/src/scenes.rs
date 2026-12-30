@@ -257,7 +257,7 @@ fn entry(id: u32, path: PathBuf, kind: EntryKind, size: Option<u64>) -> FileEntr
         size,
         modified: None,
         mime,
-        icon: String::new(),
+        icon: Default::default(),
         meta: MetaState::Ready,
     }
 }
