@@ -271,14 +271,14 @@ L’indice di ricerca si carica su richiesta e rilascia i suoi segmenti 10 s dop
 
 **Operazioni di massa e cartelle grandi** · Windows 11 x64 · Microsoft Defender · cache calda
 
-| Operazione | Cajonera | Confronto |
-| :--- | ---: | :--- |
-| Copiare 20.011 file (154 MB) in un’altra cartella | **3,79 s** | Arke 0.14: 7,1 s · Esplora file: 41,6 s |
-| Inviare una cartella di 20.011 file nel Cestino | **0,24 s** | Arke 0.14: 0,1 s · Esplora file: 1,5 s |
-| Eliminare definitivamente 20.011 file (`Shift+Canc`) | **0,96 s** | Arke 0.14: 1,1 s · Esplora file: 9,1 s |
-| Spostare 20.000 file vuoti sullo stesso disco | **4,17 s** | Arke 0.14: 7,0 s · Esplora file: 19,9 s |
-| Estrarre 10.019 file da un archivio ZIP | **5,45 s** | Arke 0.14: 20,8 s · Esplora file: 27,7 s |
-| Elencare e ordinare 100.000 file (stesso PC e cartella) | **69,9 ms** | Arke 0.15.2 (`--bench list`): 150,8 ms |
+| Operazione | Cajonera | Arke | Esplora file |
+| :--- | ---: | ---: | ---: |
+| Copiare 20.011 file (154 MB) in un’altra cartella | **3,79 s** | 7,1 s | 41,6 s |
+| Inviare una cartella di 20.011 file nel Cestino | **0,24 s** | 0,1 s | 1,5 s |
+| Eliminare definitivamente 20.011 file (`Shift+Canc`) | **0,96 s** | 1,1 s | 9,1 s |
+| Spostare 20.000 file vuoti sullo stesso disco | **4,17 s** | 7,0 s | 19,9 s |
+| Estrarre 10.019 file da un archivio ZIP | **5,45 s** | 20,8 s | 27,7 s |
+| Elencare e ordinare 100.000 file (stesso PC e cartella) | **69,9 ms** | 150,8 ms | — |
 
 Elenco e ordinamento di 100.000 file sono stati misurati fianco a fianco su questo PC (`65,4 ms` + `4,5 ms` contro `68,9 ms` + `81,9 ms`); gli altri riferimenti di Arke ed Esplora file provengono dalla tabella pubblicata da Arke su Windows 11 con Microsoft Defender. Il portatile di riferimento (HP Pavilion 15) non è ancora stato misurato. [Metodo e dettagli](docs/performance.md).
 
