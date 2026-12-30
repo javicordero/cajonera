@@ -39,6 +39,8 @@ pub struct TabDockUi {
     pub hovered_group: Option<GroupId>,
     /// Resolved dock target driving the shaded preview rectangle and active guide button.
     pub zone: Option<TabDockZone>,
+    /// Section of another window's sidebar under the tab, where its folder would be pinned.
+    pub pin: Option<String>,
 }
 
 /// A tab's status mark, drawn in the slot before the close button.
@@ -479,6 +481,16 @@ pub(crate) fn accepts_tab(s: &AppState, payload: &rune::DragPayload) -> bool {
     payload
         .downcast_ref::<TabDrag>()
         .is_some_and(|drag| drag.accepted_by(s))
+}
+
+/// The folder shown by the tab that `payload` drags, from this window or another one.
+/// `None` for the home page and archives.
+pub(crate) fn dragged_tab_folder(
+    s: &AppState,
+    payload: &rune::DragPayload,
+) -> Option<std::path::PathBuf> {
+    let drag = payload.downcast_ref::<TabDrag>()?;
+    s.windows.dragged_folder(drag.window, drag.tab)
 }
 
 fn effective_drag_copy(s: &AppState, tx: &Tx) -> bool {
@@ -1452,8 +1464,13 @@ fn tab_item(
         // Keep the destination and insertion line visible under the pointer.
         .drag_ghost_offset(0.0, drag_offset_y)
         .drag_preview(move |s: &AppState| {
-            let copy = s.tab_dock.copy;
-            let hint = if copy {
+            // Over a sidebar section the tab stays where it is and its folder gets pinned.
+            let pin = crate::views::shell::sidebar_sections::drop_section_title(s)
+                .or(s.tab_dock.pin.as_deref());
+            let copy = s.tab_dock.copy && pin.is_none();
+            let hint = if let Some(name) = pin {
+                t_args("sidebar.add_to_section", &[("name", name.to_owned())])
+            } else if copy {
                 t("tabs.drag.copy_hint")
             } else {
                 t("tabs.drag.move_hint")
@@ -1512,8 +1529,12 @@ fn tab_item(
                     s.tab_dock.hovered_group = None;
                     s.tab_dock.zone = None;
                     s.close_layouts();
+                    let folder = s.workspace.find_tab(tab).and_then(|(_, _, tab)| {
+                        let folder = tab.pane.nav.current.folder()?;
+                        Some(folder.to_path_buf())
+                    });
                     s.windows
-                        .begin_tab_drag(tab, drag_title.clone(), drag_home, copy);
+                        .begin_tab_drag(tab, drag_title.clone(), drag_home, copy, folder);
                     tx.request_poll();
                     tx.instant();
                 }

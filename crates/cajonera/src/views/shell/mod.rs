@@ -7252,6 +7252,234 @@ mod tests {
         });
     }
 
+    // ---- drags onto collapsed sidebar sections --------------------------------
+
+    const FAVORITES: &str = "custom:favorites";
+    const FAVORITES_HEADER: &str = "sidebar/section/custom:favorites/header";
+
+    /// Two tabs and a saved Favorites section with the folder `pinned` in it.
+    fn favorites_runtime(tree: &TempTree, collapsed: bool) -> (Runtime<AppState>, [String; 2]) {
+        let root = tree.path();
+        let (mut state, _, ids) = two_tabs(root, &["a.txt"]);
+        let pinned = root.join("pinned");
+        std::fs::create_dir_all(&pinned).unwrap();
+        state.config = Some(cajonera_core::config::ConfigFile::load(
+            root.join("config.toml"),
+        ));
+        sidebar_sections::ensure_defaults_and_rebuild(&mut state);
+        sidebar_sections::add_folders(&mut state, "favorites", &[pinned]);
+        if collapsed {
+            state.toggle_section(FAVORITES);
+        }
+        assert_eq!(section_collapsed(&state, FAVORITES), collapsed);
+        (runtime_with(state), ids)
+    }
+
+    fn section_collapsed(state: &AppState, id: &str) -> bool {
+        let sections = &state.shell.sidebar.sections;
+        sections.iter().find(|sec| sec.id == id).unwrap().collapsed
+    }
+
+    /// Ends the current wait of the section springs, if there is one, and polls.
+    fn finish_section_wait(rt: &mut Runtime<AppState>) {
+        rt.update(|s, _| {
+            let now = std::time::Instant::now();
+            let spring = &mut s.shell.sidebar.section_spring;
+            if let Some((_, deadline)) = spring.pending.as_mut() {
+                *deadline = now;
+            }
+            if let Some(closing) = spring.closing.as_mut() {
+                *closing = now;
+            }
+        });
+        poll_app(rt);
+    }
+
+    fn end_section_springs(rt: &mut Runtime<AppState>) {
+        poll_app(rt);
+        finish_section_wait(rt);
+        let spring = &rt.state.shell.sidebar.section_spring;
+        assert!(spring.pending.is_none() && spring.opened.is_empty());
+    }
+
+    #[test]
+    fn dropping_a_tab_on_favorites_pins_its_folder_and_keeps_the_tab() {
+        on_big_stack(|| {
+            for (collapsed, wait) in [(false, false), (true, false), (true, true)] {
+                let tree = TempTree::new("tab-favorite");
+                let (mut rt, [here, other]) = favorites_runtime(&tree, collapsed);
+                start_drag_from(&mut rt, &format!("tab/{other}"));
+                let (x, y) = hover_row(&mut rt, FAVORITES_HEADER);
+                if wait {
+                    poll_app(&mut rt);
+                    assert!(section_collapsed(&rt.state, FAVORITES), "not at once");
+                    finish_section_wait(&mut rt);
+                    assert!(!section_collapsed(&rt.state, FAVORITES));
+                }
+                rt.pointer_up(x, y);
+                let _ = rt.frame(0.016);
+                end_section_springs(&mut rt);
+
+                let folder = tree.path().join("other");
+                assert!(
+                    sidebar_sections::contains_path(&rt.state, "favorites", &folder),
+                    "collapsed: {collapsed}, wait: {wait}"
+                );
+                // The new pin is on screen, and stays there after a restart.
+                assert!(!section_collapsed(&rt.state, FAVORITES));
+                assert!(!sidebar_sections::is_view_collapsed(&rt.state, FAVORITES));
+                assert_eq!(rt.state.workspace.tab_count(), 2);
+                assert_eq!(active_tab(&rt), here);
+                assert!(rt.state.tab_dock.dragging.is_none());
+            }
+        });
+    }
+
+    #[test]
+    fn a_home_tab_has_no_folder_to_pin() {
+        on_big_stack(|| {
+            let tree = TempTree::new("home-tab-favorite");
+            let (mut rt, _) = favorites_runtime(&tree, true);
+            rt.click("tabs/new");
+            let _ = rt.frame(0.016);
+            assert!(rt.state.on_home());
+            let _ = rt.frame(0.5);
+            let home = active_tab(&rt);
+            start_drag_from(&mut rt, &format!("tab/{home}"));
+            let (x, y) = hover_row(&mut rt, FAVORITES_HEADER);
+            assert!(rt.state.shell.sidebar.section_spring.pending.is_none());
+            assert!(rt.state.shell.sidebar.pinned_drag_preview.is_none());
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert_eq!(
+                sidebar_sections::section_paths(&rt.state, "favorites").len(),
+                1
+            );
+        });
+    }
+
+    #[test]
+    fn a_collapsed_section_opens_for_a_file_drag_and_collapses_after_it() {
+        on_big_stack(|| {
+            for end in ["leave", "escape", "drop"] {
+                let tree = TempTree::new("section-spring");
+                let (mut rt, _) = favorites_runtime(&tree, true);
+                let source = tree.path().join("here").join("a.txt");
+                let pinned = tree.path().join("pinned");
+                start_drag_from(&mut rt, &format!("handle/{}", source.display()));
+                hover_row(&mut rt, FAVORITES_HEADER);
+                let (x, y);
+                assert!(rt.state.shell.sidebar.section_spring.pending.is_some());
+                if end == "leave" {
+                    // Crossing the sidebar opens nothing.
+                    (x, y) = element_center(&rt, "shell/work").unwrap();
+                    rt.pointer_move(x, y);
+                    let _ = rt.frame(0.016);
+                    finish_section_wait(&mut rt);
+                    assert!(section_collapsed(&rt.state, FAVORITES));
+                } else {
+                    finish_section_wait(&mut rt);
+                    assert!(!section_collapsed(&rt.state, FAVORITES));
+                    let _ = rt.frame(0.5);
+                    let row = format!("sidebar/row/{FAVORITES}/{}", pinned.display());
+                    (x, y) = hover_row(&mut rt, &row);
+                    assert_eq!(rt.state.drag.target.as_deref(), Some(pinned.as_path()));
+                    // The section stays open while the drag goes on.
+                    poll_app(&mut rt);
+                    assert!(!section_collapsed(&rt.state, FAVORITES));
+                }
+                if end == "escape" {
+                    press(&mut rt, Key::Escape, rune::Mods::NONE);
+                }
+                rt.pointer_up(x, y);
+                let _ = rt.frame(0.016);
+                end_section_springs(&mut rt);
+                assert!(section_collapsed(&rt.state, FAVORITES), "{end}");
+                assert!(sidebar_sections::is_view_collapsed(&rt.state, FAVORITES));
+                if end == "drop" {
+                    wait_for("the file moves", Duration::from_secs(10), || {
+                        pinned.join("a.txt").is_file() && !source.exists()
+                    });
+                } else {
+                    assert!(source.is_file(), "{end}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_collapsed_section_opens_for_a_folder_dragged_from_another_application() {
+        on_big_stack(|| {
+            for drop in [false, true] {
+                let tree = TempTree::new("external-spring");
+                let (mut rt, _) = favorites_runtime(&tree, true);
+                let folder = tree.path().join("other");
+                let at = element_center(&rt, FAVORITES_HEADER).unwrap();
+                rt.drag_files(vec![folder.clone()], Some(at));
+                let _ = rt.frame(0.016);
+                poll_app(&mut rt);
+                assert!(section_collapsed(&rt.state, FAVORITES), "not at once");
+                finish_section_wait(&mut rt);
+                assert!(!section_collapsed(&rt.state, FAVORITES));
+                // It stays open while the drag is anywhere over the sidebar.
+                rt.drag_files_to(Some((at.0, at.1 + 400.0)));
+                let _ = rt.frame(0.016);
+                poll_app(&mut rt);
+                assert!(rt.state.shell.sidebar.section_spring.closing.is_none());
+                assert!(!section_collapsed(&rt.state, FAVORITES));
+                if drop {
+                    rt.drop_files(vec![folder.clone()], Some(at));
+                } else {
+                    rt.drag_files_leave();
+                }
+                let _ = rt.frame(0.016);
+                end_section_springs(&mut rt);
+                assert_eq!(section_collapsed(&rt.state, FAVORITES), !drop);
+                assert_eq!(
+                    sidebar_sections::contains_path(&rt.state, "favorites", &folder),
+                    drop
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn a_collapsed_tags_section_opens_for_a_file_drag_but_not_for_a_tab() {
+        on_big_stack(|| {
+            let tree = TempTree::new("tags-spring");
+            let (mut rt, [_, other]) = favorites_runtime(&tree, false);
+            let source = tree.path().join("here").join("a.txt");
+            let tags_id = cajonera_core::config::sidebar::TAGS_SECTION_ID;
+            rt.update(|s, _| {
+                s.tags.library = cajonera_core::tags::TagLibrary::with_defaults();
+                tags::rebuild_sections(s);
+                sidebar_sections::set_view_hidden(s, tags_id, false);
+                tags::rebuild_sections(s);
+                s.toggle_section(tags_id);
+            });
+            let _ = rt.frame(0.5);
+            let header = format!("sidebar/section/{tags_id}/header");
+
+            start_drag_from(&mut rt, &format!("tab/{other}"));
+            let (x, y) = hover_row(&mut rt, &header);
+            assert!(rt.state.shell.sidebar.section_spring.pending.is_none());
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.5);
+
+            start_drag_from(&mut rt, &format!("handle/{}", source.display()));
+            hover_row(&mut rt, &header);
+            finish_section_wait(&mut rt);
+            assert!(!section_collapsed(&rt.state, tags_id));
+            let _ = rt.frame(0.5);
+            let (x, y) = hover_row(&mut rt, "sidebar/row/tags:red");
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            end_section_springs(&mut rt);
+            assert!(section_collapsed(&rt.state, tags_id));
+            assert!(rt.state.tags.library.has_tag(&source, "red"));
+        });
+    }
+
     /// Without a core, asking for the retry fails at once: the error toast proves it was
     /// asked for, and nothing can ever reach `pkexec`.
     fn denied_summary(confirm: bool) -> (Runtime<AppState>, PathBuf) {
