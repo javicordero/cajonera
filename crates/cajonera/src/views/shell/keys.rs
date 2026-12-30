@@ -1521,7 +1521,7 @@ fn mime_of(s: &AppState, path: &Path) -> String {
         && let Some(entry) = files.entries().iter().find(|entry| entry.path == path)
         && let Some(mime) = &entry.mime
     {
-        return mime.mime.clone();
+        return mime.mime.to_string();
     }
     mime_guess::from_path(path)
         .first()

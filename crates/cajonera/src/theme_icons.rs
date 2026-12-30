@@ -140,7 +140,7 @@ mod imp {
                 names.push(name);
             }
         };
-        push(entry.icon.clone());
+        push(entry.icon.to_string());
         let extension = entry.path.extension().and_then(|e| e.to_str());
         for name in icon_name_candidates(entry.mime.as_ref().map(|m| m.mime.as_str()), extension) {
             push(name);
@@ -198,10 +198,10 @@ mod imp {
                 size: Some(1),
                 modified: None,
                 mime: mime.map(|m| MimeInfo {
-                    mime: m.to_owned(),
+                    mime: m.into(),
                     source: MimeSource::Extension,
                 }),
-                icon: icon.to_owned(),
+                icon: icon.into(),
                 meta: MetaState::Ready,
             }
         }
