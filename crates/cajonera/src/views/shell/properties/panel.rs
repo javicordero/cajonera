@@ -79,6 +79,7 @@ fn field(a: Appearance, name: String, value: String) -> El {
                 .min_w(0.)
                 .truncate()
                 .selectable(true)
+                .selection_color(p.text_selection().ink())
                 .help(value),
         )
 }
@@ -493,6 +494,7 @@ fn permissions(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                         p.text_secondary.ink(),
                     )
                     .selectable(true)
+                    .selection_color(p.text_selection().ink())
                     .px(10.)
                     .py(5.)
                     .radius(6.)
@@ -595,7 +597,8 @@ fn integrity(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                 crate::views::mono(hash.clone(), theme::TYPE_MONO, p.text_primary.ink())
                     .w_full()
                     .wrap_anywhere()
-                    .selectable(true),
+                    .selectable(true)
+                    .selection_color(p.text_selection().ink()),
             )
             .child(
                 row().child(

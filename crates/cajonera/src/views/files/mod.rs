@@ -279,7 +279,7 @@ impl FilesState {
     /// class is the smallest bucket whose long edge covers that at this scale.
     pub fn wanted_thumb_class(&self, scale: f32) -> ThumbClass {
         match self.mode {
-            ViewMode::Photos => ThumbClass::Px256,
+            ViewMode::Photos => photos::thumb_class(self.grid.icon_size.px(), scale),
             ViewMode::Grid => thumb_class(self.grid.icon_size.px() * scale),
             _ => thumb_class(ROW_ICON * scale),
         }

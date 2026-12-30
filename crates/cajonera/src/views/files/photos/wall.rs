@@ -56,6 +56,12 @@ pub struct Wall {
     gap: f32,
 }
 
+/// How many lanes as close to `lane_width` as fills it a wall `width` wide has.
+pub fn lanes(width: f32, lane_width: f32, gap: f32) -> usize {
+    let inner = (width - 2.0 * MARGIN).max(1.0);
+    ((inner + gap) / (lane_width + gap)).round().max(1.0) as usize
+}
+
 impl Wall {
     /// Places pictures of the given `shapes` (width over height) on a wall `width` wide, in
     /// lanes as close to `lane_width` as fills it.
@@ -66,11 +72,11 @@ impl Wall {
         gap: f32,
     ) -> Self {
         let inner = (width - 2.0 * MARGIN).max(1.0);
-        let lanes = ((inner + gap) / (lane_width + gap)).round().max(1.0);
-        let w = ((inner + gap) / lanes - gap).max(1.0);
-        let mut ends = vec![MARGIN; lanes as usize];
+        let lanes = lanes(width, lane_width, gap);
+        let w = ((inner + gap) / lanes as f32 - gap).max(1.0);
+        let mut ends = vec![MARGIN; lanes];
         let mut wall = Self {
-            lanes: ends.len(),
+            lanes,
             gap,
             ..Self::default()
         };

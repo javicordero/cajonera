@@ -109,6 +109,32 @@ impl PreviewOutcome {
     }
 }
 
+/// How large Quick Look shows the content of a file: a place in [`Self::LEVELS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Zoom(usize);
+
+impl Zoom {
+    const LEVELS: [f32; 12] = [
+        0.5, 0.67, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+    ];
+
+    pub fn factor(self) -> f32 {
+        Self::LEVELS[self.0]
+    }
+
+    /// `steps` levels away, smaller when negative.
+    pub fn step(self, steps: i32) -> Self {
+        let last = Self::LEVELS.len() - 1;
+        Self(self.0.saturating_add_signed(steps as isize).min(last))
+    }
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self(4)
+    }
+}
+
 /// What a font sample was drawn for: a change in any of it draws the sample again.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct FontLook {
@@ -122,8 +148,12 @@ impl FontLook {
         /// Resizing the panel draws again only once per step.
         const STEP: u32 = 40;
         let ink = state.appearance().palette().text_primary;
+        let mut scale = scale;
         let width = if state.quick_preview.is_some() {
-            676
+            // Larger letters, and fewer of them so that they fit.
+            let zoom = state.preview_zoom.factor();
+            scale *= zoom;
+            (676.0 / zoom) as u32
         } else {
             let inner = (state.shell.inspector_width - 44.0).max(0.0) as u32;
             (inner / STEP * STEP).max(200)
@@ -387,8 +417,15 @@ pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
     let rich_kind = RichPreviewKind::of(&path);
     let options = look.options();
 
+    // The same file at another size keeps showing what it has until the new one is ready.
+    let same_file =
+        state.preview.target.as_ref().is_some_and(|shown| {
+            shown.generation == target.generation && shown.path == target.path
+        });
     state.preview.target = Some(target);
-    state.preview.result = None;
+    if !same_file {
+        state.preview.result = None;
+    }
     let cancel = CancelToken::default();
     state.preview.cancel = Some(cancel.clone());
 

@@ -203,19 +203,7 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
         root = root.child(inspector_sheet(s, m, appearance));
     }
     if s.quick_preview.is_some() {
-        let (w, h) = s.window_size.get();
-        let image_size = s
-            .selected_entry()
-            .filter(|entry| cajonera_core::preview::RichPreviewKind::of(&entry.path).is_none())
-            .and_then(|entry| s.thumbnail(entry))
-            .map(|files::Thumbnail(px)| px.size());
-        let width = (w - 48.0).clamp(1.0, if image_size.is_some() { 544.0 } else { 720.0 });
-        let height = image_size
-            .map_or(540.0, |(x, y)| {
-                (width - 32.0) * y as f32 / x.max(1) as f32 + 96.0
-            })
-            .clamp(210.0, 608.0)
-            .min((h - 48.0).max(1.0));
+        let (width, height) = QuickLook::of(s).dialog;
         root = root.child(
             el().key("overlay/quick-preview")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -240,6 +228,14 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
                         })
                         .on_key(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
                             handle_quick_preview_key(s, ev, tx)
+                        })
+                        .on_wheel(|s: &mut AppState, wheel: rune::WheelEvent, tx| {
+                            let Some(notches) = zoom_notches(&wheel) else {
+                                return false;
+                            };
+                            let steps = s.zoom_steps(notches);
+                            zoom_quick_preview(s, s.preview_zoom.step(steps), None, tx);
+                            true
                         })
                         .child(preview_panel(s, appearance, true)),
                 ),
@@ -664,8 +660,15 @@ fn split_divider_horizontal(appearance: theme::Appearance, id: String) -> El {
         .child(el().w_full().h(1.0).fill(p.border_subtle.ink()))
 }
 
-/// Travel of a touchpad, in points, that zooms icons as much as one wheel notch.
+/// Travel of a touchpad, in points, that zooms icons and photos as much as one wheel notch.
 const TOUCHPAD_NOTCH: f32 = 40.0;
+
+/// Notches of a wheel turned with only Ctrl (or ⌘) held, which zooms.
+fn zoom_notches(wheel: &rune::WheelEvent) -> Option<f32> {
+    let mods = wheel.mods;
+    ((mods.ctrl || mods.cmd) && !mods.alt && !mods.shift)
+        .then(|| wheel.ticks.unwrap_or(wheel.dy / TOUCHPAD_NOTCH))
+}
 
 pub(super) fn pane_view(
     s: &AppState,
@@ -878,17 +881,16 @@ pub(super) fn pane_content(
         }
         open_context_menu(s, Some((press.x, press.y)), tx);
     });
-    let icons = s
+    let sized = s
         .files
         .get(&cajonera_core::PaneId(pane_id))
-        .is_some_and(|files| files.mode() == cajonera_core::ViewMode::Grid);
-    if icons {
-        content = content.on_wheel(|s: &mut AppState, wheel: rune::WheelEvent, _tx| {
-            let mods = wheel.mods;
-            if !(mods.ctrl || mods.cmd) || mods.alt || mods.shift {
+        .is_some_and(|files| crate::state::has_icon_size(files.mode()));
+    if sized {
+        content = content.on_wheel(move |s: &mut AppState, wheel: rune::WheelEvent, tx| {
+            let Some(notches) = zoom_notches(&wheel) else {
                 return false;
-            }
-            s.zoom_icons(wheel.ticks.unwrap_or(wheel.dy / TOUCHPAD_NOTCH));
+            };
+            s.zoom_icons(cajonera_core::PaneId(pane_id), notches, tx);
             true
         });
     }
@@ -1861,40 +1863,239 @@ pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearan
         .border_sides([0.0, 0.0, 0.0, 1.0], p.border_subtle.ink())
 }
 
-// Keep each paint operation to one line, including for minified HTML and long URLs.
-fn preview_lines(text: &str, width: f32) -> Vec<String> {
-    let advance = rune::text::measure("M", &[], TYPE_MONO.rune().mono(), None)
+const TAB: &str = "    ";
+
+/// Parts of `text` that each draw as one line, which keeps every paint operation short even
+/// for minified HTML and long URLs.
+fn preview_lines(text: &str, width: f32, font: theme::TypeToken) -> Vec<std::ops::Range<usize>> {
+    let advance = rune::text::measure("M", &[], font.rune().mono(), None)
         .0
         .max(1.);
     let columns = (width / advance).floor().max(1.) as usize;
     let mut lines = Vec::new();
-    for line in text.lines() {
-        let mut part = String::new();
+    let mut next = 0;
+    for full in text.split_inclusive('\n') {
+        let mut start = next;
+        next += full.len();
+        let line = full.strip_suffix('\n').unwrap_or(full);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let from = start;
         let mut used = 0;
-        for ch in line.replace('\t', "    ").chars() {
-            let cells = if ch as u32 >= 0x2e80 { 2 } else { 1 };
-            if used + cells > columns && !part.is_empty() {
-                lines.push(std::mem::take(&mut part));
+        for (at, ch) in line.char_indices() {
+            let cells = match ch {
+                '\t' => TAB.len(),
+                ch if ch as u32 >= 0x2e80 => 2,
+                _ => 1,
+            };
+            if used + cells > columns && from + at > start {
+                lines.push(start..from + at);
+                start = from + at;
                 used = 0;
             }
-            part.push(ch);
             used += cells;
         }
-        lines.push(part);
+        lines.push(start..from + line.len());
     }
     lines
 }
 
+/// Where byte `drawn` of a line is in the text, whose tabs are drawn as spaces.
+fn source_offset(text: &str, line: std::ops::Range<usize>, drawn: usize) -> usize {
+    let mut width = 0;
+    for (at, ch) in text[line.clone()].char_indices() {
+        if width >= drawn {
+            return line.start + at;
+        }
+        width += if ch == '\t' { TAB.len() } else { ch.len_utf8() };
+    }
+    line.end
+}
+
 #[test]
 fn preview_wraps_long_markup_and_keeps_blank_lines() {
-    let lines = preview_lines("abc\n\n<em>café</em>", 30.);
-    assert_eq!(lines[1], "");
+    let text = "abc\r\n\n<em>café</em>\n";
+    let lines = preview_lines(text, 30., TYPE_MONO);
+    assert_eq!(lines[1], 5..5);
     assert!(lines.len() > 3);
-    assert_eq!(lines.concat(), "abc<em>café</em>");
+    let drawn: String = lines.iter().map(|line| &text[line.clone()]).collect();
+    assert_eq!(drawn, "abc<em>café</em>");
+}
+
+#[test]
+fn drawn_tabs_are_one_character_of_the_text() {
+    let text = "\té\tx";
+    for (drawn, source) in [(0, 0), (4, 1), (6, 3), (10, 4), (11, 5)] {
+        assert_eq!(source_offset(text, 0..5, drawn), source, "{drawn}");
+    }
+}
+
+/// Room the title, the details and the margins of Quick Look take around the content.
+const QUICK_LOOK_CHROME: (f32, f32) = (32.0, 96.0);
+
+/// Sizes in the Quick Look dialog.
+#[derive(Clone, Copy)]
+struct QuickLook {
+    dialog: (f32, f32),
+    /// The picture at the current zoom, which can be larger than the room for it.
+    picture: Option<(f32, f32)>,
+}
+
+impl QuickLook {
+    /// The dialog of a picture grows with it as far as the window allows.
+    fn of(s: &AppState) -> Self {
+        let (w, h) = s.window_size.get();
+        let (max_w, max_h) = ((w - 48.0).max(1.0), (h - 48.0).max(1.0));
+        let pixels = s
+            .selected_entry()
+            .filter(|entry| cajonera_core::preview::RichPreviewKind::of(&entry.path).is_none())
+            .and_then(|entry| s.thumbnail(entry))
+            .map(|files::Thumbnail(px)| px.size());
+        let Some((x, y)) = pixels.map(|(x, y)| (x.max(1) as f32, y.max(1) as f32)) else {
+            return Self {
+                dialog: (max_w.min(720.0), max_h.min(540.0)),
+                picture: None,
+            };
+        };
+        let (side, ends) = QUICK_LOOK_CHROME;
+        let width = max_w.min(544.0);
+        let height = ((width - side) * y / x + ends)
+            .clamp(210.0, 608.0)
+            .min(max_h);
+        let zoom = s.preview_zoom.factor();
+        let fit = ((width - side) / x).min((height - ends) / y).max(0.0) * zoom;
+        let picture = (x * fit, y * fit);
+        Self {
+            dialog: (
+                (picture.0 + side).clamp(width, max_w),
+                (picture.1 + ends).clamp(height, max_h),
+            ),
+            picture: Some(picture),
+        }
+    }
+
+    /// Room for the content.
+    fn view(&self) -> (f32, f32) {
+        let (side, ends) = QUICK_LOOK_CHROME;
+        (
+            (self.dialog.0 - side).max(0.0),
+            (self.dialog.1 - ends).max(0.0),
+        )
+    }
+}
+
+/// Changes the zoom of Quick Look. What a picture has `at` a point of the room for it, or in
+/// the middle, stays where it is on screen.
+fn zoom_quick_preview(
+    s: &mut AppState,
+    zoom: crate::preview::Zoom,
+    at: Option<(f32, f32)>,
+    tx: &mut Tx,
+) {
+    if zoom == s.preview_zoom {
+        return;
+    }
+    let before = QuickLook::of(s);
+    s.preview_zoom = zoom;
+    let after = QuickLook::of(s);
+    let (Some(from), Some(to)) = (before.picture, after.picture) else {
+        return;
+    };
+    let along = |scroll: f32, view: f32, from: f32, next_view: f32, to: f32, at: f32| {
+        // A picture smaller than its room is centred in it.
+        let margin = |view: f32, picture: f32| (view - picture).max(0.0) / 2.0;
+        let point = ((scroll + at - margin(view, from)) / from.max(1.0)).clamp(0.0, 1.0);
+        // The dialog grows from its middle.
+        let at = at + (next_view - view) / 2.0;
+        (point * to + margin(next_view, to) - at).clamp(0.0, (to - next_view).max(0.0))
+    };
+    let scroll = s.preview_scroll.get();
+    let (view, next) = (before.view(), after.view());
+    let at = at.unwrap_or((view.0 / 2.0, view.1 / 2.0));
+    let x = along(scroll[0], view.0, from.0, next.0, to.0, at.0);
+    let y = along(scroll[1], view.1, from.1, next.1, to.1, at.1);
+    // Another notch can arrive before the frame that reports this one.
+    s.preview_scroll.set([x, y]);
+    s.preview_pan = None;
+    tx.scroll_to_instant(PICTURE, x, y);
+}
+
+/// The scrolling room of the picture in Quick Look.
+const PICTURE: &str = "quick-preview/picture";
+
+/// The picture in Quick Look: dragging moves it when it does not fit.
+fn quick_picture(s: &AppState, image: El, view: (f32, f32), size: (f32, f32)) -> El {
+    let scroll = std::rc::Rc::clone(&s.preview_scroll);
+    let content = el()
+        .size(size.0.max(view.0), size.1.max(view.1))
+        .center()
+        .child(image.key("quick-preview/thumb").size(size.0, size.1));
+    let room = col()
+        .key("quick-preview/pan")
+        .w_full()
+        .min_h(0.0)
+        .grow(1.0)
+        .on_wheel(|s: &mut AppState, wheel: rune::WheelEvent, tx| {
+            let Some(notches) = zoom_notches(&wheel) else {
+                return false;
+            };
+            let steps = s.zoom_steps(notches);
+            let zoom = s.preview_zoom.step(steps);
+            zoom_quick_preview(s, zoom, Some((wheel.x, wheel.y)), tx);
+            true
+        })
+        .child(
+            col()
+                .key(PICTURE)
+                .w_full()
+                .min_h(0.0)
+                .grow(1.0)
+                .scroll_xy()
+                .on_scroll_offset(move |at: rune::ScrollPos| scroll.set(at.offset))
+                .child(content),
+        );
+    if size.0 <= view.0 + 0.5 && size.1 <= view.1 + 0.5 {
+        return room;
+    }
+    room.cursor(if s.preview_pan.is_some() {
+        rune::Cursor::Grabbing
+    } else {
+        rune::Cursor::Grab
+    })
+    .on_drag(|s: &mut AppState, d, tx: &mut Tx| match d.phase {
+        rune::Phase::Down => s.preview_pan = Some(s.preview_scroll.get()),
+        rune::Phase::Move => {
+            if let Some([x, y]) = s.preview_pan {
+                tx.scroll_to_instant(PICTURE, (x - d.dx).max(0.0), (y - d.dy).max(0.0));
+            }
+        }
+        rune::Phase::Up => s.preview_pan = None,
+    })
 }
 
 fn handle_quick_preview_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    use cajonera_core::config::ShortcutAction as SA;
+    let action = super::keys::chord_from_event(ev).and_then(|chord| s.keymap.resolve(chord));
+    let zoom = match action {
+        Some(SA::ZoomIn) => Some(s.preview_zoom.step(1)),
+        Some(SA::ZoomOut) => Some(s.preview_zoom.step(-1)),
+        Some(SA::ZoomReset) => Some(Default::default()),
+        _ => None,
+    };
+    if let Some(zoom) = zoom {
+        zoom_quick_preview(s, zoom, None, tx);
+        return true;
+    }
+    if (ev.mods.ctrl || ev.mods.cmd) && ev.key == Key::Command('a') {
+        if !ev.mods.shift && !ev.mods.alt {
+            tx.select_all_text("quick-preview");
+        }
+        return true;
+    }
     if ev.mods.ctrl || ev.mods.cmd || ev.mods.alt {
+        return false;
+    }
+    // Shift and the arrows extend a selection.
+    if ev.mods.shift && tx.text_selection().is_some() {
         return false;
     }
     if matches!(&ev.key, Key::Text(text) if text == " ") && !ev.mods.shift {
@@ -1916,13 +2117,13 @@ fn handle_quick_preview_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> boo
             }
             false
         }
-        Key::Left | Key::Up => step_quick_preview(s, -1),
-        Key::Right | Key::Down => step_quick_preview(s, 1),
+        Key::Left | Key::Up => step_quick_preview(s, -1, tx),
+        Key::Right | Key::Down => step_quick_preview(s, 1, tx),
         _ => false,
     }
 }
 
-fn step_quick_preview(s: &mut AppState, delta: isize) -> bool {
+fn step_quick_preview(s: &mut AppState, delta: isize, tx: &mut Tx) -> bool {
     let Some(current_path) = s.quick_preview.clone() else {
         return false;
     };
@@ -1951,6 +2152,7 @@ fn step_quick_preview(s: &mut AppState, delta: isize) -> bool {
     let next_path = file_paths[next_idx].clone();
     files.files_mut().selection.select_only(&next_path);
     s.quick_preview = Some(next_path);
+    tx.clear_text_selection();
     true
 }
 
@@ -1958,9 +2160,27 @@ fn plain_text_preview(s: &AppState, text: &str, p: &theme::Palette, quick: bool)
     let content = if quick {
         let (w, h) = s.window_size.get();
         let width = (w - 48.).clamp(1., 720.) - 48.;
-        let lines = preview_lines(text, width);
+        let font = TYPE_MONO.scaled(s.preview_zoom.factor());
+        let lines = preview_lines(text, width, font);
         let ink = p.text_secondary.ink();
-        let line_h = TYPE_MONO.line_height;
+        let selection = p.text_selection().ink();
+        let line_h = font.line_height;
+        let text: std::rc::Rc<str> = text.into();
+        let lines: std::rc::Rc<[_]> = lines.into();
+        // The same rows hold other text after a zoom or in another file.
+        let revision = {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut hash = std::hash::DefaultHasher::new();
+            (
+                &s.quick_preview,
+                text.len(),
+                lines.len(),
+                font.size.to_bits(),
+            )
+                .hash(&mut hash);
+            hash.finish()
+        };
+        let source = (text.clone(), lines.clone());
         let rows = col()
             .w_full()
             .growth(GrowthSpec::default())
@@ -1969,14 +2189,26 @@ fn plain_text_preview(s: &AppState, text: &str, p: &theme::Palette, quick: bool)
                 line_h,
                 |_: &AppState, i| i.to_string().into(),
                 move |_: &AppState, i| {
-                    mono(lines[i].clone(), TYPE_MONO, ink)
+                    mono(text[lines[i].clone()].replace('\t', TAB), font, ink)
+                        .selectable(true)
+                        .selection_color(selection)
                         .h(line_h)
                         .w_full()
                         .pr(12.)
                         .truncate()
                 },
             )
-            .virtual_overscan(0., 0.);
+            .virtual_overscan(0., 0.)
+            .selection_group(true)
+            // As it is in the file: without the breaks of the wrapping and with its tabs.
+            .virtual_document_copy(revision, move |range| {
+                let (text, lines) = &source;
+                let at = |end: &rune::VirtualDocumentEndpoint| {
+                    let line = lines.get(end.row_index())?.clone();
+                    Some(source_offset(text, line, end.byte_offset()))
+                };
+                Some(text.get(at(range.start())?..at(range.end())?)?.to_owned())
+            });
         let available = ((h - 48.).clamp(1., 540.) - 100.).max(0.);
         col()
             .key("quick-preview/text")
@@ -2004,6 +2236,7 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
     use crate::preview::{PreviewContent, PreviewOutcome};
 
     let p = appearance.palette();
+    let zoom = if quick { s.preview_zoom.factor() } else { 1.0 };
     let title = if quick {
         s.selected_entry()
             .map(|e| e.display_name().into_owned())
@@ -2108,12 +2341,14 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
     };
     let is_rich = cajonera_core::preview::RichPreviewKind::of(&entry.path).is_some();
     if !is_rich && let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
-        let image = el().w_full().pixels_fit(&pixels, rune::SurfaceFit::Fit);
-        panel = panel.child(if quick {
-            image.key("quick-preview/thumb").min_h(0.0).grow(1.0)
-        } else {
-            image.key("inspector-thumb").h(180.0)
-        });
+        let image = el().pixels_fit(&pixels, rune::SurfaceFit::Fit);
+        let look = quick.then(|| QuickLook::of(s));
+        panel = panel.child(
+            match look.and_then(|look| Some((look.view(), look.picture?))) {
+                Some((view, size)) => quick_picture(s, image, view, size),
+                None => image.key("inspector-thumb").w_full().h(180.0),
+            },
+        );
     } else if let Some(outcome) = s.preview.outcome_for(entry) {
         let body = match outcome {
             PreviewOutcome::Ready(PreviewContent::Markdown(doc)) => {
@@ -2122,14 +2357,15 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
                     s.preview.markdown_raw(),
                     appearance,
                     quick,
+                    zoom,
                     |raw| plain_text_preview(s, raw, &p, quick),
                 )
             }
             PreviewOutcome::Ready(PreviewContent::Archive(listing)) => {
-                super::rich_preview::archive_view(listing, appearance, quick)
+                super::rich_preview::archive_view(listing, appearance, quick, zoom)
             }
             PreviewOutcome::Ready(PreviewContent::Font(specimen)) => {
-                super::rich_preview::font_view(specimen, appearance, quick)
+                super::rich_preview::font_view(specimen, appearance, quick, zoom)
             }
             PreviewOutcome::Ready(PreviewContent::Text(text)) => {
                 plain_text_preview(s, text, &p, quick)

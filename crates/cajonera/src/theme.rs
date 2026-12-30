@@ -401,6 +401,18 @@ pub fn window_fill(color: Color) -> Color {
 }
 
 impl Palette {
+    /// Behind selected text: the accent, as strong as the text stays legible on.
+    pub fn text_selection(&self) -> Color {
+        let legible = |alpha: &u8| {
+            let mark = self
+                .surface_overlay
+                .mix(self.accent, f32::from(*alpha) / 255.0);
+            self.text_secondary.contrast_ratio(mark) >= 4.5
+        };
+        let alpha = (32..=96).rev().step_by(8).find(legible).unwrap_or(32);
+        self.accent.with_alpha(alpha)
+    }
+
     /// Large decorative marks can use a brighter tint than small text on light surfaces.
     pub fn icon_accent(&self) -> Color {
         let (h, s, l) = rgb_to_hsl(self.accent);
@@ -537,6 +549,11 @@ impl TypeToken {
             line_height,
             weight,
         }
+    }
+
+    /// The same style `k` times as large.
+    pub fn scaled(self, k: f32) -> Self {
+        Self::new(self.size * k, self.line_height * k, self.weight)
     }
 
     /// Map to Rune's text style (`rune::tok::TextStyle`).
@@ -881,6 +898,44 @@ mod tests {
                 on_selection >= 4.5,
                 "{name}: text.primary on selection is {on_selection:.2}, needs 4.5"
             );
+        }
+    }
+
+    #[test]
+    fn selected_text_is_marked_and_legible() {
+        let selected =
+            |p: &Palette, on: Color| on.mix(p.accent, f32::from(p.text_selection().a) / 255.0);
+        let accents = std::iter::once(None).chain(
+            (0..360)
+                .step_by(15)
+                .map(|hue| Some(hsl_to_rgb(hue as f32, 1.0, 0.5))),
+        );
+        for accent in accents {
+            for (name, base, is_dark) in [
+                ("dark", DARK, true),
+                ("dark_gray", DARK_GRAY, true),
+                ("dark_legacy", DARK_LEGACY, true),
+                ("light", LIGHT, false),
+                ("light_rose", LIGHT_ROSE, false),
+            ] {
+                let custom = ThemeCustom {
+                    accent,
+                    ..ThemeCustom::default()
+                };
+                let p = base.with_custom(custom, is_dark);
+                let mark = selected(&p, p.surface_overlay);
+                for (what, a, b, floor) in [
+                    ("mark vs surface", mark, p.surface_overlay, 1.3),
+                    ("primary on mark", p.text_primary, mark, 4.5),
+                    ("secondary on mark", p.text_secondary, mark, 4.5),
+                ] {
+                    let ratio = a.contrast_ratio(b);
+                    assert!(
+                        ratio >= floor,
+                        "{name}, accent {accent:?}: {what} is {ratio:.2}, needs {floor}"
+                    );
+                }
+            }
         }
     }
 

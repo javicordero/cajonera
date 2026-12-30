@@ -189,7 +189,7 @@ enum When {
     Panes(usize),
     Undo,
     Redo,
-    /// A folder shown as icons.
+    /// A folder shown as icons or photos, whose size can change.
     Icons,
     Folder,
     /// The folder is not empty.
@@ -417,7 +417,7 @@ impl Action {
             When::Panes(panes) => return window.panes >= panes,
             When::Undo => return window.undo,
             When::Redo => return window.redo,
-            When::Icons => window.view == ViewMode::Grid,
+            When::Icons => crate::state::has_icon_size(window.view),
             When::Folder => true,
             When::Entries => context.entries > 0,
             When::Selection => selection,
@@ -1110,11 +1110,9 @@ mod tests {
             ..one
         };
         assert!(enabled(SA::Settings, one) && !enabled(SA::Settings, picker));
-        let icons = Window {
-            view: ViewMode::Grid,
-            ..one
-        };
-        assert!(enabled(SA::ZoomIn, icons));
+        for view in [ViewMode::Grid, ViewMode::Photos] {
+            assert!(enabled(SA::ZoomIn, Window { view, ..one }), "{view:?}");
+        }
     }
 
     /// Two icon-only buttons side by side must not look the same.

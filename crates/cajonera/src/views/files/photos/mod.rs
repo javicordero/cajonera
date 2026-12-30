@@ -4,20 +4,22 @@
 pub mod timeline;
 pub mod wall;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use cajonera_core::{FileEntry, SortBy};
+use cajonera_core::{FileEntry, SortBy, ThumbClass};
 use rune::{El, Key, KeyEvent, Phase, ScrollSpec, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::ScrollBar as _;
 
 use self::timeline::{Stretch, Timeline, local_date, month_abbreviation, month_badge};
 use self::wall::{SHAPES, Step, Tile, Wall};
-use super::grid::{Marquee, MarqueeRect};
+use super::grid::{IconSize, Marquee, MarqueeRect};
 use super::kind::{self, FileKind};
-use super::{FilesHost, FilesState, NavOutcome, entry_icon, row_flags, throw_icon_key, tr};
+use super::{
+    FilesHost, FilesPane, FilesState, NavOutcome, entry_icon, row_flags, throw_icon_key, tr,
+};
 use crate::i18n::{self, Locale};
 use crate::theme::{
     Palette, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, TYPE_MICRO, TYPE_SMALL,
@@ -39,7 +41,17 @@ const MONTHS_PER_ROW: usize = 4;
 
 /// Preferred width of a picture: three times the icon size.
 fn lane_width(icon_px: f32) -> f32 {
-    (icon_px * 3.0).clamp(140.0, 340.0)
+    icon_px * 3.0
+}
+
+/// Thumbnails for pictures of that width. The small ones may stretch a little: the large ones
+/// take four times the memory.
+pub(super) fn thumb_class(icon_px: f32, scale: f32) -> ThumbClass {
+    if lane_width(icon_px) * scale <= ThumbClass::Px256.long_edge() as f32 * 1.25 {
+        ThumbClass::Px256
+    } else {
+        ThumbClass::Px512
+    }
 }
 
 /// Returns whether `entry` should be treated as a picture in the Photos wall.
@@ -59,8 +71,25 @@ struct CachedWall {
     density: super::Density,
     aspects_version: u64,
     locale: Locale,
+    /// Width the wall was built for, without the rail of the years.
+    wall_w: f32,
     wall: Rc<Wall>,
     timeline: Option<Rc<Timeline>>,
+}
+
+/// What shows at the top of the wall: a picture, and how far below its top edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    index: usize,
+    into: f32,
+    tile_h: f32,
+}
+
+impl Place {
+    #[cfg(test)]
+    pub fn index(&self) -> usize {
+        self.index
+    }
 }
 
 /// Per-pane state for the Photos view.
@@ -68,6 +97,11 @@ struct CachedWall {
 pub struct PhotosState {
     /// Measured viewport `(width, height)` in logical points.
     pub viewport: (f32, f32),
+    /// Where the viewport reports its scroll offset.
+    scroll: Rc<Cell<f32>>,
+    /// The offset and listing the last zoom left, with the place it kept. The next one keeps
+    /// the same, or each would settle on a neighbour and the wall would drift.
+    held: Option<(f32, Option<u64>, Place)>,
     /// First visible band reported by `virtual_rows`.
     pub visible_bands: std::ops::Range<usize>,
     /// Rubber-band marquee state.
@@ -94,6 +128,8 @@ impl PhotosState {
     pub fn new() -> Self {
         Self {
             viewport: (0.0, 0.0),
+            scroll: Rc::default(),
+            held: None,
             visible_bands: 0..0,
             marquee: Marquee::default(),
             aspects: HashMap::new(),
@@ -110,6 +146,7 @@ impl PhotosState {
         self.aspects_version = self.aspects_version.wrapping_add(1);
         self.probed = HashSet::new();
         self.visible_bands = 0..0;
+        self.held = None;
         self.jump_open = false;
         self.marquee.cancel();
         *self.cache.borrow_mut() = None;
@@ -217,12 +254,8 @@ impl PhotosState {
             0.0
         };
         let shapes = entries.iter().map(|e| self.aspects.get(&e.path).copied());
-        let wall = Rc::new(Wall::build(
-            shapes,
-            raw_w - rail,
-            col_target,
-            density.photo_gap(),
-        ));
+        let wall_w = raw_w - rail;
+        let wall = Rc::new(Wall::build(shapes, wall_w, col_target, density.photo_gap()));
 
         *self.cache.borrow_mut() = Some(CachedWall {
             version,
@@ -234,11 +267,59 @@ impl PhotosState {
             density,
             aspects_version: self.aspects_version,
             locale,
+            wall_w,
             wall: Rc::clone(&wall),
             timeline: timeline.clone(),
         });
 
         (wall, timeline)
+    }
+
+    /// The icon size `steps` zooms away from `size`. One zoom puts at least one picture more
+    /// or fewer side by side, because sizes with the same number of them look the same.
+    pub fn step_size(&self, size: u16, steps: i32, density: super::Density) -> u16 {
+        let width = self.cache.borrow().as_ref().map(|cached| cached.wall_w);
+        let width = width.unwrap_or(self.viewport.0);
+        let lanes = |size: u16| {
+            let lane = lane_width(f32::from(size));
+            wall::lanes(width, lane, density.photo_gap())
+        };
+        let mut size = size;
+        for _ in 0..steps.unsigned_abs().min(100) {
+            let mut next = size;
+            while lanes(next) == lanes(size) {
+                let stepped = IconSize::new(next).step(steps.signum());
+                if stepped == next {
+                    return size;
+                }
+                next = stepped;
+            }
+            size = next;
+        }
+        size
+    }
+
+    /// The place to give [`return_to`] once the wall has another layout.
+    pub fn place(&self) -> Option<Place> {
+        let cache = self.cache.borrow();
+        let cached = cache.as_ref()?;
+        let top = self.scroll.get();
+        if let Some((offset, version, place)) = self.held
+            && (offset - top).abs() < 1.0
+            && version == cached.version
+        {
+            return Some(place);
+        }
+        let from_top = |tile: &Tile| (tile.y - top).abs();
+        let (index, tile) = cached
+            .wall
+            .between(top, top + self.viewport.1.max(1.0))
+            .min_by(|(_, a), (_, b)| from_top(a).total_cmp(&from_top(b)))?;
+        Some(Place {
+            index,
+            into: top - tile.y,
+            tile_h: tile.h,
+        })
     }
 
     /// Current scroll top in logical points estimated from the first visible band.
@@ -258,6 +339,56 @@ impl PhotosState {
 /// elements, so keys that are looked up globally carry the pane id.
 pub(crate) fn root_key(pane: u32) -> String {
     format!("files/photos/{pane}")
+}
+
+fn viewport_key(pane: u32) -> String {
+    format!("files/photos/{pane}/viewport")
+}
+
+/// Lays out the wall of `pane` again and scrolls it to `place`.
+pub(crate) fn return_to(files: &mut FilesPane, pane: u32, place: Place, tx: &mut Tx) {
+    let state = files.files();
+    let photos = &state.photos;
+    let (wall, _) = photos.wall_and_timeline(
+        files.entries(),
+        state.rows_version,
+        state.grid.icon_size.px(),
+        state.density,
+        i18n::current(),
+    );
+    let Some(tile) = wall.tiles.get(place.index) else {
+        return;
+    };
+    // Space above the picture does not grow with it.
+    let into = if place.into > 0.0 {
+        place.into * tile.h / place.tile_h
+    } else {
+        place.into
+    };
+    let view_h = photos.viewport.1;
+    let y = (tile.y + into).clamp(0.0, (wall.height - view_h).max(0.0));
+    let version = state.rows_version;
+    files.files_mut().photos.held = Some((y, version, place));
+    // The next frame mounts the pictures there, without waiting for the scroll to report it.
+    show_bands(
+        files.files_mut(),
+        &wall,
+        band_at(y)..band_at(y + view_h) + 1,
+    );
+    tx.scroll_to_y(viewport_key(pane), y);
+}
+
+/// Records the bands on screen and the pictures to ask thumbnails for.
+fn show_bands(files: &mut FilesState, wall: &Wall, bands: std::ops::Range<usize>) {
+    let top = bands.start as f32 * BAND_H;
+    let bottom = bands.end as f32 * BAND_H;
+    files.photos.visible_bands = bands;
+    let mut shown = wall
+        .between(top - OVERSCAN_PX, bottom + OVERSCAN_PX)
+        .map(|(i, _)| i);
+    if let Some(first) = shown.next() {
+        files.set_visible(first..shown.last().unwrap_or(first) + 1);
+    }
 }
 
 fn band_at(y: f32) -> usize {
@@ -372,15 +503,7 @@ pub(crate) fn render<S: FilesHost>(
             }
             let chunk_changed =
                 (prev.start / 4) != (range.start / 4) || (prev.end / 4) != (range.end / 4);
-            let top = range.start as f32 * BAND_H;
-            let bottom = range.end as f32 * BAND_H;
-            files.photos.visible_bands = range;
-            let mut shown = wall_vis
-                .between(top - OVERSCAN_PX, bottom + OVERSCAN_PX)
-                .map(|(i, _)| i);
-            if let Some(first) = shown.next() {
-                files.set_visible(first..shown.last().unwrap_or(first) + 1);
-            }
+            show_bands(files, &wall_vis, range);
             prev.is_empty() || chunk_changed
         });
 
@@ -452,14 +575,16 @@ pub(crate) fn render<S: FilesHost>(
         );
     }
 
+    let scroll = Rc::clone(&photos.scroll);
     let viewport = col()
-        .key("files/photos/viewport")
+        .key(viewport_key(pane))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .on_scroll_offset(move |at: rune::ScrollPos| scroll.set(at.offset[1]))
         .on_layout(move |s: &mut S, r: [f32; 4]| {
             if s.pane_id() == pane {
                 s.note_cascade_viewport(r);
