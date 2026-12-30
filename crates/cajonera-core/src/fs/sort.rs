@@ -49,7 +49,7 @@ impl SortEntry {
     }
 }
 
-trait SortKey {
+trait SortKey: Sync {
     fn id(&self) -> EntryId;
     fn name(&self) -> &OsStr;
     fn kind(&self) -> EntryKind;
@@ -226,10 +226,20 @@ fn sort_keys_checked<E: SortKey>(
 /// the comparisons. Entries with pending metadata sort last in both directions.
 fn sort_indices<E: SortKey>(entries: &[E], spec: SortSpec) -> Vec<usize> {
     let mut indices: Vec<usize> = (0..entries.len()).collect();
-    indices.sort_by(|&a, &b| {
+    let cmp = |&a: &usize, &b: &usize| {
         compare(&entries[a], &entries[b], spec)
             .then_with(|| name_key_cmp(&entries[a], &entries[b], spec.natural))
-    });
+    };
+    if indices.len() >= 4096 {
+        use rayon::prelude::*;
+        if let Some(pool) = crate::batch::pool() {
+            pool.install(|| indices.par_sort_by(cmp));
+        } else {
+            indices.par_sort_by(cmp);
+        }
+    } else {
+        indices.sort_by(cmp);
+    }
     indices
 }
 

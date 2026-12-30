@@ -7,6 +7,7 @@
 //! refers to an entry already emitted in an earlier [`ListingEvent::Entries`] batch.
 //! Per-entry errors are collected and never abort the listing.
 
+#[cfg(not(windows))]
 use std::fs;
 use std::path::Path;
 
@@ -14,7 +15,10 @@ use crate::events::{FsError, MetaUpdate};
 use crate::model::{DirStats, EntryId, EntryKind, FileEntry, MetaState};
 
 use super::cancel::Task;
-use super::entry::{EntryError, io_error, is_hidden_name, kind_of};
+#[cfg(not(windows))]
+use super::entry::kind_of;
+use super::entry::{EntryError, io_error, is_hidden_name};
+#[cfg(not(windows))]
 use super::metadata::{MetaBatch, MetaRef, fill_batch};
 
 /// Entries per name-first batch (architecture §6.2).
@@ -79,73 +83,189 @@ pub fn stream_directory(
         return Ok(outcome);
     }
 
-    let read_dir = fs::read_dir(path).map_err(|error| io_error(path, error))?;
+    #[cfg(windows)]
+    {
+        stream_directory_windows(path, options, task, sink)
+    }
+
+    #[cfg(not(windows))]
+    {
+        let read_dir = fs::read_dir(path).map_err(|error| io_error(path, error))?;
+        let entry_batch = options.entry_batch.max(1);
+        let meta_batch = options.meta_batch.max(1);
+        // Bounded pending queue: a few metadata batches. Flushing mid-walk keeps memory flat
+        // on very large directories and delivers sizes sooner.
+        let meta_queue = meta_batch.saturating_mul(4);
+        let mut meta_refs: Vec<MetaRef> = Vec::new();
+        let mut next_id: EntryId = 0;
+        let mut batch: Vec<FileEntry> = Vec::with_capacity(entry_batch);
+        let mut stopped = false;
+        let mut filtered = false;
+
+        for item in read_dir {
+            if !task.is_current() {
+                outcome.cancelled = true;
+                stopped = true;
+                break;
+            }
+            let dir_entry = match item {
+                Ok(dir_entry) => dir_entry,
+                Err(error) => {
+                    // The iterator error carries no path; the parent is the best information.
+                    outcome.errors.push(EntryError {
+                        path: path.to_path_buf(),
+                        error: io_error(path, error),
+                    });
+                    continue;
+                }
+            };
+
+            let name = dir_entry.file_name();
+            let hidden = is_hidden_name(&name);
+            #[cfg(windows)]
+            let hidden = hidden
+                || dir_entry
+                    .metadata()
+                    .is_ok_and(|m| super::entry::hidden_attribute(&m));
+            if hidden && !options.show_hidden {
+                filtered = true;
+                continue;
+            }
+
+            let entry_path = dir_entry.path();
+            let kind = match dir_entry.file_type() {
+                Ok(file_type) => kind_of(file_type),
+                Err(error) => {
+                    outcome.errors.push(EntryError {
+                        path: entry_path.clone(),
+                        error: io_error(&entry_path, error),
+                    });
+                    EntryKind::Other
+                }
+            };
+
+            let entry = FileEntry {
+                id: next_id,
+                path: entry_path,
+                name,
+                kind,
+                hidden,
+                readonly: false,
+                size: None,
+                modified: None,
+                mime: None,
+                icon: crate::model::SharedStr::default(),
+                meta: MetaState::Pending,
+            };
+            next_id += 1;
+
+            outcome.stats.entries += 1;
+            match kind {
+                EntryKind::Dir => outcome.stats.dirs += 1,
+                EntryKind::File => outcome.stats.files += 1,
+                _ => {}
+            }
+
+            if options.fill_metadata {
+                meta_refs.push(MetaRef {
+                    id: entry.id,
+                    path: entry.path.clone(),
+                    kind,
+                });
+            }
+            batch.push(entry);
+            if batch.len() >= entry_batch {
+                if !sink(ListingEvent::Entries(std::mem::take(&mut batch))) {
+                    stopped = true;
+                    break;
+                }
+                batch = Vec::with_capacity(entry_batch);
+                // Only flush after the entries were sent: metadata must never arrive for an
+                // id the sink has not seen yet.
+                if options.fill_metadata
+                    && meta_refs.len() >= meta_queue
+                    && !flush_metadata(&mut meta_refs, meta_batch, task, sink, &mut outcome)
+                {
+                    stopped = true;
+                    break;
+                }
+            }
+        }
+
+        if !stopped && !batch.is_empty() && !sink(ListingEvent::Entries(std::mem::take(&mut batch)))
+        {
+            stopped = true;
+        }
+        if stopped {
+            outcome.cancelled = true;
+            return Ok(outcome);
+        }
+
+        if options.fill_metadata {
+            flush_metadata(&mut meta_refs, meta_batch, task, sink, &mut outcome);
+        }
+
+        outcome.stats.complete_bytes =
+            !filtered && options.fill_metadata && !outcome.cancelled && outcome.errors.is_empty();
+        Ok(outcome)
+    }
+}
+
+#[cfg(windows)]
+fn stream_directory_windows(
+    path: &Path,
+    options: &ListingOptions,
+    task: &Task,
+    sink: &mut dyn FnMut(ListingEvent) -> bool,
+) -> Result<ListingOutcome, FsError> {
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+    const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+
+    let mut outcome = ListingOutcome::default();
+    let raw_entries =
+        cajonera_winshare::fast_fs::read_dir(path).map_err(|error| io_error(path, error))?;
+    if !task.is_current() {
+        outcome.cancelled = true;
+        return Ok(outcome);
+    }
+
     let entry_batch = options.entry_batch.max(1);
     let meta_batch = options.meta_batch.max(1);
-    // Bounded pending queue: a few metadata batches. Flushing mid-walk keeps memory flat
-    // on very large directories and delivers sizes sooner.
     let meta_queue = meta_batch.saturating_mul(4);
-    let mut meta_refs: Vec<MetaRef> = Vec::new();
     let mut next_id: EntryId = 0;
     let mut batch: Vec<FileEntry> = Vec::with_capacity(entry_batch);
+    let mut metas: Vec<MetaUpdate> = if options.fill_metadata {
+        Vec::with_capacity(meta_queue)
+    } else {
+        Vec::new()
+    };
     let mut stopped = false;
     let mut filtered = false;
 
-    for item in read_dir {
+    for raw in raw_entries {
         if !task.is_current() {
             outcome.cancelled = true;
             stopped = true;
             break;
         }
-        let dir_entry = match item {
-            Ok(dir_entry) => dir_entry,
-            Err(error) => {
-                // The iterator error carries no path; the parent is the best information.
-                outcome.errors.push(EntryError {
-                    path: path.to_path_buf(),
-                    error: io_error(path, error),
-                });
-                continue;
-            }
-        };
-
-        let name = dir_entry.file_name();
-        let hidden = is_hidden_name(&name);
-        #[cfg(windows)]
-        let hidden = hidden
-            || dir_entry
-                .metadata()
-                .is_ok_and(|m| super::entry::hidden_attribute(&m));
+        let hidden = is_hidden_name(&raw.name) || raw.is_hidden();
         if hidden && !options.show_hidden {
             filtered = true;
             continue;
         }
-
-        let entry_path = dir_entry.path();
-        let kind = match dir_entry.file_type() {
-            Ok(file_type) => kind_of(file_type),
-            Err(error) => {
-                outcome.errors.push(EntryError {
-                    path: entry_path.clone(),
-                    error: io_error(&entry_path, error),
-                });
-                EntryKind::Other
-            }
+        let is_symlink = raw.is_reparse()
+            && (raw.reparse_tag == IO_REPARSE_TAG_SYMLINK
+                || raw.reparse_tag == IO_REPARSE_TAG_MOUNT_POINT);
+        let kind = if is_symlink {
+            EntryKind::Symlink
+        } else if raw.is_dir() {
+            EntryKind::Dir
+        } else {
+            EntryKind::File
         };
-
-        let entry = FileEntry {
-            id: next_id,
-            path: entry_path,
-            name,
-            kind,
-            hidden,
-            readonly: false,
-            size: None,
-            modified: None,
-            mime: None,
-            icon: crate::model::SharedStr::default(),
-            meta: MetaState::Pending,
-        };
+        let entry_path = path.join(&raw.name);
+        let id = next_id;
         next_id += 1;
 
         outcome.stats.entries += 1;
@@ -156,27 +276,63 @@ pub fn stream_directory(
         }
 
         if options.fill_metadata {
-            meta_refs.push(MetaRef {
-                id: entry.id,
-                path: entry.path.clone(),
-                kind,
+            let size = (kind == EntryKind::File).then_some(raw.size);
+            if let Some(bytes) = size {
+                outcome.stats.bytes += bytes;
+            }
+            let modified = (raw.mtime_100ns >= UNIX_EPOCH_TICKS).then(|| {
+                let since = raw.mtime_100ns - UNIX_EPOCH_TICKS;
+                std::time::UNIX_EPOCH
+                    + std::time::Duration::new(
+                        since / 10_000_000,
+                        ((since % 10_000_000) * 100) as u32,
+                    )
+            });
+            let mime = super::metadata::sized_mime(&entry_path, kind, raw.size);
+            let icon = super::metadata::icon_name(&entry_path, &mime);
+            metas.push(MetaUpdate {
+                id,
+                size,
+                modified,
+                mime,
+                icon,
+                readonly: raw.is_readonly(),
+                meta: MetaState::Ready,
             });
         }
-        batch.push(entry);
+
+        batch.push(FileEntry {
+            id,
+            path: entry_path,
+            name: raw.name,
+            kind,
+            hidden,
+            readonly: false,
+            size: None,
+            modified: None,
+            mime: None,
+            icon: crate::model::SharedStr::default(),
+            meta: MetaState::Pending,
+        });
+
         if batch.len() >= entry_batch {
             if !sink(ListingEvent::Entries(std::mem::take(&mut batch))) {
                 stopped = true;
                 break;
             }
             batch = Vec::with_capacity(entry_batch);
-            // Only flush after the entries were sent: metadata must never arrive for an
-            // id the sink has not seen yet.
-            if options.fill_metadata
-                && meta_refs.len() >= meta_queue
-                && !flush_metadata(&mut meta_refs, meta_batch, task, sink, &mut outcome)
-            {
-                stopped = true;
-                break;
+            if options.fill_metadata && metas.len() >= meta_queue {
+                let pending = std::mem::take(&mut metas);
+                for chunk in pending.chunks(meta_batch) {
+                    if !task.is_current() || !sink(ListingEvent::Metadata(chunk.to_vec())) {
+                        stopped = true;
+                        break;
+                    }
+                }
+                if stopped {
+                    break;
+                }
+                metas = Vec::with_capacity(meta_queue);
             }
         }
     }
@@ -188,9 +344,13 @@ pub fn stream_directory(
         outcome.cancelled = true;
         return Ok(outcome);
     }
-
-    if options.fill_metadata {
-        flush_metadata(&mut meta_refs, meta_batch, task, sink, &mut outcome);
+    if options.fill_metadata && !metas.is_empty() {
+        for chunk in metas.chunks(meta_batch) {
+            if !task.is_current() || !sink(ListingEvent::Metadata(chunk.to_vec())) {
+                outcome.cancelled = true;
+                return Ok(outcome);
+            }
+        }
     }
 
     outcome.stats.complete_bytes =
@@ -203,6 +363,7 @@ pub fn stream_directory(
 /// Returns `false` when the task went stale or the sink asked to stop; both end the pass
 /// and leave `outcome.cancelled` set. The queue is always cleared, so its capacity stays
 /// bounded by the flush threshold.
+#[cfg(not(windows))]
 fn flush_metadata(
     refs: &mut Vec<MetaRef>,
     batch_size: usize,
@@ -237,6 +398,7 @@ mod tests {
     use crate::fs::cancel::TaskGuard;
     use crate::ids::Generation;
     use std::ffi::OsString;
+    use std::fs;
 
     fn task() -> Task {
         TaskGuard::new().begin(Generation(1))
@@ -616,6 +778,9 @@ mod tests {
         assert_eq!(outcome.stats.bytes, 0);
     }
 
+    // On Windows, `NtQueryDirectoryFile` delivers name and metadata atomically in a single
+    // pass, so deleting a file after enumeration cannot fail a second-pass `stat`.
+    #[cfg(not(windows))]
     #[test]
     fn metadata_errors_are_collected() {
         let dir = tempfile::tempdir().unwrap();
