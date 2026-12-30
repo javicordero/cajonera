@@ -77,6 +77,7 @@ Rules that hold everywhere:
 
 **Behavior:**
 - Click navigates the active pane (pushes history). Middle-click opens the location in a new tab. Ctrl+click opens in a new tab (foreground).
+- **Connect to Server:** Select SMB and enter a host, `smb://server` or `\\server` to browse visible disk shares. Local discovery fills the server address. Choose a share, then connect, or enter a full path such as `smb://server/share/folder` directly. Only the share root is mounted. A saved connection remembers its starting folder. Linux uses `smbclient` for listing with a GIO fallback and GVfs SMB with FUSE for mounting. Windows lists shares under the current session. Experimental macOS support uses `smbutil` with system credentials and delegates mounting to macOS. If listing is restricted, enter the full share address. WebDAV addresses use a separate protocol option.
 - **Network:** A separate section appears when existing network locations are available. Linux lists mounted CIFS/SMB, NFS, SSHFS and WebDAV filesystems and network automounts configured in fstab or paired systemd units. Configured locations without a live mount or autofs trigger appear disabled to avoid opening the underlying local directory. An active autofs trigger with a matching network mount unit can be opened on demand. Windows lists mapped drives with their share and server names when available, plus known active or remembered UNC connections. A local drive takes precedence over a stale mapping at the same letter. A mounted filesystem replaces its autofs placeholder at the same path. The section and individual rows support visibility and icon preferences. Network rows have no capacity, properties or mount, unmount or eject controls. Opening a row is the first access to its path; discovery does not browse servers, configure connections or manage credentials. Network folders are not watched in the background; refresh their listing manually. A network tab restored from a previous session stays unopened until Retry or another explicit open action; unknown FUSE filesystems are deferred too. Symlinked drop-in directories, systemd unit fragments linked outside their search directories and desktop-managed GVfs resources that do not appear in mountinfo are not enumerated.
 
 - Device rows show a capacity bar and "X free of Y" tooltip when capacity is known. On Linux with `udisks2`, block-device rows also query disk model, current temperature (°C, normalized from Kelvin), power-on hours, and SMART health asynchronously in the background worker, showing them in the row tooltip and displaying a small indicator dot in `color.warning` (≥ 55 °C, failing attributes, or bad sectors) or `color.danger` (≥ 70 °C, SMART failing, or NVMe critical warning). On Windows and on disks without SMART data (such as simple USB drives or virtual devices), no indicator or empty fields are shown. Hovering a removable device reveals Unmount/Eject buttons. Unmount is refused with a clear message when the device is busy.
@@ -1114,7 +1115,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 
 Explicitly **not** in v1:
 
-- New remote connections: SFTP, SMB, WebDAV, FTP, MTP phones, cloud drives; network discovery. Existing system mounts are listed in Network (§1.1).
+- Additional remote connections: SFTP, FTP, MTP phones and cloud drives. Existing system mounts are listed in Network (§1.1).
 - Changing an existing archive, and archives protected with a password. Reading, extracting and creating them is §4.22.
 - Content search (grep) and indexed search services.
 - Tags, labels, ratings, comments, color labels.
@@ -1131,7 +1132,7 @@ Explicitly **not** in v1:
 - Mobile and web targets.
 - Following the system UI language automatically (English is the default; the other languages are selectable).
 
-**Later list (ordered by expected value):** SFTP/SMB, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
+**Later list (ordered by expected value):** SFTP, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
 
 ---
 
@@ -1141,7 +1142,7 @@ User-requested follow-ups, outside the normative specification above:
 
 - [ ] Review the Properties dialog on Plasma. Rune runtime tests cover the context menu, keyboard shortcut, metadata viewport, Copy Path and dismissal at two window sizes.
 - [x] Validate Cajonera on native Windows.
-- [ ] Network discovery and new remote connections (deferred from v1, §13 Later list): browse servers or establish SMB/SFTP connections. Existing system mounts are listed in Network (§1.1).
+- [ ] Additional remote connections (deferred from v1, §13 Later list): establish SFTP connections. Existing system mounts are listed in Network (§1.1).
 - [ ] Custom themes: support user-defined color palettes/theme files and a developer/terminal-style theme preset alongside Dark, Light and System.
 - [x] KDE Connect integration: optional integration with KDE Connect (e.g. a "Send via KDE Connect" context-menu action via `kdeconnect-cli` / D-Bus, and paired-device file access over SFTP) without adding mandatory Qt/KDE runtime dependencies.
 

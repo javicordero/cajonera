@@ -28,6 +28,8 @@ url="https://github.com/javicordero/cajonera"
 license=('MIT')
 depends=('libxkbcommon' 'wayland' 'xdg-utils')
 optdepends=('ffmpeg: video thumbnails'
+            'smbclient: list SMB shares on a server'
+            'gvfs-smb: mount SMB shares using GIO'
             'polkit: retry a denied file operation as administrator')
 makedepends=('rust' 'cargo')
 source=("$pkgname-$pkgver.tar.gz")
