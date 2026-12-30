@@ -791,6 +791,16 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             state.conflict_apply_to_all = false;
             true
         }
+        UiEvent::OpenFolder { pane, path } => {
+            if state.pane(pane).is_none() {
+                return false;
+            }
+            if state.active_pane_id() == Some(pane) {
+                state.clear_search();
+            }
+            state.open_path(pane, path, true);
+            true
+        }
         UiEvent::ClipboardImageSaved { id, path } => {
             state.created_image_paths.insert(id.0, path.clone());
             if let Some(pane) = state.active_pane_id()
@@ -1705,6 +1715,32 @@ fn settle(state: &mut AppState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_to_a_folder_opens_in_the_pane_that_asked() {
+        let mut state = AppState::default();
+        let root = std::env::temp_dir();
+        state.workspace.open_tab(root.clone(), ViewMode::Details);
+        let pane = state.active_pane_id().unwrap();
+        let path = root.join("target");
+        let gone = PaneId(pane.0 + 100);
+        assert!(!apply_event(
+            &mut state,
+            UiEvent::OpenFolder {
+                pane: gone,
+                path: path.clone(),
+            },
+        ));
+        assert_eq!(state.active_folder(), Some(root.as_path()));
+        apply_event(
+            &mut state,
+            UiEvent::OpenFolder {
+                pane,
+                path: path.clone(),
+            },
+        );
+        assert_eq!(state.active_folder(), Some(path.as_path()));
+    }
     use cajonera_core::MetaUpdate;
     use std::path::PathBuf;
 

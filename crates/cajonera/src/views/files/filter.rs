@@ -49,6 +49,10 @@ pub struct FilterSpec {
     /// The assignments of `tags`, copied by [`Self::resolve_tags`].
     #[serde(skip)]
     tagged: TagLibrary,
+    /// Extensions of the only files a window that chooses one shows; folders and links stay.
+    /// The user did not choose it, so clearing the filters keeps it.
+    #[serde(skip)]
+    pub offered: Option<&'static [&'static str]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +77,17 @@ fn extension(entry: &FileEntry) -> Option<String> {
     (!ext.is_empty()).then(|| ext.to_lowercase())
 }
 
+/// Whether `path` has one of `extensions`, given in lowercase.
+pub fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            extensions
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
+        })
+}
+
 fn toggle<T: Ord>(set: &mut BTreeSet<T>, item: T) {
     if !set.remove(&item) {
         set.insert(item);
@@ -81,7 +96,15 @@ fn toggle<T: Ord>(set: &mut BTreeSet<T>, item: T) {
 
 impl FilterSpec {
     pub fn is_empty(&self) -> bool {
-        self.active_count() == 0
+        self.active_count() == 0 && self.offered.is_none()
+    }
+
+    /// Forget what the user chose.
+    pub(super) fn clear(&mut self) {
+        *self = Self {
+            offered: self.offered,
+            ..Self::default()
+        };
     }
 
     pub(super) fn depends_on_metadata(&self) -> bool {
@@ -129,13 +152,24 @@ impl FilterSpec {
             FilterAction::ToggleTag(id) => toggle(&mut self.tags, id),
             FilterAction::SetDate(date) => self.date = date,
             FilterAction::SetSize(size) => self.size = size,
-            FilterAction::Clear => *self = Self::default(),
-            FilterAction::Replace(spec) => *self = spec,
+            FilterAction::Clear => self.clear(),
+            FilterAction::Replace(spec) => {
+                *self = Self {
+                    offered: self.offered,
+                    ..spec
+                };
+            }
         }
     }
 
     /// Alternatives within a group, intersection across groups. No filesystem access.
     pub fn matches(&self, entry: &FileEntry) -> bool {
+        if let Some(offered) = self.offered
+            && !matches!(entry.kind, EntryKind::Dir | EntryKind::Symlink)
+            && !has_extension(Path::new(&entry.name), offered)
+        {
+            return false;
+        }
         if self.folders || self.executables || !self.kinds.is_empty() {
             let included = if entry.kind.is_dir() {
                 self.folders
@@ -242,6 +276,11 @@ impl DateFilter {
 impl FilesPane {
     pub fn filters(&self) -> &FilterSpec {
         &self.filters
+    }
+
+    /// Show only the files with one of `extensions`, besides folders and links.
+    pub fn offer_only(&mut self, extensions: Option<&'static [&'static str]>) {
+        self.filters.offered = extensions;
     }
 
     pub fn change_filter(&mut self, action: FilterAction, library: &TagLibrary) {

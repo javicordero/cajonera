@@ -479,11 +479,15 @@ pub enum Command {
     ForgetUndo {
         step: UndoStepId,
     },
-    /// Open a file or directory with the desktop default application. The core runs
-    /// it on the operations worker: on Linux it does D-Bus round trips and spawns a
-    /// child, which must never block the UI thread.
+    /// Open a file with the desktop default application. A link or shortcut to a folder
+    /// answers with [`UiEvent::OpenFolder`] for `pane` instead, so it never ends in the
+    /// system's file manager. The core runs it on a thread of its own: on Linux it does
+    /// D-Bus round trips and spawns a child, which must never block the UI thread.
     OpenPath {
+        pane: PaneId,
         path: PathBuf,
+        /// Open only what leads to a folder, and launch nothing.
+        folders_only: bool,
     },
     /// Reveal an absolute path in Finder, or show the system Trash.
     #[cfg(target_os = "macos")]
@@ -650,6 +654,11 @@ pub enum UiEvent {
         pane: PaneId,
         path: PathBuf,
         event: FsEvent,
+    },
+    /// What a [`Command::OpenPath`] asked for leads to this folder.
+    OpenFolder {
+        pane: PaneId,
+        path: PathBuf,
     },
     OpProgress(OpProgress),
     OpConflict(OpConflict),

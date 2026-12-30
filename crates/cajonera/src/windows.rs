@@ -25,7 +25,7 @@ use crate::{
         Ink as _,
         files::FilesPane,
         glyph, icons,
-        shell::folder_picker::FolderPicker,
+        shell::folder_picker::{FolderPicker, Wanted},
         tabs::{DraggingTab, TabDockUi},
         txt,
     },
@@ -217,11 +217,18 @@ struct Family {
     saver: Option<SessionSaver>,
     active_drag: Option<ActiveTabDrag>,
     tear_out_ghost: Option<TearOutGhost>,
-    /// Window that chooses a folder for each window that asked.
-    pickers: BTreeMap<u64, (u64, WindowHandle)>,
+    /// Window that chooses a folder or a file for each window that asked.
+    pickers: BTreeMap<u64, OpenPicker>,
     cross_requests: BTreeMap<u64, CrossTransferRequest>,
     cross_deliveries: BTreeMap<u64, CrossTransferDelivery>,
     quitting: bool,
+}
+
+struct OpenPicker {
+    id: u64,
+    window: WindowHandle,
+    /// It was asked for in Settings, so it stays above that window.
+    over_settings: bool,
 }
 
 impl Family {
@@ -320,11 +327,19 @@ pub(crate) struct Explorer {
     outgoing: Option<Outgoing>,
     incoming: Option<Transfer>,
     launch: Option<Box<Launch>>,
-    /// This window is here only to choose a folder.
+    /// This window is here only to choose a folder or a file.
     pub picker: Option<FolderPicker>,
 }
 
 impl Explorer {
+    /// Extensions of the files this window can choose; `None` when it does not choose one.
+    pub fn offered(&self) -> Option<&'static [&'static str]> {
+        match self.picker.as_ref()?.wanted {
+            Wanted::Folder => None,
+            Wanted::File(extensions) => Some(extensions),
+        }
+    }
+
     pub fn register(&self, handle: rune::AppHandle<AppState>) {
         self.family.borrow_mut().hosts.insert(self.id, handle);
     }
@@ -730,30 +745,47 @@ pub(crate) fn new_window(s: &AppState) {
     open(s, s.windows.child(start), None);
 }
 
-/// Logical size of the window that chooses a folder.
+/// Logical size of the window that chooses a folder or a file.
 const PICKER_SIZE: (f64, f64) = (920.0, 600.0);
 
-/// Open a window at `folder` to choose one. `title` says what for, `button` chooses it and
-/// `accept` runs in this window with it.
-pub(crate) fn pick_folder(
+/// What to ask for in a window that chooses a folder or a file.
+pub(crate) struct Ask {
+    pub wanted: Wanted,
+    /// Folder the window opens at; the home page without one.
+    pub start: Option<PathBuf>,
+    /// What it is for.
+    pub title: String,
+    /// Text of the button that chooses.
+    pub button: String,
+    /// Settings asked for it, so it goes above that window instead of this one.
+    pub over_settings: bool,
+}
+
+/// Open a window of our own to choose a folder or a file, instead of the system dialog.
+/// `accept` runs in this window with what was chosen.
+pub(crate) fn pick(
     s: &AppState,
-    folder: PathBuf,
-    title: String,
-    button: String,
+    ask: Ask,
     accept: impl FnOnce(&mut AppState, PathBuf, &mut Tx) + Send + 'static,
 ) {
     close_picker(s);
     let owner = s.windows.id;
-    let mut child = s.windows.child(start_at(s, Location::Folder(folder)));
+    let start = ask.start.map_or(Location::Home, Location::Folder);
+    let settings = s.settings_window.clone().filter(|_| ask.over_settings);
+    let over_settings = settings.is_some();
+    let over = settings.clone().or_else(|| s.window.clone());
+    let mut child = s.windows.child(start_at(s, start));
     child.picker = Some(FolderPicker {
         owner,
-        title,
-        button,
+        settings,
+        wanted: ask.wanted,
+        title: ask.title,
+        button: ask.button,
         accept: Some(Box::new(accept)),
     });
     let id = child.id;
     let mut spec = spec(s, child);
-    if let Some(window) = &s.window {
+    if let Some(window) = over {
         if let Some(place) = window.placement() {
             let (w, h) = (PICKER_SIZE.0 * place.scale, PICKER_SIZE.1 * place.scale);
             let middle = |start: i32, length: u32, size: f64| {
@@ -770,17 +802,32 @@ pub(crate) fn pick_folder(
             spec = spec.options(options);
         }
         // This is for Linux; see `attach_picker` and `focus_picker`.
-        spec = spec.transient_for(window.clone()).modal(true);
+        spec = spec.transient_for(window).modal(true);
     }
-    let handle = rune::open_window(spec);
-    s.windows
-        .family
-        .borrow_mut()
-        .pickers
-        .insert(owner, (id, handle));
+    let window = rune::open_window(spec);
+    s.windows.family.borrow_mut().pickers.insert(
+        owner,
+        OpenPicker {
+            id,
+            window,
+            over_settings,
+        },
+    );
 }
 
-/// On Windows, tie the window that chooses a folder to its owner: the system keeps it above
+#[cfg(windows)]
+fn native_handle(window: &WindowHandle) -> Option<isize> {
+    use rune::raw_window_handle::RawWindowHandle;
+    window
+        .with_raw_handle(|handle| match handle.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+}
+
+/// On Windows, tie the window that chooses to the one that asked: the system keeps it above
 /// and minimizes both together. Runs whenever the native window is created.
 pub(crate) fn attach_picker(s: &AppState) {
     let (Some(picker), Some(window)) = (&s.windows.picker, &s.window) else {
@@ -788,19 +835,9 @@ pub(crate) fn attach_picker(s: &AppState) {
     };
     #[cfg(windows)]
     {
-        use rune::raw_window_handle::RawWindowHandle;
-        let native = |window: &WindowHandle| {
-            window
-                .with_raw_handle(|handle| match handle.as_raw() {
-                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
-                    _ => None,
-                })
-                .ok()
-                .flatten()
-        };
         let family = s.windows.family.borrow();
-        let owner = family.window_handles.get(&picker.owner).and_then(native);
-        if let (Some(window), Some(owner)) = (native(window), owner)
+        let owner = picker.above(&family.window_handles).and_then(native_handle);
+        if let (Some(window), Some(owner)) = (native_handle(window), owner)
             && let Err(error) = cajonera_winshare::set_window_owner(window, owner)
         {
             tracing::warn!(%error, "the folder window is not tied to its owner");
@@ -810,36 +847,64 @@ pub(crate) fn attach_picker(s: &AppState) {
     let _ = (picker, window);
 }
 
-/// Bring forward the window that chooses a folder for this one, if there is one.
-pub(crate) fn focus_picker(s: &AppState) {
+/// Bring forward the window that chooses for this one, if there is one. `settings` says
+/// whether it is Settings that got the focus.
+pub(crate) fn focus_picker(s: &AppState, settings: bool) {
     let family = s.windows.family.borrow();
-    let picker = family.pickers.get(&s.windows.id);
-    let open = picker.filter(|(_, window)| !window.is_closed());
-    if let Some((_, window)) = open {
-        window.focus();
+    if let Some(picker) = family.pickers.get(&s.windows.id)
+        && picker.over_settings == settings
+        && !picker.window.is_closed()
+    {
+        picker.window.focus();
     }
 }
 
-/// Close the window that chooses a folder for this one.
+/// Settings is closing: what it asked for has nowhere to go.
+pub(crate) fn close_settings_picker(s: &AppState) {
+    let asked = |picker: &OpenPicker| picker.over_settings;
+    let over = s
+        .windows
+        .family
+        .borrow()
+        .pickers
+        .get(&s.windows.id)
+        .is_some_and(asked);
+    if over {
+        close_picker(s);
+    }
+}
+
+/// Close the window that chooses for this one.
 fn close_picker(s: &AppState) {
     let picker = s.windows.family.borrow_mut().pickers.remove(&s.windows.id);
-    if let Some((_, window)) = picker {
-        window.close();
+    let Some(picker) = picker else {
+        return;
+    };
+    // The system destroys a window along with its owner, before Rune can close it.
+    #[cfg(windows)]
+    if picker.over_settings
+        && let Some(window) = native_handle(&picker.window)
+        && let Err(error) = cajonera_winshare::set_window_owner(window, 0)
+    {
+        tracing::warn!(%error, "the folder window is still tied to Settings");
     }
+    picker.window.close();
 }
 
-/// End this window, opened to choose a folder, with `folder` or without any.
-pub(crate) fn finish_picker(s: &mut AppState, folder: Option<PathBuf>, tx: &mut Tx) {
+/// End this window, opened to choose a folder or a file, with `chosen` or without any.
+pub(crate) fn finish_picker(s: &mut AppState, chosen: Option<PathBuf>) {
     let Some(picker) = &mut s.windows.picker else {
         return;
     };
-    if let Some(folder) = folder
+    if let Some(chosen) = chosen
         && let Some(host) = s.windows.family.borrow().hosts.get(&picker.owner)
         && let Some(accept) = picker.accept.take()
     {
-        host.update(move |owner, tx| accept(owner, folder, tx));
+        host.update(move |owner, tx| accept(owner, chosen, tx));
     }
-    tx.close_window();
+    if let Some(window) = &s.window {
+        window.close();
+    }
 }
 
 pub(crate) fn restore(s: &AppState, snapshot: WindowSnapshot) {
@@ -1320,11 +1385,11 @@ pub(crate) fn closed(s: &mut AppState, _: &mut Tx) {
             && family
                 .pickers
                 .get(&picker.owner)
-                .is_some_and(|(id, _)| *id == s.windows.id)
+                .is_some_and(|open| open.id == s.windows.id)
             && family.pickers.remove(&picker.owner).is_some()
-            && let Some(owner) = family.window_handles.get(&picker.owner)
+            && let Some(above) = picker.above(&family.window_handles)
         {
-            owner.focus();
+            above.focus();
         }
         family.hosts.remove(&s.windows.id);
         family.window_handles.remove(&s.windows.id);
@@ -1603,6 +1668,8 @@ mod tests {
             let mut child = owner.windows.child(SessionStart::Detach);
             child.picker = Some(FolderPicker {
                 owner: owner.windows.id,
+                settings: None,
+                wanted: Wanted::Folder,
                 title: "Choose".into(),
                 button: "OK".into(),
                 accept: Some(Box::new(|s, folder, _| {
@@ -1631,13 +1698,56 @@ mod tests {
             assert!(picker.windows.family.borrow().snapshots.is_empty());
             assert_eq!(picker.window_title(), "Choose — Cajonera");
 
-            let mut tx = Tx::default();
-            finish_picker(&mut picker, None, &mut tx);
+            finish_picker(&mut picker, None);
             let _ = runtime.frame(0.);
             let before = runtime.state.shell.status.message.clone();
-            finish_picker(&mut picker, Some(dir.path().into()), &mut tx);
+            finish_picker(&mut picker, Some(dir.path().into()));
             let _ = runtime.frame(0.);
             assert_ne!(runtime.state.shell.status.message, before);
+        });
+    }
+
+    #[test]
+    fn opening_an_image_in_its_picker_chooses_it() {
+        on_ui(|| {
+            let owner = AppState::default();
+            let mut child = owner.windows.child(SessionStart::Detach);
+            child.picker = Some(FolderPicker {
+                owner: owner.windows.id,
+                settings: None,
+                wanted: Wanted::IMAGE,
+                title: "Choose".into(),
+                button: "OK".into(),
+                accept: Some(Box::new(|s, image, _| {
+                    s.set_status(image.display().to_string());
+                })),
+            });
+            let mut picker = AppState {
+                windows: child,
+                ..Default::default()
+            };
+            let app = rune::App::new(rune::AppSpec::new(
+                "owner",
+                (640., 480.),
+                AppState::default,
+                |_, _| rune::el(),
+            ));
+            owner.windows.register(app.handle());
+            let mut runtime = app
+                .init(move || owner)
+                .headless_runtime((640., 480.), rune::Env::new(true, 1.));
+            let folder = std::env::temp_dir();
+            picker.workspace.open_tab(folder.clone(), ViewMode::Details);
+            let pane = picker.active_pane_id().unwrap();
+
+            picker.open_item(pane, &folder.join("notes.txt"), false);
+            let _ = runtime.frame(0.);
+            assert!(picker.windows.picker.as_ref().unwrap().accept.is_some());
+            picker.open_item(pane, &folder.join("photo.png"), false);
+            let _ = runtime.frame(0.);
+            assert!(picker.windows.picker.as_ref().unwrap().accept.is_none());
+            let status = format!("{:?}", runtime.state.shell.status.message);
+            assert!(status.contains("photo.png"), "{status}");
         });
     }
 

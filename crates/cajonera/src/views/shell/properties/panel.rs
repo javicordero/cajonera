@@ -353,8 +353,8 @@ fn folder_appearance(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
             .py(7.)
             .child(el().grow(1.))
             .child(
-                text_button(label("change"), a, false, move |s, tx| {
-                    icon_overrides::open_change_icon(s, key.clone(), tx);
+                text_button(label("change"), a, false, move |s, _| {
+                    icon_overrides::open_change_icon(s, key.clone());
                 })
                 .key("properties/icon")
                 .radius(7.),

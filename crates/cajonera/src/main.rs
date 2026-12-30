@@ -234,7 +234,7 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
         .on_focus(|state, focused, _| {
             state.floating_menu.parent_focus_changed(focused);
             if focused {
-                windows::focus_picker(state);
+                windows::focus_picker(state, false);
             }
         })
         .on_modifiers(|state, mods, tx| {

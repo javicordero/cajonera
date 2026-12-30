@@ -1151,7 +1151,7 @@ pub(super) fn run_menu_cmd_on(
                     .and_then(super::icon_overrides::favorite_icon_key)
             });
             match key {
-                Some(key) => super::icon_overrides::open_change_icon(s, key, tx),
+                Some(key) => super::icon_overrides::open_change_icon(s, key),
                 None => s.set_status(t("ops.icon_invalid")),
             }
         }

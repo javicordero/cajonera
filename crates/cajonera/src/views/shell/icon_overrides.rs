@@ -1,4 +1,4 @@
-//! Custom sidebar icons: native chooser, normalized own copy, config map.
+//! Custom sidebar icons: image chooser, normalized own copy, config map.
 //!
 //! Choosing an image renders it through the core thumbnail pipeline
 //! ([`cajonera_core::thumb::render_thumbnail`]) on a worker, stores the PNG
@@ -13,10 +13,13 @@ use std::path::{Path, PathBuf};
 use cajonera_core::ToastLevel;
 use cajonera_core::config::icon_overrides::{device_key, favorite_key};
 use cajonera_core::thumb::{DecodeLimits, ThumbClass, render_thumbnail};
-use rune::{FileDialogOptions, Pixels, Tx};
+use rune::Pixels;
 
 use crate::i18n::t;
 use crate::state::AppState;
+use crate::windows::Ask;
+
+use super::folder_picker::Wanted;
 
 /// AppState directory holding the normalized icon copies (state `icons/`).
 pub(crate) fn icons_dir(s: &AppState) -> Option<PathBuf> {
@@ -95,28 +98,16 @@ pub(crate) fn device_icon_key(uuid: Option<&str>, mount_point: &Path) -> String 
     device_key(uuid, mount_point)
 }
 
-/// Show the native image chooser for `key`; the answer starts normalization.
-pub(crate) fn open_change_icon(s: &mut AppState, key: String, tx: &mut Tx) {
-    let directory = s.home.clone();
-    let options = FileDialogOptions {
+/// Choose an image for `key` in a window of our own; the answer starts normalization.
+pub(crate) fn open_change_icon(s: &AppState, key: String) {
+    let ask = Ask {
+        wanted: Wanted::ICON,
+        start: s.home.clone(),
         title: t("ops.change_icon"),
-        directory,
-        ..Default::default()
-    }
-    .filter(
-        t("dialog.icon.filter"),
-        &[
-            "png", "jpg", "jpeg", "svg", "webp", "gif", "bmp", "ico", "tiff",
-        ],
-    );
-    tx.open_file(options, move |s: &mut AppState, result, _tx| match result {
-        Ok(Some(path)) => start_icon_job(s, key, path),
-        Ok(None) => {}
-        Err(error) => {
-            let message = error.to_string();
-            s.push_toast(ToastLevel::Error, message);
-        }
-    });
+        button: t("picker.action.choose"),
+        over_settings: false,
+    };
+    crate::windows::pick(s, ask, move |s, path, _| start_icon_job(s, key, path));
 }
 
 /// Start rendering/copying the chosen image on a worker.

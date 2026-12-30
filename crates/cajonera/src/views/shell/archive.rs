@@ -7,6 +7,7 @@ use cajonera_core::archive::{CompressFormat, CompressionLevel, default_archive_s
 use cajonera_core::{ConflictPolicy, EntryKind};
 use rune::{El, TextEdit, Tx, col, el, row};
 
+use super::folder_picker::Wanted;
 use super::keys::{cursor_path, focus_file_view};
 use super::layout::text_button;
 
@@ -14,6 +15,7 @@ use super::{Ink, MenuCmd, MenuItemView, MenuView, glyph, icons, settings_look, t
 use crate::i18n::{t, t_args};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_SMALL, TYPE_SMALL_MEDIUM};
+use crate::windows::Ask;
 
 /// The custom compression dialog.
 #[derive(Clone, Debug)]
@@ -143,7 +145,14 @@ pub fn extract_to(s: &mut AppState, archive: PathBuf, entries: Option<Vec<PathBu
     };
     let name = archive.file_name().unwrap_or_default().to_string_lossy();
     let title = t_args("archive.extract.title", &[("name", name.into_owned())]);
-    crate::windows::pick_folder(s, folder, title, t("ops.extract"), move |s, folder, _| {
+    let ask = Ask {
+        wanted: Wanted::Folder,
+        start: Some(folder),
+        title,
+        button: t("ops.extract"),
+        over_settings: false,
+    };
+    crate::windows::pick(s, ask, move |s, folder, _| {
         s.start_extract_archive(archive, folder, entries);
     });
 }

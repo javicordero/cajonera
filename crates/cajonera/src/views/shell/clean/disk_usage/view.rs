@@ -218,9 +218,7 @@ fn folder_bar(s: &AppState, idle: bool, a: theme::Appearance) -> El {
         "du/folder/choose".to_owned(),
         t("clean.disk_usage.folder.choose"),
         a,
-        |s, tx| {
-            pick_folder(s, tx, scan_folder);
-        },
+        |s, _| pick_folder(s),
     ))
 }
 

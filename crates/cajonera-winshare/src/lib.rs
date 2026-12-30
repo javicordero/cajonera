@@ -120,24 +120,36 @@ pub fn shell_icon(path: &std::path::Path, max_edge: u32) -> io::Result<(u32, u32
     thumbnail::shell_icon(path, max_edge)
 }
 
+/// The path a shortcut (`.lnk`) points to, as it was saved: nothing is searched for when the
+/// target moved. Fails for a target without a path, such as the Control Panel.
+///
+/// Blocks: call it from a worker thread.
+#[cfg(windows)]
+pub fn shortcut_target(path: &std::path::Path) -> io::Result<std::path::PathBuf> {
+    thumbnail::shortcut_target(path)
+}
+
 #[cfg(windows)]
 mod thumbnail {
-    use std::ffi::c_void;
+    use std::ffi::{OsString, c_void};
     use std::io;
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Path, PathBuf};
 
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
         DeleteObject, GetDIBits, GetObjectW, HBITMAP, HGDIOBJ,
     };
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-    use windows::Win32::UI::Shell::{
-        ExtractIconExW, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF,
-        SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize, IPersistFile, STGM_READ,
     };
-    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{
+        ExtractIconExW, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SIIGBF,
+        SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY, ShellLink,
+    };
+    use windows::core::{Interface, PCWSTR};
 
     struct ComGuard(bool);
 
@@ -217,10 +229,32 @@ mod thumbnail {
         Ok((width, height, data))
     }
 
+    pub(super) fn shortcut_target(path: &Path) -> io::Result<PathBuf> {
+        ensure_com();
+        let name = wide(path);
+        let mut target = [0u16; 1024];
+        // SAFETY: `name` is NUL-terminated and outlives the call, `target` is a writable
+        // buffer whose length the binding passes, and the find data is optional.
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+                .map_err(io::Error::other)?;
+            link.cast::<IPersistFile>()
+                .and_then(|file| file.Load(PCWSTR(name.as_ptr()), STGM_READ))
+                .map_err(io::Error::other)?;
+            link.GetPath(&mut target, std::ptr::null_mut(), 0)
+                .map_err(io::Error::other)?;
+        }
+        let end = target.iter().position(|&unit| unit == 0).unwrap_or(0);
+        if end == 0 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(PathBuf::from(OsString::from_wide(&target[..end])))
+    }
+
     fn wide(path: &Path) -> Vec<u16> {
         // The shell rejects verbatim (`\\?\`) names and `/` separators; collecting the
         // components rewrites those as `\`.
-        let path: std::path::PathBuf = dunce::simplified(path).components().collect();
+        let path: PathBuf = dunce::simplified(path).components().collect();
         path.as_os_str().encode_wide().chain(Some(0)).collect()
     }
 

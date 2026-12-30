@@ -30,6 +30,7 @@ use rune::{Pixels, Tx};
 use crate::i18n::{t, t_args};
 use crate::theme::ThemeMode;
 use crate::views::breadcrumbs::{BreadcrumbsView, PathEdit, Segment};
+use crate::views::files::filter::has_extension;
 use crate::views::files::grid::IconSize;
 use crate::views::files::{FilesHost, FilesPane, FilesState, ListingUi};
 use crate::views::shell::{
@@ -862,17 +863,27 @@ impl AppState {
             return true;
         }
         match self.archived(pane, path) {
+            // Only a file on disk can be chosen.
+            Some(_) if self.windows.offered().is_some() => {}
             Some((archive, inner)) => {
                 self.send(Command::OpenArchiveEntry { archive, inner });
             }
-            None => self.open_external(path),
+            None => self.open_external(pane, path),
         }
         false
     }
 
-    pub fn open_external(&mut self, path: &Path) {
+    fn open_external(&mut self, pane: PaneId, path: &Path) {
+        // A window that chooses a file takes it, and launches nothing.
+        let choosing = self.windows.offered();
+        if choosing.is_some_and(|offered| has_extension(path, offered)) {
+            crate::windows::finish_picker(self, Some(path.to_path_buf()));
+            return;
+        }
         if !self.send(Command::OpenPath {
+            pane,
             path: path.to_path_buf(),
+            folders_only: choosing.is_some(),
         }) {
             self.push_toast(
                 ToastLevel::Error,
@@ -880,7 +891,9 @@ impl AppState {
             );
             return;
         }
-        crate::views::shell::home::record_file(self, path);
+        if choosing.is_none() {
+            crate::views::shell::home::record_file(self, path);
+        }
     }
 
     pub fn change_filter(&mut self, action: crate::views::files::filter::FilterAction) {
@@ -1185,8 +1198,10 @@ impl AppState {
         let appearance = self.appearance();
         let icon_size = self.icon_size;
         let density = self.file_density;
+        let offered = self.windows.offered();
         self.files.entry(pane).or_insert_with(|| {
             let mut files = FilesPane::new(appearance);
+            files.offer_only(offered);
             files.files_mut().density = density;
             if icon_size > 0 {
                 files.files_mut().grid.set_icon_size(icon_size);
@@ -1509,6 +1524,7 @@ impl AppState {
             return false;
         };
         let mut seeded = FilesPane::new(appearance);
+        seeded.offer_only(self.windows.offered());
         seeded.files_mut().density = self.file_density;
         crate::folder_views::dress(&mut seeded, look);
         seeded.set_mode(look.mode);

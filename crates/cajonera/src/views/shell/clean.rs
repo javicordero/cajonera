@@ -26,6 +26,7 @@ use rune::task::Reply;
 use rune::{El, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
 
+use super::folder_picker::Wanted;
 use super::layout::text_button;
 use super::*;
 
@@ -156,6 +157,26 @@ impl CleanUi {
     fn is_cleaning(&self) -> bool {
         self.active_op.is_some() || self.trash_job.is_some()
     }
+}
+
+/// Choose the folder a tab works on, in a window that starts at `current`, or at the folder
+/// on screen.
+fn pick_folder(
+    s: &AppState,
+    current: Option<PathBuf>,
+    title: String,
+    then: impl FnOnce(&mut AppState, PathBuf) + Send + 'static,
+) {
+    let ask = crate::windows::Ask {
+        wanted: Wanted::Folder,
+        start: current
+            .or_else(|| s.active_folder().map(std::path::Path::to_path_buf))
+            .or_else(|| s.home.clone()),
+        title,
+        button: t("picker.action.choose"),
+        over_settings: false,
+    };
+    crate::windows::pick(s, ask, move |s, folder, _| then(s, folder));
 }
 
 pub fn open(s: &mut AppState) {
