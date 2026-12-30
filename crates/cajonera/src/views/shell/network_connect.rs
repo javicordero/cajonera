@@ -16,7 +16,7 @@ use cajonera_core::network::{
     NativeNetworkBackend, NetworkBackend, NetworkError, SavedConnection, SavedConnectionsStore,
     SmbShare,
 };
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row};
+use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use crate::i18n::{t, t_args};
 use crate::state::AppState;
@@ -70,23 +70,31 @@ fn connections_store(s: &AppState) -> Option<SavedConnectionsStore> {
         .map(|p| SavedConnectionsStore::new(p.network_connections_file()))
 }
 
+fn secure_text_edit() -> rune::TextEdit {
+    let mut edit = rune::TextEdit::default();
+    edit.set_secure(true);
+    edit
+}
+
 /// Open the Connect to Server modal, loading saved connections from disk (no auto-connect).
-pub fn open(s: &mut AppState, _tx: &mut Tx) {
+pub fn open(s: &mut AppState, tx: &mut Tx) {
     let saved = connections_store(s)
         .map(|store| store.load())
         .unwrap_or_default();
     s.shell.overlays.network_connect = Some(NetworkConnectDialog {
+        password: secure_text_edit(),
         save_connection: true,
         saved,
         ..Default::default()
     });
+    tx.focus_when_shown("net-connect/address", true);
 }
 
 /// Close the Connect to Server modal, cancelling in-flight discovery and clearing password state.
 pub fn close(s: &mut AppState) {
     cancel_discovery(s);
     if let Some(ref mut dlg) = s.shell.overlays.network_connect {
-        dlg.password = rune::TextEdit::default();
+        dlg.password = secure_text_edit();
     }
     s.shell.overlays.network_connect = None;
 }
@@ -161,7 +169,7 @@ pub fn start_connect(s: &mut AppState) {
     };
     dlg.status = ConnectStatus::Connecting;
     // Clear password from UI state as soon as we hand it to the worker.
-    dlg.password = rune::TextEdit::default();
+    dlg.password = secure_text_edit();
 
     let saved_entry =
         save_conn.then(|| SavedConnection::from_share(&share, label, username.clone(), remember));
@@ -307,7 +315,7 @@ pub fn edit_saved(s: &mut AppState, id: &str) {
     dlg.address = rune::TextEdit::new(addr);
     dlg.label = rune::TextEdit::new(conn.label);
     dlg.username = rune::TextEdit::new(conn.username.unwrap_or_default());
-    dlg.password = rune::TextEdit::default();
+    dlg.password = secure_text_edit();
     dlg.remember_credentials = conn.remember_credentials;
     dlg.save_connection = true;
     dlg.editing_id = Some(conn.id);
@@ -413,23 +421,37 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                  label_key: &'static str,
                  placeholder: String,
                  value: &rune::TextEdit,
-                 mask: bool,
-                 on_input: fn(&mut AppState, &KeyEvent, &mut Tx)| {
-        let shown = if mask {
-            "•".repeat(value.text.chars().count())
-        } else if value.text.is_empty() {
-            placeholder
-        } else {
-            value.text.clone()
-        };
-        let muted = value.text.is_empty();
+                 autofocus: bool,
+                 accessor: fn(&mut NetworkConnectDialog) -> &mut rune::TextEdit| {
+        let label = t(label_key);
+        let mut input = rune::text_input(value, TYPE_BODY.rune())
+            .key(key)
+            .single_line()
+            .grow(1.0)
+            .min_w(0.0)
+            .h(22.0)
+            .pt(2.0)
+            .color(p.text_primary.ink())
+            .label(label.clone())
+            .focus_ring(0.0, 0.0, p.focus_ring.ink())
+            .on_edit_opt(move |st: &mut AppState| {
+                st.shell.overlays.network_connect.as_mut().map(accessor)
+            })
+            .on_submit(|st: &mut AppState, _: &mut Tx| start_connect(st));
+        if !placeholder.is_empty() {
+            input = input.placeholder(placeholder, p.text_muted.ink());
+        }
+        if autofocus {
+            input = input.autofocus();
+        }
         col()
             .w_full()
+            .min_w(0.0)
             .gap(4.0)
-            .child(txt(t(label_key), TYPE_CAPTION, p.text_secondary.ink()))
+            .child(txt(label, TYPE_CAPTION, p.text_secondary.ink()))
             .child(
                 row()
-                    .key(key)
+                    .key(format!("{key}/box"))
                     .w_full()
                     .h(30.0)
                     .px(10.0)
@@ -437,20 +459,8 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                     .radius(theme::RADIUS_SM)
                     .fill(p.surface.ink())
                     .border(1.0, p.border.ink())
-                    .focusable(true)
-                    .on_key(move |st: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
-                        on_input(st, ev, tx);
-                        true
-                    })
-                    .child(txt(
-                        shown,
-                        TYPE_BODY,
-                        if muted {
-                            p.text_muted.ink()
-                        } else {
-                            p.text_primary.ink()
-                        },
-                    )),
+                    .focus_within_ring(2.0, 0.0, p.focus_ring.ink())
+                    .child(input),
             )
     };
 
@@ -459,16 +469,8 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         "network.connect.address",
         t("network.connect.address_placeholder"),
         &dialog.address,
-        false,
-        |st, ev, _tx| {
-            if ev.key == Key::Enter {
-                start_connect(st);
-            } else if ev.key == Key::Escape {
-                close(st);
-            } else if let Some(ref mut d) = st.shell.overlays.network_connect {
-                let _ = d.address.key(ev, None);
-            }
-        },
+        true,
+        |d| &mut d.address,
     );
 
     let user_field = field(
@@ -477,15 +479,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         String::new(),
         &dialog.username,
         false,
-        |st, ev, _tx| {
-            if ev.key == Key::Enter {
-                start_connect(st);
-            } else if ev.key == Key::Escape {
-                close(st);
-            } else if let Some(ref mut d) = st.shell.overlays.network_connect {
-                let _ = d.username.key(ev, None);
-            }
-        },
+        |d| &mut d.username,
     );
 
     let pass_field = field(
@@ -493,16 +487,8 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         "network.connect.password",
         String::new(),
         &dialog.password,
-        true,
-        |st, ev, _tx| {
-            if ev.key == Key::Enter {
-                start_connect(st);
-            } else if ev.key == Key::Escape {
-                close(st);
-            } else if let Some(ref mut d) = st.shell.overlays.network_connect {
-                let _ = d.password.key(ev, None);
-            }
-        },
+        false,
+        |d| &mut d.password,
     );
 
     let label_field = field(
@@ -511,15 +497,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         String::new(),
         &dialog.label,
         false,
-        |st, ev, _tx| {
-            if ev.key == Key::Enter {
-                start_connect(st);
-            } else if ev.key == Key::Escape {
-                close(st);
-            } else if let Some(ref mut d) = st.shell.overlays.network_connect {
-                let _ = d.label.key(ev, None);
-            }
-        },
+        |d| &mut d.label,
     );
 
     let toggle = |key: &'static str,
@@ -530,6 +508,13 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             .key(key)
             .gap(8.0)
             .center_y()
+            .radius(theme::RADIUS_SM)
+            .focusable(true)
+            .role("checkbox")
+            .label(t(label_key))
+            .a11y_selected(checked)
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .cursor(rune::Cursor::Pointer)
             .on_press(move |st: &mut AppState| on_toggle(st))
             .child(
                 el().size(14.0, 14.0)
@@ -545,6 +530,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
     };
 
     let mut card = col()
+        .key("network-connect-dialog")
         .w(520.0)
         .max_h(620.0)
         .padding(20.0)
@@ -554,6 +540,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         .border(1.0, p.border.ink())
         .role("dialog")
         .label(t("network.connect.title"))
+        .modal(true, |st: &mut AppState| close(st))
         .on_escape(|st: &mut AppState, _| close(st))
         .child(txt(
             t("network.connect.title"),
@@ -561,7 +548,13 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             p.text_primary.ink(),
         ))
         .child(address_field)
-        .child(row().w_full().gap(10.0).child(user_field).child(pass_field))
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .child(user_field.grow(1.0))
+                .child(pass_field.grow(1.0)),
+        )
         .child(label_field)
         .child(
             row()
@@ -852,8 +845,103 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
     }
     card = card.child(saved_col);
 
-    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+    el().key("overlay/network-connect")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .fill(p.scrim.ink())
+        .child(
+            el().key("overlay/network-connect/scrim")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG)),
+        )
         .child(card)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+    fn open_dialog_runtime() -> Runtime<AppState> {
+        let mut state = AppState::default();
+        state.sync_shell();
+        let view =
+            |s: &AppState, _: &mut rune::Cx<AppState>| crate::views::shell::view(s, &s.shell);
+        let mut rt = Runtime::new(state, view, (1180.0, 760.0), Env::new(true, 1.0));
+        let _ = rt.frame(0.0);
+        rt.update(open);
+        let _ = rt.frame(0.016);
+        rt
+    }
+
+    #[test]
+    fn network_connect_inputs_accept_focus_and_paste() {
+        let mut rt = open_dialog_runtime();
+
+        rt.update(|_, tx| assert!(tx.focus_within("net-connect/address")));
+        assert!(
+            rt.state
+                .shell
+                .overlays
+                .network_connect
+                .as_ref()
+                .expect("dialog open")
+                .password
+                .is_secure()
+        );
+
+        rt.paste(r"\\192.168.1.10\media");
+        let _ = rt.frame(0.016);
+        assert_eq!(
+            rt.state
+                .shell
+                .overlays
+                .network_connect
+                .as_ref()
+                .expect("dialog open")
+                .address
+                .text,
+            r"\\192.168.1.10\media"
+        );
+
+        rt.update(|_, tx| tx.focus("net-connect/username", true));
+        let _ = rt.frame(0.016);
+        rt.update(|_, tx| assert!(tx.focus_within("net-connect/username")));
+        rt.paste("alice");
+        let _ = rt.frame(0.016);
+        assert_eq!(
+            rt.state
+                .shell
+                .overlays
+                .network_connect
+                .as_ref()
+                .expect("dialog open")
+                .username
+                .text,
+            "alice"
+        );
+
+        rt.update(|_, tx| tx.focus("net-connect/password", true));
+        let _ = rt.frame(0.016);
+        rt.update(|_, tx| assert!(tx.focus_within("net-connect/password")));
+        rt.paste("s3cr3t");
+        let _ = rt.frame(0.016);
+        assert_eq!(
+            rt.state
+                .shell
+                .overlays
+                .network_connect
+                .as_ref()
+                .expect("dialog open")
+                .password
+                .text,
+            "s3cr3t"
+        );
+
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::NONE,
+        });
+        let _ = rt.frame(0.016);
+        assert!(rt.state.shell.overlays.network_connect.is_none());
+    }
 }
