@@ -41,6 +41,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
         || s.shell.overlays.batch_rename.is_some()
         || s.shell.overlays.confirm.is_some()
         || s.shell.overlays.op_error_summary.is_some()
+        || s.shell.overlays.network_connect.is_some()
         || s.shell.overlays.compress_dialog.is_some()
         || s.shell.overlays.sidebar_properties.is_some()
         || (s.shell.overlays.toolbar_editor.is_some() && !s.shell.overlays.toolbar_editor_window)
@@ -1895,6 +1896,7 @@ fn shortcut_blocked(state: &AppState) -> bool {
         || (overlays.preferences.is_some() && !overlays.window.visible)
         || overlays.confirm.is_some()
         || overlays.op_error_summary.is_some()
+        || overlays.network_connect.is_some()
         || overlays.dialog.is_some()
         || overlays.menu.is_some()
         || overlays.layouts_open
@@ -2431,6 +2433,11 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     }
     if state.shell.overlays.name_dialog.is_some() {
         state.shell.overlays.name_dialog = None;
+        focus_file_view(state, tx);
+        return true;
+    }
+    if state.shell.overlays.network_connect.is_some() {
+        super::network_connect::close(state);
         focus_file_view(state, tx);
         return true;
     }
