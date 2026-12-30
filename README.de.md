@@ -110,6 +110,9 @@ Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und D
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="Die Leertaste öffnet ein Foto und danach eine Textdatei in der Schnellvorschau"><br><b>Schnellvorschau</b><br>Mit der <code>Leertaste</code> sehen Sie ein Foto an oder lesen eine Textdatei, mit einem weiteren Druck schließen Sie sie.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="Ein Satz wird in der Vorschau einer Notiz markiert und kopiert, danach wird ein Foto vergrößert und mit der Maus verschoben"><br><b>Text kopieren, Fotos vergrößern und verschieben, ohne etwas zu öffnen</b><br>Drücken Sie die <code>Leertaste</code>, markieren Sie, was Sie brauchen, und kopieren Sie es. Fotos vergrößern Sie mit <code>Ctrl</code> + Mausrad und verschieben sie durch Ziehen.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="Die Fotoansicht mit Panorama-, Hochformat- und quadratischen Bildern beim Scrollen durch die Monate"><br><b>Fotoansicht</b><br>Jedes Bild unbeschnitten, mit einer Zeitleiste für den Sprung zu jedem Monat.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="Symbole werden größer und zeigen das Deckblatt eines PDFs, eine Tabelle, ein Foto, ein Videobild und ein Buchcover"><br><b>Jede Datei auf einen Blick erkennen</b><br>Die Seite, das Cover oder das Einzelbild darin, oder ein Symbol für den Typ. <code>Ctrl</code> + Mausrad ändert die Größe.</td>
   </tr>

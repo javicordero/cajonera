@@ -110,6 +110,9 @@ Cajonera 使用 Rust 编写，基于 [Rune](https://github.com/anomalyco/rune)�
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="按空格键依次快速预览一张照片和一个文本文件"><br><b>快速预览</b><br>按 <code>空格</code> 查看照片或阅读文本文件，再按一次关闭。</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="在预览中选中并复制笔记里的一句话，然后放大一张照片并拖动查看"><br><b>无需打开文件，即可复制文字、放大照片并拖动查看</b><br>按 <code>空格</code>，选中需要的内容并复制。查看照片时，用 <code>Ctrl</code> + 滚轮放大，拖动即可移动。</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="照片视图中的全景、竖版和方形图片，按月份滚动浏览"><br><b>照片视图</b><br>每张图片完整显示、不裁剪，并可通过时间线跳到任意月份。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="图标放大，显示 PDF 封面、电子表格、照片、视频画面和图书封面"><br><b>一眼认出每个文件</b><br>直接看到其中的页面、封面或画面，或显示类型图标。<code>Ctrl</code> + 滚轮调整大小。</td>
   </tr>
