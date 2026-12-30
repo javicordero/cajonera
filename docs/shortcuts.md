@@ -141,8 +141,9 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Page up / down | `PageUp` / `PageDown` | — | `Ctrl+U` / `Ctrl+D` | fixed | The Vim preset will resolve conflicts with v1 globals when it is specified. |
 | First / last item | `Home` / `End` | `Ctrl+Home` / `Ctrl+End` | `gg` / `G` | fixed | |
 | Type-ahead jump | any printable key | — | — | fixed | Selects the next item starting with the typed prefix (1 s window). |
-| Zoom in icons | `Ctrl+=` | `Ctrl+wheel ↑` | `+` | v1 | Icons view only. |
-| Zoom out icons | `Ctrl+-` | `Ctrl+wheel ↓` | `-` | v1 | Icons view only. |
+| Larger icons or photos | `Ctrl+=` | `Ctrl++`, `Ctrl+wheel ↑` | `+` | v1 | Icons and Photos views. |
+| Smaller icons or photos | `Ctrl+-` | `Ctrl+wheel ↓` | `-` | v1 | Icons and Photos views. |
+| Zoom Quick Look | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | `Ctrl+wheel` | — | v1 | While Quick Look is open, instead of the icons. |
 | Reset icon size | `Ctrl+0` | — | — | v1 | Back to the Settings default, or to the saved size in a folder with its own view. |
 | Undo | `Ctrl+Z` | toast "Undo" | `u` | v1 | 20-entry session history. In a text field it undoes typing. |
 | Redo | `Ctrl+Shift+Z` | — | `Ctrl+R` | v1 | |
@@ -273,7 +274,10 @@ Paste, new file, new folder and terminal need a folder: on the home page their s
 | Drag on empty space | Any view; in List and Details also an unselected row outside its icon and name | Rubber-band selection; `Ctrl` adds. |
 | Wheel | view | Scroll vertically. |
 | `Shift`+wheel | view | Scroll horizontally. |
-| `Ctrl`+wheel | Icons view | Zoom icons. |
+| `Ctrl`+wheel | Icons and Photos views | Zoom the icons or photos of the pane under the pointer. |
+| `Ctrl`+wheel | Quick Look | Zoom the text or picture; the picture, around the pointer. |
+| Drag | zoomed picture in Quick Look | Moves around the picture. |
+| Drag, double click, triple click | text in Quick Look | Selects text, a word or a line; `Ctrl+A` selects all and `Ctrl+C` copies. |
 | Mouse buttons 8 / 9 | anywhere | Back / Forward. |
 | Hover | truncated name | Tooltip with the full name. |
 | Hover on folder during drag | folder row / cascade panel | Opens a cascade panel of its subfolders after ~75 ms (spring-loaded); dropping there moves (`Ctrl`/`Cmd` copies) into it. |
