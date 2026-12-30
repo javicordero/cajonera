@@ -185,6 +185,10 @@ struct ActiveTabDrag {
     title: String,
     home: bool,
     copy: bool,
+    /// Folder the tab shows, for a sidebar that pins it.
+    folder: Option<PathBuf>,
+    /// Section of another window that would pin it, as last told to the source window.
+    pin: Option<String>,
     last_outside: Option<(i32, i32, u32)>,
 }
 
@@ -438,13 +442,55 @@ impl Explorer {
             .is_some_and(|d| d.copy)
     }
 
-    pub fn begin_tab_drag(&self, tab: TabId, title: String, home: bool, copy: bool) {
+    /// The folder shown by `tab` of `window`, while it is being dragged.
+    pub fn dragged_folder(&self, window: u64, tab: TabId) -> Option<PathBuf> {
+        let family = self.family.borrow();
+        let drag = family.active_drag.as_ref()?;
+        (drag.window == window && drag.tab == tab).then(|| drag.folder.clone())?
+    }
+
+    /// Tells the window of the dragged tab which section of this one is under it: that
+    /// window draws the preview, also over the others.
+    pub fn set_drag_pin(&self, pin: Option<String>) {
+        let host = {
+            let mut family = self.family.borrow_mut();
+            let Some(drag) = &mut family.active_drag else {
+                return;
+            };
+            if drag.window == self.id || drag.pin == pin {
+                return;
+            }
+            drag.pin.clone_from(&pin);
+            let window = drag.window;
+            family.hosts.get(&window).cloned()
+        };
+        if let Some(host) = host {
+            host.update(move |source, tx| {
+                // The drag may be over by now.
+                if source.tab_dock.dragging.is_some() {
+                    source.tab_dock.pin = pin;
+                    tx.instant();
+                }
+            });
+        }
+    }
+
+    pub fn begin_tab_drag(
+        &self,
+        tab: TabId,
+        title: String,
+        home: bool,
+        copy: bool,
+        folder: Option<PathBuf>,
+    ) {
         self.family.borrow_mut().active_drag = Some(ActiveTabDrag {
             window: self.id,
             tab,
             title,
             home,
             copy,
+            folder,
+            pin: None,
             last_outside: None,
         });
         let info = (self.id, tab, copy);
@@ -453,8 +499,7 @@ impl Explorer {
             other.tab_dock = TabDockUi {
                 dragging: Some(DraggingTab { window, tab }),
                 copy,
-                hovered_group: None,
-                zone: None,
+                ..TabDockUi::default()
             };
             other.close_layouts();
         });
@@ -2100,6 +2145,112 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_dropped_on_the_favorites_of_another_window_is_pinned_there() {
+        use crate::views::shell::sidebar_sections;
+        const FAVORITES: &str = "custom:favorites";
+
+        type Shell = rune::Runtime<AppState>;
+        fn center(rt: &Shell, key: &str) -> (f32, f32) {
+            let element = rt
+                .elements()
+                .into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"));
+            let [x, y, w, h] = element.target;
+            (x + w * 0.5, y + h * 0.5)
+        }
+        fn window(state: AppState) -> Shell {
+            let app = rune::App::new(rune::AppSpec::new(
+                "cajonera",
+                (1100., 720.),
+                AppState::default,
+                crate::app::view,
+            ));
+            state.windows.register(app.handle());
+            let mut rt = app
+                .init(move || state)
+                .headless_runtime((1100., 720.), rune::Env::new(true, 1.));
+            let _ = rt.frame(0.0);
+            rt
+        }
+
+        on_ui(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("alpha");
+            std::fs::create_dir(&folder).unwrap();
+            let state = |windows: Option<Explorer>| {
+                let mut state = AppState {
+                    startup: Startup::Ready,
+                    home: Some(dir.path().into()),
+                    ..Default::default()
+                };
+                if let Some(windows) = windows {
+                    state.windows = windows;
+                }
+                state.workspace.open_tab(dir.path(), ViewMode::Details);
+                state
+            };
+            let mut a_state = state(None);
+            let tab = a_state.workspace.open_tab(&folder, ViewMode::Details);
+            a_state.sync_shell();
+            let mut b_state = state(Some(a_state.windows.child(SessionStart::Detach)));
+            b_state.config = Some(cajonera_core::config::ConfigFile::load(
+                dir.path().join("config.toml"),
+            ));
+            sidebar_sections::ensure_defaults_and_rebuild(&mut b_state);
+            b_state.toggle_section(FAVORITES);
+            b_state.sync_shell();
+            let mut rt_a = window(a_state);
+            let mut rt_b = window(b_state);
+
+            let (x, y) = center(&rt_a, &format!("tab/{}", tab.0));
+            rt_a.pointer_down(x, y);
+            rt_a.pointer_move(x + 30.0, y);
+            let _ = rt_a.frame(0.016);
+            assert!(rt_a.is_app_dragging());
+            rt_a.pointer_leave();
+            let _ = rt_a.frame(0.016);
+
+            let header = format!("sidebar/section/{FAVORITES}/header");
+            let (x, y) = center(&rt_b, &header);
+            rt_b.pointer_move(x, y);
+            let _ = rt_b.frame(0.016);
+            let _ = rt_a.frame(0.016);
+            assert_eq!(
+                rt_a.state.tab_dock.pin,
+                Some(t("nav.sidebar.favorites")),
+                "the source draws the preview"
+            );
+            assert!(rt_b.state.shell.sidebar.section_spring.pending.is_some());
+
+            // Leaving the section takes the hint back.
+            let (away_x, away_y) = center(&rt_b, "shell/work");
+            rt_b.pointer_move(away_x, away_y);
+            let _ = rt_b.frame(0.016);
+            let _ = rt_a.frame(0.016);
+            assert_eq!(rt_a.state.tab_dock.pin, None);
+
+            rt_b.pointer_move(x, y);
+            let _ = rt_b.frame(0.016);
+            rt_b.pointer_up(x, y);
+            let _ = rt_b.frame(0.016);
+            let _ = rt_a.frame(0.016);
+            let _ = rt_b.frame(0.016);
+            assert!(sidebar_sections::contains_path(
+                &rt_b.state,
+                "favorites",
+                &folder
+            ));
+            assert!(!sidebar_sections::is_view_collapsed(&rt_b.state, FAVORITES));
+            // The tab did not move, and both windows forgot the drag.
+            assert!(rt_a.state.workspace.find_tab(tab).is_some());
+            assert_eq!(rt_b.state.workspace.total_tab_count(), 1);
+            assert_eq!(rt_a.state.tab_dock, TabDockUi::default());
+            assert_eq!(rt_b.state.tab_dock, TabDockUi::default());
+        });
+    }
+
+    #[test]
     fn drag_state_broadcast_syncs_and_clears_sibling_windows() {
         on_ui(|| {
             let mut a_state = AppState::default();
@@ -2121,7 +2272,7 @@ mod tests {
 
             a_state
                 .windows
-                .begin_tab_drag(tab, "a".into(), false, false);
+                .begin_tab_drag(tab, "a".into(), false, false, None);
             let _ = rt_b.frame(0.0);
             assert_eq!(
                 rt_b.state.tab_dock.dragging,

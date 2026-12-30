@@ -2,6 +2,7 @@
 //! Favorites section with a star icon), Devices, Free Up Space, and Trash.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use cajonera_core::config::sidebar::SidebarDensity;
 
@@ -137,6 +138,19 @@ pub struct PinnedDragPreview {
     pub target_order: Vec<String>,
 }
 
+/// Collapsed sections that open while a drag rests on them, so their rows can be reached.
+#[derive(Clone, Debug, Default)]
+pub struct SectionSpring {
+    /// Section view id under the drag and when it opens.
+    pub pending: Option<(String, Instant)>,
+    /// Sections opened by the current drag. They collapse again when it ends.
+    pub opened: Vec<String>,
+    /// When to collapse them, once the drag is over.
+    pub closing: Option<Instant>,
+    /// A drag from another application is over the sidebar.
+    pub external: bool,
+}
+
 /// The sidebar's state.
 #[derive(Clone, Debug)]
 pub struct SidebarView {
@@ -159,6 +173,8 @@ pub struct SidebarView {
     pub pinned_drag_preview: Option<PinnedDragPreview>,
     /// Temporary order of section view ids while dragging any section header.
     pub section_order_preview: Option<Vec<String>>,
+    /// Collapsed sections opened by a drag.
+    pub section_spring: SectionSpring,
     /// Optional sidebar background tint hex color (`#RRGGBB`).
     pub background_color: Option<String>,
     /// Optional default sidebar header icon/accent hex color (`#RRGGBB`).
@@ -196,6 +212,7 @@ impl Default for SidebarView {
             drop_scale: 1.0,
             pinned_drag_preview: None,
             section_order_preview: None,
+            section_spring: SectionSpring::default(),
             background_color: None,
             accent_color: None,
             show_clean: true,
@@ -291,6 +308,7 @@ impl SidebarView {
             drop_scale: 1.0,
             pinned_drag_preview: None,
             section_order_preview: None,
+            section_spring: SectionSpring::default(),
             background_color: None,
             accent_color: None,
             ..Self::default()
@@ -380,7 +398,11 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         .gap(cluster_gap)
         .fill(crate::theme::window_fill(base_surface).ink())
         .role("navigation")
-        .label(t("nav.sidebar.label"));
+        .label(t("nav.sidebar.label"))
+        .on_drop_hover_within(|st: &mut AppState, over: bool, tx: &mut Tx| {
+            st.shell.sidebar.section_spring.external = over;
+            tx.request_poll();
+        });
 
     let ordered = ordered_sections(m);
     let bottom_ids: &[String] = &m.bottom_order;
@@ -809,6 +831,8 @@ fn preview_folder_drop(
                     .cloned()
                     .collect(),
             )
+        } else if let Some(folder) = super::tabs::dragged_tab_folder(s, payload) {
+            (None, vec![folder])
         } else {
             return false;
         };
@@ -833,6 +857,7 @@ fn section(
     let p = appearance.palette();
     let custom_raw = sidebar_sections::raw_id(&sec.id).map(str::to_owned);
     let in_custom = custom_raw.is_some();
+    let collapsed = sec.collapsed;
     let icon_color = sec
         .color
         .as_deref()
@@ -981,10 +1006,11 @@ fn section(
         let payload_target_id = sec.id.clone();
         group = group
             // External OS drops (from another app) and in-app payload drags
-            // (a folder row dragged within Cajonera) both pin folders here;
-            // Rune routes them through separate handler sets.
+            // (a folder row or a tab dragged within Cajonera) both pin folders
+            // here; Rune routes them through separate handler sets.
             .accepts_drag(|_: &AppState, paths: &[PathBuf]| paths.iter().any(|path| path.is_dir()))
-            .on_drop_hover(move |st: &mut AppState, over: bool, _tx: &mut Tx| {
+            .on_drop_hover(move |st: &mut AppState, over: bool, tx: &mut Tx| {
+                sidebar_sections::spring_hover(st, &hover_sec_id, over, tx);
                 if over {
                     st.shell.sidebar.drop_hover_section = Some(hover_sec_id.clone());
                 } else if st.shell.sidebar.drop_hover_section.as_deref()
@@ -997,7 +1023,7 @@ fn section(
                 sidebar_sections::add_folders(st, &drop_raw, files);
                 st.shell.sidebar.drop_hover_section = None;
             })
-            .accepts_payload(|st: &AppState, payload: &rune::DragPayload| {
+            .accepts_payload(move |st: &AppState, payload: &rune::DragPayload| {
                 payload
                     .downcast_ref::<sidebar_sections::SectionDrag>()
                     .is_some()
@@ -1006,12 +1032,17 @@ fn section(
                         .is_some()
                     || payload
                         .downcast_ref::<crate::files_drag::FileDrag>()
-                        .is_some_and(|d| d.sources.iter().any(|p| dragged_folder(st, p)))
+                        // Files go to a row, which a collapsed section has to show first.
+                        .is_some_and(|d| {
+                            collapsed || d.sources.iter().any(|p| dragged_folder(st, p))
+                        })
+                    || super::tabs::dragged_tab_folder(st, payload).is_some()
             })
             .on_payload_hover({
                 let payload_target_id = payload_target_id.clone();
                 move |st: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
                     if hover.left() {
+                        sidebar_sections::spring_hover(st, &payload_target_id, false, tx);
                         if st
                             .shell
                             .sidebar
@@ -1026,6 +1057,7 @@ fn section(
                         {
                             st.shell.sidebar.drop_hover_section = None;
                         }
+                        st.windows.set_drag_pin(None);
                         tx.animated();
                         return;
                     }
@@ -1039,6 +1071,7 @@ fn section(
                         }
                         return;
                     }
+                    sidebar_sections::spring_hover(st, &payload_target_id, true, tx);
                     if let Some(point) = hover.point()
                         && preview_folder_drop(
                             st,
@@ -1051,6 +1084,8 @@ fn section(
                     {
                         st.shell.sidebar.drop_scale = tx.scale();
                         st.shell.sidebar.drop_hover_section = Some(payload_target_id.clone());
+                        let title = sidebar_sections::drop_section_title(st);
+                        st.windows.set_drag_pin(title.map(str::to_owned));
                         tx.animated();
                     }
                 }
@@ -1084,26 +1119,35 @@ fn section(
             );
     } else {
         let payload_target_id = sec.id.clone();
+        // The rows of the Tags section take files too.
+        let springs = collapsed && sec.id == cajonera_core::config::sidebar::TAGS_SECTION_ID;
         group = group
-            .accepts_payload(|_st: &AppState, payload: &rune::DragPayload| {
+            .accepts_payload(move |_st: &AppState, payload: &rune::DragPayload| {
                 payload
                     .downcast_ref::<sidebar_sections::SectionDrag>()
                     .is_some()
+                    || (springs
+                        && payload
+                            .downcast_ref::<crate::files_drag::FileDrag>()
+                            .is_some())
             })
             .on_payload_hover(
                 move |st: &mut AppState, hover: &rune::PayloadHover, tx: &mut Tx| {
                     if hover.left() {
+                        sidebar_sections::spring_hover(st, &payload_target_id, false, tx);
                         return;
                     }
-                    if let Some(drag) = hover.downcast_ref::<sidebar_sections::SectionDrag>()
-                        && sidebar_sections::update_section_order_preview(
+                    if let Some(drag) = hover.downcast_ref::<sidebar_sections::SectionDrag>() {
+                        if sidebar_sections::update_section_order_preview(
                             st,
                             &drag.0,
                             &payload_target_id,
-                        )
-                    {
-                        tx.animated();
+                        ) {
+                            tx.animated();
+                        }
+                        return;
                     }
+                    sidebar_sections::spring_hover(st, &payload_target_id, true, tx);
                 },
             )
             .on_payload_drop(

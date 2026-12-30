@@ -7,6 +7,7 @@
 //! directly from the sidebar via drag-and-drop and context menus.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use cajonera_core::ToastLevel;
 use cajonera_core::config::sidebar::{
@@ -714,6 +715,9 @@ pub(crate) fn add_folders(s: &mut AppState, raw: &str, paths: &[PathBuf]) {
     if !changed {
         return;
     }
+    file.config_mut()
+        .sidebar
+        .set_view_collapsed(&view_id(raw), false);
     save_sidebar_or_rollback(s, previous);
 }
 
@@ -801,7 +805,104 @@ pub(crate) fn persist_folder_preview(s: &mut AppState) {
     if !changed {
         return;
     }
+    // What was just dropped has to be on screen, also in a section that was collapsed.
+    file.config_mut()
+        .sidebar
+        .set_view_collapsed(&preview.target_section, false);
     save_sidebar_or_rollback(s, prev_sidebar);
+}
+
+/// Title of the section where the dragged folders would be pinned.
+pub(crate) fn drop_section_title(s: &AppState) -> Option<&str> {
+    let target = &s.shell.sidebar.pinned_drag_preview.as_ref()?.target_section;
+    let sections = &s.shell.sidebar.sections;
+    let section = sections.iter().find(|sec| sec.id == *target)?;
+    Some(&section.title)
+}
+
+/// Time a drag must rest on a collapsed section before it opens. The same as for a tab:
+/// the rows below move, and crossing the sidebar must not do it.
+const SECTION_DELAY: Duration = crate::files_drag::TAB_DELAY;
+
+/// Rune can poll between the release and the drop, which still needs the rows.
+const SPRING_CLOSE_DELAY: Duration = Duration::from_millis(50);
+
+/// A drag that ends over another window tells this one nothing.
+const SPRING_CHECK: Duration = Duration::from_millis(250);
+
+/// A drag that the section takes is over it (`over`) or has left it.
+pub(crate) fn spring_hover(s: &mut AppState, view_id: &str, over: bool, tx: &mut Tx) {
+    let sidebar = &mut s.shell.sidebar;
+    let pending = &mut sidebar.section_spring.pending;
+    let waiting = pending.as_ref().is_some_and(|(id, _)| id == view_id);
+    if !over {
+        if waiting {
+            *pending = None;
+        }
+        return;
+    }
+    let collapsed = sidebar
+        .sections
+        .iter()
+        .any(|sec| sec.id == view_id && sec.collapsed);
+    if collapsed && !waiting {
+        *pending = Some((view_id.to_owned(), Instant::now() + SECTION_DELAY));
+        tx.wake_after(SECTION_DELAY);
+    }
+}
+
+/// Opens the section a drag rests on, and collapses the opened ones after the drag.
+/// Only the view changes: the saved state stays collapsed unless a folder is pinned.
+pub(crate) fn poll_spring(s: &mut AppState, tx: &mut Tx) -> bool {
+    let sidebar = &mut s.shell.sidebar;
+    let spring = &mut sidebar.section_spring;
+    if spring.pending.is_none() && spring.opened.is_empty() {
+        return false;
+    }
+    let now = Instant::now();
+    if tx.active_app_drag().is_none() && !spring.external {
+        spring.pending = None;
+        if spring.opened.is_empty() {
+            return false;
+        }
+        let closing = *spring.closing.get_or_insert(now + SPRING_CLOSE_DELAY);
+        if now < closing {
+            tx.wake_after(closing - now);
+            return false;
+        }
+        spring.closing = None;
+        for id in std::mem::take(&mut spring.opened) {
+            let collapsed = is_view_collapsed(s, &id);
+            let sections = &mut s.shell.sidebar.sections;
+            if let Some(sec) = sections.iter_mut().find(|sec| sec.id == id) {
+                sec.collapsed = collapsed;
+            }
+        }
+        tx.animated();
+        return true;
+    }
+    spring.closing = None;
+    if !spring.opened.is_empty() {
+        tx.wake_after(SPRING_CHECK);
+    }
+    let Some((_, deadline)) = &spring.pending else {
+        return false;
+    };
+    if now < *deadline {
+        tx.wake_after(*deadline - now);
+        return false;
+    }
+    let Some((id, _)) = spring.pending.take() else {
+        return false;
+    };
+    let Some(sec) = sidebar.sections.iter_mut().find(|sec| sec.id == id) else {
+        return false;
+    };
+    sec.collapsed = false;
+    spring.opened.push(id);
+    tx.wake_after(SPRING_CHECK);
+    tx.animated();
+    true
 }
 
 /// Update `pinned_drag_preview` while dragging pinned folders over `target_view_id`.
