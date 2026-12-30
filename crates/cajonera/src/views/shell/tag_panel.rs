@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use cajonera_core::ToastLevel;
+use cajonera_core::config::ShortcutAction;
 use cajonera_core::tags::{ColorTag, TagLibrary};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
@@ -96,6 +98,11 @@ pub(super) fn button_state(s: &AppState) -> TagButton {
     }
 }
 
+/// Whether the panel can open now.
+pub(super) fn ready(s: &AppState) -> bool {
+    button_state(s) == TagButton::Ready
+}
+
 /// The highlighted result of a search in subfolders. Its results cover the listing, whose
 /// selection is not on screen.
 fn search_result(s: &AppState) -> Option<&Path> {
@@ -117,7 +124,7 @@ fn has_selection(s: &AppState) -> bool {
 
 /// Open the panel on the selection. Does nothing where the button is disabled.
 pub(crate) fn open(s: &mut AppState, tx: &mut Tx) {
-    if button_state(s) != TagButton::Ready {
+    if !ready(s) {
         return;
     }
     let targets = if s.search.is_some() {
@@ -136,6 +143,15 @@ pub(crate) fn open(s: &mut AppState, tx: &mut Tx) {
     };
     s.tags.panel.refresh(&s.tags.library);
     tx.focus_when_shown(FIELD, true);
+}
+
+/// What the shortcut does: without a pointer nobody sees the tooltip of a dimmed button.
+pub(super) fn open_or_explain(s: &mut AppState, tx: &mut Tx) {
+    match button_state(s) {
+        TagButton::Unavailable => s.push_toast(ToastLevel::Info, t("tags.panel.unavailable")),
+        TagButton::NoSelection => s.push_toast(ToastLevel::Info, t("tags.panel.no_selection")),
+        TagButton::Hidden | TagButton::Ready | TagButton::Open => open(s, tx),
+    }
 }
 
 /// Close it. It is a modal, so the focus goes back to the files by itself.
@@ -226,6 +242,16 @@ fn query_changed(s: &mut AppState, tx: &mut Tx) {
     highlight(s, line, tx);
 }
 
+/// The shortcut that opened the panel closes it, wherever the focus is inside.
+fn handle_shortcut(s: &mut AppState, ev: &KeyEvent, _: &mut Tx) -> bool {
+    let chord = super::keys::chord_from_event(ev);
+    let toggles = chord.and_then(|chord| s.keymap.resolve(chord)) == Some(ShortcutAction::TagPanel);
+    if toggles {
+        close(s);
+    }
+    toggles
+}
+
 /// Keys the panel takes before its text field does.
 fn handle_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let panel = &s.tags.panel;
@@ -281,7 +307,11 @@ fn line_key(line: &Line) -> String {
 }
 
 /// The button at the right end of the status bar.
-pub(in crate::views) fn button(state: TagButton, appearance: theme::Appearance) -> Option<El> {
+pub(in crate::views) fn button(
+    state: TagButton,
+    shortcut: &str,
+    appearance: theme::Appearance,
+) -> Option<El> {
     let p = appearance.palette();
     let button = row()
         .key(BUTTON)
@@ -300,7 +330,7 @@ pub(in crate::views) fn button(state: TagButton, appearance: theme::Appearance) 
             let mut button = button
                 .focusable(true)
                 .expanded(open)
-                .help(t("tags.menu"))
+                .help(format!("{}  ·  {shortcut}", t("tags.menu")))
                 .cursor(rune::Cursor::Pointer)
                 .hover_fill(p.surface_hover.ink())
                 .press_fill(p.surface_active.ink())
@@ -382,6 +412,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         // The field keeps the keyboard whatever is pressed.
         .preserve_focus_on_press(true)
         .anchored_fit(BUTTON, rune::Side::Top, rune::Align::End, 6.0)
+        .on_key_preview(handle_shortcut)
         .child(field)
         .child(list.scroll_bar_styled(p.scroll_bar_style()))
 }

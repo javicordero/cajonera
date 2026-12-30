@@ -350,6 +350,7 @@ pub enum ShortcutAction {
     Properties,
     OpenTerminal,
     AddToDrawer,
+    TagPanel,
     Undo,
     Redo,
     UndoHistory,
@@ -645,6 +646,14 @@ pub const SHORTCUTS: &[ShortcutDef] = &[
         ShortcutGroup::Files,
         KeyMods::CTRL_ALT,
         KeyCode::Char('b'),
+        true,
+    ),
+    def(
+        ShortcutAction::TagPanel,
+        "tags.menu",
+        ShortcutGroup::Files,
+        KeyMods::CTRL_SHIFT,
+        KeyCode::Char('t'),
         true,
     ),
     def(

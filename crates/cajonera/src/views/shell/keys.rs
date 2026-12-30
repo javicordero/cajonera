@@ -2234,6 +2234,7 @@ fn run_shortcut_action(
         SA::Properties => run_menu_cmd(state, MenuCmd::Properties, tx),
         SA::OpenTerminal => open_terminal(state),
         SA::AddToDrawer => run_menu_cmd(state, MenuCmd::AddToDrawer, tx),
+        SA::TagPanel => super::tag_panel::open_or_explain(state, tx),
         SA::Undo => undo::run(state, UndoDirection::Undo),
         SA::Redo => undo::run(state, UndoDirection::Redo),
         SA::UndoHistory => undo::open(state, tx),
