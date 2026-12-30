@@ -160,15 +160,39 @@ Windows, packages every artifact above, builds the macOS ZIPs with
 Windows on stable tags and publishes them together with
 `docs/release-notes-<version>.md` when present. Versions with a suffix such as
 `v0.1.0-rc1` publish as GitHub pre-releases without the signed `.bin` channel.
-`.github/workflows/ci.yml` runs the local checks and builds the Linux
-packages plus the Windows installer on pushes to `main`, pull requests and
-manual dispatches.
 
 The workflow only sets the updater feed
 URL when the repository is public, as it is now, so credentials never ship in a binary.
 Managed installs recognized by the updater are `~/.local/bin/cajonera` on
 Linux and `%LOCALAPPDATA%\Programs\cajonera` on Windows. System `.deb`
 packages and the AppImage stay outside the built-in updater.
+
+### Publish an already tested candidate
+
+1. After merging the release PR, run **Signed desktop release** manually on
+   `main` with `verify_only` unchecked. This builds and tests the four platform
+   artifacts without signing or publishing. Linux and Windows run their release
+   tests in parallel with packaging. A failed test blocks publication.
+2. Wait for a successful first attempt. Review the four artifacts and test
+   the candidate. The **Prepare review ticket** summary includes the exact
+   commit and annotated tag commands. Run those commands only after approval,
+   within the three-day artifact retention period.
+3. The tag workflow verifies the commit, build and test jobs, artifact inventory,
+   update key, repository visibility and ZIP digests before signing and publishing.
+   A mismatched ticket stops publication. Prepare another candidate if the commit
+   changes, artifacts expire or the run needs a retry.
+
+A normal version tag without a candidate ticket still runs the entire build.
+Measure candidate preparation separately from the time between tag and publication.
+
+### macOS checks
+
+Pull requests whose branch name contains `macos` run native Apple Silicon
+core, updater and keyboard tests. Only pushes to `main` affecting dependencies,
+the toolchain or the macOS workflow seed the shared test cache. Run
+**Experimental macOS build** manually for both native window checks, snapshots,
+cross-compilation and release ZIP validation. Every fresh release build still
+checks both ZIPs.
 
 ## Arch package (unpublished template)
 
