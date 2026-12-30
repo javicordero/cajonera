@@ -2448,7 +2448,10 @@ pub(crate) fn throw_icon_key(path: &Path) -> String {
 
 /// Keep the slot in the virtual row while the actual artwork folds in place.
 fn listing_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
-    let art = || entry_icon(s, entry, size);
+    listing_art(s, entry, size, || entry_icon(s, entry, size))
+}
+
+fn listing_art<S: FilesHost>(s: &S, entry: &FileEntry, size: f32, art: impl Fn() -> El) -> El {
     let icon = match s.throw_fold(&entry.path) {
         Some(progress) => {
             let visual = s.throw_art();
@@ -3100,6 +3103,40 @@ mod tests {
             source: cajonera_core::MimeSource::Extension,
         });
         entry
+    }
+
+    #[test]
+    fn vinyl_requests_covers_and_slides_inside_each_grid_size() {
+        on_big_stack(|| {
+            for size in [48, 64, 80, 96, 128] {
+                let mut pane = FilesPane::new(Appearance::Dark);
+                pane.set_mode(ViewMode::Grid);
+                pane.files_mut().grid.set_icon_size(size);
+                let song = entry(1, "song.MP3");
+                pane.set_entries(vec![song.clone()]);
+                pane.files_mut().set_visible(0..1);
+                assert!(pane.files_mut().thumb_scan_due(1.0));
+                assert_eq!(
+                    pane.plan_thumb_requests(1),
+                    std::slice::from_ref(&song.path)
+                );
+                let key = format!("vinyl/{}", song.path.display());
+                let mut rt = Runtime::new(pane, host_view, (900.0, 600.0), Env::new(true, 1.0));
+                let _ = rt.frame(0.0);
+                let _ = rt.frame(1.0 / 60.0);
+                let (x, y) = rt.find(&key).expect("record behind the fallback sleeve");
+                rt.pointer_move(x, y);
+                for _ in 0..30 {
+                    let _ = rt.frame(1.0 / 60.0);
+                }
+                assert!(rt.find(&key).unwrap().0 > x);
+                rt.pointer_move(850.0, 550.0);
+                for _ in 0..30 {
+                    let _ = rt.frame(1.0 / 60.0);
+                }
+                assert!((rt.find(&key).unwrap().0 - x).abs() < 0.5);
+            }
+        });
     }
 
     #[test]
