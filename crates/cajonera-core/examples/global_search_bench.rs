@@ -4,12 +4,15 @@
 //! `cargo run --release -p cajonera-core --example global_search_bench -- build <cache> [root]`
 //! indexes `root` (the whole PC without it) and writes `<cache>`; `-- warm <cache>` opens
 //! that cache in a fresh process, so its memory is not mixed with the build's.
+//! `-- refresh <cache>` checks the whole PC against it twice and applies one known change.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cajonera_core::ids::CancelToken;
-use cajonera_core::search::{GlobalFilter, GlobalIndex, GlobalSearchQuery, IndexRoots, IndexStore};
+use cajonera_core::search::{
+    GlobalFilter, GlobalIndex, GlobalSearchQuery, IndexChanges, IndexRoots, IndexStore, IndexTier,
+};
 
 const QUERIES: [(&str, GlobalFilter); 6] = [
     ("cargo", GlobalFilter::All),
@@ -107,7 +110,7 @@ fn build(cache: &Path, root: Option<PathBuf>) {
     };
     let store = IndexStore::new(cache);
     let update = store.begin_update().expect("cache directory in use");
-    index.build(roots, Some(&update), &cancel, |_| {});
+    index.build(&roots, Some(&update), &cancel, |_| {});
     println!(
         "Cold index: {} entries in {:.2?}",
         index.status().indexed_entries,
@@ -139,12 +142,78 @@ fn warm(cache: &Path) {
     println!("Verify: {:.2?}", started.elapsed());
 }
 
+/// Files of the cache and the bytes in those that are not in `before`.
+fn written_since(cache: &Path, before: &[PathBuf]) -> (Vec<PathBuf>, u64, usize) {
+    let mut files = Vec::new();
+    let (mut bytes, mut count) = (0, 0);
+    for entry in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "bin") {
+            if !before.contains(&path) {
+                bytes += entry.metadata().map_or(0, |meta| meta.len());
+                count += 1;
+            }
+            files.push(path);
+        }
+    }
+    (files, bytes, count)
+}
+
+fn refresh(cache: &Path) {
+    let cancel = CancelToken::default();
+    let store = IndexStore::new(cache);
+    let index = GlobalIndex::new();
+    index.load(&store).expect("load cache");
+    let roots = IndexRoots::discover();
+    let (mut files, ..) = written_since(cache, &[]);
+    let mut report = |label: &str, started: Instant, changed: bool| {
+        let elapsed = started.elapsed();
+        let (now, bytes, count) = written_since(cache, &files);
+        println!(
+            "{label:<14} {elapsed:>9.2?} | changed {changed:<5} | {count:>3} of {} segments \
+             written, {:.1} MiB",
+            now.len(),
+            bytes as f64 / 1048576.0
+        );
+        files = now;
+    };
+    for round in 1..=2 {
+        for tier in [IndexTier::Hot, IndexTier::Normal, IndexTier::Cold] {
+            let update = store.begin_update().expect("cache directory in use");
+            let started = Instant::now();
+            let changed = index
+                .refresh_tier(tier, &roots, Some(&update), &cancel)
+                .expect("check");
+            index.save(&update).expect("save cache");
+            drop(update);
+            report(&format!("{round}: {tier:?}"), started, changed);
+        }
+    }
+    let probe = std::env::temp_dir().join("cajonera-index-probe.txt");
+    std::fs::write(&probe, b"").expect("write probe");
+    let mut changes = IndexChanges::default();
+    changes.entry(&probe);
+    let update = store.begin_update().expect("cache directory in use");
+    let started = Instant::now();
+    let changed = index
+        .apply_changes(&changes, &roots, Some(&update), &cancel)
+        .expect("apply");
+    index.save(&update).expect("save cache");
+    drop(update);
+    report("one new file", started, changed);
+    let _ = std::fs::remove_file(&probe);
+    memory("after refresh");
+}
+
 fn main() {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     match args.as_slice() {
         [mode, cache] if mode == "warm" => warm(cache),
+        [mode, cache] if mode == "refresh" => refresh(cache),
         [mode, cache] if mode == "build" => build(cache, None),
         [mode, cache, root] if mode == "build" => build(cache, Some(root.clone())),
-        _ => eprintln!("usage: global_search_bench build <cache> [root] | warm <cache>"),
+        _ => eprintln!(
+            "usage: global_search_bench build <cache> [root] | warm <cache> | refresh <cache>"
+        ),
     }
 }

@@ -1,5 +1,10 @@
-//! PC-wide global search controller: saved index, background indexer that keeps
-//! serving the previous results, and latest-wins parallel query runner.
+//! PC-wide global search controller: one worker that opens, updates and rebuilds the index
+//! while the previous results stay on screen, and a latest-wins parallel query runner.
+//!
+//! Opening Quick Open shows the saved index at once and then brings it up to date: first
+//! the changes Cajonera made or saw, then a check of the personal folders, and every
+//! [`REST_AGE`] a check of the rest. The whole PC is only scanned again on request, when
+//! the saved index is missing or damaged, or after [`BUILD_AGE`].
 //!
 //! Zero threads or memory are allocated at startup until `EnsureGlobalIndex` or
 //! `GlobalSearch` is sent.
@@ -8,17 +13,26 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use parking_lot::Mutex;
 
 use crate::events::UiEvent;
 use crate::ids::{CancelToken, Generation};
-use crate::search::{GlobalIndex, GlobalSearchQuery, IndexRoots, IndexStore};
+use crate::search::{
+    GlobalIndex, GlobalSearchQuery, IndexRoots, IndexStore, IndexTier, IndexUpdate,
+};
 
 use super::{Config, Shared};
 
-/// Maximum age before a saved index triggers a silent background refresh.
-const CACHE_REFRESH_AGE: Duration = Duration::from_secs(180);
+/// How long personal folders are trusted after a check. Checking them takes milliseconds,
+/// so this only avoids repeating it while Quick Open is opened and closed.
+const HOT_AGE: Duration = Duration::from_secs(10);
+/// The same for everything else on the PC, which means one system call per directory.
+const REST_AGE: Duration = Duration::from_secs(15 * 60);
+/// A full scan repairs what directory times cannot tell, such as a hidden attribute.
+const BUILD_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Changes made while Quick Open shows results are gathered this long and applied together.
+const CHANGE_DELAY: Duration = Duration::from_millis(750);
 
 struct QueryJob {
     generation: Generation,
@@ -26,27 +40,34 @@ struct QueryJob {
     cancel: CancelToken,
 }
 
+/// Bring the index up to date, or build it again from nothing if `rebuild`.
+struct IndexJob {
+    rebuild: bool,
+}
+
 /// Shared cancellation gate so `CoreHandle::shutdown` can stop indexing immediately.
 #[derive(Default)]
 pub(crate) struct GlobalSearchGate {
-    index_cancel: Mutex<Option<CancelToken>>,
+    /// Stops whatever the index worker is doing. A rebuild replaces it.
+    index_cancel: Mutex<CancelToken>,
     query_cancel: Mutex<Option<CancelToken>>,
 }
 
 impl GlobalSearchGate {
     pub(crate) fn cancel_all(&self) {
-        if let Some(tok) = self.index_cancel.lock().take() {
-            tok.cancel();
-        }
+        self.index_cancel.lock().cancel();
         if let Some(tok) = self.query_cancel.lock().take() {
             tok.cancel();
         }
     }
 
-    fn set_index(&self, tok: CancelToken) {
-        if let Some(prev) = self.index_cancel.lock().replace(tok) {
-            prev.cancel();
-        }
+    /// Cancel the running index work. What starts from now on is not affected.
+    fn restart_index(&self) {
+        std::mem::take(&mut *self.index_cancel.lock()).cancel();
+    }
+
+    fn index_token(&self) -> CancelToken {
+        self.index_cancel.lock().clone()
     }
 
     fn set_query(&self, tok: CancelToken) {
@@ -64,249 +85,134 @@ impl GlobalSearchGate {
 
 /// Owns the PC-wide `GlobalIndex` and its lazy background threads.
 pub(crate) struct GlobalSearchController {
+    context: Arc<Context>,
+    query_thread: Option<JoinHandle<()>>,
+    index_tx: Option<Sender<IndexJob>>,
+    index_thread: Option<JoinHandle<()>>,
+}
+
+/// What the dispatcher, the index worker and the query worker share.
+struct Context {
     shared: Arc<Shared>,
-    index: Arc<GlobalIndex>,
-    store: Option<Arc<IndexStore>>,
+    index: GlobalIndex,
+    store: Option<IndexStore>,
     roots: Option<IndexRoots>,
     gate: Arc<GlobalSearchGate>,
-    active_query: Arc<Mutex<Option<(Generation, GlobalSearchQuery)>>>,
-    query_tx: Option<Sender<QueryJob>>,
-    query_thread: Option<JoinHandle<()>>,
-    index_thread: Option<JoinHandle<()>>,
+    active_query: Mutex<Option<(Generation, GlobalSearchQuery)>>,
+    query_tx: Mutex<Option<Sender<QueryJob>>>,
 }
 
 impl GlobalSearchController {
     pub(crate) fn new(shared: Arc<Shared>, config: &Config) -> Self {
         Self {
-            shared,
-            index: Arc::new(GlobalIndex::new()),
-            store: config
-                .global_index_cache
-                .as_ref()
-                .map(|dir| Arc::new(IndexStore::new(dir))),
-            roots: config.global_index_roots.clone(),
-            gate: Arc::new(GlobalSearchGate::default()),
-            active_query: Arc::new(Mutex::new(None)),
-            query_tx: None,
+            context: Arc::new(Context {
+                shared,
+                index: GlobalIndex::new(),
+                store: config.global_index_cache.as_ref().map(IndexStore::new),
+                roots: config.global_index_roots.clone(),
+                gate: Arc::new(GlobalSearchGate::default()),
+                active_query: Mutex::new(None),
+                query_tx: Mutex::new(None),
+            }),
             query_thread: None,
+            index_tx: None,
             index_thread: None,
         }
     }
 
     pub(crate) fn gate(&self) -> Arc<GlobalSearchGate> {
-        Arc::clone(&self.gate)
+        Arc::clone(&self.context.gate)
     }
 
-    /// Start building the PC-wide index if it is not already built or running
-    /// (or restart it if `force_rebuild` is true).
+    /// Open the saved index, build it if there is none, and bring it up to date in the
+    /// background. `force_rebuild` scans everything again.
     pub(crate) fn ensure_index(&mut self, force_rebuild: bool) {
-        let status = self.index.status();
-        if !force_rebuild && (status.indexing || status.complete) {
-            self.shared.try_send(UiEvent::GlobalIndexProgress(status));
-            return;
+        self.ensure_query_worker();
+        if force_rebuild {
+            self.context.gate.restart_index();
         }
-        // Cancel any previous index run and join it before starting a rebuild.
-        if let Some(prev) = self.gate.index_cancel.lock().take() {
-            prev.cancel();
+        let context = &self.context;
+        let status = context.index.status();
+        if status.indexing || status.complete {
+            context
+                .shared
+                .try_send(UiEvent::GlobalIndexProgress(status));
         }
-        if let Some(handle) = self.index_thread.take() {
-            let _ = handle.join();
-        }
-
-        let cancel = CancelToken::default();
-        self.gate.set_index(cancel.clone());
-
-        let index = Arc::clone(&self.index);
-        let store = self.store.clone();
-        let roots = self.roots.clone();
-        let shared = Arc::clone(&self.shared);
-        let active_query = Arc::clone(&self.active_query);
-        let gate = Arc::clone(&self.gate);
-        let query_tx = self.ensure_query_worker();
-
-        match std::thread::Builder::new()
-            .name("cajonera-global-index".to_owned())
-            .spawn(move || {
-                let store = store.as_deref();
-                // Fast path: open the saved index so searches work at once.
-                if !force_rebuild
-                    && !index.status().complete
-                    && let Some(store) = store
-                    && index.load(store).is_ok_and(|entries| entries > 0)
-                {
-                    shared.send(UiEvent::GlobalIndexProgress(index.status()));
-                    trigger_requery(&active_query, &gate, &query_tx);
-                    let is_fresh = store.age().is_some_and(|age| age < CACHE_REFRESH_AGE);
-                    if index.verify(store, &cancel) {
-                        if is_fresh {
-                            return;
-                        }
-                    } else {
-                        tracing::warn!("the saved global index is damaged; rebuilding it");
-                        index.clear();
-                    }
+        if self.index_tx.is_none() {
+            let (tx, jobs) = unbounded();
+            let context = Arc::clone(context);
+            match std::thread::Builder::new()
+                .name("cajonera-global-index".to_owned())
+                .spawn(move || context.index_worker(&jobs))
+            {
+                Ok(handle) => {
+                    self.index_tx = Some(tx);
+                    self.index_thread = Some(handle);
                 }
-
-                if shared.cancelled() || cancel.is_cancelled() {
+                Err(error) => {
+                    tracing::warn!(%error, "could not start the global search indexer");
                     return;
                 }
-                // Without the lock, another Cajonera is saving its own index right now:
-                // keep serving the saved one, or build one in memory if there is none.
-                let roots = roots.unwrap_or_else(IndexRoots::discover);
-                let update = store.and_then(IndexStore::begin_update);
-                let save = |index: &GlobalIndex| {
-                    if let Some(update) = &update
-                        && let Err(error) = index.save(update)
-                    {
-                        tracing::warn!(%error, "could not save the global index");
-                    }
-                };
-
-                if index.status().indexed_entries > 0 {
-                    if update.is_none() && store.is_some() && !force_rebuild {
-                        return;
-                    }
-                    // Keep serving the previous results while building the new ones.
-                    index.set_indexing(true);
-                    shared.try_send(UiEvent::GlobalIndexProgress(index.status()));
-                    let staging = GlobalIndex::new();
-                    staging.build(roots, update.as_ref(), &cancel, |_| {});
-                    if !shared.cancelled() && !cancel.is_cancelled() {
-                        save(&staging);
-                        index.replace_from(&staging);
-                        shared.send(UiEvent::GlobalIndexProgress(index.status()));
-                        trigger_requery(&active_query, &gate, &query_tx);
-                    } else {
-                        index.set_indexing(false);
-                    }
-                    return;
-                }
-
-                // Cold start (nothing saved yet): stream segments live into `index`
-                // so Tier 0 user files become searchable in milliseconds.
-                let last_progress = Mutex::new(Instant::now() - Duration::from_secs(1));
-                let last_requery = Mutex::new(Instant::now() - Duration::from_secs(1));
-                shared.try_send(UiEvent::GlobalIndexProgress(index.status()));
-
-                index.build(roots, update.as_ref(), &cancel, |_count| {
-                    if shared.cancelled() || cancel.is_cancelled() {
-                        return;
-                    }
-                    let now = Instant::now();
-                    let emit_progress = {
-                        let mut last = last_progress.lock();
-                        if now.duration_since(*last) >= Duration::from_millis(80) {
-                            *last = now;
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if emit_progress {
-                        shared.try_send(UiEvent::GlobalIndexProgress(index.status()));
-                    }
-                    let emit_requery = {
-                        let mut last = last_requery.lock();
-                        if now.duration_since(*last) >= Duration::from_millis(160) {
-                            *last = now;
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if emit_requery {
-                        trigger_requery(&active_query, &gate, &query_tx);
-                    }
-                });
-
-                if !shared.cancelled() && !cancel.is_cancelled() {
-                    save(&index);
-                    shared.send(UiEvent::GlobalIndexProgress(index.status()));
-                    trigger_requery(&active_query, &gate, &query_tx);
-                }
-            }) {
-            Ok(handle) => self.index_thread = Some(handle),
-            Err(error) => {
-                tracing::warn!(%error, "could not start the global search indexer");
             }
+        }
+        if let Some(tx) = &self.index_tx {
+            let _ = tx.send(IndexJob {
+                rebuild: force_rebuild,
+            });
         }
     }
 
     /// Run a query against the current index snapshot (latest generation wins).
     pub(crate) fn query(&mut self, generation: Generation, mut query: GlobalSearchQuery) {
-        query.show_hidden = self.shared.show_hidden();
-        *self.active_query.lock() = Some((generation, query.clone()));
-
-        let status = self.index.status();
-        if !status.indexing && !status.complete {
+        query.show_hidden = self.context.shared.show_hidden();
+        let previous = self
+            .context
+            .active_query
+            .lock()
+            .replace((generation, query));
+        let status = self.context.index.status();
+        // The index worker only follows changes from the first query on.
+        if previous.is_none() || (!status.indexing && !status.complete) {
             self.ensure_index(false);
         }
-
-        let cancel = CancelToken::default();
-        self.gate.set_query(cancel.clone());
-
-        if let Some(tx) = self.ensure_query_worker() {
-            let _ = tx.try_send(QueryJob {
-                generation,
-                query,
-                cancel,
-            });
-        }
+        self.ensure_query_worker();
+        self.context.run_active_query();
     }
 
     /// Cancel any in-flight query and stop live re-querying during indexing.
     pub(crate) fn cancel_query(&mut self) {
-        *self.active_query.lock() = None;
-        self.gate.cancel_query();
+        *self.context.active_query.lock() = None;
+        self.context.gate.cancel_query();
     }
 
-    fn ensure_query_worker(&mut self) -> Option<Sender<QueryJob>> {
-        if let Some(tx) = &self.query_tx {
-            return Some(tx.clone());
+    fn ensure_query_worker(&mut self) {
+        let mut query_tx = self.context.query_tx.lock();
+        if query_tx.is_some() {
+            return;
         }
         let (tx, rx) = bounded::<QueryJob>(16);
-        let index = Arc::clone(&self.index);
-        let shared = Arc::clone(&self.shared);
+        let context = Arc::clone(&self.context);
         match std::thread::Builder::new()
             .name("cajonera-global-query".to_owned())
-            .spawn(move || {
-                while let Ok(mut job) = rx.recv() {
-                    while let Ok(newer) = rx.try_recv() {
-                        job.cancel.cancel();
-                        job = newer;
-                    }
-                    if shared.cancelled() || job.cancel.is_cancelled() {
-                        continue;
-                    }
-                    let result = index.query(&job.query, &job.cancel);
-                    if !shared.cancelled() && !job.cancel.is_cancelled() {
-                        shared.send(UiEvent::GlobalSearchResults {
-                            generation: job.generation,
-                            result,
-                        });
-                    }
-                }
-            }) {
+            .spawn(move || context.query_worker(&rx))
+        {
             Ok(handle) => {
-                self.query_tx = Some(tx.clone());
+                *query_tx = Some(tx);
                 self.query_thread = Some(handle);
-                Some(tx)
             }
             Err(error) => {
                 tracing::warn!(%error, "could not start the global search query worker");
-                None
             }
         }
     }
 
     pub(crate) fn shutdown(&mut self) {
-        *self.active_query.lock() = None;
-        self.gate.cancel_all();
-        self.query_tx = None;
-        if let Some(handle) = self.query_thread.take() {
-            let _ = handle.join();
-        }
-        if let Some(handle) = self.index_thread.take() {
+        *self.context.active_query.lock() = None;
+        self.context.gate.cancel_all();
+        *self.context.query_tx.lock() = None;
+        self.index_tx = None;
+        let threads = [self.query_thread.take(), self.index_thread.take()];
+        for handle in threads.into_iter().flatten() {
             let _ = handle.join();
         }
     }
@@ -318,20 +224,255 @@ impl Drop for GlobalSearchController {
     }
 }
 
-fn trigger_requery(
-    active_query: &Mutex<Option<(Generation, GlobalSearchQuery)>>,
-    gate: &GlobalSearchGate,
-    query_tx: &Option<Sender<QueryJob>>,
-) {
-    if let Some((generation, query)) = active_query.lock().clone()
-        && let Some(tx) = query_tx
-    {
-        let q_cancel = CancelToken::default();
-        gate.set_query(q_cancel.clone());
-        let _ = tx.try_send(QueryJob {
-            generation,
-            query,
-            cancel: q_cancel,
+impl Context {
+    fn query_worker(&self, jobs: &Receiver<QueryJob>) {
+        while let Ok(mut job) = jobs.recv() {
+            while let Ok(newer) = jobs.try_recv() {
+                job.cancel.cancel();
+                job = newer;
+            }
+            if self.shared.cancelled() || job.cancel.is_cancelled() {
+                continue;
+            }
+            let result = self.index.query(&job.query, &job.cancel);
+            if !self.shared.cancelled() && !job.cancel.is_cancelled() {
+                self.shared.send(UiEvent::GlobalSearchResults {
+                    generation: job.generation,
+                    result,
+                });
+            }
+        }
+    }
+
+    /// Run the query on screen, again if the index changed.
+    fn run_active_query(&self) {
+        if let Some((generation, query)) = self.active_query.lock().clone()
+            && let Some(tx) = &*self.query_tx.lock()
+        {
+            let cancel = CancelToken::default();
+            self.gate.set_query(cancel.clone());
+            let _ = tx.try_send(QueryJob {
+                generation,
+                query,
+                cancel,
+            });
+        }
+    }
+
+    /// Show the state of the index and the results it has now.
+    fn announce(&self) {
+        self.shared
+            .send(UiEvent::GlobalIndexProgress(self.index.status()));
+        self.run_active_query();
+    }
+
+    fn index_worker(&self, jobs: &Receiver<IndexJob>) {
+        loop {
+            // Changes only matter while results are on screen. The rest of the time they
+            // wait for the next opening, so a closed Quick Open costs nothing.
+            let job = if self.active_query.lock().is_some() {
+                jobs.recv_timeout(CHANGE_DELAY)
+            } else {
+                jobs.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            };
+            // Taken before looking at the shutdown flag: a later one cancels this token.
+            let cancel = self.gate.index_token();
+            if self.shared.cancelled() {
+                return;
+            }
+            match job {
+                Ok(first) => {
+                    let rebuild = jobs
+                        .try_iter()
+                        .fold(first.rebuild, |all, job| all | job.rebuild);
+                    if rebuild || !self.open_saved(&cancel) {
+                        self.rebuild(&cancel);
+                    } else {
+                        self.update(&cancel);
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if self.index.status().complete && !self.shared.index_changes.lock().is_empty()
+                    {
+                        self.update(&cancel);
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    /// Serve the saved index, unless this process already has its latest generation.
+    /// Returns `false` if there is nothing usable, so it has to be built.
+    fn open_saved(&self, cancel: &CancelToken) -> bool {
+        let complete = self.index.status().complete;
+        let Some(store) = &self.store else {
+            return complete;
+        };
+        if complete && self.index.is_current(store) {
+            return true;
+        }
+        if !self.index.load(store).is_ok_and(|entries| entries > 0) {
+            return false;
+        }
+        self.announce();
+        if self.index.verify(store, cancel) {
+            return true;
+        }
+        tracing::warn!("the saved global index is damaged; rebuilding it");
+        self.index.clear();
+        false
+    }
+
+    /// Apply what Cajonera knows, then check the directories that were not checked lately.
+    fn update(&self, cancel: &CancelToken) {
+        let changes = std::mem::take(&mut *self.shared.index_changes.lock());
+        if self.index.build_age() > BUILD_AGE {
+            self.rebuild(cancel);
+            return;
+        }
+        let due = [
+            (IndexTier::Hot, HOT_AGE),
+            (IndexTier::Normal, REST_AGE),
+            (IndexTier::Cold, REST_AGE),
+        ]
+        .into_iter()
+        .filter(|(tier, age)| changes.overflowed() || self.index.age(*tier) > *age)
+        .map(|(tier, _)| tier);
+        let due: Vec<IndexTier> = due.collect();
+        if changes.is_empty() && due.is_empty() {
+            return;
+        }
+
+        let update = self.store.as_ref().and_then(IndexStore::begin_update);
+        if let Some(store) = &self.store {
+            // Another Cajonera is saving the index: its result is loaded next time.
+            if update.is_none() {
+                self.shared.index_changes.lock().restore(changes);
+                return;
+            }
+            // It may also have finished since this one was opened. Never save over that.
+            if !self.index.is_current(store) && self.index.load(store).is_err() {
+                self.shared.index_changes.lock().restore(changes);
+                return;
+            }
+        }
+        let roots = self.roots.clone().unwrap_or_else(IndexRoots::discover);
+        let update = update.as_ref();
+        let finish = |result: std::io::Result<bool>, save_times: bool| match result {
+            Ok(changed) => {
+                if changed || save_times {
+                    self.save(&self.index, update);
+                }
+                if changed {
+                    self.announce();
+                }
+                true
+            }
+            Err(error) => {
+                if !cancel.is_cancelled() {
+                    tracing::warn!(%error, "could not refresh the global index");
+                }
+                false
+            }
+        };
+
+        if !changes.is_empty()
+            && !finish(
+                self.index.apply_changes(&changes, &roots, update, cancel),
+                false,
+            )
+        {
+            self.shared.index_changes.lock().restore(changes);
+            return;
+        }
+        for tier in due {
+            let is_long = tier != IndexTier::Hot;
+            if is_long && !self.index.status().indexing {
+                self.index.set_indexing(true);
+                self.shared
+                    .try_send(UiEvent::GlobalIndexProgress(self.index.status()));
+            }
+            // Times of the quick check are not worth a write: it is repeated anyway.
+            if !finish(
+                self.index.refresh_tier(tier, &roots, update, cancel),
+                is_long,
+            ) {
+                break;
+            }
+        }
+        self.index.set_indexing(false);
+        self.shared
+            .send(UiEvent::GlobalIndexProgress(self.index.status()));
+    }
+
+    fn save(&self, index: &GlobalIndex, update: Option<&IndexUpdate>) {
+        if let Some(update) = update
+            && let Err(error) = index.save(update)
+        {
+            tracing::warn!(%error, "could not save the global index");
+        }
+    }
+
+    /// Scan the whole PC. Existing results stay until the new ones are complete.
+    fn rebuild(&self, cancel: &CancelToken) {
+        if cancel.is_cancelled() {
+            return;
+        }
+        // The scan sees everything that happened until now.
+        std::mem::take(&mut *self.shared.index_changes.lock());
+        let roots = self.roots.clone().unwrap_or_else(IndexRoots::discover);
+        // Without the lock, another Cajonera is saving its own index right now, so this one
+        // stays in memory.
+        let update = self.store.as_ref().and_then(IndexStore::begin_update);
+        let update = update.as_ref();
+
+        if self.index.status().indexed_entries > 0 {
+            self.index.set_indexing(true);
+            self.shared
+                .try_send(UiEvent::GlobalIndexProgress(self.index.status()));
+            let staging = GlobalIndex::new();
+            staging.build(&roots, update, cancel, |_| {});
+            if cancel.is_cancelled() {
+                self.index.set_indexing(false);
+                return;
+            }
+            self.save(&staging, update);
+            self.index.replace_from(&staging);
+            self.announce();
+            return;
+        }
+
+        // Nothing to show yet: stream segments live so personal files become searchable in
+        // milliseconds.
+        self.shared
+            .try_send(UiEvent::GlobalIndexProgress(self.index.status()));
+        let last_progress = Mutex::new(None);
+        let last_requery = Mutex::new(None);
+        let due = |last: &Mutex<Option<Instant>>, every: Duration| {
+            let mut last = last.lock();
+            let now = Instant::now();
+            let due = last.is_none_or(|last| now.duration_since(last) >= every);
+            if due {
+                *last = Some(now);
+            }
+            due
+        };
+        self.index.build(&roots, update, cancel, |_count| {
+            if cancel.is_cancelled() {
+                return;
+            }
+            if due(&last_progress, Duration::from_millis(80)) {
+                self.shared
+                    .try_send(UiEvent::GlobalIndexProgress(self.index.status()));
+            }
+            if due(&last_requery, Duration::from_millis(160)) {
+                self.run_active_query();
+            }
         });
+        if !cancel.is_cancelled() {
+            self.save(&self.index, update);
+            self.announce();
+        }
     }
 }

@@ -10,10 +10,13 @@
 //!   system, hidden and dependency folders. Finished segments are searchable at once.
 //! - **Query**: a 64-bit character mask per entry rejects most names without reading them.
 //!   Paths are rebuilt only for path queries and for the best matches.
+//! - **Refresh** ([`refresh`]): directories whose times did not change keep their listing;
+//!   only the segments of the others are replaced.
 //! - **Storage** ([`store`]): one file per segment plus a manifest replaced atomically.
 //!
 //! Browser, GPU, shader and crash caches are never scanned.
 
+mod refresh;
 mod scan;
 mod segment;
 mod store;
@@ -25,19 +28,22 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 
 use crate::ids::CancelToken;
 use crate::model::EntryKind;
 
 use super::matcher::NameMatcher;
 
-use scan::{Tier, normalize_compare_key};
+use refresh::Refresh;
+use scan::{Rules, normalize_compare_key};
 use segment::{Segment, push_name};
+use store::{IndexTimes, unix_now};
 
-pub use scan::IndexRoots;
+pub use refresh::IndexChanges;
+pub use scan::{IndexRoots, Tier};
 pub use store::{IndexStore, IndexUpdate};
 
 /// Default maximum number of ranked results returned per query.
@@ -155,6 +161,15 @@ pub struct GlobalIndex {
     indexed_entries: AtomicU64,
     indexing: AtomicBool,
     complete: AtomicBool,
+    origin: Mutex<Origin>,
+}
+
+/// Where the segments of an index come from.
+#[derive(Clone, Copy, Default)]
+struct Origin {
+    /// The saved generation, or `None` if this index was never saved.
+    id: Option<u64>,
+    times: IndexTimes,
 }
 
 impl GlobalIndex {
@@ -189,6 +204,7 @@ impl GlobalIndex {
     /// refresh keeps serving the previous ones until it is done.
     pub fn replace_from(&self, other: &GlobalIndex) {
         let fresh = other.segments.read().clone();
+        *self.origin.lock() = *other.origin.lock();
         self.set_segments(fresh, true);
         self.set_indexing(false);
     }
@@ -201,14 +217,86 @@ impl GlobalIndex {
 
     /// Serve the index saved in `store`. On error the current contents stay.
     pub fn load(&self, store: &IndexStore) -> io::Result<u64> {
-        let segments = store.load()?;
-        self.set_segments(segments, true);
+        let saved = store.load()?;
+        *self.origin.lock() = Origin {
+            id: Some(saved.id),
+            times: saved.times,
+        };
+        self.set_segments(saved.segments, true);
         Ok(self.indexed_entries.load(Ordering::Relaxed))
     }
 
     /// Make the current contents the saved index.
     pub fn save(&self, update: &IndexUpdate) -> io::Result<()> {
-        update.commit(&self.segments.read().clone())
+        let times = self.origin.lock().times;
+        let id = update.commit(&self.segments.read().clone(), times)?;
+        self.origin.lock().id = Some(id);
+        Ok(())
+    }
+
+    /// Whether `store` still holds the generation served here, and not one that another
+    /// process saved later. An index that was never saved has nothing to compare.
+    pub fn is_current(&self, store: &IndexStore) -> bool {
+        let id = self.origin.lock().id;
+        id.is_none() || id == store.current_id()
+    }
+
+    /// Time since the directories of `tier` were last compared with the disk.
+    pub fn age(&self, tier: Tier) -> Duration {
+        since(self.origin.lock().times.checked[tier as usize])
+    }
+
+    /// Time since the last full scan.
+    pub fn build_age(&self) -> Duration {
+        since(self.origin.lock().times.built)
+    }
+
+    /// Compare every directory of `tier` with the disk and replace only the segments that
+    /// changed. Returns whether any did. An error, which includes a cancellation, leaves
+    /// the index as it was.
+    pub fn refresh_tier(
+        &self,
+        tier: Tier,
+        roots: &IndexRoots,
+        update: Option<&IndexUpdate>,
+        cancel: &CancelToken,
+    ) -> io::Result<bool> {
+        let started = unix_now();
+        let starts = roots.items().filter(|root| root.tier == tier).collect();
+        let changed = self.refresh(roots, update, cancel, |refresh| refresh.tier(tier, starts))?;
+        self.origin.lock().times.checked[tier as usize] = started;
+        Ok(changed)
+    }
+
+    /// Bring the places in `changes` up to date, like [`Self::refresh_tier`].
+    pub fn apply_changes(
+        &self,
+        changes: &IndexChanges,
+        roots: &IndexRoots,
+        update: Option<&IndexUpdate>,
+        cancel: &CancelToken,
+    ) -> io::Result<bool> {
+        self.refresh(roots, update, cancel, |refresh| refresh.changes(changes))
+    }
+
+    fn refresh(
+        &self,
+        roots: &IndexRoots,
+        update: Option<&IndexUpdate>,
+        cancel: &CancelToken,
+        run: impl FnOnce(&mut Refresh) -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        let mut refresh = Refresh {
+            segments: self.segments.read().clone(),
+            rules: Rules::new(roots),
+            update,
+            cancel,
+        };
+        let changed = run(&mut refresh)?;
+        if changed {
+            self.set_segments(refresh.segments, true);
+        }
+        Ok(changed)
     }
 
     /// Read every saved segment once and compare its checksum. Damaged names never panic,
@@ -224,14 +312,23 @@ impl GlobalIndex {
     /// Cooperative cancellation via `cancel`.
     pub fn build(
         &self,
-        roots: IndexRoots,
+        roots: &IndexRoots,
         update: Option<&IndexUpdate>,
         cancel: &CancelToken,
         on_progress: impl Fn(u64) + Send + Sync,
     ) {
         self.clear();
         self.set_indexing(true);
-        scan::scan(roots, cancel, &|bytes| {
+        let now = unix_now();
+        *self.origin.lock() = Origin {
+            id: None,
+            times: IndexTimes {
+                built: now,
+                checked: [now; 3],
+            },
+        };
+        let rules = Rules::new(roots);
+        scan::scan(roots.items().collect(), &rules, cancel, &|bytes| {
             let segment = match update {
                 Some(update) => update.write(bytes),
                 None => Segment::from_memory(bytes),
@@ -364,6 +461,13 @@ impl GlobalIndex {
         });
         result(hits, total_matches)
     }
+}
+
+/// Time since `seconds` after the Unix epoch, or forever if the clock went back.
+fn since(seconds: u64) -> Duration {
+    unix_now()
+        .checked_sub(seconds)
+        .map_or(Duration::MAX, Duration::from_secs)
 }
 
 /// One query as every segment runs it.
@@ -608,7 +712,7 @@ mod tests {
     fn save_index(root: &Path, store: &IndexStore) -> GlobalIndex {
         let index = GlobalIndex::new();
         let update = store.begin_update().unwrap();
-        index.build(roots(root), Some(&update), &CancelToken::default(), |_| {});
+        index.build(&roots(root), Some(&update), &CancelToken::default(), |_| {});
         index.save(&update).unwrap();
         index
     }
@@ -634,9 +738,7 @@ mod tests {
         let store = IndexStore::new(&dir);
         let index = GlobalIndex::new();
         assert!(index.load(&store).is_err());
-        assert!(store.age().is_none());
         drop(save_index(&root, &store));
-        assert!(store.age().unwrap().as_secs() < 60);
 
         index.load(&store).unwrap();
         assert!(index.verify(&store, &CancelToken::default()));
@@ -662,7 +764,7 @@ mod tests {
 
         // A valid segment of another generation does not belong to this manifest.
         let mut other = segment::SegmentBuilder::default();
-        other.begin(&root, 0, Tier::Hot).unwrap();
+        other.begin(&root, 0, Tier::Hot, segment::UNKNOWN).unwrap();
         overwrite(&file, &other.finish());
         assert!(index.load(&store).is_err());
         std::fs::remove_file(&file).unwrap();
@@ -674,7 +776,7 @@ mod tests {
         let text = std::fs::read_to_string(&manifest).unwrap();
         for bad in [
             text[..text.len() / 2].to_owned(),
-            text.replace("\"version\":1", "\"version\":999"),
+            text.replace("\"version\":2", "\"version\":999"),
             text.replace("seg-", "../seg-"),
         ] {
             std::fs::write(&manifest, bad).unwrap();
@@ -709,7 +811,7 @@ mod tests {
         reader.load(&store).unwrap();
         let staging = GlobalIndex::new();
         let cancel = CancelToken::default();
-        staging.build(roots(&root), Some(&update), &cancel, |_| {});
+        staging.build(&roots(&root), Some(&update), &cancel, |_| {});
         assert_eq!(search(&index, "budget-202"), ["budget-2026.pdf"]);
         staging.save(&update).unwrap();
         index.replace_from(&staging);
@@ -726,7 +828,7 @@ mod tests {
         // An update that never finishes leaves the saved index as it was.
         let update = store.begin_update().unwrap();
         let abandoned = GlobalIndex::new();
-        abandoned.build(roots(&root), Some(&update), &cancel, |_| {});
+        abandoned.build(&roots(&root), Some(&update), &cancel, |_| {});
         assert!(segment_files(&dir).len() > second.len());
         drop((abandoned, update));
         assert_eq!(segment_files(&dir), second);

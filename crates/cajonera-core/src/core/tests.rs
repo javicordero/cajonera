@@ -961,83 +961,137 @@ fn start_indexing(root: &Path, cache: &Path) -> CoreHandle {
     })
 }
 
-/// Wait until the PC index is up to date.
-fn index_ready(core: &CoreHandle) {
-    let events = collect_until(
-        &core.events,
-        TIMEOUT,
-        |event| matches!(event, UiEvent::GlobalIndexProgress(s) if s.complete && !s.indexing),
-    );
-    assert!(
-        matches!(events.last(), Some(UiEvent::GlobalIndexProgress(s)) if s.complete),
-        "no finished index: {events:?}"
-    );
-}
-
-/// The names that the PC index has for `text`.
-fn search_index(core: &CoreHandle, generation: u64, text: &str) -> Vec<String> {
-    let generation = Generation(generation);
-    let query = crate::search::GlobalSearchQuery {
-        text: text.to_owned(),
-        ..Default::default()
-    };
-    core.commands
-        .send(Command::GlobalSearch { generation, query })
-        .unwrap();
-    let events = collect_until(
-        &core.events,
-        TIMEOUT,
-        |event| matches!(event, UiEvent::GlobalSearchResults { generation: g, .. } if *g == generation),
-    );
-    match events.last() {
-        Some(UiEvent::GlobalSearchResults { result, .. }) => {
-            let name = |hit: &crate::search::GlobalHit| hit.name.to_string_lossy().into_owned();
-            let mut names: Vec<String> = result.hits.iter().map(name).collect();
-            names.sort();
-            names
+/// Search the PC index until it has exactly `expected` names for `text`: it follows changes
+/// in the background.
+fn index_has(core: &CoreHandle, text: &str, expected: &[&str]) {
+    let deadline = Instant::now() + TIMEOUT;
+    for generation in 1.. {
+        let generation = Generation(generation);
+        let query = crate::search::GlobalSearchQuery {
+            text: text.to_owned(),
+            ..Default::default()
+        };
+        core.commands
+            .send(Command::GlobalSearch { generation, query })
+            .unwrap();
+        let events = collect_until(
+            &core.events,
+            TIMEOUT,
+            |event| matches!(event, UiEvent::GlobalSearchResults { generation: g, .. } if *g == generation),
+        );
+        let Some(UiEvent::GlobalSearchResults { result, .. }) = events.last() else {
+            panic!("no results: {events:?}");
+        };
+        let name = |hit: &crate::search::GlobalHit| hit.name.to_string_lossy().into_owned();
+        let mut names: Vec<String> = result.hits.iter().map(name).collect();
+        names.sort();
+        if names == expected {
+            return;
         }
-        _ => panic!("no results: {events:?}"),
+        assert!(Instant::now() < deadline, "{text}: {names:?}");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
+fn open_index(core: &CoreHandle, force_rebuild: bool) {
+    core.commands
+        .send(Command::EnsureGlobalIndex { force_rebuild })
+        .unwrap();
+}
+
+fn index_files(cache: &Path) -> Vec<std::path::PathBuf> {
+    let entries = fs::read_dir(cache).unwrap().flatten();
+    entries
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "bin"))
+        .collect()
+}
+
 #[test]
-fn global_index_is_saved_reopened_and_rebuilt_on_request() {
+fn global_index_is_saved_reopened_and_rebuilt() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (root, cache) = (dir.path().join("files"), dir.path().join("index"));
     fs::create_dir(&root).unwrap();
     fs::write(root.join("report-1.txt"), b"").unwrap();
-    let ensure = |core: &CoreHandle, force_rebuild| {
-        core.commands
-            .send(Command::EnsureGlobalIndex { force_rebuild })
-            .unwrap();
-        index_ready(core);
-    };
 
     let core = start_indexing(&root, &cache);
-    ensure(&core, false);
-    assert_eq!(search_index(&core, 1, "report"), ["report-1.txt"]);
+    assert!(!cache.exists(), "nothing is indexed before it is needed");
+    open_index(&core, false);
+    index_has(&core, "report", &["report-1.txt"]);
     drop(core);
+    let saved = index_files(&cache);
+    assert_eq!(saved.len(), 1);
 
     let core = start_indexing(&root, &cache);
-    ensure(&core, false);
-    assert_eq!(search_index(&core, 1, "report"), ["report-1.txt"]);
+    open_index(&core, false);
+    index_has(&core, "report", &["report-1.txt"]);
     fs::write(root.join("report-2.txt"), b"").unwrap();
-    ensure(&core, true);
-    assert_eq!(
-        search_index(&core, 2, "report"),
-        ["report-1.txt", "report-2.txt"]
-    );
+    open_index(&core, true);
+    index_has(&core, "report", &["report-1.txt", "report-2.txt"]);
     drop(core);
+    let rebuilt = index_files(&cache);
+    // Windows keeps the old file until the next update if a query was still reading it.
+    assert!(rebuilt.iter().any(|file| !saved.contains(file)));
 
     // Damage every segment: the index must come back complete.
-    for entry in fs::read_dir(&cache).unwrap().flatten() {
-        if entry.path().extension().is_some_and(|ext| ext == "bin") {
-            let bytes = fs::read(entry.path()).unwrap();
-            fs::remove_file(entry.path()).unwrap();
-            fs::write(entry.path(), &bytes[..bytes.len() - 1]).unwrap();
-        }
+    for file in rebuilt {
+        let bytes = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
     }
     let core = start_indexing(&root, &cache);
-    ensure(&core, false);
-    assert_eq!(search_index(&core, 1, "report").len(), 2);
+    open_index(&core, false);
+    index_has(&core, "report", &["report-1.txt", "report-2.txt"]);
+}
+
+#[test]
+fn global_index_follows_changes_without_a_rebuild() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (root, cache) = (dir.path().join("files"), dir.path().join("index"));
+    fs::create_dir_all(root.join("inbox")).unwrap();
+    fs::create_dir_all(root.join("archive")).unwrap();
+    fs::write(root.join("inbox/report-1.txt"), b"").unwrap();
+    let core = start_indexing(&root, &cache);
+    open_index(&core, false);
+    index_has(&core, "report", &["report-1.txt"]);
+
+    // An operation in folders that nothing watches.
+    core.commands
+        .send(Command::FsOp {
+            id: OpId(1),
+            request: FsOpRequest {
+                sources: vec![root.join("inbox")],
+                destination: Destination::IntoDir(root.join("archive")),
+                kind: OpKind::Move,
+                options: OpOptions::default(),
+            },
+        })
+        .unwrap();
+    index_has(&core, "archive/inbox/report", &["report-1.txt"]);
+    index_has(&core, "files/inbox", &[]);
+
+    // Another program, in a folder on screen.
+    core.commands
+        .send(Command::WatchDir {
+            pane: PaneId(1),
+            path: root.join("archive/inbox"),
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    fs::write(root.join("archive/inbox/report-2.txt"), b"").unwrap();
+    index_has(&core, "report", &["report-1.txt", "report-2.txt"]);
+    drop(core);
+
+    // Changes made while Cajonera was closed, in a saved index checked long ago.
+    fs::remove_file(root.join("archive/inbox/report-1.txt")).unwrap();
+    fs::create_dir_all(root.join("new/folder")).unwrap();
+    fs::write(root.join("new/folder/report-3.txt"), b"").unwrap();
+    let manifest = cache.join("manifest.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["times"]["checked"] = serde_json::json!([1, 1, 1]);
+    fs::write(&manifest, json.to_string()).unwrap();
+    let core = start_indexing(&root, &cache);
+    open_index(&core, false);
+    index_has(&core, "report", &["report-2.txt", "report-3.txt"]);
 }

@@ -21,7 +21,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cajonera_mmap::FileMap;
 use serde::{Deserialize, Serialize};
@@ -39,8 +39,9 @@ const OLD_CACHES: [&str; 2] = ["global-index.v1.bin", "global-index.v1.bin.tmp"]
 #[derive(Serialize, Deserialize)]
 struct Manifest {
     version: u32,
-    /// Seconds since the Unix epoch when the scan behind this index ended.
-    refreshed: u64,
+    /// Tells this generation from any other.
+    id: u64,
+    times: IndexTimes,
     segments: Vec<SavedSegment>,
 }
 
@@ -51,7 +52,29 @@ struct SavedSegment {
     sum: u64,
 }
 
-const MANIFEST_VERSION: u32 = 1;
+const MANIFEST_VERSION: u32 = 2;
+
+/// When the index last matched the disk, in seconds since the Unix epoch.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub(super) struct IndexTimes {
+    /// Start of the last full scan.
+    pub built: u64,
+    /// Start of the last check of each [`super::Tier`].
+    pub checked: [u64; 3],
+}
+
+pub(super) fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_secs())
+}
+
+/// A saved generation, opened.
+pub(super) struct Saved {
+    pub id: u64,
+    pub times: IndexTimes,
+    pub segments: Vec<Arc<Segment>>,
+}
 
 /// The directory of a saved index.
 pub struct IndexStore {
@@ -63,11 +86,9 @@ impl IndexStore {
         Self { dir: dir.into() }
     }
 
-    /// Time since the saved index was built. `None` without a readable one, or if the
-    /// clock went back.
-    pub fn age(&self) -> Option<Duration> {
-        let refreshed = UNIX_EPOCH + Duration::from_secs(self.manifest().ok()?.refreshed);
-        SystemTime::now().duration_since(refreshed).ok()
+    /// The generation on disk now, if there is a readable one.
+    pub(super) fn current_id(&self) -> Option<u64> {
+        self.manifest().ok().map(|manifest| manifest.id)
     }
 
     fn manifest(&self) -> io::Result<Manifest> {
@@ -81,19 +102,26 @@ impl IndexStore {
     }
 
     /// Open every segment of the current generation, or none of them.
-    pub(super) fn load(&self) -> io::Result<Vec<Arc<Segment>>> {
+    pub(super) fn load(&self) -> io::Result<Saved> {
         let mut attempts = 3;
         loop {
             attempts -= 1;
             let map_files = can_map(&self.dir);
-            let saved = self.manifest()?.segments;
-            let opened = crate::batch::filter_map(&saved, |_, saved| {
+            let manifest = self.manifest()?;
+            let opened = crate::batch::filter_map(&manifest.segments, |_, saved| {
                 Some(self.open_segment(saved, map_files))
             });
-            match opened.into_iter().collect() {
+            match opened.into_iter().collect::<io::Result<_>>() {
                 // Another process replaced the generation between the two reads.
                 Err(error) if error.kind() == io::ErrorKind::NotFound && attempts > 0 => {}
-                result => return result,
+                Err(error) => return Err(error),
+                Ok(segments) => {
+                    return Ok(Saved {
+                        id: manifest.id,
+                        times: manifest.times,
+                        segments,
+                    });
+                }
             }
         }
     }
@@ -155,6 +183,7 @@ impl IndexStore {
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |t| t.as_nanos() as u64),
                 written: AtomicU64::new(0),
+                commits: AtomicU64::new(0),
                 failed: AtomicBool::new(false),
                 _lock: lock?,
             }),
@@ -172,9 +201,10 @@ impl IndexStore {
 pub struct IndexUpdate {
     dir: PathBuf,
     map_files: bool,
-    /// Together with `written`, makes segment names unique across processes.
+    /// Nanoseconds since the Unix epoch. Makes segment names and generation ids unique.
     started: u64,
     written: AtomicU64,
+    commits: AtomicU64,
     failed: AtomicBool,
     _lock: File,
 }
@@ -203,8 +233,8 @@ impl IndexUpdate {
         Ok(segment)
     }
 
-    /// Make `segments` the saved index.
-    pub(super) fn commit(&self, segments: &[Arc<Segment>]) -> io::Result<()> {
+    /// Make `segments` the saved index. Returns the id of the new generation.
+    pub(super) fn commit(&self, segments: &[Arc<Segment>], times: IndexTimes) -> io::Result<u64> {
         let saved = segments
             .iter()
             .map(|segment| {
@@ -216,16 +246,17 @@ impl IndexUpdate {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| io::Error::other("part of the global index is only in memory"));
+        let id = self.started + self.commits.fetch_add(1, Ordering::Relaxed);
         let manifest = saved.map(|segments| Manifest {
             version: MANIFEST_VERSION,
-            refreshed: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |t| t.as_secs()),
+            id,
+            times,
             segments,
         });
         // Segments are not flushed one by one: after a power loss, their checksums tell
         // whether they reached the disk.
-        atomic_write(&self.dir.join(MANIFEST), &serde_json::to_vec(&manifest?)?)
+        atomic_write(&self.dir.join(MANIFEST), &serde_json::to_vec(&manifest?)?)?;
+        Ok(id)
     }
 
     /// Delete the segments the manifest does not name, and the cache of old versions.

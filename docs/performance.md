@@ -62,6 +62,25 @@ a cold file cache, a hard disk, Linux and macOS.
     cargo run --release -p cajonera-core --example global_search_bench -- build <cache>
     cargo run --release -p cajonera-core --example global_search_bench -- warm <cache>
 
+### Refreshing it
+
+Same machine, day and method, with 4.2 million entries. Before, a saved index
+older than 180 s was replaced by a full scan (10-11 s, about 150 MiB written).
+
+| | time | segments written |
+|---|---|---|
+| check of the personal folders | 209-263 ms | 0 of 88 |
+| check of the other tiers of the home folder and drives | 62-74 ms | 0 of 88 |
+| check of system, hidden and dependency folders | 5.1-6.2 s | 6 of 88 (14 MiB) |
+| one new file that Cajonera knows about | 33 ms | 1 of 88 (1.2 MiB) |
+
+Private memory after all of it was 5.3 MiB, with a peak of 29.5 MiB. The
+folders that changed between checks were those of whatever else was running.
+Saving a stamp per directory adds about 5 MiB on disk. The machine was in use,
+so times vary between runs.
+
+    cargo run --release -p cajonera-core --example global_search_bench -- refresh <cache>
+
 ## 0.5.4 startup investigation and core pool check (2026-12-25)
 
 Same Windows development machine (Ryzen 7 7800X3D, RTX 4080 SUPER, Windows 11),

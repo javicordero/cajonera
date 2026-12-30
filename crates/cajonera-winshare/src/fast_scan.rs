@@ -9,11 +9,12 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{FILETIME, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT,
     FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW,
-    FindNextFileW, WIN32_FIND_DATAW,
+    FindNextFileW, GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA,
+    WIN32_FIND_DATAW,
 };
 use windows::core::PCWSTR;
 
@@ -55,12 +56,16 @@ impl Drop for FindGuard {
 ///
 /// The callback receives `(utf8_name, entry_flags)` and returns `false` to stop
 /// early (e.g., on cancellation). Dots (`.` and `..`) are always skipped.
+///
+/// Returns the times of `dir` itself as they were when the enumeration started, which come
+/// for free with its `.` entry. A drive root has none.
 pub fn read_dir_fast(
     dir: &Path,
     scratch: &mut ScanScratch,
     mut on_entry: impl FnMut(&str, FastEntry) -> bool,
-) -> io::Result<()> {
+) -> io::Result<Option<DirTimes>> {
     build_search_pattern(dir, &mut scratch.wide_pattern);
+    let mut own_times = None;
 
     let mut data = WIN32_FIND_DATAW::default();
     // SAFETY: `scratch.wide_pattern` is NUL-terminated UTF-16 and `data` is valid writable memory.
@@ -74,7 +79,7 @@ pub fn read_dir_fast(
             FIND_FIRST_EX_LARGE_FETCH,
         )
     }
-    .map_err(io::Error::from)?;
+    .map_err(win32_error)?;
 
     let _guard = FindGuard(handle);
 
@@ -86,6 +91,15 @@ pub fn read_dir_fast(
         // Skip "." and ".." without UTF-8 decoding.
         let is_dots = (len == 1 && slice[0] == b'.' as u16)
             || (len == 2 && slice[0] == b'.' as u16 && slice[1] == b'.' as u16);
+
+        if is_dots && len == 1 {
+            own_times = Some(DirTimes {
+                is_dir: true,
+                is_symlink: data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0,
+                created: file_time(data.ftCreationTime),
+                written: file_time(data.ftLastWriteTime),
+            });
+        }
 
         if !is_dots && len > 0 {
             scratch.utf8_name.clear();
@@ -109,7 +123,54 @@ pub fn read_dir_fast(
         }
     }
 
-    Ok(())
+    Ok(own_times)
+}
+
+/// `io::Error` does not look inside an `HRESULT`, so a missing folder would have no kind.
+fn win32_error(error: windows::core::Error) -> io::Error {
+    const FACILITY_WIN32: i32 = 0x8007_0000_u32 as i32;
+    match error.code().0 {
+        code if code & !0xffff == FACILITY_WIN32 => io::Error::from_raw_os_error(code & 0xffff),
+        _ => error.into(),
+    }
+}
+
+fn file_time(time: FILETIME) -> u64 {
+    u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)
+}
+
+/// What tells one state of a directory from another, read without opening a handle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DirTimes {
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    /// In 100 ns units since 1601, like every Windows file time.
+    pub created: u64,
+    pub written: u64,
+}
+
+pub fn dir_times(dir: &Path, scratch: &mut ScanScratch) -> io::Result<DirTimes> {
+    build_search_pattern(dir, &mut scratch.wide_pattern);
+    // Drop the `*`; a root keeps the separator it needs, and any other folder may have it.
+    let end = scratch.wide_pattern.len() - 2;
+    scratch.wide_pattern[end] = 0;
+    let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
+    // SAFETY: `scratch.wide_pattern` is NUL-terminated UTF-16 and `data` is writable memory
+    // of the type that `GetFileExInfoStandard` asks for.
+    unsafe {
+        GetFileAttributesExW(
+            PCWSTR(scratch.wide_pattern.as_ptr()),
+            GetFileExInfoStandard,
+            (&raw mut data).cast(),
+        )
+    }
+    .map_err(win32_error)?;
+    Ok(DirTimes {
+        is_dir: data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
+        is_symlink: data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0,
+        created: file_time(data.ftCreationTime),
+        written: file_time(data.ftLastWriteTime),
+    })
 }
 
 /// Build `\\?\<dir>\*` (or `<dir>\*` if already verbatim/UNC) into `out`.
@@ -164,11 +225,21 @@ mod tests {
 
         let mut scratch = ScanScratch::new();
         let mut names = Vec::new();
-        read_dir_fast(&base, &mut scratch, |name, entry| {
+        let own = read_dir_fast(&base, &mut scratch, |name, entry| {
             names.push((name.to_owned(), entry.is_dir));
             true
         })
         .unwrap();
+
+        let times = dir_times(&base, &mut scratch).unwrap();
+        assert_eq!(own, Some(times));
+        assert!(times.is_dir && !times.is_symlink && times.written >= times.created);
+        assert!(!dir_times(&base.join("alpha.txt"), &mut scratch).is_ok_and(|t| t.is_dir));
+        let missing = dir_times(&base.join("missing"), &mut scratch).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        let missing = read_dir_fast(&base.join("missing/dir"), &mut scratch, |_, _| true);
+        assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert!(dir_times(Path::new("C:\\"), &mut scratch).unwrap().is_dir);
 
         names.sort();
         assert_eq!(
