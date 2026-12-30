@@ -28,7 +28,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection, mouse buttons 8/9 (Back/Forward) navigate the pane under the pointer, or the active pane outside any pane.
 - Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh. On a focused command bar button they open its own menu instead: remove, show text, customize.
 - Context menu search: typing filters the file and folder-background menus, `Ctrl+P` pins the selected entry and `Alt+↑/↓` moves a pinned one (§4.1).
-- Tag panel (status bar button, reached with `Tab`; no chord of its own): typing filters, `↑/↓` move, `Enter` puts or takes off the highlighted tag or creates the one typed, `Escape` closes it and returns to the files.
+- Tag panel: `Ctrl+Shift+T` (`⌘⇧T` on macOS) opens it on the selection and closes it. Typing filters, `↑/↓` move, `Enter` puts or takes off the highlighted tag or creates the one typed, `Escape` closes it and returns to the files. `Tab` goes from the field to the colors of a new tag, where the arrows, `Home` and `End` choose and `Enter` creates, and then to the switch for the names.
 - Toolbar overflow menu: switch Details/List/Icons, toggle hidden files, and open/close the split.
 
 **Not wired yet**
@@ -131,6 +131,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Paste | `Ctrl+V` | context menu | `p` | v1 | Into the current directory. |
 | Duplicate | `Ctrl+D` | context menu | — | v1 | |
 | Add to drawer | `Ctrl+Alt+B` | context menu, drag to the bottom | — | v1 | With nothing selected, focuses the drawer. |
+| Tag the selection | `Ctrl+Shift+T` | status bar, command palette | — | v1 | Opens the tag panel. With nothing selected, or where nothing takes tags, it says so. |
 | New folder | `Ctrl+Shift+N` | context menu | `:mkdir` | v1 | Inline editor. |
 | New file | `Ctrl+Alt+N` | context menu | `:touch` | v1 | Inline editor, 0 bytes. |
 | Select all | `Ctrl+A` | — | `V` | fixed | In a text field it selects text instead. |

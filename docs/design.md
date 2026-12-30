@@ -433,7 +433,7 @@ Grid container padding 12, gap 4, cell padding 5. Grid names use two 12/16 lines
 | Context menu | 240–320 wide | Padding 4, item 28. |
 | Search across the PC, command palette | 760x580, less in a small window | Centered horizontally near the top, over a scrim. Search field on top, key hints at the foot. Palette rows 34. |
 | Task center popover | 360 wide, max 420 high | Anchored above the status bar, right. |
-| Tag panel | 260 wide, list max 238 high | Anchored above its status bar button, aligned to its right edge. Field 30, rows 28 with the tag icon 16 in its color and `✓` or `–` at the end. The highlighted row uses `selection` and a focus outline. |
+| Tag panel | 260 wide, list max 238 high | Anchored above its status bar button, aligned to its right edge. Field 30, rows 28 with the tag icon 16 in its color and `✓` or `–` at the end. The highlighted row uses `selection` and a focus outline. While a tag can be created, a row 24 high under the list has the 12 palette colors, circles of 12 in cells of 18, the chosen one with a 1.5 ring in `text.primary`. At the foot, under a hairline, the switch for the names, 28 high. |
 | Toast | Fits its text, max 360 wide | Bottom-right, 16 margin, gap 8, max 3. |
 | Tooltip | max 320 wide | 12/16, padding 6 8. |
 | Sidebar peek | 280 wide | Overlay with scrim at 40%. |
@@ -801,6 +801,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 
 **List row** (single line): 22/26/30 high, padding 0 10, icon 20, gap 8, name 13/18 flex, meta 12/16 `text.muted` right (size · modified), separators none.
 **Details row**: 24/28/32 high, cell padding 0 10, icon 20, name 13/18, other cells 12/16 mono for size/date, `text.secondary`.
+**Tags** at the end of the name: dots of 8 in the tag color. With names on, pills up to 18 high and 120 wide, the tag color at 14% with a 1px border at 40%, dot 8 and name 11/14 500 `text.primary`. They shrink before the file name does, down to 18 wide, which is the dot. In Icons, the corner badge (`surface.overlay` at 85%) gets the name of the first tag.
 
 | State | Spec |
 |---|---|
