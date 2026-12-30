@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'rust-toolchain'
@@ -115,6 +116,14 @@ jobs:
               rustup target add "${{ matrix.target }}"
             fi
           fi
+      - if: steps.guard.outputs.proceed == 'true'
+        name: Add the release profile to the cache key
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=python3
+          if ! command -v python3 >/dev/null 2>&1; then PY=python; fi
+          "$PY" .github/scripts/release_pipeline.py profile-key
       - id: rust-cache
         if: steps.guard.outputs.proceed == 'true'
         uses: Swatinem/rust-cache@v2

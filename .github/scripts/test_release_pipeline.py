@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -132,6 +133,77 @@ class TestToolchainChange(unittest.TestCase):
         old = '[toolchain]\nchannel = "1.99.1"\n'
         new = '[toolchain]\nchannel = "1.100.1"\n'
         self.assertTrue(rp.toolchain_changed("rust-toolchain.toml", old, new))
+
+
+class TestReleaseProfileChange(unittest.TestCase):
+    OLD = '[workspace.package]\nversion = "1.0.0"\n\n[profile.release]\nstrip = true\n'
+
+    def test_version_dev_profile_and_comments_ignored(self):
+        new = self.OLD.replace("1.0.0", "1.0.1") + "# note\n[profile.dev]\ndebug = false\n"
+        self.assertFalse(rp.release_profile_changed(self.OLD, new))
+
+    def test_release_and_package_override_changes_trigger_warm(self):
+        self.assertTrue(rp.release_profile_changed(self.OLD, self.OLD + 'lto = "thin"\n'))
+        override = self.OLD + '[profile.release.package.app]\nopt-level = "s"\n'
+        self.assertTrue(rp.release_profile_changed(self.OLD, override))
+
+    def test_missing_manifest_fails_safe_to_warm(self):
+        self.assertTrue(rp.release_profile_changed(None, self.OLD))
+
+    def test_profile_key_follows_only_the_release_profile(self):
+        def key(manifest: str) -> str:
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "Cargo.toml").write_bytes(manifest.encode("utf-8"))
+                env_file = Path(tmp) / "env"
+                subprocess.check_output(
+                    [sys.executable, str(SCRIPT_PATH), "profile-key"],
+                    cwd=tmp, env={**os.environ, "GITHUB_ENV": str(env_file)},
+                )
+                return env_file.read_text(encoding="utf-8").strip()
+
+        base = key(self.OLD)
+        self.assertRegex(base, r"^RUST_CACHE_RELEASE_PROFILE=[0-9a-f]{16}$")
+        # Windows checkouts and version bumps keep the key.
+        self.assertEqual(base, key(self.OLD.replace("\n", "\r\n").replace("1.0.0", "1.0.1")))
+        self.assertNotEqual(base, key(self.OLD + 'lto = "thin"\n'))
+
+    def test_every_release_cache_user_exports_the_profile_key(self):
+        workflows = SCRIPT_PATH.parent.parent / "workflows"
+        for name in ("release-cache.yml", "release.yml", "macos-package.yml"):
+            text = (workflows / name).read_text(encoding="utf-8")
+            self.assertEqual(text.count("rust-cache@"), 1, name)
+            self.assertIn("release_pipeline.py profile-key", text[: text.index("rust-cache@")], name)
+
+    def test_detect_warm_reads_the_pushed_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args: str) -> str:
+                identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+                return subprocess.check_output(["git", *identity, *args], cwd=repo, text=True).strip()
+
+            def commit(manifest: str, lock: str) -> str:
+                (repo / "Cargo.toml").write_text(manifest, encoding="utf-8")
+                (repo / "Cargo.lock").write_text(lock, encoding="utf-8")
+                git("add", "Cargo.toml", "Cargo.lock")
+                git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "test")
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q")
+            bumped_lock = BASE_LOCK.replace('version = "1.0.0"', 'version = "1.0.1"').replace(
+                '"core 1.0.0"', '"core 1.0.1"'
+            )
+            bumped = self.OLD.replace("1.0.0", "1.0.1")
+            base = commit(self.OLD, BASE_LOCK)
+            version_only = commit(bumped, bumped_lock)
+            profile = commit(bumped + 'lto = "thin"\n', bumped_lock)
+
+            self.assertEqual(rp.detect_warm("push", base, version_only, repo)[:2], (False, "local-version-only"))
+            self.assertEqual(
+                rp.detect_warm("push", version_only, profile, repo)[:2], (True, "release-profile-changed")
+            )
+            # One push carrying both still warms.
+            self.assertEqual(rp.detect_warm("push", base, profile, repo)[:2], (True, "release-profile-changed"))
 
 
 class TestReleaseMetrics(unittest.TestCase):
