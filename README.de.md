@@ -255,18 +255,33 @@ Sag mir, wie ich es öffne oder was fehlt.
 
 ## Leistung
 
-Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, und die Ansichten zeichnen nur, was sichtbar ist.
+Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, die Ansichten zeichnen nur das Sichtbare, und Caches sowie Hilfsprozesse geben Speicher im Leerlauf frei.
 
-**Windows 11 · Desktop-PC · Ryzen 7 7800X3D · RTX 4080 SUPER**
+**Start, Speicher und Suche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe-SSD
 
 | Messwert | Ergebnis |
 | :--- | ---: |
 | Erstes Bild (Median, 6 Starts) | **0,23 s** |
-| Speicher im Leerlauf | **115 MiB** |
-| Speicher mit 10.000 Einträgen | **121 MiB** |
+| Speicher beim Start (2 gleichzeitige Prozesse, privater WS) | **117,7 MiB** (~59 MiB je Prozess) |
+| Scrollen durch 600 Fotos (Spitze → Leerlauf, privater WS) | **102 MiB** → **68,4 MiB** |
+| Ordner mit 50.000 Einträgen (privater WS) | **100 MiB** |
+| Globale Suche `Ctrl+P` (4,26 Mio. Einträge, warm / nach Freigabe) | **7,4 ms** / **20,3 ms** |
 | CPU im Leerlauf | **0,1 %** eines Kerns |
 
-Das sind Demoszenen, keine echten Ordner, auf einem schnellen Rechner: Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und Details](docs/performance.md).
+Der PC-Suchindex lädt bei Bedarf und gibt seine Segmente 10 s nach dem Schließen von `Ctrl+P` wieder frei, unsichtbare Miniaturansichten sind beim Scrollen auf 16 MiB begrenzt und werden im Leerlauf freigegeben, und Vorschauprozesse starten nur bei Bedarf.
+
+**Massenoperationen und große Ordner** · Windows 11 x64 · Microsoft Defender · warmer Cache
+
+| Vorgang | Cajonera | Vergleich |
+| :--- | ---: | :--- |
+| 20.011 Dateien (154 MB) in anderen Ordner kopieren | **3,79 s** | Arke 0.14: 7,1 s · Windows-Explorer: 41,6 s |
+| Ordner mit 20.011 Dateien in den Papierkorb verschieben | **0,24 s** | Arke 0.14: 0,1 s · Windows-Explorer: 1,5 s |
+| Ordner mit 20.011 Dateien dauerhaft löschen (`Shift+Entf`) | **0,96 s** | Arke 0.14: 1,1 s · Windows-Explorer: 9,1 s |
+| 20.000 leere Dateien auf demselben Laufwerk verschieben | **4,17 s** | Arke 0.14: 7,0 s · Windows-Explorer: 19,9 s |
+| 10.019 Dateien aus einer ZIP-Datei entpacken | **5,45 s** | Arke 0.14: 20,8 s · Windows-Explorer: 27,7 s |
+| 100.000 Dateien auflisten und sortieren (gleicher PC & Ordner) | **69,9 ms** | Arke 0.15.2 (`--bench list`): 150,8 ms |
+
+Auflisten und Sortieren von 100.000 Dateien wurden direkt auf demselben PC gemessen (`65,4 ms` + `4,5 ms` gegenüber `68,9 ms` + `81,9 ms`); die übrigen Vergleichswerte für Arke und den Windows-Explorer stammen aus Arkes veröffentlichter Benchmark-Tabelle unter Windows 11 mit Microsoft Defender. Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und Details](docs/performance.md).
 
 ## My PC, My Software
 
