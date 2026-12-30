@@ -1119,6 +1119,7 @@
   "tags.panel.no_selection": "ファイルやフォルダーを選択するとタグを付けられます",
   "tags.panel.unavailable": "ここの項目にはタグを付けられません",
   "tags.panel.partial": "選択した{{total}}項目中{{count}}項目",
+  "tags.show_names": "ファイルにタグ名を表示",
   "settings.tab.tags": "タグ",
   "settings.tags.sidebar_group": "サイドバー",
   "settings.tags.show_in_sidebar": "サイドバーにタグセクションを表示",

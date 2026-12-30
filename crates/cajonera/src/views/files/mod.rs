@@ -565,6 +565,14 @@ impl std::fmt::Debug for FilesState {
 #[derive(Clone)]
 pub struct Thumbnail(pub Pixels);
 
+/// One tag of an entry, as the views draw it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntryTag {
+    pub color: crate::theme::Color,
+    /// Missing while the views show only the colors.
+    pub name: Option<String>,
+}
+
 /// The host state a file view is mounted into.
 ///
 /// The integrator implements this on `AppState` (or a pane wrapper). `split_mut` is what
@@ -598,7 +606,7 @@ pub trait FilesHost: 'static {
         false
     }
     /// Color tags assigned to `path`, in display order.
-    fn entry_tag_colors(&self, _path: &Path) -> Vec<crate::theme::Color> {
+    fn entry_tags(&self, _path: &Path) -> Vec<EntryTag> {
         Vec::new()
     }
     /// Active incremental filter, when one narrows the listing (the empty state
@@ -2638,29 +2646,106 @@ pub fn symlink_badge(p: &Palette) -> El {
         .color(p.text_muted.to_rune())
 }
 
+/// Tags drawn on one entry; the rest are counted.
+const MAX_TAG_DOTS: usize = 4;
+const MAX_TAG_NAMES: usize = 3;
+
+fn tag_dot(color: crate::theme::Color, p: &Palette) -> El {
+    el().size(8.0, 8.0)
+        .radius(4.0)
+        .fill(color.to_rune())
+        .border(1.0, p.bg.to_rune().alpha(0.55))
+        .a11y_hidden()
+}
+
+fn tag_rest(count: usize, p: &Palette) -> Option<El> {
+    (count > 0).then(|| {
+        text(format!("+{count}"))
+            .font(TYPE_MICRO.rune())
+            .color(p.text_muted.to_rune())
+            .a11y_hidden()
+    })
+}
+
+/// The tags at the end of a row `row_h` high: a pill with each name, or only the dots.
+///
+/// The name of the file goes first. When both do not fit the pills shrink down to their
+/// dot, so narrow rows need no rule of their own.
+pub(in crate::views) fn tag_marks(tags: &[EntryTag], row_h: f32, p: &Palette) -> Option<El> {
+    if !tags.iter().any(|tag| tag.name.is_some()) {
+        return tag_dots(tags, p);
+    }
+    const PILL_MIN: f32 = 18.0;
+    const GAP: f32 = 4.0;
+    let shown = tags.len().min(MAX_TAG_NAMES);
+    let rest = tag_rest(tags.len() - shown, p);
+    let rest_w = if rest.is_some() { 18.0 } else { 0.0 };
+    let pills = tags.iter().take(shown).map(|tag| {
+        rune::row()
+            .h((row_h - 4.0).clamp(12.0, 18.0))
+            .min_w(PILL_MIN)
+            .max_w(120.0)
+            .shrink()
+            .px(5.0)
+            .gap(4.0)
+            .center_y()
+            .clip_rounded(9.0)
+            .fill(tag.color.to_rune().alpha(0.14))
+            .border(1.0, tag.color.to_rune().alpha(0.4))
+            .child(tag_dot(tag.color, p))
+            .child(
+                text(tag.name.clone().unwrap_or_default())
+                    .font(TYPE_MICRO.fit(row_h).rune())
+                    .color(p.text_primary.to_rune())
+                    .shrink()
+                    .truncate(),
+            )
+    });
+    let strip = rune::row()
+        .shrink_by(1000.0)
+        .min_w(shown as f32 * (PILL_MIN + GAP) + rest_w)
+        .gap(GAP)
+        .center_y()
+        .children(pills);
+    Some(strip.children(rest))
+}
+
+/// The tags in the corner of an icon: with names on, the first one says its own.
+fn tag_corner(tags: &[EntryTag], width: f32, p: &Palette) -> Option<El> {
+    let dots = tag_dots(tags, p)?;
+    let Some(name) = tags.first().and_then(|tag| tag.name.clone()) else {
+        return Some(dots);
+    };
+    // Too small for a word.
+    if width < 72.0 {
+        return Some(dots);
+    }
+    let first = tag_dot(tags[0].color, p);
+    let name = text(name)
+        .font(TYPE_MICRO.rune())
+        .color(p.text_primary.to_rune())
+        .shrink()
+        .truncate();
+    let strip = rune::row()
+        .max_w(width)
+        .gap(4.0)
+        .center_y()
+        .child(first)
+        .child(name);
+    Some(strip.children(tag_dots(&tags[1..], p)))
+}
+
 /// Compact row of colored tag dots shown on tagged files and folders.
-pub(super) fn tag_dots(colors: &[crate::theme::Color], p: &Palette) -> Option<El> {
-    if colors.is_empty() {
+fn tag_dots(tags: &[EntryTag], p: &Palette) -> Option<El> {
+    if tags.is_empty() {
         return None;
     }
-    const MAX_DOTS: usize = 4;
-    let mut strip = rune::row().gap(3.0).center_y().a11y_hidden();
-    for color in colors.iter().take(MAX_DOTS) {
-        strip = strip.child(
-            el().size(8.0, 8.0)
-                .radius(4.0)
-                .fill(color.to_rune())
-                .border(1.0, p.bg.to_rune().alpha(0.55)),
-        );
-    }
-    if colors.len() > MAX_DOTS {
-        strip = strip.child(
-            text(format!("+{}", colors.len() - MAX_DOTS))
-                .font(TYPE_MICRO.rune())
-                .color(p.text_muted.to_rune()),
-        );
-    }
-    Some(strip)
+    let dots = tags
+        .iter()
+        .take(MAX_TAG_DOTS)
+        .map(|tag| tag_dot(tag.color, p));
+    let strip = rune::row().gap(3.0).center_y().a11y_hidden().children(dots);
+    Some(strip.children(tag_rest(tags.len().saturating_sub(MAX_TAG_DOTS), p)))
 }
 
 /// Human size, or an en dash while metadata is pending.

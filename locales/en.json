@@ -1119,6 +1119,7 @@
   "tags.panel.no_selection": "Select files or folders to tag them",
   "tags.panel.unavailable": "Items here can’t be tagged",
   "tags.panel.partial": "On {{count}} of {{total}} selected items",
+  "tags.show_names": "Show tag names on files",
   "settings.tab.tags": "Tags",
   "settings.tags.sidebar_group": "Sidebar",
   "settings.tags.show_in_sidebar": "Show Tags section in sidebar",

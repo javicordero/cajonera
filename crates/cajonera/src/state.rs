@@ -2971,6 +2971,13 @@ impl AppState {
         })
     }
 
+    /// Whether tagged files show the names of their tags, not only the colors.
+    pub fn tag_names(&self) -> bool {
+        self.config
+            .as_ref()
+            .is_some_and(|file| file.config().appearance.tag_names)
+    }
+
     /// Whether moving files to the Trash asks for confirmation first.
     pub fn confirm_trash(&self) -> bool {
         self.config
@@ -4371,12 +4378,18 @@ impl FilesHost for AppState {
         crate::views::shell::rename_editor(self, path)
     }
 
-    fn entry_tag_colors(&self, path: &Path) -> Vec<crate::theme::Color> {
+    fn entry_tags(&self, path: &Path) -> Vec<crate::views::files::EntryTag> {
+        let named = self.tag_names();
         self.tags
             .library
             .tags_for(path)
             .into_iter()
-            .filter_map(|tag| crate::theme::Color::parse_hex(&tag.color))
+            .filter_map(|tag| {
+                Some(crate::views::files::EntryTag {
+                    color: crate::theme::Color::parse_hex(&tag.color)?,
+                    name: named.then(|| tag.name.clone()),
+                })
+            })
             .collect()
     }
 

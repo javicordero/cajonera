@@ -594,10 +594,7 @@ fn cell_el<S: FilesHost>(
                     label,
                 ))
                 .child(el().grow(1.0));
-            let tag_colors = s.entry_tag_colors(&entry.path());
-            if let Some(dots) = super::tag_dots(&tag_colors, p) {
-                name = name.child(dots);
-            }
+            name = name.children(super::tag_marks(&s.entry_tags(&entry.path()), row_h, p));
             if flags.symlink {
                 name = name.child(symlink_badge(p).a11y_hidden());
             }

@@ -1119,6 +1119,7 @@
   "tags.panel.no_selection": "파일이나 폴더를 선택하면 태그를 지정할 수 있습니다",
   "tags.panel.unavailable": "여기 있는 항목에는 태그를 지정할 수 없습니다",
   "tags.panel.partial": "선택한 {{total}}개 항목 중 {{count}}개",
+  "tags.show_names": "파일에 태그 이름 표시",
   "settings.tab.tags": "태그",
   "settings.tags.sidebar_group": "사이드바",
   "settings.tags.show_in_sidebar": "사이드바에 태그 섹션 표시",
