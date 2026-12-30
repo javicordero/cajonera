@@ -288,7 +288,7 @@ impl Preview {
 
     /// Returns the loaded outcome for `entry`, or `None` if it is still loading or for another file.
     pub fn outcome_for(&self, entry: &FileEntry) -> Option<&PreviewOutcome> {
-        if self.target.as_ref()?.path != entry.path {
+        if self.target.as_ref()?.path != entry.path() {
             return None;
         }
         self.result.as_ref()
@@ -296,12 +296,12 @@ impl Preview {
 
     /// Whether a preview request is currently in flight for `entry`.
     pub fn is_loading(&self, entry: &FileEntry) -> bool {
-        self.target.as_ref().is_some_and(|t| t.path == entry.path) && self.result.is_none()
+        self.target.as_ref().is_some_and(|t| t.path == entry.path()) && self.result.is_none()
     }
 
     /// Plain-text fallback representation (used by Columns view and plain-text files).
     pub fn text_for(&self, entry: &FileEntry) -> Option<String> {
-        if self.target.as_ref()?.path != entry.path {
+        if self.target.as_ref()?.path != entry.path() {
             return None;
         }
         Some(match &self.result {
@@ -344,7 +344,7 @@ pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
     if let Some(path) = &state.quick_preview
         && state
             .selected_entry()
-            .is_none_or(|e| e.path != *path || e.kind != EntryKind::File)
+            .is_none_or(|e| e.path() != *path || e.kind != EntryKind::File)
     {
         state.quick_preview = None;
         return true;
@@ -367,16 +367,16 @@ pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
         .filter(|_| state.active_archive().is_none())
         .filter(|e| {
             e.kind == EntryKind::File
-                && (RichPreviewKind::of(&e.path).is_some()
+                && (RichPreviewKind::of(&e.path()).is_some()
                     || !crate::views::files::has_thumbnail(e))
         });
     let generation = state.workspace.active_pane().map(|p| p.dir.generation);
     let desired = current.zip(generation).map(|(entry, generation)| {
         let font =
-            (RichPreviewKind::of(&entry.path) == Some(RichPreviewKind::Font)).then_some(look);
+            (RichPreviewKind::of(&entry.path()) == Some(RichPreviewKind::Font)).then_some(look);
         TargetKey {
             generation,
-            path: entry.path.clone(),
+            path: entry.path(),
             font,
         }
     });

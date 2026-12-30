@@ -995,8 +995,8 @@ fn global_hit_entry(hit: &GlobalHit) -> FileEntry {
     };
     FileEntry {
         id: 0,
-        path: hit.path.clone(),
-        name: hit.name.clone(),
+        parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&(hit.path.clone()))).0,
+        name: cajonera_core::FileEntry::split_path(std::path::Path::new(&(hit.path.clone()))).1,
         kind: hit.kind,
         hidden: hit.name.to_string_lossy().starts_with('.'),
         readonly: false,

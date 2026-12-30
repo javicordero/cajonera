@@ -29,6 +29,8 @@ use super::matcher::NameMatcher;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows;
 
 /// Default hard cap on streamed results (`search.max_results`).
 pub const DEFAULT_MAX_RESULTS: usize = 10_000;
@@ -365,6 +367,13 @@ fn run<'a>(job: &'a SearchJob, mut sink: Sink<'a>) -> SearchSummary {
         scan.flush();
         return scan.summary;
     }
+    #[cfg(windows)]
+    if !options.respect_gitignore && job.filters.include.is_none() && job.filters.exclude.is_none()
+    {
+        windows::walk(&mut scan, root);
+        scan.flush();
+        return scan.summary;
+    }
     scan.portable(root, 0);
     scan.flush();
     scan.summary
@@ -429,6 +438,11 @@ impl Scan<'_> {
             size,
             modified,
         };
+        self.push_match(hit)
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn push_match(&mut self, hit: SearchMatch) -> bool {
         self.summary.found += 1;
         let len = match &mut self.sink {
             Sink::Detailed(_, batch) => {

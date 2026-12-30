@@ -141,7 +141,7 @@ mod imp {
             }
         };
         push(entry.icon.to_string());
-        let extension = entry.path.extension().and_then(|e| e.to_str());
+        let extension = Path::new(entry.name()).extension().and_then(|e| e.to_str());
         for name in icon_name_candidates(entry.mime.as_ref().map(|m| m.mime.as_str()), extension) {
             push(name);
         }
@@ -185,14 +185,13 @@ mod imp {
     mod tests {
         use super::*;
         use cajonera_core::{EntryKind, MetaState, MimeInfo, MimeSource};
-        use std::path::PathBuf;
 
         fn entry(icon: &str, mime: Option<&str>, name: &str) -> FileEntry {
             FileEntry {
                 readonly: false,
                 id: 1,
-                path: PathBuf::from(name),
-                name: name.into(),
+                parent: None,
+                name: std::ffi::OsStr::new(name).into(),
                 kind: EntryKind::File,
                 hidden: false,
                 size: Some(1),

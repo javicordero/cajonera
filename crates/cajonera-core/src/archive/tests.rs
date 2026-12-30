@@ -109,7 +109,7 @@ fn roundtrip_compress_list_and_extract_all_formats() {
         let root_entries =
             list_dir(&archive_path, Path::new(""), false, &|| false).expect("list root");
         assert_eq!(root_entries.len(), 1, "root entries for {format:?}");
-        assert_eq!(root_entries[0].name, "project");
+        assert_eq!(root_entries[0].name(), "project");
         assert_eq!(root_entries[0].kind, EntryKind::Dir);
         assert!(root_entries[0].readonly);
 
@@ -142,7 +142,7 @@ fn roundtrip_compress_list_and_extract_all_formats() {
         )
         .expect("list nested");
         assert_eq!(nested.len(), 1);
-        assert_eq!(nested[0].name, "data.bin");
+        assert_eq!(nested[0].name(), "data.bin");
         assert_eq!(nested[0].size, Some(4096));
 
         // Single-entry cache extraction.
@@ -238,7 +238,7 @@ fn zip_slip_entries_are_rejected_and_never_escape_destination() {
     // Listing also skips unsafe entries and exposes only `safe`.
     let listed = list_dir(&malicious_zip, Path::new(""), false, &|| false).unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].name, "safe");
+    assert_eq!(listed[0].name(), "safe");
 }
 
 #[test]
@@ -749,7 +749,7 @@ fn a_changed_archive_is_listed_again() {
         list_dir(&archive, Path::new(""), true, &|| false)
             .unwrap()
             .into_iter()
-            .map(|entry| entry.name.to_string_lossy().into_owned())
+            .map(|entry| entry.display_name().into_owned())
             .collect::<Vec<_>>()
     };
     raw_tar(&archive, &[("one", tar::EntryType::Regular, "", b"1")]);

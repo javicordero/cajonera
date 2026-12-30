@@ -494,6 +494,7 @@ fn trim_thumb_cache_with_age(state: &mut AppState, max_age: Duration) -> Option<
 /// thumbnails without touching visible panes or interrupting scrolling.
 pub fn on_active_trim(state: &mut AppState, _tx: &mut Tx) -> bool {
     let _ = trim_thumb_cache_with_age(state, ThumbCacheUi::IDLE_RELEASE);
+    cajonera_core::platform::trim_process_heap();
     false
 }
 
@@ -511,6 +512,7 @@ pub fn on_rest(state: &mut AppState, _tx: &mut Tx) -> bool {
     if hidden {
         state.folder_sizes.drop_idle_worker();
     }
+    cajonera_core::platform::trim_process_heap();
     false
 }
 
@@ -526,6 +528,7 @@ pub fn on_memory_warning(state: &mut AppState, _tx: &mut Tx) -> bool {
         state.quick_open.reset_results();
         state.send(Command::CloseGlobalSearch);
     }
+    cajonera_core::platform::trim_process_heap();
     false
 }
 
@@ -612,7 +615,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     state.pending_select.remove(&pane);
                     false
                 } else if let Some(files) = state.files.get_mut(&pane) {
-                    if files.entries().iter().any(|e| e.path == target) {
+                    if files.entries().iter().any(|e| e.path() == target) {
                         state.pending_select.remove(&pane);
                         files.files_mut().selection.select_only(&target);
                         true
@@ -1492,7 +1495,7 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     {
         return false;
     }
-    let path = entry.path.clone();
+    let path = entry.path();
     if let Some((generation, requested_path, requested_class)) = state.preview.image_request()
         && requested_path == path
         && requested_class == need
@@ -1756,8 +1759,14 @@ mod tests {
         FileEntry {
             readonly: false,
             id,
-            path: PathBuf::from(name),
-            name: name.into(),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(name)),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(name)),
+            ))
+            .1,
             kind: EntryKind::File,
             hidden: false,
             size: None,
@@ -1811,7 +1820,7 @@ mod tests {
             }
         ));
         assert_eq!(state.files_pane().unwrap().entries().len(), 1);
-        assert_eq!(state.files_pane().unwrap().entries()[0].name, "fresh.txt");
+        assert_eq!(state.files_pane().unwrap().entries()[0].name(), "fresh.txt");
     }
 
     #[test]
@@ -1870,7 +1879,7 @@ mod tests {
             .unwrap()
             .entries()
             .iter()
-            .map(|row| row.name.to_str().unwrap())
+            .map(|row| row.name().to_str().unwrap())
             .collect();
         assert_eq!(names, ["a.txt", "b.txt"]);
     }
@@ -1989,7 +1998,7 @@ mod tests {
             .unwrap()
             .entries()
             .iter()
-            .map(|row| row.name.to_str().unwrap())
+            .map(|row| row.name().to_str().unwrap())
             .collect();
         assert!(names.contains(&"alpha.txt"), "rows: {names:?}");
         assert!(names.contains(&"beta.txt"), "rows: {names:?}");
@@ -2174,7 +2183,7 @@ mod tests {
                 .unwrap()
                 .entries()
                 .iter()
-                .map(|entry| entry.name.to_string_lossy().into_owned())
+                .map(|entry| entry.name().to_string_lossy().into_owned())
                 .collect()
         };
 
@@ -2391,8 +2400,8 @@ mod tests {
         let entry = cajonera_core::FileEntry {
             readonly: false,
             id: 0,
-            path: img,
-            name: "photo.png".into(),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&(img))).0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(&(img))).1,
             kind: EntryKind::File,
             hidden: false,
             size: None,
@@ -2641,7 +2650,7 @@ mod tests {
         let entries: Vec<FileEntry> = (0..120)
             .map(|i| image_entry(i, &format!("photo-{i}.png")))
             .collect();
-        let selected_path = entries[0].path.clone();
+        let selected_path = entries[0].path();
         {
             let files = state.files_pane_mut();
             files.set_entries(entries);
@@ -2964,9 +2973,9 @@ mod tests {
         );
 
         let mut e0 = entry(0, "a.txt");
-        e0.path = dir.join("a.txt");
+        e0.set_path(&dir.join("a.txt"));
         let mut e1 = entry(1, "clipboard-20261229-160000.png");
-        e1.path = created.clone();
+        e1.set_path(&created);
         apply_event(
             &mut state,
             UiEvent::ListingBatch {

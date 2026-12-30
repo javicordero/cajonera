@@ -1418,7 +1418,7 @@ pub(super) fn run_menu_cmd_on(
                     .into_iter()
                     .flat_map(|files| files.entries())
                     .filter(|entry| entry.kind.is_dir())
-                    .map(|entry| entry.path.clone())
+                    .map(|entry| entry.path())
                     .collect();
                 s.folder_sizes.request_all(paths);
             }
@@ -1519,7 +1519,7 @@ fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
 #[cfg(unix)]
 fn mime_of(s: &AppState, path: &Path) -> String {
     if let Some(files) = s.files_pane()
-        && let Some(entry) = files.entries().iter().find(|entry| entry.path == path)
+        && let Some(entry) = files.entries().iter().find(|entry| entry.path() == path)
         && let Some(mime) = &entry.mime
     {
         return mime.mime.to_string();
@@ -1601,7 +1601,7 @@ pub(super) fn open_rename_dialog(s: &mut AppState, tx: &mut Tx) {
     let Some(entry) = s.selected_entry() else {
         return;
     };
-    let path = entry.path.clone();
+    let path = entry.path();
     let folder = entry.kind.is_dir();
     rename_path(s, path, folder, tx);
 }

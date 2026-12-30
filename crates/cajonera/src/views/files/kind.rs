@@ -104,7 +104,7 @@ impl FileKind {
 /// Classifies a [`FileEntry`] into a virtual [`FileKind`].
 pub fn classify_entry(entry: &FileEntry) -> FileKind {
     let mime = entry.mime.as_ref().map(|m| m.mime.as_str());
-    classify_mime_and_path(mime, &entry.path)
+    classify_mime_and_path(mime, &entry.path())
 }
 
 /// Classifies a file using its optional MIME type and path (name/extension).
@@ -402,8 +402,14 @@ mod tests {
     fn file(name: &str, mime: Option<&str>) -> FileEntry {
         FileEntry {
             id: 0,
-            path: PathBuf::from(format!("/tmp/{name}")),
-            name: name.into(),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .1,
             kind: EntryKind::File,
             hidden: false,
             readonly: false,

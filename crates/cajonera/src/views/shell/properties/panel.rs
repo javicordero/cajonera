@@ -671,7 +671,7 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
         style.decorate(art, 32., &p)
     } else if let Some(entry) = s
         .selected_entry()
-        .filter(|e| e.path == paths[0] && paths.len() == 1)
+        .filter(|e| e.path() == paths[0] && paths.len() == 1)
     {
         files::entry_icon(s, entry, 32.)
     } else {
@@ -705,7 +705,7 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
     );
     if v.kind.is_some()
         && paths[0].file_name().is_some()
-        && s.selected_entry().is_some_and(|e| e.path == paths[0])
+        && s.selected_entry().is_some_and(|e| e.path() == paths[0])
     {
         let path = paths[0].clone();
         let dir = v.kind == Some(EntryKind::Dir);

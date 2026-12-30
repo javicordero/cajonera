@@ -1344,5 +1344,9 @@
   "archive.compress.confirm": "压缩",
   "archive.level.fast": "快速",
   "archive.level.normal": "正常",
-  "archive.level.maximum": "最大"
+  "archive.level.maximum": "最大",
+  "settings.renderer": "渲染器（重启生效）",
+  "settings.renderer.auto": "自动",
+  "settings.renderer.gpu": "GPU",
+  "settings.renderer.cpu": "CPU（低内存）"
 }

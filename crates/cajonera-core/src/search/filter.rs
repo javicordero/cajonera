@@ -55,7 +55,7 @@ pub fn filter_entries(
         .enumerate()
         .filter_map(|(index, entry)| {
             matcher
-                .score_os(&entry.name)
+                .score_os(entry.name())
                 .map(|score| FilterHit { index, score })
         })
         .collect();
@@ -92,9 +92,6 @@ fn sort_hits(hits: &mut [FilterHit]) {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-    use std::path::PathBuf;
-
     use crate::model::{EntryKind, FileEntry, MetaState};
 
     use super::*;
@@ -102,8 +99,8 @@ mod tests {
     fn entry(id: u32, name: &str) -> FileEntry {
         FileEntry {
             id,
-            path: PathBuf::from(name),
-            name: OsString::from(name),
+            parent: None,
+            name: std::ffi::OsStr::new(name).into(),
             kind: EntryKind::File,
             hidden: false,
             readonly: false,
@@ -163,7 +160,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
 
         let mut weird = entry(0, "placeholder");
-        weird.name = OsString::from(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
+        weird.name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt").into();
         let mut matcher = NameMatcher::new("caf", true);
         let hits = filter_entries(&[weird], &mut matcher, None);
         assert_eq!(hits.len(), 1);

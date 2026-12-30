@@ -83,7 +83,7 @@ impl BatchRenameEntry {
     /// Build from an already-loaded [`FileEntry`] without touching the filesystem.
     pub fn from_file_entry(entry: &FileEntry) -> Self {
         Self {
-            path: entry.path.clone(),
+            path: entry.path(),
             modified: entry.modified,
             is_dir: entry.kind.is_dir(),
         }

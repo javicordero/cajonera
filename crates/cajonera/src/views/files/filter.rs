@@ -73,7 +73,7 @@ fn extension(entry: &FileEntry) -> Option<String> {
     if entry.kind.is_dir() {
         return None;
     }
-    let ext = Path::new(&entry.name).extension()?.to_str()?;
+    let ext = Path::new(entry.name()).extension()?.to_str()?;
     (!ext.is_empty()).then(|| ext.to_lowercase())
 }
 
@@ -166,7 +166,7 @@ impl FilterSpec {
     pub fn matches(&self, entry: &FileEntry) -> bool {
         if let Some(offered) = self.offered
             && !matches!(entry.kind, EntryKind::Dir | EntryKind::Symlink)
-            && !has_extension(Path::new(&entry.name), offered)
+            && !has_extension(Path::new(&entry.name()), offered)
         {
             return false;
         }
@@ -212,7 +212,7 @@ impl FilterSpec {
         {
             return false;
         }
-        if !self.tags.is_empty() && !self.tagged.is_tagged(&entry.path) {
+        if !self.tags.is_empty() && !self.tagged.is_tagged(&entry.path()) {
             return false;
         }
         if let Some(size) = self.size
@@ -325,10 +325,11 @@ mod tests {
     use cajonera_core::MetaState;
 
     fn row(id: u32, name: &str) -> FileEntry {
+        let (parent, name) = FileEntry::split_path(Path::new(name));
         FileEntry {
             id,
-            name: name.into(),
-            path: name.into(),
+            parent,
+            name,
             kind: EntryKind::File,
             hidden: false,
             readonly: false,
@@ -425,7 +426,7 @@ mod tests {
         let names = |pane: &FilesPane| -> Vec<String> {
             pane.entries()
                 .iter()
-                .map(|e| e.name.to_string_lossy().into_owned())
+                .map(|e| e.name().to_string_lossy().into_owned())
                 .collect()
         };
         pane.change_filter(ToggleTag("red".into()), &library);

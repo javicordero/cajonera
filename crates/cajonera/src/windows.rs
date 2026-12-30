@@ -1616,8 +1616,14 @@ mod tests {
                 &folder,
                 vec![FileEntry {
                     id: 1,
-                    name: "item.txt".into(),
-                    path: path.clone(),
+                    parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(path.clone()),
+                    ))
+                    .0,
+                    name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(path.clone()),
+                    ))
+                    .1,
                     kind: EntryKind::File,
                     readonly: false,
                     hidden: false,
@@ -1936,8 +1942,14 @@ mod tests {
                 &folder_a,
                 vec![FileEntry {
                     id: 1,
-                    name: "doc.txt".into(),
-                    path: item_path.clone(),
+                    parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(item_path.clone()),
+                    ))
+                    .0,
+                    name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(item_path.clone()),
+                    ))
+                    .1,
                     kind: EntryKind::File,
                     readonly: false,
                     hidden: false,
@@ -1955,8 +1967,14 @@ mod tests {
                 &folder_b,
                 vec![FileEntry {
                     id: 2,
-                    name: "note.txt".into(),
-                    path: folder_b.join("note.txt"),
+                    parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(folder_b.join("note.txt")),
+                    ))
+                    .0,
+                    name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(folder_b.join("note.txt")),
+                    ))
+                    .1,
                     kind: EntryKind::File,
                     readonly: false,
                     hidden: false,

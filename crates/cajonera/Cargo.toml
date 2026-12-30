@@ -21,7 +21,6 @@ rune = { workspace = true, features = [
     "cpu-boot",
     "desktop-shell",
     "dx12-backend",
-    "embedded-fonts",
     "media",
     "native-file-dialog",
     "partial-damage",
@@ -61,6 +60,7 @@ jiff.workspace = true
 mime_guess.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+rune = { workspace = true, features = ["embedded-fonts"] }
 rustix = { workspace = true, features = ["process", "time"] }
 
 [target.'cfg(unix)'.dependencies]

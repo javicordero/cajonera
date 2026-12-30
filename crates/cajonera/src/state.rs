@@ -806,12 +806,12 @@ impl AppState {
     /// block the UI thread.
     pub fn entry_kind(&self, path: &Path) -> Option<cajonera_core::EntryKind> {
         if let Some(files) = self.files_pane()
-            && let Some(entry) = files.entries().iter().find(|entry| entry.path == path)
+            && let Some(entry) = files.entries().iter().find(|entry| entry.path() == path)
         {
             return Some(entry.kind);
         }
         for files in self.files.values() {
-            if let Some(entry) = files.entries().iter().find(|entry| entry.path == path) {
+            if let Some(entry) = files.entries().iter().find(|entry| entry.path() == path) {
                 return Some(entry.kind);
             }
         }
@@ -819,7 +819,7 @@ impl AppState {
             .drawer
             .items
             .iter()
-            .find(|item| item.entry.path == path)
+            .find(|item| item.entry.path() == path)
         {
             return Some(item.entry.kind);
         }
@@ -830,7 +830,7 @@ impl AppState {
         }
         for level in &self.drag.levels {
             if let crate::files_drag::CascadeEntries::Ready(entries) = &level.entries
-                && let Some(entry) = entries.iter().find(|entry| entry.path == path)
+                && let Some(entry) = entries.iter().find(|entry| entry.path() == path)
             {
                 return Some(entry.kind);
             }
@@ -2186,7 +2186,7 @@ impl AppState {
             search.rebuild_rows(|hit| {
                 files
                     .filter(|f| f.location() == hit.path.parent())
-                    .and_then(|f| f.entries().iter().find(|e| e.path == hit.path))
+                    .and_then(|f| f.entries().iter().find(|e| e.path() == hit.path))
                     .and_then(|e| e.mime.as_ref())
                     .map(|m| m.mime.as_str())
             });
@@ -2402,15 +2402,15 @@ impl AppState {
         }
         let has_any = dir_indices
             .iter()
-            .any(|&i| sizes.sort_bytes(&entries[i].path).is_some());
+            .any(|&i| sizes.sort_bytes(&entries[i].path()).is_some());
         if !has_any {
             return false;
         }
         let mut order: Vec<cajonera_core::EntryId> = entries.iter().map(|e| e.id).collect();
         let mut sorted_dirs = dir_indices.clone();
         sorted_dirs.sort_by(|&a, &b| {
-            let sa = sizes.sort_bytes(&entries[a].path);
-            let sb = sizes.sort_bytes(&entries[b].path);
+            let sa = sizes.sort_bytes(&entries[a].path());
+            let sb = sizes.sort_bytes(&entries[b].path());
             let by_size = match (sa, sb) {
                 (Some(a_b), Some(b_b)) => {
                     if sort.reverse {
@@ -2424,8 +2424,8 @@ impl AppState {
                 (None, None) => std::cmp::Ordering::Equal,
             };
             by_size.then_with(|| {
-                let na = entries[a].name.to_string_lossy().to_lowercase();
-                let nb = entries[b].name.to_string_lossy().to_lowercase();
+                let na = entries[a].name().to_string_lossy().to_lowercase();
+                let nb = entries[b].name().to_string_lossy().to_lowercase();
                 na.cmp(&nb)
             })
         });
@@ -2824,7 +2824,7 @@ impl AppState {
         let entries = self.files_pane().map(|f| f.entries());
         if let [single] = sources {
             let is_dir = entries
-                .and_then(|list| list.iter().find(|e| e.path == *single))
+                .and_then(|list| list.iter().find(|e| e.path() == *single))
                 .map_or_else(|| single.is_dir(), |e| e.kind.is_dir());
             return if is_dir {
                 PaperKind::Folder
@@ -2832,10 +2832,10 @@ impl AppState {
                 PaperKind::from_path(single)
             };
         }
-        let dirs: Option<HashSet<&Path>> = entries.map(|list| {
+        let dirs: Option<HashSet<PathBuf>> = entries.map(|list| {
             list.iter()
                 .filter(|e| e.kind.is_dir())
-                .map(|e| e.path.as_path())
+                .map(FileEntry::path)
                 .collect()
         });
         PaperKind::of_selection(sources.iter().map(|path| {
@@ -2855,11 +2855,14 @@ impl AppState {
         let Some(files) = self.files_pane() else {
             return (None, path.is_dir());
         };
-        let Some(entry) = files.entries().iter().find(|e| e.path == path) else {
+        let Some(entry) = files.entries().iter().find(|e| e.path() == path) else {
             return (None, path.is_dir());
         };
         if entry.kind.is_dir() {
-            let custom = self.folder_icons.get(&entry.path).and_then(Pixels::to_rgba);
+            let custom = self
+                .folder_icons
+                .get(&entry.path())
+                .and_then(Pixels::to_rgba);
             if custom.is_some() {
                 return (custom, true);
             }
@@ -4382,9 +4385,9 @@ impl FilesHost for AppState {
         // So does a drag that left its tab.
         self.files()
             .thumbnail(entry)
-            .or_else(|| self.carried_drag()?.thumbnail(&entry.path))
+            .or_else(|| self.carried_drag()?.thumbnail(&entry.path()))
             .or_else(|| {
-                let pixels = self.drawer.thumbnail(&entry.path)?;
+                let pixels = self.drawer.thumbnail(&entry.path())?;
                 Some(crate::views::files::Thumbnail(pixels))
             })
     }
@@ -4485,7 +4488,7 @@ impl FilesHost for AppState {
         if entry.kind != cajonera_core::EntryKind::File || self.active_archive().is_some() {
             return false;
         }
-        self.quick_preview = Some(entry.path.clone());
+        self.quick_preview = Some(entry.path());
         self.preview_zoom = Default::default();
         self.preview_pan = None;
         tx.focus_when_shown("quick-preview/close", false);
@@ -4671,7 +4674,7 @@ impl FilesHost for AppState {
             return Vec::new();
         };
         self.folder_highlights
-            .pixels_for(pane, &entry.path, entry.modified, self.show_hidden)
+            .pixels_for(pane, &entry.path(), entry.modified, self.show_hidden)
     }
 
     /// Freedesktop theme icon for the entry (design §6.2): the metadata
@@ -4679,7 +4682,7 @@ impl FilesHost for AppState {
     /// theme lookup. Unresolved names fall back to the drawn placeholder.
     fn icon(&self, entry: &FileEntry, size: f32) -> Option<Pixels> {
         if entry.kind.is_dir() {
-            return self.folder_icons.get(&entry.path).cloned();
+            return self.folder_icons.get(&entry.path()).cloned();
         }
         crate::theme_icons::themed_icon(entry, size, self.window.as_ref())
     }
@@ -5196,8 +5199,8 @@ mod tests {
         FileEntry {
             readonly: false,
             id,
-            name: path.file_name().unwrap_or_default().to_os_string(),
-            path,
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).1,
             kind: cajonera_core::EntryKind::File,
             hidden: false,
             size: None,
@@ -5525,7 +5528,7 @@ mod tests {
             .unwrap()
             .entries()
             .iter()
-            .map(|e| e.path.clone())
+            .map(|e| e.path())
             .collect();
         assert_eq!(visible, [a.clone(), c.clone()]);
         assert!(
@@ -5542,7 +5545,7 @@ mod tests {
             .unwrap()
             .entries()
             .iter()
-            .map(|e| e.path.clone())
+            .map(|e| e.path())
             .collect();
         assert_eq!(visible, [a, b.clone(), c]);
         assert!(

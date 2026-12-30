@@ -1344,5 +1344,9 @@
   "archive.compress.confirm": "圧縮",
   "archive.level.fast": "高速",
   "archive.level.normal": "標準",
-  "archive.level.maximum": "最高"
+  "archive.level.maximum": "最高",
+  "settings.renderer": "レンダラー（再起動で反映）",
+  "settings.renderer.auto": "自動",
+  "settings.renderer.gpu": "GPU",
+  "settings.renderer.cpu": "CPU（省メモリ）"
 }

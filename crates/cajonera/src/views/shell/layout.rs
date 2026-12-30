@@ -1009,7 +1009,7 @@ fn inactive_listing(
                 s.files
                     .get(&id)
                     .and_then(|files| files.entries().get(i))
-                    .map(|entry| files::row_key(&entry.path))
+                    .map(files::row_key_entry)
                     .unwrap_or_default()
             },
             move |s: &AppState, i| inactive_row(s, id, i, appearance, narrow, true),
@@ -1058,7 +1058,7 @@ fn inactive_list_view(
                 s.files
                     .get(&id)
                     .and_then(|files| files.entries().get(i))
-                    .map(|entry| files::row_key(&entry.path))
+                    .map(files::row_key_entry)
                     .unwrap_or_default()
             },
             move |s: &AppState, i| inactive_row(s, id, i, appearance, true, false),
@@ -1129,7 +1129,9 @@ fn inactive_grid_view(files: &files::FilesPane, pane_id: u32, appearance: theme:
                     s.files
                         .get(&id)
                         .and_then(|files| files.entries().get(i))
-                        .map(|entry| format!("p{pane_id}:{}", entry.path.to_string_lossy()).into())
+                        .map(|entry| {
+                            format!("p{pane_id}:{}", entry.path().to_string_lossy()).into()
+                        })
                         .unwrap_or_default()
                 }
             },
@@ -1261,7 +1263,7 @@ fn inactive_band(
             if let Some(rect) = rect {
                 let paths: Vec<PathBuf> = hits(rect, d.w, entries.len())
                     .into_iter()
-                    .filter_map(|i| entries.get(i).map(|entry| entry.path.clone()))
+                    .filter_map(|i| entries.get(i).map(|entry| entry.path()))
                     .collect();
                 state.selection.set_paths(paths, additive);
             }
@@ -1359,7 +1361,7 @@ fn press_inactive_entry(
     if let Some(files) = s.files.get_mut(&pane) {
         let mods = tx.mods();
         let (state, entries) = files.split_mut();
-        if entries.iter().any(|entry| entry.path == path) {
+        if entries.iter().any(|entry| entry.path() == path) {
             state.selection.click(path, mods, entries);
         }
     }
@@ -1453,12 +1455,12 @@ fn inactive_grid_tile(
         return el().size(cell, cell);
     };
     let selection = &files.files().selection;
-    let selected = selection.is_selected(&entry.path);
-    let focused = selection.cursor() == Some(entry.path.as_path());
-    let cut = selection.is_cut(&entry.path);
+    let selected = selection.is_selected(&entry.path());
+    let focused = selection.cursor() == Some(entry.path().as_path());
+    let cut = selection.is_cut(&entry.path());
     let name = entry.display_name().into_owned();
-    let press_path = entry.path.clone();
-    let menu_path = entry.path.clone();
+    let press_path = entry.path();
+    let menu_path = entry.path();
 
     let mut tile = col()
         .key(format!("pane/{}/files/grid/tile/{index}", pane.0))
@@ -1481,7 +1483,7 @@ fn inactive_grid_tile(
             activate_in_place(s, pane, tx);
             if let Some(files) = s.files.get_mut(&pane)
                 && let (state, entries) = files.split_mut()
-                && entries.iter().any(|entry| entry.path == menu_path)
+                && entries.iter().any(|entry| entry.path() == menu_path)
                 && !state.selection.is_selected(&menu_path)
             {
                 state.selection.select_only(&menu_path);
@@ -1489,7 +1491,7 @@ fn inactive_grid_tile(
             open_context_menu(s, Some((press.x, press.y)), tx);
         });
     let is_drop_target =
-        entry.kind.is_dir() && s.drag.target.as_deref() == Some(entry.path.as_path());
+        entry.kind.is_dir() && s.drag.target.as_deref() == Some(entry.path().as_path());
     if selected {
         let fill = if focused {
             p.selection
@@ -1498,15 +1500,15 @@ fn inactive_grid_tile(
         };
         tile = tile.fill(fill.ink());
     }
-    tile = pane_drag_source(tile, pane, &entry.path);
+    tile = pane_drag_source(tile, pane, &entry.path());
     if is_drop_target {
         tile = tile.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
     if entry.kind.is_dir() {
-        let accept_dir = entry.path.clone();
-        let hover_dir = entry.path.clone();
-        let drop_dir = entry.path.clone();
-        let anchor_key = format!("grid/anchor/{}", entry.path.display());
+        let accept_dir = entry.path();
+        let hover_dir = entry.path();
+        let drop_dir = entry.path();
+        let anchor_key = format!("grid/anchor/{}", entry.path().display());
         let layout_anchor = anchor_key.clone();
         tile = tile
             .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
@@ -1610,17 +1612,17 @@ pub(super) fn inactive_row(
         return row().h(row_h);
     };
     let selection = &files.files().selection;
-    let selected = selection.is_selected(&entry.path);
-    let focused = selection.cursor() == Some(entry.path.as_path());
-    let cut = selection.is_cut(&entry.path);
+    let selected = selection.is_selected(&entry.path());
+    let focused = selection.cursor() == Some(entry.path().as_path());
+    let cut = selection.is_cut(&entry.path());
     let name = entry.display_name().into_owned();
     let size = entry.size.map(i18n::size).unwrap_or_else(|| "-".into());
     let modified = entry
         .modified
         .map(|m| files::format_modified(Some(m)))
         .unwrap_or_default();
-    let press_path = entry.path.clone();
-    let menu_path = entry.path.clone();
+    let press_path = entry.path();
+    let menu_path = entry.path();
 
     let mut line = row()
         .key(format!("pane/{}/files/row/{index}", pane.0))
@@ -1642,7 +1644,7 @@ pub(super) fn inactive_row(
             activate_in_place(s, pane, tx);
             if let Some(files) = s.files.get_mut(&pane)
                 && let (state, entries) = files.split_mut()
-                && entries.iter().any(|entry| entry.path == menu_path)
+                && entries.iter().any(|entry| entry.path() == menu_path)
                 && !state.selection.is_selected(&menu_path)
             {
                 state.selection.select_only(&menu_path);
@@ -1650,7 +1652,7 @@ pub(super) fn inactive_row(
             open_context_menu(s, Some((press.x, press.y)), tx);
         });
     let is_drop_target =
-        entry.kind.is_dir() && s.drag.target.as_deref() == Some(entry.path.as_path());
+        entry.kind.is_dir() && s.drag.target.as_deref() == Some(entry.path().as_path());
     if selected {
         let fill = if focused {
             p.selection
@@ -1663,7 +1665,7 @@ pub(super) fn inactive_row(
     // their entry, and the rest of an unselected row starts a rubber band.
     let slot = if details { &DETAILS_BAND } else { &LIST_BAND };
     line = if selected && !(slot.marquee)(files.files()).is_active() {
-        pane_drag_source(line, pane, &entry.path)
+        pane_drag_source(line, pane, &entry.path())
     } else {
         let top = index as f32 * row_h;
         inactive_band(line, pane.0, slot, row_hits(row_h), Some(top))
@@ -1672,10 +1674,10 @@ pub(super) fn inactive_row(
         line = line.fill(p.accent_muted.ink()).border(1.0, p.accent.ink());
     }
     if entry.kind.is_dir() {
-        let accept_dir = entry.path.clone();
-        let hover_dir = entry.path.clone();
-        let drop_dir = entry.path.clone();
-        let anchor_key = format!("details/anchor/{}", entry.path.display());
+        let accept_dir = entry.path();
+        let hover_dir = entry.path();
+        let drop_dir = entry.path();
+        let anchor_key = format!("details/anchor/{}", entry.path().display());
         let layout_anchor = anchor_key.clone();
         line = line
             .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
@@ -1713,7 +1715,7 @@ pub(super) fn inactive_row(
     if cut {
         line = line.opacity(theme::OPACITY_MUTED);
     }
-    let handle_path = entry.path.clone();
+    let handle_path = entry.path();
     let handle = row()
         .key(format!("pane/{}/files/handle/{index}", pane.0))
         .h_full()
@@ -1726,7 +1728,7 @@ pub(super) fn inactive_row(
         .child(inactive_entry_icon(s, files, entry, 16.0).a11y_hidden())
         .child(txt(name, TYPE_BODY, p.text_primary.ink()).truncate());
     line = line
-        .child(pane_drag_source(handle, pane, &entry.path))
+        .child(pane_drag_source(handle, pane, &entry.path()))
         .child(el().grow(1.0));
     if entry.kind.is_dir() && files.mode() == cajonera_core::ViewMode::Columns {
         line = line.child(files::columns::chevron(&p));
@@ -1947,7 +1949,7 @@ impl QuickLook {
         let (max_w, max_h) = ((w - 48.0).max(1.0), (h - 48.0).max(1.0));
         let pixels = s
             .selected_entry()
-            .filter(|entry| cajonera_core::preview::RichPreviewKind::of(&entry.path).is_none())
+            .filter(|entry| cajonera_core::preview::RichPreviewKind::of(&entry.path()).is_none())
             .and_then(|entry| s.thumbnail(entry))
             .map(|files::Thumbnail(px)| px.size());
         let Some((x, y)) = pixels.map(|(x, y)| (x.max(1) as f32, y.max(1) as f32)) else {
@@ -2110,7 +2112,7 @@ fn handle_quick_preview_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> boo
             true
         }
         Key::Enter => {
-            if let Some(path) = s.selected_entry().map(|e| e.path.clone()) {
+            if let Some(path) = s.selected_entry().map(|e| e.path()) {
                 s.quick_preview = None;
                 FilesHost::open_path(s, &path, tx);
                 return true;
@@ -2137,7 +2139,7 @@ fn step_quick_preview(s: &mut AppState, delta: isize, tx: &mut Tx) -> bool {
         .entries()
         .iter()
         .filter(|e| e.kind == cajonera_core::EntryKind::File)
-        .map(|e| e.path.clone())
+        .map(|e| e.path())
         .collect();
     if file_paths.len() <= 1 {
         return true;
@@ -2339,7 +2341,7 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
                 appearance,
             ))
     };
-    let is_rich = cajonera_core::preview::RichPreviewKind::of(&entry.path).is_some();
+    let is_rich = cajonera_core::preview::RichPreviewKind::of(&entry.path()).is_some();
     if !is_rich && let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
         let image = el().pixels_fit(&pixels, rune::SurfaceFit::Fit);
         let look = quick.then(|| QuickLook::of(s));
@@ -2417,7 +2419,7 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
     }
     panel.child(
         text_button(t("preview.open"), appearance, true, |s, tx| {
-            if let Some(path) = s.selected_entry().map(|e| e.path.clone()) {
+            if let Some(path) = s.selected_entry().map(|e| e.path()) {
                 FilesHost::open_path(s, &path, tx);
             }
         })

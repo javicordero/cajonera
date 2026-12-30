@@ -98,7 +98,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             move |s: &S, i| {
                 s.entries()
                     .get(i)
-                    .map(|e| super::row_key(&e.path))
+                    .map(super::row_key_entry)
                     .unwrap_or(Cow::Borrowed(""))
             },
             move |s: &S, i| row_el::<S>(s, i, row_h),
@@ -133,7 +133,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                         let hits = row_marquee_hits(rect, row_h, s.entries().len());
                         let paths: Vec<PathBuf> = hits
                             .iter()
-                            .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                            .filter_map(|&i| s.entries().get(i).map(|e| e.path()))
                             .collect();
                         s.files_mut().selection.set_paths(paths, additive);
                     }
@@ -145,7 +145,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                     let hits = row_marquee_hits(rect, row_h, s.entries().len());
                     let paths: Vec<PathBuf> = hits
                         .iter()
-                        .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                        .filter_map(|&i| s.entries().get(i).map(|e| e.path()))
                         .collect();
                     s.files_mut().selection.set_paths(paths, additive);
                 }
@@ -197,14 +197,14 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     // The folder name carries the cascade anchor (see Details): natural
     // width, with a flexible spacer keeping the size cell at the row end.
     let mut label = text(entry.display_name())
-        .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
+        .opacity(1.0 - s.throw_fold(&entry.path()).unwrap_or_default())
         .font(TYPE_BODY.fit(row_h).rune())
         .color(name_color(&p, flags))
         .truncate();
-    if let Some(editor) = s.rename_editor(&entry.path) {
+    if let Some(editor) = s.rename_editor(&entry.path()) {
         label = editor.w(180.0).shrink();
     } else if entry.kind.is_dir() {
-        let anchor_key = super::entry_anchor_key(ViewMode::List, &entry.path);
+        let anchor_key = super::entry_anchor_key(ViewMode::List, &entry.path());
         let layout_key = anchor_key.clone();
         label = label
             .key(anchor_key)
@@ -213,7 +213,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
             });
     }
     let mut r = row()
-        .key(format!("list/{}", entry.path.display()))
+        .key(format!("list/{}", entry.path().display()))
         .role("option")
         .checked(flags.selected)
         .w_full()
@@ -223,12 +223,12 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .gap(10.0)
         .center_y()
         .child(super::row_handle::<S>(
-            &entry.path,
+            &entry.path(),
             listing_icon(s, entry, row_h.min(20.)).a11y_hidden(),
             label,
         ))
         .child(el().grow(1.0));
-    let tag_colors = s.entry_tag_colors(&entry.path);
+    let tag_colors = s.entry_tag_colors(&entry.path());
     if let Some(dots) = super::tag_dots(&tag_colors, &p) {
         r = r.child(dots);
     }
@@ -254,14 +254,14 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     if !flags.selected && !flags.drag_over {
         r = r.press_fill(p.surface_active.to_rune());
     }
-    let press_path = entry.path.clone();
+    let press_path = entry.path();
     r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_entry(s, &press_path, tx));
-    let open_path = entry.path.clone();
-    let menu_path = entry.path.clone();
+    let open_path = entry.path();
+    let menu_path = entry.path();
     let is_dir = entry.kind.is_dir();
     r = super::attach_row_drag::<S>(
         r,
-        &entry.path,
+        &entry.path(),
         flags.selected,
         (i, row_h),
         |files| &mut files.list.marquee,
@@ -270,8 +270,8 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     if is_dir {
         r = super::attach_folder_drop::<S>(
             r,
-            &entry.path,
-            super::entry_anchor_key(ViewMode::List, &entry.path),
+            &entry.path(),
+            super::entry_anchor_key(ViewMode::List, &entry.path()),
             None,
         );
     }
@@ -283,7 +283,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     .on_secondary_press(move |s: &mut S, press, tx| {
         let exists = {
             let (files, entries) = s.split_mut();
-            let exists = entries.iter().any(|e| e.path == menu_path);
+            let exists = entries.iter().any(|e| e.path() == menu_path);
             if exists && !files.selection.is_selected(&menu_path) {
                 files.selection.select_only(&menu_path);
             }

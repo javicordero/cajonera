@@ -13,24 +13,25 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES,
+    CloseHandle, E_INVALIDARG, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES,
     ERROR_PATH_NOT_FOUND, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, COPY_FILE_REQUEST_COMPRESSED_TRAFFIC,
-    COPYFILE_FLAGS, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
-    COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, CreateDirectoryW,
-    CreateFileW, DeleteFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
-    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic,
+    COPYFILE_FLAGS, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_EXTENDED_PARAMETERS_V2,
+    COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION, COPYFILE2_PROGRESS_CANCEL,
+    COPYFILE2_PROGRESS_CONTINUE, CopyFile2, CreateDirectoryW, CreateFileW, DeleteFileW,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_WRITE_ATTRIBUTES, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic,
     FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, MOVE_FILE_FLAGS, MoveFileExW,
     OPEN_EXISTING, RemoveDirectoryW, SetFileAttributesW, SetFileTime, WIN32_FIND_DATAW,
 };
 use windows::core::PCWSTR;
 
 /// Size threshold above which `COPY_FILE_NO_BUFFERING` is requested.
-const NO_BUFFERING_MIN: u64 = 16 * 1024 * 1024;
+const NO_BUFFERING_MIN: u64 = 8 * 1024 * 1024;
 /// Size threshold above which a progress/cancel callback is wired into `CopyFile2`.
 const BIG_FILE_MIN: u64 = 4 * 1024 * 1024;
 
@@ -212,7 +213,7 @@ impl Drop for CloseOnDrop {
 }
 
 fn read_dir_nt(dir: &Path) -> io::Result<Vec<RawDirEntry>> {
-    const BUF_LEN: usize = 512 * 1024;
+    const BUF_LEN: usize = 1024 * 1024;
 
     let wide = to_wide(dir);
     // SAFETY: `wide` is NUL-terminated UTF-16.
@@ -852,7 +853,7 @@ pub fn sum_dir_bytes_nt_checked(root: &Path, forbidden_attrs: u32) -> Option<u64
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                let mut buf = vec![0u64; (64 * 1024) / 8];
+                let mut buf = vec![0u64; (128 * 1024) / 8];
                 let mut local_dirs = Vec::with_capacity(32);
                 let mut local_bytes: u64 = 0;
 
@@ -909,7 +910,7 @@ pub fn count_tree_parallel(root: &Path, cancel: &AtomicBool) -> (u64, u64) {
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                let mut buf = vec![0u64; (64 * 1024) / 8];
+                let mut buf = vec![0u64; (128 * 1024) / 8];
                 let mut local_dirs = Vec::with_capacity(32);
                 let mut local_entries: u64 = 0;
                 let mut local_bytes: u64 = 0;
@@ -1063,7 +1064,7 @@ pub fn delete_tree_parallel(
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                let mut buf = vec![0u64; (64 * 1024) / 8];
+                let mut buf = vec![0u64; (128 * 1024) / 8];
                 let mut child_wide = Vec::with_capacity(512);
                 let mut name_arena: Vec<u16> = Vec::with_capacity(8192);
                 // (name_start, name_len, is_dir_reparse, readonly, size)
@@ -1238,21 +1239,51 @@ fn copy_file2_wide_nul(
         COPYFILE2_PROGRESS_CONTINUE
     }
 
+    const BIG_BLOCK_MIN: u64 = 64 * 1024 * 1024;
+    const BIG_BLOCK_SIZE: u32 = 16 * 1024 * 1024;
+
     let try_copy = |f: COPYFILE_FLAGS| -> windows::core::Result<()> {
+        let progress = if size >= BIG_FILE_MIN {
+            Some(progress_cb as _)
+        } else {
+            None
+        };
+        let ctx = if size >= BIG_FILE_MIN {
+            cancel_flag as *const AtomicBool as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        };
+        // On Windows 11+, request 16 MiB IO chunks for large local files (>= 64 MiB),
+        // falling back cleanly to V1 on Windows 10 (which returns E_INVALIDARG).
+        if !dst_is_network && size >= BIG_BLOCK_MIN {
+            let params_v2 = COPYFILE2_EXTENDED_PARAMETERS_V2 {
+                dwSize: std::mem::size_of::<COPYFILE2_EXTENDED_PARAMETERS_V2>() as u32,
+                dwCopyFlags: f,
+                pfCancel: std::ptr::null_mut(),
+                pProgressRoutine: progress,
+                pvCallbackContext: ctx,
+                ioDesiredSize: BIG_BLOCK_SIZE,
+                ..Default::default()
+            };
+            // SAFETY: `src_wide` and `dst_wide` are NUL-terminated UTF-16 and `params_v2` outlives
+            // the call. `CopyFile2` inspects `dwSize` to accept `COPYFILE2_EXTENDED_PARAMETERS_V2`.
+            let r = unsafe {
+                CopyFile2(
+                    PCWSTR(src_wide.as_ptr()),
+                    PCWSTR(dst_wide.as_ptr()),
+                    Some((&raw const params_v2).cast()),
+                )
+            };
+            if !r.as_ref().is_err_and(|e| e.code() == E_INVALIDARG) {
+                return r;
+            }
+        }
         let params = COPYFILE2_EXTENDED_PARAMETERS {
             dwSize: std::mem::size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
             dwCopyFlags: f,
             pfCancel: std::ptr::null_mut(),
-            pProgressRoutine: if size >= BIG_FILE_MIN {
-                Some(progress_cb)
-            } else {
-                None
-            },
-            pvCallbackContext: if size >= BIG_FILE_MIN {
-                cancel_flag as *const AtomicBool as *mut c_void
-            } else {
-                std::ptr::null_mut()
-            },
+            pProgressRoutine: progress,
+            pvCallbackContext: ctx,
         };
         // SAFETY: `src_wide` and `dst_wide` are NUL-terminated UTF-16 and `params` is valid.
         unsafe {
@@ -1331,7 +1362,7 @@ pub fn copy_tree_parallel(
     std::thread::scope(|s| {
         for _ in 0..walk_threads {
             s.spawn(|| {
-                let mut buf = vec![0u64; (64 * 1024) / 8];
+                let mut buf = vec![0u64; (128 * 1024) / 8];
                 let mut local_next: Vec<(Vec<u16>, Vec<u16>, u64, usize)> = Vec::with_capacity(32);
                 let mut local_buckets: Vec<DirBucket> = Vec::with_capacity(64);
 
@@ -1420,11 +1451,13 @@ pub fn copy_tree_parallel(
         by_depth[b.depth].push(idx);
     }
 
-    // Cap copy workers at 8 on local SSD (4 on network): past 8, NTFS + Defender contention grows.
+    // Up to 16 workers on local NVMe/SSD (4 on network): combined with round-robin folder
+    // spreading below, 16 concurrent CopyFile2 calls saturate NVMe queues and amortize AV scans
+    // without colliding on the same destination folder's NTFS `$I30` lock.
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
-        .clamp(2, if dst_is_network { 4 } else { 8 });
+        .clamp(4, if dst_is_network { 4 } else { 16 });
 
     // 2. Create directories level by level.
     let mut dirs_created: u64 = 0;
@@ -1474,16 +1507,47 @@ pub fn copy_tree_parallel(
         }
     }
 
-    // 3. Copy files: each worker steals a whole directory bucket at a time (LPT order) so two
-    // threads never contend on the same destination directory's NTFS `$I30` lock, reusing
-    // UTF-16 path buffers and preserving all streams/EAs/timestamps via `CopyFile2`.
-    let bucket_idx = AtomicUsize::new(0);
+    // 3. Copy files: schedule large files first, then interleave small files round-robin across
+    // directory buckets so concurrent workers spread writes across different NTFS `$I30` locks
+    // while keeping zero-allocation reusable UTF-16 path buffers and full `CopyFile2` fidelity.
+    let total_files: usize = buckets.iter().map(|b| b.files.len()).sum();
+    let mut big_jobs: Vec<(u32, u32)> = Vec::new();
+    let mut small_by_bucket: Vec<(u32, Vec<u32>)> = Vec::with_capacity(buckets.len());
+    for (bi, b) in buckets.iter().enumerate() {
+        let mut small = Vec::new();
+        for (fi, &(_, _, size, _, _)) in b.files.iter().enumerate() {
+            if size >= BIG_FILE_MIN {
+                big_jobs.push((bi as u32, fi as u32));
+            } else {
+                small.push(fi as u32);
+            }
+        }
+        if !small.is_empty() {
+            small_by_bucket.push((bi as u32, small));
+        }
+    }
+    let mut jobs: Vec<(u32, u32)> = Vec::with_capacity(total_files);
+    jobs.extend_from_slice(&big_jobs);
+    let max_small = small_by_bucket
+        .iter()
+        .map(|(_, v)| v.len())
+        .max()
+        .unwrap_or(0);
+    for round in 0..max_small {
+        for (bi, list) in &small_by_bucket {
+            if let Some(&fi) = list.get(round) {
+                jobs.push((*bi, fi));
+            }
+        }
+    }
+
+    let next_job = AtomicUsize::new(0);
     let files_done = AtomicU64::new(dirs_created);
     let bytes_done = AtomicU64::new(0);
     let errors: Mutex<Vec<(PathBuf, io::Error)>> = Mutex::new(Vec::new());
 
     std::thread::scope(|s| {
-        let n = threads.min(buckets.len().max(1));
+        let n = threads.min(jobs.len().max(1));
         for _ in 0..n {
             s.spawn(|| {
                 let mut src_wide = Vec::with_capacity(512);
@@ -1492,38 +1556,34 @@ pub fn copy_tree_parallel(
                 let mut local_bytes: u64 = 0;
 
                 while !cancel.load(Ordering::Relaxed) {
-                    let bi = bucket_idx.fetch_add(1, Ordering::Relaxed);
-                    if bi >= buckets.len() {
+                    let ji = next_job.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(bi, fi)) = jobs.get(ji) else {
                         break;
-                    }
-                    let b = &buckets[bi];
-                    for &(start, len, size, _attrs, _mtime_100ns) in &b.files {
-                        if cancel.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        let name = &b.name_arena[start..start + len];
-                        build_child_wide_nul(&b.src_prefix, name, &mut src_wide);
-                        build_child_wide_nul(&b.dst_prefix, name, &mut dst_wide);
+                    };
+                    let b = &buckets[bi as usize];
+                    let &(start, len, size, _attrs, _mtime_100ns) = &b.files[fi as usize];
+                    let name = &b.name_arena[start..start + len];
+                    build_child_wide_nul(&b.src_prefix, name, &mut src_wide);
+                    build_child_wide_nul(&b.dst_prefix, name, &mut dst_wide);
 
-                        let compressed = dst_is_network && is_already_compressed_wide(name);
-                        match copy_file2_wide_nul(
-                            &src_wide,
-                            &dst_wide,
-                            size,
-                            dst_is_network,
-                            compressed,
-                            cancel,
-                        ) {
-                            Ok(()) => {
-                                local_files += 1;
-                                local_bytes = local_bytes.saturating_add(size);
-                            }
-                            Err(e) => {
-                                errors
-                                    .lock()
-                                    .unwrap()
-                                    .push((wide_nul_to_pathbuf(&src_wide), e));
-                            }
+                    let compressed = dst_is_network && is_already_compressed_wide(name);
+                    match copy_file2_wide_nul(
+                        &src_wide,
+                        &dst_wide,
+                        size,
+                        dst_is_network,
+                        compressed,
+                        cancel,
+                    ) {
+                        Ok(()) => {
+                            local_files += 1;
+                            local_bytes = local_bytes.saturating_add(size);
+                        }
+                        Err(e) => {
+                            errors
+                                .lock()
+                                .unwrap()
+                                .push((wide_nul_to_pathbuf(&src_wide), e));
                         }
                     }
                 }
@@ -1654,6 +1714,268 @@ fn trim_nt_name(mut slice: &[u16]) -> Option<&[u16]> {
         return None;
     }
     Some(slice)
+}
+
+/// One matched entry produced by [`search_tree_nt`].
+#[derive(Debug)]
+pub struct SearchNtHit {
+    pub path: PathBuf,
+    pub name: OsString,
+    pub parent: PathBuf,
+    pub attrs: u32,
+    pub size: u64,
+    pub mtime_100ns: u64,
+    pub score: u32,
+}
+
+/// Summary returned by [`search_tree_nt`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SearchNtStats {
+    pub scanned: u64,
+    pub errors: u32,
+}
+
+/// Options for [`search_tree_nt`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SearchNtOptions {
+    pub max_depth: Option<usize>,
+    pub show_hidden: bool,
+    pub early_flush_at: u64,
+}
+
+/// Parallel zero-allocation `NtQueryDirectoryFile` recursive search on Windows.
+///
+/// Walks `root` across up to 6 worker threads (never following symlinks/junctions below
+/// `root`), calling `make_matcher()` once per worker so each thread owns its own matcher
+/// scratch state. `matcher(name_utf8)` is called on every visited entry without allocating
+/// a `PathBuf`; full paths are only constructed when `matcher` returns `Some(score)`.
+/// `on_hit` is invoked from worker threads and returns `false` to stop early (e.g. cap
+/// reached or receiver closed).
+pub fn search_tree_nt<M, F, H>(
+    root: &Path,
+    opts: SearchNtOptions,
+    cancel: &AtomicBool,
+    scanned_live: &AtomicU64,
+    make_matcher: F,
+    on_hit: H,
+) -> SearchNtStats
+where
+    M: FnMut(&str) -> Option<u32>,
+    F: Fn() -> M + Sync,
+    H: Fn(Option<SearchNtHit>) -> bool + Sync,
+{
+    let SearchNtOptions {
+        max_depth,
+        show_hidden,
+        early_flush_at,
+    } = opts;
+    if cancel.load(Ordering::Relaxed) {
+        return SearchNtStats::default();
+    }
+    let root_prefix = dir_wide_prefix(root);
+    let queue: DirQueue<(Vec<u16>, usize)> = DirQueue::new((root_prefix, 1));
+    let aborted = AtomicBool::new(false);
+    let early_sent = AtomicBool::new(early_flush_at == 0);
+    let scanned = AtomicU64::new(0);
+    let errors = std::sync::atomic::AtomicU32::new(0);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 6);
+
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                let mut matcher = make_matcher();
+                let mut buf = vec![0u64; (128 * 1024) / 8];
+                let mut name_utf8 = String::with_capacity(256);
+                let mut child_wide = Vec::with_capacity(512);
+                let mut local_next: Vec<(Vec<u16>, usize)> = Vec::with_capacity(32);
+                let mut local_scanned: u64 = 0;
+                let mut local_errors: u32 = 0;
+
+                while let Some((dir_prefix, depth)) = queue.pop(&aborted) {
+                    if cancel.load(Ordering::Relaxed) || aborted.load(Ordering::Relaxed) {
+                        local_next.clear();
+                        queue.finish_and_push(&mut local_next);
+                        break;
+                    }
+                    let dir_nul = prefix_to_dir_wide_nul(&dir_prefix);
+                    let mut parent_cache: Option<PathBuf> = None;
+                    let can_descend = max_depth.is_none_or(|m| depth < m);
+
+                    let res =
+                        for_each_entry_nt(&dir_nul, &mut buf, |name_u16, attrs, size, mtime| {
+                            if cancel.load(Ordering::Relaxed) || aborted.load(Ordering::Relaxed) {
+                                return false;
+                            }
+                            let is_hidden = (attrs & FILE_ATTRIBUTE_HIDDEN.0) != 0
+                                || name_u16.first() == Some(&(b'.' as u16));
+                            if is_hidden && !show_hidden {
+                                return true;
+                            }
+                            let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY.0) != 0;
+                            let is_reparse = (attrs & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0;
+
+                            // Decode UTF-16 name into reusable UTF-8 scratch buffer (zero alloc).
+                            name_utf8.clear();
+                            let mut ascii = true;
+                            for &u in name_u16 {
+                                if u < 0x80 {
+                                    name_utf8.push(u as u8 as char);
+                                } else {
+                                    ascii = false;
+                                    break;
+                                }
+                            }
+                            if !ascii {
+                                name_utf8.clear();
+                                for c in std::char::decode_utf16(name_u16.iter().copied()) {
+                                    name_utf8.push(c.unwrap_or(char::REPLACEMENT_CHARACTER));
+                                }
+                            }
+
+                            // Skip trash and Windows system volume info directories.
+                            if is_dir
+                                && (name_utf8.eq_ignore_ascii_case("$Recycle.Bin")
+                                    || name_utf8.eq_ignore_ascii_case("System Volume Information")
+                                    || name_utf8 == ".Trash"
+                                    || name_utf8.starts_with(".Trash-"))
+                            {
+                                return true;
+                            }
+
+                            local_scanned += 1;
+                            if local_scanned & 63 == 0 {
+                                let prev = scanned_live.fetch_add(64, Ordering::Relaxed);
+                                if !early_sent.load(Ordering::Relaxed)
+                                    && prev + 64 >= early_flush_at
+                                    && !early_sent.swap(true, Ordering::AcqRel)
+                                    && !on_hit(None)
+                                {
+                                    aborted.store(true, Ordering::Relaxed);
+                                    return false;
+                                }
+                            }
+
+                            if let Some(score) = matcher(&name_utf8) {
+                                build_child_wide_nul(&dir_prefix, name_u16, &mut child_wide);
+                                let path = wide_nul_to_pathbuf(&child_wide);
+                                let parent = parent_cache
+                                    .get_or_insert_with(|| wide_nul_to_pathbuf(&dir_nul))
+                                    .clone();
+                                let hit = SearchNtHit {
+                                    path,
+                                    name: OsString::from_wide(name_u16),
+                                    parent,
+                                    attrs,
+                                    size,
+                                    mtime_100ns: mtime,
+                                    score,
+                                };
+                                if !on_hit(Some(hit)) {
+                                    aborted.store(true, Ordering::Relaxed);
+                                    return false;
+                                }
+                            }
+
+                            if is_dir && !is_reparse && can_descend {
+                                local_next
+                                    .push((build_child_prefix(&dir_prefix, name_u16), depth + 1));
+                            }
+                            true
+                        });
+
+                    if res.is_err() {
+                        local_errors = local_errors.saturating_add(1);
+                    }
+                    queue.finish_and_push(&mut local_next);
+                }
+
+                let rem = local_scanned & 63;
+                if rem > 0 {
+                    scanned_live.fetch_add(rem, Ordering::Relaxed);
+                }
+                if local_scanned > 0 {
+                    scanned.fetch_add(local_scanned, Ordering::Relaxed);
+                }
+                if local_errors > 0 {
+                    errors.fetch_add(local_errors, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+
+    SearchNtStats {
+        scanned: scanned.load(Ordering::Relaxed),
+        errors: errors.load(Ordering::Relaxed),
+    }
+}
+
+/// Ask the Windows process heap to coalesce and decommit free pages after large transient
+/// allocations (e.g. a 100k-entry directory listing).
+/// Trims front-end SegmentHeap/NT-heap LFH & VS caches across all eligible
+/// process heaps (`HeapOptimizeResources`) and compacts the default process
+/// heap (`HeapCompact`), returning freed 4 KiB pages to Windows.
+///
+/// Guarded by an `AtomicBool` so overlapping calls from workers and the UI
+/// thread never contend on heap locks.
+pub fn trim_process_heap() {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    if RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::Release);
+        }
+    }
+    let _guard = Guard;
+
+    #[repr(C)]
+    struct HeapOptimizeResourcesInfo {
+        version: u32,
+        flags: u32,
+    }
+    const HEAP_OPTIMIZE_RESOURCES: i32 = 3;
+    const HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION: u32 = 1;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetProcessHeap() -> *mut c_void;
+        fn HeapCompact(heap: *mut c_void, flags: u32) -> usize;
+        fn HeapSetInformation(
+            heap: *mut c_void,
+            info_class: i32,
+            info: *const c_void,
+            info_len: usize,
+        ) -> i32;
+    }
+    let info = HeapOptimizeResourcesInfo {
+        version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+        flags: 0,
+    };
+    // SAFETY: Passing a null handle with `HeapOptimizeResources` (3) is the
+    // documented Win32 form to trim front-end LFH/VS allocation caches across
+    // all eligible process heaps; `info` has version 1 and its exact byte size.
+    // `GetProcessHeap` returns the default process heap, which is thread-safe
+    // to compact with flags == 0.
+    unsafe {
+        let _ = HeapSetInformation(
+            std::ptr::null_mut(),
+            HEAP_OPTIMIZE_RESOURCES,
+            (&raw const info).cast(),
+            std::mem::size_of::<HeapOptimizeResourcesInfo>(),
+        );
+        let heap = GetProcessHeap();
+        if !heap.is_null() {
+            let _ = HeapCompact(heap, 0);
+        }
+    }
 }
 
 #[cfg(test)]

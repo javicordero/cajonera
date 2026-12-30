@@ -502,7 +502,7 @@ impl FilesState {
 
     /// Decoded thumbnail for an entry, if one arrived. O(1) LRU hit; never decodes on the UI thread.
     pub fn thumbnail(&self, entry: &FileEntry) -> Option<Thumbnail> {
-        let key = *self.thumb_keys.get(&entry.path)?;
+        let key = *self.thumb_keys.get(&entry.path())?;
         self.thumbs
             .lock()
             .unwrap()
@@ -737,7 +737,7 @@ pub trait FilesHost: 'static {
         }
         let files = self.files();
         let entries = self.source_entries();
-        if !entries.iter().any(|entry| entry.path == path) {
+        if !entries.iter().any(|entry| entry.path() == path) {
             return None;
         }
         let sources = if files.selection.is_selected(path) {
@@ -840,7 +840,7 @@ pub enum RowsDelta {
 
 /// Classifies `new` against `old` by path.
 pub fn rows_delta(old: &[FileEntry], new: &[FileEntry]) -> RowsDelta {
-    let prefix = old.iter().zip(new).all(|(a, b)| a.path == b.path);
+    let prefix = old.iter().zip(new).all(|(a, b)| a.path() == b.path());
     if !prefix {
         return RowsDelta::Rekeyed;
     }
@@ -917,7 +917,7 @@ pub(crate) const TEST_PNG_1X1: &[u8] = &[
 ];
 
 fn matches_filter(entry: &FileEntry, lower: &str) -> bool {
-    let name = entry.name.as_encoded_bytes();
+    let name = entry.name().as_encoded_bytes();
     if name.is_ascii() {
         let Some((&first, rest)) = lower.as_bytes().split_first() else {
             return true;
@@ -936,7 +936,7 @@ fn entry_visible(
     active_kind: Option<FileKind>,
     filters: &filter::FilterSpec,
 ) -> bool {
-    if omitted.contains(&entry.path) {
+    if omitted.contains(&entry.path()) {
         return false;
     }
     if let Some(kind) = active_kind
@@ -1021,23 +1021,25 @@ impl FilesPane {
             return;
         }
         self.stream_generation = None;
+        if self.listing.capacity() > self.listing.len() + 1024 {
+            self.listing.shrink_to_fit();
+        }
         self.prune_after_stream();
+        if self.listing.len() >= 4096 {
+            cajonera_core::platform::trim_process_heap();
+        }
     }
 
     fn prune_after_stream(&mut self) {
         let before = self.omitted.len();
         let listing = &self.listing;
         self.omitted
-            .retain(|path| listing.iter().any(|entry| entry.path == *path));
+            .retain(|path| listing.iter().any(|entry| entry.path() == *path));
         if self.omitted.len() != before {
             self.refilter();
         }
         if !self.files.thumb_keys.is_empty() || !self.files.thumb_requested.is_empty() {
-            let live: HashSet<&Path> = self
-                .listing
-                .iter()
-                .map(|entry| entry.path.as_path())
-                .collect();
+            let live: HashSet<PathBuf> = self.listing.iter().map(FileEntry::path).collect();
             self.files
                 .thumb_keys
                 .retain(|path, _| live.contains(path.as_path()));
@@ -1229,6 +1231,9 @@ impl FilesPane {
                     }
                 }
             }
+            if pending.capacity() > pending.len() + 1024 {
+                pending.shrink_to_fit();
+            }
             self.listing = pending;
             self.files.selection.invalidate();
             self.files.entries_changed();
@@ -1236,6 +1241,9 @@ impl FilesPane {
             self.prune_after_stream();
             self.files.visible_dirty = true;
             return true;
+        }
+        if self.listing.capacity() > self.listing.len() + 1024 {
+            self.listing.shrink_to_fit();
         }
         if order.len() != self.listing.len()
             || self.listing.iter().map(|e| e.id).eq(order.iter().copied())
@@ -1298,10 +1306,14 @@ impl FilesPane {
         self.files.entries_changed();
         let path = path.into();
         let left = std::mem::take(&mut self.listing);
+        let left_large = left.len() >= 4096;
         self.files.columns.navigate(
             &path,
             (self.files.mode == ViewMode::Columns).then_some(left),
         );
+        if left_large && self.files.mode != ViewMode::Columns {
+            cajonera_core::platform::trim_process_heap();
+        }
         self.location = Some(path);
         self.files.selection.clear();
         self.files.grid.exit_kind();
@@ -1357,8 +1369,16 @@ impl FilesPane {
         self.stream_generation = Some(generation);
         self.refresh_listing = None;
         self.use_listing = true;
-        self.listing.clear();
-        self.entries.clear();
+        if self.listing.capacity() > 4096 {
+            self.listing = Vec::new();
+        } else {
+            self.listing.clear();
+        }
+        if self.entries.capacity() > 4096 {
+            self.entries = Vec::new();
+        } else {
+            self.entries.clear();
+        }
         self.files.grid.reset_folds();
         self.files.set_visible(0..0);
         self.files.visible_dirty = true;
@@ -1517,7 +1537,7 @@ impl FilesPane {
         let mut next = 0;
         for (i, entry) in self.listing.iter().enumerate() {
             if self.entries.get(next).is_some_and(|old| {
-                old.id == entry.id && old.path.as_os_str() == entry.path.as_os_str()
+                old.id == entry.id && old.path().as_os_str() == entry.path().as_os_str()
             }) {
                 next += 1;
             } else if matches_filter(entry, &self.filter_lower) {
@@ -1754,10 +1774,7 @@ impl FilesPane {
             };
             let overscan = range.len().max(32);
             let keep = range.start.saturating_sub(overscan)..(range.end + overscan).min(len);
-            let keep_paths: HashSet<&Path> = entries[keep]
-                .iter()
-                .map(|entry| entry.path.as_path())
-                .collect();
+            let keep_paths: HashSet<PathBuf> = entries[keep].iter().map(FileEntry::path).collect();
             let had_pending = !self.files.thumb_pending.is_empty();
             self.files.thumb_pending.retain(|generation, (path, _)| {
                 Some(*generation) == pinned || keep_paths.contains(path.as_path())
@@ -1783,16 +1800,16 @@ impl FilesPane {
                 let cached = self
                     .files
                     .thumb_keys
-                    .get(&entry.path)
+                    .get(&entry.path())
                     .is_some_and(|key| thumbs.get(*key, &self.files.thumb_viewport).is_some());
-                if cached || self.files.thumb_requested.contains(&entry.path) {
+                if cached || self.files.thumb_requested.contains(&entry.path()) {
                     continue;
                 }
                 if wanted.len() >= limit {
                     has_more = true;
                     break;
                 }
-                wanted.push(entry.path.clone());
+                wanted.push(entry.path());
             }
         }
         if has_more {
@@ -2036,24 +2053,74 @@ pub(crate) fn press_entry<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
     }
     let mods = tx.mods();
     let (files, entries) = s.split_mut();
-    if entries.iter().any(|entry| entry.path == path) {
+    if entries.iter().any(|entry| entry.path() == path) {
         files.selection.click(path, mods, entries);
     }
     s.clicked(path, tx);
 }
 
-/// The key of an entry's row or tile in a virtualized listing: its path without `/`.
-///
-/// Rune drops a drag whose row scrolls out of the mounted window unless it finds the row's key
-/// in the element path, where it writes a `/` inside a key as `%2F` but looks it up unescaped.
-/// Unix paths would never match, so they are escaped here first.
-pub(crate) fn row_key(path: &Path) -> Cow<'_, str> {
-    let key = path.to_string_lossy();
-    if key.contains('/') {
-        Cow::Owned(key.replace('%', "%25").replace('/', "%2F"))
-    } else {
-        key
+fn finish_row_key(h1: u64, h2: u64, total_len: usize) -> Cow<'static, str> {
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mix = |mut x: u64| -> u64 {
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    };
+    let mut bits = (u128::from(mix(h1 ^ (total_len as u64))) << 64)
+        | u128::from(mix(h2 ^ (total_len as u64).rotate_left(32)));
+    let mut out = [0u8; 22];
+    for slot in &mut out {
+        *slot = B64[(bits & 0x3f) as usize];
+        bits >>= 6;
     }
+    Cow::Owned(String::from_utf8(out.to_vec()).expect("ASCII base64url"))
+}
+
+#[inline]
+fn feed_row_key(h1: &mut u64, h2: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *h1 ^= u64::from(b);
+        *h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+        *h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+        *h2 ^= u64::from(b).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+/// The key of an entry's row or tile in a virtualized listing: a slash-free
+/// 22-byte base64url 128-bit hash of the path's raw bytes.
+///
+/// Keeping every key `<= 22` bytes fits inside Rune's `RowKey::INLINE_CAP`
+/// (zero `Rc<str>` heap allocations per row in 100k+ listings), avoids `/`
+/// escaping mismatches with Rune's element path lookups, and distinguishes
+/// arbitrary non-UTF-8 paths.
+pub(crate) fn row_key(path: &Path) -> Cow<'_, str> {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    feed_row_key(&mut h1, &mut h2, bytes);
+    finish_row_key(h1, h2, bytes.len())
+}
+
+/// Allocation-free equivalent of `row_key(&entry.path())` for [`FileEntry`]:
+/// hashes `parent` + separator + `name` directly without allocating a `PathBuf`.
+pub(crate) fn row_key_entry(entry: &FileEntry) -> Cow<'static, str> {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    let name_bytes = entry.name().as_encoded_bytes();
+    let mut total_len = name_bytes.len();
+    if let Some(parent) = entry.parent_path() {
+        let pbytes = parent.as_os_str().as_encoded_bytes();
+        feed_row_key(&mut h1, &mut h2, pbytes);
+        total_len += pbytes.len();
+        let needs_sep = !pbytes.is_empty() && !matches!(pbytes.last(), Some(b'/' | b'\\'));
+        if needs_sep {
+            let sep = [std::path::MAIN_SEPARATOR as u8];
+            feed_row_key(&mut h1, &mut h2, &sep);
+            total_len += 1;
+        }
+    }
+    feed_row_key(&mut h1, &mut h2, name_bytes);
+    finish_row_key(h1, h2, total_len)
 }
 
 /// The icon and name of a List or Details row: the part that drags the entry away while
@@ -2131,7 +2198,7 @@ fn select_row_band<S: FilesHost>(
     rect.h = rect.h.max(1.0);
     let paths: Vec<PathBuf> = grid::row_marquee_hits(rect, row_h, s.entries().len())
         .into_iter()
-        .filter_map(|i| s.entries().get(i).map(|entry| entry.path.clone()))
+        .filter_map(|i| s.entries().get(i).map(|entry| entry.path()))
         .collect();
     s.files_mut().selection.set_paths(paths, additive);
 }
@@ -2160,17 +2227,17 @@ pub(crate) fn stacked_drag_preview<S: FilesHost>(
 
     // Pick up to 3 entries for the visible card / fanned stack, keeping the lead item frontmost.
     let mut stack_entries: Vec<&FileEntry> = Vec::with_capacity(3);
-    if let Some(&lead) = entries.iter().find(|e| e.path == drag.lead) {
+    if let Some(&lead) = entries.iter().find(|e| e.path() == drag.lead) {
         stack_entries.push(lead);
     }
     for source in &drag.sources {
         if stack_entries.len() >= 3 {
             break;
         }
-        if stack_entries.iter().any(|e| e.path == *source) {
+        if stack_entries.iter().any(|e| e.path() == *source) {
             continue;
         }
-        if let Some(&entry) = entries.iter().find(|e| e.path == *source) {
+        if let Some(&entry) = entries.iter().find(|e| e.path() == *source) {
             stack_entries.push(entry);
         }
     }
@@ -2337,7 +2404,7 @@ pub fn nav_key<S: FilesHost>(
             }
             NavOutcome::Open(i) => entries
                 .get(i)
-                .map(|e| Effect::Open(e.path.clone()))
+                .map(|e| Effect::Open(e.path()))
                 .unwrap_or(Effect::Ignored),
         }
     };
@@ -2378,10 +2445,10 @@ pub struct RowFlags {
 /// Computes the row states for one entry.
 pub fn row_flags(files: &FilesState, entry: &FileEntry, pane_focused: bool) -> RowFlags {
     RowFlags {
-        selected: files.selection.is_selected(&entry.path),
-        focused: files.selection.cursor() == Some(entry.path.as_path()),
-        cut: files.selection.is_cut(&entry.path),
-        drag_over: files.drag.hovered.as_deref() == Some(entry.path.as_path()),
+        selected: files.selection.is_selected(&entry.path()),
+        focused: files.selection.cursor() == Some(entry.path().as_path()),
+        cut: files.selection.is_cut(&entry.path()),
+        drag_over: files.drag.hovered.as_deref() == Some(entry.path().as_path()),
         symlink: entry.kind == EntryKind::Symlink,
         hidden: entry.hidden,
         pane_focused,
@@ -2464,7 +2531,7 @@ fn listing_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
 }
 
 fn listing_art<S: FilesHost>(s: &S, entry: &FileEntry, size: f32, art: impl Fn() -> El) -> El {
-    let icon = match s.throw_fold(&entry.path) {
+    let icon = match s.throw_fold(&entry.path()) {
         Some(progress) => {
             let visual = s.throw_art();
             crate::throw::fold_icon(
@@ -2476,13 +2543,13 @@ fn listing_art<S: FilesHost>(s: &S, entry: &FileEntry, size: f32, art: impl Fn()
         }
         None => art(),
     };
-    icon.key(throw_icon_key(&entry.path))
+    icon.key(throw_icon_key(&entry.path()))
 }
 
 /// Folders keep the same silhouette across views. Files prefer thumbnails and theme icons.
 pub fn entry_icon<S: FilesHost>(s: &S, entry: &FileEntry, size: f32) -> El {
     if entry.kind.is_dir() {
-        let style = s.folder_style(&entry.path);
+        let style = s.folder_style(&entry.path());
         let palette = s.palette();
         let art = if let Some(pixels) = s.icon(entry, size) {
             el().size(size, size).pixels_fit(&pixels, SurfaceFit::Fit)
@@ -2527,13 +2594,13 @@ const DOCUMENT_THUMB_MIN_SIZE: f32 = 48.0;
 /// Whether the thumbnail service can show the content of `entry`.
 pub fn has_thumbnail(entry: &FileEntry) -> bool {
     let mime = entry.mime.as_ref().map(|info| info.mime.as_str());
-    cajonera_core::thumb::has_thumbnail(&entry.path, mime)
+    cajonera_core::thumb::has_thumbnail(&entry.path(), mime)
 }
 
 /// A page, a cover or a font sample, as opposed to a picture, a video or a program icon.
 fn is_document_thumbnail(entry: &FileEntry) -> bool {
     use cajonera_core::thumb::DocumentKind;
-    DocumentKind::of(&entry.path)
+    DocumentKind::of(&entry.path())
         .is_some_and(|kind| !matches!(kind, DocumentKind::Photo | DocumentKind::Program))
 }
 
@@ -2541,14 +2608,14 @@ fn is_document_thumbnail(entry: &FileEntry) -> bool {
 /// tell it apart from a photo.
 fn is_framed(entry: &FileEntry, size: f32) -> bool {
     size >= DOCUMENT_THUMB_MIN_SIZE
-        && (is_document_thumbnail(entry) || cajonera_core::thumb::is_video_path(&entry.path))
+        && (is_document_thumbnail(entry) || cajonera_core::thumb::is_video_path(&entry.path()))
 }
 
 /// Whether `entry` shows its thumbnail bare, like a photo, at `size`.
 pub fn has_plain_thumbnail(entry: &FileEntry, size: f32) -> bool {
     thumbnail_reads_at(entry, size)
         && !is_framed(entry, size)
-        && !type_icons::is_shortcut(&entry.path)
+        && !type_icons::is_shortcut(&entry.path())
 }
 
 pub(crate) fn thumbnail_reads_at(entry: &FileEntry, size: f32) -> bool {
@@ -2606,9 +2673,9 @@ pub fn format_size(size: Option<u64>) -> String {
 
 fn size_cell<S: FilesHost>(s: &S, entry: &FileEntry, fallback: impl FnOnce() -> El) -> El {
     if entry.kind.is_dir()
-        && let Some(label) = s.folder_size(&entry.path)
+        && let Some(label) = s.folder_size(&entry.path())
     {
-        let path = entry.path.clone();
+        let path = entry.path();
         let help = crate::i18n::t("sizes.calculate");
         return text(label)
             .key(format!("folder-size/{}", entry.id))
@@ -2659,7 +2726,7 @@ pub fn type_label(entry: &FileEntry) -> String {
         .as_ref()
         .map(|m| m.mime.as_str())
         .unwrap_or_else(|| {
-            mime_guess::from_path(&entry.path)
+            mime_guess::from_path(entry.path())
                 .first_raw()
                 .unwrap_or("application/octet-stream")
         });
@@ -2761,8 +2828,14 @@ mod tests {
     fn entry(i: u32, name: &str) -> FileEntry {
         FileEntry {
             id: i,
-            path: PathBuf::from(format!("/tmp/{name}")),
-            name: name.into(),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .1,
             kind: EntryKind::File,
             hidden: false,
             readonly: false,
@@ -2923,11 +2996,7 @@ mod tests {
         let mut pane = FilesPane::new(Appearance::Dark);
         pane.set_entries(listing(&["alpha", "alpine", "beta", "zoo"]));
         pane.set_filter("a");
-        let path = pane.entries()[0]
-            .path
-            .as_os_str()
-            .as_encoded_bytes()
-            .as_ptr();
+        let name_ptr = pane.entries()[0].name().as_encoded_bytes().as_ptr();
         let version = pane.files().rows_version;
         pane.files_mut().take_visible_dirty();
         pane.set_filter("al");
@@ -2937,12 +3006,8 @@ mod tests {
         pane.set_filter("AlP");
         assert_eq!(pane.files().rows_version, version);
         assert_eq!(
-            pane.entries()[0]
-                .path
-                .as_os_str()
-                .as_encoded_bytes()
-                .as_ptr(),
-            path
+            pane.entries()[0].name().as_encoded_bytes().as_ptr(),
+            name_ptr
         );
     }
 
@@ -2953,14 +3018,14 @@ mod tests {
         pane.set_entries(es.clone());
         pane.files_mut()
             .selection
-            .click(&es[0].path, Mods::NONE, &es);
+            .click(&es[0].path(), Mods::NONE, &es);
         pane.files_mut()
             .selection
-            .click(&es[2].path, Mods::CTRL, &es);
+            .click(&es[2].path(), Mods::CTRL, &es);
 
         pane.set_filter("BETA");
         assert_eq!(pane.entries().len(), 1, "case-insensitive name filter");
-        assert_eq!(pane.entries()[0].path, es[1].path);
+        assert_eq!(pane.entries()[0].path(), es[1].path());
         assert_eq!(
             pane.files().selection.selected_len(),
             2,
@@ -2968,7 +3033,7 @@ mod tests {
         );
         assert_eq!(
             pane.files().selection.cursor(),
-            Some(es[1].path.as_path()),
+            Some(es[1].path().as_path()),
             "the cursor lands on the visible row"
         );
 
@@ -3026,6 +3091,32 @@ mod tests {
     }
 
     #[test]
+    fn row_key_entry_matches_row_key_for_all_path_shapes() {
+        for raw in [
+            "/tmp/dir/file.txt",
+            "/file.txt",
+            "bare.txt",
+            "/",
+            #[cfg(windows)]
+            r"C:\Users\demo\file.txt",
+            #[cfg(windows)]
+            r"C:\file.txt",
+        ] {
+            let (parent, name) = FileEntry::split_path(Path::new(raw));
+            let e = FileEntry {
+                parent,
+                name,
+                ..entry(0, "")
+            };
+            assert_eq!(
+                row_key_entry(&e),
+                row_key(&e.path()),
+                "row_key_entry diverged from row_key for {raw:?}"
+            );
+        }
+    }
+
+    #[test]
     fn thumbnail_class_covers_the_slot_at_dpi_scale() {
         assert_eq!(thumb_class(20.0), ThumbClass::Px128);
         assert_eq!(thumb_class(128.0), ThumbClass::Px128);
@@ -3064,7 +3155,7 @@ mod tests {
         let visible = pane.entries().to_vec();
         pane.files_mut()
             .selection
-            .click(&visible[1].path, Mods::NONE, &visible);
+            .click(&visible[1].path(), Mods::NONE, &visible);
         pane.begin_stream(Generation(8));
         pane.append_entries(listing(&["a", "b", "c"]));
         assert_eq!(
@@ -3130,9 +3221,9 @@ mod tests {
                 assert!(pane.files_mut().thumb_scan_due(1.0));
                 assert_eq!(
                     pane.plan_thumb_requests(1),
-                    std::slice::from_ref(&song.path)
+                    std::slice::from_ref(&song.path())
                 );
-                let key = format!("vinyl/{}", song.path.display());
+                let key = format!("vinyl/{}", song.path().display());
                 let mut rt = Runtime::new(pane, host_view, (900.0, 600.0), Env::new(true, 1.0));
                 let _ = rt.frame(0.0);
                 let _ = rt.frame(1.0 / 60.0);
@@ -3252,7 +3343,7 @@ mod tests {
         assert!(Arc::ptr_eq(&left.thumbs, &right.thumbs));
         let item = |i| image_entry(i, &format!("image-{i}.png"));
         let load = |files: &mut FilesState, i: u32| {
-            let path = item(i).path;
+            let path = item(i).path();
             let generation = Generation(u64::from(i));
             files.note_thumb_request(generation, path.clone());
             assert!(files.accept_thumb(
@@ -3266,7 +3357,7 @@ mod tests {
         };
         load(&mut left, 0);
         assert!(
-            left.plan_thumb_paths([item(0).path.as_path()], 1)
+            left.plan_thumb_paths([item(0).path().as_path()], 1)
                 .is_empty()
         );
         load(&mut left, 1);
@@ -3277,7 +3368,7 @@ mod tests {
         assert_eq!(right.thumbs.lock().unwrap().len(), 64);
         assert!(left.thumbs.lock().unwrap().contains(ThumbKey(0)));
         assert!(left.thumbnail(&item(1)).is_none());
-        let path = item(1).path;
+        let path = item(1).path();
         assert_eq!(
             left.plan_thumb_paths([path.as_path()], 1),
             vec![path.clone()]
@@ -3301,10 +3392,10 @@ mod tests {
         for i in 0..total {
             let item = image_entry(i, &format!("image-{i}.png"));
             let generation = Generation(u64::from(i));
-            files.note_thumb_request(generation, item.path.clone());
+            files.note_thumb_request(generation, item.path());
             assert!(files.accept_thumb_png(
                 generation,
-                &item.path,
+                &item.path(),
                 ThumbKey(u64::from(i)),
                 TEST_PNG_1X1,
             ));
@@ -3328,10 +3419,10 @@ mod tests {
         let stale = image_entry(1, "stale.png");
         for (i, item) in [&kept, &stale].into_iter().enumerate() {
             let generation = Generation(i as u64);
-            files.note_thumb_request(generation, item.path.clone());
+            files.note_thumb_request(generation, item.path());
             assert!(files.accept_thumb(
                 generation,
-                &item.path,
+                &item.path(),
                 ThumbKey(i as u64),
                 64,
                 64,
@@ -3362,7 +3453,7 @@ mod tests {
         assert_eq!(next_due, None);
         assert!(files.thumbnail(&kept).is_some());
         assert!(files.thumbnail(&stale).is_none());
-        assert!(!files.thumb_keys.contains_key(&stale.path));
+        assert!(!files.thumb_keys.contains_key(&stale.path()));
     }
 
     #[test]
@@ -3372,23 +3463,23 @@ mod tests {
         let item = image_entry(0, "pic.jpg");
         pane.set_entries(vec![item.clone()]);
         pane.files_mut()
-            .note_thumb_request(Generation(1), item.path.clone());
+            .note_thumb_request(Generation(1), item.path());
         assert!(pane.files_mut().accept_thumb(
             Generation(1),
-            &item.path,
+            &item.path(),
             ThumbKey(1),
             200,
             100,
             vec![0; 200 * 100 * 4],
         ));
-        assert!(pane.files().photos.aspects.contains_key(&item.path));
+        assert!(pane.files().photos.aspects.contains_key(&item.path()));
 
         pane.change_directory(PathBuf::from("/tmp/other"), Vec::new());
         assert!(pane.files().photos.aspects.is_empty());
 
         pane.files_mut()
             .photos
-            .record_dimensions(&item.path, 200, 100);
+            .record_dimensions(&item.path(), 200, 100);
         assert!(!pane.files().photos.aspects.is_empty());
         pane.suspend();
         assert!(pane.files().photos.aspects.is_empty());
@@ -3441,7 +3532,7 @@ mod tests {
         assert!(pane.files().thumbnail(&entry).is_some());
 
         // Invalidating the specific changed path drops only that entry's thumb.
-        pane.invalidate_thumb(&entry.path);
+        pane.invalidate_thumb(&entry.path());
         assert!(pane.files().thumbnail(&entry).is_none());
     }
 
@@ -3453,10 +3544,10 @@ mod tests {
         let generation = Generation(7);
         source
             .files_mut()
-            .note_thumb_request(generation, entries[0].path.clone());
+            .note_thumb_request(generation, entries[0].path());
         assert!(source.files_mut().accept_thumb_png(
             generation,
-            &entries[0].path,
+            &entries[0].path(),
             ThumbKey(11),
             TEST_PNG_1X1,
         ));
@@ -3468,12 +3559,9 @@ mod tests {
             seeded
                 .entries()
                 .iter()
-                .map(|entry| entry.path.as_path())
+                .map(FileEntry::path)
                 .collect::<Vec<_>>(),
-            entries
-                .iter()
-                .map(|entry| entry.path.as_path())
-                .collect::<Vec<_>>()
+            entries.iter().map(FileEntry::path).collect::<Vec<_>>()
         );
         assert!(seeded.thumbnail(&entries[0]).is_some());
         assert_eq!(seeded.files().selection.selected_len(), 0);
@@ -3488,7 +3576,7 @@ mod tests {
         pane.set_entries(es.clone());
         pane.files_mut()
             .selection
-            .click(&es[0].path, Mods::NONE, &es);
+            .click(&es[0].path(), Mods::NONE, &es);
         pane.set_filter("a");
 
         pane.change_directory(PathBuf::from("/tmp/other"), listing(&["z"]));
@@ -3604,7 +3692,7 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 std::fs::write(root.path().join("file"), b"abcd").unwrap();
                 let mut dir = entry(0, "folder");
-                dir.path = root.path().to_owned();
+                dir.set_path(root.path());
                 dir.kind = EntryKind::Dir;
                 dir.size = None;
                 state.files_pane_mut().set_entries(vec![dir.clone()]);
@@ -3621,16 +3709,19 @@ mod tests {
                 assert!(!rt.state.folder_sizes.started());
                 assert!(rt.find("folder-size/0").is_some());
                 rt.click("folder-size/0");
-                assert_eq!(rt.state.folder_size(&dir.path).as_deref(), Some("…"));
+                assert_eq!(rt.state.folder_size(&dir.path()).as_deref(), Some("…"));
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                while rt.state.folder_size(&dir.path).as_deref() == Some("…") {
+                while rt.state.folder_size(&dir.path()).as_deref() == Some("…") {
                     assert!(std::time::Instant::now() < deadline);
                     rt.update(|s, tx| {
                         crate::folder_sizes::poll(s, tx);
                     });
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
-                assert_eq!(rt.state.folder_size(&dir.path), Some(crate::i18n::size(4)));
+                assert_eq!(
+                    rt.state.folder_size(&dir.path()),
+                    Some(crate::i18n::size(4))
+                );
                 assert_eq!(rt.state.entries()[0].size, None);
             }
         });
@@ -3639,9 +3730,14 @@ mod tests {
     #[test]
     fn row_keys_have_no_slash_and_stay_distinct() {
         let key = |path: &str| row_key(Path::new(path)).into_owned();
-        assert_eq!(key("/home/ana/100%.txt"), "%2Fhome%2Fana%2F100%25.txt");
+        for p in ["/home/ana/100%.txt", "/a/b", "/a%2Fb", r"C:\Users\100%.txt"] {
+            let k = key(p);
+            assert!(k.len() <= 22, "key {k:?} must fit Rune RowKey inline cap");
+            assert!(!k.contains('/'), "key {k:?} must not contain '/'");
+            assert!(!k.contains('%'), "key {k:?} must not contain '%'");
+        }
         assert_ne!(key("/a/b"), key("/a%2Fb"));
-        assert_eq!(key(r"C:\Users\100%.txt"), r"C:\Users\100%.txt");
+        assert_eq!(key("/home/ana/100%.txt"), key("/home/ana/100%.txt"));
     }
 
     #[test]
@@ -3651,7 +3747,7 @@ mod tests {
                 let mut pane = FilesPane::new(Appearance::Light);
                 pane.set_mode(mode);
                 let first = entry(0, "first");
-                let key = row_key(&first.path).into_owned();
+                let key = row_key(&first.path()).into_owned();
                 pane.set_entries(vec![first]);
                 pane.set_listing(ListingUi::Loading);
                 let mut rt = Runtime::new(pane, host_view, (900.0, 600.0), Env::new(false, 1.0));
@@ -3678,8 +3774,8 @@ mod tests {
                 let mut rt = Runtime::new(pane, host_view, (900.0, 600.0), Env::new(true, 1.0));
                 let _ = rt.frame(0.0);
                 // virtual_rows uses the key closure's path as the mounted row key.
-                let first = row_key(&entries[0].path).into_owned();
-                let last = row_key(&entries[9_999].path).into_owned();
+                let first = row_key(&entries[0].path()).into_owned();
+                let last = row_key(&entries[9_999].path()).into_owned();
                 assert!(rt.find(&first).is_some(), "{mode:?}: first row mounts");
                 assert!(
                     rt.find(&last).is_none(),
@@ -3696,32 +3792,28 @@ mod tests {
         pane.set_entries(entries.clone());
         pane.files_mut()
             .selection
-            .set_paths([entries[1].path.clone()], false);
+            .set_paths([entries[1].path()], false);
         let before = pane.files().rows_version;
-        pane.set_omitted_paths(&[entries[1].path.clone()]);
-        let visible: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
-        assert_eq!(visible, [entries[0].path.clone(), entries[2].path.clone()]);
+        pane.set_omitted_paths(&[entries[1].path()]);
+        let visible: Vec<_> = pane.entries().iter().map(|e| e.path()).collect();
+        assert_eq!(visible, [entries[0].path(), entries[2].path()]);
         assert_ne!(pane.files().rows_version, before, "rows rekeyed");
         assert!(
-            pane.files().selection.is_selected(&entries[1].path),
+            pane.files().selection.is_selected(&entries[1].path()),
             "hidden path stays selected"
         );
         pane.clear_omitted();
-        let visible: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
+        let visible: Vec<_> = pane.entries().iter().map(|e| e.path()).collect();
         assert_eq!(
             visible,
-            [
-                entries[0].path.clone(),
-                entries[1].path.clone(),
-                entries[2].path.clone()
-            ]
+            [entries[0].path(), entries[1].path(), entries[2].path()]
         );
-        assert!(pane.files().selection.is_selected(&entries[1].path));
+        assert!(pane.files().selection.is_selected(&entries[1].path()));
 
-        pane.set_omitted_paths(&[entries[0].path.clone(), entries[1].path.clone()]);
-        pane.restore_paths(&[entries[1].path.clone()]);
-        let visible: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
-        assert_eq!(visible, [entries[1].path.clone(), entries[2].path.clone()]);
+        pane.set_omitted_paths(&[entries[0].path(), entries[1].path()]);
+        pane.restore_paths(&[entries[1].path()]);
+        let visible: Vec<_> = pane.entries().iter().map(|e| e.path()).collect();
+        assert_eq!(visible, [entries[1].path(), entries[2].path()]);
     }
 
     #[test]
@@ -3735,8 +3827,8 @@ mod tests {
             let _ = rt.frame(0.0);
             let _ = rt.frame(1.0 / 60.0);
             assert!(!rt.frame(1.0 / 60.0), "at rest before hovering");
-            let first = row_key(&entries[0].path).into_owned();
-            let second = row_key(&entries[1].path).into_owned();
+            let first = row_key(&entries[0].path()).into_owned();
+            let second = row_key(&entries[1].path()).into_owned();
             let (x0, y0) = rt.find(&first).expect("first row mounted");
             rt.pointer_move(x0, y0);
             let _ = rt.frame(1.0 / 60.0);
@@ -3752,8 +3844,14 @@ mod tests {
     fn typed_entry(id: u32, name: &str, kind: EntryKind, mime: Option<&str>) -> FileEntry {
         FileEntry {
             id,
-            path: PathBuf::from(format!("/dir/{name}")),
-            name: name.into(),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/dir/{name}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/dir/{name}"))),
+            ))
+            .1,
             kind,
             hidden: false,
             readonly: false,
@@ -3800,12 +3898,12 @@ mod tests {
         let folder = typed_entry(0, "sub", EntryKind::Dir, None);
         let file = typed_entry(1, "a", EntryKind::File, None);
         pane.change_directory("/dir", vec![folder.clone(), file.clone()]);
-        pane.files.selection.select_only(&folder.path);
+        pane.files.selection.select_only(&folder.path());
         let version = pane.files.rows_version;
         pane.toggle_grid_section(0, true);
         assert_ne!(pane.files.rows_version, version);
         assert_eq!(pane.files.selection.selected_len(), 0);
-        assert_eq!(pane.files.selection.cursor(), Some(file.path.as_path()));
+        assert_eq!(pane.files.selection.cursor(), Some(file.path().as_path()));
         let down = KeyEvent {
             key: Key::Down,
             mods: Mods::NONE,
@@ -3817,7 +3915,7 @@ mod tests {
             "files/grid",
             &mut Tx::default()
         ));
-        assert_eq!(pane.files.selection.cursor(), Some(file.path.as_path()));
+        assert_eq!(pane.files.selection.cursor(), Some(file.path().as_path()));
         pane.toggle_grid_section(1, false);
         pane.append_entries(vec![typed_entry(2, "b", EntryKind::File, None)]);
         assert!(pane.entries().is_empty());
@@ -3855,7 +3953,7 @@ mod tests {
         // Drill into Images: only image files on their real paths are exposed.
         pane.enter_kind(FileKind::Images);
         assert_eq!(pane.active_kind(), Some(FileKind::Images));
-        let paths: Vec<_> = pane.entries().iter().map(|e| e.path.clone()).collect();
+        let paths: Vec<_> = pane.entries().iter().map(|e| e.path()).collect();
         assert_eq!(
             paths,
             [PathBuf::from("/dir/a.png"), PathBuf::from("/dir/b.jpg")]
@@ -3947,7 +4045,7 @@ mod tests {
 
             let entries: Vec<FileEntry> =
                 (0..4).map(|i| entry(i, &format!("item{i}.txt"))).collect();
-            let lead = entries[0].path.clone();
+            let lead = entries[0].path();
 
             // Single item -> single framed card without count badge.
             let mut single = FilesPane::new(Appearance::Dark);
@@ -3967,7 +4065,7 @@ mod tests {
             // Multi-item selection (even while omitted during active drag) -> fanned stack + count badge.
             let mut multi = FilesPane::new(Appearance::Light);
             multi.set_entries(entries.clone());
-            let all_paths: Vec<PathBuf> = entries.iter().map(|e| e.path.clone()).collect();
+            let all_paths: Vec<PathBuf> = entries.iter().map(|e| e.path()).collect();
             multi
                 .files_mut()
                 .selection

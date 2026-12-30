@@ -780,7 +780,7 @@ fn images_from_other_folders_show_their_thumbnail() {
     in_window(tree.0.join("here"), move |rt| {
         put(rt, &[&note, &picture]);
         let shows = |s: &AppState, path: &Path| {
-            let item = s.drawer.items.iter().find(|item| item.entry.path == path);
+            let item = s.drawer.items.iter().find(|item| item.entry.path() == path);
             s.thumbnail(&item.expect("an item").entry).is_some()
         };
         until(rt, "the thumbnail", |s| shows(s, &picture));

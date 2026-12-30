@@ -166,8 +166,14 @@ mod tests {
                 .map(|i| FileEntry {
                     readonly: false,
                     id: i as u32 + 1,
-                    path: root.join(format!("f{i}")),
-                    name: format!("f{i}").into(),
+                    parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(root.join(format!("f{i}"))),
+                    ))
+                    .0,
+                    name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(root.join(format!("f{i}"))),
+                    ))
+                    .1,
                     kind: EntryKind::Dir,
                     hidden: false,
                     size: None,
@@ -225,8 +231,14 @@ mod tests {
             let entries = vec![FileEntry {
                 readonly: false,
                 id: 1,
-                path: root.join("song.mp3"),
-                name: "song.mp3".into(),
+                parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                    &(root.join("song.mp3")),
+                ))
+                .0,
+                name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                    &(root.join("song.mp3")),
+                ))
+                .1,
                 kind: EntryKind::File,
                 hidden: false,
                 size: None,
@@ -306,8 +318,14 @@ mod tests {
                 .map(|id| FileEntry {
                     readonly: false,
                     id,
-                    path: root.join(format!("{id:03}.png")),
-                    name: format!("{id:03}.png").into(),
+                    parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(root.join(format!("{id:03}.png"))),
+                    ))
+                    .0,
+                    name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(root.join(format!("{id:03}.png"))),
+                    ))
+                    .1,
                     kind: EntryKind::File,
                     hidden: false,
                     size: None,

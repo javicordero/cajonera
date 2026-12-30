@@ -92,7 +92,11 @@ pub fn parse_args(
     let mut iter = args.into_iter().skip(1);
     while let Some(arg) = iter.next() {
         if !positional_only && let Some(raw) = arg.to_str() {
-            if raw.starts_with("-psn_") {
+            if raw.starts_with("-psn_") || raw.starts_with("--renderer=") {
+                continue;
+            }
+            if raw == "--renderer" {
+                let _ = iter.next();
                 continue;
             }
             if raw == "--" {
@@ -413,7 +417,7 @@ fn select_initial(s: &mut AppState) -> bool {
     let away = s.active_folder() != path.parent();
     let listed = !away
         && s.files_pane()
-            .is_some_and(|files| files.entries().iter().any(|entry| entry.path == path));
+            .is_some_and(|files| files.entries().iter().any(|entry| entry.path() == path));
     if !away && !listed {
         return false;
     }
@@ -1002,8 +1006,14 @@ mod tests {
             }
             entries.push(FileEntry {
                 id: id as u32,
-                path: root.join(name),
-                name: name.into(),
+                parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                    &(root.join(name)),
+                ))
+                .0,
+                name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                    &(root.join(name)),
+                ))
+                .1,
                 kind: if dir { EntryKind::Dir } else { EntryKind::File },
                 hidden: false,
                 readonly: false,

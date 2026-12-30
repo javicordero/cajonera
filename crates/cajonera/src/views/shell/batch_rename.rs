@@ -148,13 +148,13 @@ pub(crate) fn dialog(s: &AppState) -> Option<BatchRenameDialog> {
     let entries: Vec<BatchRenameEntry> = files
         .entries()
         .iter()
-        .filter(|entry| selected.contains(&entry.path))
+        .filter(|entry| selected.contains(&entry.path()))
         .map(BatchRenameEntry::from_file_entry)
         .collect();
     let mut siblings = SiblingNames::default();
     for entry in files.source_entries().iter().chain(files.entries()) {
-        if let Some(folder) = entry.path.parent() {
-            siblings.add(folder, &entry.name);
+        if let Some(folder) = entry.parent_path() {
+            siblings.add(folder, entry.name());
         }
     }
     Some(BatchRenameDialog::new(entries, siblings))

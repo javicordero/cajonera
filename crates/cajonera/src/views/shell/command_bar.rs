@@ -841,8 +841,14 @@ mod tests {
         FileEntry {
             readonly: false,
             id,
-            name: name.into(),
-            path: PathBuf::from(format!("/tmp/{name}")),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .1,
             kind,
             hidden: false,
             size: Some(128),
@@ -921,7 +927,7 @@ mod tests {
                     sample_entry(1, "a.txt", EntryKind::File),
                     sample_entry(2, "b.txt", EntryKind::File),
                 ];
-                let selected = vec![entries[0].path.clone()];
+                let selected = vec![entries[0].path()];
                 let state = state_with_entries(entries, selected);
                 let mut rt =
                     Runtime::new(state, render_shell, (1180.0, 760.0), Env::new(true, 1.0));
@@ -1041,7 +1047,7 @@ mod tests {
             sample_entry(1, "a.txt", EntryKind::File),
             sample_entry(2, "b.txt", EntryKind::File),
         ];
-        let selected = vec![entries[0].path.clone()];
+        let selected = vec![entries[0].path()];
         AppState {
             config: Some(cajonera_core::config::ConfigFile::from_source(
                 dir.path().join("config.toml"),
@@ -1215,7 +1221,7 @@ mod tests {
         let mut files = FilesPane::new(theme::Appearance::Dark);
         let entry = sample_entry(1, "a.txt", EntryKind::File);
         state.tags.library = cajonera_core::tags::TagLibrary::with_defaults();
-        state.tags.library.set_tag(&entry.path, "red", true);
+        state.tags.library.set_tag(&entry.path(), "red", true);
         files.set_entries(vec![entry, sample_entry(2, "b.txt", EntryKind::File)]);
         state.files.insert(id, files);
         for action in [

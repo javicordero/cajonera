@@ -4,8 +4,8 @@
 //! state that both sides exchange.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
@@ -48,37 +48,47 @@ pub enum MimeSource {
     SharedMimeInfo,
 }
 
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct InternKey(Arc<Box<str>>);
+
+impl std::borrow::Borrow<str> for InternKey {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Bounded string interner for high-repetition metadata strings (MIME types,
-/// freedesktop icon names) shared across thousands of [`FileEntry`] and `SortEntry`
-/// records.
-pub fn intern_str(s: &str) -> Arc<str> {
+/// freedesktop icon names) shared across thousands of [`FileEntry`] and `SortTable`
+/// records. Backed by a thin `Arc<Box<str>>` (8 bytes on 64-bit) so `SharedStr`
+/// and `Option<MimeInfo>` stay half as wide as fat `Arc<str>` pointers.
+pub fn intern_str(s: &str) -> Arc<Box<str>> {
     const MAX_INTERNED: usize = 4096;
     if s.is_empty() {
-        static EMPTY: OnceLock<Arc<str>> = OnceLock::new();
-        return Arc::clone(EMPTY.get_or_init(|| Arc::from("")));
+        static EMPTY: OnceLock<Arc<Box<str>>> = OnceLock::new();
+        return Arc::clone(EMPTY.get_or_init(|| Arc::new(Box::<str>::from(""))));
     }
-    static TABLE: OnceLock<RwLock<HashSet<Arc<str>>>> = OnceLock::new();
+    static TABLE: OnceLock<RwLock<HashSet<InternKey>>> = OnceLock::new();
     let table = TABLE.get_or_init(|| RwLock::new(HashSet::new()));
     if let Some(existing) = table.read().get(s) {
-        return Arc::clone(existing);
+        return Arc::clone(&existing.0);
     }
     let mut guard = table.write();
     if let Some(existing) = guard.get(s) {
-        return Arc::clone(existing);
+        return Arc::clone(&existing.0);
     }
-    let arc: Arc<str> = Arc::from(s);
+    let arc: Arc<Box<str>> = Arc::new(Box::<str>::from(s));
     if guard.len() < MAX_INTERNED {
-        guard.insert(Arc::clone(&arc));
+        guard.insert(InternKey(Arc::clone(&arc)));
     }
     arc
 }
 
-/// Immutable, interned UTF-8 string backed by `Arc<str>`.
+/// Immutable, interned UTF-8 string backed by a thin `Arc<Box<str>>` (8 bytes on 64-bit).
 ///
 /// Cloning is an atomic refcount increment with zero heap allocations, and
 /// `Deref<Target = str>` + `PartialEq<&str>` keep call sites ergonomic.
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct SharedStr(Arc<str>);
+pub struct SharedStr(Arc<Box<str>>);
 
 impl SharedStr {
     pub fn new(s: &str) -> Self {
@@ -142,19 +152,19 @@ impl From<String> for SharedStr {
 
 impl PartialEq<str> for SharedStr {
     fn eq(&self, other: &str) -> bool {
-        &*self.0 == other
+        self.as_str() == other
     }
 }
 
 impl PartialEq<&str> for SharedStr {
     fn eq(&self, other: &&str) -> bool {
-        &*self.0 == *other
+        self.as_str() == *other
     }
 }
 
 impl PartialEq<String> for SharedStr {
     fn eq(&self, other: &String) -> bool {
-        &*self.0 == other.as_str()
+        self.as_str() == other.as_str()
     }
 }
 
@@ -164,12 +174,46 @@ pub struct MimeInfo {
     pub source: MimeSource,
 }
 
+/// Shared, immutable parent directory path backed by a thin `Arc<Box<Path>>`
+/// (8 bytes on 64-bit). All entries from a directory listing share one instance
+/// so 100k+ listings never duplicate the parent path string in the heap.
+#[derive(Clone, Eq, PartialEq, Hash, Debug)]
+pub struct SharedPath(Arc<Box<Path>>);
+
+impl SharedPath {
+    pub fn new(path: impl AsRef<Path>) -> Self {
+        Self(Arc::new(path.as_ref().to_path_buf().into_boxed_path()))
+    }
+
+    #[inline]
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for SharedPath {
+    type Target = Path;
+
+    #[inline]
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for SharedPath {
+    #[inline]
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FileEntry {
     pub id: EntryId,
-    pub path: PathBuf,
-    /// Never lossy: display goes through display_name().
-    pub name: OsString,
+    /// Shared parent directory (`None` only for bare/root paths with no parent).
+    pub parent: Option<SharedPath>,
+    /// File name only (`Box<OsStr>`, zero parent-directory duplication).
+    pub name: Box<OsStr>,
     pub kind: EntryKind,
     pub hidden: bool,
     pub readonly: bool,
@@ -181,8 +225,72 @@ pub struct FileEntry {
     pub meta: MetaState,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(std::mem::size_of::<SharedStr>() == 8);
+    assert!(std::mem::size_of::<SharedPath>() == 8);
+    assert!(std::mem::size_of::<Option<SharedPath>>() == 8);
+    assert!(std::mem::size_of::<Option<MimeInfo>>() <= 16);
+    assert!(std::mem::size_of::<FileEntry>() <= 96);
+};
+
 impl FileEntry {
+    /// Splits a full path into `(Option<SharedPath>, Box<OsStr>)` for tests or
+    /// standalone entries. Directory listings should construct one [`SharedPath`]
+    /// per folder and clone it across all entries.
+    pub fn split_path(path: &Path) -> (Option<SharedPath>, Box<OsStr>) {
+        if let Some(name) = path.file_name() {
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(SharedPath::new);
+            (parent, name.into())
+        } else {
+            (None, path.as_os_str().into())
+        }
+    }
+
+    /// Replaces this entry's path (splitting into parent + name).
+    pub fn set_path(&mut self, path: &Path) {
+        let (parent, name) = Self::split_path(path);
+        self.parent = parent;
+        self.name = name;
+    }
+
+    /// Never lossy: file name slice with zero allocation.
+    #[inline]
+    pub fn name(&self) -> &OsStr {
+        &self.name
+    }
+
+    /// Parent directory slice, if any (O(1), zero allocation).
+    #[inline]
+    pub fn parent_path(&self) -> Option<&Path> {
+        self.parent.as_deref()
+    }
+
+    /// Materializes the full path (`parent.join(&name)`). Call only for visible
+    /// rows, selected items, or actions — never across an entire 100k listing.
+    pub fn path(&self) -> PathBuf {
+        match &self.parent {
+            Some(parent) => parent.as_path().join(&*self.name),
+            None => PathBuf::from(&*self.name),
+        }
+    }
+
+    /// Allocation-free full-path equality check.
+    #[inline]
+    pub fn path_eq(&self, other: &Path) -> bool {
+        match &self.parent {
+            Some(parent) => {
+                other.file_name() == Some(&*self.name) && other.parent() == Some(parent.as_path())
+            }
+            None => other.as_os_str() == &*self.name,
+        }
+    }
+
     /// User-facing name: invalid UTF-8 is replaced for display only, never for IO.
+    #[inline]
     pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
         self.name.to_string_lossy()
     }

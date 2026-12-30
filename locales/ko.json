@@ -1344,5 +1344,9 @@
   "archive.compress.confirm": "압축",
   "archive.level.fast": "빠름",
   "archive.level.normal": "보통",
-  "archive.level.maximum": "최대"
+  "archive.level.maximum": "최대",
+  "settings.renderer": "렌더러(재시작 필요)",
+  "settings.renderer.auto": "자동",
+  "settings.renderer.gpu": "GPU",
+  "settings.renderer.cpu": "CPU(저메모리)"
 }

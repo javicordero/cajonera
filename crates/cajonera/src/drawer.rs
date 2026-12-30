@@ -101,18 +101,15 @@ impl Drawer {
 
     /// Every remembered path, oldest first.
     pub fn paths(&self) -> Vec<PathBuf> {
-        self.items
-            .iter()
-            .map(|item| item.entry.path.clone())
-            .collect()
+        self.items.iter().map(|item| item.entry.path()).collect()
     }
 
     /// The remembered paths no running move already took.
-    fn free_paths(&self) -> impl Iterator<Item = &PathBuf> {
+    fn free_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
         let busy: HashSet<&PathBuf> = self.moves.values().flatten().collect();
         self.items
             .iter()
-            .map(|item| &item.entry.path)
+            .map(|item| item.entry.path())
             .filter(move |path| !busy.contains(path))
     }
 
@@ -123,7 +120,7 @@ impl Drawer {
 
     /// Payload of a drag that takes everything out of the drawer.
     pub fn drag(&self) -> Option<FileDrag> {
-        let sources: Vec<PathBuf> = self.free_paths().cloned().collect();
+        let sources: Vec<PathBuf> = self.free_paths().collect();
         let lead = sources.first()?.clone();
         Some(FileDrag {
             sources,
@@ -137,11 +134,11 @@ impl Drawer {
         let mut known: HashSet<PathBuf> = self
             .items
             .iter()
-            .map(|item| identity(&item.entry.path))
+            .map(|item| identity(&item.entry.path()))
             .collect();
         let before = self.items.len();
         for entry in entries {
-            if known.insert(identity(&entry.path)) {
+            if known.insert(identity(&entry.path())) {
                 self.items.push(Item {
                     entry,
                     missing: false,
@@ -154,7 +151,7 @@ impl Drawer {
 
     /// Takes one item out of the drawer. The file stays where it is.
     pub fn remove(&mut self, path: &Path) {
-        self.items.retain(|item| item.entry.path != path);
+        self.items.retain(|item| item.entry.path() != path);
     }
 
     /// Takes everything out of the drawer. The files stay where they are.
@@ -166,7 +163,7 @@ impl Drawer {
     pub fn thumbnail(&self, path: &Path) -> Option<Pixels> {
         let mut items = self.items.iter().take(MAX_THUMBS);
         items
-            .find(|item| item.entry.path == path)
+            .find(|item| item.entry.path() == path)
             .and_then(|item| item.thumb.pixels.clone())
     }
 
@@ -187,7 +184,7 @@ impl Drawer {
             return false;
         };
         let valid = width > 0 && height > 0 && rgba.len() == width as usize * height as usize * 4;
-        match self.items.iter_mut().find(|item| item.entry.path == path) {
+        match self.items.iter_mut().find(|item| item.entry.path() == path) {
             Some(item) if valid => {
                 item.thumb.pixels = Some(Pixels::from_rgba(width, height, rgba));
                 true
@@ -208,7 +205,7 @@ impl Drawer {
     pub fn thumbs_cancelled(&mut self) {
         let lost: HashSet<PathBuf> = self.thumbs.drain().map(|(_, path)| path).collect();
         for item in &mut self.items {
-            if lost.contains(&item.entry.path) {
+            if lost.contains(&item.entry.path()) {
                 item.thumb.asked = false;
             }
         }
@@ -226,9 +223,9 @@ impl Drawer {
             .map(PathBuf::as_path)
             .collect();
         self.items
-            .retain(|item| !item.entry.path.ancestors().any(|dir| moved.contains(dir)));
+            .retain(|item| !item.entry.path().ancestors().any(|dir| moved.contains(dir)));
         for item in &mut self.items {
-            match found.remove(&item.entry.path) {
+            match found.remove(&item.entry.path()) {
                 Some(Found::Here(entry)) => {
                     // A changed file asks again and keeps the old picture meanwhile.
                     if entry.modified != item.entry.modified {
@@ -238,7 +235,7 @@ impl Drawer {
                     item.missing = false;
                 }
                 // Halfway through its own move an item is neither here nor missing.
-                Some(_) if !busy.contains(&item.entry.path) => item.missing = true,
+                Some(_) if !busy.contains(&item.entry.path()) => item.missing = true,
                 _ => {}
             }
         }
@@ -306,7 +303,7 @@ fn entry_for(state: &AppState, path: &Path) -> FileEntry {
             files
                 .source_entries()
                 .iter()
-                .find(|entry| entry.path == path)
+                .find(|entry| entry.path() == path)
         })
         .cloned()
         .unwrap_or_else(|| bare_entry(path, EntryKind::File))
@@ -319,8 +316,8 @@ pub(crate) fn bare_entry(path: &Path, kind: EntryKind) -> FileEntry {
         readonly: false,
         id: 0,
         hidden: cajonera_core::fs::is_hidden_name(&name),
-        path: path.to_path_buf(),
-        name,
+        parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&(path.to_path_buf()))).0,
+        name: cajonera_core::FileEntry::split_path(std::path::Path::new(&(path.to_path_buf()))).1,
         kind,
         size: None,
         modified: None,
@@ -381,7 +378,7 @@ pub fn add_selection(state: &mut AppState, tx: &mut Tx) {
     } else if state.drawer.is_empty() {
         state.push_toast(ToastLevel::Info, t("drawer.nothing_selected"));
     } else {
-        tx.focus(remove_key(&state.drawer.items[0].entry.path), true);
+        tx.focus(remove_key(&state.drawer.items[0].entry.path()), true);
     }
 }
 
@@ -399,7 +396,7 @@ pub fn bring_here(state: &mut AppState, kind: OpKind) {
 
 /// Copies or moves everything in the drawer into `target` as one operation.
 pub fn transfer(state: &mut AppState, target: &Path, kind: OpKind) {
-    let mut sources: Vec<PathBuf> = state.drawer.free_paths().cloned().collect();
+    let mut sources: Vec<PathBuf> = state.drawer.free_paths().collect();
     if sources.is_empty() {
         return;
     }
@@ -562,7 +559,7 @@ fn request_thumbs(state: &mut AppState) {
             && files::has_thumbnail(&item.entry)
         {
             item.thumb.asked = true;
-            wanted.push(item.entry.path.clone());
+            wanted.push(item.entry.path());
         }
     }
     for source in wanted {

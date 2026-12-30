@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use crate::events::UiEvent;
 use crate::fs::cancel::TaskGuard;
 use crate::fs::listing::{ListingEvent, ListingOptions, stream_directory};
-use crate::fs::sort::{SortEntry, sort_entries_checked};
+use crate::fs::sort::{SortTable, sort_table_checked};
 use crate::ids::{Generation, PaneId};
 use crate::model::SortSpec;
 
@@ -30,8 +30,8 @@ const QUEUE_POLL: Duration = Duration::from_millis(50);
 struct ListingSlot {
     guard: TaskGuard,
     generation: Generation,
-    /// Compact sort keys of the current generation, indexed by `EntryId`.
-    entries: Arc<Vec<SortEntry>>,
+    /// Compact arena-backed sort keys of the current generation, indexed by `EntryId`.
+    entries: Arc<SortTable>,
 }
 
 enum ListingJob {
@@ -245,8 +245,7 @@ fn run_listing(
                     if slot.generation != generation {
                         return false;
                     }
-                    Arc::make_mut(&mut slot.entries)
-                        .extend(batch.iter().map(SortEntry::from_entry));
+                    Arc::make_mut(&mut slot.entries).extend_entries(&batch);
                 }
                 shared.send(UiEvent::ListingBatch {
                     pane,
@@ -265,11 +264,7 @@ fn run_listing(
                     }
                     let entries = Arc::make_mut(&mut slot.entries);
                     for update in &updates {
-                        if let Some(entry) = entries.get_mut(update.id as usize)
-                            && entry.id == update.id
-                        {
-                            entry.apply_meta(update);
-                        }
+                        entries.apply_meta(update);
                     }
                 }
                 shared.send(UiEvent::MetadataBatch {
@@ -285,6 +280,19 @@ fn run_listing(
         Ok(outcome) => {
             if outcome.cancelled || !task.is_current() || shared.cancelled() {
                 return;
+            }
+            {
+                let mut slots = slots.lock();
+                if let Some(slot) = slots.get_mut(&pane)
+                    && slot.generation == generation
+                    && let Some(entries) = Arc::get_mut(&mut slot.entries)
+                    && entries.capacity() > entries.len() + 1024
+                {
+                    entries.shrink_to_fit();
+                }
+            }
+            if outcome.stats.entries >= 4096 {
+                crate::platform::trim_process_heap();
             }
             if let Some(first) = outcome.errors.first() {
                 shared.try_send(UiEvent::Toast(crate::events::Toast {
@@ -366,7 +374,10 @@ fn run_archive_listing(
                 if slot.generation != generation {
                     return;
                 }
-                slot.entries = Arc::new(entries.iter().map(SortEntry::from_entry).collect());
+                let mut table = SortTable::default();
+                table.extend_entries(&entries);
+                table.shrink_to_fit();
+                slot.entries = Arc::new(table);
             }
             if !entries.is_empty()
                 && !shared.send(UiEvent::ListingBatch {
@@ -417,7 +428,7 @@ fn run_sort(
     if !task.is_current() {
         return;
     }
-    if let Some(order) = sort_entries_checked(&entries, sort, &task)
+    if let Some(order) = sort_table_checked(&entries, sort, &task)
         && !shared.cancelled()
     {
         shared.send(UiEvent::Sorted {

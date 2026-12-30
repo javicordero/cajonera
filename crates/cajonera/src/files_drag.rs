@@ -140,7 +140,7 @@ impl Carried {
             .into_iter()
             .filter_map(|path| {
                 state.files.values().find_map(|files| {
-                    let entry = files.source_entries().iter().find(|e| e.path == *path)?;
+                    let entry = files.source_entries().iter().find(|e| e.path() == *path)?;
                     Some((entry.clone(), files.thumbnail(entry)))
                 })
             })
@@ -154,7 +154,7 @@ impl Carried {
 
     /// The thumbnail `path` had in the tab the drag left.
     pub fn thumbnail(&self, path: &Path) -> Option<Thumbnail> {
-        let index = self.entries.iter().position(|entry| entry.path == path)?;
+        let index = self.entries.iter().position(|entry| entry.path() == path)?;
         self.thumbs[index].clone()
     }
 }
@@ -722,7 +722,7 @@ fn open_level(state: &mut AppState, pending: PendingSpring, tx: &mut Tx) -> bool
         let parent = state.drag.levels.get(pending.level - 1);
         match (path, parent.map(|p| &p.entries)) {
             (Some(path), Some(CascadeEntries::Ready(entries))) => {
-                entries.iter().position(|entry| entry.path == path)
+                entries.iter().position(|entry| entry.path() == path)
             }
             _ => None,
         }
@@ -780,8 +780,8 @@ pub fn list_cascade(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
         let mut entry = FileEntry {
             readonly: false,
             id: entries.len() as EntryId,
-            path,
-            name,
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).1,
             kind,
             hidden,
             size: None,
@@ -804,11 +804,11 @@ pub fn list_cascade(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
             .cmp(&a.kind.is_dir())
             .then_with(|| {
                 cajonera_core::fs::natural_cmp_ci(
-                    a.name.as_encoded_bytes(),
-                    b.name.as_encoded_bytes(),
+                    a.name().as_encoded_bytes(),
+                    b.name().as_encoded_bytes(),
                 )
             })
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.name().cmp(b.name()))
     });
     Ok(entries)
 }

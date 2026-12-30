@@ -366,7 +366,7 @@ pub fn on_tile_hover(state: &mut AppState, path: &Path, inside: bool, tx: &mut T
     let mtime = files
         .entries()
         .iter()
-        .find(|e| e.path == path && e.kind.is_dir())
+        .find(|e| e.path() == path && e.kind.is_dir())
         .map(|e| e.modified)
         .unwrap_or(None);
     let target = HoverTarget {

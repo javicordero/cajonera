@@ -58,7 +58,7 @@ impl SelectionModel {
         let mut summary = Summary::default();
         if !self.selected.is_empty() {
             for (i, e) in entries.iter().enumerate() {
-                if self.is_selected(&e.path) {
+                if self.is_selected(&e.path()) {
                     summary.count += 1;
                     if e.kind.is_dir() {
                         summary.dirs += 1;
@@ -106,9 +106,10 @@ impl SelectionModel {
     pub fn selected_in_order(&self, entries: &[FileEntry]) -> Vec<PathBuf> {
         entries
             .iter()
-            .map(|e| &e.path)
-            .filter(|p| self.selected.contains(*p))
-            .cloned()
+            .filter_map(|e| {
+                let p = e.path();
+                self.selected.contains(&p).then_some(p)
+            })
             .collect()
     }
 
@@ -117,7 +118,7 @@ impl SelectionModel {
     pub fn selected_size(&self, entries: &[FileEntry]) -> u64 {
         entries
             .iter()
-            .filter(|e| self.selected.contains(&e.path))
+            .filter(|e| self.selected.contains(&e.path()))
             .filter_map(|e| (!e.kind.is_dir()).then_some(e.size).flatten())
             .sum()
     }
@@ -142,10 +143,10 @@ impl SelectionModel {
     }
 
     fn find(path: &Path, entries: &[FileEntry], hint: usize) -> Option<usize> {
-        if entries.get(hint).is_some_and(|e| e.path == path) {
+        if entries.get(hint).is_some_and(|e| e.path() == path) {
             return Some(hint);
         }
-        entries.iter().position(|e| e.path == path)
+        entries.iter().position(|e| e.path() == path)
     }
 
     /// Row a shift range extends from: the anchor, else the cursor, else the first row.
@@ -156,7 +157,7 @@ impl SelectionModel {
         self.anchor
             .as_deref()
             .or(self.cursor.as_deref())
-            .and_then(|path| entries.iter().position(|e| e.path == path))
+            .and_then(|path| entries.iter().position(|e| e.path() == path))
             .unwrap_or(0)
     }
 
@@ -197,7 +198,7 @@ impl SelectionModel {
         let primary = mods.cmd || mods.ctrl;
         if mods.shift {
             let anchor = self.range_origin(entries);
-            let Some(target) = entries.iter().position(|e| e.path == path) else {
+            let Some(target) = entries.iter().position(|e| e.path() == path) else {
                 return;
             };
             let (first, last) = (anchor.min(target), anchor.max(target));
@@ -205,7 +206,7 @@ impl SelectionModel {
                 self.selected.clear();
             }
             for entry in &entries[first..=last] {
-                self.selected.insert(entry.path.clone());
+                self.selected.insert(entry.path());
             }
             self.cursor = Some(path.to_path_buf());
             self.cursor_hint = target;
@@ -214,7 +215,7 @@ impl SelectionModel {
         } else {
             self.select_only(path);
         }
-        if let Some(index) = entries.iter().position(|e| e.path == path) {
+        if let Some(index) = entries.iter().position(|e| e.path() == path) {
             self.cursor_hint = index;
         }
     }
@@ -223,10 +224,10 @@ impl SelectionModel {
     pub fn select_all(&mut self, entries: &[FileEntry]) {
         self.invalidate();
         for entry in entries {
-            self.selected.insert(entry.path.clone());
+            self.selected.insert(entry.path());
         }
         if self.cursor.is_none() {
-            self.cursor = entries.first().map(|e| e.path.clone());
+            self.cursor = entries.first().map(|e| e.path());
             self.anchor = self.cursor.clone();
         }
     }
@@ -256,7 +257,7 @@ impl SelectionModel {
         if let Some(path) = self.cursor.clone() {
             self.toggle(&path);
         } else if let Some(first) = entries.first() {
-            self.toggle(&first.path);
+            self.toggle(&first.path());
         }
     }
 
@@ -284,8 +285,8 @@ impl SelectionModel {
         {
             return;
         }
-        let alive: std::collections::HashSet<&Path> =
-            entries.iter().map(|e| e.path.as_path()).collect();
+        let alive: std::collections::HashSet<PathBuf> =
+            entries.iter().map(FileEntry::path).collect();
         self.selected.retain(|p| alive.contains(p.as_path()));
         self.cut.retain(|p| alive.contains(p.as_path()));
         if let Some(cursor) = &self.cursor
@@ -293,7 +294,7 @@ impl SelectionModel {
         {
             let nearest = entries
                 .get(self.cursor_hint.min(entries.len().saturating_sub(1)))
-                .map(|e| e.path.clone());
+                .map(|e| e.path());
             self.cursor = nearest.clone();
             self.anchor = nearest;
         }
@@ -316,12 +317,12 @@ impl SelectionModel {
             self.anchor = None;
             return;
         }
-        let visible = |path: &Path| entries.iter().any(|e| e.path == path);
+        let visible = |path: &Path| entries.iter().any(|e| e.path() == path);
         if let Some(cursor) = &self.cursor
             && !visible(cursor)
         {
             let nearest = self.cursor_hint.min(entries.len() - 1);
-            self.cursor = Some(entries[nearest].path.clone());
+            self.cursor = Some(entries[nearest].path());
             self.cursor_hint = nearest;
         }
         if let Some(anchor) = &self.anchor
@@ -409,7 +410,7 @@ impl SelectionModel {
             _ => return NavOutcome::Ignored,
         };
         if shift && self.anchor.is_none() {
-            self.anchor = at.map(|i| entries[i].path.clone());
+            self.anchor = at.map(|i| entries[i].path());
         }
         let target = match at {
             Some(at) => (at as isize + step).clamp(0, len as isize - 1) as usize,
@@ -438,13 +439,13 @@ impl SelectionModel {
         let Some(entry) = entries.get(target) else {
             return;
         };
-        let path = entry.path.clone();
+        let path = entry.path();
         if extend {
             let anchor = self.range_origin(entries);
             let (first, last) = (anchor.min(target), anchor.max(target));
             self.selected.clear();
             for e in &entries[first..=last] {
-                self.selected.insert(e.path.clone());
+                self.selected.insert(e.path());
             }
         } else if !keep_selection {
             self.selected.clear();
@@ -467,8 +468,14 @@ mod tests {
     fn entry(i: u32) -> FileEntry {
         FileEntry {
             id: i,
-            path: PathBuf::from(format!("/tmp/f{i}")),
-            name: format!("f{i}").into(),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/f{i}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/f{i}"))),
+            ))
+            .1,
             kind: if i.is_multiple_of(2) {
                 EntryKind::Dir
             } else {
@@ -495,9 +502,9 @@ mod tests {
     #[test]
     fn type_ahead_refines_in_display_order_and_expires_after_the_last_key() {
         let mut es = entries(3);
-        es[0].name = "Árbol".into();
-        es[1].name = "Álbum".into();
-        es[2].name = "Libro".into();
+        es[0].name = std::ffi::OsStr::new("Árbol").into();
+        es[1].name = std::ffi::OsStr::new("Álbum").into();
+        es[2].name = std::ffi::OsStr::new("Libro").into();
         let mut sel = SelectionModel::new();
         let start = Instant::now();
         sel.select_prefix(&es, "á", start);
@@ -537,17 +544,17 @@ mod tests {
     fn ctrl_click_toggles_without_clearing() {
         let es = entries(5);
         let mut sel = SelectionModel::new();
-        sel.click(&es[0].path, Mods::NONE, &es);
-        sel.click(&es[2].path, Mods::CTRL, &es);
-        assert!(sel.is_selected(&es[0].path));
-        assert!(sel.is_selected(&es[2].path));
+        sel.click(&es[0].path(), Mods::NONE, &es);
+        sel.click(&es[2].path(), Mods::CTRL, &es);
+        assert!(sel.is_selected(&es[0].path()));
+        assert!(sel.is_selected(&es[2].path()));
         assert_eq!(sel.selected_len(), 2);
-        sel.click(&es[2].path, Mods::CTRL, &es);
-        assert!(!sel.is_selected(&es[2].path));
+        sel.click(&es[2].path(), Mods::CTRL, &es);
+        assert!(!sel.is_selected(&es[2].path()));
         assert_eq!(sel.selected_len(), 1);
         assert_eq!(
             sel.cursor(),
-            Some(es[2].path.as_path()),
+            Some(es[2].path().as_path()),
             "focus stays on the toggled row"
         );
     }
@@ -556,26 +563,26 @@ mod tests {
     fn shift_click_ranges_from_the_anchor() {
         let es = entries(6);
         let mut sel = SelectionModel::new();
-        sel.click(&es[1].path, Mods::NONE, &es);
-        sel.click(&es[4].path, Mods::SHIFT, &es);
+        sel.click(&es[1].path(), Mods::NONE, &es);
+        sel.click(&es[4].path(), Mods::SHIFT, &es);
         let got: Vec<_> = sel.selected().collect();
         assert_eq!(
             got,
             vec![
-                es[1].path.as_path(),
-                es[2].path.as_path(),
-                es[3].path.as_path(),
-                es[4].path.as_path()
+                es[1].path().as_path(),
+                es[2].path().as_path(),
+                es[3].path().as_path(),
+                es[4].path().as_path()
             ]
         );
-        assert_eq!(sel.anchor(), Some(es[1].path.as_path()));
+        assert_eq!(sel.anchor(), Some(es[1].path().as_path()));
     }
 
     #[test]
     fn shift_click_without_anchor_starts_at_the_first_row() {
         let es = entries(4);
         let mut sel = SelectionModel::new();
-        sel.click(&es[2].path, Mods::SHIFT, &es);
+        sel.click(&es[2].path(), Mods::SHIFT, &es);
         assert_eq!(sel.selected_len(), 3);
     }
 
@@ -583,10 +590,10 @@ mod tests {
     fn ctrl_shift_click_adds_a_range() {
         let es = entries(6);
         let mut sel = SelectionModel::new();
-        sel.click(&es[0].path, Mods::NONE, &es);
-        sel.click(&es[4].path, Mods::CTRL, &es);
-        assert_eq!(sel.anchor(), Some(es[4].path.as_path()));
-        sel.click(&es[1].path, Mods::CTRL.union(Mods::SHIFT), &es);
+        sel.click(&es[0].path(), Mods::NONE, &es);
+        sel.click(&es[4].path(), Mods::CTRL, &es);
+        assert_eq!(sel.anchor(), Some(es[4].path().as_path()));
+        sel.click(&es[1].path(), Mods::CTRL.union(Mods::SHIFT), &es);
         assert_eq!(sel.selected_len(), 5, "kept 0 and 4, added the 1..=4 range");
     }
 
@@ -594,13 +601,13 @@ mod tests {
     fn arrows_select_shift_extends_ctrl_moves_focus_only() {
         let es = entries(5);
         let mut sel = SelectionModel::new();
-        sel.click(&es[0].path, Mods::NONE, &es);
+        sel.click(&es[0].path(), Mods::NONE, &es);
 
         assert_eq!(
             sel.handle_key(&es, &key(Key::Down, Mods::NONE), 3),
             NavOutcome::Handled
         );
-        assert_eq!(sel.cursor(), Some(es[1].path.as_path()));
+        assert_eq!(sel.cursor(), Some(es[1].path().as_path()));
         assert_eq!(sel.selected_len(), 1);
 
         assert_eq!(
@@ -613,7 +620,7 @@ mod tests {
             sel.handle_key(&es, &key(Key::Down, Mods::CTRL), 3),
             NavOutcome::Handled
         );
-        assert_eq!(sel.cursor(), Some(es[3].path.as_path()));
+        assert_eq!(sel.cursor(), Some(es[3].path().as_path()));
         assert_eq!(
             sel.selected_len(),
             2,
@@ -625,7 +632,7 @@ mod tests {
     fn page_home_end_and_wrapping_bounds() {
         let es = entries(20);
         let mut sel = SelectionModel::new();
-        sel.click(&es[0].path, Mods::NONE, &es);
+        sel.click(&es[0].path(), Mods::NONE, &es);
         sel.handle_key(&es, &key(Key::PageDown, Mods::NONE), 5);
         assert_eq!(sel.cursor_index(&es.clone()), Some(5));
         sel.handle_key(&es, &key(Key::End, Mods::NONE), 5);
@@ -650,9 +657,9 @@ mod tests {
     fn space_toggles_and_ctrl_a_selects_all_then_none() {
         let es = entries(4);
         let mut sel = SelectionModel::new();
-        sel.click(&es[1].path, Mods::NONE, &es);
+        sel.click(&es[1].path(), Mods::NONE, &es);
         sel.handle_key(&es, &key(Key::Text(" ".into()), Mods::NONE), 2);
-        assert!(!sel.is_selected(&es[1].path));
+        assert!(!sel.is_selected(&es[1].path()));
         sel.handle_key(&es, &key(Key::Command('a'), Mods::CTRL), 2);
         assert_eq!(sel.selected_len(), 4);
         sel.handle_key(
@@ -667,7 +674,7 @@ mod tests {
     fn enter_opens_the_cursor_row() {
         let es = entries(3);
         let mut sel = SelectionModel::new();
-        sel.click(&es[2].path, Mods::NONE, &es);
+        sel.click(&es[2].path(), Mods::NONE, &es);
         assert_eq!(
             sel.handle_key(&es, &key(Key::Enter, Mods::NONE), 2),
             NavOutcome::Open(2)
@@ -678,17 +685,17 @@ mod tests {
     fn refresh_drops_vanished_paths_and_moves_the_cursor() {
         let es = entries(5);
         let mut sel = SelectionModel::new();
-        sel.click(&es[0].path, Mods::NONE, &es);
-        sel.click(&es[2].path, Mods::CTRL, &es);
-        sel.click(&es[4].path, Mods::CTRL, &es);
+        sel.click(&es[0].path(), Mods::NONE, &es);
+        sel.click(&es[2].path(), Mods::CTRL, &es);
+        sel.click(&es[4].path(), Mods::CTRL, &es);
         // f2 and f4 disappear; f3 shifts into index 2.
         let after = vec![entry(0), entry(1), entry(3)];
         sel.retain_entries(&after);
         assert_eq!(sel.selected_len(), 1);
-        assert!(sel.is_selected(&after[0].path));
+        assert!(sel.is_selected(&after[0].path()));
         assert_eq!(
             sel.cursor(),
-            Some(after[2].path.as_path()),
+            Some(after[2].path().as_path()),
             "nearest surviving row"
         );
     }
@@ -697,11 +704,11 @@ mod tests {
     fn cut_marks_survive_until_cleared() {
         let es = entries(2);
         let mut sel = SelectionModel::new();
-        sel.mark_cut(vec![es[0].path.clone()]);
-        assert!(sel.is_cut(&es[0].path));
-        assert!(!sel.is_cut(&es[1].path));
+        sel.mark_cut(vec![es[0].path()]);
+        assert!(sel.is_cut(&es[0].path()));
+        assert!(!sel.is_cut(&es[1].path()));
         sel.clear_cut();
-        assert!(!sel.is_cut(&es[0].path));
+        assert!(!sel.is_cut(&es[0].path()));
     }
 
     #[test]
@@ -717,23 +724,23 @@ mod tests {
         let es = entries(4);
         let mut sel = SelectionModel::new();
         sel.handle_key(&es, &key(Key::Down, Mods::NONE), 2);
-        assert_eq!(sel.cursor(), Some(es[0].path.as_path()));
+        assert_eq!(sel.cursor(), Some(es[0].path().as_path()));
         let mut sel = SelectionModel::new();
         sel.handle_key(&es, &key(Key::Up, Mods::NONE), 2);
-        assert_eq!(sel.cursor(), Some(es[3].path.as_path()));
+        assert_eq!(sel.cursor(), Some(es[3].path().as_path()));
     }
 
     #[test]
     fn reorder_keeps_selection_cursor_and_anchor_by_path() {
         let es = entries(5);
         let mut sel = SelectionModel::new();
-        sel.click(&es[1].path, Mods::NONE, &es);
+        sel.click(&es[1].path(), Mods::NONE, &es);
         let after = vec![es[3].clone(), es[1].clone(), es[4].clone()];
         sel.retain_entries(&after);
         assert_eq!(sel.selected_len(), 1);
-        assert!(sel.is_selected(&es[1].path));
-        assert_eq!(sel.cursor(), Some(es[1].path.as_path()));
-        assert_eq!(sel.anchor(), Some(es[1].path.as_path()));
+        assert!(sel.is_selected(&es[1].path()));
+        assert_eq!(sel.cursor(), Some(es[1].path().as_path()));
+        assert_eq!(sel.anchor(), Some(es[1].path().as_path()));
         assert_eq!(sel.cursor_index(&after), Some(1));
     }
 
@@ -741,8 +748,8 @@ mod tests {
     fn filter_keeps_hidden_selection_and_clamps_the_cursor() {
         let es = entries(5);
         let mut sel = SelectionModel::new();
-        sel.click(&es[0].path, Mods::NONE, &es);
-        sel.click(&es[4].path, Mods::CTRL, &es);
+        sel.click(&es[0].path(), Mods::NONE, &es);
+        sel.click(&es[4].path(), Mods::CTRL, &es);
         let visible = vec![es[0].clone(), es[2].clone()];
         sel.retain_visible(&visible);
         assert_eq!(
@@ -752,7 +759,7 @@ mod tests {
         );
         assert_eq!(
             sel.cursor(),
-            Some(visible[1].path.as_path()),
+            Some(visible[1].path().as_path()),
             "the cursor clamps to the nearest visible row"
         );
         sel.retain_visible(&es);
@@ -761,41 +768,41 @@ mod tests {
             2,
             "clearing the filter restores the rows"
         );
-        assert!(sel.is_selected(&es[4].path));
+        assert!(sel.is_selected(&es[4].path()));
     }
 
     #[test]
     fn clear_drops_everything_for_a_directory_change() {
         let es = entries(3);
         let mut sel = SelectionModel::new();
-        sel.click(&es[0].path, Mods::NONE, &es);
-        sel.mark_cut(vec![es[1].path.clone()]);
+        sel.click(&es[0].path(), Mods::NONE, &es);
+        sel.mark_cut(vec![es[1].path()]);
         sel.clear();
         assert_eq!(sel.selected_len(), 0);
         assert_eq!(sel.cursor(), None);
         assert_eq!(sel.anchor(), None);
-        assert!(!sel.is_cut(&es[1].path));
+        assert!(!sel.is_cut(&es[1].path()));
     }
 
     #[test]
     fn shift_ranges_are_deduplicated_and_follow_the_new_order() {
         let es = entries(5);
         let mut sel = SelectionModel::new();
-        sel.click(&es[1].path, Mods::NONE, &es);
-        sel.click(&es[3].path, Mods::SHIFT, &es);
-        sel.click(&es[2].path, Mods::SHIFT, &es);
+        sel.click(&es[1].path(), Mods::NONE, &es);
+        sel.click(&es[3].path(), Mods::SHIFT, &es);
+        sel.click(&es[2].path(), Mods::SHIFT, &es);
         assert_eq!(sel.selected_len(), 2, "no duplicates from repeated shifts");
 
         let after = vec![es[3].clone(), es[0].clone(), es[1].clone()];
         sel.retain_entries(&after);
-        sel.click(&after[0].path, Mods::SHIFT, &after);
+        sel.click(&after[0].path(), Mods::SHIFT, &after);
         let got: Vec<_> = sel.selected().collect();
         assert_eq!(
             got,
             vec![
-                after[1].path.as_path(),
-                after[2].path.as_path(),
-                after[0].path.as_path()
+                after[1].path().as_path(),
+                after[2].path().as_path(),
+                after[0].path().as_path()
             ],
             "the range walks the current display order (selected() is path order)"
         );

@@ -57,6 +57,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "show_hidden",
             "folders_first",
             "folder_sizes",
+            "renderer",
         ],
     ),
     (
@@ -265,6 +266,22 @@ setting_enum! {
     FolderSizes { Off => "off", Manual => "manual", Smart => "smart" } default Smart
 }
 
+setting_enum! {
+    Renderer { Auto => "auto", Gpu => "gpu", Cpu => "cpu" } default Auto
+}
+
+impl Renderer {
+    /// Parses a renderer preference (`auto`, `gpu`, or `cpu`, case-insensitive).
+    pub fn parse_str(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "gpu" => Some(Self::Gpu),
+            "cpu" => Some(Self::Cpu),
+            _ => None,
+        }
+    }
+}
+
 /// `[appearance]`
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -294,6 +311,7 @@ pub struct Appearance {
     pub show_hidden: bool,
     pub folder_sizes: FolderSizes,
     pub folders_first: bool,
+    pub renderer: Renderer,
 }
 
 impl Appearance {
@@ -336,6 +354,7 @@ impl Default for Appearance {
             show_hidden: false,
             folder_sizes: FolderSizes::default(),
             folders_first: true,
+            renderer: Renderer::default(),
         }
     }
 }
@@ -556,6 +575,8 @@ impl Config {
             "appearance.folder_sizes",
             &mut issues,
         );
+        config.appearance.renderer =
+            take_setting(appearance, "renderer", "appearance.renderer", &mut issues);
         config.appearance.show_hidden = take_bool(
             appearance,
             "show_hidden",
@@ -1533,6 +1554,20 @@ mod tests {
             assert_eq!(config.appearance.folder_sizes, *mode);
             assert_eq!(parse(&toml::to_string(&config).unwrap()).0, config);
         }
+    }
+
+    #[test]
+    fn renderer_modes_roundtrip_and_parse() {
+        assert_eq!(parse("").0.appearance.renderer, Renderer::Auto);
+        for mode in Renderer::ALL {
+            let (config, issues) = parse(&format!("[appearance]\nrenderer = '{}'", mode.name()));
+            assert!(issues.is_empty());
+            assert_eq!(config.appearance.renderer, *mode);
+            assert_eq!(parse(&toml::to_string(&config).unwrap()).0, config);
+            assert_eq!(Renderer::parse_str(mode.name()), Some(*mode));
+        }
+        assert_eq!(Renderer::parse_str("CPU"), Some(Renderer::Cpu));
+        assert_eq!(Renderer::parse_str("bogus"), None);
     }
 
     #[test]

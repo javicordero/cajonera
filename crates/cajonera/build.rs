@@ -6,20 +6,72 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../packaging/windows/cajonera.rc");
     println!("cargo:rerun-if-changed=../../packaging/windows/cajonera.ico");
+    println!("cargo:rerun-if-changed=../../packaging/windows/cajonera.manifest");
     // `rust_i18n::i18n!` embeds the catalogs without telling Cargo that it read them.
     println!("cargo:rerun-if-changed=../../locales");
     println!("cargo:rerun-if-env-changed=RC");
     // Rune's debug layout can exceed the 1 MiB default Windows main stack.
     // Reserve address space only; stack pages are committed on demand.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        let flag = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        let is_msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+        let flag = if is_msvc {
             "/STACK:16777216"
         } else {
             "-Wl,--stack,16777216"
         };
         println!("cargo:rustc-link-arg-bin=cajonera={flag}");
+        if is_msvc {
+            embed_windows_manifest();
+            delay_load_windows_dlls();
+        }
     }
     embed_windows_icon();
+}
+
+/// Embeds `packaging/windows/cajonera.manifest` on Windows MSVC so the
+/// executable opts into SegmentHeap (4 KiB page decommit), long paths,
+/// PerMonitorV2 DPI awareness and Common Controls 6.
+fn embed_windows_manifest() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let manifest = manifest_dir
+        .join("../..")
+        .join("packaging")
+        .join("windows")
+        .join("cajonera.manifest");
+    if manifest.is_file() {
+        println!("cargo:rustc-link-arg-bin=cajonera=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bin=cajonera=/MANIFESTINPUT:{}",
+            manifest.display()
+        );
+    }
+}
+
+/// Defers loading of Windows system DLLs that are not needed before the first
+/// frame so the OS loader skips mapping them prior to `main`.
+///
+/// Note: `ws2_32.dll` is intentionally NOT delay-loaded because MSVC can split
+/// `ws2_32.dll` and `WS2_32.dll` imports across two tables with one descriptor,
+/// crashing on the first `WSAStartup` inside `__delayLoadHelper2`.
+fn delay_load_windows_dlls() {
+    const DELAY_LOADED: &[&str] = &[
+        "uiautomationcore.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "shell32.dll",
+        "shlwapi.dll",
+        "propsys.dll",
+        "mpr.dll",
+        "iphlpapi.dll",
+        "psapi.dll",
+        "userenv.dll",
+    ];
+    for dll in DELAY_LOADED {
+        println!("cargo:rustc-link-arg-bin=cajonera=/DELAYLOAD:{dll}");
+    }
+    println!("cargo:rustc-link-arg-bin=cajonera=delayimp.lib");
+    // Search only System32 for DLL dependencies (faster loader path + prevents DLL hijacking).
+    println!("cargo:rustc-link-arg-bin=cajonera=/DEPENDENTLOADFLAG:0x800");
 }
 
 /// Embeds the product icon in the Windows executable on MSVC targets.

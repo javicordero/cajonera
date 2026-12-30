@@ -299,8 +299,8 @@ fn entry_row(
 ) -> El {
     let p = appearance.palette();
     let is_dir = entry.kind.is_dir();
-    let row_key = format!("cascade/{level}/row/{}", entry.path.display());
-    let hovered = is_dir && s.drag.target.as_deref() == Some(entry.path.as_path());
+    let row_key = format!("cascade/{level}/row/{}", entry.path().display());
+    let hovered = is_dir && s.drag.target.as_deref() == Some(entry.path().as_path());
 
     let mut item = row()
         .key(row_key.clone())
@@ -341,9 +341,9 @@ fn entry_row(
     if is_dir {
         item = item.child(glyph(&icons::CHEVRON_RIGHT, 10.0, p.text_muted.ink()));
 
-        let accept_path = entry.path.clone();
-        let hover_path = entry.path.clone();
-        let drop_path = entry.path.clone();
+        let accept_path = entry.path();
+        let hover_path = entry.path();
+        let drop_path = entry.path();
         let anchor = row_key;
         item = item
             .accepts_payload(move |_s: &AppState, payload: &rune::DragPayload| {
