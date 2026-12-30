@@ -129,7 +129,7 @@
 **Your computer and beyond**
 
 - **Drives:** free space at a glance. On Linux, mount and eject them from the sidebar.
-- **Network:** opens network folders already mounted on your system (SMB, NFS, SSHFS, WebDAV) and the Windows connections it remembers. It does not discover servers or create connections.
+- **Network:** opens network folders already mounted on your system (SMB, NFS, SSHFS, WebDAV) and the Windows connections it remembers. On Windows and Linux it can also connect to SMB and WebDAV servers, and look for SMB servers when you ask.
 - **Phones:** sends files with KDE Connect and browses paired devices, on Linux.
 - **Your system:** open with any app, a terminal in the folder (`F4`) and Cajonera as your default file manager, if you want.
 - **Ten languages:** English, Spanish, French, German, Italian, Brazilian Portuguese, Simplified and Traditional Chinese, Japanese and Korean.
