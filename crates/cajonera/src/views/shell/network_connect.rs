@@ -531,7 +531,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             .focusable(true)
             .role("checkbox")
             .label(t(label_key))
-            .a11y_selected(checked)
+            .checked(checked)
             .focus_ring(2.0, 1.0, p.focus_ring.ink())
             .cursor(rune::Cursor::Pointer)
             .on_press(move |st: &mut AppState| on_toggle(st))

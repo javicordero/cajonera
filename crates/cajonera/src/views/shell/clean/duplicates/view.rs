@@ -402,7 +402,7 @@ fn copy_row(
         .focusable(!last)
         .role("checkbox")
         .label(path)
-        .a11y_selected(chosen)
+        .checked(chosen)
         .focus_ring(2.0, -2.0, p.focus_ring.ink())
         .child(
             // Level with the first line of the path.

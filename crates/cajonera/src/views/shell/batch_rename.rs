@@ -283,7 +283,7 @@ fn checkbox_row(
         .focusable(true)
         .role("checkbox")
         .label(label.clone())
-        .a11y_selected(checked)
+        .checked(checked)
         .hover_fill(p.surface_hover.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .cursor(rune::Cursor::Pointer)
