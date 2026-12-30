@@ -9,6 +9,55 @@ Scope: a reproducible baseline, not a target-machine validation.
 > validate the target. They exist to catch regressions and to show where time
 > goes before the target machine can be measured.
 
+## Arch Linux target-machine check (2026-12-30)
+
+Measured on the target Arch Linux laptop: kernel `7.3.8-arch1-1`, KDE Plasma on
+Wayland, Intel Core i7-1255U (12 threads), Intel Iris Xe (`i915`), 15.3 GiB
+RAM, ext4 on NVMe, `transparent_hugepage=always`. Release build (`c3f8238`,
+Rune `36b98c2d`), isolated `XDG_CONFIG_HOME`/`XDG_DATA_HOME`, warm Mesa shader
+cache unless noted.
+
+### Wayland startup (3-run median, `WAYLAND_DEBUG=client` first `wl_surface.attach + commit`)
+
+| scenario | `Auto`/GPU | `--renderer cpu` |
+|---|---|---|
+| empty folder — first Wayland frame | 43.3 ms | 55.1 ms |
+| 100,000 files — first Wayland frame | 54.6 ms | 51.1 ms |
+| 100,000 files — open until CPU idle | 202 ms | 151 ms |
+
+### Memory and threads (before vs after Linux heap/THP tuning)
+
+`PR_SET_THP_DISABLE`, `mallopt` (`M_ARENA_MAX=4`, `M_TRIM_THRESHOLD=128 KiB`,
+`M_MMAP_THRESHOLD=128 KiB`), and `malloc_trim(0)` on `on_rest`,
+`on_active_trim`, `on_memory_warning` and large listing transitions:
+
+| scenario | before (`f47e8ef`) `RssAnon` / `VmRSS` | after (`c3f8238`) `RssAnon` / `VmRSS` / `Pss` | `AnonHugePages` | threads |
+|---|---|---|---|---|
+| empty GPU (cold Mesa shader cache) | 100.5 / 175.0 MiB | 52.7 / 127.6 MiB | 12.0 → 0.0 MiB | 35–36 |
+| empty GPU (warm cache) | 16.9 / 85.6 MiB | 15.2 / 82.8 / 78.0 MiB | 0.0 MiB | 36 |
+| empty `--renderer cpu` | 9.6 / 66.7 MiB | 9.6 / 66.7 / 63.9 MiB | 0.0 MiB | 30 |
+| 20,000 files GPU | 22.8 / 91.6 MiB | 18.7 / 87.1 / 82.3 MiB | 0.0 MiB | 40 |
+| 20,000 files `--renderer cpu` | 14.5 / 72.3 MiB | 13.5 / 69.8 / 66.9 MiB | 0.0 MiB | 35 |
+| 100,000 files GPU | 35.6 / 104.9 MiB | 31.5 / 99.7 / 94.9 MiB | 0.0 MiB | 40 |
+| 100,000 files `--renderer cpu` | 27.5 / 84.8 MiB | 26.1 / 82.5 / 79.7 MiB | 0.0 MiB | 34 |
+
+### File operations on ext4 NVMe (`cajonera-core` release)
+
+After adding safe Linux fast paths (`ioctl_ficlone` CoW reflink +
+`copy_file_range` in 16 MiB chunks + parallel directory copy on
+`crate::batch::pool()`):
+
+| operation | before (`f47e8ef`) | after (`c3f8238`) |
+|---|---|---|
+| copy 10,000 small files (40 MB) | 24.326 s | 0.068 s |
+| copy 20,000 files (150 MB) | 50.095 s | 0.151 s |
+| copy 1×2 GiB file | 2.931 s | 2.705 s |
+| permanent delete (20,000 files) | 0.135 s | 0.117 s |
+| move 20,000 empty files (same disk) | 0.193 s | 0.214 s |
+| extract ZIP (10,000 files, 25 MB) | 0.040 s | 0.036 s |
+| list + sort 100,000 files (warm) | 39.9 ms | 41.5 ms (24.3 ms list + 17.3 ms sort) |
+| unindexed disk search `*.so` in `/usr/lib` (6,417 hits) | — | 25.4 ms (first batch 1.6 ms) |
+
 ## 0.3.0 check (2026-12-24)
 
 Same Windows development machine, release build with `rune/tooling`, real
