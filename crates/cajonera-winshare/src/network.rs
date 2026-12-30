@@ -92,6 +92,17 @@ fn normalize_unc(unc: &str) -> String {
     unc.trim().trim_end_matches('\\').to_lowercase()
 }
 
+/// Windows lists `\\host\DavWWWRoot\path` as `\\host\path`, so both must compare equal.
+fn normalize_webdav_unc(unc: &str) -> String {
+    let unc = normalize_unc(unc);
+    let mut parts: Vec<&str> = unc.split('\\').collect();
+    // `\\host\share` splits into "", "", host, share.
+    if parts.get(3) == Some(&"davwwwroot") {
+        parts.remove(3);
+    }
+    parts.join("\\")
+}
+
 /// Connect to an explicit UNC share (`\\server\share`) without assigning a drive letter.
 ///
 /// Respects pre-existing connections: if the share is already connected in this
@@ -168,6 +179,15 @@ pub fn connect_webdav(
     username: Option<&str>,
     password: Option<&str>,
 ) -> Result<WinConnectOutcome, WinNetworkError> {
+    let target = normalize_webdav_unc(unc);
+    if crate::volumes::active_connections()
+        .iter()
+        .any(|existing| normalize_webdav_unc(&existing.remote) == target)
+    {
+        return Ok(WinConnectOutcome::AlreadyConnected {
+            path: PathBuf::from(unc),
+        });
+    }
     connect_unc(unc, username, password).map_err(map_webdav_error)
 }
 
@@ -423,6 +443,29 @@ mod tests {
             map_webdav_error(ERROR_NOT_AUTHENTICATED),
             WinNetworkError::AuthRequired
         );
+    }
+
+    #[test]
+    fn webdav_paths_match_the_names_windows_lists() {
+        for (ours, listed) in [
+            (
+                r"\\nas@8080\DavWWWRoot\dav\My Files",
+                r"\\nas@8080\dav\My Files",
+            ),
+            (r"\\nas@SSL\DavWWWRoot", r"\\nas@SSL\DavWWWRoot\"),
+        ] {
+            assert_eq!(normalize_webdav_unc(ours), normalize_webdav_unc(listed));
+        }
+        for other in [
+            r"\\nas@8080\dav",
+            r"\\nas\dav\files",
+            r"\\nas@8080\dav\DavWWWRoot\files",
+        ] {
+            assert_ne!(
+                normalize_webdav_unc(r"\\nas@8080\DavWWWRoot\dav\files"),
+                normalize_webdav_unc(other)
+            );
+        }
     }
 
     #[test]
