@@ -26,7 +26,7 @@ pkgdesc="A fast, lightweight and modern native file manager built with Rust and 
 arch=('x86_64')
 url="https://github.com/javicordero/cajonera"
 license=('MIT')
-depends=('libxkbcommon' 'wayland')
+depends=('libxkbcommon' 'wayland' 'xdg-utils')
 optdepends=('ffmpeg: video thumbnails'
             'polkit: retry a denied file operation as administrator')
 makedepends=('rust' 'cargo')
