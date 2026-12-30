@@ -12,7 +12,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 
 ## Desktop layout refinements
 
-- Hovering a view button opens its spacing slider. Icons also has a 16–128 px zoom slider. Changing a value activates that view. List and Columns share row height.
+- Hovering a view button opens its spacing slider. Icons and Photos also have a 16–128 px size slider, which the zoom keys and `Ctrl+wheel` move too. Changing a value activates that view. List and Columns share row height.
 - Hovering the toolbar Layouts button opens the layouts popover to pick any split, preset or saved layout; selecting Split right, Split down or a preset both applies it and marks it as the button's persisted default action (updating the button icon). Clicking the button directly applies that marked default. Split panes show a dedicated close button (`×`) at the trailing edge of each pane's toolbar instead of inside the layouts popover.
 - Only tabs with repeated names show a second line. Use the shortest distinguishing parent suffix and number identical paths.
 - Single-panel windows integrate their tab strip into the titlebar; split layouts show a slim window titlebar and give each panel its own independent tab strip. Dragging a tab shows a preview with a move/copy hint, a 2px accent line in tab strips, and floating dock guides with a 50% accent shade over panel edges and outer workspace edges (plus a center target on other panels to move or Ctrl-copy the tab there). Keep tabs in place until release.
@@ -1200,7 +1200,7 @@ Type-ahead: typing letters selects the next entry starting with the prefix (1 s 
 ## 7.6 Scrolling and zoom
 
 - Wheel: 3 lines per notch (pixel deltas respected on trackpads).
-- Shift+Wheel: horizontal scroll. Ctrl+Wheel: icon size in Icons view, zoom elsewhere. Ctrl+= / Ctrl+- / Ctrl+0 equivalents.
+- Shift+Wheel: horizontal scroll. Ctrl+Wheel: size of the icons or photos in the Icons and Photos views. Ctrl+= / Ctrl+- / Ctrl+0 equivalents.
 - Scroll anchoring keeps the focused row visible when the directory updates.
 - Smooth scrolling follows the platform; no custom inertia on KDE (winit/Wayland handles it).
 
