@@ -278,6 +278,9 @@ struct ThumbCacheEntry {
     bytes: usize,
     last_used: u64,
     last_used_at: Instant,
+    // Set once drawn/scanned by a pane so scrolled-out entries can be capped tighter
+    // than freshly decoded entries awaiting their first frame.
+    seen_in_viewport: bool,
     // A viewport change or suspension releases this preference without pinning bytes.
     viewport: std::sync::Weak<()>,
 }
@@ -286,6 +289,8 @@ impl ThumbCacheUi {
     /// One budget across all windows, tabs and panes. Bound tiny entries too.
     pub(crate) const CAPACITY: usize = 512;
     pub(crate) const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
+    /// Warm scroll-back cap for thumbnails that already scrolled out of every viewport.
+    pub(crate) const OFF_VIEWPORT_MAX_BYTES: usize = 16 * 1024 * 1024;
     /// Release off-viewport decoded thumbnails after this idle window; visible rows
     /// keep their pixels and disk-cached thumbnails reload cheaply on scroll-back.
     pub(crate) const IDLE_RELEASE: Duration = Duration::from_secs(10);
@@ -327,10 +332,34 @@ impl ThumbCacheUi {
                 bytes,
                 last_used: tick,
                 last_used_at: now,
+                seen_in_viewport: false,
                 viewport: Default::default(),
             },
         );
         self.total_bytes = self.total_bytes.saturating_add(bytes);
+
+        let mut scrolled_out_bytes: usize = self
+            .map
+            .values()
+            .filter(|e| e.seen_in_viewport && e.viewport.strong_count() == 0)
+            .map(|e| e.bytes)
+            .sum();
+        while scrolled_out_bytes > Self::OFF_VIEWPORT_MAX_BYTES {
+            let Some((&victim_key, _)) = self
+                .map
+                .iter()
+                .filter(|&(&k, entry)| {
+                    k != key && entry.seen_in_viewport && entry.viewport.strong_count() == 0
+                })
+                .min_by_key(|(_, entry)| entry.last_used)
+            else {
+                break;
+            };
+            if let Some(removed) = self.map.remove(&victim_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+                scrolled_out_bytes = scrolled_out_bytes.saturating_sub(removed.bytes);
+            }
+        }
 
         while self.map.len() > 1
             && (self.map.len() > Self::CAPACITY || self.total_bytes > Self::MAX_DECODED_BYTES)
@@ -356,6 +385,7 @@ impl ThumbCacheUi {
         self.tick = self.tick.wrapping_add(1);
         entry.last_used = self.tick;
         entry.last_used_at = Instant::now();
+        entry.seen_in_viewport = true;
         entry.viewport = Arc::downgrade(viewport);
         Some(&entry.pixels)
     }
