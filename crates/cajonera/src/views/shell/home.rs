@@ -237,20 +237,11 @@ fn block_of(id: &str) -> Option<HomeBlock> {
 
 /// An item for a path: its name (or the name the user gave the folder) and where it is.
 fn path_item(s: &AppState, key: String, path: &Path, folder: bool) -> Item {
-    let alias = s
-        .config
-        .as_ref()
-        .and_then(|file| file.config().sidebar.alias_for(path))
-        .filter(|_| folder);
-    let label = alias
-        .map(str::to_owned)
-        .or_else(|| folder.then(|| s.network_label_for(path)).flatten())
-        .unwrap_or_else(|| {
-            path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-        });
+    let label = if folder {
+        s.folder_label(path)
+    } else {
+        folder_label(path)
+    };
     let detail = path
         .parent()
         .map(|parent| {

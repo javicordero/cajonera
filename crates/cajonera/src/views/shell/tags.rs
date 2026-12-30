@@ -146,15 +146,10 @@ pub fn rebuild_sections(s: &mut AppState) {
         .paths()
         .iter()
         .map(|path| {
-            let label = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| path.display().to_string());
             let full = path.display().to_string();
             SidebarRowView {
                 id: format!("{ROW_RECENT_PREFIX}{full}"),
-                label,
+                label: s.default_folder_label(path),
                 tooltip: Some(full),
                 glyph: SidebarGlyph::Folder,
                 ..SidebarRowView::default()

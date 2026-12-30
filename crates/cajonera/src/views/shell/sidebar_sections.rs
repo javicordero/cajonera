@@ -542,17 +542,15 @@ pub(crate) fn reset_sidebar_defaults(s: &mut AppState) -> bool {
 }
 
 /// Set or clear a custom display alias for a pinned folder path.
-/// Clears the alias when `alias` is blank or matches the folder's real name.
+/// Clears the alias when `alias` is blank or matches the folder's default name.
 pub(crate) fn set_alias(s: &mut AppState, path: &Path, alias: Option<&str>) -> bool {
+    let default_name = s.default_folder_label(path);
     let Some(file) = s.config.as_mut() else {
         return false;
     };
-    let real_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
     let cleaned = alias
         .map(str::trim)
-        .filter(|value| !value.is_empty() && Some(*value) != real_name.as_deref());
+        .filter(|value| !value.is_empty() && *value != default_name);
     let previous = file.config().sidebar.clone();
     if !file.config_mut().sidebar.set_alias(path, cleaned) {
         return false;
@@ -1063,33 +1061,41 @@ pub(crate) fn folder_rows(paths: &[PathBuf]) -> Vec<sidebar::SidebarRowView> {
         .collect()
 }
 
-/// Sidebar rows for pinned folder `paths`, applying custom display aliases from
-/// `config.sidebar` when configured while keeping the full absolute path in `tooltip`.
+/// Sidebar rows for pinned folder `paths`, named by [`AppState::folder_label`] while
+/// keeping the full absolute path in `tooltip`.
 pub(crate) fn folder_rows_with_aliases(
     s: &AppState,
     paths: &[PathBuf],
 ) -> Vec<sidebar::SidebarRowView> {
-    let sidebar_cfg = s.config.as_ref().map(|file| &file.config().sidebar);
     paths
         .iter()
-        .map(|path| {
-            let label = sidebar_cfg
-                .and_then(|cfg| cfg.alias_for(path))
-                .map(str::to_owned)
-                .or_else(|| {
-                    path.file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                })
-                .unwrap_or_else(|| path.display().to_string());
-            sidebar::SidebarRowView {
-                id: path.display().to_string(),
-                label,
-                glyph: SidebarGlyph::Folder,
-                tooltip: Some(path.display().to_string()),
-                ..sidebar::SidebarRowView::default()
-            }
+        .map(|path| sidebar::SidebarRowView {
+            id: path.display().to_string(),
+            label: s.folder_label(path),
+            glyph: SidebarGlyph::Folder,
+            tooltip: Some(path.display().to_string()),
+            ..sidebar::SidebarRowView::default()
         })
         .collect()
+}
+
+/// Rename the pinned and recent folder rows in place after the saved connections change.
+pub(crate) fn refresh_folder_labels(s: &mut AppState) {
+    let mut sections = std::mem::take(&mut s.shell.sidebar.sections);
+    for section in &mut sections {
+        if is_custom_id(&section.id) {
+            for row in &mut section.rows {
+                row.label = s.folder_label(Path::new(&row.id));
+            }
+        } else if section.id == RECENTS_SECTION_ID {
+            for row in &mut section.rows {
+                if let Some(path) = row.id.strip_prefix(super::tags::ROW_RECENT_PREFIX) {
+                    row.label = s.default_folder_label(Path::new(path));
+                }
+            }
+        }
+    }
+    s.shell.sidebar.sections = sections;
 }
 
 /// Fill each row's custom icon from the loaded overrides (sidebar only).
@@ -1239,16 +1245,7 @@ pub(crate) fn open_rename_section_dialog(s: &mut AppState, raw: String, tx: &mut
 
 /// Open the modal to edit the custom sidebar alias for a pinned folder.
 pub(crate) fn open_rename_alias_dialog(s: &mut AppState, path: PathBuf, tx: &mut Tx) {
-    let current = s
-        .config
-        .as_ref()
-        .and_then(|file| file.config().sidebar.alias_for(&path))
-        .map(str::to_owned)
-        .or_else(|| {
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| path.display().to_string());
+    let current = s.folder_label(&path);
     let len = current.len();
     let mut edit = rune::TextEdit::new(current);
     edit.set_selection(0, len);
@@ -1867,6 +1864,65 @@ mod tests {
             s.shell.sidebar.pinned_drag_preview.as_ref().unwrap().slot,
             0
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pinned_and_recent_shares_show_the_name_of_their_saved_connection() {
+        use super::super::{network_connect, tags};
+        use cajonera_core::config::Paths;
+        use cajonera_core::network::{NetworkTarget, SavedConnection, SavedConnectionsStore};
+
+        fn label(s: &AppState, section: &str) -> String {
+            let sections = &s.shell.sidebar.sections;
+            let section = sections.iter().find(|sec| sec.id == section).unwrap();
+            section.rows[0].label.clone()
+        }
+
+        let root = temp_root("share-name");
+        let share = PathBuf::from(if cfg!(windows) {
+            r"\\192.168.1.10\media"
+        } else {
+            "/run/user/1000/gvfs/smb-share:server=192.168.1.10,share=media"
+        });
+        let favorites = view_id(FAVORITES_SECTION_ID);
+        let mut s = state_with_config(&root);
+        let paths = Paths::with_roots(root.join("config"), root.join("state"), root.join("cache"));
+        // Pinned in the config: `add_folders` would look for the share on the network.
+        let sidebar = &mut s.config.as_mut().unwrap().config_mut().sidebar;
+        assert!(sidebar.add_path(FAVORITES_SECTION_ID, &share));
+        rebuild_sections(&mut s);
+        s.tags.recents.record(&share);
+        tags::rebuild_sections(&mut s);
+        let mount_name = label(&s, &favorites);
+        assert_ne!(mount_name, "WesternDigital");
+
+        // The connections load after the sidebar: its rows take the name then.
+        let store = SavedConnectionsStore::new(paths.network_connections_file());
+        fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+        let target = NetworkTarget::parse("smb://192.168.1.10/media").unwrap();
+        let name = Some("WesternDigital".to_owned());
+        let conn = SavedConnection::from_target(&target, name, None, false);
+        store.upsert(conn.clone()).unwrap();
+        s.paths = Some(paths);
+        crate::poll::apply_volumes(&mut s, &[]);
+        assert_eq!(label(&s, &favorites), "WesternDigital");
+        assert_eq!(label(&s, RECENTS_SECTION_ID), "WesternDigital");
+        rebuild_sections(&mut s);
+        assert_eq!(label(&s, &favorites), "WesternDigital");
+
+        // The user's own alias wins; going back to the connection's name clears it.
+        assert!(set_alias(&mut s, &share, Some("Backup")));
+        assert_eq!(label(&s, &favorites), "Backup");
+        assert!(set_alias(&mut s, &share, Some("WesternDigital")));
+        let sidebar = &s.config.as_ref().unwrap().config().sidebar;
+        assert_eq!(sidebar.alias_for(&share), None);
+        assert_eq!(label(&s, &favorites), "WesternDigital");
+
+        // Without the saved connection the folder shows its own name again.
+        store.remove(&conn.id).unwrap();
+        network_connect::refresh_saved_connections(&mut s);
+        assert_eq!(label(&s, &favorites), mount_name);
         let _ = fs::remove_dir_all(&root);
     }
 

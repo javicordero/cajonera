@@ -79,9 +79,16 @@ pub struct NetworkConnectRuntime {
 
 /// Reload the cached saved connections from disk.
 pub fn refresh_saved_connections(s: &mut AppState) {
-    s.network_runtime.saved_connections = connections_store(s)
+    let saved = connections_store(s)
         .map(|store| store.load())
         .unwrap_or_default();
+    set_saved_connections(s, saved);
+}
+
+/// Cache `saved` and rename the sidebar folders that show a connection's name.
+fn set_saved_connections(s: &mut AppState, saved: Vec<SavedConnection>) {
+    s.network_runtime.saved_connections = saved;
+    super::sidebar_sections::refresh_folder_labels(s);
 }
 
 fn connections_store(s: &AppState) -> Option<SavedConnectionsStore> {
@@ -389,7 +396,7 @@ pub fn forget_saved(s: &mut AppState, id: &str) {
         let _ = NativeNetworkBackend.delete_credentials(&target);
     }
     if let Ok(updated) = store.remove(id) {
-        s.network_runtime.saved_connections = updated.clone();
+        set_saved_connections(s, updated.clone());
         if let Some(ref mut dlg) = s.shell.overlays.network_connect {
             dlg.saved = updated;
         }
@@ -470,7 +477,7 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
                     && let Some(store) = connections_store(s)
                     && let Ok(updated) = store.upsert(conn)
                 {
-                    s.network_runtime.saved_connections = updated;
+                    set_saved_connections(s, updated);
                 }
                 let target_path = match &outcome.target {
                     NetworkTarget::Smb(share) => share.open_path(&outcome.mount_path),
