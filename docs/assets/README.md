@@ -68,12 +68,29 @@ illustrations, not recordings.
 ## `performance/`
 
 Charts for the performance section of the READMEs: `open-folder.webp` in English
-(used by every README except the Spanish one) and `open-folder-es.webp` in
-Spanish. 2400 × 1200 px, lossless WebP with transparent corners, rendered from
-HTML with the app's colors and Inter. The figures and their limits are in
-[`docs/performance.md`](../performance.md). SHA-256:
+and `open-folder-<tag>.webp` for each of the other nine languages. 2400 × 1200 px,
+lossless WebP with transparent corners, rendered from HTML with the app's colors
+and Inter; Chinese, Japanese and Korean use the Windows interface fonts. The
+figures and their limits are in [`docs/performance.md`](../performance.md).
+SHA-256:
 
 - `open-folder.webp`:
   `8d0b2265ed8817a8e4be113ee556075054ac16f488c48e6e423b5ff29326529d`
+- `open-folder-de.webp`:
+  `73a596383eb475a6d94bc8731a2d60432564e7f7d37cb483abae94c697372267`
 - `open-folder-es.webp`:
   `0e1c1227a6eeca3097fe939779b2d4996d148e8e3dfaf4b2a0fc15d447ca5026`
+- `open-folder-fr.webp`:
+  `8c84f2badbd9dc8c10cdb3462b1edc7cddb49bc955a1edaa9b5de308dd8110c5`
+- `open-folder-it.webp`:
+  `925f00a966d47b7a810a3b7ccc02c894728947670b407033931f00a60027b4d6`
+- `open-folder-ja.webp`:
+  `f48657e0f27f00479209b9182d277b583947d55e389fe55772e1789601aa2927`
+- `open-folder-ko.webp`:
+  `d4c4e073483d24d0f48be6608e718a4d618178f8c15ce7df020c0d6422912e4b`
+- `open-folder-pt-BR.webp`:
+  `09903d480dddd96abd9671a38c1fcc10227cff62a72c26ef14357ad7daafc21b`
+- `open-folder-zh-CN.webp`:
+  `5a1c17f771a17449a555c27522f0748eb444aded34b7ccd938eb3f0e1b2f7764`
+- `open-folder-zh-TW.webp`:
+  `e822f54e1452189b07aeb24f31767b4649a95e43a7d2e4401d99b98dd81b782b`

@@ -65,7 +65,7 @@
 
 Cajonera は [Rune](https://github.com/anomalyco/rune) を使って Rust で書かれており、ブラウザーを内蔵していません。大きなフォルダーは順次読み込まれ、見えている部分だけが描画され、キャッシュや補助プロセスは待機状態になるとメモリを解放します。
 
-<p align="center"><img src="docs/assets/performance/open-folder.webp" width="100%" alt="フォルダーを開く時間。空のフォルダー：Cajonera 66 ms、Arke 202 ms、RustyFiles 235 ms、エクスプローラー 670 ms。100,000 ファイルのフォルダー：Cajonera 64 ms、Arke 230 ms、RustyFiles 232 ms、エクスプローラー 15 s 超"></p>
+<p align="center"><img src="docs/assets/performance/open-folder-ja.webp" width="100%" alt="フォルダーを開く時間。空のフォルダー：Cajonera 66 ms、Arke 202 ms、RustyFiles 235 ms、エクスプローラー 670 ms。100,000 ファイルのフォルダー：Cajonera 64 ms、Arke 230 ms、RustyFiles 232 ms、エクスプローラー 15 s 超"></p>
 
 **ファイル操作** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 有効
 

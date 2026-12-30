@@ -65,7 +65,7 @@
 
 Cajonera는 [Rune](https://github.com/anomalyco/rune)을 기반으로 Rust로 작성되었으며 내장 브라우저가 없습니다. 큰 폴더는 순차적으로 불러오고 보이는 부분만 그리며, 캐시와 보조 프로세스는 유휴 상태가 되면 즉시 메모리를 해제합니다.
 
-<p align="center"><img src="docs/assets/performance/open-folder.webp" width="100%" alt="폴더를 여는 시간. 빈 폴더: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, 파일 탐색기 670 ms. 파일 100,000개 폴더: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, 파일 탐색기 15 s 초과"></p>
+<p align="center"><img src="docs/assets/performance/open-folder-ko.webp" width="100%" alt="폴더를 여는 시간. 빈 폴더: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, 파일 탐색기 670 ms. 파일 100,000개 폴더: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, 파일 탐색기 15 s 초과"></p>
 
 **파일 작업** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
 

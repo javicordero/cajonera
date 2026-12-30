@@ -65,7 +65,7 @@
 
 O Cajonera é escrito em Rust sobre o [Rune](https://github.com/anomalyco/rune), sem navegador embutido. Pastas grandes são carregadas aos poucos, as visualizações só desenham o que está visível e os caches e processos auxiliares liberam memória assim que ficam ociosos.
 
-<p align="center"><img src="docs/assets/performance/open-folder.webp" width="100%" alt="Tempo para abrir uma pasta. Pasta vazia: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Explorador 670 ms. Pasta com 100.000 arquivos: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Explorador mais de 15 s"></p>
+<p align="center"><img src="docs/assets/performance/open-folder-pt-BR.webp" width="100%" alt="Tempo para abrir uma pasta. Pasta vazia: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Explorador 670 ms. Pasta com 100.000 arquivos: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Explorador mais de 15 s"></p>
 
 **Operações de arquivo** · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender ativo
 

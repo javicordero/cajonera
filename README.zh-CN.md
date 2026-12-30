@@ -65,7 +65,7 @@
 
 Cajonera 使用 Rust 编写，基于 [Rune](https://github.com/anomalyco/rune)，没有内嵌浏览器。大型文件夹以流式方式加载，视图只绘制可见内容，缓存和后台进程会在空闲时立即释放内存。
 
-<p align="center"><img src="docs/assets/performance/open-folder.webp" width="100%" alt="打开文件夹所需时间。空文件夹：Cajonera 66 ms，Arke 202 ms，RustyFiles 235 ms，文件资源管理器 670 ms。含 100,000 个文件的文件夹：Cajonera 64 ms，Arke 230 ms，RustyFiles 232 ms，文件资源管理器超过 15 s"></p>
+<p align="center"><img src="docs/assets/performance/open-folder-zh-CN.webp" width="100%" alt="打开文件夹所需时间。空文件夹：Cajonera 66 ms，Arke 202 ms，RustyFiles 235 ms，文件资源管理器 670 ms。含 100,000 个文件的文件夹：Cajonera 64 ms，Arke 230 ms，RustyFiles 232 ms，文件资源管理器超过 15 s"></p>
 
 **文件操作** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
 
