@@ -1582,6 +1582,17 @@ impl FilesPane {
         }
     }
 
+    /// The virtual file-kind category drilled into in Icons view ("Group by Kind").
+    /// Unlike [`active_kind`](Self::active_kind), this is `None` in Photos view so
+    /// switching to Photos never appends a fake `Images` breadcrumb segment or
+    /// enables Back/Up navigation.
+    pub fn drilled_kind(&self) -> Option<FileKind> {
+        match self.files.mode {
+            ViewMode::Grid => self.files.grid.active_kind(),
+            _ => None,
+        }
+    }
+
     /// Enables or disables "Group by Kind" for this pane's Icons view.
     pub fn set_group_by_kind(&mut self, enabled: bool) {
         if self.files.grid.set_group_by_kind(enabled) {
