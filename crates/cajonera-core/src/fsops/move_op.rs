@@ -15,6 +15,55 @@ use super::{
 
 impl Job<'_> {
     pub(crate) fn move_pairs(&mut self, pairs: &[PlanPair]) {
+        #[cfg(windows)]
+        {
+            #[cfg(test)]
+            let allow_fast = !self.force_cross_device;
+            #[cfg(not(test))]
+            let allow_fast = true;
+            if allow_fast && pairs.len() > 16 {
+                let base_files = self.progress.files_done;
+                let base_bytes = self.progress.bytes_done;
+                let cancel = self.cancel.clone();
+                if let Some(res) =
+                    super::win_fast::move_same_volume_fast(pairs, &cancel, |files, bytes| {
+                        self.progress.files_done = base_files + files;
+                        self.progress.bytes_done = base_bytes + bytes;
+                        self.emit(false);
+                    })
+                {
+                    for (from, to, stamp) in res.moved {
+                        self.changes.moved_with_stamp(&from, &to, stamp, false);
+                    }
+                    self.progress.files_done = base_files + res.files_done;
+                    self.progress.bytes_done = base_bytes + res.bytes_done;
+                    self.emit(false);
+                    if res.cancelled {
+                        self.stop(super::Stop::Cancelled);
+                        return;
+                    }
+                    for idx in res.fallback_indices {
+                        if self.check_cancel().is_err() {
+                            return;
+                        }
+                        let pair = &pairs[idx];
+                        match self.move_one(
+                            &pair.source,
+                            &pair.target,
+                            Some((pair.entries, pair.bytes)),
+                        ) {
+                            Ok(()) => {}
+                            Err(flow) => {
+                                if !self.handle(flow) {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         for pair in pairs {
             if self.check_cancel().is_err() {
                 return;
@@ -134,7 +183,7 @@ impl Job<'_> {
         self.progress.files_done += entries;
         self.progress.bytes_done += bytes;
         self.set_current(target);
-        self.emit(true);
+        self.emit(false);
     }
 
     /// Cross-device move: copy to a staging name beside the target, verify it, install

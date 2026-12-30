@@ -33,6 +33,8 @@ pub(crate) mod rename;
 mod tests;
 mod trash;
 mod validate;
+#[cfg(windows)]
+mod win_fast;
 
 use std::ffi::OsString;
 use std::fs;
@@ -276,13 +278,19 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
         OpKind::Copy | OpKind::Move | OpKind::Duplicate | OpKind::Delete
     );
     if account_totals {
-        for pair in &mut plan.pairs {
-            if ctx.cancel.is_cancelled() {
-                break;
+        #[cfg(windows)]
+        let batch_counted = count_same_parent_leaves(&mut plan.pairs, &ctx.cancel);
+        #[cfg(not(windows))]
+        let batch_counted = false;
+        if !batch_counted {
+            for pair in &mut plan.pairs {
+                if ctx.cancel.is_cancelled() {
+                    break;
+                }
+                let counts = count_tree(&pair.source, &ctx.cancel);
+                pair.entries = counts.entries;
+                pair.bytes = counts.bytes;
             }
-            let counts = count_tree(&pair.source, &ctx.cancel);
-            pair.entries = counts.entries;
-            pair.bytes = counts.bytes;
         }
     }
 
@@ -867,12 +875,59 @@ pub(crate) struct TreeCounts {
 
 /// Count entries and bytes below `path` without following symlinks and without looping.
 pub(crate) fn count_tree(path: &Path, cancel: &CancelToken) -> TreeCounts {
-    let mut counts = TreeCounts::default();
-    let mut visited = std::collections::HashSet::new();
-    count_tree_inner(path, cancel, &mut counts, &mut visited);
-    counts
+    #[cfg(windows)]
+    {
+        win_fast::count_tree_fast(path, cancel)
+    }
+    #[cfg(not(windows))]
+    {
+        let mut counts = TreeCounts::default();
+        let mut visited = std::collections::HashSet::new();
+        count_tree_inner(path, cancel, &mut counts, &mut visited);
+        counts
+    }
 }
 
+#[cfg(windows)]
+fn count_same_parent_leaves(pairs: &mut [PlanPair], cancel: &CancelToken) -> bool {
+    if pairs.len() <= 16 {
+        return false;
+    }
+    let Some(parent) = pairs[0].source.parent() else {
+        return false;
+    };
+    if !pairs.iter().all(|p| p.source.parent() == Some(parent)) {
+        return false;
+    }
+    let Ok(entries) = cajonera_winshare::fast_fs::read_dir(parent) else {
+        return false;
+    };
+    let mut map: std::collections::HashMap<std::ffi::OsString, (bool, bool, u64)> =
+        std::collections::HashMap::with_capacity(entries.len());
+    for entry in entries {
+        let info = (entry.is_dir(), entry.is_reparse(), entry.size);
+        map.insert(entry.name, info);
+    }
+    for pair in pairs {
+        if cancel.is_cancelled() {
+            break;
+        }
+        if let Some(name) = pair.source.file_name()
+            && let Some(&(is_dir, is_reparse, size)) = map.get(name)
+            && (!is_dir || is_reparse)
+        {
+            pair.entries = 1;
+            pair.bytes = if is_dir { 0 } else { size };
+            continue;
+        }
+        let counts = count_tree(&pair.source, cancel);
+        pair.entries = counts.entries;
+        pair.bytes = counts.bytes;
+    }
+    true
+}
+
+#[cfg(not(windows))]
 fn count_tree_inner(
     path: &Path,
     cancel: &CancelToken,

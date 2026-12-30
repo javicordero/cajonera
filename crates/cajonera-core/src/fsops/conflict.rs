@@ -223,9 +223,36 @@ pub fn prescan_conflicts(
     let mut truncated = false;
     let mut visited = HashSet::new();
 
+    #[cfg(windows)]
+    let existing_in_dst: Option<HashSet<String>> = if pairs.len() > 16 {
+        pairs[0].target.parent().and_then(|dst| {
+            if pairs.iter().all(|p| p.target.parent() == Some(dst)) {
+                cajonera_winshare::fast_fs::read_dir(dst)
+                    .ok()
+                    .map(|entries| {
+                        entries
+                            .into_iter()
+                            .map(|e| e.name.to_string_lossy().to_lowercase())
+                            .collect()
+                    })
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+
     for pair in pairs {
         if cancel.is_cancelled() || truncated {
             break;
+        }
+        #[cfg(windows)]
+        if let Some(ref existing) = existing_in_dst
+            && let Some(name) = pair.target.file_name()
+            && !existing.contains(&name.to_string_lossy().to_lowercase())
+        {
+            continue;
         }
         prescan_pair(
             id,

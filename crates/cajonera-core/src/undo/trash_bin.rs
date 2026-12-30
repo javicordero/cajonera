@@ -37,6 +37,10 @@ pub struct SystemTrash {
     /// Entries located a moment ago, so deleting the same path twice within one second does
     /// not hand out the older entry again.
     recent: Vec<(i64, OsString)>,
+    /// Tokens produced directly by the Windows fast Recycle Bin path so `locate` needs no
+    /// Shell enumeration.
+    #[cfg(windows)]
+    known: HashMap<PathBuf, TrashToken>,
 }
 
 impl SystemTrash {
@@ -104,6 +108,17 @@ fn fold_case(path: &Path) -> PathBuf {
 
 impl TrashBin for SystemTrash {
     fn discard(&mut self, path: &Path) -> Result<(), FsError> {
+        #[cfg(windows)]
+        if let Some(recycled) = cajonera_winshare::fast_recycle::try_recycle_fast(path) {
+            let token = TrashToken {
+                id: recycled.id,
+                name: recycled.name,
+                original_parent: recycled.original_parent,
+                time_deleted: recycled.time_deleted,
+            };
+            self.known.insert(fold_case(path), token);
+            return Ok(());
+        }
         ::trash::delete(path).map_err(|source| {
             TrashError::Unavailable {
                 path: path.to_path_buf(),
@@ -116,6 +131,38 @@ impl TrashBin for SystemTrash {
     fn locate(&mut self, discarded: &[PathBuf]) -> Vec<Option<TrashToken>> {
         if discarded.is_empty() {
             return Vec::new();
+        }
+        #[cfg(windows)]
+        {
+            if !self.known.is_empty() {
+                let mut resolved: Vec<Option<TrashToken>> = Vec::with_capacity(discarded.len());
+                let mut all_found = true;
+                for path in discarded {
+                    if let Some(tok) = self.known.remove(&fold_case(path)) {
+                        resolved.push(Some(tok));
+                    } else {
+                        resolved.push(None);
+                        all_found = false;
+                    }
+                }
+                if all_found {
+                    return resolved;
+                }
+                let mut listed: HashMap<PathBuf, Vec<TrashToken>> = HashMap::new();
+                for token in list() {
+                    let key = fold_case(&token.original_parent.join(&token.name));
+                    listed.entry(key).or_default().push(token);
+                }
+                let mut parents = HashMap::new();
+                for (slot, path) in resolved.iter_mut().zip(discarded) {
+                    if slot.is_none()
+                        && let Some(candidates) = listed.get(&trash_key(path, &mut parents))
+                    {
+                        *slot = self.pick(candidates);
+                    }
+                }
+                return resolved;
+            }
         }
         let mut listed: HashMap<PathBuf, Vec<TrashToken>> = HashMap::new();
         for token in list() {

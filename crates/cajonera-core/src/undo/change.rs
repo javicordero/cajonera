@@ -182,6 +182,25 @@ impl ChangeLog {
         );
     }
 
+    pub(crate) fn moved_with_stamp(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        stamp: Option<Stamp>,
+        overwrote: bool,
+    ) {
+        if self.nested == 0 && overwrote {
+            self.overwritten += 1;
+        }
+        self.push(
+            Change::Moved {
+                from: from.to_path_buf(),
+                to: to.to_path_buf(),
+            },
+            || Witness::Item(stamp),
+        );
+    }
+
     /// One rename of a batch. A batch is recorded once it is over, when an entry that passed
     /// through a temporary name is already `at` its last one.
     pub(crate) fn stepped(&mut self, from: &Path, to: &Path, at: &Path) {
@@ -287,6 +306,16 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
+    pub fn from_listing(kind: EntryKind, len: u64, modified: Option<SystemTime>) -> Self {
+        Self {
+            kind,
+            id: None,
+            created: None,
+            len,
+            modified,
+        }
+    }
+
     pub fn of(path: &Path) -> Option<Self> {
         let meta = fs::symlink_metadata(path).ok()?;
         let kind = kind_of(&meta);
