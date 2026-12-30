@@ -353,6 +353,13 @@ One status bar per window, always reflecting the active pane:
 - Center: current job indicator (spinner, operation name, "Cancel" button) when a job is running; queued count otherwise.
 - Right: free space on the current filesystem (`X free`), a read-only badge when the filesystem is read-only, and the trash count in the Trash view.
 - Selection size = sum of selected **file** sizes; selected folders count toward `N` but contribute 0 to the size.
+- While the results of a search in subfolders cover the listing, its selection is not counted.
+- **Tag button**, always at the right end: opens a panel above it to tag the selection, also with the sidebar hidden.
+  - A press on a tag puts it on every selected item. When all of them have it, the press takes it off. A tag that only some have shows a dash, and its tooltip says how many.
+  - The field filters the tags by any part of their name, without case or accents. When no tag has the name typed, the last entry creates it and puts it on the selection. The new tag gets the palette color that the fewest tags use, and Settings can change it. Names that differ only in case are the same tag.
+  - `Enter` runs the highlighted entry: the tag with that name or with a word that starts like it, and otherwise the new one.
+  - The panel stays open to change several tags. It works on the items that were selected when it opened, so one that leaves a view filtered by tag can get its tag back.
+  - With nothing selected the button is dimmed and its tooltip asks for a selection. On Home, in Trash, in bookmarks, in a tag's own view and inside archives it is dimmed too, because nothing there takes tags. In the results of a search in subfolders it tags the highlighted one. Windows that choose a file or a folder do not have it.
 
 **Acceptance criteria**
 - Selecting two 1 KiB files shows `2 selected (2 KiB)`; adding a folder shows `3 selected (2 KiB)`.
