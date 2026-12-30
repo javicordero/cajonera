@@ -67,14 +67,9 @@ Cajonera は [Rune](https://github.com/anomalyco/rune) を使って Rust で書�
 
 <p align="center"><img src="docs/assets/performance/open-folder-ja.webp" width="100%" alt="フォルダーを開く時間。空のフォルダー：Cajonera 66 ms、Arke 202 ms、RustyFiles 235 ms、エクスプローラー 670 ms。100,000 ファイルのフォルダー：Cajonera 64 ms、Arke 230 ms、RustyFiles 232 ms、エクスプローラー 15 s 超"></p>
 
-**ファイル操作** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 有効
+<p align="center"><img src="docs/assets/performance/file-operations-ja.webp" width="100%" alt="移動・解凍・削除・コピーの時間。空ファイル 20,000 件の移動：Cajonera 3.97 s、RustyFiles 12.52 s、Arke 14.63 s、エクスプローラー 68.03 s。10,019 ファイルの ZIP の解凍：Cajonera 1.29 s、RustyFiles 1.69 s、Arke 7.11 s、エクスプローラー 29.27 s。20,011 ファイルの完全削除：Cajonera 0.64 s、Arke 0.77 s、RustyFiles 0.92 s、エクスプローラー 7.55 s。2 GB のファイル 1 個のコピー：Cajonera 0.41 s、エクスプローラー 0.46 s、RustyFiles 0.61 s、Arke 比較不可"></p>
 
-| 操作 | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Windows エクスプローラー |
-| :--- | ---: | ---: | ---: | ---: |
-| 空ファイル 20,000 件の移動（同一ドライブ） | **3.97 s** | 14.63 s | 12.52 s | 68.03 s |
-| ZIP 解凍（10,019 ファイル、25 MB） | **1.29 s** | 7.11 s | 1.69 s | 29.27 s |
-| 2 GB のファイル 1 個のコピー | **0.41 s** | — | 0.61 s | 0.46 s |
-| 完全削除（20,011 ファイル） | **0.64 s** | 0.77 s | 0.92 s | 7.55 s |
+Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 有効
 
 以上は Cajonera が最速だったテストです。[測定方法と詳細](docs/performance.md)。
 

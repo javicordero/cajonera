@@ -67,14 +67,9 @@ Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with n
 
 <p align="center"><img src="docs/assets/performance/open-folder.webp" width="100%" alt="Time to open a folder. Empty folder: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, File Explorer 670 ms. Folder with 100,000 files: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, File Explorer over 15 s"></p>
 
-**File operations** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
+<p align="center"><img src="docs/assets/performance/file-operations.webp" width="100%" alt="Time to move, extract, delete and copy. Move 20,000 empty files: Cajonera 3.97 s, RustyFiles 12.52 s, Arke 14.63 s, File Explorer 68.03 s. Extract a ZIP with 10,019 files: Cajonera 1.29 s, RustyFiles 1.69 s, Arke 7.11 s, File Explorer 29.27 s. Permanently delete 20,011 files: Cajonera 0.64 s, Arke 0.77 s, RustyFiles 0.92 s, File Explorer 7.55 s. Copy one 2 GB file: Cajonera 0.41 s, File Explorer 0.46 s, RustyFiles 0.61 s, Arke not comparable"></p>
 
-| Operation | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Windows File Explorer |
-| :--- | ---: | ---: | ---: | ---: |
-| Move 20,000 empty files (same drive) | **3.97 s** | 14.63 s | 12.52 s | 68.03 s |
-| Extract ZIP (10,019 files, 25 MB) | **1.29 s** | 7.11 s | 1.69 s | 29.27 s |
-| Copy one 2 GB file | **0.41 s** | — | 0.61 s | 0.46 s |
-| Permanent delete (20,011 files) | **0.64 s** | 0.77 s | 0.92 s | 7.55 s |
+Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
 
 These are the tests where Cajonera comes first. [Method and detail](docs/performance.md).
 

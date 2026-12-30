@@ -67,14 +67,9 @@ Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), 
 
 <p align="center"><img src="docs/assets/performance/open-folder-es.webp" width="100%" alt="Tiempo en abrir una carpeta. Carpeta vacía: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Explorador 670 ms. Carpeta con 100.000 archivos: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Explorador más de 15 s"></p>
 
-**Operaciones de archivo** · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender activo
+<p align="center"><img src="docs/assets/performance/file-operations-es.webp" width="100%" alt="Tiempo en mover, extraer, borrar y copiar. Mover 20.000 archivos vacíos: Cajonera 3,97 s, RustyFiles 12,52 s, Arke 14,63 s, Explorador 68,03 s. Extraer un ZIP de 10.019 archivos: Cajonera 1,29 s, RustyFiles 1,69 s, Arke 7,11 s, Explorador 29,27 s. Borrar 20.011 archivos sin papelera: Cajonera 0,64 s, Arke 0,77 s, RustyFiles 0,92 s, Explorador 7,55 s. Copiar un archivo de 2 GB: Cajonera 0,41 s, Explorador 0,46 s, RustyFiles 0,61 s, Arke no comparable"></p>
 
-| Operación | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Explorador de Windows |
-| :--- | ---: | ---: | ---: | ---: |
-| Mover 20.000 archivos vacíos (misma unidad) | **3,97 s** | 14,63 s | 12,52 s | 68,03 s |
-| Extraer ZIP (10.019 archivos, 25 MB) | **1,29 s** | 7,11 s | 1,69 s | 29,27 s |
-| Copiar un archivo de 2 GB | **0,41 s** | — | 0,61 s | 0,46 s |
-| Borrado permanente (20.011 archivos) | **0,64 s** | 0,77 s | 0,92 s | 7,55 s |
+Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender activo
 
 Estas son las pruebas en las que Cajonera queda primera. [Método y detalle](docs/performance.md).
 

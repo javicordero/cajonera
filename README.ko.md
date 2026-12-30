@@ -67,14 +67,9 @@ Cajonera는 [Rune](https://github.com/anomalyco/rune)을 기반으로 Rust로 �
 
 <p align="center"><img src="docs/assets/performance/open-folder-ko.webp" width="100%" alt="폴더를 여는 시간. 빈 폴더: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, 파일 탐색기 670 ms. 파일 100,000개 폴더: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, 파일 탐색기 15 s 초과"></p>
 
-**파일 작업** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
+<p align="center"><img src="docs/assets/performance/file-operations-ko.webp" width="100%" alt="이동, 압축 해제, 삭제, 복사 시간. 빈 파일 20,000개 이동: Cajonera 3.97 s, RustyFiles 12.52 s, Arke 14.63 s, 파일 탐색기 68.03 s. 파일 10,019개 ZIP 압축 해제: Cajonera 1.29 s, RustyFiles 1.69 s, Arke 7.11 s, 파일 탐색기 29.27 s. 파일 20,011개 영구 삭제: Cajonera 0.64 s, Arke 0.77 s, RustyFiles 0.92 s, 파일 탐색기 7.55 s. 2 GB 파일 1개 복사: Cajonera 0.41 s, 파일 탐색기 0.46 s, RustyFiles 0.61 s, Arke 비교 불가"></p>
 
-| 작업 | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Windows 파일 탐색기 |
-| :--- | ---: | ---: | ---: | ---: |
-| 빈 파일 20,000개 이동 (같은 드라이브) | **3.97 s** | 14.63 s | 12.52 s | 68.03 s |
-| ZIP 압축 해제 (10,019개 파일, 25 MB) | **1.29 s** | 7.11 s | 1.69 s | 29.27 s |
-| 2 GB 파일 1개 복사 | **0.41 s** | — | 0.61 s | 0.46 s |
-| 영구 삭제 (20,011개 파일) | **0.64 s** | 0.77 s | 0.92 s | 7.55 s |
+Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
 
 위 항목은 Cajonera가 가장 빨랐던 테스트입니다. [방법 및 세부 정보](docs/performance.md).
 

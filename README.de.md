@@ -67,14 +67,9 @@ Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) ges
 
 <p align="center"><img src="docs/assets/performance/open-folder-de.webp" width="100%" alt="Zeit zum Öffnen eines Ordners. Leerer Ordner: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Explorer 670 ms. Ordner mit 100.000 Dateien: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Explorer über 15 s"></p>
 
-**Dateioperationen** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
+<p align="center"><img src="docs/assets/performance/file-operations-de.webp" width="100%" alt="Dauer von Dateioperationen. 20.000 leere Dateien verschieben: Cajonera 3,97 s, RustyFiles 12,52 s, Arke 14,63 s, Explorer 68,03 s. ZIP mit 10.019 Dateien entpacken: Cajonera 1,29 s, RustyFiles 1,69 s, Arke 7,11 s, Explorer 29,27 s. 20.011 Dateien endgültig löschen: Cajonera 0,64 s, Arke 0,77 s, RustyFiles 0,92 s, Explorer 7,55 s. Eine 2-GB-Datei kopieren: Cajonera 0,41 s, Explorer 0,46 s, RustyFiles 0,61 s, Arke nicht vergleichbar"></p>
 
-| Vorgang | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Windows-Explorer |
-| :--- | ---: | ---: | ---: | ---: |
-| 20.000 leere Dateien verschieben (gleiches Laufwerk) | **3,97 s** | 14,63 s | 12,52 s | 68,03 s |
-| ZIP entpacken (10.019 Dateien, 25 MB) | **1,29 s** | 7,11 s | 1,69 s | 29,27 s |
-| Eine 2-GB-Datei kopieren | **0,41 s** | — | 0,61 s | 0,46 s |
-| Endgültig löschen (20.011 Dateien) | **0,64 s** | 0,77 s | 0,92 s | 7,55 s |
+Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
 
 Dies sind die Tests, in denen Cajonera vorn liegt. [Methode und Details](docs/performance.md).
 

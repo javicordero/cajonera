@@ -67,14 +67,9 @@ Cajonera 以 Rust 撰寫，採用 [Rune](https://github.com/anomalyco/rune)，�
 
 <p align="center"><img src="docs/assets/performance/open-folder-zh-TW.webp" width="100%" alt="開啟資料夾所需時間。空資料夾：Cajonera 66 ms，Arke 202 ms，RustyFiles 235 ms，檔案總管 670 ms。含 100,000 個檔案的資料夾：Cajonera 64 ms，Arke 230 ms，RustyFiles 232 ms，檔案總管超過 15 s"></p>
 
-**檔案操作** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 開啟 Microsoft Defender
+<p align="center"><img src="docs/assets/performance/file-operations-zh-TW.webp" width="100%" alt="移動、解壓縮、刪除和複製所需時間。移動 20,000 個空檔案：Cajonera 3.97 s，RustyFiles 12.52 s，Arke 14.63 s，檔案總管 68.03 s。解壓縮含 10,019 個檔案的 ZIP：Cajonera 1.29 s，RustyFiles 1.69 s，Arke 7.11 s，檔案總管 29.27 s。永久刪除 20,011 個檔案：Cajonera 0.64 s，Arke 0.77 s，RustyFiles 0.92 s，檔案總管 7.55 s。複製一個 2 GB 檔案：Cajonera 0.41 s，檔案總管 0.46 s，RustyFiles 0.61 s，Arke 無法比較"></p>
 
-| 操作 | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Windows 檔案總管 |
-| :--- | ---: | ---: | ---: | ---: |
-| 移動 20,000 個空檔案（同磁碟） | **3.97 s** | 14.63 s | 12.52 s | 68.03 s |
-| 解壓縮 ZIP（10,019 個檔案，25 MB） | **1.29 s** | 7.11 s | 1.69 s | 29.27 s |
-| 複製一個 2 GB 檔案 | **0.41 s** | — | 0.61 s | 0.46 s |
-| 永久刪除（20,011 個檔案） | **0.64 s** | 0.77 s | 0.92 s | 7.55 s |
+Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 開啟 Microsoft Defender
 
 以上是 Cajonera 排名第一的測試。[方法和詳細資料](docs/performance.md)。
 

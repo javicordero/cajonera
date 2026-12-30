@@ -67,14 +67,9 @@ Cajonera 使用 Rust 编写，基于 [Rune](https://github.com/anomalyco/rune)�
 
 <p align="center"><img src="docs/assets/performance/open-folder-zh-CN.webp" width="100%" alt="打开文件夹所需时间。空文件夹：Cajonera 66 ms，Arke 202 ms，RustyFiles 235 ms，文件资源管理器 670 ms。含 100,000 个文件的文件夹：Cajonera 64 ms，Arke 230 ms，RustyFiles 232 ms，文件资源管理器超过 15 s"></p>
 
-**文件操作** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
+<p align="center"><img src="docs/assets/performance/file-operations-zh-CN.webp" width="100%" alt="移动、解压、删除和复制所需时间。移动 20,000 个空文件：Cajonera 3.97 s，RustyFiles 12.52 s，Arke 14.63 s，文件资源管理器 68.03 s。解压含 10,019 个文件的 ZIP：Cajonera 1.29 s，RustyFiles 1.69 s，Arke 7.11 s，文件资源管理器 29.27 s。永久删除 20,011 个文件：Cajonera 0.64 s，Arke 0.77 s，RustyFiles 0.92 s，文件资源管理器 7.55 s。复制一个 2 GB 文件：Cajonera 0.41 s，文件资源管理器 0.46 s，RustyFiles 0.61 s，Arke 无法比较"></p>
 
-| 操作 | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Windows 文件资源管理器 |
-| :--- | ---: | ---: | ---: | ---: |
-| 移动 20,000 个空文件（同盘） | **3.97 s** | 14.63 s | 12.52 s | 68.03 s |
-| 解压 ZIP（10,019 个文件，25 MB） | **1.29 s** | 7.11 s | 1.69 s | 29.27 s |
-| 复制一个 2 GB 文件 | **0.41 s** | — | 0.61 s | 0.46 s |
-| 永久删除（20,011 个文件） | **0.64 s** | 0.77 s | 0.92 s | 7.55 s |
+Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
 
 以上是 Cajonera 排名第一的测试。[方法和详情](docs/performance.md)。
 
