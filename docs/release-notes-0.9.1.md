@@ -1,7 +1,9 @@
-# Cajonera 0.9.0
+# Cajonera 0.9.1
 
-Cajonera 0.9.0 lets you take text out of a file without opening it, set the size
+Cajonera 0.9.1 lets you take text out of a file without opening it, set the size
 and spacing of the interface, and connect to WebDAV servers. It is a pre-alpha.
+
+The 0.9.0 tag did not publish, because a test failed on the Windows build machine.
 
 ## Quick Look and zoom
 
@@ -43,7 +45,8 @@ and spacing of the interface, and connect to WebDAV servers. It is a pre-alpha.
   you when they cannot be saved.
 - The last choice of "verify after copy" is kept.
 - The saved default view also applies to panes that are already open.
+- In the Columns view, right-clicking a file in another column could open no menu.
 - File names in WebDAV folders on Windows no longer carry invisible characters. By
   [@trilltheo](https://github.com/trilltheo).
 
-[Download Cajonera 0.9.0 for Windows, Linux and macOS](https://github.com/javicordero/cajonera/releases/tag/v0.9.0)
+[Download Cajonera 0.9.1 for Windows, Linux and macOS](https://github.com/javicordero/cajonera/releases/tag/v0.9.1)
