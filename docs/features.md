@@ -933,7 +933,12 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Not restored: selection, history stacks, scroll offsets (best effort), search state, clipboard, jobs.
 - Setting `general.session_restore`:
   - `last` (default): restore the previous session.
-  - `home`: always open a single tab at the home folder. The window still returns to its last size and position.
+  - `home_page`: always open a single tab at the home page (§1.7).
+  - `home`: always open a single tab at the home folder.
+  - `devices`: always open a single tab at the home page with Disks and Network first in that tab, even when the block is hidden. The saved order of the blocks does not change.
+  - `folder`: always open a single tab at `general.startup_folder`. Without one, the home folder opens. A missing folder and one on the network follow the rules of a restored path.
+- Settings → General → "On startup, open" chooses it. A folder in the command line wins over every mode except `last`, where it opens in a new tab of the restored session. New windows are not affected.
+- In every mode the window returns to its last size and position.
 - A pane on the home page is saved with a `home` flag next to its path, which is empty. Sessions saved before the page existed have no flag and open as before.
 - A pane inside an archive is saved as the folder that holds the archive.
 - Missing restored path → nearest existing ancestor, with a toast naming the original path. Corrupt session file → Home with a notice.
@@ -944,6 +949,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Quit with two tabs and a split → relaunch restores them.
 - Move and resize the window, quit → relaunch opens it there, also with `general.session_restore = home`.
 - With `general.session_restore = home`, relaunch opens the home folder.
+- With `general.session_restore = folder` and a folder that no longer exists, relaunch opens its nearest existing ancestor and says so.
 - Deleting a restored folder before relaunch falls back to its nearest existing ancestor.
 - A corrupt session file does not prevent launch.
 
@@ -958,7 +964,8 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `general.language` | `en` \| `es` \| `fr` \| `de` \| `it` \| `pt-BR` \| `zh-CN` \| `zh-TW` \| `ja` \| `ko` | `en` | UI language (docs/i18n.md). |
-| `general.session_restore` | `last` \| `home` | `last` | Session restore mode. |
+| `general.session_restore` | `last` \| `home_page` \| `home` \| `devices` \| `folder` | `last` | What a launch opens (§9). |
+| `general.startup_folder` | string | unset | Folder for `general.session_restore = "folder"`; without one the home folder opens. |
 | `appearance.theme` | `dark` \| `light` \| `system` | `light` | Color scheme. |
 | `appearance.opacity` | integer 40–100 | 100 | Window background opacity setting, eased so that small steps stay subtle (see design §10.4). Below 100 the desktop shows through the backgrounds; text, icons, thumbnails, menus and dialogs stay solid. A slider in Settings → Appearance previews it at once. Out-of-range numbers are clamped; other types fall back to 100. |
 | `appearance.icon_size` | integer 16–256 | 48 | Icons view size. |
