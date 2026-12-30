@@ -110,6 +110,9 @@ O notebook de referência (HP Pavilion 15) ainda não foi medido. [Método e det
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="A barra de espaço abre uma foto e depois um arquivo de texto na visualização rápida"><br><b>Visualização rápida</b><br>Pressione <code>Espaço</code> para ver uma foto ou ler um arquivo de texto, e de novo para fechar.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="Uma frase selecionada e copiada de uma nota na visualização, e depois uma foto ampliada e arrastada para percorrê-la"><br><b>Copie o texto sem abrir o arquivo</b><br>Pressione <code>Espaço</code>, selecione o que precisa e copie. Nas fotos, amplie com <code>Ctrl</code> + roda do mouse e arraste para se mover.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="A visualização Fotos com imagens panorâmicas, verticais e quadradas, rolando pelos meses"><br><b>Visualização Fotos</b><br>Cada foto inteira, sem cortes, com uma linha do tempo para ir a qualquer mês.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="Ícones que crescem para mostrar a capa de um PDF, uma planilha, uma foto, um quadro de vídeo e a capa de um livro"><br><b>Reconheça cada arquivo de relance</b><br>A página, a capa ou o quadro que ele guarda, ou um ícone do seu tipo. <code>Ctrl</code> + roda do mouse muda o tamanho.</td>
   </tr>

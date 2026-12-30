@@ -110,6 +110,9 @@ L’ordinateur portable de référence (HP Pavilion 15) n’a pas encore été m
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="La barre d’espace ouvre une photo puis un fichier texte en aperçu rapide"><br><b>Aperçu rapide</b><br>Appuyez sur <code>Espace</code> pour voir une photo ou lire un fichier texte, et de nouveau pour fermer.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="Une phrase sélectionnée et copiée depuis une note dans l’aperçu, puis une photo agrandie que l’on fait glisser pour s’y déplacer"><br><b>Copiez le texte sans ouvrir le fichier</b><br>Appuyez sur <code>Espace</code>, sélectionnez ce qu’il vous faut et copiez-le. Dans les photos, zoomez avec <code>Ctrl</code> + molette et faites glisser pour vous déplacer.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="La vue Photos avec des images panoramiques, verticales et carrées, en faisant défiler les mois"><br><b>Vue Photos</b><br>Chaque image en entier, sans recadrage, avec une chronologie pour aller à n’importe quel mois.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="Des icônes qui grandissent pour montrer la couverture d’un PDF, une feuille de calcul, une photo, une image de vidéo et une couverture de livre"><br><b>Reconnaissez chaque fichier d’un coup d’œil</b><br>La page, la couverture ou l’image qu’il contient, ou une icône de son type. <code>Ctrl</code> + molette change la taille.</td>
   </tr>

@@ -110,6 +110,9 @@ En el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y 
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look-es.webp" width="100%" alt="La barra espaciadora abre una foto y después un texto en vista rápida"><br><b>Vista rápida</b><br>Pulsa <code>Espacio</code> para ver una foto o leer un texto, y otra vez para cerrar.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy-es.webp" width="100%" alt="Una frase de una nota seleccionada y copiada en la vista rápida, y después una foto que se amplía y se arrastra para recorrerla"><br><b>Copia el texto sin abrir el archivo</b><br>Pulsa <code>Espacio</code>, selecciona lo que necesites y cópialo. En las fotos, acércate con <code>Ctrl</code> + rueda y arrastra para moverte.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos-es.webp" width="100%" alt="La vista Fotos con imágenes panorámicas, verticales y cuadradas, bajando por los meses"><br><b>Vista Fotos</b><br>Cada foto entera, sin recortar, con una línea de tiempo para saltar a cualquier mes.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews-es.webp" width="100%" alt="Iconos que crecen y enseñan la portada de un PDF, una hoja de cálculo, una foto, un vídeo y un libro"><br><b>Reconoce cada archivo de un vistazo</b><br>La página, la portada o el fotograma que guarda, o un icono de su tipo. <code>Ctrl</code> + rueda cambia el tamaño.</td>
   </tr>
