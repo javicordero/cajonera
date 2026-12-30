@@ -21,12 +21,22 @@ again before signing. Branch builds have read permissions and do not enter
 the release environment.
 
 The three test jobs run alongside four package builds. Tests use the release
-profile with optimization level 1 and LTO disabled. Distributed binaries use
+profile with optimization level 1 and LTO disabled. On Intel macOS, the
+test job compiles non-workspace dependencies at level 0 to reduce cold
+compilation time. Distributed binaries use
 the unmodified release profile. Main warms separate caches for each target
 and operation. A temporary empty binary lets Cargo build dependencies without
 linking the application in the cache workflow. Only the package jobs produce
 distributable files.
 
-Measure elapsed time from the first release branch push through publication.
-Check the job summaries for cache hits, test and build durations. The tag
-duration alone excludes work that already finished during review.
+The target is 20 minutes from PR creation through GitHub publication.
+The publish job uses the PR creation, merge and release publication timestamps
+to include queueing, review and tag delays. Its summary reports both the total
+and the time after merge. A warning flags an overrun without interrupting
+publication. Tags without an associated merged main PR have no PR duration.
+
+When investigating a slow run, compare the longest job with the elapsed time
+before merge. Check the cache and phase summaries for that job. Each warm job
+has a separate concurrency group and skips compilation on an exact cache hit.
+Automatic promotion downloads all four archives concurrently and checks
+their individual digests and file names before signing.
