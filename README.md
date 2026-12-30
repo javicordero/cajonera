@@ -27,11 +27,11 @@
 
 <p align="center">
   <a href="#features">Features</a> ·
+  <a href="#performance">Performance</a> ·
   <a href="#make-it-yours">Make it yours</a> ·
   <a href="#download">Download</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
-  <a href="#performance">Performance</a> ·
   <a href="#my-pc-my-software">The project</a>
 </p>
 
@@ -59,6 +59,43 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J opens the palette: typing split r divides the window and typing photos changes the view"><br><b>Any action with <code>Ctrl+J</code></b><br>Type what you want to do, such as splitting the pane, sorting by size or creating a folder, and press <code>Enter</code>. It also shows you its shortcut.</td>
   </tr>
+</table>
+
+## Performance
+
+Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with no embedded browser. Large folders stream in, views only draw what is visible, and caches and background workers release memory as soon as they go idle.
+
+<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Cajonera vs Arke 0.15.2 vs Windows File Explorer performance benchmark on Windows 11 x64"></p>
+
+**File operations and listing** · Same PC, same files, idle CPU (1–9%) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
+
+| Operation | Cajonera | Arke 0.15.2 | Windows File Explorer |
+| :--- | ---: | ---: | ---: |
+| Move 20,000 empty files (same drive) | **3.92 s** | 23.97 s | 65.47 s |
+| Extract ZIP (10,019 files, 25 MB) | **5.01 s** | 7.72 s | 28.55 s |
+| Send folder to Trash (20,011 files) | **0.23 s** | 0.36 s | 2.99 s |
+| Permanent delete (20,011 files) | **0.62 s** | 0.67 s | 7.82 s |
+| List + sort 100,000 files | **44.0 ms** | 49.9 ms | — |
+| Copy 20,011 files (154 MB) | **3.52 s** | 3.34 s | 43.46 s |
+
+**Startup, memory and search** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
+
+| Measure | Result |
+| :--- | ---: |
+| First frame (median, 6 launches) | **0.23 s** |
+| Startup memory (2 simultaneous processes, private WS) | **117.7 MiB** (~59 MiB each) |
+| Scrolling 600 photos (peak → idle, private WS) | **102 MiB** → **68.4 MiB** |
+| Folder with 50,000 entries (private WS) | **100 MiB** |
+| Whole-PC Quick Open (`Ctrl+P`, 4.26M entries, warm / after 10 s release) | **7.4 ms** / **20.3 ms** |
+| CPU at rest | **0.1%** of one core |
+
+The PC search index loads on demand and releases its mappings 10 s after closing `Ctrl+P`, off-viewport thumbnails are capped at 16 MiB while scrolling and trimmed at rest, and preview workers only start when needed.
+
+The reference laptop (HP Pavilion 15) has not been measured yet. [Method and detail](docs/performance.md).
+
+### More features
+
+<table>
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z opened like a folder, extracted into Picks from a Cajonera window, and the Portraits folder compressed to RAR"><br><b>Your archive manager, built into the explorer</b><br>Open ZIP, 7z, RAR and TAR like any other folder, extract wherever you want and compress to six formats. No other program to install.</td>
   </tr>
@@ -251,25 +288,6 @@ Tell me how to open it or what is missing.
 | Terminal here / settings | `F4` / `Ctrl+,` |
 
 [All shortcuts](docs/shortcuts.md).
-
-## Performance
-
-Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with no embedded browser. Large folders stream in, views only draw what is visible, and caches and background workers release memory as soon as they go idle.
-
-**Startup, memory and search** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
-
-| Measure | Result |
-| :--- | ---: |
-| First frame (median, 6 launches) | **0.23 s** |
-| Startup memory (2 simultaneous processes, private WS) | **117.7 MiB** (~59 MiB each) |
-| Scrolling 600 photos (peak → idle, private WS) | **102 MiB** → **68.4 MiB** |
-| Folder with 50,000 entries (private WS) | **100 MiB** |
-| Whole-PC Quick Open (`Ctrl+P`, 4.26M entries, warm / after 10 s release) | **7.4 ms** / **20.3 ms** |
-| CPU at rest | **0.1%** of one core |
-
-The PC search index loads on demand and releases its mappings 10 s after closing `Ctrl+P`, off-viewport thumbnails are capped at 16 MiB while scrolling and trimmed at rest, and preview workers only start when needed.
-
-The reference laptop (HP Pavilion 15) has not been measured yet. [Method and detail](docs/performance.md).
 
 ## My PC, My Software
 

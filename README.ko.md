@@ -27,11 +27,11 @@
 
 <p align="center">
   <a href="#기능">기능</a> ·
+  <a href="#성능">성능</a> ·
   <a href="#사용자-지정">사용자 지정</a> ·
   <a href="#다운로드">다운로드</a> ·
   <a href="#설치">설치</a> ·
   <a href="#단축키">단축키</a> ·
-  <a href="#성능">성능</a> ·
   <a href="#my-pc-my-software">프로젝트 소개</a>
 </p>
 
@@ -59,6 +59,43 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J로 팔레트를 열고 split r을 입력해 창을 나누고 photos를 입력해 보기를 바꾸는 모습"><br><b><code>Ctrl+J</code>로 모든 작업 실행</b><br>창 나누기, 크기순 정렬, 폴더 만들기처럼 하고 싶은 일을 입력하고 <code>Enter</code>를 누르세요. 단축키도 옆에 표시됩니다.</td>
   </tr>
+</table>
+
+## 성능
+
+Cajonera는 [Rune](https://github.com/anomalyco/rune)을 기반으로 Rust로 작성되었으며 내장 브라우저가 없습니다. 큰 폴더는 순차적으로 불러오고 보이는 부분만 그리며, 캐시와 보조 프로세스는 유휴 상태가 되면 즉시 메모리를 해제합니다.
+
+<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Windows 11 x64 성능 벤치마크: Cajonera vs Arke 0.15.2 vs Windows 파일 탐색기"></p>
+
+**파일 작업 및 목록 표시** · 동일 PC, 동일 파일, 유휴 CPU (1–9%) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
+
+| 작업 | Cajonera | Arke 0.15.2 | Windows 파일 탐색기 |
+| :--- | ---: | ---: | ---: |
+| 빈 파일 20,000개 이동 (같은 드라이브) | **3.92 s** | 23.97 s | 65.47 s |
+| ZIP 압축 해제 (10,019개 파일, 25 MB) | **5.01 s** | 7.72 s | 28.55 s |
+| 폴더 휴지통 이동 (20,011개 파일) | **0.23 s** | 0.36 s | 2.99 s |
+| 영구 삭제 (20,011개 파일) | **0.62 s** | 0.67 s | 7.82 s |
+| 100,000개 파일 목록 + 정렬 | **44.0 ms** | 49.9 ms | — |
+| 20,011개 파일 복사 (154 MB) | **3.52 s** | 3.34 s | 43.46 s |
+
+**시작, 메모리 및 검색** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
+
+| 측정 항목 | 결과 |
+| :--- | ---: |
+| 첫 프레임(중앙값, 6회 실행) | **0.23초** |
+| 시작 시 메모리(2개 프로세스 동시 실행, 프라이빗 WS) | **117.7 MiB**(프로세스당 약 59 MiB) |
+| 사진 600장 스크롤(최대 → 유휴, 프라이빗 WS) | **102 MiB** → **68.4 MiB** |
+| 항목 50,000개 폴더(프라이빗 WS) | **100 MiB** |
+| 전체 PC 빠른 검색 `Ctrl+P`(426만 항목, 웜 / 해제 후) | **7.4 ms** / **20.3 ms** |
+| 유휴 상태 CPU | 코어 하나의 **0.1%** |
+
+PC 검색 인덱스는 필요할 때만 로드되고 `Ctrl+P`를 닫은 지 10초 뒤 매핑을 해제합니다. 화면 밖 썸네일은 스크롤 중 16 MiB로 제한되며 유휴 시 정리되고, 미리보기 워커도 필요할 때만 시작됩니다.
+
+기준 노트북(HP Pavilion 15)에서는 아직 측정하지 않았습니다. [방법 및 세부 정보](docs/performance.md).
+
+### 더 많은 기능
+
+<table>
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z를 폴더처럼 열고, Cajonera 창에서 Picks에 압축을 푼 뒤 Portraits 폴더를 RAR로 압축"><br><b>파일 관리자에 내장된 압축 프로그램</b><br>ZIP, 7z, RAR, TAR를 일반 폴더처럼 열고, 원하는 곳에 풀고, 여섯 가지 형식으로 압축하세요. 다른 프로그램을 설치할 필요가 없습니다.</td>
   </tr>
@@ -251,25 +288,6 @@ test -f ~/.local/share/applications/cajonera.desktop
 | 여기에서 터미널 열기 / 설정 | `F4` / `Ctrl+,` |
 
 [모든 단축키](docs/shortcuts.md).
-
-## 성능
-
-Cajonera는 [Rune](https://github.com/anomalyco/rune)을 기반으로 Rust로 작성되었으며 내장 브라우저가 없습니다. 큰 폴더는 순차적으로 불러오고 보이는 부분만 그리며, 캐시와 보조 프로세스는 유휴 상태가 되면 즉시 메모리를 해제합니다.
-
-**시작, 메모리 및 검색** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
-
-| 측정 항목 | 결과 |
-| :--- | ---: |
-| 첫 프레임(중앙값, 6회 실행) | **0.23초** |
-| 시작 시 메모리(2개 프로세스 동시 실행, 프라이빗 WS) | **117.7 MiB**(프로세스당 약 59 MiB) |
-| 사진 600장 스크롤(최대 → 유휴, 프라이빗 WS) | **102 MiB** → **68.4 MiB** |
-| 항목 50,000개 폴더(프라이빗 WS) | **100 MiB** |
-| 전체 PC 빠른 검색 `Ctrl+P`(426만 항목, 웜 / 해제 후) | **7.4 ms** / **20.3 ms** |
-| 유휴 상태 CPU | 코어 하나의 **0.1%** |
-
-PC 검색 인덱스는 필요할 때만 로드되고 `Ctrl+P`를 닫은 지 10초 뒤 매핑을 해제합니다. 화면 밖 썸네일은 스크롤 중 16 MiB로 제한되며 유휴 시 정리되고, 미리보기 워커도 필요할 때만 시작됩니다.
-
-기준 노트북(HP Pavilion 15)에서는 아직 측정하지 않았습니다. [방법 및 세부 정보](docs/performance.md).
 
 ## My PC, My Software
 

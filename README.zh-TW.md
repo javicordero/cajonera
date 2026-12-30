@@ -27,11 +27,11 @@
 
 <p align="center">
   <a href="#功能">功能</a> ·
+  <a href="#效能">效能</a> ·
   <a href="#個人化">個人化</a> ·
   <a href="#下載">下載</a> ·
   <a href="#安裝">安裝</a> ·
   <a href="#快速鍵">快速鍵</a> ·
-  <a href="#效能">效能</a> ·
   <a href="#my-pc-my-software">專案介紹</a>
 </p>
 
@@ -59,6 +59,43 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="按 Ctrl+J 開啟命令面板：輸入 split r 分割視窗，輸入 photos 切換檢視"><br><b>按 <code>Ctrl+J</code> 執行任何動作</b><br>輸入您想做的事，例如分割窗格、依大小排序或新增資料夾，然後按 <code>Enter</code>。旁邊也會顯示對應的快速鍵。</td>
   </tr>
+</table>
+
+## 效能
+
+Cajonera 以 Rust 撰寫，採用 [Rune](https://github.com/anomalyco/rune)，沒有內嵌瀏覽器。大型資料夾以串流方式載入，檢視只繪製可見內容，快取與背景行程也會在閒置時立即釋放記憶體。
+
+<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Windows 11 x64 效能基準測試：Cajonera 對比 Arke 0.15.2 與 Windows 檔案總管"></p>
+
+**檔案操作與目錄列表** · 同一部電腦、相同檔案、CPU 閒置（1–9%）· Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 開啟 Microsoft Defender
+
+| 操作 | Cajonera | Arke 0.15.2 | Windows 檔案總管 |
+| :--- | ---: | ---: | ---: |
+| 移動 20,000 個空檔案（同磁碟） | **3.92 s** | 23.97 s | 65.47 s |
+| 解壓縮 ZIP（10,019 個檔案，25 MB） | **5.01 s** | 7.72 s | 28.55 s |
+| 移至資源回收筒（20,011 個檔案） | **0.23 s** | 0.36 s | 2.99 s |
+| 永久刪除（20,011 個檔案） | **0.62 s** | 0.67 s | 7.82 s |
+| 列出 + 排序 100,000 個檔案 | **44.0 ms** | 49.9 ms | — |
+| 複製 20,011 個檔案（154 MB） | **3.52 s** | 3.34 s | 43.46 s |
+
+**啟動、記憶體與搜尋** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
+
+| 指標 | 結果 |
+| :--- | ---: |
+| 第一個畫面（中位數，6 次啟動） | **0.23 秒** |
+| 啟動記憶體（同時開啟 2 個行程，私有工作集） | **117.7 MiB**（約 59 MiB/行程） |
+| 捲動 600 張照片（峰值 → 閒置，私有工作集） | **102 MiB** → **68.4 MiB** |
+| 包含 50,000 個項目的資料夾（私有工作集） | **100 MiB** |
+| 全域快速搜尋 `Ctrl+P`（426 萬筆索引，熱態 / 釋放後） | **7.4 ms** / **20.3 ms** |
+| 閒置時的 CPU | 單一核心的 **0.1%** |
+
+全機搜尋索引按需載入，並在關閉 `Ctrl+P` 10 秒後釋放對應；捲動時視窗外縮圖上限為 16 MiB 並於閒置時回收；預覽工作行程僅在需要時啟動。
+
+參考用筆記型電腦（HP Pavilion 15）尚未測量。[方法和詳細資料](docs/performance.md)。
+
+### 更多功能
+
+<table>
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="像資料夾一樣開啟 Cats.7z，在 Cajonera 視窗中選擇 Picks 解壓縮，再將 Portraits 資料夾壓縮為 RAR"><br><b>內建於檔案管理員的壓縮工具</b><br>像一般資料夾一樣開啟 ZIP、7z、RAR 和 TAR，解壓縮到任何位置，並可壓縮為六種格式。不必安裝其他程式。</td>
   </tr>
@@ -251,25 +288,6 @@ test -f ~/.local/share/applications/cajonera.desktop
 | 在這裡開啟終端機 / 設定 | `F4` / `Ctrl+,` |
 
 [所有快速鍵](docs/shortcuts.md)。
-
-## 效能
-
-Cajonera 以 Rust 撰寫，採用 [Rune](https://github.com/anomalyco/rune)，沒有內嵌瀏覽器。大型資料夾以串流方式載入，檢視只繪製可見內容，快取與背景行程也會在閒置時立即釋放記憶體。
-
-**啟動、記憶體與搜尋** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
-
-| 指標 | 結果 |
-| :--- | ---: |
-| 第一個畫面（中位數，6 次啟動） | **0.23 秒** |
-| 啟動記憶體（同時開啟 2 個行程，私有工作集） | **117.7 MiB**（約 59 MiB/行程） |
-| 捲動 600 張照片（峰值 → 閒置，私有工作集） | **102 MiB** → **68.4 MiB** |
-| 包含 50,000 個項目的資料夾（私有工作集） | **100 MiB** |
-| 全域快速搜尋 `Ctrl+P`（426 萬筆索引，熱態 / 釋放後） | **7.4 ms** / **20.3 ms** |
-| 閒置時的 CPU | 單一核心的 **0.1%** |
-
-全機搜尋索引按需載入，並在關閉 `Ctrl+P` 10 秒後釋放對應；捲動時視窗外縮圖上限為 16 MiB 並於閒置時回收；預覽工作行程僅在需要時啟動。
-
-參考用筆記型電腦（HP Pavilion 15）尚未測量。[方法和詳細資料](docs/performance.md)。
 
 ## My PC, My Software
 
