@@ -172,6 +172,10 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
         status.selected = summary.count;
         status.selected_size = summary.size;
     }
+    if s.search.is_some() {
+        // The results cover the listing and its selection.
+        status.selected = 0;
+    }
     status.folder_view = crate::folder_views::hint(s);
     if s.on_home() {
         status.home = true;
@@ -181,6 +185,7 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
         status.folder_view = None;
     }
     status.recovered_tasks = s.recovered_operations().len() as u32;
+    status.tags = tag_panel::button_state(s);
     root = root.child(rune::memo(
         "status-bar",
         (&status, appearance, custom, locale),
@@ -243,6 +248,9 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
     }
     if m.overlays.task_center {
         root = root.child(task_center(s, appearance));
+    }
+    if s.tags.panel.open {
+        root = root.child(tag_panel::view(s, appearance));
     }
     if let Some(pane) = m.panes.iter().find(|pane| pane.toolbar.overflow_open)
         && s.floating_menu.draws_overflow_in_window(pane.id)

@@ -100,6 +100,8 @@ pub struct TagsUi {
     pub recents: RecentFolders,
     /// Settings → Tags form state.
     pub settings: TagSettingsUi,
+    /// Tag panel of the status bar.
+    pub panel: super::tag_panel::TagPanel,
 }
 
 impl TagsUi {
@@ -250,6 +252,22 @@ pub fn create_tag(s: &mut AppState, name: &str, color: &str) -> Option<String> {
     Some(id)
 }
 
+/// Create a tag with the least used color of the palette and put it on `paths`.
+pub(super) fn create_tag_on_paths(
+    s: &mut AppState,
+    paths: &[PathBuf],
+    name: &str,
+) -> Option<String> {
+    let color = s.tags.library.next_color();
+    let id = s.tags.library.add_tag(name, color)?;
+    for path in paths {
+        s.tags.library.set_tag(path, &id, true);
+    }
+    library_changed(s);
+    rebuild_sections(s);
+    Some(id)
+}
+
 /// Update an existing tag's name and color, persist, and refresh views.
 pub fn update_tag(s: &mut AppState, id: &str, name: &str, color: &str) -> bool {
     if !s.tags.library.update_tag(id, name, color) {
@@ -297,6 +315,7 @@ pub fn reset_defaults(s: &mut AppState) {
 
 /// Relocate tag assignments when files or folders are moved or renamed.
 pub fn paths_moved(s: &mut AppState, moves: &[(PathBuf, PathBuf)]) -> bool {
+    super::tag_panel::paths_moved(s, moves);
     let changed = s.tags.library.relocate_paths(moves);
     if changed {
         library_changed(s);
@@ -394,9 +413,11 @@ pub(super) fn clear_recents(s: &mut AppState) {
 fn library_changed(s: &mut AppState) {
     s.windows.broadcast(&s.tags.library, |other, library| {
         other.tags.library = library;
+        other.tags.panel.refresh(&other.tags.library);
         other.refresh_tag_filters();
         rebuild_sections(other);
     });
+    s.tags.panel.refresh(&s.tags.library);
     s.refresh_tag_filters();
     if let Some(paths) = &s.paths {
         let store = TagStore::new(paths.tags_file());

@@ -999,6 +999,7 @@ mod rich_preview;
 pub(crate) mod sidebar_properties;
 pub(crate) mod sidebar_sections;
 mod submenu;
+pub(crate) mod tag_panel;
 pub(crate) mod tags;
 pub(crate) mod toolbar_editor;
 pub mod trash;

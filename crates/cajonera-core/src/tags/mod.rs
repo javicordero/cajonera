@@ -248,6 +248,29 @@ impl TagLibrary {
             .count()
     }
 
+    /// How many of `paths` have each tag, by tag id. A tag that none of them has is missing.
+    pub fn counts_in(&self, paths: &[PathBuf]) -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for tag in paths.iter().flat_map(|path| self.tags_for(path)) {
+            *counts.entry(tag.id.clone()).or_default() += 1;
+        }
+        counts
+    }
+
+    /// The color of [`TAG_COLOR_PRESETS`] that the fewest tags use, the first one on a tie.
+    /// It is the color of a tag created without choosing one.
+    pub fn next_color(&self) -> &'static str {
+        let uses = |preset: &&str| {
+            let same = |tag: &&ColorTag| tag.color.eq_ignore_ascii_case(preset);
+            self.tags.iter().filter(same).count()
+        };
+        TAG_COLOR_PRESETS
+            .iter()
+            .copied()
+            .min_by_key(uses)
+            .unwrap_or("#3B82F6")
+    }
+
     /// Rename an existing tag by id. Returns `true` if the name changed.
     pub fn rename_tag(&mut self, id: &str, name: &str) -> bool {
         let trimmed = name.trim();
@@ -904,6 +927,32 @@ mod tests {
         assert!(!lib.toggle_tag_batch(&[a.clone(), b.clone()], &id));
         assert!(!lib.has_tag(&a, &id));
         assert!(!lib.has_tag(&b, &id));
+    }
+
+    #[test]
+    fn counts_and_next_color_for_the_tag_panel() {
+        let mut lib = TagLibrary::with_defaults();
+        let (a, b) = (absolute_base().join("a.txt"), absolute_base().join("b.txt"));
+        lib.set_tag(&a, "red", true);
+        lib.set_tag(&b, "red", true);
+        lib.set_tag(&b, "blue", true);
+        let counts = lib.counts_in(&[a.clone(), b]);
+        assert_eq!(counts, [("blue".into(), 1), ("red".into(), 2)].into());
+        assert_eq!(lib.counts_in(&[a]), [("red".into(), 1)].into());
+
+        // The presets that no tag uses go first, in order, and then they repeat.
+        let used: Vec<String> = lib.tags().iter().map(|tag| tag.color.clone()).collect();
+        let mut free = Vec::new();
+        for i in 0..TAG_COLOR_PRESETS.len() - used.len() {
+            free.push(lib.next_color());
+            lib.add_tag(&format!("tag {i}"), free[i]).unwrap();
+        }
+        assert_eq!(free[0], "#84CC16");
+        assert!(free.iter().all(|color| !used.contains(&color.to_string())));
+        free.sort_unstable();
+        free.dedup();
+        assert_eq!(free.len(), TAG_COLOR_PRESETS.len() - used.len());
+        assert_eq!(lib.next_color(), TAG_COLOR_PRESETS[0]);
     }
 
     #[test]

@@ -74,6 +74,8 @@ pub struct StatusView {
     pub message: Option<String>,
     /// The open folder has a saved view, its own or an inherited one.
     pub folder_view: Option<crate::folder_views::Hint>,
+    /// The button that tags the selection.
+    pub tags: super::shell::tag_panel::TagButton,
     /// Narrow window: no center slot, no clipboard.
     pub narrow: bool,
 }
@@ -108,6 +110,7 @@ impl StatusView {
             trash_count: None,
             message: None,
             folder_view: None,
+            tags: Default::default(),
             narrow: false,
         }
     }
@@ -276,6 +279,9 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
                 },
             )),
     );
+    if let Some(button) = super::shell::tag_panel::button(m.tags, appearance) {
+        right = right.child(button);
+    }
 
     row()
         .key("status-bar")
