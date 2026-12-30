@@ -273,9 +273,9 @@ pub(super) fn action_context(s: &AppState) -> Option<ActionContext> {
         let selected = &pane.files().selection;
         pane.entries()
             .iter()
-            .filter(|entry| selected.is_selected(&entry.path))
+            .filter(|entry| selected.is_selected(&entry.path()))
             .map(|entry| ActionItem {
-                path: entry.path.clone(),
+                path: entry.path(),
                 is_dir: entry.kind.is_dir(),
                 mime: entry.mime.as_ref().map(|m| m.mime.as_str().to_owned()),
             })
@@ -1241,7 +1241,8 @@ mod tests {
     fn make_entry(id: u32, path: PathBuf, kind: EntryKind) -> FileEntry {
         FileEntry {
             id,
-            path,
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).1,
             kind,
             size: Some(128),
             modified: None,

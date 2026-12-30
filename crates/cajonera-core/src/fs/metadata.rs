@@ -79,7 +79,7 @@ fn fill_metadata_inner(
 
 /// Metadata for one already-listed entry.
 pub fn fill_entry(entry: &FileEntry) -> MetaUpdate {
-    fill_metadata(entry.id, &entry.path, entry.kind)
+    fill_metadata(entry.id, &entry.path(), entry.kind)
 }
 
 /// Fill one batch in parallel on the shared pool; `None` when the task went stale.

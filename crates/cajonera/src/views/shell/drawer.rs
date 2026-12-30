@@ -218,7 +218,7 @@ fn items(s: &AppState, appearance: theme::Appearance) -> El {
             s.drawer
                 .items
                 .get(index)
-                .map(|item| item.entry.path.to_string_lossy())
+                .map(|item| crate::views::files::row_key_entry(&item.entry))
                 .unwrap_or_default()
         },
         move |s: &AppState, index| tile(s, index, appearance),
@@ -250,7 +250,7 @@ fn tile(s: &AppState, index: usize, appearance: theme::Appearance) -> El {
     let Some(item) = s.drawer.items.get(index) else {
         return el().size(TILE_W, TILE_H);
     };
-    let path = &item.entry.path;
+    let path = &item.entry.path();
     let name = item.entry.name().to_string_lossy().into_owned();
     let ink = if item.missing {
         p.text_muted
@@ -474,13 +474,13 @@ fn take_out(s: &mut AppState, path: &Path, tx: &mut Tx) {
         .drawer
         .items
         .iter()
-        .position(|item| item.entry.path == path)
+        .position(|item| item.entry.path() == path)
         .unwrap_or(0);
     s.drawer.remove(path);
     tx.animated();
     match s.drawer.len().checked_sub(1) {
         Some(last) => {
-            let next = remove_key(&s.drawer.items[index.min(last)].entry.path);
+            let next = remove_key(&s.drawer.items[index.min(last)].entry.path());
             tx.focus(next, true);
         }
         None => focus_file_view(s, tx),

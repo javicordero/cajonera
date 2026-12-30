@@ -4,7 +4,8 @@
 //! state that both sides exchange.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
@@ -173,10 +174,46 @@ pub struct MimeInfo {
     pub source: MimeSource,
 }
 
+/// Shared, immutable parent directory path backed by a thin `Arc<Box<Path>>`
+/// (8 bytes on 64-bit). All entries from a directory listing share one instance
+/// so 100k+ listings never duplicate the parent path string in the heap.
+#[derive(Clone, Eq, PartialEq, Hash, Debug)]
+pub struct SharedPath(Arc<Box<Path>>);
+
+impl SharedPath {
+    pub fn new(path: impl AsRef<Path>) -> Self {
+        Self(Arc::new(path.as_ref().to_path_buf().into_boxed_path()))
+    }
+
+    #[inline]
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for SharedPath {
+    type Target = Path;
+
+    #[inline]
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for SharedPath {
+    #[inline]
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FileEntry {
     pub id: EntryId,
-    pub path: PathBuf,
+    /// Shared parent directory (`None` only for bare/root paths with no parent).
+    pub parent: Option<SharedPath>,
+    /// File name only (`Box<OsStr>`, zero parent-directory duplication).
+    pub name: Box<OsStr>,
     pub kind: EntryKind,
     pub hidden: bool,
     pub readonly: bool,
@@ -191,23 +228,71 @@ pub struct FileEntry {
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(std::mem::size_of::<SharedStr>() == 8);
+    assert!(std::mem::size_of::<SharedPath>() == 8);
+    assert!(std::mem::size_of::<Option<SharedPath>>() == 8);
     assert!(std::mem::size_of::<Option<MimeInfo>>() <= 16);
-    assert!(std::mem::size_of::<FileEntry>() <= 104);
+    assert!(std::mem::size_of::<FileEntry>() <= 96);
 };
 
 impl FileEntry {
-    /// Never lossy: derived directly from `self.path` with zero extra heap allocation.
+    /// Splits a full path into `(Option<SharedPath>, Box<OsStr>)` for tests or
+    /// standalone entries. Directory listings should construct one [`SharedPath`]
+    /// per folder and clone it across all entries.
+    pub fn split_path(path: &Path) -> (Option<SharedPath>, Box<OsStr>) {
+        if let Some(name) = path.file_name() {
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(SharedPath::new);
+            (parent, name.into())
+        } else {
+            (None, path.as_os_str().into())
+        }
+    }
+
+    /// Replaces this entry's path (splitting into parent + name).
+    pub fn set_path(&mut self, path: &Path) {
+        let (parent, name) = Self::split_path(path);
+        self.parent = parent;
+        self.name = name;
+    }
+
+    /// Never lossy: file name slice with zero allocation.
     #[inline]
-    pub fn name(&self) -> &std::ffi::OsStr {
-        self.path
-            .file_name()
-            .unwrap_or_else(|| self.path.as_os_str())
+    pub fn name(&self) -> &OsStr {
+        &self.name
+    }
+
+    /// Parent directory slice, if any (O(1), zero allocation).
+    #[inline]
+    pub fn parent_path(&self) -> Option<&Path> {
+        self.parent.as_deref()
+    }
+
+    /// Materializes the full path (`parent.join(&name)`). Call only for visible
+    /// rows, selected items, or actions — never across an entire 100k listing.
+    pub fn path(&self) -> PathBuf {
+        match &self.parent {
+            Some(parent) => parent.as_path().join(&*self.name),
+            None => PathBuf::from(&*self.name),
+        }
+    }
+
+    /// Allocation-free full-path equality check.
+    #[inline]
+    pub fn path_eq(&self, other: &Path) -> bool {
+        match &self.parent {
+            Some(parent) => {
+                other.file_name() == Some(&*self.name) && other.parent() == Some(parent.as_path())
+            }
+            None => other.as_os_str() == &*self.name,
+        }
     }
 
     /// User-facing name: invalid UTF-8 is replaced for display only, never for IO.
     #[inline]
     pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
-        self.name().to_string_lossy()
+        self.name.to_string_lossy()
     }
 }
 

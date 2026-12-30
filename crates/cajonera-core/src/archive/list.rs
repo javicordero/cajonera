@@ -345,6 +345,11 @@ pub fn build_virtual_dir(
     }
 
     let mut result = Vec::with_capacity(children.len());
+    let shared_parent = crate::model::SharedPath::new(if inner_dir.as_os_str().is_empty() {
+        archive.to_path_buf()
+    } else {
+        archive.join(inner_dir)
+    });
     let mut next_id: u32 = 1;
     for (name, rec) in children {
         let display = name.to_string_lossy();
@@ -357,7 +362,6 @@ pub fn build_virtual_dir(
         } else {
             inner_dir.join(&name)
         };
-        let virtual_path = archive.join(&rel);
         let (mime, icon) = if rec.kind == EntryKind::Dir {
             (None, "folder".to_owned())
         } else {
@@ -375,7 +379,8 @@ pub fn build_virtual_dir(
         };
         result.push(FileEntry {
             id: next_id,
-            path: virtual_path,
+            parent: Some(shared_parent.clone()),
+            name: name.into_boxed_os_str(),
             kind: rec.kind,
             hidden,
             readonly: true,

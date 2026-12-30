@@ -413,7 +413,7 @@ fn select_initial(s: &mut AppState) -> bool {
     let away = s.active_folder() != path.parent();
     let listed = !away
         && s.files_pane()
-            .is_some_and(|files| files.entries().iter().any(|entry| entry.path == path));
+            .is_some_and(|files| files.entries().iter().any(|entry| entry.path() == path));
     if !away && !listed {
         return false;
     }
@@ -1002,7 +1002,14 @@ mod tests {
             }
             entries.push(FileEntry {
                 id: id as u32,
-                path: root.join(name),
+                parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                    &(root.join(name)),
+                ))
+                .0,
+                name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                    &(root.join(name)),
+                ))
+                .1,
                 kind: if dir { EntryKind::Dir } else { EntryKind::File },
                 hidden: false,
                 readonly: false,

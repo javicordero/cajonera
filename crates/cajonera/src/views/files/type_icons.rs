@@ -348,7 +348,7 @@ pub fn icon_rgba(entry: &FileEntry, size: u32) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 fn extension(entry: &FileEntry) -> Option<String> {
-    Some(entry.path.extension()?.to_str()?.to_ascii_lowercase())
+    Some(entry.path().extension()?.to_str()?.to_ascii_lowercase())
 }
 
 /// The extension as tag text, or `None` when it is missing, too long or not a file type
@@ -402,7 +402,7 @@ pub fn is_shortcut(path: &Path) -> bool {
 /// Adds an arrow to the icon of a shortcut, which otherwise looks like its target.
 pub fn with_shortcut_mark(entry: &FileEntry, art: El, size: f32) -> El {
     let mark = (size * 0.3).round();
-    if !is_shortcut(&entry.path) || size < 32.0 {
+    if !is_shortcut(&entry.path()) || size < 32.0 {
         return art;
     }
     let Some(pixels) = pixels(Overlay::Shortcut.into(), mark) else {
@@ -442,7 +442,7 @@ pub(super) fn vinyl(entry: &FileEntry, cover: Option<Pixels>, size: f32, hovered
     let overhang = (size * 0.04).round() * 0.5;
     let travel = (size * 0.07).round();
     let disc = el()
-        .key(format!("vinyl/{}", entry.path.display()))
+        .key(format!("vinyl/{}", entry.path().display()))
         .pin(
             Some(size + overhang - diameter - travel),
             Some((size - diameter) * 0.5),
@@ -491,7 +491,7 @@ pub fn framed_thumbnail(entry: &FileEntry, pixels: &Pixels, size: f32, p: &Palet
                 .radius(3.0)
                 .border(1.0, p.border_strong.to_rune().alpha(0.5)),
         );
-    let video = is_video_path(&entry.path);
+    let video = is_video_path(&entry.path());
     let play_size = (size * 0.28).round();
     let play_fits = !(TAG_MIN_SIZE..PLAY_WITH_TAG_MIN_SIZE).contains(&size);
     if video
@@ -505,7 +505,7 @@ pub fn framed_thumbnail(entry: &FileEntry, pixels: &Pixels, size: f32, p: &Palet
     }
     let labelled = video
         || matches!(
-            DocumentKind::of(&entry.path),
+            DocumentKind::of(&entry.path()),
             Some(
                 DocumentKind::Pdf
                     | DocumentKind::Audio
@@ -533,7 +533,14 @@ mod tests {
     fn entry(name: &str, mime: Option<&str>) -> FileEntry {
         FileEntry {
             id: 0,
-            path: PathBuf::from(format!("/tmp/{name}")),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .1,
             kind: EntryKind::File,
             hidden: false,
             readonly: false,

@@ -247,8 +247,8 @@ pub fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
                 && let Some((_, next)) = shown.iter().find(|(dir, _)| *dir == column.dir)
             {
                 column.reveal = false;
-                if let Some(entry) = column.entries.iter().find(|e| same_entry(&e.path, next)) {
-                    tx.scroll_into_view_in(column_key(pane.0, &column.dir), row_key(&entry.path));
+                if let Some(entry) = column.entries.iter().find(|e| same_entry(&e.path(), next)) {
+                    tx.scroll_into_view_in(column_key(pane.0, &column.dir), row_key(&entry.path()));
                     changed = true;
                 }
             }
@@ -295,7 +295,7 @@ fn follow(state: &mut AppState, pane: PaneId, complete: bool, now: Instant, tx: 
     if let Some(point) = menu
         && state
             .selected_entry()
-            .is_some_and(|entry| entry.path == path)
+            .is_some_and(|entry| entry.path() == path)
     {
         if let Some(target) = state
             .files
@@ -370,7 +370,7 @@ impl AppState {
         let Some(dir) = self
             .selected_entry()
             .filter(|entry| entry.kind.is_dir())
-            .map(|entry| entry.path.clone())
+            .map(|entry| entry.path())
         else {
             return;
         };
@@ -379,7 +379,7 @@ impl AppState {
             .columns
             .column(&dir)
             .and_then(|column| column.entries.first())
-            .map(|entry| (entry.path.clone(), entry.kind.is_dir()));
+            .map(|entry| (entry.path(), entry.kind.is_dir()));
         match first {
             Some((path, is_dir)) => self.reveal_in_columns(pane, &path, is_dir, None, tx),
             None => AppState::open_path(self, pane, dir, true),

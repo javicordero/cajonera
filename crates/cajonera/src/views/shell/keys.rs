@@ -1418,7 +1418,7 @@ pub(super) fn run_menu_cmd_on(
                     .into_iter()
                     .flat_map(|files| files.entries())
                     .filter(|entry| entry.kind.is_dir())
-                    .map(|entry| entry.path.clone())
+                    .map(|entry| entry.path())
                     .collect();
                 s.folder_sizes.request_all(paths);
             }
@@ -1601,7 +1601,7 @@ pub(super) fn open_rename_dialog(s: &mut AppState, tx: &mut Tx) {
     let Some(entry) = s.selected_entry() else {
         return;
     };
-    let path = entry.path.clone();
+    let path = entry.path();
     let folder = entry.kind.is_dir();
     rename_path(s, path, folder, tx);
 }

@@ -330,12 +330,7 @@ pub fn remember(s: &mut AppState, pane: PaneId, stats: cajonera_core::DirStats) 
         if entries.len() as u64 != stats.entries {
             return;
         }
-        children.extend(
-            entries
-                .iter()
-                .filter(|e| e.kind.is_dir())
-                .map(|e| e.path.clone()),
-        );
+        children.extend(entries.iter().filter(|e| e.kind.is_dir()).map(|e| e.path()));
         if children.len() as u64 != stats.dirs {
             return;
         }
@@ -460,9 +455,9 @@ pub fn poll(s: &mut AppState, tx: &mut rune::Tx) -> bool {
             let visible = &entries[range];
             let mut missing = Vec::new();
             for entry in visible.iter().filter(|e| e.kind.is_dir()) {
-                match sizes.values.get(&entry.path) {
+                match sizes.values.get(&entry.path()) {
                     Some(value) if kind != Work::Smart || !value.partial => {}
-                    _ => missing.push(entry.path.clone()),
+                    _ => missing.push(entry.path()),
                 }
             }
             missing
@@ -592,7 +587,9 @@ mod tests {
             vec![FileEntry {
                 readonly: false,
                 id: 0,
-                path: sub.clone(),
+                parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&(sub.clone())))
+                    .0,
+                name: cajonera_core::FileEntry::split_path(std::path::Path::new(&(sub.clone()))).1,
                 kind: EntryKind::Dir,
                 hidden: false,
                 size: None,
@@ -662,7 +659,14 @@ mod tests {
                 .map(|(id, path)| FileEntry {
                     readonly: false,
                     id: id as _,
-                    path: path.clone(),
+                    parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(path.clone()),
+                    ))
+                    .0,
+                    name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(path.clone()),
+                    ))
+                    .1,
                     kind: EntryKind::Dir,
                     hidden: false,
                     size: None,
@@ -700,7 +704,7 @@ mod tests {
             },
         );
         assert!(state.apply_folder_size_sort(pane));
-        assert_eq!(state.files[&pane].entries()[0].path, paths[1]);
+        assert_eq!(state.files[&pane].entries()[0].path(), paths[1]);
         state.folder_sizes.values.clear();
         state.folder_sizes.request_all(paths.clone());
         let mut tx = rune::Tx::default();

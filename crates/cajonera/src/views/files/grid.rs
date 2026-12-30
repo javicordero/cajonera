@@ -866,7 +866,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                     let i = offsets_key.get(section).copied().unwrap_or(0) + index;
                     s.entries()
                         .get(i)
-                        .map(|e| super::row_key(&e.path))
+                        .map(super::row_key_entry)
                         .unwrap_or(Cow::Borrowed(""))
                 }
             },
@@ -934,7 +934,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                             let hits = marquee_hits(rect, cols, (cell, cell), &groups);
                             let paths: Vec<PathBuf> = hits
                                 .iter()
-                                .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                                .filter_map(|&i| s.entries().get(i).map(|e| e.path()))
                                 .collect();
                             s.files_mut().selection.set_paths(paths, additive);
                         }
@@ -948,7 +948,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                         let hits = marquee_hits(rect, cols, (cell, cell), &groups);
                         let paths: Vec<PathBuf> = hits
                             .iter()
-                            .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                            .filter_map(|&i| s.entries().get(i).map(|e| e.path()))
                             .collect();
                         s.files_mut().selection.set_paths(paths, additive);
                     }
@@ -1073,7 +1073,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
                         folders_key
                             .get(index)
                             .and_then(|&entry_i| s.entries().get(entry_i))
-                            .map(|e| super::row_key(&e.path))
+                            .map(super::row_key_entry)
                             .unwrap_or(Cow::Borrowed(""))
                     } else {
                         buckets_key
@@ -1180,7 +1180,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
                             folders_drag
                                 .get(local_i)
                                 .and_then(|&entry_i| s.entries().get(entry_i))
-                                .map(|e| e.path.clone())
+                                .map(|e| e.path())
                         })
                         .collect();
                     s.files_mut().selection.set_paths(paths, additive);
@@ -1338,20 +1338,20 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     let flags = row_flags(s.files(), entry, s.view_focused());
     let icon_size = s.files().grid.icon_size.px();
     let is_dir = entry.kind.is_dir();
-    let is_dragging_source = s.files().drag.dragging.contains(&entry.path);
+    let is_dragging_source = s.files().drag.dragging.contains(&entry.path());
     let vinyl = entry.kind == cajonera_core::EntryKind::File
-        && cajonera_core::thumb::DocumentKind::of(&entry.path)
+        && cajonera_core::thumb::DocumentKind::of(&entry.path())
             == Some(cajonera_core::thumb::DocumentKind::Audio);
     let has_custom_folder_icon = is_dir && s.icon(entry, icon_size).is_some();
     // Folders report their whole tile rect as the cascade anchor (the panel
     // opens beside the tile, never over it); on_layout survives the virtual
     // grid's key remapping, unlike anchored_fit key lookup.
     let icon = if is_dir && !has_custom_folder_icon {
-        let style = s.folder_style(&entry.path);
+        let style = s.folder_style(&entry.path());
         let flap_state = if flags.drag_over {
             FolderFlapState::DropTarget
         } else if icon_size >= crate::folder_highlights::MIN_ICON_SIZE
-            && s.folder_hover_open(&entry.path)
+            && s.folder_hover_open(&entry.path())
         {
             FolderFlapState::HoverHighlights
         } else {
@@ -1366,13 +1366,13 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             layered_folder_icon(
                 &p,
                 icon_size,
-                &entry.path,
+                &entry.path(),
                 flap_state,
                 &highlights,
                 style.color,
             )
         };
-        let layered = match s.throw_fold(&entry.path) {
+        let layered = match s.throw_fold(&entry.path()) {
             Some(progress) => {
                 let visual = s.throw_art();
                 crate::throw::fold_icon(
@@ -1385,10 +1385,10 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             None => art(),
         };
         style
-            .decorate(layered.key(throw_icon_key(&entry.path)), icon_size, &p)
+            .decorate(layered.key(throw_icon_key(&entry.path())), icon_size, &p)
             .a11y_hidden()
     } else if vinyl {
-        let hovered = s.files().grid.hovered_audio.as_ref() == Some(&entry.path);
+        let hovered = s.files().grid.hovered_audio.as_ref() == Some(&entry.path());
         super::listing_art(s, entry, icon_size, || {
             super::type_icons::vinyl(entry, s.thumbnail(entry).map(|t| t.0), icon_size, hovered)
         })
@@ -1396,9 +1396,9 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     } else {
         listing_icon(s, entry, icon_size).a11y_hidden()
     };
-    let editor = s.rename_editor(&entry.path);
+    let editor = s.rename_editor(&entry.path());
     let mut tile = col()
-        .key(format!("grid/{}", entry.path.display()))
+        .key(format!("grid/{}", entry.path().display()))
         .role("option")
         .checked(flags.selected)
         .position_in_set(i + 1, count)
@@ -1421,7 +1421,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             editor.w(label_w)
         } else {
             text(entry.display_name())
-                .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
+                .opacity(1.0 - s.throw_fold(&entry.path()).unwrap_or_default())
                 .font(
                     if flags.selected {
                         TYPE_SMALL_MEDIUM
@@ -1436,7 +1436,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
                 .wrap_anywhere()
                 .w(label_w)
         });
-    let tag_colors = s.entry_tag_colors(&entry.path);
+    let tag_colors = s.entry_tag_colors(&entry.path());
     if let Some(dots) = super::tag_dots(&tag_colors, &p) {
         tile = tile.child(
             row()
@@ -1469,15 +1469,15 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         // A directory swap must never crossfade old tiles over new names.
         tile = tile.frame_motion(rune::Anim::INSTANT);
     }
-    let press_path = entry.path.clone();
-    let open_path = entry.path.clone();
-    let menu_path = entry.path.clone();
-    let row_path = entry.path.clone();
+    let press_path = entry.path();
+    let open_path = entry.path();
+    let menu_path = entry.path();
+    let row_path = entry.path();
     tile = tile
         .on_press(move |s: &mut S, tx: &mut Tx| {
             let mods = tx.mods();
             let (files, entries) = s.split_mut();
-            if entries.iter().any(|e| e.path == press_path) {
+            if entries.iter().any(|e| e.path() == press_path) {
                 files.selection.click(&press_path, mods, entries);
             }
             s.clicked(&press_path, tx);
@@ -1490,7 +1490,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         .on_secondary_press(move |s: &mut S, press, tx| {
             let exists = {
                 let (files, entries) = s.split_mut();
-                let exists = entries.iter().any(|e| e.path == menu_path);
+                let exists = entries.iter().any(|e| e.path() == menu_path);
                 if exists && !files.selection.is_selected(&menu_path) {
                     files.selection.select_only(&menu_path);
                 }
@@ -1501,12 +1501,12 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             }
         });
     if is_dir {
-        let layout_key = super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path);
+        let layout_key = super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path());
         tile = tile.on_layout(move |s: &mut S, r: [f32; 4]| {
             s.note_cascade_anchor(&layout_key, r);
         });
         if !has_custom_folder_icon && icon_size >= crate::folder_highlights::MIN_ICON_SIZE {
-            let hover_path = entry.path.clone();
+            let hover_path = entry.path();
             tile = tile
                 .hover_delays(
                     crate::folder_highlights::HOVER_DWELL,
@@ -1519,7 +1519,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     }
     if vinyl {
         let pane = s.pane_id();
-        let path = entry.path.clone();
+        let path = entry.path();
         tile = tile.on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| {
             let Some(files) = s.pane_files_mut(pane) else {
                 return;
@@ -1539,8 +1539,8 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     if is_dir {
         tile = super::attach_folder_drop::<S>(
             tile,
-            &entry.path,
-            super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path),
+            &entry.path(),
+            super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path()),
             None,
         );
     }
@@ -1698,7 +1698,14 @@ mod tests {
     fn entry(i: u32, dir: bool) -> FileEntry {
         FileEntry {
             id: i,
-            path: PathBuf::from(format!("/tmp/f{i}")),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/f{i}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/f{i}"))),
+            ))
+            .1,
             kind: if dir { EntryKind::Dir } else { EntryKind::File },
             hidden: false,
             readonly: false,
@@ -1983,7 +1990,14 @@ mod tests {
     fn typed_file(i: u32, name: &str, mime: Option<&str>) -> FileEntry {
         FileEntry {
             id: i,
-            path: PathBuf::from(format!("/tmp/{name}")),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/{name}"))),
+            ))
+            .1,
             kind: EntryKind::File,
             hidden: false,
             readonly: false,
@@ -2144,7 +2158,14 @@ mod tests {
                 let entries = vec![
                     FileEntry {
                         id: 1,
-                        path: photos.clone(),
+                        parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                            &(photos.clone()),
+                        ))
+                        .0,
+                        name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                            &(photos.clone()),
+                        ))
+                        .1,
                         kind: EntryKind::Dir,
                         hidden: false,
                         readonly: false,
@@ -2156,7 +2177,14 @@ mod tests {
                     },
                     FileEntry {
                         id: 2,
-                        path: custom.clone(),
+                        parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                            &(custom.clone()),
+                        ))
+                        .0,
+                        name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                            &(custom.clone()),
+                        ))
+                        .1,
                         kind: EntryKind::Dir,
                         hidden: false,
                         readonly: false,

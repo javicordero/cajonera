@@ -616,7 +616,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     state.pending_select.remove(&pane);
                     false
                 } else if let Some(files) = state.files.get_mut(&pane) {
-                    if files.entries().iter().any(|e| e.path == target) {
+                    if files.entries().iter().any(|e| e.path() == target) {
                         state.pending_select.remove(&pane);
                         files.files_mut().selection.select_only(&target);
                         true
@@ -1496,7 +1496,7 @@ fn request_inspector_thumbnail(state: &mut AppState, tx: &mut Tx) -> bool {
     {
         return false;
     }
-    let path = entry.path.clone();
+    let path = entry.path();
     if let Some((generation, requested_path, requested_class)) = state.preview.image_request()
         && requested_path == path
         && requested_class == need
@@ -1760,7 +1760,14 @@ mod tests {
         FileEntry {
             readonly: false,
             id,
-            path: PathBuf::from(name),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(name)),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(name)),
+            ))
+            .1,
             kind: EntryKind::File,
             hidden: false,
             size: None,
@@ -2394,7 +2401,8 @@ mod tests {
         let entry = cajonera_core::FileEntry {
             readonly: false,
             id: 0,
-            path: img,
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&(img))).0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(&(img))).1,
             kind: EntryKind::File,
             hidden: false,
             size: None,
@@ -2643,7 +2651,7 @@ mod tests {
         let entries: Vec<FileEntry> = (0..120)
             .map(|i| image_entry(i, &format!("photo-{i}.png")))
             .collect();
-        let selected_path = entries[0].path.clone();
+        let selected_path = entries[0].path();
         {
             let files = state.files_pane_mut();
             files.set_entries(entries);
@@ -2966,9 +2974,9 @@ mod tests {
         );
 
         let mut e0 = entry(0, "a.txt");
-        e0.path = dir.join("a.txt");
+        e0.set_path(&dir.join("a.txt"));
         let mut e1 = entry(1, "clipboard-20261229-160000.png");
-        e1.path = created.clone();
+        e1.set_path(&created);
         apply_event(
             &mut state,
             UiEvent::ListingBatch {

@@ -224,7 +224,7 @@ impl DetailsState {
 
     /// Formatted text for `entry`, from the cache when its metadata is unchanged.
     fn row_text(&self, entry: &FileEntry, locale: Locale, today: Date) -> RowText {
-        if let Some(cached) = self.text_cache.rows.borrow().get(entry.path.as_path())
+        if let Some(cached) = self.text_cache.rows.borrow().get(entry.path().as_path())
             && cached.matches(entry, locale, today)
         {
             return cached.text.clone();
@@ -237,11 +237,11 @@ impl DetailsState {
             modified: Rc::from(format_modified(entry.modified)),
         };
         let mut rows = self.text_cache.rows.borrow_mut();
-        if rows.len() >= ROW_TEXT_CACHE_CAP && !rows.contains_key(entry.path.as_path()) {
+        if rows.len() >= ROW_TEXT_CACHE_CAP && !rows.contains_key(entry.path().as_path()) {
             rows.clear();
         }
         rows.insert(
-            entry.path.clone(),
+            entry.path(),
             CachedRow {
                 kind: entry.kind,
                 name: entry.name().to_os_string(),
@@ -317,7 +317,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         |s: &S, i| {
             s.entries()
                 .get(i)
-                .map(|e| e.path.to_string_lossy())
+                .map(super::row_key_entry)
                 .unwrap_or(Cow::Borrowed(""))
         },
     );
@@ -392,7 +392,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             move |s: &S, i| {
                 s.entries()
                     .get(i)
-                    .map(|e| super::row_key(&e.path))
+                    .map(super::row_key_entry)
                     .unwrap_or(Cow::Borrowed(""))
             },
             move |s: &S, i| row_el::<S>(s, i, row_h, &columns, locale, today),
@@ -427,7 +427,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                         let hits = super::grid::row_marquee_hits(rect, row_h, s.entries().len());
                         let paths: Vec<PathBuf> = hits
                             .iter()
-                            .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                            .filter_map(|&i| s.entries().get(i).map(|e| e.path()))
                             .collect();
                         s.files_mut().selection.set_paths(paths, additive);
                     }
@@ -439,7 +439,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                     let hits = super::grid::row_marquee_hits(rect, row_h, s.entries().len());
                     let paths: Vec<PathBuf> = hits
                         .iter()
-                        .filter_map(|&i| s.entries().get(i).map(|e| e.path.clone()))
+                        .filter_map(|&i| s.entries().get(i).map(|e| e.path()))
                         .collect();
                     s.files_mut().selection.set_paths(paths, additive);
                 }
@@ -491,7 +491,7 @@ fn row_el<S: FilesHost>(
     let texts = s.files().details.row_text(entry, locale, today);
 
     let mut r = row()
-        .key(format!("details/{}", entry.path.display()))
+        .key(format!("details/{}", entry.path().display()))
         .role("row")
         .row_index(i + 2)
         .radius(crate::theme::RADIUS_MD)
@@ -510,19 +510,19 @@ fn row_el<S: FilesHost>(
         r = r.press_fill(p.surface_active.to_rune());
     }
 
-    let press_path = entry.path.clone();
+    let press_path = entry.path();
     r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_entry(s, &press_path, tx));
-    let open_path = entry.path.clone();
+    let open_path = entry.path();
     r = r.on_double_press(move |s: &mut S, tx: &mut Tx| {
         if !s.single_click() {
             s.open_path(&open_path, tx);
         }
     });
-    let menu_path = entry.path.clone();
+    let menu_path = entry.path();
     let is_dir = entry.kind.is_dir();
     r = super::attach_row_drag::<S>(
         r,
-        &entry.path,
+        &entry.path(),
         flags.selected,
         (i, row_h),
         |files| &mut files.details.marquee,
@@ -531,15 +531,15 @@ fn row_el<S: FilesHost>(
     if is_dir {
         r = super::attach_folder_drop::<S>(
             r,
-            &entry.path,
-            super::entry_anchor_key(cajonera_core::ViewMode::Details, &entry.path),
+            &entry.path(),
+            super::entry_anchor_key(cajonera_core::ViewMode::Details, &entry.path()),
             None,
         );
     }
     r.on_secondary_press(move |s: &mut S, press, tx| {
         let exists = {
             let (files, entries) = s.split_mut();
-            let exists = entries.iter().any(|e| e.path == menu_path);
+            let exists = entries.iter().any(|e| e.path() == menu_path);
             if exists && !files.selection.is_selected(&menu_path) {
                 files.selection.select_only(&menu_path);
             }
@@ -567,15 +567,15 @@ fn cell_el<S: FilesHost>(
             // width: the panel opens just right of the folder name (never
             // covering it); a flexible spacer absorbs the rest of the cell.
             let mut label = text(texts.name.clone())
-                .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
+                .opacity(1.0 - s.throw_fold(&entry.path()).unwrap_or_default())
                 .font(TYPE_BODY.fit(row_h).rune())
                 .color(name_color(p, flags))
                 .truncate();
-            if let Some(editor) = s.rename_editor(&entry.path) {
+            if let Some(editor) = s.rename_editor(&entry.path()) {
                 label = editor.w(180.0).shrink();
             } else if entry.kind.is_dir() {
                 let anchor_key =
-                    super::entry_anchor_key(cajonera_core::ViewMode::Details, &entry.path);
+                    super::entry_anchor_key(cajonera_core::ViewMode::Details, &entry.path());
                 let layout_key = anchor_key.clone();
                 label = label
                     .key(anchor_key)
@@ -589,12 +589,12 @@ fn cell_el<S: FilesHost>(
                 .w_full()
                 .h_full()
                 .child(super::row_handle::<S>(
-                    &entry.path,
+                    &entry.path(),
                     listing_icon(s, entry, row_h.min(20.)).a11y_hidden(),
                     label,
                 ))
                 .child(el().grow(1.0));
-            let tag_colors = s.entry_tag_colors(&entry.path);
+            let tag_colors = s.entry_tag_colors(&entry.path());
             if let Some(dots) = super::tag_dots(&tag_colors, p) {
                 name = name.child(dots);
             }
@@ -647,7 +647,14 @@ mod tests {
     fn entry(id: u32, dir: bool) -> FileEntry {
         FileEntry {
             id,
-            path: PathBuf::from(format!("/tmp/f{id}")),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/f{id}"))),
+            ))
+            .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                &(PathBuf::from(format!("/tmp/f{id}"))),
+            ))
+            .1,
             kind: if dir { EntryKind::Dir } else { EntryKind::File },
             hidden: false,
             readonly: false,

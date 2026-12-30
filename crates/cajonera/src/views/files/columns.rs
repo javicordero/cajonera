@@ -245,7 +245,7 @@ impl ColumnsState {
 /// The folder whose contents go in the last column: the only thing selected.
 pub fn selected_dir(files: &FilesState, entries: &[FileEntry]) -> Option<PathBuf> {
     match single(files, entries) {
-        Some(entry) => entry.kind.is_dir().then(|| entry.path.clone()),
+        Some(entry) => entry.kind.is_dir().then(|| entry.path()),
         // Its folder is still being listed.
         None => files
             .columns
@@ -402,7 +402,7 @@ fn side_column<S: FilesHost>(
                         row_h,
                         move |_: &S, i| {
                             keys.get(i)
-                                .map(|entry| row_key(&entry.path).into_owned())
+                                .map(|entry| super::row_key_entry(entry).into_owned())
                                 .unwrap_or_default()
                                 .into()
                         },
@@ -410,7 +410,7 @@ fn side_column<S: FilesHost>(
                             Some(entry) => {
                                 let open = next
                                     .as_deref()
-                                    .is_some_and(|next| same_entry(next, &entry.path));
+                                    .is_some_and(|next| same_entry(next, &entry.path()));
                                 side_row(s, pane, entry, open, row_h)
                             }
                             None => row().h(row_h),
@@ -427,15 +427,15 @@ fn side_row<S: FilesHost>(s: &S, pane: u32, entry: &FileEntry, open: bool, row_h
     let is_dir = entry.kind.is_dir();
     let flags = RowFlags {
         selected: open,
-        drag_over: s.files().drag.hovered.as_deref() == Some(entry.path.as_path()),
+        drag_over: s.files().drag.hovered.as_deref() == Some(entry.path().as_path()),
         symlink: entry.kind == cajonera_core::EntryKind::Symlink,
         hidden: entry.hidden,
         ..RowFlags::default()
     };
-    let press_path = entry.path.clone();
-    let menu_path = entry.path.clone();
+    let press_path = entry.path();
+    let menu_path = entry.path();
     let mut line = row()
-        .key(format!("columns/{pane}/row/{}", entry.path.display()))
+        .key(format!("columns/{pane}/row/{}", entry.path().display()))
         .role("listitem")
         .label(entry.display_name().into_owned())
         .a11y_selected(open)
@@ -468,12 +468,12 @@ fn side_row<S: FilesHost>(s: &S, pane: u32, entry: &FileEntry, open: bool, row_h
         .on_secondary_press(move |s: &mut S, press: rune::PointerPress, tx: &mut Tx| {
             s.reveal_entry(pane, &menu_path, is_dir, Some((press.x, press.y)), tx);
         });
-    line = super::attach_entry_drag::<S>(line, &entry.path);
+    line = super::attach_entry_drag::<S>(line, &entry.path());
     if is_dir {
         line = super::attach_folder_drop::<S>(
             line,
-            &entry.path,
-            super::entry_anchor_key(ViewMode::Columns, &entry.path),
+            &entry.path(),
+            super::entry_anchor_key(ViewMode::Columns, &entry.path()),
             None,
         );
     }
@@ -682,7 +682,9 @@ mod tests {
     fn the_listing_left_behind_becomes_a_column() {
         let entry = FileEntry {
             id: 0,
-            path: at(&["a", "b"]),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&(at(&["a", "b"]))))
+                .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(&(at(&["a", "b"])))).1,
             kind: cajonera_core::EntryKind::Dir,
             hidden: false,
             readonly: false,

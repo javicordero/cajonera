@@ -92,8 +92,6 @@ fn sort_hits(hits: &mut [FilterHit]) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use crate::model::{EntryKind, FileEntry, MetaState};
 
     use super::*;
@@ -101,7 +99,8 @@ mod tests {
     fn entry(id: u32, name: &str) -> FileEntry {
         FileEntry {
             id,
-            path: PathBuf::from(name),
+            parent: None,
+            name: std::ffi::OsStr::new(name).into(),
             kind: EntryKind::File,
             hidden: false,
             readonly: false,

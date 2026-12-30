@@ -1815,7 +1815,14 @@ mod tests {
                 vec![FileEntry {
                     readonly: false,
                     id: 1,
-                    path: root.join("src"),
+                    parent: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(root.join("src")),
+                    ))
+                    .0,
+                    name: cajonera_core::FileEntry::split_path(std::path::Path::new(
+                        &(root.join("src")),
+                    ))
+                    .1,
                     kind: EntryKind::Dir,
                     hidden: false,
                     size: None,
@@ -1874,7 +1881,8 @@ mod tests {
         cajonera_core::FileEntry {
             readonly: false,
             id,
-            path,
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).1,
             kind: cajonera_core::EntryKind::File,
             hidden: false,
             size: Some(10),
@@ -3046,7 +3054,7 @@ mod tests {
             let folder_path = start_dir.join("sub");
             let mut entries = state.files_pane().expect("pane").entries().to_vec();
             let mut dir_entry = entries[0].clone();
-            dir_entry.path = folder_path.clone();
+            dir_entry.set_path(&folder_path);
             dir_entry.kind = cajonera_core::EntryKind::Dir;
             dir_entry.size = None;
             entries.push(dir_entry);
@@ -4993,8 +5001,8 @@ mod tests {
                 rt.find(&format!("pane/{}/files/grid", p2.0)).is_some(),
                 "inactive right pane must render as grid"
             );
-            let k0 = format!("p{}:{}", p2.0, entries2[0].path.to_string_lossy());
-            let k1 = format!("p{}:{}", p2.0, entries2[1].path.to_string_lossy());
+            let k0 = format!("p{}:{}", p2.0, entries2[0].path().to_string_lossy());
+            let k1 = format!("p{}:{}", p2.0, entries2[1].path().to_string_lossy());
             let t0 = rt.presented(&k0).expect("tile 0").0;
             let t1 = rt.presented(&k1).expect("tile 1").0;
             assert!(
@@ -5612,7 +5620,7 @@ mod tests {
                 .entries()
                 .iter()
                 .position(|entry| {
-                    rt.presented(&crate::views::files::row_key(&entry.path))
+                    rt.presented(&crate::views::files::row_key(&entry.path()))
                         .is_some_and(|r| r.0[1] <= y + row[3] && y + row[3] < r.0[1] + r.0[3])
                 });
             assert_eq!(picked.first(), Some(&path(2)));
@@ -6246,7 +6254,10 @@ mod tests {
                 assert!(rt.find("quick-preview").is_some());
                 press(&mut rt, close, rune::Mods::NONE);
                 assert!(rt.state.quick_preview.is_none());
-                assert_eq!(rt.state.selected_entry().unwrap().path, root.join("a.txt"));
+                assert_eq!(
+                    rt.state.selected_entry().unwrap().path(),
+                    root.join("a.txt")
+                );
             }
             press(&mut rt, Key::Command(' '), rune::Mods::CMD);
             assert!(rt.state.selected_entry().is_none());
@@ -6340,7 +6351,7 @@ mod tests {
             // Step to the next file with Right arrow.
             press(&mut rt, Key::Right, rune::Mods::NONE);
             assert_eq!(rt.state.quick_preview.as_ref(), Some(&zip_path));
-            assert_eq!(rt.state.selected_entry().unwrap().path, zip_path);
+            assert_eq!(rt.state.selected_entry().unwrap().path(), zip_path);
 
             // Step back with Left arrow.
             press(&mut rt, Key::Left, rune::Mods::NONE);
@@ -7110,7 +7121,7 @@ mod tests {
                 rt.update(|s, _| {
                     let all = s.files_pane().unwrap().source_entries().to_vec();
                     let selection = &mut s.files_pane_mut().files_mut().selection;
-                    selection.set_paths(all.into_iter().map(|e| e.path), false);
+                    selection.set_paths(all.into_iter().map(|e| e.path()), false);
                 });
                 let _ = rt.frame(0.016);
                 let source = format!("handle/{}", paths[0].display());

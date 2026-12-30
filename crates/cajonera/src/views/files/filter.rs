@@ -212,7 +212,7 @@ impl FilterSpec {
         {
             return false;
         }
-        if !self.tags.is_empty() && !self.tagged.is_tagged(&entry.path) {
+        if !self.tags.is_empty() && !self.tagged.is_tagged(&entry.path()) {
             return false;
         }
         if let Some(size) = self.size
@@ -325,9 +325,11 @@ mod tests {
     use cajonera_core::MetaState;
 
     fn row(id: u32, name: &str) -> FileEntry {
+        let (parent, name) = FileEntry::split_path(Path::new(name));
         FileEntry {
             id,
-            path: name.into(),
+            parent,
+            name,
             kind: EntryKind::File,
             hidden: false,
             readonly: false,

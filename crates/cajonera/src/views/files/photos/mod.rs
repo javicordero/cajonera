@@ -186,10 +186,10 @@ impl PhotosState {
                 return batch;
             }
             if is_photo_entry(entry)
-                && !self.aspects.contains_key(&entry.path)
-                && self.probed.insert(entry.path.clone())
+                && !self.aspects.contains_key(&entry.path())
+                && self.probed.insert(entry.path())
             {
-                batch.push(entry.path.clone());
+                batch.push(entry.path());
             }
         }
         for entry in entries {
@@ -197,10 +197,10 @@ impl PhotosState {
                 break;
             }
             if is_photo_entry(entry)
-                && !self.aspects.contains_key(&entry.path)
-                && self.probed.insert(entry.path.clone())
+                && !self.aspects.contains_key(&entry.path())
+                && self.probed.insert(entry.path())
             {
-                batch.push(entry.path.clone());
+                batch.push(entry.path());
             }
         }
         batch
@@ -253,7 +253,7 @@ impl PhotosState {
         } else {
             0.0
         };
-        let shapes = entries.iter().map(|e| self.aspects.get(&e.path).copied());
+        let shapes = entries.iter().map(|e| self.aspects.get(&e.path()).copied());
         let wall_w = raw_w - rail;
         let wall = Rc::new(Wall::build(shapes, wall_w, col_target, density.photo_gap()));
 
@@ -632,7 +632,7 @@ fn select_marquee<S: FilesHost>(s: &mut S, wall: &Wall, rect: Option<MarqueeRect
     let (files, entries) = s.split_mut();
     let paths: Vec<PathBuf> = wall
         .under(rect)
-        .filter_map(|i| entries.get(i).map(|e| e.path.clone()))
+        .filter_map(|i| entries.get(i).map(|e| e.path()))
         .collect();
     let additive = files.photos.marquee.is_additive();
     files.selection.set_paths(paths, additive);
@@ -680,7 +680,7 @@ fn handle_photo_key<S: FilesHost>(
             NavOutcome::Ignored => return false,
             NavOutcome::Handled => {}
             NavOutcome::Open(i) => {
-                let path = entries.get(i).map(|e| e.path.clone());
+                let path = entries.get(i).map(|e| e.path());
                 if let Some(path) = path {
                     s.open_path(&path, tx);
                 }
@@ -934,7 +934,7 @@ fn photo_tile<S: FilesHost>(
 ) -> El {
     let p = s.palette();
     let f = row_flags(files, entry, focused);
-    let path = entry.path.clone();
+    let path = entry.path();
     let name = entry.display_name().into_owned();
     let thumb = files.thumbnail(entry);
     let has_thumb = thumb.is_some();
@@ -969,7 +969,7 @@ fn photo_tile<S: FilesHost>(
             let mods = tx.mods();
             s.focus_pane(pane, tx);
             let (files, entries) = s.split_mut();
-            if entries.iter().any(|e| e.path == click_path) {
+            if entries.iter().any(|e| e.path() == click_path) {
                 files.selection.click(&click_path, mods, entries);
             }
             s.clicked(&click_path, tx);
@@ -984,7 +984,7 @@ fn photo_tile<S: FilesHost>(
         .on_secondary_press(move |s: &mut S, press, tx: &mut Tx| {
             s.focus_pane(pane, tx);
             let (files, entries) = s.split_mut();
-            if !entries.iter().any(|e| e.path == menu_path) {
+            if !entries.iter().any(|e| e.path() == menu_path) {
                 return;
             }
             if !files.selection.is_selected(&menu_path) {

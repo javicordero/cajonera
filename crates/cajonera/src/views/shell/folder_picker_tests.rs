@@ -52,7 +52,9 @@ fn image_picker() -> (AppState, PathBuf) {
         .enumerate()
         .map(|(id, (name, kind))| FileEntry {
             id: id as EntryId,
-            path: root.join(name),
+            parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&(root.join(name))))
+                .0,
+            name: cajonera_core::FileEntry::split_path(std::path::Path::new(&(root.join(name)))).1,
             kind,
             hidden: false,
             readonly: false,

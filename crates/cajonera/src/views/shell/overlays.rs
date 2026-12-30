@@ -419,7 +419,7 @@ pub(super) fn inline_rename(s: &AppState, dialog: &NameDialog) -> bool {
         ViewMode::Grid => !pane.files().grid.is_grouped_overview(),
         _ => false,
     };
-    supported && s.search.is_none() && pane.entries().iter().any(|e| e.path == *path)
+    supported && s.search.is_none() && pane.entries().iter().any(|e| e.path() == *path)
 }
 
 pub(crate) fn rename_editor(s: &AppState, path: &std::path::Path) -> Option<El> {
@@ -1535,7 +1535,8 @@ pub(crate) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEn
     cajonera_core::FileEntry {
         readonly: hit.metadata.as_ref().is_some_and(|m| m.readonly),
         id: 0,
-        path: hit.path.clone(),
+        parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&(hit.path.clone()))).0,
+        name: cajonera_core::FileEntry::split_path(std::path::Path::new(&(hit.path.clone()))).1,
         kind: hit.kind,
         hidden: hit.hidden,
         size: hit.metadata.as_ref().and_then(|m| m.size),

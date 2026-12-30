@@ -97,6 +97,7 @@ pub fn stream_directory(
         // on very large directories and delivers sizes sooner.
         let meta_queue = meta_batch.saturating_mul(4);
         let mut meta_refs: Vec<MetaRef> = Vec::new();
+        let shared_parent = crate::model::SharedPath::new(path);
         let mut next_id: EntryId = 0;
         let mut batch: Vec<FileEntry> = Vec::with_capacity(entry_batch);
         let mut stopped = false;
@@ -146,7 +147,8 @@ pub fn stream_directory(
 
             let entry = FileEntry {
                 id: next_id,
-                path: entry_path,
+                parent: Some(shared_parent.clone()),
+                name: name.into_boxed_os_str(),
                 kind,
                 hidden,
                 readonly: false,
@@ -236,7 +238,8 @@ fn stream_directory_windows(
     let meta_batch = options.meta_batch.max(1);
     let meta_queue = meta_batch.saturating_mul(4);
 
-    // Pre-build parent prefix with trailing separator once to avoid Path::join reparsing per entry.
+    let shared_parent = crate::model::SharedPath::new(path);
+    // Pre-build parent prefix with trailing separator once for the small-dir metadata path.
     let mut parent_prefix = path.as_os_str().to_os_string();
     let prefix_str = parent_prefix.to_string_lossy();
     if !prefix_str.ends_with('\\') && !prefix_str.ends_with('/') {
@@ -306,11 +309,6 @@ fn stream_directory_windows(
                                 EntryKind::File
                             };
                             let name = std::mem::take(&mut raw.name);
-                            let mut full =
-                                OsString::with_capacity(parent_prefix.len() + name.len());
-                            full.push(&parent_prefix);
-                            full.push(&name);
-                            let entry_path = std::path::PathBuf::from(full);
 
                             let (readonly, size, modified, mime, meta) = if fill_metadata {
                                 let size = (kind == EntryKind::File).then_some(raw.size);
@@ -337,7 +335,7 @@ fn stream_directory_windows(
                                         last_mime.clone()
                                     } else {
                                         let m = super::metadata::sized_mime(
-                                            &entry_path,
+                                            Path::new(&name),
                                             kind,
                                             raw.size,
                                         );
@@ -348,7 +346,7 @@ fn stream_directory_windows(
                                         m
                                     }
                                 } else {
-                                    super::metadata::sized_mime(&entry_path, kind, raw.size)
+                                    super::metadata::sized_mime(Path::new(&name), kind, raw.size)
                                 };
                                 (raw.is_readonly(), size, modified, mime, MetaState::Ready)
                             } else {
@@ -357,7 +355,8 @@ fn stream_directory_windows(
 
                             cur_entries.push(FileEntry {
                                 id,
-                                path: entry_path,
+                                parent: Some(shared_parent.clone()),
+                                name: name.into_boxed_os_str(),
                                 kind,
                                 hidden,
                                 readonly,
@@ -509,7 +508,8 @@ fn stream_directory_windows(
 
         batch.push(FileEntry {
             id,
-            path: entry_path,
+            parent: Some(shared_parent.clone()),
+            name: raw.name.into_boxed_os_str(),
             kind,
             hidden,
             readonly: false,

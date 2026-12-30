@@ -438,7 +438,6 @@ mod tests {
     use crate::fs::cancel::TaskGuard;
     use crate::ids::Generation;
     use crate::model::{EntryKind, MetaState, MimeInfo, MimeSource};
-    use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
 
     fn entry(
@@ -451,7 +450,8 @@ mod tests {
     ) -> FileEntry {
         FileEntry {
             id,
-            path: PathBuf::from(name),
+            parent: None,
+            name: OsStr::new(name).into(),
             kind,
             hidden: false,
             readonly: false,

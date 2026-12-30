@@ -87,8 +87,8 @@ impl Origin {
             && let Some(files) = self.pane.and_then(|pane| s.files.get_mut(&pane))
         {
             let (state, entries) = files.split_mut();
-            let listed: std::collections::HashSet<&Path> =
-                entries.iter().map(|entry| entry.path.as_path()).collect();
+            let listed: std::collections::HashSet<PathBuf> =
+                entries.iter().map(cajonera_core::FileEntry::path).collect();
             let mut selection = self.selection;
             selection.retain(|path| listed.contains(path.as_path()));
             let cursor = self.cursor.filter(|cursor| selection.contains(cursor));

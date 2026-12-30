@@ -252,7 +252,8 @@ fn entry(id: u32, path: PathBuf, kind: EntryKind, size: Option<u64>) -> FileEntr
     FileEntry {
         readonly: false,
         id,
-        path,
+        parent: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).0,
+        name: cajonera_core::FileEntry::split_path(std::path::Path::new(&path)).1,
         kind,
         hidden,
         size,
@@ -726,7 +727,7 @@ fn filter(state: &mut AppState, appearance: Appearance) {
     files_with(state, appearance);
     let paths: Vec<PathBuf> = state
         .files_pane()
-        .map(|files| files.entries().iter().map(|e| e.path.clone()).collect())
+        .map(|files| files.entries().iter().map(|e| e.path()).collect())
         .unwrap_or_default();
     state.tags.library = cajonera_core::tags::TagLibrary::with_defaults();
     for (path, tag) in paths.iter().zip(["green", "red", "blue", "red", "blue"]) {
