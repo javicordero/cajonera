@@ -72,6 +72,16 @@ fn replace_with(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
 /// for about 150 ms; after that the error is returned and `path` is left untouched.
 #[cfg(windows)]
 fn replace_with(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    replace_waiting(temp, path, std::thread::sleep)
+}
+
+/// `replace_with`, calling `wait` between attempts.
+#[cfg(windows)]
+fn replace_waiting(
+    temp: tempfile::NamedTempFile,
+    path: &Path,
+    mut wait: impl FnMut(std::time::Duration),
+) -> io::Result<()> {
     const ERROR_ACCESS_DENIED: i32 = 5;
     const ERROR_SHARING_VIOLATION: i32 = 32;
 
@@ -88,7 +98,7 @@ fn replace_with(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
             Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
         );
         match waits.next() {
-            Some(wait) if busy => std::thread::sleep(std::time::Duration::from_millis(wait)),
+            Some(millis) if busy => wait(std::time::Duration::from_millis(millis)),
             _ => return Err(error),
         }
     }
@@ -181,13 +191,16 @@ mod tests {
         let path = dir.path().join("config.toml");
         fs::write(&path, "one = 1\n").unwrap();
 
-        let reader = open_unshared(&path);
-        let release = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            drop(reader);
-        });
-        atomic_write(&path, b"two = 2\n").unwrap();
-        release.join().unwrap();
+        let mut temp = super::new_temp_in(dir.path()).unwrap();
+        std::io::Write::write_all(&mut temp, b"two = 2\n").unwrap();
+        // The reader leaves during the first wait, however busy the machine is.
+        let mut reader = Some(open_unshared(&path));
+        super::replace_waiting(temp, &path, |time| {
+            drop(reader.take());
+            std::thread::sleep(time);
+        })
+        .unwrap();
+        assert!(reader.is_none(), "the first attempt was not blocked");
         assert_eq!(fs::read_to_string(&path).unwrap(), "two = 2\n");
     }
 
