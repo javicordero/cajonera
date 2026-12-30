@@ -292,8 +292,7 @@ fn read_dir_nt(dir: &Path) -> io::Result<Vec<RawDirEntry>> {
                         name_units,
                     )
                 };
-                let is_dot = slice == [b'.' as u16] || slice == [b'.' as u16, b'.' as u16];
-                if !is_dot {
+                if let Some(trimmed) = trim_nt_name(slice) {
                     let attrs = info.file_attributes;
                     let reparse_tag = if (attrs & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 {
                         info.ea_size
@@ -301,7 +300,7 @@ fn read_dir_nt(dir: &Path) -> io::Result<Vec<RawDirEntry>> {
                         0
                     };
                     out.push(RawDirEntry {
-                        name: OsString::from_wide(slice),
+                        name: OsString::from_wide(trimmed),
                         attrs,
                         reparse_tag,
                         size: info.end_of_file.max(0) as u64,
@@ -758,10 +757,9 @@ fn for_each_entry_nt(
                         name_units,
                     )
                 };
-                let is_dot = slice == [b'.' as u16] || slice == [b'.' as u16, b'.' as u16];
-                if !is_dot {
+                if let Some(trimmed) = trim_nt_name(slice) {
                     let keep_going = f(
-                        slice,
+                        trimmed,
                         info.file_attributes,
                         info.end_of_file.max(0) as u64,
                         info.last_write_time.max(0) as u64,
@@ -1643,4 +1641,43 @@ fn is_already_compressed_wide(name: &[u16]) -> bool {
             | b"flac"
             | b"pdf"
     )
+}
+
+/// Strip trailing NUL code units that some redirectors (notably Windows WebClient /
+/// `mrxdav.sys`) include in `FileFullDirectoryInformation.FileNameLength`, and skip
+/// empty, `.` and `..` entries.
+fn trim_nt_name(mut slice: &[u16]) -> Option<&[u16]> {
+    while slice.last() == Some(&0) {
+        slice = &slice[..slice.len() - 1];
+    }
+    if slice.is_empty() || slice == [b'.' as u16] || slice == [b'.' as u16, b'.' as u16] {
+        return None;
+    }
+    Some(slice)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_nt_name_strips_trailing_nuls_and_filters_dots() {
+        let with_nul: Vec<u16> = "123\0".encode_utf16().collect();
+        assert_eq!(
+            trim_nt_name(&with_nul).map(OsString::from_wide),
+            Some(OsString::from("123"))
+        );
+
+        let cyrillic: Vec<u16> = "Документы\0".encode_utf16().collect();
+        assert_eq!(
+            trim_nt_name(&cyrillic).map(OsString::from_wide),
+            Some(OsString::from("Документы"))
+        );
+
+        let dot: Vec<u16> = ".\0".encode_utf16().collect();
+        let dotdot: Vec<u16> = "..\0".encode_utf16().collect();
+        assert_eq!(trim_nt_name(&dot), None);
+        assert_eq!(trim_nt_name(&dotdot), None);
+        assert_eq!(trim_nt_name(&[0]), None);
+    }
 }
