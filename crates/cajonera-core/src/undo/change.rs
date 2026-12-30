@@ -182,6 +182,7 @@ impl ChangeLog {
         );
     }
 
+    #[cfg(windows)]
     pub(crate) fn moved_with_stamp(
         &mut self,
         from: &Path,
@@ -306,6 +307,7 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
+    #[cfg(windows)]
     pub fn from_listing(kind: EntryKind, len: u64, modified: Option<SystemTime>) -> Self {
         Self {
             kind,
