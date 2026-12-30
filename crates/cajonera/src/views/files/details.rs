@@ -96,7 +96,7 @@ struct CachedRow {
     name: OsString,
     size: Option<u64>,
     modified: Option<SystemTime>,
-    mime: Option<String>,
+    mime: Option<cajonera_core::model::SharedStr>,
     locale: Locale,
     today: Date,
     text: RowText,
@@ -647,7 +647,7 @@ mod tests {
             size: Some(1024),
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: MetaState::Ready,
         }
     }

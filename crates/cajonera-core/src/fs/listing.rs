@@ -143,7 +143,7 @@ pub fn stream_directory(
             size: None,
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: crate::model::SharedStr::default(),
             meta: MetaState::Pending,
         };
         next_id += 1;

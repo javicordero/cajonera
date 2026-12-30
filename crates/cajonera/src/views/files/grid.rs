@@ -1674,7 +1674,7 @@ mod tests {
             size: None,
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: MetaState::Ready,
         }
     }
@@ -1960,10 +1960,10 @@ mod tests {
             size: Some(64),
             modified: None,
             mime: mime.map(|m| cajonera_core::MimeInfo {
-                mime: m.to_owned(),
+                mime: m.into(),
                 source: cajonera_core::MimeSource::Extension,
             }),
-            icon: String::new(),
+            icon: Default::default(),
             meta: MetaState::Ready,
         }
     }
@@ -2122,7 +2122,7 @@ mod tests {
                         size: None,
                         modified: None,
                         mime: None,
-                        icon: String::new(),
+                        icon: Default::default(),
                         meta: MetaState::Ready,
                     },
                     FileEntry {
@@ -2135,7 +2135,7 @@ mod tests {
                         size: None,
                         modified: None,
                         mime: None,
-                        icon: String::new(),
+                        icon: Default::default(),
                         meta: MetaState::Ready,
                     },
                 ];

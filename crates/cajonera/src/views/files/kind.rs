@@ -410,10 +410,10 @@ mod tests {
             size: Some(128),
             modified: None,
             mime: mime.map(|m| MimeInfo {
-                mime: m.to_owned(),
+                mime: m.into(),
                 source: MimeSource::Extension,
             }),
-            icon: String::new(),
+            icon: Default::default(),
             meta: MetaState::Ready,
         }
     }

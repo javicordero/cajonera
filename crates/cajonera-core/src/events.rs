@@ -90,7 +90,7 @@ pub struct MetaUpdate {
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
     pub mime: Option<MimeInfo>,
-    pub icon: Option<String>,
+    pub icon: Option<crate::model::SharedStr>,
     pub meta: MetaState,
 }
 

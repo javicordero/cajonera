@@ -1542,10 +1542,10 @@ pub(crate) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEn
         size: hit.metadata.as_ref().and_then(|m| m.size),
         modified: hit.metadata.as_ref().and_then(|m| m.modified),
         mime: mime_text.map(|text| cajonera_core::MimeInfo {
-            mime: text,
+            mime: text.into(),
             source: cajonera_core::MimeSource::Extension,
         }),
-        icon: String::new(),
+        icon: Default::default(),
         meta: cajonera_core::MetaState::Ready,
     }
 }

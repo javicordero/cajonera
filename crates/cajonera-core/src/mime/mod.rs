@@ -207,7 +207,7 @@ pub fn resolve(
     shared_mime: Option<&str>,
 ) -> MimeInfo {
     let answer = |mime: &str, source| MimeInfo {
-        mime: mime.to_owned(),
+        mime: crate::model::SharedStr::new(mime),
         source,
     };
 

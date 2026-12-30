@@ -1462,7 +1462,7 @@ mod tests {
                     size: Some(2),
                     modified: None,
                     mime: None,
-                    icon: String::new(),
+                    icon: Default::default(),
                     meta: MetaState::Ready,
                 }],
             );
@@ -1737,7 +1737,7 @@ mod tests {
                     size: Some(4),
                     modified: None,
                     mime: None,
-                    icon: String::new(),
+                    icon: Default::default(),
                     meta: MetaState::Ready,
                 }],
             );
@@ -1756,7 +1756,7 @@ mod tests {
                     size: Some(8),
                     modified: None,
                     mime: None,
-                    icon: String::new(),
+                    icon: Default::default(),
                     meta: MetaState::Ready,
                 }],
             );

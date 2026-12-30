@@ -2743,7 +2743,7 @@ mod tests {
             size: Some(u64::from(i) * 10),
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
         }
     }
@@ -3700,10 +3700,10 @@ mod tests {
             size: Some(256),
             modified: None,
             mime: mime.map(|m| cajonera_core::MimeInfo {
-                mime: m.to_owned(),
+                mime: m.into(),
                 source: cajonera_core::MimeSource::Extension,
             }),
-            icon: String::new(),
+            icon: Default::default(),
             meta: cajonera_core::MetaState::Ready,
         }
     }
@@ -3853,7 +3853,7 @@ mod tests {
             size: Some(512),
             modified: None,
             mime: Some(cajonera_core::MimeInfo {
-                mime: "image/png".to_owned(),
+                mime: "image/png".into(),
                 source: cajonera_core::MimeSource::Magic,
             }),
             icon: None,

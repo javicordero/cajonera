@@ -1003,10 +1003,10 @@ fn global_hit_entry(hit: &GlobalHit) -> FileEntry {
         size: None,
         modified: None,
         mime: mime_text.map(|text| MimeInfo {
-            mime: text,
+            mime: text.into(),
             source: MimeSource::Extension,
         }),
-        icon: String::new(),
+        icon: Default::default(),
         meta: MetaState::Ready,
     }
 }

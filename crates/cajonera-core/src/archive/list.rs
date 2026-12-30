@@ -363,12 +363,11 @@ pub fn build_virtual_dir(
         } else {
             let mime_str = mime_guess::from_path(&rel)
                 .first_raw()
-                .unwrap_or(crate::mime::OCTET_STREAM)
-                .to_owned();
-            let icon = icon_for_mime(&mime_str);
+                .unwrap_or(crate::mime::OCTET_STREAM);
+            let icon = icon_for_mime(mime_str);
             (
                 Some(MimeInfo {
-                    mime: mime_str,
+                    mime: crate::model::SharedStr::new(mime_str),
                     source: MimeSource::Extension,
                 }),
                 icon,
@@ -384,7 +383,7 @@ pub fn build_virtual_dir(
             size: rec.size,
             modified: rec.modified,
             mime,
-            icon,
+            icon: crate::model::SharedStr::from(icon),
             meta: MetaState::Ready,
         });
         next_id = next_id.saturating_add(1);

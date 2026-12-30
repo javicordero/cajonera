@@ -124,15 +124,16 @@ pub fn fill_batch(items: &[MetaRef], task: &Task) -> Option<MetaBatch> {
 /// `None` means the caller falls back to its bundled glyphs. There is no
 /// icon theme on non-Unix targets, so the name stays empty there.
 #[cfg(unix)]
-fn icon_name(path: &Path, mime: &Option<MimeInfo>) -> Option<String> {
+fn icon_name(path: &Path, mime: &Option<MimeInfo>) -> Option<crate::model::SharedStr> {
     let extension = path.extension().and_then(|e| e.to_str());
     crate::desktop::icon_name_candidates(mime.as_ref().map(|m| m.mime.as_str()), extension)
         .into_iter()
         .next()
+        .map(crate::model::SharedStr::from)
 }
 
 #[cfg(not(unix))]
-fn icon_name(_path: &Path, _mime: &Option<MimeInfo>) -> Option<String> {
+fn icon_name(_path: &Path, _mime: &Option<MimeInfo>) -> Option<crate::model::SharedStr> {
     None
 }
 
@@ -144,19 +145,33 @@ fn sized_mime(path: &Path, kind: EntryKind, size: u64) -> Option<MimeInfo> {
     /// Larger than any key, smaller than an empty Keynote presentation.
     const MIN_KEYNOTE: u64 = 32 * 1024;
 
-    let ext = path.extension().and_then(|ext| ext.to_str());
-    let mime = match ext.map(str::to_ascii_lowercase).as_deref() {
-        Some("ts" | "mts" | "cts") if size >= MIN_STREAM => "video/mp2t",
-        Some("ts" | "mts" | "cts") => "text/typescript",
-        Some("key") if size >= MIN_KEYNOTE => "application/vnd.apple.keynote",
-        Some("key") => "application/x-pem-key",
-        _ => return extension_mime(path, kind),
-    };
     if kind != EntryKind::File {
         return extension_mime(path, kind);
     }
+    let ext = path.extension().and_then(|ext| ext.to_str());
+    let mime = match ext {
+        Some(e)
+            if e.eq_ignore_ascii_case("ts")
+                || e.eq_ignore_ascii_case("mts")
+                || e.eq_ignore_ascii_case("cts") =>
+        {
+            if size >= MIN_STREAM {
+                "video/mp2t"
+            } else {
+                "text/typescript"
+            }
+        }
+        Some(e) if e.eq_ignore_ascii_case("key") => {
+            if size >= MIN_KEYNOTE {
+                "application/vnd.apple.keynote"
+            } else {
+                "application/x-pem-key"
+            }
+        }
+        _ => return extension_mime(path, kind),
+    };
     Some(MimeInfo {
-        mime: mime.to_owned(),
+        mime: crate::model::SharedStr::new(mime),
         source: MimeSource::Extension,
     })
 }
@@ -164,16 +179,19 @@ fn sized_mime(path: &Path, kind: EntryKind, size: u64) -> Option<MimeInfo> {
 /// Extension-only MIME: instant and never reads file contents.
 pub fn extension_mime(path: &Path, kind: EntryKind) -> Option<MimeInfo> {
     let mime = match kind {
-        EntryKind::Dir => "inode/directory".to_owned(),
-        EntryKind::Symlink => "inode/symlink".to_owned(),
-        EntryKind::File => mime_guess::from_path(path)
-            .first()?
-            .essence_str()
-            .to_owned(),
+        EntryKind::Dir => "inode/directory",
+        EntryKind::Symlink => "inode/symlink",
+        EntryKind::File => {
+            let guess = mime_guess::from_path(path).first()?;
+            return Some(MimeInfo {
+                mime: crate::model::SharedStr::new(guess.essence_str()),
+                source: MimeSource::Extension,
+            });
+        }
         EntryKind::Other => return None,
     };
     Some(MimeInfo {
-        mime,
+        mime: crate::model::SharedStr::new(mime),
         source: MimeSource::Extension,
     })
 }

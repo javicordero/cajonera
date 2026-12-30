@@ -562,7 +562,9 @@ fn build(mut v: PropertiesView) -> PropertiesView {
         EntryKind::File => {
             v.mime = cajonera_core::mime::MimeClassifier::with_shared_mime(None)
                 .classify(path)
-                .mime;
+                .mime
+                .as_str()
+                .to_owned();
             v.bytes = meta.len();
             v.details.push(("MIME".into(), v.mime.clone()));
             if let Some(ext) = path.extension() {

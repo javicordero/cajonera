@@ -787,7 +787,7 @@ pub fn list_cascade(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
             size: None,
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: MetaState::Pending,
         };
         let update = cajonera_core::fs::fill_entry(&entry);

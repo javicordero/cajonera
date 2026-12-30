@@ -439,7 +439,7 @@ mod tests {
             size: Some(u64::from(i) * 10),
             modified: None,
             mime: None,
-            icon: String::new(),
+            icon: Default::default(),
             meta: MetaState::Ready,
         }
     }
