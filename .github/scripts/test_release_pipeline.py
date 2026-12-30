@@ -320,6 +320,41 @@ class TestActiveRunGuards(unittest.TestCase):
         )
 
 
+class TestCandidateTicket(unittest.TestCase):
+    def setUp(self):
+        self.items = [
+            {"id": i, "name": f"release-{platform}-ctx", "expired": False,
+             "digest": "sha256:" + str(i) * 64}
+            for i, platform in enumerate(("windows", "linux", "macos-x86_64", "macos-arm64"), 1)
+        ]
+        self.result = {"total_count": 4, "artifacts": self.items}
+
+    def test_ticket_matches_publishers_inventory(self):
+        spec = importlib.util.spec_from_file_location("candidate", SCRIPT_PATH.parents[1] / "candidate.py")
+        candidate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(candidate)
+        run = {
+            "event": "workflow_dispatch", "head_branch": "main", "head_sha": "abc",
+            "conclusion": "success", "status": "completed", "run_attempt": 1,
+            "path": ".github/workflows/release.yml", "head_repository": {"full_name": "org/repo"},
+        }
+        candidate.api = lambda repo, path: self.result if path.endswith("/artifacts") else run
+        _, ticket = candidate.inventory("org/repo", "42", "abc")
+        self.assertEqual(rp.candidate_ticket("42", "-ctx", self.result), ticket)
+        self.items[0]["digest"] = "sha256:" + "f" * 64
+        self.assertNotEqual(rp.candidate_ticket("42", "-ctx", self.result), ticket)
+
+    def test_rejects_missing_expired_or_wrong_artifacts(self):
+        for changes in ({"expired": True}, {"digest": None}, {"name": "release-linux-ctx"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                items = [self.items[0] | changes, *self.items[1:]]
+                rp.candidate_ticket("42", "-ctx", {"total_count": 4, "artifacts": items})
+        with self.assertRaises(ValueError):
+            rp.candidate_ticket("42", "-ctx", self.result | {"total_count": 5})
+        with self.assertRaises(ValueError):
+            rp.candidate_ticket("42", "-other", self.result)
+
+
 class TestCandidateEvidence(unittest.TestCase):
     def _base_run(self, **overrides):
         run = {
@@ -339,21 +374,30 @@ class TestCandidateEvidence(unittest.TestCase):
         return {
             "jobs": [
                 {
-                    "name": "build (ubuntu-22.04, linux, cajonera)",
+                    "name": f"{operation} ({label})",
                     "status": "completed",
                     "conclusion": "success",
                     "run_attempt": 1,
-                    "labels": ["ubuntu-22.04"],
-                },
-                {
-                    "name": "build (windows-latest, windows, cajonera.exe)",
-                    "status": "completed",
-                    "conclusion": "success",
-                    "run_attempt": 1,
-                    "labels": ["windows-latest"],
-                },
+                    "labels": [label],
+                }
+                for label in ("ubuntu-22.04", "windows-latest")
+                for operation in ("build", "test")
             ]
         }
+
+    def test_missing_release_tests_rejected(self):
+        def fake_api(endpoint):
+            if endpoint.endswith("/jobs?per_page=100"):
+                data = self._base_jobs()
+                data["jobs"][-1]["conclusion"] = "skipped"
+                return data
+            return self._base_run()
+
+        with self.assertRaisesRegex(ValueError, "release tests for windows-latest"):
+            rp.verify_candidate_evidence(
+                "javicordero/cajonera", "42", "abc123", "cajonera",
+                ["ubuntu-22.04", "windows-latest"], Path("dist"), api_fn=fake_api,
+            )
 
     def test_valid_candidate_passes(self):
         with tempfile.TemporaryDirectory() as tmp:

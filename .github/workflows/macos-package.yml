@@ -1,4 +1,4 @@
-# Release ZIPs for macOS. Shared by release.yml and the macOS pull request checks, so
+# Release ZIPs for macOS. Shared by release.yml and manual macOS checks, so
 # both paths build and verify the same ZIPs.
 name: macOS packages
 on:
@@ -54,6 +54,7 @@ jobs:
           else
             rustup target add "$CARGO_BUILD_TARGET"
           fi
+      # Allow a cache upload to finish, but never wait for a full compilation.
       - id: wait-warm
         name: Wait for active warm cache run on this target
         env:
@@ -64,8 +65,8 @@ jobs:
           python3 .github/scripts/release_pipeline.py wait-for-warm \
             --workflow release-cache.yml \
             --os "${{ matrix.target }}" \
-            --interval 20 \
-            --max-wait 1200
+            --interval 10 \
+            --max-wait 30
           python3 .github/scripts/release_pipeline.py mark wait-warm end
       - name: Add the release profile to the cache key
         run: python3 .github/scripts/release_pipeline.py profile-key
@@ -115,6 +116,7 @@ jobs:
         with:
           name: release-macos-${{ matrix.arch }}${{ inputs.suffix }}
           path: packaging/out/Cajonera-*-macos-${{ matrix.arch }}.zip
+          compression-level: 0
           retention-days: 3
           if-no-files-found: error
       - if: always()
