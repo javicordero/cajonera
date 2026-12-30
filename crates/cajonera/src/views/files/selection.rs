@@ -502,9 +502,9 @@ mod tests {
     #[test]
     fn type_ahead_refines_in_display_order_and_expires_after_the_last_key() {
         let mut es = entries(3);
-        es[0].name = "Árbol".into();
-        es[1].name = "Álbum".into();
-        es[2].name = "Libro".into();
+        es[0].name = std::ffi::OsStr::new("Árbol").into();
+        es[1].name = std::ffi::OsStr::new("Álbum").into();
+        es[2].name = std::ffi::OsStr::new("Libro").into();
         let mut sel = SelectionModel::new();
         let start = Instant::now();
         sel.select_prefix(&es, "á", start);
