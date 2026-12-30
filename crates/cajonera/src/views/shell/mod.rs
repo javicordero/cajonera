@@ -6882,4 +6882,55 @@ mod tests {
             assert_eq!(rt.state.shell.overlays.toasts.len(), 1);
         });
     }
+
+    #[test]
+    fn photos_view_does_not_show_virtual_kind_breadcrumb_or_fake_back() {
+        use cajonera_core::ViewMode;
+
+        let root = if cfg!(windows) {
+            PathBuf::from(r"C:\")
+        } else {
+            PathBuf::from("/")
+        };
+        let mut state = AppState::default();
+        state.workspace.open_tab(root.clone(), ViewMode::Photos);
+        let pane = state.active_pane_id().unwrap();
+        let mut files = files::FilesPane::new(theme::Appearance::Dark);
+        files.change_directory(root, Vec::new());
+        files.set_mode(ViewMode::Photos);
+        assert_eq!(files.drilled_kind(), None);
+        state.files.insert(pane, files);
+        state.sync_shell();
+
+        let pane_view = state
+            .shell
+            .panes
+            .iter()
+            .find(|view| view.id == pane.0)
+            .expect("pane view");
+        assert_eq!(pane_view.toolbar.path.virtual_kind, None);
+        assert!(!pane_view.toolbar.back);
+        assert!(!pane_view.toolbar.up);
+
+        // Drilling into a real Group-by-Kind category in Icons view still shows it.
+        if let Some(p) = state.pane_mut(pane) {
+            p.view = ViewMode::Grid;
+        }
+        let files = state.files.get_mut(&pane).unwrap();
+        files.set_mode(ViewMode::Grid);
+        files.set_group_by_kind(true);
+        files.enter_kind(files::FileKind::Images);
+        assert_eq!(files.drilled_kind(), Some(files::FileKind::Images));
+        state.sync_shell();
+
+        let pane_view = state
+            .shell
+            .panes
+            .iter()
+            .find(|view| view.id == pane.0)
+            .expect("pane view");
+        assert!(pane_view.toolbar.path.virtual_kind.is_some());
+        assert!(pane_view.toolbar.back);
+        assert!(pane_view.toolbar.up);
+    }
 }

@@ -1830,7 +1830,7 @@ impl AppState {
         let virtual_kind = self
             .files
             .get(&pane.id)
-            .and_then(FilesPane::active_kind)
+            .and_then(FilesPane::drilled_kind)
             .map(crate::views::files::FileKind::label);
         let mut crumb_segments = match &pane.nav.current {
             Location::Home => Vec::new(),
@@ -3406,6 +3406,36 @@ impl AppState {
             cajonera_core::config::DefaultView::Icons => ViewMode::Grid,
             cajonera_core::config::DefaultView::Photos => ViewMode::Photos,
             cajonera_core::config::DefaultView::Columns => ViewMode::Columns,
+        }
+    }
+
+    /// Apply a newly saved default view to open panes that are not using a
+    /// per-folder saved view, and update each pane's remembered normal mode so
+    /// leaving a saved folder returns to the new default.
+    pub(crate) fn apply_default_view(&mut self, view: ViewMode) {
+        let panes: Vec<PaneId> = self.workspace.all_pane_ids();
+        let mut changed = false;
+        for pane_id in panes {
+            let allow = !self.is_archive_pane(pane_id) || works_in_archives(view);
+            let mut apply_live = false;
+            if let Some(pane) = self.pane_mut(pane_id) {
+                if let Some(normal) = pane.folder_view.normal.as_mut() {
+                    normal.mode = view;
+                }
+                if pane.folder_view.applied.is_none() && allow && pane.view != view {
+                    pane.view = view;
+                    apply_live = true;
+                }
+            }
+            if apply_live {
+                if let Some(files) = self.files.get_mut(&pane_id) {
+                    files.set_mode(view);
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            self.mark_session_dirty();
         }
     }
 

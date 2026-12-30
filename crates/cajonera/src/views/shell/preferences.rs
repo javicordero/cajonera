@@ -612,6 +612,10 @@ pub(crate) fn apply_saved_config(s: &mut AppState, file: cajonera_core::config::
     let folders_first_changed =
         previous.is_some_and(|a| a.folders_first != config.appearance.folders_first);
     let hidden_changed = previous.is_none_or(|a| a.show_hidden != config.appearance.show_hidden);
+    let default_mode_changed = s
+        .config
+        .as_ref()
+        .is_some_and(|old| old.config().views.default_mode != config.views.default_mode);
     if density_changed {
         s.set_file_density(config.appearance.file_density);
     }
@@ -628,6 +632,10 @@ pub(crate) fn apply_saved_config(s: &mut AppState, file: cajonera_core::config::
     let hidden = config.appearance.show_hidden;
     let folders_first = config.appearance.folders_first;
     s.config = Some(file);
+    if default_mode_changed {
+        let view = s.default_view();
+        s.apply_default_view(view);
+    }
     s.sync_keymap();
     crate::poll::apply_theme(s);
     let appearance = s.appearance();
@@ -3313,5 +3321,84 @@ mod tests {
         assert!(rt.find("tags-settings/edit-name").is_some());
         assert!(rt.find("tags-settings/edit-color/wheel").is_some());
         assert!(rt.find("tags-settings/edit-save").is_some());
+    }
+
+    #[test]
+    fn saving_default_view_updates_open_panes_and_preserves_saved_folder_views() {
+        use cajonera_core::config::ConfigFile;
+        use cajonera_core::folder_views::{FolderLook, ViewOrigin};
+        use cajonera_core::{PaneFolderView, SortSpec, ViewMode};
+        use std::path::PathBuf;
+
+        let mut s = AppState::default();
+        let initial = ConfigFile::from_source(
+            PathBuf::from("config.toml"),
+            "[views]\ndefault_mode = \"details\"\n",
+        );
+        s.config = Some(initial);
+
+        s.workspace
+            .open_tab(PathBuf::from("/tmp/normal"), ViewMode::Details);
+        let normal_pane = s.active_pane_id().unwrap();
+        s.workspace
+            .open_tab(PathBuf::from("/tmp/saved"), ViewMode::List);
+        let saved_pane = s.active_pane_id().unwrap();
+
+        let mut normal_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+        normal_files.set_mode(ViewMode::Details);
+        s.files.insert(normal_pane, normal_files);
+
+        let mut saved_files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+        saved_files.set_mode(ViewMode::List);
+        s.files.insert(saved_pane, saved_files);
+
+        let saved_look = FolderLook {
+            mode: ViewMode::List,
+            sort: SortSpec::default(),
+            icon_size: 48,
+            group_by_kind: false,
+        };
+        let normal_look = FolderLook {
+            mode: ViewMode::Details,
+            ..saved_look
+        };
+        if let Some(pane) = s.pane_mut(saved_pane) {
+            pane.folder_view = PaneFolderView {
+                origin: ViewOrigin::Own,
+                applied: Some(saved_look),
+                normal: Some(normal_look),
+            };
+        }
+
+        let updated = ConfigFile::from_source(
+            PathBuf::from("config.toml"),
+            "[views]\ndefault_mode = \"icons\"\n",
+        );
+        apply_saved_config(&mut s, updated);
+
+        assert_eq!(s.pane(normal_pane).unwrap().view, ViewMode::Grid);
+        assert_eq!(s.files.get(&normal_pane).unwrap().mode(), ViewMode::Grid);
+        assert_eq!(s.pane(saved_pane).unwrap().view, ViewMode::List);
+        assert_eq!(s.files.get(&saved_pane).unwrap().mode(), ViewMode::List);
+        assert_eq!(
+            s.pane(saved_pane).unwrap().folder_view.normal.unwrap().mode,
+            ViewMode::Grid
+        );
+
+        // Changing an unrelated setting must not override a manual view switch.
+        if let Some(pane) = s.pane_mut(normal_pane) {
+            pane.view = ViewMode::Columns;
+        }
+        s.files
+            .get_mut(&normal_pane)
+            .unwrap()
+            .set_mode(ViewMode::Columns);
+        let unrelated = ConfigFile::from_source(
+            PathBuf::from("config.toml"),
+            "[views]\ndefault_mode = \"icons\"\n[operations]\nconfirm_trash = true\n",
+        );
+        apply_saved_config(&mut s, unrelated);
+        assert_eq!(s.pane(normal_pane).unwrap().view, ViewMode::Columns);
+        assert_eq!(s.files.get(&normal_pane).unwrap().mode(), ViewMode::Columns);
     }
 }
