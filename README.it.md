@@ -110,7 +110,7 @@ Il portatile di riferimento (HP Pavilion 15) non è ancora stato misurato. [Meto
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="La barra spaziatrice apre una foto e poi un file di testo in anteprima rapida"><br><b>Anteprima rapida</b><br>Premi <code>Spazio</code> per guardare una foto o leggere un file di testo, e di nuovo per chiudere.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="Una frase selezionata e copiata da una nota nell’anteprima, poi una foto ingrandita e trascinata per esplorarla"><br><b>Copia il testo senza aprire il file</b><br>Premi <code>Spazio</code>, seleziona ciò che ti serve e copialo. Nelle foto, ingrandisci con <code>Ctrl</code> + rotellina e trascina per spostarti.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="Una frase selezionata e copiata da una nota nell’anteprima, poi una foto ingrandita e trascinata per esplorarla"><br><b>Copia testo, ingrandisci le foto e spostati al loro interno, senza aprire nulla</b><br>Premi <code>Spazio</code>, seleziona ciò che ti serve e copialo. Nelle foto, ingrandisci con <code>Ctrl</code> + rotellina e trascina per spostarti.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="La vista Foto con immagini panoramiche, verticali e quadrate, scorrendo tra i mesi"><br><b>Vista Foto</b><br>Ogni immagine intera, senza ritagli, con una cronologia per saltare a qualsiasi mese.</td>

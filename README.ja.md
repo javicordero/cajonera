@@ -110,7 +110,7 @@ Cajonera は [Rune](https://github.com/anomalyco/rune) を使って Rust で書�
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="スペースキーで写真とテキストファイルを続けてクイックプレビューする様子"><br><b>クイックプレビュー</b><br><code>スペース</code> キーで写真を見たりテキストファイルを読んだりでき、もう一度押すと閉じます。</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="プレビューでメモの一文を選択してコピーし、続けて写真を拡大してドラッグで動かす様子"><br><b>ファイルを開かずにテキストをコピー</b><br><code>スペース</code> キーを押し、必要な部分を選択してコピーできます。写真は <code>Ctrl</code> + ホイールで拡大し、ドラッグで移動します。</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="プレビューでメモの一文を選択してコピーし、続けて写真を拡大してドラッグで動かす様子"><br><b>ファイルを開かずに、テキストのコピーも写真の拡大や移動も</b><br><code>スペース</code> キーを押し、必要な部分を選択してコピーできます。写真は <code>Ctrl</code> + ホイールで拡大し、ドラッグで移動します。</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="パノラマ、縦長、正方形の画像が並ぶ写真表示を、月ごとにスクロールする様子"><br><b>写真表示</b><br>どの画像も切り抜かずに表示し、タイムラインで好きな月に移動できます。</td>

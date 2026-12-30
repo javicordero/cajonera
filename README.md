@@ -110,7 +110,7 @@ The reference laptop (HP Pavilion 15) has not been measured yet. [Method and det
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="The space bar opens a photo and then a text file in a quick preview"><br><b>Quick preview</b><br>Press <code>Space</code> to look at a photo or read a text file, and again to close it.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="A phrase selected and copied from a note in the preview, then a photo enlarged and dragged to move around it"><br><b>Copy the text without opening the file</b><br>Press <code>Space</code>, select what you need and copy it. In photos, zoom in with <code>Ctrl</code> + wheel and drag to move around.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="A phrase selected and copied from a note in the preview, then a photo enlarged and dragged to move around it"><br><b>Copy text, zoom in and move around photos, without opening anything</b><br>Press <code>Space</code>, select what you need and copy it. In photos, zoom in with <code>Ctrl</code> + wheel and drag to move around.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="The Photos view with panoramic, vertical and square pictures, scrolling through the months"><br><b>Photos view</b><br>Every picture uncropped, with a timeline to jump to any month.</td>

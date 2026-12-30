@@ -110,7 +110,7 @@ PC 검색 인덱스는 필요할 때만 로드되고 `Ctrl+P`를 닫은 지 10�
     <td width="50%" valign="top"><img src="docs/assets/features/quick-look.webp" width="100%" alt="스페이스 바로 사진과 텍스트 파일을 차례로 빠르게 미리 보는 모습"><br><b>빠른 미리 보기</b><br><code>스페이스</code> 키로 사진을 보거나 텍스트 파일을 읽고, 다시 눌러 닫으세요.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="미리 보기에서 메모의 한 구절을 선택해 복사한 다음, 사진을 확대하고 끌어서 둘러보는 모습"><br><b>파일을 열지 않고 텍스트 복사</b><br><code>스페이스</code> 키를 누르고 필요한 부분을 선택해 복사하세요. 사진은 <code>Ctrl</code> + 휠로 확대하고 끌어서 이동합니다.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="미리 보기에서 메모의 한 구절을 선택해 복사한 다음, 사진을 확대하고 끌어서 둘러보는 모습"><br><b>파일을 열지 않고 텍스트 복사, 사진 확대와 이동까지</b><br><code>스페이스</code> 키를 누르고 필요한 부분을 선택해 복사하세요. 사진은 <code>Ctrl</code> + 휠로 확대하고 끌어서 이동합니다.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="파노라마, 세로, 정사각형 이미지가 있는 사진 보기를 월별로 스크롤하는 모습"><br><b>사진 보기</b><br>모든 이미지를 자르지 않고 보여 주며, 타임라인으로 원하는 달로 이동합니다.</td>
