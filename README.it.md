@@ -254,18 +254,33 @@ Dimmi come aprirlo o che cosa manca.
 
 ## Prestazioni
 
-Cajonera è scritto in Rust su [Rune](https://github.com/anomalyco/rune), senza browser incorporato. Le cartelle grandi si caricano progressivamente e le viste disegnano solo ciò che è visibile.
+Cajonera è scritto in Rust su [Rune](https://github.com/anomalyco/rune), senza browser incorporato. Le cartelle grandi si caricano progressivamente, le viste disegnano solo ciò che è visibile e cache e processi ausiliari rilasciano la memoria appena restano inattivi.
 
-**Windows 11 · desktop · Ryzen 7 7800X3D · RTX 4080 SUPER**
+**Avvio, memoria e ricerca** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
 
 | Misura | Risultato |
 | :--- | ---: |
 | Primo fotogramma (mediana, 6 avvii) | **0,23 s** |
-| Memoria a riposo | **115 MiB** |
-| Memoria con 10.000 elementi | **121 MiB** |
+| Memoria all’avvio (2 processi simultanei, WS privata) | **117,7 MiB** (~59 MiB ciascuno) |
+| Scorrimento di 600 foto (picco → riposo, WS privata) | **102 MiB** → **68,4 MiB** |
+| Cartella con 50.000 elementi (WS privata) | **100 MiB** |
+| Ricerca globale `Ctrl+P` (4,26 M voci, a caldo / dopo rilascio) | **7,4 ms** / **20,3 ms** |
 | CPU a riposo | **0,1%** di un core |
 
-Sono scene dimostrative, non cartelle reali, su una macchina veloce: il portatile di riferimento (HP Pavilion 15) non è ancora stato misurato. [Metodo e dettagli](docs/performance.md).
+L’indice di ricerca si carica su richiesta e rilascia i suoi segmenti 10 s dopo la chiusura di `Ctrl+P`, le miniature fuori schermo sono limitate a 16 MiB durante lo scorrimento e rilasciate a riposo, e i processi di anteprima partono solo quando servono.
+
+**Operazioni di massa e cartelle grandi** · Windows 11 x64 · Microsoft Defender · cache calda
+
+| Operazione | Cajonera | Confronto |
+| :--- | ---: | :--- |
+| Copiare 20.011 file (154 MB) in un’altra cartella | **3,79 s** | Arke 0.14: 7,1 s · Esplora file: 41,6 s |
+| Inviare una cartella di 20.011 file nel Cestino | **0,24 s** | Arke 0.14: 0,1 s · Esplora file: 1,5 s |
+| Eliminare definitivamente 20.011 file (`Shift+Canc`) | **0,96 s** | Arke 0.14: 1,1 s · Esplora file: 9,1 s |
+| Spostare 20.000 file vuoti sullo stesso disco | **4,17 s** | Arke 0.14: 7,0 s · Esplora file: 19,9 s |
+| Estrarre 10.019 file da un archivio ZIP | **5,45 s** | Arke 0.14: 20,8 s · Esplora file: 27,7 s |
+| Elencare e ordinare 100.000 file (stesso PC e cartella) | **69,9 ms** | Arke 0.15.2 (`--bench list`): 150,8 ms |
+
+Elenco e ordinamento di 100.000 file sono stati misurati fianco a fianco su questo PC (`65,4 ms` + `4,5 ms` contro `68,9 ms` + `81,9 ms`); gli altri riferimenti di Arke ed Esplora file provengono dalla tabella pubblicata da Arke su Windows 11 con Microsoft Defender. Il portatile di riferimento (HP Pavilion 15) non è ancora stato misurato. [Metodo e dettagli](docs/performance.md).
 
 ## My PC, My Software
 

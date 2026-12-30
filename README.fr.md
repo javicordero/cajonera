@@ -254,18 +254,33 @@ Dis-moi comment l’ouvrir ou ce qui manque.
 
 ## Performances
 
-Cajonera est écrit en Rust avec [Rune](https://github.com/anomalyco/rune), sans navigateur embarqué. Les grands dossiers se chargent au fil de l’eau et les vues ne dessinent que ce qui est visible.
+Cajonera est écrit en Rust avec [Rune](https://github.com/anomalyco/rune), sans navigateur embarqué. Les grands dossiers se chargent au fil de l’eau, les vues ne dessinent que ce qui est visible et les caches ainsi que les processus auxiliaires libèrent la mémoire dès qu’ils sont inactifs.
 
-**Windows 11 · ordinateur de bureau · Ryzen 7 7800X3D · RTX 4080 SUPER**
+**Démarrage, mémoire et recherche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
 
 | Mesure | Résultat |
 | :--- | ---: |
 | Première image (médiane, 6 lancements) | **0,23 s** |
-| Mémoire au repos | **115 MiB** |
-| Mémoire avec 10 000 éléments | **121 MiB** |
+| Mémoire au démarrage (2 processus simultanés, WS privée) | **117,7 MiB** (~59 MiB chacun) |
+| Défilement sur 600 photos (pic → repos, WS privée) | **102 MiB** → **68,4 MiB** |
+| Dossier de 50 000 éléments (WS privée) | **100 MiB** |
+| Recherche globale `Ctrl+P` (4,26 M d’entrées, à chaud / après libération) | **7,4 ms** / **20,3 ms** |
 | Processeur au repos | **0,1 %** d’un cœur |
 
-Ce sont des scènes de démonstration, pas de vrais dossiers, sur une machine rapide : l’ordinateur portable de référence (HP Pavilion 15) n’a pas encore été mesuré. [Méthode et détails](docs/performance.md).
+L’index de recherche se charge à la demande et libère ses segments 10 s après la fermeture de `Ctrl+P`, les vignettes hors écran sont plafonnées à 16 MiB pendant le défilement puis libérées au repos, et les processus d’aperçu ne démarrent qu’en cas de besoin.
+
+**Opérations massives et grands dossiers** · Windows 11 x64 · Microsoft Defender · cache chaud
+
+| Opération | Cajonera | Référence |
+| :--- | ---: | :--- |
+| Copier 20 011 fichiers (154 Mo) dans un autre dossier | **3,79 s** | Arke 0.14 : 7,1 s · Explorateur Windows : 41,6 s |
+| Envoyer un dossier de 20 011 fichiers à la Corbeille | **0,24 s** | Arke 0.14 : 0,1 s · Explorateur Windows : 1,5 s |
+| Supprimer définitivement un dossier de 20 011 fichiers (`Shift+Suppr`) | **0,96 s** | Arke 0.14 : 1,1 s · Explorateur Windows : 9,1 s |
+| Déplacer 20 000 fichiers vides sur le même disque | **4,17 s** | Arke 0.14 : 7,0 s · Explorateur Windows : 19,9 s |
+| Extraire 10 019 fichiers d’une archive ZIP | **5,45 s** | Arke 0.14 : 20,8 s · Explorateur Windows : 27,7 s |
+| Lister et trier 100 000 fichiers (même PC et même dossier) | **69,9 ms** | Arke 0.15.2 (`--bench list`) : 150,8 ms |
+
+Le listage et le tri de 100 000 fichiers ont été mesurés côte à côte sur ce PC (`65,4 ms` + `4,5 ms` contre `68,9 ms` + `81,9 ms`) ; les autres valeurs de référence d’Arke et de l’Explorateur Windows proviennent du tableau publié par Arke sous Windows 11 avec Microsoft Defender. L’ordinateur portable de référence (HP Pavilion 15) n’a pas encore été mesuré. [Méthode et détails](docs/performance.md).
 
 ## My PC, My Software
 

@@ -254,18 +254,33 @@ Dime cómo abrirlo o qué falta.
 
 ## Rendimiento
 
-Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), sin navegador embebido. Las carpetas grandes se listan en streaming y las vistas solo dibujan lo visible.
+Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), sin navegador embebido. Las carpetas grandes se listan en streaming, las vistas solo dibujan lo visible y las cachés y procesos auxiliares liberan memoria en cuanto quedan en reposo.
 
-**Windows 11 · sobremesa · Ryzen 7 7800X3D · RTX 4080 SUPER**
+**Arranque, memoria y búsqueda** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
 
 | Medida | Resultado |
 | :--- | ---: |
 | Primer fotograma (mediana, 6 arranques) | **0,23 s** |
-| Memoria en reposo | **115 MiB** |
-| Memoria con 10.000 elementos | **121 MiB** |
+| Memoria al arrancar (2 procesos simultáneos, WS privada) | **117,7 MiB** (~59 MiB cada uno) |
+| Scroll por 600 fotos (pico → reposo, WS privada) | **102 MiB** → **68,4 MiB** |
+| Carpeta con 50.000 elementos (WS privada) | **100 MiB** |
+| Búsqueda global `Ctrl+P` (4,26 M entradas, en caliente / tras liberar) | **7,4 ms** / **20,3 ms** |
 | CPU en reposo | **0,1 %** de un núcleo |
 
-Son escenas de demostración, no carpetas reales, y el equipo es potente: en el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
+El índice global se carga bajo demanda y libera sus segmentos 10 s después de cerrar `Ctrl+P`, las miniaturas fuera de vista se limitan a 16 MiB durante el scroll y se recortan en reposo, y los procesos de previsualización solo arrancan cuando hacen falta.
+
+**Operaciones masivas y carpetas grandes** · Windows 11 x64 · Microsoft Defender · caché caliente
+
+| Operación | Cajonera | Referencia |
+| :--- | ---: | :--- |
+| Copiar 20.011 archivos (154 MB) a otra carpeta | **3,79 s** | Arke 0.14: 7,1 s · Explorador de Windows: 41,6 s |
+| Enviar una carpeta de 20.011 archivos a la Papelera | **0,24 s** | Arke 0.14: 0,1 s · Explorador de Windows: 1,5 s |
+| Borrar permanentemente una carpeta de 20.011 archivos (`Shift+Supr`) | **0,96 s** | Arke 0.14: 1,1 s · Explorador de Windows: 9,1 s |
+| Mover 20.000 archivos vacíos a otra carpeta en el mismo disco | **4,17 s** | Arke 0.14: 7,0 s · Explorador de Windows: 19,9 s |
+| Extraer 10.019 archivos de un ZIP | **5,45 s** | Arke 0.14: 20,8 s · Explorador de Windows: 27,7 s |
+| Listar y ordenar 100.000 archivos (mismo PC y carpeta) | **69,9 ms** | Arke 0.15.2 (`--bench list`): 150,8 ms |
+
+El listado y ordenación de 100.000 archivos se midió cara a cara en este mismo equipo (`65,4 ms` listado + `4,5 ms` ordenación paralela frente a `68,9 ms` + `81,9 ms`); el resto de referencias de Arke y Explorador de Windows proceden de la tabla publicada por Arke en Windows 11 con Microsoft Defender. En el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
 
 ## My PC, My Software
 

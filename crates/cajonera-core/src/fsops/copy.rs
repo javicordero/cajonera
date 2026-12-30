@@ -128,6 +128,41 @@ impl Job<'_> {
     /// Copy a directory that does not exist yet at the destination.
     pub(crate) fn copy_dir_new(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
         self.check_cancel()?;
+        #[cfg(windows)]
+        if !self.options.verify_after_copy && !self.options.follow_symlinks {
+            let base_files = self.progress.files_done;
+            let base_bytes = self.progress.bytes_done;
+            let preserve = self.options.preserve_metadata;
+            let cancel = self.cancel.clone();
+            let result = super::win_fast::copy_dir_new_fast(
+                source,
+                target,
+                preserve,
+                &cancel,
+                |files, bytes| {
+                    self.progress.files_done = base_files + files;
+                    self.progress.bytes_done = base_bytes + bytes;
+                    self.set_current(target);
+                    self.emit(false);
+                },
+            );
+            if let Some(res) = result {
+                self.changes.folder_created(target);
+                self.changes.folder_filled(target);
+                self.progress.files_done = base_files + res.files_done;
+                self.progress.bytes_done = base_bytes + res.bytes_done;
+                self.set_current(target);
+                self.emit(false);
+                for (path, err) in res.errors {
+                    self.record(map_io(&path, err));
+                }
+                if res.cancelled {
+                    self.stop(Stop::Cancelled);
+                    return Err(FlowError::Cancel);
+                }
+                return Ok(());
+            }
+        }
         fs::create_dir(target).map_err(|error| FlowError::Io(map_io(target, error)))?;
         self.changes.folder_created(target);
         let filled = self.fill_dir(source, target);

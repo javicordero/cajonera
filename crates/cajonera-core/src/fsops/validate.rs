@@ -79,25 +79,56 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                     ));
                 }
             }
-            for source in &request.sources {
-                let meta = fs::symlink_metadata(source).map_err(|source_err| {
-                    FsOpsError::SourceMissing {
-                        path: source.clone(),
-                        source: source_err,
+            #[cfg(windows)]
+            let parent_cache: Option<
+                std::collections::HashMap<std::ffi::OsString, (bool, u64)>,
+            > = if request.sources.len() > 16 {
+                request.sources[0].parent().and_then(|p| {
+                    if request.sources.iter().all(|s| s.parent() == Some(p)) {
+                        cajonera_winshare::fast_fs::read_dir(p).ok().map(|entries| {
+                            entries
+                                .into_iter()
+                                .map(|e| {
+                                    let info = (e.is_dir(), e.size);
+                                    (e.name, info)
+                                })
+                                .collect()
+                        })
+                    } else {
+                        None
                     }
-                })?;
+                })
+            } else {
+                None
+            };
+            for source in &request.sources {
                 let name = source.file_name().ok_or_else(|| {
                     FsOpsError::InvalidRequest(format!(
                         "source has no file name: {}",
                         source.display()
                     ))
                 })?;
+                #[cfg(windows)]
+                let cached = parent_cache.as_ref().and_then(|map| map.get(name).copied());
+                #[cfg(not(windows))]
+                let cached: Option<(bool, u64)> = None;
+                let (is_dir, byte_len) = if let Some(pair) = cached {
+                    pair
+                } else {
+                    let meta = fs::symlink_metadata(source).map_err(|source_err| {
+                        FsOpsError::SourceMissing {
+                            path: source.clone(),
+                            source: source_err,
+                        }
+                    })?;
+                    (meta.is_dir(), meta.len())
+                };
                 let target = match &request.destination {
                     Destination::IntoDir(dir) => dir.join(name),
                     Destination::Replace(target) => target.clone(),
                     Destination::Targets(_) => unreachable!(),
                 };
-                if meta.is_dir() {
+                if is_dir {
                     let source_canonical = canonicalize_lenient(source);
                     let target_canonical = canonicalize_lenient(&target);
                     // A copy onto its own path is named beside the original, not inside it.
@@ -113,7 +144,7 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                     source: source.clone(),
                     target,
                     entries: 1,
-                    bytes: meta.len(),
+                    bytes: byte_len,
                 });
             }
         }

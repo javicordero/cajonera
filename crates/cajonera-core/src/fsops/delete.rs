@@ -39,6 +39,36 @@ impl Job<'_> {
             fs::symlink_metadata(path).map_err(|error| FlowError::Io(map_io(path, error)))?;
 
         if meta.is_dir() && !meta.file_type().is_symlink() {
+            #[cfg(windows)]
+            {
+                let base_files = self.progress.files_done;
+                let base_bytes = self.progress.bytes_done;
+                let cancel = self.cancel.clone();
+                if let Some(res) =
+                    super::win_fast::delete_dir_fast(path, &cancel, |files, bytes| {
+                        if count {
+                            self.progress.files_done = base_files + files;
+                            self.progress.bytes_done = base_bytes + bytes;
+                            self.set_current(path);
+                            self.emit(false);
+                        }
+                    })
+                {
+                    if count {
+                        self.progress.files_done = base_files + res.files_done;
+                        self.progress.bytes_done = base_bytes + res.bytes_done;
+                        self.set_current(path);
+                        self.emit(false);
+                    }
+                    for (err_path, err) in res.errors {
+                        self.record(map_io(&err_path, err));
+                    }
+                    if res.cancelled {
+                        return Err(FlowError::Cancel);
+                    }
+                    return Ok(());
+                }
+            }
             let entries = fs::read_dir(path).map_err(|error| FlowError::Io(map_io(path, error)))?;
             for entry in entries {
                 self.check_cancel()?;

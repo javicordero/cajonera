@@ -124,7 +124,7 @@ pub fn fill_batch(items: &[MetaRef], task: &Task) -> Option<MetaBatch> {
 /// `None` means the caller falls back to its bundled glyphs. There is no
 /// icon theme on non-Unix targets, so the name stays empty there.
 #[cfg(unix)]
-fn icon_name(path: &Path, mime: &Option<MimeInfo>) -> Option<crate::model::SharedStr> {
+pub(crate) fn icon_name(path: &Path, mime: &Option<MimeInfo>) -> Option<crate::model::SharedStr> {
     let extension = path.extension().and_then(|e| e.to_str());
     crate::desktop::icon_name_candidates(mime.as_ref().map(|m| m.mime.as_str()), extension)
         .into_iter()
@@ -133,13 +133,13 @@ fn icon_name(path: &Path, mime: &Option<MimeInfo>) -> Option<crate::model::Share
 }
 
 #[cfg(not(unix))]
-fn icon_name(_path: &Path, _mime: &Option<MimeInfo>) -> Option<crate::model::SharedStr> {
+pub(crate) fn icon_name(_path: &Path, _mime: &Option<MimeInfo>) -> Option<crate::model::SharedStr> {
     None
 }
 
 /// The extension MIME, except for extensions two formats share. Their sizes are so far
 /// apart that telling them needs no read, which would also download cloud files.
-fn sized_mime(path: &Path, kind: EntryKind, size: u64) -> Option<MimeInfo> {
+pub(crate) fn sized_mime(path: &Path, kind: EntryKind, size: u64) -> Option<MimeInfo> {
     /// Larger than any TypeScript source, smaller than seconds of recorded video.
     const MIN_STREAM: u64 = 4 * 1024 * 1024;
     /// Larger than any key, smaller than an empty Keynote presentation.
