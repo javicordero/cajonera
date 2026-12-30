@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use cajonera_core::FileEntry;
 use rune::{Key, KeyEvent, Mods};
@@ -42,6 +43,7 @@ pub struct SelectionModel {
     cursor: Option<PathBuf>,
     /// Last known row of the cursor, to find it again without a full scan.
     cursor_hint: usize,
+    type_ahead: Option<(Instant, String)>,
 }
 
 impl SelectionModel {
@@ -190,6 +192,7 @@ impl SelectionModel {
 
     /// A pointer click on `path` with the given modifiers (design §7.1).
     pub fn click(&mut self, path: &Path, mods: Mods, entries: &[FileEntry]) {
+        self.type_ahead = None;
         self.invalidate();
         let primary = mods.cmd || mods.ctrl;
         if mods.shift {
@@ -245,6 +248,7 @@ impl SelectionModel {
         self.anchor = None;
         self.cursor = None;
         self.cursor_hint = 0;
+        self.type_ahead = None;
     }
 
     /// Toggles the cursor's row.
@@ -327,11 +331,46 @@ impl SelectionModel {
         }
     }
 
+    fn select_prefix(&mut self, entries: &[FileEntry], text: &str, now: Instant) -> NavOutcome {
+        // Expire lazily so idle panes need no timers or redraws.
+        let mut prefix = self
+            .type_ahead
+            .take()
+            .filter(|(last, _)| now.duration_since(*last) < Duration::from_secs(1))
+            .map(|(_, prefix)| prefix)
+            .unwrap_or_default();
+        prefix.extend(text.chars().flat_map(char::to_lowercase));
+        let found = entries.iter().position(|entry| {
+            let name = entry.display_name();
+            let mut chars = name.chars().flat_map(char::to_lowercase);
+            prefix.chars().all(|c| chars.next() == Some(c))
+        });
+        if let Some(index) = found {
+            self.move_to(index, entries, false, false);
+        }
+        self.type_ahead = Some((now, prefix));
+        if found.is_some() {
+            NavOutcome::Handled
+        } else {
+            NavOutcome::Ignored
+        }
+    }
+
     /// Applies one key event to the selection. `page` is the number of rows in a viewport.
     pub fn handle_key(&mut self, entries: &[FileEntry], ev: &KeyEvent, page: usize) -> NavOutcome {
         if entries.is_empty() {
             return NavOutcome::Ignored;
         }
+        if let Key::Text(text) = &ev.key
+            && !ev.mods.cmd
+            && !ev.mods.ctrl
+            && !ev.mods.alt
+            && !text.trim().is_empty()
+            && !text.chars().any(char::is_control)
+        {
+            return self.select_prefix(entries, text, Instant::now());
+        }
+        self.type_ahead = None;
         let len = entries.len();
         let ctrl = ev.mods.cmd || ev.mods.ctrl;
         let shift = ev.mods.shift;
@@ -395,6 +434,7 @@ impl SelectionModel {
         keep_selection: bool,
     ) {
         self.invalidate();
+        self.type_ahead = None;
         let Some(entry) = entries.get(target) else {
             return;
         };
@@ -450,6 +490,47 @@ mod tests {
 
     fn key(k: Key, mods: Mods) -> KeyEvent {
         KeyEvent { key: k, mods }
+    }
+
+    #[test]
+    fn type_ahead_refines_in_display_order_and_expires_after_the_last_key() {
+        let mut es = entries(3);
+        es[0].name = "Árbol".into();
+        es[1].name = "Álbum".into();
+        es[2].name = "Libro".into();
+        let mut sel = SelectionModel::new();
+        let start = Instant::now();
+        sel.select_prefix(&es, "á", start);
+        assert_eq!(sel.cursor_index(&es), Some(0));
+        sel.select_prefix(&es, "L", start + Duration::from_millis(900));
+        assert_eq!(sel.cursor_index(&es), Some(1));
+        sel.select_prefix(&es, "b", start + Duration::from_millis(1700));
+        assert_eq!(sel.cursor_index(&es), Some(1));
+        assert_eq!(sel.type_ahead.as_ref().unwrap().1, "álb");
+        sel.select_prefix(&es, "li", start + Duration::from_millis(2700));
+        assert_eq!(sel.cursor_index(&es), Some(2));
+        assert_eq!(sel.selected_len(), 1);
+        assert_eq!(sel.anchor(), sel.cursor());
+    }
+
+    #[test]
+    fn type_ahead_respects_modifiers_and_directory_changes() {
+        let es = entries(3);
+        let mut sel = SelectionModel::new();
+        let typed = |text: &str, mods| key(Key::Text(text.into()), mods);
+        for mods in [Mods::CTRL, Mods::CMD, Mods::ALT] {
+            assert_eq!(
+                sel.handle_key(&es, &typed("f", mods), 2),
+                NavOutcome::Ignored
+            );
+        }
+        assert_eq!(sel.cursor(), None);
+        sel.handle_key(&es, &typed("F", Mods::SHIFT), 2);
+        sel.handle_key(&es, &typed("1", Mods::NONE), 2);
+        assert_eq!(sel.cursor_index(&es), Some(1));
+        sel.clear();
+        sel.handle_key(&es, &typed("f2", Mods::NONE), 2);
+        assert_eq!(sel.cursor_index(&es), Some(2));
     }
 
     #[test]
