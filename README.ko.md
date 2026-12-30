@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>모든 폴더를 제 서랍에.</strong></p>
-
 <p align="center">Linux, Windows 및 macOS용 네이티브 파일 관리자 · 프리알파 · <em>My PC, My Software</em>의 프로젝트 #004</p>
 
 <p align="center">

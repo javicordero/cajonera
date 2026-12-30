@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>每个文件夹，各归其屉。</strong></p>
-
 <p align="center">适用于 Linux、Windows 和 macOS 的原生文件管理器 · 预览阶段 (Pre-alpha) · <em>My PC, My Software</em> 的第 004 号项目</p>
 
 <p align="center">

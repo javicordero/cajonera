@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>すべてのフォルダーを、それぞれの引き出しに。</strong></p>
-
 <p align="center">Linux、Windows、macOS 向けのネイティブファイルマネージャー · プレアルファ · <em>My PC, My Software</em> のプロジェクト #004</p>
 
 <p align="center">

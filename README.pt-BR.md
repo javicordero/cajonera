@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>Cada pasta na sua gaveta.</strong></p>
-
 <p align="center">Gerenciador de arquivos nativo para Linux, Windows e macOS · Pré-alfa · Projeto nº 004 de <em>My PC, My Software</em></p>
 
 <p align="center">

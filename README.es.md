@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>Cada carpeta en su cajón.</strong></p>
-
 <p align="center">Gestor de archivos nativo para Linux, Windows y macOS · Pre-alfa · Proyecto #004 de <em>My PC, My Software</em></p>
 
 <p align="center">

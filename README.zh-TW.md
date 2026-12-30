@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>每個資料夾，各歸其屜。</strong></p>
-
 <p align="center">適用於 Linux、Windows 和 macOS 的原生檔案管理員 · 早期開發階段 (Pre-alpha) · <em>My PC, My Software</em> 的第 004 號專案</p>
 
 <p align="center">
