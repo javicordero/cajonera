@@ -345,7 +345,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cajonera"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "cajonera-core",
  "cajonera-winshare",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "cajonera-core"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "bstr",
  "cajonera-mmap",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "cajonera-mmap"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "memmap2",
  "tempfile",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "cajonera-winshare"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "dunce",
  "windows",
