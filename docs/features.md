@@ -83,7 +83,7 @@ Rules that hold everywhere:
 - Unmounted removable devices (udisks2 only) appear dimmed with a Mount action; mounting is done by udisks2 (polkit prompt allowed). Without udisks2, only mounted filesystems are shown.
 - The Favorites section is a drop target: dropping folders from the file view pins them; dropping files pins nothing. (Dropping entries on a device/place to move or copy them there is not wired.)
 - Right-click menus: Favorites rows offer Open, Change/Reset icon, Remove from Favorites and Properties; device rows offer Open, Change/Reset icon, Unmount/Eject (confirmed, udisks2) and volume Properties. The eject glyph on a removable row asks for the same confirmation.
-- Custom icons: "Change icon…" opens the native image chooser (portal on Linux); the chosen image is normalized to a PNG of at most 256 px by the thumbnail pipeline on a worker, copied to `<state_dir>/icons/<content-hash>.png`, and mapped in `[icon-overrides]` (§10) — Favorites by normalized absolute folder path, devices by filesystem UUID (mount point when no UUID). Moving or deleting the source image afterwards does not affect the copy; "Reset icon" removes the mapping and deletes the PNG when no other key references it. An invalid image reports an error and leaves the config untouched.
+- Custom icons: "Change icon…" opens a Cajonera window to choose the image (§11.9); the chosen image is normalized to a PNG of at most 256 px by the thumbnail pipeline on a worker, copied to `<state_dir>/icons/<content-hash>.png`, and mapped in `[icon-overrides]` (§10) — Favorites by normalized absolute folder path, devices by filesystem UUID (mount point when no UUID). Moving or deleting the source image afterwards does not affect the copy; "Reset icon" removes the mapping and deletes the PNG when no other key references it. An invalid image reports an error and leaves the config untouched.
 - Sidebar width is resizable (140–480 px, default 200 px) and the whole sidebar can be hidden (Ctrl+B).
 
 **States:** normal row, hovered, focused, active (current location), dimmed (unmounted device), busy (unmounting).
@@ -684,7 +684,7 @@ System packages install `packaging/linux/org.cajonera.fileops.policy` under `/us
 
 ### 4.15 Open with default / another app
 
-- Enter or double-click: folders and archives (§4.22) navigate in-app; other files are handed to the OS default app (`xdg-open`/GIO on Linux, `open` on Windows). Cajonera itself never executes a file.
+- Enter or double-click: folders and archives (§4.22) navigate in-app; other files are handed to the OS default app (`xdg-open`/GIO on Linux, `open` on Windows). Cajonera itself never executes a file. What leads to a folder (a symbolic link, a Windows junction or a `.lnk` shortcut) opens in the same pane, never in the system's file manager. Shortcuts to places without a path, such as the Control Panel, and links to macOS applications go to the system.
 - Context menu **Open with…** (single file): a submenu listing the installed applications that declare the file's MIME type (from `.desktop` files on Linux), default handler first. A trailing **Set as Default Application…** entry opens the same list; choosing there writes the user association (`mimeapps.list`, through the core `mimeapps` writer, which backs up the previous file) and then opens the file with that app. With more than eight applications the list has the search field of §4.21, without pinning. No per-app icons in this release.
 - MIME detection: extension (`mime_guess`) then magic bytes (`infer`); unknown → `application/octet-stream` → "Unknown file type" with the Open With dialog.
 - If no app is found: message with "Open with…" and "Open containing folder".
@@ -1029,7 +1029,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 ### 11.4 KDE Plasma and Wayland
 
 - Native Wayland window; no Qt/KDE runtime dependency.
-- Follows the system color scheme when theme = `system` (via portal settings); file dialogs use the XDG desktop portal when a folder picker is needed (restore location, later).
+- Follows the system color scheme when theme = `system` (via portal settings). Folders and images are chosen in a window of Cajonera (§11.9), not in a system dialog.
 - Drag and drop and clipboard interoperate with Dolphin/Konqueror through standard formats (`text/uri-list` for copy; a cut from Cajonera into another app is pasted as a copy).
 
 ### 11.5 Open terminal
@@ -1080,6 +1080,12 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 - **Files:** changing an action in Settings only rewrites the keys that changed; comments, translated names and unknown keys stay. Files edited by hand are read again when the Actions section opens or with **Reload**. In portable mode the folder is `data/actions`.
 - **Icons:** `Icon` accepts freedesktop names and shows the closest of the app's own icons (terminal, image, archive, code, folder...); a name with nothing alike shows none.
 - **Context menu & Settings:** Applicable actions (and `Group` submenus) appear in file and empty-folder context menus directly above **Properties**. **Settings → Actions** lists, toggles, reorders, creates (blank or from template), edits and deletes actions with a live command preview and syntax/dependency warnings.
+
+### 11.9 Choosing folders and images inside Cajonera
+
+- Cajonera never opens the system's file dialog. **Extract To…**, the folders of **Settings → General** (startup and new tabs), **Disk Usage**, **Duplicates**, **Change icon…** and the background image all open a Cajonera window with its sidebar, tabs and search, and a bar at the bottom with what would be chosen.
+- For a folder it is the only one selected, or the one on screen, and the bar has **New Folder**. For an image, only folders, links and images that can be used are listed; it is the only one selected, and double-click or `Enter` chooses it. Nothing is launched from that window.
+- The window stays above the one that asked, Settings included, and closes with it. `Escape` or **Cancel** changes nothing. It is not part of the saved session.
 
 ---
 

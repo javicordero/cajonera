@@ -1036,7 +1036,7 @@ Status-bar button: activity icon 12 + count badge (16px pill, `accent.muted` bg,
 
 - Bar above the files while a pane shows an archive: same metrics as the Trash banner (§5.24). Text `Viewing archive “name” (read-only)`, one line, truncated; action right: `Extract To…` (secondary).
 - Compression dialog, 420px wide: name field with the resulting file name below it in 12/16 `text.muted` (an error replaces it in `danger`), then two rows of exclusive 28px choices that share the width, Format and Compression level. The chosen one has `accent.muted` fill and `accent` border. Actions: `Cancel`, `Compress`.
-- Folder window (**Extract To…**): an explorer window of 920x600 centered on its owner and always above it. Bar of 48px above the status bar, `surface` fill and top `border.subtle`: folder icon in `accent`, what it is for in body medium, the folder in `text.secondary`, truncated, and at the right `New Folder`, `Cancel` (secondary) and the action (`accent`). With no folder on screen (Home, Trash, inside an archive) a note replaces the path and the action is disabled.
+- Folder window (**Extract To…** and every other place that asks for a folder or an image): an explorer window of 920x600 centered on the window that asked and always above it. Bar of 48px above the status bar, `surface` fill and top `border.subtle`: folder icon in `accent`, what it is for in body medium, the folder in `text.secondary`, truncated, and at the right `New Folder`, `Cancel` (secondary) and the action (`accent`). For an image the icon is an image and there is no `New Folder`. With no folder on screen (Home, Trash, inside an archive) a note replaces the path and the action is disabled.
 
 ---
 
@@ -1411,7 +1411,7 @@ Minimum 24x24 logical px, 28x28 preferred for icon buttons, 4px minimum gap betw
 
 - Clipboard via Rune's Wayland clipboard path (`wl-data-control` / X11 fallback); file copy/paste uses `text/uri-list`-compatible payloads (`ClipboardContent::with_files`), tested against Dolphin and Nautilus.
 - Drag and drop in/out via Wayland; mount and device integration through udisks2; trash via the freedesktop trash spec.
-- File chooser and "Open with" through `xdg-desktop-portal`; notifications through the desktop's notification service for long operations when the window is unfocused (rune-notify).
+- "Open with" through `xdg-desktop-portal`; notifications through the desktop's notification service for long operations when the window is unfocused (rune-notify).
 - Register as a handler for `inode/directory`, ship a `.desktop` file. Single-instance and "open in existing window" are P2.
 - Session restore: tabs, split state, paths, view mode, sort, window geometry.
 
