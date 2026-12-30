@@ -13,17 +13,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES,
+    CloseHandle, E_INVALIDARG, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES,
     ERROR_PATH_NOT_FOUND, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, COPY_FILE_REQUEST_COMPRESSED_TRAFFIC,
-    COPYFILE_FLAGS, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
-    COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, CreateDirectoryW,
-    CreateFileW, DeleteFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
-    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic,
+    COPYFILE_FLAGS, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_EXTENDED_PARAMETERS_V2,
+    COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION, COPYFILE2_PROGRESS_CANCEL,
+    COPYFILE2_PROGRESS_CONTINUE, CopyFile2, CreateDirectoryW, CreateFileW, DeleteFileW,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_WRITE_ATTRIBUTES, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic,
     FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, MOVE_FILE_FLAGS, MoveFileExW,
     OPEN_EXISTING, RemoveDirectoryW, SetFileAttributesW, SetFileTime, WIN32_FIND_DATAW,
 };
@@ -1238,21 +1239,51 @@ fn copy_file2_wide_nul(
         COPYFILE2_PROGRESS_CONTINUE
     }
 
+    const BIG_BLOCK_MIN: u64 = 64 * 1024 * 1024;
+    const BIG_BLOCK_SIZE: u32 = 16 * 1024 * 1024;
+
     let try_copy = |f: COPYFILE_FLAGS| -> windows::core::Result<()> {
+        let progress = if size >= BIG_FILE_MIN {
+            Some(progress_cb as _)
+        } else {
+            None
+        };
+        let ctx = if size >= BIG_FILE_MIN {
+            cancel_flag as *const AtomicBool as *mut c_void
+        } else {
+            std::ptr::null_mut()
+        };
+        // On Windows 11+, request 16 MiB IO chunks for large local files (>= 64 MiB),
+        // falling back cleanly to V1 on Windows 10 (which returns E_INVALIDARG).
+        if !dst_is_network && size >= BIG_BLOCK_MIN {
+            let params_v2 = COPYFILE2_EXTENDED_PARAMETERS_V2 {
+                dwSize: std::mem::size_of::<COPYFILE2_EXTENDED_PARAMETERS_V2>() as u32,
+                dwCopyFlags: f,
+                pfCancel: std::ptr::null_mut(),
+                pProgressRoutine: progress,
+                pvCallbackContext: ctx,
+                ioDesiredSize: BIG_BLOCK_SIZE,
+                ..Default::default()
+            };
+            // SAFETY: `src_wide` and `dst_wide` are NUL-terminated UTF-16 and `params_v2` outlives
+            // the call. `CopyFile2` inspects `dwSize` to accept `COPYFILE2_EXTENDED_PARAMETERS_V2`.
+            let r = unsafe {
+                CopyFile2(
+                    PCWSTR(src_wide.as_ptr()),
+                    PCWSTR(dst_wide.as_ptr()),
+                    Some((&raw const params_v2).cast()),
+                )
+            };
+            if !r.as_ref().is_err_and(|e| e.code() == E_INVALIDARG) {
+                return r;
+            }
+        }
         let params = COPYFILE2_EXTENDED_PARAMETERS {
             dwSize: std::mem::size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
             dwCopyFlags: f,
             pfCancel: std::ptr::null_mut(),
-            pProgressRoutine: if size >= BIG_FILE_MIN {
-                Some(progress_cb)
-            } else {
-                None
-            },
-            pvCallbackContext: if size >= BIG_FILE_MIN {
-                cancel_flag as *const AtomicBool as *mut c_void
-            } else {
-                std::ptr::null_mut()
-            },
+            pProgressRoutine: progress,
+            pvCallbackContext: ctx,
         };
         // SAFETY: `src_wide` and `dst_wide` are NUL-terminated UTF-16 and `params` is valid.
         unsafe {

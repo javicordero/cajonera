@@ -1021,7 +1021,14 @@ impl FilesPane {
             return;
         }
         self.stream_generation = None;
+        if self.listing.capacity() > self.listing.len() + 1024 {
+            self.listing.shrink_to_fit();
+        }
         self.prune_after_stream();
+        #[cfg(windows)]
+        if self.listing.len() >= 4096 {
+            cajonera_winshare::fast_fs::trim_process_heap();
+        }
     }
 
     fn prune_after_stream(&mut self) {

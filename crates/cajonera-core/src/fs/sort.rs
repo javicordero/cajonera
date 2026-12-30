@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 use std::ffi::OsStr;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bstr::BStr;
 
@@ -15,138 +15,161 @@ use crate::model::{EntryId, EntryKind, FileEntry, SharedStr, SortBy, SortSpec};
 
 use super::cancel::Task;
 
-/// Compact sorting projection of a [`FileEntry`].
-///
-/// Keeps only the fields read during sorting (`id`, `name`, `kind`, `size`,
-/// `modified`, `mime`) in a tightly packed layout (`Box<OsStr>` + sentinel-packed
-/// size/timestamp) so [`crate::core`] minimizes memory on 100k+ entry listings.
-#[derive(Clone, Debug)]
-pub struct SortEntry {
-    pub id: EntryId,
-    pub name: Box<OsStr>,
-    pub kind: EntryKind,
-    has_size: bool,
-    size_val: u64,
-    /// Nanoseconds from `UNIX_EPOCH` (`i64::MIN` = unknown, `modified_nanos` holds subsec).
-    modified_secs: i64,
-    modified_nanos: u32,
-    pub mime: Option<SharedStr>,
-}
+const NO_TIME_NS: i64 = i64::MIN;
+const NO_MIME_IDX: u16 = u16::MAX;
 
-const NO_TIME_NANOS: u32 = u32::MAX;
-
-fn pack_time(t: Option<SystemTime>) -> (i64, u32) {
+fn pack_time_ns(t: Option<SystemTime>) -> i64 {
     let Some(t) = t else {
-        return (0, NO_TIME_NANOS);
+        return NO_TIME_NS;
     };
-    match t.duration_since(UNIX_EPOCH) {
-        Ok(d) => (d.as_secs() as i64, d.subsec_nanos()),
+    let ns: i128 = match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => (d.as_secs() as i128) * 1_000_000_000 + (d.subsec_nanos() as i128),
         Err(e) => {
             let d = e.duration();
-            (-(d.as_secs() as i64) - i64::from(d.subsec_nanos() > 0), {
-                let n = d.subsec_nanos();
-                if n == 0 { 0 } else { 1_000_000_000 - n }
-            })
+            -((d.as_secs() as i128) * 1_000_000_000 + (d.subsec_nanos() as i128))
         }
-    }
+    };
+    ns.clamp((i64::MIN + 1) as i128, i64::MAX as i128) as i64
 }
 
-fn unpack_time(secs: i64, nanos: u32) -> Option<SystemTime> {
-    if nanos == NO_TIME_NANOS {
-        return None;
+/// 32-byte Copy sort key referencing a flat name arena and deduplicated MIME table.
+#[derive(Clone, Copy, Debug)]
+struct SortRow {
+    size_val: u64,
+    modified_ns: i64,
+    id: EntryId,
+    name_off: u32,
+    name_len: u16,
+    mime_idx: u16,
+    kind: EntryKind,
+    has_size: bool,
+}
+
+/// Arena-backed sorting table for a directory listing.
+///
+/// Stores all entry names in a single contiguous byte buffer and deduplicates
+/// MIME strings per listing, keeping per-entry memory to 32 bytes + raw name
+/// bytes with zero per-entry heap allocations.
+#[derive(Clone, Debug, Default)]
+pub struct SortTable {
+    rows: Vec<SortRow>,
+    names: Vec<u8>,
+    mimes: Vec<SharedStr>,
+}
+
+impl SortTable {
+    pub fn len(&self) -> usize {
+        self.rows.len()
     }
-    if secs >= 0 {
-        UNIX_EPOCH.checked_add(Duration::new(secs as u64, nanos))
-    } else {
-        let back_secs = secs.unsigned_abs();
-        if nanos == 0 {
-            UNIX_EPOCH.checked_sub(Duration::new(back_secs, 0))
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.rows.capacity()
+    }
+
+    pub fn shrink_to_fit(&mut self) {
+        self.rows.shrink_to_fit();
+        self.names.shrink_to_fit();
+        self.mimes.shrink_to_fit();
+    }
+
+    fn intern_mime(&mut self, mime: Option<&SharedStr>) -> u16 {
+        let Some(mime) = mime else {
+            return NO_MIME_IDX;
+        };
+        if let Some(pos) = self.mimes.iter().position(|m| m == mime) {
+            return pos as u16;
+        }
+        if self.mimes.len() >= NO_MIME_IDX as usize {
+            return NO_MIME_IDX;
+        }
+        let idx = self.mimes.len() as u16;
+        self.mimes.push(mime.clone());
+        idx
+    }
+
+    pub fn push_entry(&mut self, entry: &FileEntry) {
+        let bytes = entry.name.as_encoded_bytes();
+        let name_len = bytes.len().min(u16::MAX as usize);
+        let name_off = if self.names.len() + name_len <= u32::MAX as usize {
+            let off = self.names.len() as u32;
+            self.names.extend_from_slice(&bytes[..name_len]);
+            off
         } else {
-            UNIX_EPOCH.checked_sub(Duration::new(back_secs - 1, 1_000_000_000 - nanos))
-        }
-    }
-}
-
-impl SortEntry {
-    pub fn from_entry(entry: &FileEntry) -> Self {
-        let (modified_secs, modified_nanos) = pack_time(entry.modified);
-        Self {
+            0
+        };
+        let mime_idx = self.intern_mime(entry.mime.as_ref().map(|m| &m.mime));
+        self.rows.push(SortRow {
+            size_val: entry.size.unwrap_or(0),
+            modified_ns: pack_time_ns(entry.modified),
             id: entry.id,
-            name: entry.name.as_os_str().into(),
+            name_off,
+            name_len: if self.names.len() >= (name_off as usize) + name_len {
+                name_len as u16
+            } else {
+                0
+            },
+            mime_idx,
             kind: entry.kind,
             has_size: entry.size.is_some(),
-            size_val: entry.size.unwrap_or(0),
-            modified_secs,
-            modified_nanos,
-            mime: entry.mime.as_ref().map(|m| m.mime.clone()),
+        });
+    }
+
+    pub fn extend_entries(&mut self, entries: &[FileEntry]) {
+        self.rows.reserve(entries.len());
+        let extra_bytes: usize = entries
+            .iter()
+            .map(|e| e.name.as_encoded_bytes().len().min(u16::MAX as usize))
+            .sum();
+        self.names.reserve(extra_bytes);
+        for entry in entries {
+            self.push_entry(entry);
         }
     }
 
     pub fn apply_meta(&mut self, update: &MetaUpdate) {
-        self.has_size = update.size.is_some();
-        self.size_val = update.size.unwrap_or(0);
-        let (secs, nanos) = pack_time(update.modified);
-        self.modified_secs = secs;
-        self.modified_nanos = nanos;
-        self.mime = update.mime.as_ref().map(|m| m.mime.clone());
+        let idx = update.id as usize;
+        if let Some(row) = self.rows.get(idx)
+            && row.id == update.id
+        {
+            let mime_idx = self.intern_mime(update.mime.as_ref().map(|m| &m.mime));
+            let row = &mut self.rows[idx];
+            row.has_size = update.size.is_some();
+            row.size_val = update.size.unwrap_or(0);
+            row.modified_ns = pack_time_ns(update.modified);
+            row.mime_idx = mime_idx;
+        }
     }
-}
 
-trait SortKey: Sync {
-    fn id(&self) -> EntryId;
-    fn name(&self) -> &OsStr;
-    fn kind(&self) -> EntryKind;
-    fn size(&self) -> Option<u64>;
-    fn modified(&self) -> Option<SystemTime>;
-    fn mime(&self) -> Option<&str>;
-}
+    #[inline]
+    fn name_bytes(&self, row: &SortRow) -> &[u8] {
+        let start = row.name_off as usize;
+        let end = start + row.name_len as usize;
+        &self.names[start..end]
+    }
 
-impl SortKey for FileEntry {
-    fn id(&self) -> EntryId {
-        self.id
-    }
-    fn name(&self) -> &OsStr {
-        &self.name
-    }
-    fn kind(&self) -> EntryKind {
-        self.kind
-    }
-    fn size(&self) -> Option<u64> {
-        self.size
-    }
-    fn modified(&self) -> Option<SystemTime> {
-        self.modified
-    }
-    fn mime(&self) -> Option<&str> {
-        self.mime.as_ref().map(|mime| mime.mime.as_str())
-    }
-}
-
-impl SortKey for SortEntry {
-    fn id(&self) -> EntryId {
-        self.id
-    }
-    fn name(&self) -> &OsStr {
-        &self.name
-    }
-    fn kind(&self) -> EntryKind {
-        self.kind
-    }
-    fn size(&self) -> Option<u64> {
-        self.has_size.then_some(self.size_val)
-    }
-    fn modified(&self) -> Option<SystemTime> {
-        unpack_time(self.modified_secs, self.modified_nanos)
-    }
-    fn mime(&self) -> Option<&str> {
-        self.mime.as_deref()
+    #[inline]
+    fn mime_str(&self, row: &SortRow) -> Option<&str> {
+        if row.mime_idx == NO_MIME_IDX {
+            None
+        } else {
+            self.mimes.get(row.mime_idx as usize).map(SharedStr::as_str)
+        }
     }
 }
 
 /// Natural, case-insensitive comparison of two names with a case-sensitive tiebreak.
 pub fn name_cmp(a: &OsStr, b: &OsStr) -> Ordering {
-    let a = BStr::new(a.as_encoded_bytes());
-    let b = BStr::new(b.as_encoded_bytes());
+    name_cmp_bytes(a.as_encoded_bytes(), b.as_encoded_bytes())
+}
+
+#[inline]
+fn name_cmp_bytes(a: &[u8], b: &[u8]) -> Ordering {
+    let a = BStr::new(a);
+    let b = BStr::new(b);
     natural_cmp_ci(a, b).then_with(|| a.cmp(b))
 }
 
@@ -186,8 +209,13 @@ pub fn natural_cmp_ci(a: &[u8], b: &[u8]) -> Ordering {
 /// Plain case-insensitive lexicographic name order with a case-sensitive tiebreak
 /// (no digit grouping). Used when [`SortSpec::natural`] is false.
 pub fn plain_name_cmp(a: &OsStr, b: &OsStr) -> Ordering {
-    let a = BStr::new(a.as_encoded_bytes());
-    let b = BStr::new(b.as_encoded_bytes());
+    plain_name_cmp_bytes(a.as_encoded_bytes(), b.as_encoded_bytes())
+}
+
+#[inline]
+fn plain_name_cmp_bytes(a: &[u8], b: &[u8]) -> Ordering {
+    let a = BStr::new(a);
+    let b = BStr::new(b);
     cmp_ignore_ascii_case(a, b).then_with(|| a.cmp(b))
 }
 
@@ -198,11 +226,12 @@ fn cmp_ignore_ascii_case(a: &[u8], b: &[u8]) -> Ordering {
 }
 
 /// Name order used for `SortBy::Name` and as the stable tiebreak of every key.
-fn name_key_cmp<E: SortKey>(a: &E, b: &E, natural: bool) -> Ordering {
+#[inline]
+fn name_bytes_cmp(a: &[u8], b: &[u8], natural: bool) -> Ordering {
     if natural {
-        name_cmp(a.name(), b.name())
+        name_cmp_bytes(a, b)
     } else {
-        plain_name_cmp(a.name(), b.name())
+        plain_name_cmp_bytes(a, b)
     }
 }
 
@@ -222,10 +251,12 @@ fn digit_run(bytes: &[u8]) -> (&[u8], usize) {
 
 /// Stable order of entry ids for `spec`. Pure: the caller runs it off the UI thread.
 pub fn sort_order(entries: &[FileEntry], spec: SortSpec) -> Vec<EntryId> {
-    sort_indices(entries, spec)
-        .into_iter()
-        .map(|index| entries[index].id)
-        .collect()
+    sort_indices(entries.len(), |a, b| {
+        compare_entries(&entries[a], &entries[b], spec)
+    })
+    .into_iter()
+    .map(|index| entries[index].id)
+    .collect()
 }
 
 /// [`sort_order`] with generation/cancellation checks around the sort.
@@ -235,31 +266,33 @@ pub fn sort_order_checked(
     spec: SortSpec,
     task: &Task,
 ) -> Option<Vec<EntryId>> {
-    sort_keys_checked(entries, spec, task)
-}
-
-/// Like [`sort_order_checked`], but operates on compact [`SortEntry`] keys.
-pub fn sort_entries_checked(
-    entries: &[SortEntry],
-    spec: SortSpec,
-    task: &Task,
-) -> Option<Vec<EntryId>> {
-    sort_keys_checked(entries, spec, task)
-}
-
-fn sort_keys_checked<E: SortKey>(
-    entries: &[E],
-    spec: SortSpec,
-    task: &Task,
-) -> Option<Vec<EntryId>> {
     if !task.is_current() {
         return None;
     }
-    let order = sort_indices(entries, spec);
+    let order = sort_indices(entries.len(), |a, b| {
+        compare_entries(&entries[a], &entries[b], spec)
+    });
     if !task.is_current() {
         return None;
     }
-    Some(order.into_iter().map(|index| entries[index].id()).collect())
+    Some(order.into_iter().map(|index| entries[index].id).collect())
+}
+
+/// Like [`sort_order_checked`], but operates on a compact arena-backed [`SortTable`].
+pub fn sort_table_checked(table: &SortTable, spec: SortSpec, task: &Task) -> Option<Vec<EntryId>> {
+    if !task.is_current() {
+        return None;
+    }
+    let order = sort_indices(table.rows.len(), |a, b| compare_rows(table, a, b, spec));
+    if !task.is_current() {
+        return None;
+    }
+    Some(
+        order
+            .into_iter()
+            .map(|index| table.rows[index].id)
+            .collect(),
+    )
 }
 
 /// Stable sorted indices for `spec`.
@@ -267,25 +300,25 @@ fn sort_keys_checked<E: SortKey>(
 /// One pass instead of "sort by name, then stable-sort by key": the key comparator falls
 /// back to name order, which is exactly the result of the two-pass stable sort, with half
 /// the comparisons. Entries with pending metadata sort last in both directions.
-fn sort_indices<E: SortKey>(entries: &[E], spec: SortSpec) -> Vec<usize> {
-    let len = entries.len();
+fn sort_indices<F>(len: usize, cmp_pair: F) -> Vec<usize>
+where
+    F: Fn(usize, usize) -> Ordering + Sync,
+{
     let mut indices: Vec<usize> = (0..len).collect();
     if len <= 1 {
         return indices;
     }
-    let cmp_entries =
-        |a: &E, b: &E| compare(a, b, spec).then_with(|| name_key_cmp(a, b, spec.natural));
     // NTFS ($I30) and sorted listings frequently arrive already in name order.
     // Checking order first avoids sorting 100k+ entries when nothing needs to move.
     if len >= 4096
-        && cmp_entries(&entries[len - 2], &entries[len - 1]) != Ordering::Greater
-        && cmp_entries(&entries[0], &entries[1]) != Ordering::Greater
+        && cmp_pair(len - 2, len - 1) != Ordering::Greater
+        && cmp_pair(0, 1) != Ordering::Greater
     {
         use rayon::prelude::*;
         let check_sorted = || {
             (0..len - 1)
                 .into_par_iter()
-                .all(|i| cmp_entries(&entries[i], &entries[i + 1]) != Ordering::Greater)
+                .all(|i| cmp_pair(i, i + 1) != Ordering::Greater)
         };
         let already_sorted = if let Some(pool) = crate::batch::pool() {
             pool.install(check_sorted)
@@ -296,7 +329,7 @@ fn sort_indices<E: SortKey>(entries: &[E], spec: SortSpec) -> Vec<usize> {
             return indices;
         }
     }
-    let cmp = |&a: &usize, &b: &usize| cmp_entries(&entries[a], &entries[b]);
+    let cmp = |&a: &usize, &b: &usize| cmp_pair(a, b);
     if len >= 4096 {
         use rayon::prelude::*;
         if let Some(pool) = crate::batch::pool() {
@@ -310,27 +343,76 @@ fn sort_indices<E: SortKey>(entries: &[E], spec: SortSpec) -> Vec<usize> {
     indices
 }
 
-fn compare<E: SortKey>(a: &E, b: &E, spec: SortSpec) -> Ordering {
+fn compare_entries(a: &FileEntry, b: &FileEntry, spec: SortSpec) -> Ordering {
+    let primary = {
+        if spec.dirs_first {
+            let ordering = b.kind.is_dir().cmp(&a.kind.is_dir());
+            if ordering != Ordering::Equal {
+                return ordering;
+            }
+        }
+        match spec.by {
+            SortBy::Name => {
+                let ordering = name_bytes_cmp(
+                    a.name.as_encoded_bytes(),
+                    b.name.as_encoded_bytes(),
+                    spec.natural,
+                );
+                if spec.reverse {
+                    ordering.reverse()
+                } else {
+                    ordering
+                }
+            }
+            SortBy::Size => compare_optional(a.size, b.size, spec.reverse),
+            SortBy::Modified => compare_optional(a.modified, b.modified, spec.reverse),
+            SortBy::Type => compare_optional(
+                a.mime.as_ref().map(|m| m.mime.as_str()),
+                b.mime.as_ref().map(|m| m.mime.as_str()),
+                spec.reverse,
+            ),
+        }
+    };
+    primary.then_with(|| {
+        name_bytes_cmp(
+            a.name.as_encoded_bytes(),
+            b.name.as_encoded_bytes(),
+            spec.natural,
+        )
+    })
+}
+
+fn compare_rows(table: &SortTable, ia: usize, ib: usize, spec: SortSpec) -> Ordering {
+    let a = &table.rows[ia];
+    let b = &table.rows[ib];
     if spec.dirs_first {
-        // Directories first, regardless of direction.
-        let ordering = b.kind().is_dir().cmp(&a.kind().is_dir());
+        let ordering = b.kind.is_dir().cmp(&a.kind.is_dir());
         if ordering != Ordering::Equal {
             return ordering;
         }
     }
-    match spec.by {
+    let primary = match spec.by {
         SortBy::Name => {
-            let ordering = name_key_cmp(a, b, spec.natural);
+            let ordering = name_bytes_cmp(table.name_bytes(a), table.name_bytes(b), spec.natural);
             if spec.reverse {
                 ordering.reverse()
             } else {
                 ordering
             }
         }
-        SortBy::Size => compare_optional(a.size(), b.size(), spec.reverse),
-        SortBy::Modified => compare_optional(a.modified(), b.modified(), spec.reverse),
-        SortBy::Type => compare_optional(a.mime(), b.mime(), spec.reverse),
-    }
+        SortBy::Size => compare_optional(
+            a.has_size.then_some(a.size_val),
+            b.has_size.then_some(b.size_val),
+            spec.reverse,
+        ),
+        SortBy::Modified => compare_optional(
+            (a.modified_ns != NO_TIME_NS).then_some(a.modified_ns),
+            (b.modified_ns != NO_TIME_NS).then_some(b.modified_ns),
+            spec.reverse,
+        ),
+        SortBy::Type => compare_optional(table.mime_str(a), table.mime_str(b), spec.reverse),
+    };
+    primary.then_with(|| name_bytes_cmp(table.name_bytes(a), table.name_bytes(b), spec.natural))
 }
 
 /// `None` (pending metadata) always sorts last, in both directions; the stable name

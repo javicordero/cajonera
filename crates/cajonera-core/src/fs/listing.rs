@@ -244,14 +244,15 @@ fn stream_directory_windows(
         parent_prefix.push("\\");
     }
 
-    // Fast parallel conversion for large directories (>= 4,096 entries):
-    // - Moves `raw.name` out (zero OsString clones)
-    // - Builds exact `entry_batch` / `meta_batch` Vecs in parallel (zero O(N²) drain shifts)
-    // - Uses a per-chunk extension -> MimeInfo cache to avoid repeated mime_guess & interner locks.
+    // Fast wave-streamed parallel conversion for large directories (>= 4,096 entries):
+    // - Processes `raw_entries` in 8,192-entry waves so peak memory stays flat (~3 MiB transient
+    //   instead of materializing all 100k+ FileEntrys simultaneously before streaming).
+    // - Moves `raw.name` out (zero OsString clones) and caches extension -> MimeInfo per chunk.
     if raw_entries.len() >= 4096 {
         let show_hidden = options.show_hidden;
         let fill_metadata = options.fill_metadata;
-        let chunk_size = meta_queue.max(entry_batch).max(2048);
+        const WAVE_SIZE: usize = 8192;
+        let chunk_size = entry_batch.max(1024);
 
         struct ChunkOut {
             entry_batches: Vec<Vec<FileEntry>>,
@@ -262,158 +263,166 @@ fn stream_directory_windows(
             filtered: bool,
         }
 
-        let mut chunks: Vec<ChunkOut> = raw_entries
-            .par_chunks_mut(chunk_size)
-            .map(|slice| {
-                let mut entry_batches: Vec<Vec<FileEntry>> =
-                    Vec::with_capacity(slice.len().div_ceil(entry_batch));
-                let mut cur_entries = Vec::with_capacity(entry_batch.min(slice.len()));
-                let mut count = 0usize;
-                let mut dirs = 0u64;
-                let mut files = 0u64;
-                let mut bytes = 0u64;
-                let mut filtered = false;
-                let mut last_ext: Option<OsString> = None;
-                let mut last_mime: Option<crate::model::MimeInfo> = None;
-
-                for raw in slice.iter_mut() {
-                    let hidden = is_hidden_name(&raw.name) || raw.is_hidden();
-                    if hidden && !show_hidden {
-                        filtered = true;
-                        continue;
-                    }
-                    let id = count as EntryId; // rebased after parallel pass
-                    count += 1;
-                    let is_symlink = raw.is_reparse()
-                        && (raw.reparse_tag == IO_REPARSE_TAG_SYMLINK
-                            || raw.reparse_tag == IO_REPARSE_TAG_MOUNT_POINT);
-                    let kind = if is_symlink {
-                        EntryKind::Symlink
-                    } else if raw.is_dir() {
-                        dirs += 1;
-                        EntryKind::Dir
-                    } else {
-                        files += 1;
-                        EntryKind::File
-                    };
-                    let name = std::mem::take(&mut raw.name);
-                    let mut full = OsString::with_capacity(parent_prefix.len() + name.len());
-                    full.push(&parent_prefix);
-                    full.push(&name);
-                    let entry_path = std::path::PathBuf::from(full);
-
-                    let (readonly, size, modified, mime, meta) = if fill_metadata {
-                        let size = (kind == EntryKind::File).then_some(raw.size);
-                        if let Some(b) = size {
-                            bytes += b;
-                        }
-                        let modified = (raw.mtime_100ns >= UNIX_EPOCH_TICKS).then(|| {
-                            let since = raw.mtime_100ns - UNIX_EPOCH_TICKS;
-                            std::time::UNIX_EPOCH
-                                + std::time::Duration::new(
-                                    since / 10_000_000,
-                                    ((since % 10_000_000) * 100) as u32,
-                                )
-                        });
-                        let mime = if kind == EntryKind::File {
-                            let ext = Path::new(&name).extension();
-                            let cacheable = ext.and_then(|e| e.to_str()).is_none_or(|s| {
-                                !s.eq_ignore_ascii_case("ts")
-                                    && !s.eq_ignore_ascii_case("mts")
-                                    && !s.eq_ignore_ascii_case("cts")
-                                    && !s.eq_ignore_ascii_case("key")
-                            });
-                            if cacheable && ext == last_ext.as_deref() {
-                                last_mime.clone()
-                            } else {
-                                let m = super::metadata::sized_mime(&entry_path, kind, raw.size);
-                                if cacheable {
-                                    last_ext = ext.map(ToOwned::to_owned);
-                                    last_mime = m.clone();
-                                }
-                                m
-                            }
-                        } else {
-                            super::metadata::sized_mime(&entry_path, kind, raw.size)
-                        };
-                        (raw.is_readonly(), size, modified, mime, MetaState::Ready)
-                    } else {
-                        (false, None, None, None, MetaState::Pending)
-                    };
-
-                    cur_entries.push(FileEntry {
-                        id,
-                        path: entry_path,
-                        name,
-                        kind,
-                        hidden,
-                        readonly,
-                        size,
-                        modified,
-                        mime,
-                        icon: crate::model::SharedStr::default(),
-                        meta,
-                    });
-                    if cur_entries.len() >= entry_batch {
-                        entry_batches.push(std::mem::replace(
-                            &mut cur_entries,
-                            Vec::with_capacity(entry_batch),
-                        ));
-                    }
-                }
-
-                if !cur_entries.is_empty() {
-                    entry_batches.push(cur_entries);
-                }
-
-                ChunkOut {
-                    entry_batches,
-                    count,
-                    dirs,
-                    files,
-                    bytes,
-                    filtered,
-                }
-            })
-            .collect();
-        // Release raw directory entries immediately so they do not coexist with UI copies.
-        drop(raw_entries);
-
-        // Prefix-sum base IDs per chunk and rebase in parallel.
-        let mut base_ids = Vec::with_capacity(chunks.len());
         let mut running = 0u64;
         let mut any_filtered = false;
-        for c in &chunks {
-            base_ids.push(running as EntryId);
-            running += c.count as u64;
-            any_filtered |= c.filtered;
-            outcome.stats.entries += c.count as u64;
-            outcome.stats.dirs += c.dirs;
-            outcome.stats.files += c.files;
-            outcome.stats.bytes += c.bytes;
-        }
-        chunks
-            .par_iter_mut()
-            .zip(base_ids.par_iter())
-            .for_each(|(c, &base)| {
-                if base == 0 {
-                    return;
-                }
-                for batch in &mut c.entry_batches {
-                    for e in batch {
-                        e.id += base;
-                    }
-                }
-            });
 
-        for c in chunks {
-            for batch in c.entry_batches {
-                if !task.is_current() || !sink(ListingEvent::Entries(batch)) {
-                    outcome.cancelled = true;
-                    return Ok(outcome);
+        for wave in raw_entries.chunks_mut(WAVE_SIZE) {
+            if !task.is_current() {
+                outcome.cancelled = true;
+                return Ok(outcome);
+            }
+
+            let mut chunks: Vec<ChunkOut> = wave
+                .par_chunks_mut(chunk_size)
+                .map(|slice| {
+                    let mut entry_batches: Vec<Vec<FileEntry>> =
+                        Vec::with_capacity(slice.len().div_ceil(entry_batch));
+                    let mut cur_entries = Vec::with_capacity(entry_batch.min(slice.len()));
+                    let mut count = 0usize;
+                    let mut dirs = 0u64;
+                    let mut files = 0u64;
+                    let mut bytes = 0u64;
+                    let mut filtered = false;
+                    let mut last_ext: Option<OsString> = None;
+                    let mut last_mime: Option<crate::model::MimeInfo> = None;
+
+                    for raw in slice.iter_mut() {
+                        let hidden = is_hidden_name(&raw.name) || raw.is_hidden();
+                        if hidden && !show_hidden {
+                            filtered = true;
+                            continue;
+                        }
+                        let id = count as EntryId; // rebased after parallel pass
+                        count += 1;
+                        let is_symlink = raw.is_reparse()
+                            && (raw.reparse_tag == IO_REPARSE_TAG_SYMLINK
+                                || raw.reparse_tag == IO_REPARSE_TAG_MOUNT_POINT);
+                        let kind = if is_symlink {
+                            EntryKind::Symlink
+                        } else if raw.is_dir() {
+                            dirs += 1;
+                            EntryKind::Dir
+                        } else {
+                            files += 1;
+                            EntryKind::File
+                        };
+                        let name = std::mem::take(&mut raw.name);
+                        let mut full = OsString::with_capacity(parent_prefix.len() + name.len());
+                        full.push(&parent_prefix);
+                        full.push(&name);
+                        let entry_path = std::path::PathBuf::from(full);
+
+                        let (readonly, size, modified, mime, meta) = if fill_metadata {
+                            let size = (kind == EntryKind::File).then_some(raw.size);
+                            if let Some(b) = size {
+                                bytes += b;
+                            }
+                            let modified = (raw.mtime_100ns >= UNIX_EPOCH_TICKS).then(|| {
+                                let since = raw.mtime_100ns - UNIX_EPOCH_TICKS;
+                                std::time::UNIX_EPOCH
+                                    + std::time::Duration::new(
+                                        since / 10_000_000,
+                                        ((since % 10_000_000) * 100) as u32,
+                                    )
+                            });
+                            let mime = if kind == EntryKind::File {
+                                let ext = Path::new(&name).extension();
+                                let cacheable = ext.and_then(|e| e.to_str()).is_none_or(|s| {
+                                    !s.eq_ignore_ascii_case("ts")
+                                        && !s.eq_ignore_ascii_case("mts")
+                                        && !s.eq_ignore_ascii_case("cts")
+                                        && !s.eq_ignore_ascii_case("key")
+                                });
+                                if cacheable && ext == last_ext.as_deref() {
+                                    last_mime.clone()
+                                } else {
+                                    let m =
+                                        super::metadata::sized_mime(&entry_path, kind, raw.size);
+                                    if cacheable {
+                                        last_ext = ext.map(ToOwned::to_owned);
+                                        last_mime = m.clone();
+                                    }
+                                    m
+                                }
+                            } else {
+                                super::metadata::sized_mime(&entry_path, kind, raw.size)
+                            };
+                            (raw.is_readonly(), size, modified, mime, MetaState::Ready)
+                        } else {
+                            (false, None, None, None, MetaState::Pending)
+                        };
+
+                        cur_entries.push(FileEntry {
+                            id,
+                            path: entry_path,
+                            name,
+                            kind,
+                            hidden,
+                            readonly,
+                            size,
+                            modified,
+                            mime,
+                            icon: crate::model::SharedStr::default(),
+                            meta,
+                        });
+                        if cur_entries.len() >= entry_batch {
+                            entry_batches.push(std::mem::replace(
+                                &mut cur_entries,
+                                Vec::with_capacity(entry_batch),
+                            ));
+                        }
+                    }
+
+                    if !cur_entries.is_empty() {
+                        entry_batches.push(cur_entries);
+                    }
+
+                    ChunkOut {
+                        entry_batches,
+                        count,
+                        dirs,
+                        files,
+                        bytes,
+                        filtered,
+                    }
+                })
+                .collect();
+
+            // Prefix-sum base IDs for this wave and rebase in parallel.
+            let mut base_ids = Vec::with_capacity(chunks.len());
+            for c in &chunks {
+                base_ids.push(running as EntryId);
+                running += c.count as u64;
+                any_filtered |= c.filtered;
+                outcome.stats.entries += c.count as u64;
+                outcome.stats.dirs += c.dirs;
+                outcome.stats.files += c.files;
+                outcome.stats.bytes += c.bytes;
+            }
+            chunks
+                .par_iter_mut()
+                .zip(base_ids.par_iter())
+                .for_each(|(c, &base)| {
+                    if base == 0 {
+                        return;
+                    }
+                    for batch in &mut c.entry_batches {
+                        for e in batch {
+                            e.id += base;
+                        }
+                    }
+                });
+
+            for c in chunks {
+                for batch in c.entry_batches {
+                    if !task.is_current() || !sink(ListingEvent::Entries(batch)) {
+                        outcome.cancelled = true;
+                        return Ok(outcome);
+                    }
                 }
             }
         }
+        drop(raw_entries);
 
         outcome.stats.complete_bytes = !any_filtered
             && options.fill_metadata

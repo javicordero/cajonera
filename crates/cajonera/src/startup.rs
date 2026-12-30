@@ -8,6 +8,8 @@ use cajonera_core::{
     session::{self, RestoreOutcome, SessionRestoreMode},
 };
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::thread::JoinHandle;
 
 pub struct Launch {
     pub core: Option<CoreHandle>,
@@ -40,6 +42,53 @@ pub(crate) enum SessionStart {
     Restore(Box<cajonera_core::WindowSnapshot>),
 }
 
+struct Prefetched {
+    options: cajonera_core::Config,
+    home: PathBuf,
+    paths: Option<Paths>,
+    config: Option<ConfigFile>,
+    recovery: Option<JournalRecovery>,
+    restored: bool,
+    outcome: RestoreOutcome,
+    devices: bool,
+    windows: Vec<cajonera_core::WindowSnapshot>,
+    notices: Vec<String>,
+    places: crate::views::sidebar::SidebarView,
+    bookmarks: cajonera_core::bookmarks::BookmarkLibrary,
+    tags: cajonera_core::tags::TagLibrary,
+    recents: cajonera_core::tags::RecentFolders,
+    folder_views: cajonera_core::folder_views::LoadedFolderViews,
+    recent_files: cajonera_core::tags::RecentFiles,
+    recent_actions: cajonera_core::config::RecentActions,
+    custom_actions: cajonera_core::custom_actions::ActionLibrary,
+    kdeconnect_available: bool,
+    picker: Option<crate::picker::ResolvedInitial>,
+}
+
+static PREFETCH: OnceLock<Mutex<Option<JoinHandle<Prefetched>>>> = OnceLock::new();
+
+/// Starts loading config, session, stores and sidebar on a background thread
+/// before Rune initializes the window, so `on_ready` receives a ready launch.
+pub fn prefetch(args: impl IntoIterator<Item = std::ffi::OsString>) {
+    let requested = requested_folder_from_args(args);
+    let slot = PREFETCH.get_or_init(|| Mutex::new(None));
+    if let Ok(handle) = std::thread::Builder::new()
+        .name("cajonera-prefetch".into())
+        .spawn(move || load_prefetched(None, None, requested, None, None))
+    {
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+    }
+}
+
+fn take_prefetched() -> Option<Prefetched> {
+    let handle = PREFETCH
+        .get()?
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()?;
+    handle.join().ok()
+}
+
 fn load(
     home: Option<PathBuf>,
     paths: Option<Paths>,
@@ -48,6 +97,46 @@ fn load(
     initial: Option<SessionStart>,
     picker: Option<crate::picker::PickerRequest>,
 ) -> Result<Launch, String> {
+    let pre = if home.is_none() && paths.is_none() && initial.is_none() && picker.is_none() {
+        take_prefetched().unwrap_or_else(|| load_prefetched(None, None, requested, None, None))
+    } else {
+        load_prefetched(home, paths, requested, initial, picker)
+    };
+    let core = wake
+        .map(|w| CoreHandle::start(pre.options, std::sync::Arc::new(crate::app::RuneWake(w))))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    Ok(Launch {
+        core,
+        home: pre.home,
+        paths: pre.paths,
+        config: pre.config,
+        recovery: pre.recovery,
+        restored: pre.restored,
+        outcome: pre.outcome,
+        devices: pre.devices,
+        windows: pre.windows,
+        notices: pre.notices,
+        places: pre.places,
+        bookmarks: pre.bookmarks,
+        tags: pre.tags,
+        recents: pre.recents,
+        folder_views: pre.folder_views,
+        recent_files: pre.recent_files,
+        recent_actions: pre.recent_actions,
+        custom_actions: pre.custom_actions,
+        kdeconnect_available: pre.kdeconnect_available,
+        picker: pre.picker,
+    })
+}
+
+fn load_prefetched(
+    home: Option<PathBuf>,
+    paths: Option<Paths>,
+    requested: Option<PathBuf>,
+    initial: Option<SessionStart>,
+    picker: Option<crate::picker::PickerRequest>,
+) -> Prefetched {
     let home = home
         .or_else(home_dir)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
@@ -193,12 +282,8 @@ fn load(
     }
     let places = crate::views::shell::discover_sidebar();
     let kdeconnect_available = cajonera_core::kdeconnect::available();
-    let core = wake
-        .map(|w| CoreHandle::start(options, std::sync::Arc::new(crate::app::RuneWake(w))))
-        .transpose()
-        .map_err(|e| e.to_string())?;
-    Ok(Launch {
-        core,
+    Prefetched {
+        options,
         home,
         paths,
         config,
@@ -218,7 +303,7 @@ fn load(
         custom_actions,
         kdeconnect_available,
         picker: picker_start,
-    })
+    }
 }
 
 /// The configuration problems worth a toast. The rest only go to the log.

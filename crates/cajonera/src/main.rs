@@ -67,6 +67,9 @@ fn main() {
         }
         picker_app(request).run();
     } else {
+        // Start loading config, session and sidebar on a background thread while
+        // Rune creates the window and paints the first frame.
+        startup::prefetch(std::env::args_os());
         let window = geometry::saved_for_first_window();
         let mut app = explorer_app(true).with_state(state::AppState {
             window_memory: geometry::WindowMemory::restored(window),

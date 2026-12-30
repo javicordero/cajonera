@@ -22,6 +22,6 @@ pub use listing::{
 };
 pub use metadata::{MetaBatch, MetaRef, extension_mime, fill_batch, fill_entry, fill_metadata};
 pub use sort::{
-    SortEntry, name_cmp, natural_cmp_ci, sort_entries_checked, sort_order, sort_order_checked,
+    SortTable, name_cmp, natural_cmp_ci, sort_order, sort_order_checked, sort_table_checked,
 };
 pub use stats::stats_of;

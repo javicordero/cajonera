@@ -49,7 +49,7 @@ pub enum MimeSource {
 }
 
 /// Bounded string interner for high-repetition metadata strings (MIME types,
-/// freedesktop icon names) shared across thousands of [`FileEntry`] and `SortEntry`
+/// freedesktop icon names) shared across thousands of [`FileEntry`] and `SortTable`
 /// records.
 pub fn intern_str(s: &str) -> Arc<str> {
     const MAX_INTERNED: usize = 4096;
