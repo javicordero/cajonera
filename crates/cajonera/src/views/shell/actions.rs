@@ -59,6 +59,8 @@ pub(super) struct Context {
     pub(super) trash_items: usize,
     pub(super) trash_selected: bool,
     pub(super) trash_loading: bool,
+    /// The tag panel can open on the selection.
+    pub(super) taggable: bool,
     /// The window and its panes, for the actions that do not need a folder.
     pub(super) window: Window,
 }
@@ -138,6 +140,7 @@ impl Context {
         let Some(files) = s.files.get(&pane_id) else {
             return context;
         };
+        context.taggable = super::tag_panel::ready(s);
         let summary = files.summary();
         let single = summary
             .single
@@ -195,6 +198,8 @@ enum When {
     /// The folder is not empty.
     Entries,
     Selection,
+    /// A selection that takes tags.
+    Taggable,
     SingleFile,
     SingleFolder,
     /// A selection, on a system with a share sheet.
@@ -421,6 +426,7 @@ impl Action {
             When::Folder => true,
             When::Entries => context.entries > 0,
             When::Selection => selection,
+            When::Taggable => context.taggable,
             When::SingleFile => context.single_file,
             When::SingleFolder => context.single_folder,
             When::Shareable => cfg!(windows) && selection,
@@ -829,6 +835,7 @@ static WINDOW_ACTIONS: &[Action] = {
         Action::bound(SA::Search, &icons::SEARCH, When::Folder),
         Action::bound(SA::SearchRecursive, &icons::SEARCH, When::Folder),
         Action::bound(SA::QuickOpen, &icons::SEARCH, When::Always),
+        Action::bound(SA::TagPanel, &icons::TAG, When::Taggable),
         Action::bound(SA::Undo, &icons::UNDO, When::Undo),
         Action::bound(SA::Redo, &icons::REDO, When::Redo),
         Action::bound(SA::UndoHistory, &icons::CLOCK, When::Always),

@@ -326,3 +326,33 @@ fn assistive_technology_gets_named_checkboxes_with_a_mixed_state() {
         assert_eq!(dialogs, 1);
     });
 }
+
+/// `Ctrl+Shift+T`, or `⌘⇧T` on macOS.
+fn chord(rt: &mut Runtime<AppState>) {
+    let mods = Mods::CMD | Mods::SHIFT;
+    let key = Key::Command('t');
+    rt.key(KeyEvent { key, mods });
+    let _ = rt.frame(0.0);
+    let _ = rt.frame(0.0);
+}
+
+#[test]
+fn the_shortcut_opens_and_closes_the_panel_or_says_why_it_cannot() {
+    on_big_stack(|| {
+        let mut rt = runtime(state(&["a.txt"]));
+        chord(&mut rt);
+        assert!(rt.state.tags.panel.open);
+        assert_eq!(rt.presented_focus_key(), Some(FIELD));
+        chord(&mut rt);
+        assert!(!rt.state.tags.panel.open);
+        assert_eq!(rt.presented_focus_key(), Some("files/details"));
+        assert!(rt.state.shell.overlays.toasts.is_empty());
+
+        let mut rt = runtime(state(&[]));
+        chord(&mut rt);
+        assert!(!rt.state.tags.panel.open);
+        let toasts = &rt.state.shell.overlays.toasts;
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].message, t("tags.panel.no_selection"));
+    });
+}

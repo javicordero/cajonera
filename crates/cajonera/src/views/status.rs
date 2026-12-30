@@ -76,6 +76,8 @@ pub struct StatusView {
     pub folder_view: Option<crate::folder_views::Hint>,
     /// The button that tags the selection.
     pub tags: super::shell::tag_panel::TagButton,
+    /// The shortcut that does the same.
+    pub tags_shortcut: String,
     /// Narrow window: no center slot, no clipboard.
     pub narrow: bool,
 }
@@ -111,6 +113,7 @@ impl StatusView {
             message: None,
             folder_view: None,
             tags: Default::default(),
+            tags_shortcut: String::new(),
             narrow: false,
         }
     }
@@ -279,7 +282,7 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
                 },
             )),
     );
-    if let Some(button) = super::shell::tag_panel::button(m.tags, appearance) {
+    if let Some(button) = super::shell::tag_panel::button(m.tags, &m.tags_shortcut, appearance) {
         right = right.child(button);
     }
 

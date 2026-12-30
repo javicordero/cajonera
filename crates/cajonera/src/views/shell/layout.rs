@@ -186,6 +186,9 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
     }
     status.recovered_tasks = s.recovered_operations().len() as u32;
     status.tags = tag_panel::button_state(s);
+    status.tags_shortcut = s
+        .keymap
+        .display(cajonera_core::config::ShortcutAction::TagPanel);
     root = root.child(rune::memo(
         "status-bar",
         (&status, appearance, custom, locale),
