@@ -522,6 +522,15 @@ pub struct TypeToken {
 }
 
 impl TypeToken {
+    pub(crate) fn fit(self, height: f32) -> Self {
+        let scale = (height / self.line_height).min(1.);
+        Self {
+            size: self.size * scale,
+            line_height: self.line_height * scale,
+            ..self
+        }
+    }
+
     const fn new(size: f32, line_height: f32, weight: u16) -> Self {
         Self {
             size,

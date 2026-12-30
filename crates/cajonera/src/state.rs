@@ -633,6 +633,7 @@ pub struct AppState {
     pub paths: Option<Paths>,
     /// Loaded configuration (deferred to the first poll).
     pub config: Option<ConfigFile>,
+    pub(crate) sizing: crate::views::sizing::State,
     /// Home directory used by the path bar and session restore.
     pub home: Option<PathBuf>,
     /// Tabs and panes; the shell is projected from it.
@@ -1208,13 +1209,6 @@ impl AppState {
             }
             files
         })
-    }
-
-    pub fn set_file_density(&mut self, density: cajonera_core::config::FileDensity) {
-        self.file_density = density.into();
-        for pane in self.files.values_mut() {
-            pane.files_mut().density = self.file_density;
-        }
     }
 
     /// Set the normal icon size (0 leaves the view default). It reaches every mounted view
@@ -3192,7 +3186,7 @@ impl AppState {
     ///
     /// For settings remembered as part of another action, which goes on either way. The
     /// change stays in memory, so the next save that works includes it.
-    fn save_config(&mut self) {
+    pub(crate) fn save_config(&mut self) {
         if let Some(Err(error)) = self.config.as_mut().map(ConfigFile::save) {
             self.push_toast(ToastLevel::Error, error.to_string());
         }

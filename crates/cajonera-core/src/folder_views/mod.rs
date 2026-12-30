@@ -37,6 +37,9 @@ pub struct FolderLook {
     pub sort: SortSpec,
     /// Icon side in points, for the Icons view.
     pub icon_size: u16,
+    /// Details and list row heights, grid and photo gaps in logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<[u8; 4]>,
     pub group_by_kind: bool,
 }
 

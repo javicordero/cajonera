@@ -205,8 +205,26 @@ impl Room {
         }
     }
 }
+fn toolbar_button(
+    appearance: theme::Appearance,
+    g: &'static rune::Icon,
+    help: Option<String>,
+    enabled: bool,
+    toggled: bool,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    super::sized_icon_button(
+        appearance,
+        g,
+        help,
+        enabled,
+        toggled,
+        super::sizing::px(super::sizing::ToolIcon, 18.),
+        on_press,
+    )
+}
 
-/// One pane's toolbar, 44px tall (design §3.3).
+/// One pane's toolbar with the current appearance settings.
 pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let bar_key = if !m.split_active {
@@ -217,13 +235,19 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
     let mut bar = row()
         .key(bar_key)
         .w_full()
-        .h(metrics::TOOLBAR)
-        .px(8.0)
-        .gap(if m.first_pane && !m.narrow {
-            2.
-        } else {
-            metrics::TOOLBAR_GAP
+        .h(super::sizing::px(super::sizing::Tools, metrics::TOOLBAR))
+        .on_secondary_press(|s: &mut AppState, _, tx| {
+            super::sizing::open(s, tx, super::sizing::Tools)
         })
+        .px(8.0)
+        .gap(super::sizing::px(
+            super::sizing::Buttons,
+            if m.first_pane && !m.narrow {
+                2.
+            } else {
+                metrics::TOOLBAR_GAP
+            },
+        ))
         .center_y()
         .fill(crate::theme::window_fill(p.bg).ink())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.border_subtle.ink())
@@ -231,7 +255,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
 
     if m.first_pane {
         bar = bar.child(
-            super::icon_button(
+            toolbar_button(
                 appearance,
                 &icons::SIDEBAR,
                 Some(t("nav.sidebar.toggle")),
@@ -247,7 +271,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
     // place and the breadcrumb and navigation actions remain visible.
     bar = bar
         .child(
-            super::icon_button(
+            toolbar_button(
                 appearance,
                 &icons::ARROW_LEFT,
                 Some(t("nav.back")),
@@ -258,7 +282,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
             .key("toolbar/back"),
         )
         .child(
-            super::icon_button(
+            toolbar_button(
                 appearance,
                 &icons::ARROW_RIGHT,
                 Some(t("nav.forward")),
@@ -269,7 +293,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
             .key("toolbar/forward"),
         )
         .child(
-            super::icon_button(
+            toolbar_button(
                 appearance,
                 &icons::ARROW_UP,
                 Some(t("nav.up")),
@@ -280,7 +304,7 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
             .key("toolbar/up"),
         )
         .child(
-            super::icon_button(
+            toolbar_button(
                 appearance,
                 &icons::RELOAD,
                 Some(t("nav.reload")),
@@ -368,9 +392,13 @@ pub(super) fn trailing_controls(
     } else {
         32.0
     };
-    let icon_px = if compact { 16.0 } else { 17.0 };
+    let icon_px =
+        super::sizing::px(super::sizing::ToolIcon, if compact { 16.0 } else { 17.0 }).min(btn_size);
     let mut controls = row()
-        .gap(if compact { 2.0 } else { metrics::TOOLBAR_GAP })
+        .gap(super::sizing::px(
+            super::sizing::Buttons,
+            if compact { 2. } else { metrics::TOOLBAR_GAP },
+        ))
         .center_y();
 
     // The home page is not a listing: nothing to switch.
@@ -379,7 +407,7 @@ pub(super) fn trailing_controls(
         controls = controls.child(view_switcher(m, appearance));
         let can_group = m.view == ViewMode::Icons;
         controls = controls.child(
-            super::icon_button(
+            toolbar_button(
                 appearance,
                 &icons::GROUP_BY_KIND,
                 Some(t("view.group_by_kind")),
@@ -406,7 +434,7 @@ pub(super) fn trailing_controls(
     if m.show_split && !m.narrow && (m.split_active || room != Room::Minimal) {
         let pane_id = m.pane_id;
         controls = controls.child(
-            super::icon_button(
+            toolbar_button(
                 appearance,
                 default_layout_icon(m.default_layout_action),
                 None,
@@ -440,7 +468,7 @@ pub(super) fn trailing_controls(
 
     if m.first_pane && !m.narrow && room != Room::Minimal {
         controls = controls.child(
-            super::icon_button(
+            toolbar_button(
                 appearance,
                 &rune_settings::GEAR,
                 Some(t("app.settings")),
@@ -717,7 +745,11 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
         .cursor(rune::Cursor::Pointer)
         .focus_ring(1.0, 0.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, _: &mut Tx| s.set_view_mode(mode))
-        .child(super::glyph(mode.icon(), 16.0, fg.ink()));
+        .child(super::glyph(
+            mode.icon(),
+            super::sizing::px(super::sizing::ToolIcon, 16.).min(24.),
+            fg.ink(),
+        ));
     button
         .hover_delays(std::time::Duration::from_millis(260), PICKER_GRACE)
         .on_hover_change(move |s: &mut AppState, inside, _| {
@@ -731,7 +763,6 @@ fn view_segment(mode: ViewMode, current: ViewMode, appearance: theme::Appearance
 }
 
 const PICKER_GRACE: std::time::Duration = std::time::Duration::from_millis(170);
-const GRID_SIZES: [(&str, u16); 5] = [("XS", 48), ("S", 64), ("M", 80), ("L", 96), ("XL", 128)];
 
 #[derive(Default)]
 pub struct ViewHover {
@@ -793,7 +824,6 @@ impl LayoutsHover {
 }
 
 pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appearance) -> El {
-    use cajonera_core::config::FileDensity;
     let p = appearance.palette();
     let choice = |selected: bool| {
         let button = row()
@@ -815,7 +845,7 @@ pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appea
     };
     let mut picker = rune::col()
         .key("toolbar/view-options")
-        .w(182.0)
+        .w(258.0)
         .padding(7.0)
         .gap(2.0)
         .radius(theme::RADIUS_LG)
@@ -842,39 +872,7 @@ pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appea
                 .center_y()
                 .child(txt(t(mode.label_key()), TYPE_MICRO, p.text_muted.ink()).truncate()),
         );
-    if mode == ViewMode::Icons {
-        let size = crate::folder_views::icon_size(s);
-        let nearest = GRID_SIZES
-            .iter()
-            .min_by_key(|(_, px)| px.abs_diff(size))
-            .map(|(_, px)| *px);
-        let sizes = row()
-            .key("toolbar/grid-sizes")
-            .w_full()
-            .gap(2.0)
-            .role("group")
-            .label(t("settings.icon_size"))
-            .children(GRID_SIZES.into_iter().map(|(label, px)| {
-                let selected = nearest == Some(px);
-                let ink = if selected { p.accent } else { p.text_primary };
-                choice(selected)
-                    .w(0.0)
-                    .grow(1.0)
-                    .justify_center()
-                    .key(format!("toolbar/grid-size/{label}"))
-                    .label(format!("{label} · {px} px"))
-                    .help(format!("{px} px"))
-                    .child(txt(label.to_owned(), theme::TYPE_SMALL_MEDIUM, ink.ink()))
-                    .on_press(move |s: &mut AppState| {
-                        s.view_hover = ViewHover::default();
-                        crate::folder_views::pick_icon_size(s, px);
-                        s.set_view_mode(mode);
-                    })
-            }));
-        picker = picker
-            .child(sizes)
-            .child(el().w_full().h(1.0).my(4.0).fill(p.border_subtle.ink()));
-    }
+    picker = picker.child(super::sizing::picker(s, mode));
     if crate::folder_views::available(s) {
         use crate::folder_views::{self, FolderViewCmd};
         let current = s.workspace.active_pane().map(|pane| pane.view);
@@ -882,6 +880,7 @@ pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appea
         let ink = if saved { p.accent } else { p.text_secondary };
         let label = t("folder_view.remember_here");
         picker = picker
+            .child(el().w_full().h(1.0).my(4.0).fill(p.border_subtle.ink()))
             .child(
                 choice(saved)
                     .key("toolbar/view-remember")
@@ -900,36 +899,9 @@ pub(super) fn view_picker(s: &AppState, mode: ViewMode, appearance: theme::Appea
                             folder_views::run(s, FolderViewCmd::Save);
                         }
                     }),
-            )
-            .child(el().w_full().h(1.0).my(4.0).fill(p.border_subtle.ink()));
+            );
     }
-    picker.children(FileDensity::ALL.iter().copied().map(|density| {
-        let (key, gap) = match density {
-            FileDensity::Compact => ("sidebar.density.compact", 2.0),
-            FileDensity::Normal => ("sidebar.density.normal", 4.0),
-            FileDensity::Spacious => ("settings.file_density.spacious", 6.0),
-        };
-        let label = t(key);
-        let selected = s.file_density == density.into();
-        let ink = if selected { p.accent } else { p.text_secondary };
-        let sample = rune::col()
-            .gap(gap)
-            .a11y_hidden()
-            .children((0..3).map(|_| el().w(14.0).h(1.5).radius(0.75).fill(ink.ink())));
-        choice(selected)
-            .key(format!("toolbar/density/{}", density.name()))
-            .w_full()
-            .px(8.0)
-            .gap(10.0)
-            .label(label.clone())
-            .child(sample)
-            .child(txt(label, theme::TYPE_SMALL_MEDIUM, ink.ink()).grow(1.0))
-            .on_press(move |s: &mut AppState| {
-                s.view_hover = ViewHover::default();
-                s.set_file_density(density);
-                s.set_view_mode(mode);
-            })
-    }))
+    picker
 }
 
 /// Width of the toolbar overflow menu, in points.
@@ -1173,12 +1145,7 @@ fn overflow_items_max_h(window_height: f32) -> f32 {
     let chrome = OVERFLOW_MENU_PAD * 2.0 + 2.0;
     let margin = 16.0;
     if window_height > 0.0 {
-        (window_height
-            - metrics::TAB_STRIP
-            - metrics::TOOLBAR
-            - metrics::COMMAND_BAR
-            - chrome
-            - margin)
+        (window_height - super::sizing::toolbar_bottom() - metrics::COMMAND_BAR - chrome - margin)
             .max(120.0)
     } else {
         480.0

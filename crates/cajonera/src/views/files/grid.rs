@@ -45,19 +45,19 @@ enum FolderFlapState {
     DropTarget,
 }
 
-/// Icon size in logical points, clamped to the 48-128 range the icon grid supports.
+/// Icon size in logical points, clamped to the 16-128 range the icon grid supports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IconSize(u16);
 
 impl IconSize {
     /// Smallest icon.
-    pub const MIN: u16 = 48;
+    pub const MIN: u16 = 16;
     /// Largest icon.
     pub const MAX: u16 = 128;
     /// Default icon size (design §3.4).
     pub const DEFAULT: u16 = 64;
 
-    /// Clamps `px` into 48..=128.
+    /// Clamps `px` into 16..=128.
     pub fn new(px: u16) -> Self {
         Self(px.clamp(Self::MIN, Self::MAX))
     }
@@ -486,7 +486,7 @@ struct SectionCache {
 /// State the grid view keeps across frames.
 #[derive(Clone, Debug)]
 pub struct GridState {
-    /// Icon size (48-128).
+    /// Icon size (16-128).
     pub icon_size: IconSize,
     hovered_audio: Option<PathBuf>,
     /// Rubber-band state.
@@ -566,19 +566,14 @@ impl GridState {
         self.group_by_kind && self.active_kind.is_none()
     }
 
-    /// Sets the icon size, clamped to 48..=128.
+    /// Sets the icon size, clamped to 16..=128.
     pub fn set_icon_size(&mut self, px: u16) {
         self.icon_size = IconSize::new(px);
     }
 
     /// Cell side in points.
     pub fn cell(&self, density: Density) -> f32 {
-        self.icon_size.cell()
-            + match density {
-                Density::Compact => -6.0,
-                Density::Default => 0.0,
-                Density::Cozy => 14.0,
-            }
+        self.icon_size.cell() - 6. + f32::from(density.values()[2])
     }
 
     /// Columns that fit the measured viewport.
@@ -1401,13 +1396,13 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         .position_in_set(i + 1, count)
         .size(cell, cell)
         .px(4.0)
-        .py(if s.files().density == Density::Compact {
+        .py(if s.files().density.values()[2] < 6 {
             1.0
         } else {
             3.0
         })
         .radius(crate::theme::RADIUS_XL)
-        .gap(if s.files().density == Density::Compact {
+        .gap(if s.files().density.values()[2] < 6 {
             4.0
         } else {
             6.0
@@ -1710,7 +1705,7 @@ mod tests {
 
     #[test]
     fn icon_size_clamps_to_the_supported_range() {
-        assert_eq!(IconSize::new(10).px(), 48.0);
+        assert_eq!(IconSize::new(10).px(), 16.0);
         assert_eq!(IconSize::new(64).px(), 64.0);
         assert_eq!(IconSize::new(500).px(), 128.0);
         assert_eq!(IconSize::new(64).cell(), 108.0);

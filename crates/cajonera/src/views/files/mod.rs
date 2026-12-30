@@ -65,6 +65,8 @@ pub enum Density {
     Default,
     /// Roomy.
     Cozy,
+    /// Details height, list height, grid spacing and photo gap.
+    Custom([u8; 4]),
 }
 
 impl From<cajonera_core::config::FileDensity> for Density {
@@ -79,38 +81,48 @@ impl From<cajonera_core::config::FileDensity> for Density {
 }
 
 impl Density {
+    pub const fn values(self) -> [u8; 4] {
+        match self {
+            Self::Compact => [28, 22, 0, 4],
+            Self::Default => [34, 26, 6, 8],
+            Self::Cozy => [38, 30, 20, 14],
+            Self::Custom(v) => v,
+        }
+    }
+    pub fn custom(mut v: [u8; 4]) -> Self {
+        for (x, (min, max)) in v.iter_mut().zip([(6, 70), (6, 64), (0, 64), (0, 64)]) {
+            *x = (*x).clamp(min, max);
+        }
+        for d in [Self::Compact, Self::Default, Self::Cozy] {
+            if d.values() == v {
+                return d;
+            }
+        }
+        Self::Custom(v)
+    }
     pub const fn photo_gap(self) -> f32 {
-        match self {
-            Self::Compact => 4.0,
-            Self::Default => 8.0,
-            Self::Cozy => 14.0,
-        }
+        self.values()[3] as f32
     }
-
-    /// Details row height (28 / 34 / 38).
     pub const fn details_row(self) -> f32 {
-        match self {
-            Density::Compact => 28.0,
-            Density::Default => 34.0,
-            Density::Cozy => 38.0,
-        }
+        self.values()[0] as f32
     }
-
-    /// List row height (22 / 26 / 30).
     pub const fn list_row(self) -> f32 {
-        match self {
-            Density::Compact => 22.0,
-            Density::Default => 26.0,
-            Density::Cozy => 30.0,
-        }
+        self.values()[1] as f32
     }
-
-    /// Table header height (26 / 30 / 34).
     pub const fn header(self) -> f32 {
         match self {
-            Density::Compact => 26.0,
-            Density::Default => 30.0,
-            Density::Cozy => 34.0,
+            Self::Compact => 26.,
+            Self::Cozy => 34.,
+            Self::Custom(v) => {
+                if v[0] < 30 {
+                    26.
+                } else if v[0] > 36 {
+                    34.
+                } else {
+                    30.
+                }
+            }
+            Self::Default => 30.,
         }
     }
 }

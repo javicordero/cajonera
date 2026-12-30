@@ -14,6 +14,7 @@ pub mod breadcrumbs;
 pub mod files;
 pub mod shell;
 pub mod sidebar;
+pub(crate) mod sizing;
 pub mod status;
 pub mod tabs;
 pub mod toolbar;
@@ -125,6 +126,18 @@ pub(crate) fn icon_button(
     toggled: bool,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
+    sized_icon_button(appearance, g, help, enabled, toggled, 18., on_press)
+}
+
+pub(crate) fn sized_icon_button(
+    appearance: theme::Appearance,
+    g: &'static rune::Icon,
+    help: Option<String>,
+    enabled: bool,
+    toggled: bool,
+    icon_px: f32,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
     let p = appearance.palette();
     let fg = if !enabled {
         p.text_disabled
@@ -142,7 +155,7 @@ pub(crate) fn icon_button(
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .child(glyph(g, 18.0, fg.ink()));
+        .child(glyph(g, icon_px, fg.ink()));
     if enabled {
         button = button.cursor(rune::Cursor::Pointer);
     }

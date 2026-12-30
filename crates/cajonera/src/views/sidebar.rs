@@ -350,6 +350,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         SidebarDensity::Compact => 4.0,
         SidebarDensity::IconsOnly => 4.0,
     };
+    let cluster_gap = super::sizing::px(super::sizing::Sections, cluster_gap);
     let header_h = match density {
         SidebarDensity::Normal => metrics::SECTION_HEADER,
         SidebarDensity::Compact => metrics::SECTION_HEADER_COMPACT,
@@ -360,6 +361,9 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
         SidebarDensity::Compact => metrics::SIDEBAR_ROW_COMPACT,
         SidebarDensity::IconsOnly => metrics::SIDEBAR_ROW,
     };
+    let row_h = super::sizing::px(super::sizing::Side, row_h);
+    let header_h = header_h.min(row_h.max(16.));
+
     let pad_x = if icons_only {
         4.0
     } else {
@@ -1190,6 +1194,7 @@ fn row_view(
     show_device_bars: bool,
     row_h: f32,
 ) -> El {
+    let icon_px = super::sizing::px(super::sizing::SideIcon, 16.).min(row_h);
     let icons_only = density == SidebarDensity::IconsOnly;
     let in_bookmarks = section_id == crate::views::shell::bookmarks::SECTION_ID;
     let in_tags = section_id == cajonera_core::config::sidebar::TAGS_SECTION_ID;
@@ -1234,17 +1239,16 @@ fn row_view(
     } else {
         metrics::SIDEBAR_PADDING + 8.0
     };
+    let inset = super::sizing::px(super::sizing::Side, 32.) / 32. * inset;
     let mut line = row()
         .key(row_key.clone())
         .instant_changes()
         .h(row_h)
-        .px(inset)
+        .px(inset.min(22.))
         .gap(if icons_only {
             0.0
-        } else if density == SidebarDensity::Compact {
-            6.0
         } else {
-            metrics::SIDEBAR_PADDING
+            (row_h / 4.).clamp(2., 12.)
         })
         .center_y()
         .radius(theme::RADIUS_MD)
@@ -1325,11 +1329,11 @@ fn row_view(
     if icons_only {
         line = line.center();
     } else {
-        let top = ((row_h - 16.0) / 2.0).max(0.0);
+        let top = ((row_h - icon_px) / 2.0).max(0.0);
         line = line.child(
             el().pin(Some(if utility { 0.0 } else { 6.0 }), Some(top), None, None)
                 .w(2.0)
-                .h(16.0)
+                .h(icon_px)
                 .radius(1.0)
                 .fill(if active {
                     p.accent.ink()
@@ -1340,17 +1344,17 @@ fn row_view(
     }
     line = if let Some(RowIcon(pixels)) = &r.custom_icon {
         line.child(
-            el().size(16.0, 16.0)
+            el().size(icon_px, icon_px)
                 .radius(3.0)
                 .pixels_fit(pixels, rune::SurfaceFit::Fit),
         )
     } else if let Some(hex) = &r.tag_color
         && let Some(dot_color) = theme::Color::parse_hex(hex)
     {
-        line.child(super::glyph(&super::icons::TAG, 16.0, dot_color.ink()))
+        line.child(super::glyph(&super::icons::TAG, icon_px, dot_color.ink()))
     } else {
         let icon = r.glyph.icon();
-        line.child(super::glyph(icon, 16.0, icon_fg.ink()))
+        line.child(super::glyph(icon, icon_px, icon_fg.ink()))
     };
 
     if icons_only {
@@ -1361,7 +1365,7 @@ fn row_view(
         });
     } else {
         line = line.child(
-            txt(r.label.clone(), TYPE_BODY, fg.ink())
+            txt(r.label.clone(), TYPE_BODY.fit(row_h), fg.ink())
                 .shrink()
                 .truncate(),
         );
@@ -1406,7 +1410,11 @@ fn row_view(
             );
         }
         if let Some(detail) = &r.detail {
-            line = line.child(txt(detail.clone(), TYPE_MICRO, p.text_muted.ink()));
+            line = line.child(txt(
+                detail.clone(),
+                TYPE_MICRO.fit(row_h),
+                p.text_muted.ink(),
+            ));
         }
         if r.ejectable {
             let eject_id = r.id.clone();

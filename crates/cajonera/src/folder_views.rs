@@ -97,6 +97,7 @@ fn live(s: &AppState, pane: &PaneState) -> FolderLook {
     FolderLook {
         mode: pane.view,
         sort: pane.dir.sort,
+        spacing: Some(files.map_or(s.file_density, |f| f.density).values()),
         icon_size: files.map_or_else(|| normal_icon_size(s), |f| f.grid.icon_size.px() as u16),
         group_by_kind: files.is_some_and(|f| f.grid.group_by_kind),
     }
@@ -118,10 +119,12 @@ pub fn enter(s: &mut AppState, pane: PaneId, path: &Path) -> Option<FolderLook> 
         _ => live(s, state),
     };
     let resolved = s.folder_views.library.resolve(path);
-    let look = resolved.look.unwrap_or(FolderLook {
+    let mut look = resolved.look.unwrap_or(FolderLook {
+        spacing: None,
         icon_size: normal_icon_size(s),
         ..normal
     });
+    look.spacing.get_or_insert(s.file_density.values());
     let state = s.pane_mut(pane)?;
     state.view = look.mode;
     state.dir.sort = look.sort;
@@ -135,6 +138,9 @@ pub fn enter(s: &mut AppState, pane: PaneId, path: &Path) -> Option<FolderLook> 
 
 /// Apply the icon size and the grouping to a file view.
 pub fn dress(files: &mut FilesPane, look: FolderLook) {
+    if let Some(v) = look.spacing {
+        files.files_mut().density = crate::views::files::Density::custom(v);
+    }
     files.files_mut().grid.set_icon_size(look.icon_size);
     files.set_group_by_kind(look.group_by_kind);
 }
@@ -224,6 +230,7 @@ fn changed(s: &AppState, pane: &PaneState) -> bool {
         let icons = saved.mode == cajonera_core::ViewMode::Grid;
         saved.mode != live.mode
             || saved.sort != live.sort
+            || saved.spacing.unwrap_or(s.file_density.values()) != live.spacing.unwrap_or_default()
             || icons
                 && (saved.icon_size.clamp(IconSize::MIN, IconSize::MAX) != live.icon_size
                     || saved.group_by_kind != live.group_by_kind)
@@ -273,22 +280,58 @@ pub fn run(s: &mut AppState, cmd: FolderViewCmd) {
     s.push_toast(ToastLevel::Success, t_args(message, &[("name", name)]));
 }
 
-/// The size picked in a folder without a saved view is becoming the folder's: the other
-/// folders go back to the one they had.
+/// Promote the live sizes to a folder override and undo the temporary
+/// change to the shared defaults, including the values written on release.
 fn give_back_normal_size(s: &mut AppState, pane: PaneId) {
     let Some(pane) = s.pane(pane) else { return };
     let Some(path) = pane.nav.current.folder() else {
         return;
     };
-    let normal = pane.folder_view.normal;
-    let saved = s.folder_views.library.resolve(path).look;
-    if pane.folder_view.applied.is_none()
-        && saved.is_some()
-        && let Some(normal) = normal
-        && normal.icon_size != normal_icon_size(s)
-    {
-        // This pane gets its own size back with the saved look.
-        s.set_icon_size(normal.icon_size);
+    if pane.folder_view.applied.is_some() || s.folder_views.library.resolve(path).look.is_none() {
+        return;
+    }
+    let Some(normal) = pane.folder_view.normal else {
+        return;
+    };
+    let spacing = normal.spacing.filter(|v| *v != s.file_density.values());
+    let zoom = (normal.icon_size != normal_icon_size(s)).then_some(normal.icon_size);
+    if spacing.is_some() || zoom.is_some() {
+        crate::views::sizing::restore_defaults(s, spacing, zoom);
+    }
+}
+
+/// A slider release in a remembered folder edits only that folder's sizes.
+/// Never silently edit an ancestor or save an unrelated sort/view change.
+pub(crate) fn update_saved_sizes(s: &mut AppState, zoom: bool) {
+    let Some(pane) = open_folder(s) else { return };
+    let Some(path) = pane.nav.current.folder().map(Path::to_path_buf) else {
+        return;
+    };
+    let Some(own) = s.folder_views.library.own(&path) else {
+        return;
+    };
+    let Some(mut saved) = own.view else { return };
+    let below = own.apply_below;
+    let current = live(s, pane);
+    if zoom {
+        saved.icon_size = current.icon_size;
+    } else {
+        saved.spacing = current.spacing;
+    }
+    if Some(saved) == own.view {
+        return;
+    }
+    if s.folder_views.library.set(&path, Some(saved), below) {
+        // Keep unsaved view and sort changes in this pane.
+        if let Some(p) = s
+            .workspace
+            .active_pane()
+            .map(|p| p.id)
+            .and_then(|id| s.pane_mut(id))
+        {
+            p.folder_view.applied = Some(saved);
+        }
+        library_changed(s);
     }
 }
 
@@ -345,10 +388,12 @@ fn reapply(s: &mut AppState, id: PaneId, resolved: ResolvedView) {
     // What was changed in this folder stays with it, so the normal view is the one the
     // pane came in with.
     let normal = pane.folder_view.normal.unwrap_or(live);
-    let look = resolved.look.unwrap_or(FolderLook {
+    let mut look = resolved.look.unwrap_or(FolderLook {
+        spacing: None,
         icon_size: normal_icon_size(s),
         ..normal
     });
+    look.spacing.get_or_insert(s.file_density.values());
     let resort = pane.dir.sort != look.sort;
     if let Some(pane) = s.pane_mut(id) {
         pane.view = look.mode;

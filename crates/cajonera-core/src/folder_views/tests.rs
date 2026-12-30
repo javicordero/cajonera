@@ -14,6 +14,7 @@ fn at(path: &str) -> PathBuf {
 
 fn look(mode: ViewMode) -> FolderLook {
     FolderLook {
+        spacing: None,
         mode,
         sort: SortSpec::default(),
         icon_size: 128,

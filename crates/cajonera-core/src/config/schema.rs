@@ -53,6 +53,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "opacity",
             "icon_size",
             "file_density",
+            "sizes",
             "show_hidden",
             "folders_first",
             "folder_sizes",
@@ -287,6 +288,9 @@ pub struct Appearance {
     pub opacity: u8,
     pub icon_size: u16,
     pub file_density: FileDensity,
+    /// Explicit logical pixel sizes. Missing keys retain the legacy density.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sizes: std::collections::BTreeMap<String, u16>,
     pub show_hidden: bool,
     pub folder_sizes: FolderSizes,
     pub folders_first: bool,
@@ -328,6 +332,7 @@ impl Default for Appearance {
             opacity: OPACITY_MAX,
             icon_size: DEFAULT_ICON_SIZE,
             file_density: FileDensity::default(),
+            sizes: Default::default(),
             show_hidden: false,
             folder_sizes: FolderSizes::default(),
             folders_first: true,
@@ -523,6 +528,21 @@ impl Config {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
         config.appearance.opacity = take_opacity(appearance, &mut issues);
+        if let Some(table) = appearance
+            .and_then(|a| a.get("sizes"))
+            .and_then(|v| v.as_table())
+        {
+            for (key, value) in table {
+                if let Some(px) = value.as_integer().and_then(|n| u16::try_from(n).ok()) {
+                    config.appearance.sizes.insert(key.clone(), px);
+                } else {
+                    issues.push(Issue::warning(
+                        format!("appearance.sizes.{key}"),
+                        "expected a non-negative integer",
+                    ));
+                }
+            }
+        }
         config.appearance.icon_size = take_icon_size(appearance, &mut issues);
         config.appearance.file_density = take_setting(
             appearance,

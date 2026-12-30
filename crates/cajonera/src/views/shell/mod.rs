@@ -1116,13 +1116,30 @@ mod tests {
                 for _ in 0..20 {
                     let _ = rt.frame(0.016);
                 }
-                assert_eq!(rt.find("toolbar/grid-sizes").is_some(), mode == "icons");
-                assert!(rt.find("toolbar/density/compact").is_some());
-                rt.click("toolbar/density/compact");
+                assert_eq!(rt.find("size/zoom").is_some(), mode == "icons");
+                let key = match mode {
+                    "icons" => "grid",
+                    "columns" => "list",
+                    other => other,
+                };
+                let (x, y) = hover_row(&mut rt, &format!("size/{key}"));
+                rt.pointer_down(x, y);
+                let end = if mode == "columns" { x - 25. } else { x + 25. };
+                rt.pointer_move(end, y);
                 let _ = rt.frame(0.016);
-                assert_eq!(rt.state.file_density, crate::views::files::Density::Compact);
+                rt.pointer_up(end, y);
+                let _ = rt.frame(0.016);
                 assert_eq!(rt.state.icon_size, 96);
-                assert!(rt.find("toolbar/view-options").is_none());
+                assert_eq!(
+                    rt.state.workspace.active_pane().unwrap().view,
+                    match mode {
+                        "icons" => cajonera_core::ViewMode::Grid,
+                        "details" => cajonera_core::ViewMode::Details,
+                        "photos" => cajonera_core::ViewMode::Photos,
+                        "columns" => cajonera_core::ViewMode::Columns,
+                        _ => cajonera_core::ViewMode::List,
+                    }
+                );
             }
         });
     }
@@ -1136,13 +1153,13 @@ mod tests {
                 let _ = rt.frame(0.016);
             }
             hover_row(&mut rt, "toolbar/view/icons");
-            assert!(rt.find("toolbar/grid-sizes").is_none());
+            assert!(rt.find("size/zoom").is_none());
             for _ in 0..20 {
                 let _ = rt.frame(0.016);
             }
             assert!(rt.state.view_hover.mode().is_some());
-            assert!(rt.find("toolbar/grid-sizes").is_some());
-            hover_row(&mut rt, "toolbar/grid-size/L");
+            assert!(rt.find("size/zoom").is_some());
+            hover_row(&mut rt, "size/zoom");
             for _ in 0..15 {
                 let _ = rt.frame(0.016);
             }
@@ -1150,20 +1167,36 @@ mod tests {
             for _ in 0..15 {
                 let _ = rt.frame(0.016);
             }
-            assert!(rt.find("toolbar/grid-sizes").is_none());
+            assert!(rt.find("size/zoom").is_none());
             hover_row(&mut rt, "toolbar/view/icons");
             for _ in 0..20 {
                 let _ = rt.frame(0.016);
             }
-            hover_row(&mut rt, "toolbar/grid-size/L");
+            hover_row(&mut rt, "size/zoom");
             for _ in 0..15 {
                 let _ = rt.frame(0.016);
             }
-            assert!(rt.find("toolbar/grid-sizes").is_some());
-            rt.click("toolbar/grid-size/L");
+            assert!(rt.find("size/zoom").is_some());
+            rt.click("size/zoom");
             let _ = rt.frame(0.016);
-            assert_eq!(rt.state.icon_size, 96);
-            assert!(rt.find("toolbar/grid-sizes").is_none());
+            assert!(
+                (70..=74).contains(&rt.state.icon_size),
+                "{}",
+                rt.state.icon_size
+            );
+            let old = rt.state.icon_size;
+            let (x, y) = hover_row(&mut rt, "size/zoom");
+            rt.wheel_event(rune::WheelEvent::new(0., -40.).at(x, y));
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.icon_size, old - 1);
+            for _ in 0..50 {
+                let _ = rt.frame(0.016);
+            }
+            rt.click("size/zoom");
+            let _ = rt.frame(0.016);
+            rt.click("size/zoom");
+            let _ = rt.frame(0.016);
+            assert_eq!(rt.state.icon_size, 48);
         });
     }
 
@@ -1468,6 +1501,54 @@ mod tests {
             let _ = rt.frame(0.0);
             assert_eq!(rt.state.appearance(), Appearance::Dark);
             assert!(rt.state.shell.overlays.preferences.is_none());
+        });
+    }
+
+    #[test]
+    fn sidebar_properties_offer_all_three_size_sliders() {
+        on_big_stack(|| {
+            let mut rt = app_runtime(ShellView::sample());
+            rt.update(|s, tx| sidebar_sections::open_sidebar_properties(s, None, tx));
+            rt.with_window("sidebar-properties", |rt| {
+                let _ = rt.frame(0.);
+                rt.click("sidebar-props/tab/appearance");
+                let _ = rt.frame(0.016);
+                for key in ["size/sidebar", "size/sidebar_icons", "size/sections"] {
+                    assert!(rt.find(key).is_some(), "{key}");
+                    rt.update(|_, tx| tx.focus(key, true));
+                    let _ = rt.frame(0.);
+                    press(rt, Key::Right, rune::Mods::default());
+                }
+            });
+            crate::views::sizing::with_sizes(&rt.state.sizing, || {
+                use crate::views::sizing::{Sections, Side, SideIcon, px};
+                assert_eq!(
+                    [px(Side, 0.), px(SideIcon, 0.), px(Sections, 0.)],
+                    [33., 17., 16.]
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn sizes_preview_updates_the_shell_and_cancels() {
+        on_big_stack(|| {
+            let mut rt = app_runtime(ShellView::sample());
+            let before = rt.state.file_density;
+            rt.update(|s, tx| crate::views::sizing::open(s, tx, crate::views::sizing::Tools));
+            rt.with_window("settings", |rt| {
+                let _ = rt.frame(0.);
+                assert!(rt.find("size/toolbar").is_some());
+                rt.update(|_, tx| tx.focus("size/general", true));
+                let _ = rt.frame(0.);
+                press(rt, Key::End, rune::Mods::default());
+                assert_eq!(rt.state.file_density.values(), [70, 64, 64, 64]);
+                press(rt, Key::Home, rune::Mods::default());
+                assert_eq!(rt.state.file_density.values(), [6, 6, 0, 0]);
+                press(rt, Key::Escape, rune::Mods::default());
+            });
+            let _ = rt.frame(0.);
+            assert_eq!(rt.state.file_density, before);
         });
     }
 

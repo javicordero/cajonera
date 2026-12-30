@@ -87,14 +87,6 @@ fn persist_props_drag_preview(st: &mut AppState) {
     }
 }
 
-fn density_index(density: SidebarDensity) -> usize {
-    match density {
-        SidebarDensity::Normal => 0,
-        SidebarDensity::Compact => 1,
-        SidebarDensity::IconsOnly => 2,
-    }
-}
-
 /// Full-window view rendered inside the native resizable Sidebar Properties window.
 pub(super) fn window_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> El {
     let appearance = s.appearance();
@@ -170,7 +162,7 @@ fn build_layout(
         theme::Appearance::Dark | theme::Appearance::DarkGray | theme::Appearance::DarkLegacy
     );
 
-    let mut form = rune_settings::Form::new(look, dialog.choice, |st: &mut AppState| {
+    let form = rune_settings::Form::new(look, dialog.choice, |st: &mut AppState| {
         &mut st
             .shell
             .overlays
@@ -976,26 +968,6 @@ fn build_layout(
             col_body
         }
         SidebarPropertiesTab::Appearance => {
-            let density_label = t("sidebar.density");
-            let density_select = form.select(
-                "sidebar-props-density",
-                &density_label,
-                &[
-                    &t("sidebar.density.normal"),
-                    &t("sidebar.density.compact"),
-                    &t("sidebar.density.icons_only"),
-                ],
-                density_index(cfg.density),
-                |st, i| {
-                    let mode = match i {
-                        0 => SidebarDensity::Normal,
-                        1 => SidebarDensity::Compact,
-                        _ => SidebarDensity::IconsOnly,
-                    };
-                    super::sidebar_sections::set_density(st, mode);
-                },
-            );
-
             let toggle_row =
                 |key: &'static str,
                  label_key: &'static str,
@@ -1016,7 +988,22 @@ fn build_layout(
                 .group(&t("sidebar.properties_layout"))
                 .key("sidebar-props/layout-card")
                 .py(4.0)
-                .child(look.row(&density_label, density_select))
+                .child(crate::views::sizing::sidebar(s))
+                .child(toggle_row(
+                    "sidebar-props-density",
+                    "sidebar.density.icons_only",
+                    cfg.density == SidebarDensity::IconsOnly,
+                    |s, on| {
+                        super::sidebar_sections::set_density(
+                            s,
+                            if on {
+                                SidebarDensity::IconsOnly
+                            } else {
+                                SidebarDensity::Normal
+                            },
+                        )
+                    },
+                ))
                 .child(rune_settings::divider(look.border))
                 .child(toggle_row(
                     "sidebar-props/show-dividers",

@@ -766,6 +766,7 @@ background_tint = \"#112233\"
         let (_dir, mut file) = temp_config("");
         let mut config = file.config().clone();
         config.appearance.icon_size = 64;
+        config.appearance.sizes.insert("details".into(), 47);
         config.appearance.file_density = crate::config::FileDensity::Spacious;
         config
             .keymap
@@ -776,6 +777,7 @@ background_tint = \"#112233\"
 
         let reloaded = ConfigFile::load(file.path());
         assert_eq!(reloaded.config().appearance.icon_size, 64);
+        assert_eq!(reloaded.config().appearance.sizes.get("details"), Some(&47));
         assert_eq!(
             reloaded.config().appearance.file_density,
             crate::config::FileDensity::Spacious
