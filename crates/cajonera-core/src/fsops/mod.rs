@@ -32,6 +32,8 @@ pub(crate) mod rename;
 #[cfg(test)]
 mod tests;
 mod trash;
+#[cfg(target_os = "linux")]
+mod unix_fast;
 mod validate;
 #[cfg(windows)]
 mod win_fast;

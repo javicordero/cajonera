@@ -106,6 +106,70 @@ fn open_immutable(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Configure the process allocator and memory policy at startup on Linux.
+///
+/// Caps glibc arena proliferation (`M_ARENA_MAX = 4`), keeps the mmap/trim
+/// thresholds bounded so large temporary buffers (shader compilation, 100k
+/// listings) are returned promptly to the kernel, and disables Transparent
+/// Huge Pages (`PR_SET_THP_DISABLE`) so `THP=always` systems do not inflate
+/// small anonymous mappings to 2 MiB pages.
+///
+/// No-op on non-Linux targets. Isolated here because the rest of the workspace
+/// forbids `unsafe`.
+pub fn configure_process_heap() {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn prctl(
+                option: std::ffi::c_int,
+                arg2: std::ffi::c_ulong,
+                arg3: std::ffi::c_ulong,
+                arg4: std::ffi::c_ulong,
+                arg5: std::ffi::c_ulong,
+            ) -> std::ffi::c_int;
+        }
+        const PR_SET_THP_DISABLE: std::ffi::c_int = 41;
+        // SAFETY: `PR_SET_THP_DISABLE` takes no pointers and only updates the
+        // calling process's THP policy flag.
+        unsafe {
+            let _ = prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
+        }
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const M_TRIM_THRESHOLD: std::ffi::c_int = -1;
+        const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+        const M_ARENA_MAX: std::ffi::c_int = -8;
+        // SAFETY: `mallopt` takes integer tuning parameters only and is safe to
+        // call at process startup before worker threads spawn.
+        unsafe {
+            let _ = mallopt(M_ARENA_MAX, 4);
+            let _ = mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+            let _ = mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+        }
+    }
+}
+
+/// Ask glibc to return unused heap arenas back to the OS on Linux.
+///
+/// No-op on non-glibc targets. Isolated here because the rest of the workspace
+/// forbids `unsafe`.
+pub fn trim_process_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: `malloc_trim(0)` is thread-safe in glibc and takes no pointers.
+        unsafe {
+            let _ = malloc_trim(0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

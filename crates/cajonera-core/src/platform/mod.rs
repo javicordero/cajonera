@@ -100,6 +100,25 @@ pub fn open_with_default(path: &Path) -> std::io::Result<()> {
     crate::desktop::open_path(path)
 }
 
+/// Tune the process allocator and THP policy at startup on Linux.
+///
+/// No-op on other targets.
+pub fn configure_process_heap() {
+    #[cfg(target_os = "linux")]
+    cajonera_mmap::configure_process_heap();
+}
+
+/// Ask the platform allocator to return unused heap pages back to the OS.
+///
+/// Uses `HeapOptimizeResources` + `HeapCompact` on Windows and glibc
+/// `malloc_trim(0)` on Linux; no-op on other targets.
+pub fn trim_process_heap() {
+    #[cfg(windows)]
+    cajonera_winshare::fast_fs::trim_process_heap();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    cajonera_mmap::trim_process_heap();
+}
+
 /// Open a validated `http://` or `https://` URL in the user's default browser.
 ///
 /// Blocking: call from a background worker, not from the UI thread.

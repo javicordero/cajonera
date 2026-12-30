@@ -34,6 +34,7 @@ mod views;
 mod windows;
 
 fn main() {
+    cajonera_core::platform::configure_process_heap();
     #[cfg(target_os = "linux")]
     if let Some(code) = admin_helper_entry() {
         std::process::exit(code);

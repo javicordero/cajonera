@@ -494,6 +494,7 @@ fn trim_thumb_cache_with_age(state: &mut AppState, max_age: Duration) -> Option<
 /// thumbnails without touching visible panes or interrupting scrolling.
 pub fn on_active_trim(state: &mut AppState, _tx: &mut Tx) -> bool {
     let _ = trim_thumb_cache_with_age(state, ThumbCacheUi::IDLE_RELEASE);
+    cajonera_core::platform::trim_process_heap();
     false
 }
 
@@ -511,8 +512,7 @@ pub fn on_rest(state: &mut AppState, _tx: &mut Tx) -> bool {
     if hidden {
         state.folder_sizes.drop_idle_worker();
     }
-    #[cfg(windows)]
-    cajonera_winshare::fast_fs::trim_process_heap();
+    cajonera_core::platform::trim_process_heap();
     false
 }
 
@@ -528,8 +528,7 @@ pub fn on_memory_warning(state: &mut AppState, _tx: &mut Tx) -> bool {
         state.quick_open.reset_results();
         state.send(Command::CloseGlobalSearch);
     }
-    #[cfg(windows)]
-    cajonera_winshare::fast_fs::trim_process_heap();
+    cajonera_core::platform::trim_process_heap();
     false
 }
 

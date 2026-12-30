@@ -291,9 +291,8 @@ fn run_listing(
                     entries.shrink_to_fit();
                 }
             }
-            #[cfg(windows)]
             if outcome.stats.entries >= 4096 {
-                cajonera_winshare::fast_fs::trim_process_heap();
+                crate::platform::trim_process_heap();
             }
             if let Some(first) = outcome.errors.first() {
                 shared.try_send(UiEvent::Toast(crate::events::Toast {

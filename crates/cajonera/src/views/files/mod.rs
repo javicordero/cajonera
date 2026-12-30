@@ -1025,9 +1025,8 @@ impl FilesPane {
             self.listing.shrink_to_fit();
         }
         self.prune_after_stream();
-        #[cfg(windows)]
         if self.listing.len() >= 4096 {
-            cajonera_winshare::fast_fs::trim_process_heap();
+            cajonera_core::platform::trim_process_heap();
         }
     }
 
@@ -1312,9 +1311,8 @@ impl FilesPane {
             &path,
             (self.files.mode == ViewMode::Columns).then_some(left),
         );
-        #[cfg(windows)]
         if left_large && self.files.mode != ViewMode::Columns {
-            cajonera_winshare::fast_fs::trim_process_heap();
+            cajonera_core::platform::trim_process_heap();
         }
         self.location = Some(path);
         self.files.selection.clear();

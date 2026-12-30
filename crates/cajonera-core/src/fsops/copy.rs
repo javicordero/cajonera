@@ -128,6 +128,41 @@ impl Job<'_> {
     /// Copy a directory that does not exist yet at the destination.
     pub(crate) fn copy_dir_new(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
         self.check_cancel()?;
+        #[cfg(target_os = "linux")]
+        if !self.options.verify_after_copy && !self.options.follow_symlinks && !self.keep_owner {
+            let base_files = self.progress.files_done;
+            let base_bytes = self.progress.bytes_done;
+            let preserve = self.options.preserve_metadata;
+            let cancel = self.cancel.clone();
+            let result = super::unix_fast::copy_dir_new_fast(
+                source,
+                target,
+                preserve,
+                &cancel,
+                |files, bytes| {
+                    self.progress.files_done = base_files + files;
+                    self.progress.bytes_done = base_bytes + bytes;
+                    self.set_current(target);
+                    self.emit(false);
+                },
+            );
+            if let Some(res) = result {
+                self.changes.folder_created(target);
+                self.changes.folder_filled(target);
+                self.progress.files_done = base_files + res.files_done;
+                self.progress.bytes_done = base_bytes + res.bytes_done;
+                self.set_current(target);
+                self.emit(false);
+                for (path, err) in res.errors {
+                    self.record(map_io(&path, err));
+                }
+                if res.cancelled {
+                    self.stop(Stop::Cancelled);
+                    return Err(FlowError::Cancel);
+                }
+                return Ok(());
+            }
+        }
         #[cfg(windows)]
         if !self.options.verify_after_copy && !self.options.follow_symlinks {
             let base_files = self.progress.files_done;
@@ -294,6 +329,32 @@ impl Job<'_> {
             })
         })?;
         self.set_current(source);
+
+        #[cfg(target_os = "linux")]
+        if !overwrite
+            && !self.options.verify_after_copy
+            && !self.keep_owner
+            && meta.len() >= 8 * 1024 * 1024
+        {
+            let size = meta.len();
+            let preserve = self.options.preserve_metadata;
+            match super::unix_fast::copy_file_fast(source, target, size, preserve, &self.cancel) {
+                Ok(copied) => {
+                    self.record_copied(target, false);
+                    self.progress.files_done += 1;
+                    self.progress.bytes_done = self.progress.bytes_done.saturating_add(copied);
+                    self.emit(false);
+                    return Ok(());
+                }
+                Err(_) if self.cancel.is_cancelled() => {
+                    self.stop(Stop::Cancelled);
+                    return Err(FlowError::Cancel);
+                }
+                Err(_) => {
+                    // Fall through to the portable tempfile+stream path on any error.
+                }
+            }
+        }
 
         #[cfg(windows)]
         if !overwrite && !self.options.verify_after_copy && meta.len() >= 8 * 1024 * 1024 {
