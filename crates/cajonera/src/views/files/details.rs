@@ -167,6 +167,12 @@ impl DetailsState {
         }
     }
 
+    /// Drops cached formatted row text so directory switches and suspended tabs
+    /// release strings from previous listings.
+    pub fn clear_cache(&mut self) {
+        *self.text_cache.rows.borrow_mut() = HashMap::new();
+    }
+
     /// Hides Type below 900 px and Modified below 760 px (design §3.4), with hysteresis.
     pub fn update_visibility(&mut self, width: f32) {
         self.available_width = if width.is_finite() {

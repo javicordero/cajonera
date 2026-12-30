@@ -467,7 +467,9 @@ impl FilesState {
             self.thumb_keys.retain(|_, cached| thumbs.contains(*cached));
         }
         drop(thumbs);
-        self.photos.record_dimensions(path, width, height);
+        if self.mode == ViewMode::Photos {
+            self.photos.record_dimensions(path, width, height);
+        }
         self.thumb_keys.insert(path.to_path_buf(), key);
         true
     }
@@ -507,10 +509,24 @@ impl FilesState {
         }
     }
 
+    /// Drops stale path-to-key mappings whose pixels were trimmed from the shared cache.
+    pub(crate) fn prune_stale_thumb_keys(&mut self, thumbs: &ThumbCacheUi) {
+        self.thumb_keys.retain(|_, key| thumbs.contains(*key));
+        if self.thumb_keys.is_empty() && self.thumb_keys.capacity() > 0 {
+            self.thumb_keys.shrink_to_fit();
+        }
+    }
+
     /// Switches view mode; the shared selection is untouched.
     pub fn set_mode(&mut self, mode: ViewMode) {
         if self.mode == ViewMode::Columns && mode != ViewMode::Columns {
             self.columns.clear();
+        }
+        if self.mode == ViewMode::Photos && mode != ViewMode::Photos {
+            self.photos.reset_for_directory();
+        }
+        if self.mode == ViewMode::Details && mode != ViewMode::Details {
+            self.details.clear_cache();
         }
         self.mode = mode;
     }
@@ -938,17 +954,19 @@ impl FilesPane {
     pub fn suspend(&mut self) {
         self.use_listing = true;
         self.files.grid.reset_folds();
+        self.files.photos.reset_for_directory();
+        self.files.details.clear_cache();
         self.listing = Vec::new();
         self.entries = Vec::new();
-        self.omitted.clear();
+        self.omitted = HashSet::new();
         self.stream_generation = None;
         self.refresh_listing = None;
         self.files.columns.clear();
         self.files.selection.invalidate();
         self.files.thumb_viewport = Arc::default();
-        self.files.thumb_keys.clear();
-        self.files.thumb_pending.clear();
-        self.files.thumb_requested.clear();
+        self.files.thumb_keys = HashMap::new();
+        self.files.thumb_pending = HashMap::new();
+        self.files.thumb_requested = HashSet::new();
         self.files.thumb_cancel_needed = true;
     }
 
@@ -1277,6 +1295,7 @@ impl FilesPane {
         self.files.grid.exit_kind();
         self.files.grid.reset_folds();
         self.files.photos.reset_for_directory();
+        self.files.details.clear_cache();
         self.filters = filter::FilterSpec::default();
         self.filter.clear();
         self.filter_lower.clear();
@@ -3240,6 +3259,79 @@ mod tests {
                 .thumbnail(&image_entry(total - 1, &format!("image-{}.png", total - 1)))
                 .is_some()
         );
+    }
+
+    #[test]
+    fn trim_off_viewport_releases_stale_thumbnails_and_keeps_visible_ones() {
+        let mut files = FilesState::default();
+        let kept = image_entry(0, "kept.png");
+        let stale = image_entry(1, "stale.png");
+        for (i, item) in [&kept, &stale].into_iter().enumerate() {
+            let generation = Generation(i as u64);
+            files.note_thumb_request(generation, item.path.clone());
+            assert!(files.accept_thumb(
+                generation,
+                &item.path,
+                ThumbKey(i as u64),
+                64,
+                64,
+                vec![0; 64 * 64 * 4],
+            ));
+        }
+        // Only `kept` is drawn in the current viewport; `stale` is off-viewport.
+        assert!(files.thumbnail(&kept).is_some());
+
+        let now = std::time::Instant::now();
+        let (removed_early, due) = files
+            .thumbs
+            .lock()
+            .unwrap()
+            .trim_off_viewport(now, ThumbCacheUi::IDLE_RELEASE);
+        assert_eq!(removed_early, 0);
+        assert!(due.is_some());
+
+        let later = now + ThumbCacheUi::IDLE_RELEASE + std::time::Duration::from_secs(1);
+        let shared = Arc::clone(&files.thumbs);
+        let (removed_late, next_due) = {
+            let mut thumbs = shared.lock().unwrap();
+            let res = thumbs.trim_off_viewport(later, ThumbCacheUi::IDLE_RELEASE);
+            files.prune_stale_thumb_keys(&thumbs);
+            res
+        };
+        assert_eq!(removed_late, 1);
+        assert_eq!(next_due, None);
+        assert!(files.thumbnail(&kept).is_some());
+        assert!(files.thumbnail(&stale).is_none());
+        assert!(!files.thumb_keys.contains_key(&stale.path));
+    }
+
+    #[test]
+    fn directory_change_and_suspend_clear_photos_aspects() {
+        let mut pane = FilesPane::new(Appearance::Dark);
+        pane.set_mode(ViewMode::Photos);
+        let item = image_entry(0, "pic.jpg");
+        pane.set_entries(vec![item.clone()]);
+        pane.files_mut()
+            .note_thumb_request(Generation(1), item.path.clone());
+        assert!(pane.files_mut().accept_thumb(
+            Generation(1),
+            &item.path,
+            ThumbKey(1),
+            200,
+            100,
+            vec![0; 200 * 100 * 4],
+        ));
+        assert!(pane.files().photos.aspects.contains_key(&item.path));
+
+        pane.change_directory(PathBuf::from("/tmp/other"), Vec::new());
+        assert!(pane.files().photos.aspects.is_empty());
+
+        pane.files_mut()
+            .photos
+            .record_dimensions(&item.path, 200, 100);
+        assert!(!pane.files().photos.aspects.is_empty());
+        pane.suspend();
+        assert!(pane.files().photos.aspects.is_empty());
     }
 
     #[test]

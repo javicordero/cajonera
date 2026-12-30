@@ -277,6 +277,7 @@ struct ThumbCacheEntry {
     pixels: Pixels,
     bytes: usize,
     last_used: u64,
+    last_used_at: Instant,
     // A viewport change or suspension releases this preference without pinning bytes.
     viewport: std::sync::Weak<()>,
 }
@@ -285,6 +286,9 @@ impl ThumbCacheUi {
     /// One budget across all windows, tabs and panes. Bound tiny entries too.
     pub(crate) const CAPACITY: usize = 512;
     pub(crate) const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
+    /// Release off-viewport decoded thumbnails after this idle window; visible rows
+    /// keep their pixels and disk-cached thumbnails reload cheaply on scroll-back.
+    pub(crate) const IDLE_RELEASE: Duration = Duration::from_secs(10);
 
     pub(crate) fn shared() -> Arc<Mutex<Self>> {
         #[cfg(not(test))]
@@ -305,6 +309,10 @@ impl ThumbCacheUi {
 
     /// Keep the original Rune image identity when workers deliver the same key.
     pub fn insert(&mut self, key: ThumbKey, pixels: Pixels) {
+        self.insert_at(key, pixels, Instant::now());
+    }
+
+    pub(crate) fn insert_at(&mut self, key: ThumbKey, pixels: Pixels, now: Instant) {
         let (w, h) = pixels.size();
         let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
         if bytes > Self::MAX_DECODED_BYTES || self.contains(key) {
@@ -318,6 +326,7 @@ impl ThumbCacheUi {
                 pixels,
                 bytes,
                 last_used: tick,
+                last_used_at: now,
                 viewport: Default::default(),
             },
         );
@@ -346,8 +355,47 @@ impl ThumbCacheUi {
         let entry = self.map.get_mut(&key)?;
         self.tick = self.tick.wrapping_add(1);
         entry.last_used = self.tick;
+        entry.last_used_at = Instant::now();
         entry.viewport = Arc::downgrade(viewport);
         Some(&entry.pixels)
+    }
+
+    /// Drops decoded thumbnails that no active pane viewport references and that have
+    /// been idle for at least `max_age`.
+    ///
+    /// Returns `(removed, next_due)` where `next_due` is how long until the earliest
+    /// remaining off-viewport entry expires (`None` when every cached entry is visible
+    /// or the cache is empty).
+    pub(crate) fn trim_off_viewport(
+        &mut self,
+        now: Instant,
+        max_age: Duration,
+    ) -> (usize, Option<Duration>) {
+        let mut removed = 0usize;
+        let mut next_due: Option<Duration> = None;
+        let total_bytes = &mut self.total_bytes;
+        self.map.retain(|_, entry| {
+            if entry.viewport.strong_count() > 0 {
+                return true;
+            }
+            let age = now.saturating_duration_since(entry.last_used_at);
+            if age >= max_age {
+                *total_bytes = total_bytes.saturating_sub(entry.bytes);
+                removed += 1;
+                false
+            } else {
+                let remaining = max_age.saturating_sub(age);
+                next_due = Some(match next_due {
+                    Some(current) => current.min(remaining),
+                    None => remaining,
+                });
+                true
+            }
+        });
+        if self.map.is_empty() && self.map.capacity() > 0 {
+            self.map.shrink_to_fit();
+        }
+        (removed, next_due)
     }
 
     pub fn contains(&self, key: ThumbKey) -> bool {
