@@ -511,6 +511,8 @@ pub fn on_rest(state: &mut AppState, _tx: &mut Tx) -> bool {
     if hidden {
         state.folder_sizes.drop_idle_worker();
     }
+    #[cfg(windows)]
+    cajonera_winshare::fast_fs::trim_process_heap();
     false
 }
 
@@ -526,6 +528,8 @@ pub fn on_memory_warning(state: &mut AppState, _tx: &mut Tx) -> bool {
         state.quick_open.reset_results();
         state.send(Command::CloseGlobalSearch);
     }
+    #[cfg(windows)]
+    cajonera_winshare::fast_fs::trim_process_heap();
     false
 }
 

@@ -1311,10 +1311,15 @@ impl FilesPane {
         self.files.entries_changed();
         let path = path.into();
         let left = std::mem::take(&mut self.listing);
+        let left_large = left.len() >= 4096;
         self.files.columns.navigate(
             &path,
             (self.files.mode == ViewMode::Columns).then_some(left),
         );
+        #[cfg(windows)]
+        if left_large && self.files.mode != ViewMode::Columns {
+            cajonera_winshare::fast_fs::trim_process_heap();
+        }
         self.location = Some(path);
         self.files.selection.clear();
         self.files.grid.exit_kind();

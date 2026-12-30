@@ -36,7 +36,7 @@ pub(super) fn walk(scan: &mut Scan<'_>, root: &Path) {
     let stop_local = AtomicBool::new(false);
     let scanned_live = AtomicU64::new(0);
     let early_at = if matches!(scan.sink, super::Sink::Ui(..)) {
-        1024
+        512
     } else {
         0
     };

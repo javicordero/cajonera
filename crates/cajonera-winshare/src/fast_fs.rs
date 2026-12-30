@@ -1914,15 +1914,63 @@ where
 
 /// Ask the Windows process heap to coalesce and decommit free pages after large transient
 /// allocations (e.g. a 100k-entry directory listing).
+/// Trims front-end SegmentHeap/NT-heap LFH & VS caches across all eligible
+/// process heaps (`HeapOptimizeResources`) and compacts the default process
+/// heap (`HeapCompact`), returning freed 4 KiB pages to Windows.
+///
+/// Guarded by an `AtomicBool` so overlapping calls from workers and the UI
+/// thread never contend on heap locks.
 pub fn trim_process_heap() {
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    if RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::Release);
+        }
+    }
+    let _guard = Guard;
+
+    #[repr(C)]
+    struct HeapOptimizeResourcesInfo {
+        version: u32,
+        flags: u32,
+    }
+    const HEAP_OPTIMIZE_RESOURCES: i32 = 3;
+    const HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION: u32 = 1;
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetProcessHeap() -> *mut c_void;
         fn HeapCompact(heap: *mut c_void, flags: u32) -> usize;
+        fn HeapSetInformation(
+            heap: *mut c_void,
+            info_class: i32,
+            info: *const c_void,
+            info_len: usize,
+        ) -> i32;
     }
-    // SAFETY: `GetProcessHeap` returns the process's default heap handle; `HeapCompact`
-    // is thread-safe on the default heap when flags == 0.
+    let info = HeapOptimizeResourcesInfo {
+        version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+        flags: 0,
+    };
+    // SAFETY: Passing a null handle with `HeapOptimizeResources` (3) is the
+    // documented Win32 form to trim front-end LFH/VS allocation caches across
+    // all eligible process heaps; `info` has version 1 and its exact byte size.
+    // `GetProcessHeap` returns the default process heap, which is thread-safe
+    // to compact with flags == 0.
     unsafe {
+        let _ = HeapSetInformation(
+            std::ptr::null_mut(),
+            HEAP_OPTIMIZE_RESOURCES,
+            (&raw const info).cast(),
+            std::mem::size_of::<HeapOptimizeResourcesInfo>(),
+        );
         let heap = GetProcessHeap();
         if !heap.is_null() {
             let _ = HeapCompact(heap, 0);

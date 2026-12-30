@@ -48,37 +48,47 @@ pub enum MimeSource {
     SharedMimeInfo,
 }
 
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct InternKey(Arc<Box<str>>);
+
+impl std::borrow::Borrow<str> for InternKey {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Bounded string interner for high-repetition metadata strings (MIME types,
 /// freedesktop icon names) shared across thousands of [`FileEntry`] and `SortTable`
-/// records.
-pub fn intern_str(s: &str) -> Arc<str> {
+/// records. Backed by a thin `Arc<Box<str>>` (8 bytes on 64-bit) so `SharedStr`
+/// and `Option<MimeInfo>` stay half as wide as fat `Arc<str>` pointers.
+pub fn intern_str(s: &str) -> Arc<Box<str>> {
     const MAX_INTERNED: usize = 4096;
     if s.is_empty() {
-        static EMPTY: OnceLock<Arc<str>> = OnceLock::new();
-        return Arc::clone(EMPTY.get_or_init(|| Arc::from("")));
+        static EMPTY: OnceLock<Arc<Box<str>>> = OnceLock::new();
+        return Arc::clone(EMPTY.get_or_init(|| Arc::new(Box::<str>::from(""))));
     }
-    static TABLE: OnceLock<RwLock<HashSet<Arc<str>>>> = OnceLock::new();
+    static TABLE: OnceLock<RwLock<HashSet<InternKey>>> = OnceLock::new();
     let table = TABLE.get_or_init(|| RwLock::new(HashSet::new()));
     if let Some(existing) = table.read().get(s) {
-        return Arc::clone(existing);
+        return Arc::clone(&existing.0);
     }
     let mut guard = table.write();
     if let Some(existing) = guard.get(s) {
-        return Arc::clone(existing);
+        return Arc::clone(&existing.0);
     }
-    let arc: Arc<str> = Arc::from(s);
+    let arc: Arc<Box<str>> = Arc::new(Box::<str>::from(s));
     if guard.len() < MAX_INTERNED {
-        guard.insert(Arc::clone(&arc));
+        guard.insert(InternKey(Arc::clone(&arc)));
     }
     arc
 }
 
-/// Immutable, interned UTF-8 string backed by `Arc<str>`.
+/// Immutable, interned UTF-8 string backed by a thin `Arc<Box<str>>` (8 bytes on 64-bit).
 ///
 /// Cloning is an atomic refcount increment with zero heap allocations, and
 /// `Deref<Target = str>` + `PartialEq<&str>` keep call sites ergonomic.
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct SharedStr(Arc<str>);
+pub struct SharedStr(Arc<Box<str>>);
 
 impl SharedStr {
     pub fn new(s: &str) -> Self {
@@ -142,19 +152,19 @@ impl From<String> for SharedStr {
 
 impl PartialEq<str> for SharedStr {
     fn eq(&self, other: &str) -> bool {
-        &*self.0 == other
+        self.as_str() == other
     }
 }
 
 impl PartialEq<&str> for SharedStr {
     fn eq(&self, other: &&str) -> bool {
-        &*self.0 == *other
+        self.as_str() == *other
     }
 }
 
 impl PartialEq<String> for SharedStr {
     fn eq(&self, other: &String) -> bool {
-        &*self.0 == other.as_str()
+        self.as_str() == other.as_str()
     }
 }
 
@@ -180,6 +190,13 @@ pub struct FileEntry {
     pub icon: SharedStr,
     pub meta: MetaState,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(std::mem::size_of::<SharedStr>() == 8);
+    assert!(std::mem::size_of::<Option<MimeInfo>>() <= 16);
+    assert!(std::mem::size_of::<FileEntry>() <= 128);
+};
 
 impl FileEntry {
     /// User-facing name: invalid UTF-8 is replaced for display only, never for IO.

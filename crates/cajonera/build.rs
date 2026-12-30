@@ -49,6 +49,10 @@ fn embed_windows_manifest() {
 
 /// Defers loading of Windows system DLLs that are not needed before the first
 /// frame so the OS loader skips mapping them prior to `main`.
+///
+/// Note: `ws2_32.dll` is intentionally NOT delay-loaded because MSVC can split
+/// `ws2_32.dll` and `WS2_32.dll` imports across two tables with one descriptor,
+/// crashing on the first `WSAStartup` inside `__delayLoadHelper2`.
 fn delay_load_windows_dlls() {
     const DELAY_LOADED: &[&str] = &[
         "uiautomationcore.dll",
@@ -61,12 +65,13 @@ fn delay_load_windows_dlls() {
         "iphlpapi.dll",
         "psapi.dll",
         "userenv.dll",
-        "ws2_32.dll",
     ];
     for dll in DELAY_LOADED {
         println!("cargo:rustc-link-arg-bin=cajonera=/DELAYLOAD:{dll}");
     }
     println!("cargo:rustc-link-arg-bin=cajonera=delayimp.lib");
+    // Search only System32 for DLL dependencies (faster loader path + prevents DLL hijacking).
+    println!("cargo:rustc-link-arg-bin=cajonera=/DEPENDENTLOADFLAG:0x800");
 }
 
 /// Embeds the product icon in the Windows executable on MSVC targets.
