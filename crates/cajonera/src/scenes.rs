@@ -41,7 +41,8 @@
 //!   `context-menu-empty` when nothing matches;
 //! - `archive` (and `-light`) inside an archive, `archive-menu` with the menu of a file and
 //!   `archive-compress` (and `-light`) the custom compression dialog;
-//!   `folder-picker` (and `-light`) a window opened to choose a folder.
+//!   `folder-picker` (and `-light`) a window opened to choose a folder; `image-picker` the
+//!   same for an image.
 
 use std::path::{Path, PathBuf};
 
@@ -168,6 +169,7 @@ pub const ALL: &[Scene] = &[
     ("folder-picker-light", |s| {
         folder_picker(s, Appearance::Light)
     }),
+    ("image-picker", image_picker),
     ("context-menu-search", |s| {
         context_menu(s, Appearance::Dark, "co")
     }),
@@ -1308,6 +1310,8 @@ fn folder_picker(state: &mut AppState, appearance: Appearance) {
     files_with(state, appearance);
     state.windows.picker = Some(crate::views::shell::folder_picker::FolderPicker {
         owner: 0,
+        settings: None,
+        wanted: crate::views::shell::folder_picker::Wanted::Folder,
         title: crate::i18n::t_args(
             "archive.extract.title",
             &[("name", "project-assets.zip".to_owned())],
@@ -1315,6 +1319,20 @@ fn folder_picker(state: &mut AppState, appearance: Appearance) {
         button: crate::i18n::t("ops.extract"),
         accept: None,
     });
+}
+
+fn image_picker(state: &mut AppState) {
+    use crate::views::shell::folder_picker::Wanted;
+
+    folder_picker(state, Appearance::Dark);
+    if let Some(picker) = &mut state.windows.picker {
+        picker.wanted = Wanted::IMAGE;
+        picker.title = crate::i18n::t("settings.colors.background_image");
+        picker.button = crate::i18n::t("picker.action.choose");
+    }
+    let offered = state.windows.offered();
+    state.files_pane_mut().offer_only(offered);
+    state.change_filter(crate::views::files::filter::FilterAction::Clear);
 }
 
 fn toasts(state: &mut AppState) {

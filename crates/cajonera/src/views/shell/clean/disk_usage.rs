@@ -18,7 +18,7 @@ use cajonera_core::{
     OpStatus,
 };
 use rune::task::Reply;
-use rune::{FileDialogOptions, Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, Tx};
 
 use super::CleanTab;
 use crate::i18n::{self, t};
@@ -236,21 +236,10 @@ pub(super) fn scan_folder(s: &mut AppState, folder: PathBuf) {
     start(s);
 }
 
-pub(super) fn pick_folder(
-    s: &AppState,
-    tx: &mut Tx,
-    then: impl FnOnce(&mut AppState, PathBuf) + 'static,
-) {
-    let options = FileDialogOptions {
-        title: t("clean.disk_usage.folder.choose"),
-        directory: s.clean.disk_usage.root.clone(),
-        ..Default::default()
-    };
-    tx.open_folder(options, move |s: &mut AppState, answer, _| match answer {
-        Ok(Some(folder)) => then(s, folder),
-        Ok(None) => {}
-        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
-    });
+fn pick_folder(s: &AppState) {
+    let root = s.clean.disk_usage.root.clone();
+    let title = t("clean.disk_usage.folder.choose");
+    super::pick_folder(s, root, title, scan_folder);
 }
 
 pub(super) fn start(s: &mut AppState) {

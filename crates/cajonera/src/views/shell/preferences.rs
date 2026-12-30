@@ -4,7 +4,9 @@
 
 use std::sync::OnceLock;
 
+use super::folder_picker::Wanted;
 use super::*;
+use crate::windows::Ask;
 use cajonera_core::config::{
     Appearance as AppearanceConfig, ClickMode, Config, DefaultView, ICON_SIZE_MAX, ICON_SIZE_MIN,
     Language, NewTab, OPACITY_MAX, OPACITY_MIN, SessionRestore, SortDirection, SortKey, Theme,
@@ -701,22 +703,24 @@ fn theme_index(theme: Theme) -> usize {
 
 /// Choose what a new tab opens. "Another folder" asks for one; without an answer the
 /// setting stays as it was.
-fn pick_new_tab(s: &mut AppState, tx: &mut Tx, index: usize) {
+fn pick_new_tab(s: &mut AppState, index: usize) {
     match NewTab::ALL.get(index).copied() {
-        Some(NewTab::Folder) => pick_folder(s, tx, t("settings.new_tab"), |config, path| {
-            config.home.new_tab = NewTab::Folder;
-            config.home.new_tab_folder = Some(path);
-        }),
+        Some(NewTab::Folder) => {
+            pick(s, Wanted::Folder, t("settings.new_tab"), |config, path| {
+                config.home.new_tab = NewTab::Folder;
+                config.home.new_tab_folder = Some(path);
+            });
+        }
         Some(choice) => edit_draft(s, |config| config.home.new_tab = choice),
         None => {}
     }
 }
 
 /// Choose what a launch opens, with the same rules.
-fn pick_startup(s: &mut AppState, tx: &mut Tx, index: usize) {
+fn pick_startup(s: &mut AppState, index: usize) {
     match SessionRestore::ALL.get(index).copied() {
         Some(SessionRestore::Folder) => {
-            pick_folder(s, tx, t("settings.startup"), |config, path| {
+            pick(s, Wanted::Folder, t("settings.startup"), |config, path| {
                 config.general.session_restore = SessionRestore::Folder;
                 config.general.startup_folder = Some(path);
             });
@@ -732,16 +736,17 @@ fn edit_draft(s: &mut AppState, edit: impl FnOnce(&mut Config)) {
     }
 }
 
-fn pick_folder(s: &mut AppState, tx: &mut Tx, title: String, set: fn(&mut Config, PathBuf)) {
-    let options = rune::FileDialogOptions {
+/// Choose a folder or an image for a setting, in a window above Settings.
+fn pick(s: &AppState, wanted: Wanted, title: String, set: fn(&mut Config, PathBuf)) {
+    let ask = Ask {
+        wanted,
+        start: s.home.clone(),
         title,
-        directory: s.home.clone(),
-        ..Default::default()
+        button: t("picker.action.choose"),
+        over_settings: true,
     };
-    tx.open_folder(options, move |s: &mut AppState, result, _| match result {
-        Ok(Some(path)) => edit_draft(s, |config| set(config, path)),
-        Ok(None) => {}
-        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
+    crate::windows::pick(s, ask, move |s, path, _| {
+        edit_draft(s, |config| set(config, path));
     });
 }
 
@@ -756,25 +761,10 @@ fn folder_option(chosen: bool, folder: Option<&PathBuf>) -> String {
     }
 }
 
-fn pick_backdrop_image(s: &mut AppState, tx: &mut Tx) {
-    let directory = s.home.clone();
-    let options = rune::FileDialogOptions {
-        title: t("settings.colors.background_image"),
-        directory,
-        ..Default::default()
-    }
-    .filter(
-        t("dialog.icon.filter"),
-        &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff"],
-    );
-    tx.open_file(options, |s: &mut AppState, result, _tx| match result {
-        Ok(Some(path)) => {
-            if let Some(Panel::Settings { config: d, .. }) = &mut s.shell.overlays.preferences {
-                d.appearance.background_image = Some(path.to_string_lossy().into_owned());
-            }
-        }
-        Ok(None) => {}
-        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
+fn pick_backdrop_image(s: &mut AppState) {
+    let title = t("settings.colors.background_image");
+    pick(s, Wanted::IMAGE, title, |config, path| {
+        config.appearance.background_image = Some(path.to_string_lossy().into_owned());
     });
 }
 
@@ -823,26 +813,27 @@ fn launch_at(s: &mut AppState, tx: &mut Tx, settings: bool, initial_tab: Setting
     if s.shell.overlays.preferences.is_none() {
         return;
     }
-    let window = rune_settings::Window::open(
-        s,
-        tx,
-        &t(if settings {
-            "app.settings"
-        } else {
-            "app.shortcuts"
-        }),
-        |s| &mut s.shell.overlays.window,
-        |s, _| {
+    s.shell.overlays.window.visible = true;
+    s.shell.overlays.window.choice.close();
+    let title = t(if settings {
+        "app.settings"
+    } else {
+        "app.shortcuts"
+    });
+    let spec = rune_settings::window(&title, window_view)
+        .on_focus(|s: &mut AppState, focused, _| {
+            if focused {
+                crate::windows::focus_picker(s, true);
+            }
+        })
+        .on_close(|s, _| {
+            crate::windows::close_settings_picker(s);
             s.shell.overlays.window = Default::default();
             if s.saving.is_none() {
                 s.shell.overlays.preferences = None;
             }
-        },
-        window_view,
-    );
-    if window.is_some() {
-        s.settings_window = window;
-    }
+        });
+    s.settings_window = Some(tx.open_shared_window(spec));
 }
 
 /// Copy the terminal field to the draft. An empty field means automatic detection.
@@ -2304,7 +2295,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             ),
                         })
                         .collect::<Vec<_>>();
-                    let startup_select = form.select_tx(
+                    let startup_select = form.select(
                         "settings-startup",
                         &startup_title,
                         &startup_labels
@@ -2315,14 +2306,14 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             .iter()
                             .position(|choice| *choice == c.general.session_restore)
                             .unwrap_or_default(),
-                        |s, i, tx| pick_startup(s, tx, i),
+                        pick_startup,
                     );
                     let new_tab_title = t("settings.new_tab");
                     let folder = folder_option(
                         c.home.new_tab == NewTab::Folder,
                         c.home.new_tab_folder.as_ref(),
                     );
-                    let new_tab_select = form.select_tx(
+                    let new_tab_select = form.select(
                         "settings-new-tab",
                         &new_tab_title,
                         &[
@@ -2334,7 +2325,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             .iter()
                             .position(|choice| *choice == c.home.new_tab)
                             .unwrap_or_default(),
-                        |s, i, tx| pick_new_tab(s, tx, i),
+                        pick_new_tab,
                     );
                     let recent_title = t("settings.recent_files");
                     let mut clear_recent = look

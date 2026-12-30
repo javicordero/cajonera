@@ -1069,7 +1069,7 @@ impl FilesPane {
         self.use_listing = true;
         self.entries.clear();
         self.omitted.clear();
-        self.filters = filter::FilterSpec::default();
+        self.filters.clear();
         self.filter.clear();
         self.filter_lower.clear();
         self.files.selection.clear();
@@ -1296,7 +1296,7 @@ impl FilesPane {
         self.files.grid.reset_folds();
         self.files.photos.reset_for_directory();
         self.files.details.clear_cache();
-        self.filters = filter::FilterSpec::default();
+        self.filters.clear();
         self.filter.clear();
         self.filter_lower.clear();
         self.omitted.clear();

@@ -20,7 +20,7 @@ use crate::events::{
     OpKind, OpOutcome, OpProgress, OpStatus, UiEvent,
 };
 use crate::fsops::{ConflictAnswer, ConflictResolver, Journal, OpContext, ProgressSink, run};
-use crate::ids::{CancelToken, OpId};
+use crate::ids::{CancelToken, OpId, PaneId};
 use crate::undo::{
     ChangeLog, SystemTrash, UndoDirection, UndoOutcome, UndoStack, UndoStepId, replay,
 };
@@ -248,8 +248,25 @@ impl OpsWorker {
 /// Open a file with the desktop default application, on a thread of its own: the desktop
 /// may ask the user to pick an application, and that wait must not hold the operations
 /// queue. The thread is detached, so closing Cajonera does not wait for it either.
-pub(crate) fn open_with_default(shared: &Arc<Shared>, path: PathBuf) {
-    launch(shared, path, crate::desktop::open_path)
+///
+/// What leads to a folder goes back to `pane` instead of to the system's file manager.
+pub(crate) fn open_with_default(
+    shared: &Arc<Shared>,
+    pane: PaneId,
+    path: PathBuf,
+    folders_only: bool,
+) {
+    let answer = Arc::clone(shared);
+    launch(shared, path, move |path| {
+        if let Some(path) = crate::desktop::folder_behind(path) {
+            answer.send(UiEvent::OpenFolder { pane, path });
+            Ok(())
+        } else if folders_only {
+            Ok(())
+        } else {
+            crate::desktop::open_path(path)
+        }
+    })
 }
 
 /// Run a punctual elevated retry via `pkexec` on its own thread so waiting on the polkit

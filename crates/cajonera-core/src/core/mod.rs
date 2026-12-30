@@ -524,7 +524,11 @@ impl Dispatcher {
                 step,
             } => self.ops.undo(&self.shared, id, direction, step),
             Command::ForgetUndo { step } => self.ops.forget_undo(&self.shared, step),
-            Command::OpenPath { path } => ops::open_with_default(&self.shared, path),
+            Command::OpenPath {
+                pane,
+                path,
+                folders_only,
+            } => ops::open_with_default(&self.shared, pane, path, folders_only),
             #[cfg(target_os = "macos")]
             Command::Finder { reveal } => ops::finder(&self.shared, reveal),
             #[cfg(target_os = "macos")]

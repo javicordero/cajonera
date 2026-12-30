@@ -96,7 +96,7 @@ fn folder_bar(s: &AppState, idle: bool, a: theme::Appearance) -> El {
         "dup/folder/choose".to_owned(),
         t("clean.duplicates.folder.choose"),
         a,
-        |s, tx| pick_folder(s, tx, "clean.duplicates.folder.choose", super::set_folder),
+        |s, _| pick_folder(s, "clean.duplicates.folder.choose", super::set_folder),
     ))
 }
 
@@ -132,8 +132,8 @@ fn keep_bar(ui: &DuplicatesUi, a: theme::Appearance) -> El {
             "dup/keep/folder".to_owned(),
             t("clean.duplicates.keep.folder"),
             a,
-            |s, tx| {
-                pick_folder(s, tx, "clean.duplicates.keep.folder_title", |s, folder| {
+            |s, _| {
+                pick_folder(s, "clean.duplicates.keep.folder_title", |s, folder| {
                     keep(s, None, &KeepRule::InFolder(folder));
                 });
             },

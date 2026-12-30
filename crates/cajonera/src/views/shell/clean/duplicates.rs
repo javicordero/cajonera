@@ -13,8 +13,8 @@ use cajonera_core::clean::{
     DuplicateSummary, KeepRule, MAX_DUPLICATE_SETS,
 };
 use cajonera_core::{CleanScanId, Command, Generation, OpId, OpOutcome, OpStatus, ThumbClass};
+use rune::Pixels;
 use rune::task::Reply;
-use rune::{FileDialogOptions, Pixels, Tx};
 
 use super::{CleanTab, close};
 use crate::i18n::{self, t};
@@ -264,20 +264,10 @@ pub(super) fn set_folder(s: &mut AppState, folder: PathBuf) {
 
 fn pick_folder(
     s: &AppState,
-    tx: &mut Tx,
     title: &str,
-    then: impl FnOnce(&mut AppState, PathBuf) + 'static,
+    then: impl FnOnce(&mut AppState, PathBuf) + Send + 'static,
 ) {
-    let options = FileDialogOptions {
-        title: t(title),
-        directory: s.clean.duplicates.root.clone(),
-        ..Default::default()
-    };
-    tx.open_folder(options, move |s: &mut AppState, answer, _| match answer {
-        Ok(Some(folder)) => then(s, folder),
-        Ok(None) => {}
-        Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
-    });
+    super::pick_folder(s, s.clean.duplicates.root.clone(), t(title), then);
 }
 
 pub(super) fn start(s: &mut AppState) {
