@@ -98,7 +98,9 @@ pub(crate) fn close(s: &mut AppState, tx: &mut Tx) {
         return;
     }
     s.quick_open.open = false;
-    s.send(Command::CancelGlobalSearch);
+    s.quick_open.reset_results();
+    s.quick_open.index_status = GlobalIndexStatus::default();
+    s.send(Command::CloseGlobalSearch);
     super::keys::focus_file_view(s, tx);
 }
 
@@ -129,12 +131,14 @@ pub(crate) fn dispatch_query(s: &mut AppState) {
 
 /// Apply an index progress update from core.
 pub(crate) fn on_index_progress(s: &mut AppState, status: GlobalIndexStatus) {
-    s.quick_open.index_status = status;
+    if s.quick_open.open {
+        s.quick_open.index_status = status;
+    }
 }
 
 /// Apply query results from core, dropping stale generations.
 pub(crate) fn on_results(s: &mut AppState, generation: Generation, result: GlobalSearchResult) {
-    if generation != s.quick_open.generation {
+    if !s.quick_open.open || generation != s.quick_open.generation {
         return;
     }
     // The same query runs again when the index changes. A row the user moved to stays
@@ -1189,6 +1193,17 @@ mod tests {
         };
         assert!(handle_key(&mut s, &ctrl('p'), &mut tx));
         assert!(!s.quick_open.open);
+        assert!(s.quick_open.hits.is_empty());
+        let generation = s.quick_open.generation;
+        on_results(
+            &mut s,
+            generation,
+            GlobalSearchResult {
+                total_matches: 42,
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.quick_open.total_matches, 0);
         s.keymap = cajonera_core::config::ResolvedKeymap::from_overrides(
             &[("quick_open.title".to_owned(), "ctrl+k".to_owned())].into(),
         );

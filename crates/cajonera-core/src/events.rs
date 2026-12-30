@@ -537,6 +537,8 @@ pub enum Command {
     },
     /// Cancel any in-flight global search query (leaves background indexing warm).
     CancelGlobalSearch,
+    /// Close Quick Open and release the index once a disk snapshot is available.
+    CloseGlobalSearch,
     StartCleanScan {
         id: CleanScanId,
         generation: Generation,
