@@ -464,6 +464,12 @@ fn trim_thumb_cache(state: &mut AppState, tx: &mut Tx) {
     } else {
         ThumbCacheUi::IDLE_RELEASE
     };
+    if let Some(delay) = trim_thumb_cache_with_age(state, max_age) {
+        tx.wake_after(delay);
+    }
+}
+
+fn trim_thumb_cache_with_age(state: &mut AppState, max_age: Duration) -> Option<Duration> {
     let shared = ThumbCacheUi::shared();
     let mut thumbs = shared.lock().unwrap();
     let (removed, next_due) = thumbs.trim_off_viewport(Instant::now(), max_age);
@@ -473,9 +479,46 @@ fn trim_thumb_cache(state: &mut AppState, tx: &mut Tx) {
         }
     }
     drop(thumbs);
-    if let Some(delay) = next_due {
-        tx.wake_after(delay);
+    next_due
+}
+
+/// Rune `TrimUnused` hook (~30 s during sustained active use): trims stale off-viewport
+/// thumbnails without touching visible panes or interrupting scrolling.
+pub fn on_active_trim(state: &mut AppState, _tx: &mut Tx) -> bool {
+    let _ = trim_thumb_cache_with_age(state, ThumbCacheUi::IDLE_RELEASE);
+    false
+}
+
+/// Rune `GiveBackUnused` hook (idle rest): releases off-viewport thumbnails, idle folder
+/// hover highlights, unused Details row-text caches and the idle folder-size worker.
+pub fn on_rest(state: &mut AppState, _tx: &mut Tx) -> bool {
+    let _ = trim_thumb_cache_with_age(state, Duration::ZERO);
+    state.folder_highlights.trim_idle();
+    let hidden = state.visible == Some(false);
+    for files in state.files.values_mut() {
+        if hidden || files.mode() != ViewMode::Details {
+            files.files_mut().details.clear_cache();
+        }
     }
+    if hidden {
+        state.folder_sizes.drop_idle_worker();
+    }
+    false
+}
+
+/// Rune low-memory hook: aggressively drops all non-visible UI and worker caches.
+pub fn on_memory_warning(state: &mut AppState, _tx: &mut Tx) -> bool {
+    let _ = trim_thumb_cache_with_age(state, Duration::ZERO);
+    state.folder_highlights.clear_all();
+    for files in state.files.values_mut() {
+        files.files_mut().details.clear_cache();
+    }
+    state.folder_sizes.drop_idle_worker();
+    if !state.quick_open.open {
+        state.quick_open.reset_results();
+        state.send(Command::CloseGlobalSearch);
+    }
+    false
 }
 
 // ---- event drain --------------------------------------------------------------------

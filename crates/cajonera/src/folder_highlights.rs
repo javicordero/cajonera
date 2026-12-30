@@ -239,6 +239,30 @@ impl FolderHighlights {
         Vec::new()
     }
 
+    /// Drops cached highlight pixels for folders that are not currently hovered.
+    pub fn trim_idle(&mut self) {
+        let hovered = self.hovered.clone();
+        self.caches.retain(|&pane, cache| {
+            let Some(ref target) = hovered else {
+                return false;
+            };
+            if target.pane != pane {
+                return false;
+            }
+            cache.order.retain(|k| k == &target.key);
+            cache.map.retain(|k, _| k == &target.key);
+            !cache.map.is_empty()
+        });
+    }
+
+    /// Drops every cached highlight entry across all panes (e.g. under memory pressure).
+    pub fn clear_all(&mut self) {
+        self.caches.clear();
+        self.pending_thumbs.clear();
+        self.cancel.cancel();
+        self.pending_scan = None;
+    }
+
     /// Invalidates cached highlights for one pane (on F5 reload, suspend, or overflow).
     pub fn invalidate_pane(&mut self, pane: PaneId) {
         if let Some(cache) = self.caches.get_mut(&pane) {

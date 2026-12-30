@@ -113,7 +113,10 @@ fn picker_app(request: picker::PickerRequest) -> rune::App<state::AppState> {
         .on_window_event(windows::on_window_event)
         .on_focus(|state, focused, _| state.floating_menu.parent_focus_changed(focused))
         .on_close_request(windows::request_close)
-        .on_close(windows::closed);
+        .on_close(windows::closed)
+        .on_active_trim(poll::on_active_trim)
+        .on_rest(poll::on_rest)
+        .on_memory_warning(poll::on_memory_warning);
     app.on_quit(windows::quit).on_ready(move |window| {
         let window = window.clone();
         let req = request.clone();
@@ -236,7 +239,10 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
             }
         })
         .on_close_request(windows::request_close)
-        .on_close(windows::closed);
+        .on_close(windows::closed)
+        .on_active_trim(poll::on_active_trim)
+        .on_rest(poll::on_rest)
+        .on_memory_warning(poll::on_memory_warning);
     // Runs once after the first frame: config, session and the thumbnail pool
     // never gate the window opening.
     let updates = handle.clone();
