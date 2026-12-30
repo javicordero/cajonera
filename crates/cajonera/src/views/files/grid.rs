@@ -488,6 +488,7 @@ struct SectionCache {
 pub struct GridState {
     /// Icon size (48-128).
     pub icon_size: IconSize,
+    hovered_audio: Option<PathBuf>,
     /// Rubber-band state.
     pub marquee: Marquee,
     /// Viewport size in points.
@@ -517,6 +518,7 @@ impl GridState {
     pub fn new() -> Self {
         Self {
             icon_size: IconSize::default(),
+            hovered_audio: None,
             marquee: Marquee::default(),
             viewport: (0.0, 0.0),
             group_by_kind: false,
@@ -1334,6 +1336,9 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
     let icon_size = s.files().grid.icon_size.px();
     let is_dir = entry.kind.is_dir();
     let is_dragging_source = s.files().drag.dragging.contains(&entry.path);
+    let vinyl = entry.kind == cajonera_core::EntryKind::File
+        && cajonera_core::thumb::DocumentKind::of(&entry.path)
+            == Some(cajonera_core::thumb::DocumentKind::Audio);
     let has_custom_folder_icon = is_dir && s.icon(entry, icon_size).is_some();
     // Folders report their whole tile rect as the cascade anchor (the panel
     // opens beside the tile, never over it); on_layout survives the virtual
@@ -1379,6 +1384,12 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         style
             .decorate(layered.key(throw_icon_key(&entry.path)), icon_size, &p)
             .a11y_hidden()
+    } else if vinyl {
+        let hovered = s.files().grid.hovered_audio.as_ref() == Some(&entry.path);
+        super::listing_art(s, entry, icon_size, || {
+            super::type_icons::vinyl(entry, s.thumbnail(entry).map(|t| t.0), icon_size, hovered)
+        })
+        .a11y_hidden()
     } else {
         listing_icon(s, entry, icon_size).a11y_hidden()
     };
@@ -1502,6 +1513,24 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
                     s.folder_hover_changed(&hover_path, inside, tx);
                 });
         }
+    }
+    if vinyl {
+        let pane = s.pane_id();
+        let path = entry.path.clone();
+        tile = tile.on_hover_change(move |s: &mut S, inside: bool, tx: &mut Tx| {
+            let Some(files) = s.pane_files_mut(pane) else {
+                return;
+            };
+            let current = &mut files.grid.hovered_audio;
+            if inside {
+                *current = Some(path.clone());
+            } else if current.as_ref() == Some(&path) {
+                *current = None;
+            } else {
+                return;
+            }
+            tx.animated();
+        });
     }
     tile = super::attach_drag_source::<S>(tile, &row_path);
     if is_dir {

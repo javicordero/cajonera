@@ -274,6 +274,8 @@ impl TypeIcon {
 /// Marks laid over a thumbnail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Overlay {
+    Vinyl,
+    Sleeve,
     /// Over the frame of a video.
     Play,
     /// In the corner of a shortcut's icon.
@@ -303,6 +305,12 @@ impl Art {
     const fn svg(self) -> &'static str {
         match self {
             Self::Icon(icon) => icon.svg(),
+            Self::Overlay(Overlay::Vinyl) => {
+                include_str!("../../../../../assets/file-types/vinyl.svg")
+            }
+            Self::Overlay(Overlay::Sleeve) => {
+                include_str!("../../../../../assets/file-types/sleeve.svg")
+            }
             Self::Overlay(Overlay::Play) => {
                 include_str!("../../../../../assets/file-types/play.svg")
             }
@@ -421,6 +429,50 @@ fn chip(tag: String, fill: rune::Color, size: f32) -> El {
         )
 }
 
+/// Use a small part of the grid padding to reveal the record without shrinking the sleeve.
+pub(super) fn vinyl(entry: &FileEntry, cover: Option<Pixels>, size: f32, hovered: bool) -> El {
+    let edge = (size * 0.84).round();
+    let diameter = (size * 0.79).round();
+    let Some(record) = pixels(Overlay::Vinyl.into(), diameter) else {
+        return view(entry, size);
+    };
+    let Some(image) = cover.or_else(|| pixels(Overlay::Sleeve.into(), edge)) else {
+        return view(entry, size);
+    };
+    let overhang = (size * 0.04).round() * 0.5;
+    let travel = (size * 0.07).round();
+    let disc = el()
+        .key(format!("vinyl/{}", entry.path.display()))
+        .pin(
+            Some(size + overhang - diameter - travel),
+            Some((size - diameter) * 0.5),
+            None,
+            None,
+        )
+        .size(diameter, diameter)
+        .pixels_fit(&record, SurfaceFit::Fit)
+        .offset(if hovered { travel } else { 0.0 }, 0.0)
+        .offset_motion(rune::Spring::new(0.20, 0.0));
+    let black = Color::from_hex("#080811").to_rune();
+    let sleeve = el()
+        .pin(Some(-overhang), Some((size - edge) * 0.5), None, None)
+        .size(edge, edge)
+        .radius(2.0)
+        .fill(Color::from_hex("#24242C").to_rune())
+        .pixels_fit(&image, SurfaceFit::Fit)
+        .child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(2.0)
+                .border(1.0, Color::from_hex("#FFFFFF").to_rune().alpha(0.16)),
+        )
+        .child(
+            el().pin(Some(edge * 0.045), Some(0.0), None, None)
+                .size(1.0, edge)
+                .fill(black.alpha(0.24)),
+        );
+    el().size(size, size).child(disc).child(sleeve)
+}
+
 /// A page, cover, font sample or video frame fitted in a `size` square. A hairline keeps
 /// white pages and dark frames apart from the background. Pages, songs, fonts and videos
 /// carry their extension, because the picture alone would pass for a photo; book covers
@@ -505,7 +557,12 @@ mod tests {
             let centre = &rgba[(48 * 96 + 48) * 4..][..4];
             assert_eq!(centre[3], 255, "{icon:?} has no opaque sheet");
         }
-        for overlay in [Overlay::Play, Overlay::Shortcut] {
+        for overlay in [
+            Overlay::Play,
+            Overlay::Shortcut,
+            Overlay::Vinyl,
+            Overlay::Sleeve,
+        ] {
             assert!(pixels(overlay.into(), 32.0).is_some());
         }
     }
