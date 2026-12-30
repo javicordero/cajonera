@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_CANCELLED,
     ERROR_HOST_UNREACHABLE, ERROR_INVALID_PASSWORD, ERROR_LOGON_FAILURE, ERROR_MORE_DATA,
-    ERROR_NETWORK_UNREACHABLE, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND,
-    ERROR_SESSION_CREDENTIAL_CONFLICT, HANDLE, WIN32_ERROR,
+    ERROR_NETWORK_UNREACHABLE, ERROR_NO_MORE_ITEMS, ERROR_NO_NET_OR_BAD_PATH,
+    ERROR_NOT_AUTHENTICATED, ERROR_NOT_FOUND, ERROR_SESSION_CREDENTIAL_CONFLICT, HANDLE,
+    WIN32_ERROR,
 };
 use windows::Win32::NetworkManagement::WNet::{
     NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCE_GLOBALNET, RESOURCETYPE_DISK,
@@ -42,6 +43,7 @@ pub enum WinNetworkError {
     Unreachable,
     Cancelled,
     NotFound,
+    WebClientUnavailable,
     Other(u32),
 }
 
@@ -62,7 +64,9 @@ fn zeroize_wide(buf: &mut [u16]) {
 
 fn map_win32_error(err: WIN32_ERROR) -> WinNetworkError {
     match err {
-        ERROR_LOGON_FAILURE | ERROR_INVALID_PASSWORD => WinNetworkError::AuthRequired,
+        ERROR_LOGON_FAILURE | ERROR_INVALID_PASSWORD | ERROR_NOT_AUTHENTICATED => {
+            WinNetworkError::AuthRequired
+        }
         ERROR_ACCESS_DENIED => WinNetworkError::AccessDenied,
         ERROR_SESSION_CREDENTIAL_CONFLICT => WinNetworkError::CredentialConflict,
         ERROR_BAD_NETPATH
@@ -71,6 +75,7 @@ fn map_win32_error(err: WIN32_ERROR) -> WinNetworkError {
         | ERROR_HOST_UNREACHABLE => WinNetworkError::Unreachable,
         ERROR_CANCELLED => WinNetworkError::Cancelled,
         ERROR_NOT_FOUND => WinNetworkError::NotFound,
+        ERROR_NO_NET_OR_BAD_PATH => WinNetworkError::WebClientUnavailable,
         other => WinNetworkError::Other(other.0),
     }
 }
@@ -134,6 +139,28 @@ pub fn connect_smb(
 
 /// Disconnect a UNC share previously connected by Cajonera (non-forced).
 pub fn disconnect_smb(unc: &str) -> Result<(), WinNetworkError> {
+    disconnect_unc(unc)
+}
+
+/// Connect to a WebDAV endpoint via Windows WebClient Mini-Redirector UNC path
+/// (e.g. `\\host@SSL\DavWWWRoot\path`) without assigning a drive letter.
+///
+/// Respects pre-existing connections: if the endpoint is already connected in this
+/// session, returns [`WinConnectOutcome::AlreadyConnected`] without altering it.
+pub fn connect_webdav(
+    unc: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<WinConnectOutcome, WinNetworkError> {
+    connect_smb(unc, username, password)
+}
+
+/// Disconnect a WebDAV UNC connection previously created by Cajonera (non-forced).
+pub fn disconnect_webdav(unc: &str) -> Result<(), WinNetworkError> {
+    disconnect_unc(unc)
+}
+
+fn disconnect_unc(unc: &str) -> Result<(), WinNetworkError> {
     let remote_w = to_wide_nul(unc);
     // SAFETY: `remote_w` is NUL-terminated UTF-16.
     let status =

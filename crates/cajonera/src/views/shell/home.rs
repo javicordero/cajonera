@@ -242,18 +242,21 @@ fn path_item(s: &AppState, key: String, path: &Path, folder: bool) -> Item {
         .as_ref()
         .and_then(|file| file.config().sidebar.alias_for(path))
         .filter(|_| folder);
-    let label = alias.map_or_else(
-        || {
+    let label = alias
+        .map(str::to_owned)
+        .or_else(|| folder.then(|| s.network_label_for(path)).flatten())
+        .unwrap_or_else(|| {
             path.file_name().map_or_else(
                 || path.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
             )
-        },
-        str::to_owned,
-    );
+        });
     let detail = path
         .parent()
-        .map(|parent| nav::display_path(parent, s.home.as_deref()))
+        .map(|parent| {
+            s.network_label_for(parent)
+                .unwrap_or_else(|| nav::display_path(parent, s.home.as_deref()))
+        })
         .unwrap_or_default();
     let target = if folder {
         Target::Folder(path.to_path_buf())

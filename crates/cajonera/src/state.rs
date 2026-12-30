@@ -1027,6 +1027,23 @@ impl AppState {
     /// Title Rune shows for this window (title bar, Alt-Tab, taskbar): the
     /// active pane's folder plus the product name. Search mode does not
     /// change it, and with no folder it stays the plain product name.
+    /// Display name for a saved network connection matching `path`, if any.
+    pub fn network_label_for(&self, path: &Path) -> Option<String> {
+        let owned_id = self
+            .network_runtime
+            .owned_connections
+            .iter()
+            .find(|(_, mount)| *mount == path)
+            .map(|(id, _)| id.as_str());
+        self.network_runtime
+            .saved_connections
+            .iter()
+            .find(|conn| owned_id.is_some_and(|id| conn.id == id) || conn.matches_mount_path(path))
+            .map(|conn| conn.label.trim())
+            .filter(|label| !label.is_empty())
+            .map(str::to_owned)
+    }
+
     pub fn window_title(&self) -> String {
         if let Some(picker) = &self.picker {
             return format!("{} — Cajonera", picker.mode().window_title());
@@ -1036,7 +1053,18 @@ impl AppState {
         }
         self.workspace.active_pane().map_or_else(
             || "Cajonera".to_owned(),
-            |pane| window_title_for(&pane.nav.current, self.home.as_deref()),
+            |pane| {
+                if let Some(label) = pane
+                    .nav
+                    .current
+                    .folder()
+                    .and_then(|path| self.network_label_for(path))
+                {
+                    format!("{label} — Cajonera")
+                } else {
+                    window_title_for(&pane.nav.current, self.home.as_deref())
+                }
+            },
         )
     }
 
@@ -1317,6 +1345,12 @@ impl AppState {
         // Network paths may block a watcher or its fallback scans indefinitely.
         // Listing was explicitly requested; do not start a background watcher.
         let network = deferred_network
+            || cajonera_core::mounts::is_network_or_automount(&path)
+            || self
+                .network_runtime
+                .owned_connections
+                .values()
+                .any(|mount| path.starts_with(mount))
             || self
                 .startup_deferred_paths
                 .iter()
@@ -1685,6 +1719,11 @@ impl AppState {
                     id: tab.id.0.to_string(),
                     title: if home {
                         t("home.title")
+                    } else if let Some(label) = location
+                        .folder()
+                        .and_then(|path| self.network_label_for(path))
+                    {
+                        label
                     } else {
                         tab.title.clone()
                     },
@@ -1840,6 +1879,11 @@ impl AppState {
                 archive_segments(archive, inner, self.home.as_deref())
             }
         };
+        for seg in &mut crumb_segments {
+            if let Some(label) = self.network_label_for(Path::new(&seg.path)) {
+                seg.label = label;
+            }
+        }
         if virtual_kind.is_some()
             && let Some(last) = crumb_segments.last_mut()
         {
