@@ -65,18 +65,16 @@
 
 Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with no embedded browser. Large folders stream in, views only draw what is visible, and caches and background workers release memory as soon as they go idle.
 
-<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Cajonera vs Arke 0.15.2 vs Windows File Explorer performance benchmark on Windows 11 x64"></p>
-
-**File operations and listing** · Same PC, same files, idle CPU (1–9%) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
+**File operations and listing** · Same PC, same files, idle CPU (1–7%) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
 
 | Operation | Cajonera | Arke 0.15.2 | Windows File Explorer |
 | :--- | ---: | ---: | ---: |
-| Move 20,000 empty files (same drive) | **3.92 s** | 23.97 s | 65.47 s |
-| Extract ZIP (10,019 files, 25 MB) | **5.01 s** | 7.72 s | 28.55 s |
-| Send folder to Trash (20,011 files) | **0.23 s** | 0.36 s | 2.99 s |
-| Permanent delete (20,011 files) | **0.62 s** | 0.67 s | 7.82 s |
-| List + sort 100,000 files | **44.0 ms** | 49.9 ms | — |
-| Copy 20,011 files (154 MB) | **3.52 s** | 3.34 s | 43.46 s |
+| Move 20,000 empty files (same drive) | **4.70 s** | 16.90 s | 73.33 s |
+| Extract ZIP (10,019 files, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
+| Send folder to Trash (20,011 files) | **0.25 s** | 0.28 s | 3.81 s |
+| Permanent delete (20,011 files) | **0.67 s** | 0.69 s | 7.47 s |
+| List + sort 100,000 files | **45.5 ms** | 51.7 ms | — |
+| Copy 20,011 files (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
 
 **Startup, memory and search** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
 

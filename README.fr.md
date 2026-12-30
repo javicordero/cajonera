@@ -65,18 +65,16 @@
 
 Cajonera est écrit en Rust avec [Rune](https://github.com/anomalyco/rune), sans navigateur embarqué. Les grands dossiers se chargent au fil de l’eau, les vues ne dessinent que ce qui est visible et les caches ainsi que les processus auxiliaires libèrent la mémoire dès qu’ils sont inactifs.
 
-<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Benchmark de performances : Cajonera vs Arke 0.15.2 vs Explorateur de fichiers Windows"></p>
-
-**Opérations sur les fichiers et listage** · Même PC, mêmes fichiers, CPU au repos (1–9 %) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender actif
+**Opérations sur les fichiers et listage** · Même PC, mêmes fichiers, CPU au repos (1–7 %) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender actif
 
 | Opération | Cajonera | Arke 0.15.2 | Explorateur Windows |
 | :--- | ---: | ---: | ---: |
-| Déplacer 20 000 fichiers vides (même lecteur) | **3.92 s** | 23.97 s | 65.47 s |
-| Extraire ZIP (10 019 fichiers, 25 Mo) | **5.01 s** | 7.72 s | 28.55 s |
-| Mettre un dossier à la Corbeille (20 011 fichiers) | **0.23 s** | 0.36 s | 2.99 s |
-| Suppression définitive (20 011 fichiers) | **0.62 s** | 0.67 s | 7.82 s |
-| Lister + trier 100 000 fichiers | **44.0 ms** | 49.9 ms | — |
-| Copier 20 011 fichiers (154 Mo) | **3.52 s** | 3.34 s | 43.46 s |
+| Déplacer 20 000 fichiers vides (même lecteur) | **4.70 s** | 16.90 s | 73.33 s |
+| Extraire ZIP (10 019 fichiers, 25 Mo) | **5.29 s** | 7.38 s | 30.34 s |
+| Mettre un dossier à la Corbeille (20 011 fichiers) | **0.25 s** | 0.28 s | 3.81 s |
+| Suppression définitive (20 011 fichiers) | **0.67 s** | 0.69 s | 7.47 s |
+| Lister + trier 100 000 fichiers | **45.5 ms** | 51.7 ms | — |
+| Copier 20 011 fichiers (154 Mo) | **3.61 s** | 3.33 s | 43.41 s |
 
 **Démarrage, mémoire et recherche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
 
