@@ -103,6 +103,7 @@ mod tests {
                 width: 1280,
                 height: 800,
                 maximized: false,
+                scale: 1.0,
             },
             sidebar: SidebarSnapshot {
                 width: 240.0,

@@ -16,6 +16,7 @@ use cajonera_core::{
 use rune::{CloseResponse, El, Tx, WindowHandle, WindowOptions, WindowSpec, col, el, row};
 
 use crate::{
+    geometry,
     i18n::t,
     startup::{Launch, SessionStart},
     state::{AppState, SessionSaver, Startup},
@@ -666,14 +667,21 @@ struct Outgoing {
     transfer: Transfer,
 }
 
-fn spec(s: &AppState, windows: Explorer) -> WindowSpec<AppState> {
-    let key = format!("explorer-{}", windows.id);
-    let child = AppState {
+fn child_state(s: &AppState, windows: Explorer) -> AppState {
+    AppState {
         windows,
         paths: s.paths.clone(),
         home: s.home.clone(),
         ..AppState::default()
-    };
+    }
+}
+
+fn spec(s: &AppState, windows: Explorer) -> WindowSpec<AppState> {
+    spec_for(child_state(s, windows))
+}
+
+fn spec_for(child: AppState) -> WindowSpec<AppState> {
+    let key = format!("explorer-{}", child.windows.id);
     WindowSpec::from_app(key, crate::explorer_app(false)).state(child)
 }
 
@@ -835,6 +843,11 @@ pub(crate) fn finish_picker(s: &mut AppState, folder: Option<PathBuf>, tx: &mut 
 }
 
 pub(crate) fn restore(s: &AppState, snapshot: WindowSnapshot) {
+    rune::open_window(restored_spec(s, snapshot));
+}
+
+fn restored_spec(s: &AppState, snapshot: WindowSnapshot) -> WindowSpec<AppState> {
+    let window = snapshot.window;
     let child = s
         .windows
         .child(SessionStart::Restore(Box::new(snapshot.clone())));
@@ -844,7 +857,13 @@ pub(crate) fn restore(s: &AppState, snapshot: WindowSnapshot) {
         .borrow_mut()
         .snapshots
         .insert(child.id, snapshot.into());
-    open(s, child, None);
+    let mut child = child_state(s, child);
+    child.window_memory = geometry::WindowMemory::restored(window);
+    let spec = spec_for(child);
+    match geometry::placement(window) {
+        Some(placement) => spec.window_placement(placement),
+        None => spec,
+    }
 }
 
 pub(crate) fn detach(s: &mut AppState, tab: TabId) {
@@ -1413,6 +1432,39 @@ mod tests {
             ..AppState::default()
         };
         (source, destination, tab)
+    }
+
+    #[test]
+    fn each_window_keeps_its_own_frame() {
+        on_ui(|| {
+            let root = tempfile::tempdir().unwrap();
+            let frame = |x| cajonera_core::WindowGeometry {
+                x,
+                y: 30,
+                width: 900,
+                height: 600,
+                maximized: false,
+                scale: 1.0,
+            };
+            let mut first = AppState::default();
+            first.workspace.open_tab(root.path(), ViewMode::Details);
+            let mut second = child_state(&first, first.windows.child(SessionStart::Detach));
+            second.workspace.open_tab(root.path(), ViewMode::Details);
+            for (state, x) in [(&mut first, 10), (&mut second, 500)] {
+                state.window_memory = geometry::WindowMemory::restored(frame(x));
+                state.mark_session_dirty();
+                state.schedule_session_save();
+            }
+            let mut saved = first.windows.family.borrow().snapshot().unwrap();
+            assert_eq!(saved.window, frame(10));
+            assert_eq!(saved.windows[0].window, frame(500));
+
+            // Reopening the second one keeps its frame before the workspace has loaded.
+            let restored = AppState::default();
+            drop(restored_spec(&restored, saved.windows.remove(0)));
+            let family = restored.windows.family.borrow();
+            assert_eq!(family.snapshots[&1].window, frame(500));
+        });
     }
 
     #[test]

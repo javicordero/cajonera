@@ -23,7 +23,6 @@ use cajonera_core::{
     Command, CoreHandle, Destination, FileEntry, FsOpRequest, Generation, GenerationSource,
     GroupId, ListingState, OpKind, PaneGroup, PaneId, PaneState, SearchId, SearchOutcome,
     SearchQuery, SessionSnapshot, SidebarSnapshot, SortBy, SortSpec, TabId, ThumbKey, ViewMode,
-    WindowGeometry,
 };
 
 use rune::{Pixels, Tx};
@@ -491,6 +490,8 @@ pub struct AppState {
     pub settings_window: Option<rune::WindowHandle>,
     /// The Sidebar Properties window opened last; only live while `shell.overlays.sidebar_props_window`.
     pub sidebar_props_window: Option<rune::WindowHandle>,
+    /// The frame to open this window at next time.
+    pub window_memory: crate::geometry::WindowMemory,
     /// Whether the main window was last asked to be transparent.
     pub window_transparent: bool,
     /// The opacity slider is being dragged: the native window must not change under it.
@@ -3219,7 +3220,7 @@ impl AppState {
         }
         let snapshot = snapshot_from_workspace(
             &self.workspace,
-            WindowGeometry::default(),
+            self.window_memory.geometry,
             SidebarSnapshot {
                 width: self.shell.sidebar.resolved_width(),
                 visible: !self.shell.sidebar_collapsed,
