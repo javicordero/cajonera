@@ -92,7 +92,11 @@ pub fn parse_args(
     let mut iter = args.into_iter().skip(1);
     while let Some(arg) = iter.next() {
         if !positional_only && let Some(raw) = arg.to_str() {
-            if raw.starts_with("-psn_") {
+            if raw.starts_with("-psn_") || raw.starts_with("--renderer=") {
+                continue;
+            }
+            if raw == "--renderer" {
+                let _ = iter.next();
                 continue;
             }
             if raw == "--" {

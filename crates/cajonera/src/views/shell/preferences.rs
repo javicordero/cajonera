@@ -2364,6 +2364,25 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         theme_index(c.appearance.theme),
                         pick_theme_choice,
                     );
+                    let renderer_title = t("settings.renderer");
+                    let renderer_select = form.select(
+                        "settings-renderer",
+                        &renderer_title,
+                        &[
+                            &t("settings.renderer.auto"),
+                            &t("settings.renderer.gpu"),
+                            &t("settings.renderer.cpu"),
+                        ],
+                        c.appearance.renderer as usize,
+                        |s, i| {
+                            if let Some(Panel::Settings { config: d, .. }) =
+                                &mut s.shell.overlays.preferences
+                                && let Some(&mode) = cajonera_core::config::Renderer::ALL.get(i)
+                            {
+                                d.appearance.renderer = mode;
+                            }
+                        },
+                    );
 
                     let current_accent = c
                         .appearance
@@ -2551,6 +2570,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             look.group(&t("settings.theme"))
                                 .py(4.)
                                 .child(look.row(&theme_title, theme_select))
+                                .child(rune_settings::divider(look.border))
+                                .child(look.row(&renderer_title, renderer_select))
                                 .child(rune_settings::divider(look.border))
                                 // Taller than a plain row: the buttons need air around them.
                                 .child(

@@ -2,7 +2,7 @@
 use crate::state::{AppState, Startup, home_dir, restore_mode};
 use cajonera_core::{
     CoreHandle,
-    config::{ConfigFile, General, Issue, Paths, SessionRestore, SessionStore, Severity},
+    config::{ConfigFile, General, Issue, Paths, Renderer, SessionRestore, SessionStore, Severity},
     fsops::{Journal, JournalRecovery},
     nav::Location,
     session::{self, RestoreOutcome, SessionRestoreMode},
@@ -66,6 +66,56 @@ struct Prefetched {
 }
 
 static PREFETCH: OnceLock<Mutex<Option<JoinHandle<Prefetched>>>> = OnceLock::new();
+static LAUNCH_RENDERER: OnceLock<rune::CpuFirst> = OnceLock::new();
+
+/// Resolves the startup renderer policy once per process from `--renderer auto|gpu|cpu`
+/// (taking precedence over `config.toml`'s `appearance.renderer`). `RUNE_CPU_FIRST`
+/// continues to override this inside Rune itself.
+pub fn launch_renderer() -> rune::CpuFirst {
+    *LAUNCH_RENDERER.get_or_init(|| {
+        let renderer = renderer_from_args(std::env::args_os())
+            .or_else(renderer_from_config)
+            .unwrap_or_default();
+        renderer_to_cpu_first(renderer)
+    })
+}
+
+fn renderer_to_cpu_first(renderer: Renderer) -> rune::CpuFirst {
+    match renderer {
+        Renderer::Auto => rune::CpuFirst::Auto,
+        Renderer::Gpu => rune::CpuFirst::Gpu,
+        Renderer::Cpu => rune::CpuFirst::Only,
+    }
+}
+
+fn renderer_from_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<Renderer> {
+    let mut found = None;
+    let mut iter = args.into_iter().skip(1);
+    while let Some(arg) = iter.next() {
+        let Some(raw) = arg.to_str() else { continue };
+        if raw == "--" {
+            break;
+        }
+        if raw == "--renderer" {
+            if let Some(val) = iter.next().and_then(|v| v.into_string().ok())
+                && let Some(parsed) = Renderer::parse_str(&val)
+            {
+                found = Some(parsed);
+            }
+        } else if let Some(rest) = raw.strip_prefix("--renderer=")
+            && let Some(parsed) = Renderer::parse_str(rest)
+        {
+            found = Some(parsed);
+        }
+    }
+    found
+}
+
+fn renderer_from_config() -> Option<Renderer> {
+    let paths = Paths::discover().ok()?;
+    let file = ConfigFile::load(paths.config_file());
+    Some(file.config().appearance.renderer)
+}
 
 /// Starts loading config, session, stores and sidebar on a background thread
 /// before Rune initializes the window, so `on_ready` receives a ready launch.
@@ -375,13 +425,20 @@ pub fn load_fixture(s: &AppState) -> Launch {
 }
 
 // %f / %1 supplies one absolute local path (or a file:// URI). Skip macOS
-// LaunchServices -psn_* arguments and leave Rune flags alone.
+// LaunchServices -psn_* arguments and known value-taking flags like `--renderer`.
 fn requested_folder_from_args(
     args: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Option<PathBuf> {
-    for arg in args.into_iter().skip(1) {
-        if arg.to_str().is_some_and(|raw| raw.starts_with("-psn_")) {
-            continue;
+    let mut iter = args.into_iter().skip(1);
+    while let Some(arg) = iter.next() {
+        if let Some(raw) = arg.to_str() {
+            if raw.starts_with("-psn_") || raw.starts_with("--renderer=") {
+                continue;
+            }
+            if raw == "--renderer" {
+                let _ = iter.next();
+                continue;
+            }
         }
         return parse_requested_folder(arg);
     }
@@ -711,6 +768,54 @@ mod tests {
                 OsString::from("/tmp/ignored"),
             ]),
             None
+        );
+    }
+
+    #[test]
+    fn renderer_flag_parses_and_does_not_shadow_folder_arg() {
+        use std::ffi::OsString;
+        assert_eq!(
+            renderer_from_args([
+                OsString::from("cajonera"),
+                OsString::from("--renderer"),
+                OsString::from("cpu"),
+            ]),
+            Some(Renderer::Cpu)
+        );
+        assert_eq!(
+            renderer_from_args([
+                OsString::from("cajonera"),
+                OsString::from("--renderer=gpu"),
+                OsString::from("--renderer=auto"),
+            ]),
+            Some(Renderer::Auto)
+        );
+        assert_eq!(
+            renderer_from_args([
+                OsString::from("cajonera"),
+                OsString::from("--"),
+                OsString::from("--renderer=cpu"),
+            ]),
+            None
+        );
+        assert_eq!(renderer_to_cpu_first(Renderer::Cpu), rune::CpuFirst::Only);
+        let dir = std::env::temp_dir();
+        assert_eq!(
+            requested_folder_from_args([
+                OsString::from("cajonera"),
+                OsString::from("--renderer"),
+                OsString::from("cpu"),
+                dir.clone().into_os_string(),
+            ]),
+            Some(dir.clone())
+        );
+        assert_eq!(
+            requested_folder_from_args([
+                OsString::from("cajonera"),
+                OsString::from("--renderer=cpu"),
+                dir.clone().into_os_string(),
+            ]),
+            Some(dir)
         );
     }
 }

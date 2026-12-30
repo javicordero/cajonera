@@ -98,7 +98,7 @@ fn picker_app(request: picker::PickerRequest) -> rune::App<state::AppState> {
         )
     };
     let app = rune::App::new(spec)
-        .cpu_first(rune::CpuFirst::Gpu)
+        .cpu_first(startup::launch_renderer())
         .app_id("cajonera")
         .titlebar(rune_settings::integrated_titlebar(
             views::metrics::TAB_STRIP,
@@ -181,11 +181,9 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
         )
     };
     let app = rune::App::new(spec)
-        // Open immediately on the CPU renderer for first-frame speed, then always
-        // hand over to the GPU in the background (including WARP / lavapipe on
-        // software-only systems) so Rune's shared GPU is live for native out-of-window
-        // PopupHost menus instead of staying in SoftwareDeferred indefinitely.
-        .cpu_first(rune::CpuFirst::Gpu)
+        // Resolved once from `--renderer auto|gpu|cpu` or `appearance.renderer`
+        // (`RUNE_CPU_FIRST` still overrides inside Rune). Defaults to `Auto`.
+        .cpu_first(startup::launch_renderer())
         .on_frame_presented(|_| {
             // Windowed runs exit through the platform quit path, so the marks printed
             // after `run()` never appear there: print them once on the first frame.

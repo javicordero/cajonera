@@ -1344,5 +1344,9 @@
   "archive.compress.confirm": "Compresser",
   "archive.level.fast": "Rapide",
   "archive.level.normal": "Normal",
-  "archive.level.maximum": "Maximum"
+  "archive.level.maximum": "Maximum",
+  "settings.renderer": "Moteur de rendu (redémarrer)",
+  "settings.renderer.auto": "Automatique",
+  "settings.renderer.gpu": "GPU",
+  "settings.renderer.cpu": "CPU (faible mémoire)"
 }
