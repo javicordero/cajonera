@@ -160,7 +160,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
 
         let mut weird = entry(0, "placeholder");
-        weird.name = OsString::from(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
+        weird.name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt").into();
         let mut matcher = NameMatcher::new("caf", true);
         let hits = filter_entries(&[weird], &mut matcher, None);
         assert_eq!(hits.len(), 1);

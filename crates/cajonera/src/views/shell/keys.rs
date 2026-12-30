@@ -1519,7 +1519,7 @@ fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
 #[cfg(unix)]
 fn mime_of(s: &AppState, path: &Path) -> String {
     if let Some(files) = s.files_pane()
-        && let Some(entry) = files.entries().iter().find(|entry| entry.path == path)
+        && let Some(entry) = files.entries().iter().find(|entry| entry.path() == path)
         && let Some(mime) = &entry.mime
     {
         return mime.mime.to_string();

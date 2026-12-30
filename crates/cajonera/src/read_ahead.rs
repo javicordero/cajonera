@@ -64,7 +64,7 @@ pub fn poll(state: &mut AppState, tx: &mut rune::Tx) {
     job.due = None;
     job.cancel = CancelToken::default();
     let cancel = job.cancel.clone();
-    let Some(path) = state.selected_entry().map(|e| e.path.clone()) else {
+    let Some(path) = state.selected_entry().map(cajonera_core::FileEntry::path) else {
         return;
     };
     state.read_ahead.pending =

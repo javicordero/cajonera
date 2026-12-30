@@ -170,7 +170,7 @@ pub fn stream_directory(
             if options.fill_metadata {
                 meta_refs.push(MetaRef {
                     id: entry.id,
-                    path: entry.path.clone(),
+                    path: entry.path(),
                     kind,
                 });
             }

@@ -544,8 +544,8 @@ fn applications_start_loading_with_the_first_letter() {
         let path = root.join("a.txt");
         let entry = cajonera_core::FileEntry {
             id: 0,
-            path: path.clone(),
-            name: "a.txt".into(),
+            parent: Some(cajonera_core::SharedPath::new(&root)),
+            name: std::ffi::OsStr::new("a.txt").into(),
             kind: cajonera_core::EntryKind::File,
             hidden: false,
             readonly: false,
