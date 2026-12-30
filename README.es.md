@@ -271,14 +271,14 @@ El índice global se carga bajo demanda y libera sus segmentos 10 s después de 
 
 **Operaciones masivas y carpetas grandes** · Windows 11 x64 · Microsoft Defender · caché caliente
 
-| Operación | Cajonera | Referencia |
-| :--- | ---: | :--- |
-| Copiar 20.011 archivos (154 MB) a otra carpeta | **3,79 s** | Arke 0.14: 7,1 s · Explorador de Windows: 41,6 s |
-| Enviar una carpeta de 20.011 archivos a la Papelera | **0,24 s** | Arke 0.14: 0,1 s · Explorador de Windows: 1,5 s |
-| Borrar permanentemente una carpeta de 20.011 archivos (`Shift+Supr`) | **0,96 s** | Arke 0.14: 1,1 s · Explorador de Windows: 9,1 s |
-| Mover 20.000 archivos vacíos a otra carpeta en el mismo disco | **4,17 s** | Arke 0.14: 7,0 s · Explorador de Windows: 19,9 s |
-| Extraer 10.019 archivos de un ZIP | **5,45 s** | Arke 0.14: 20,8 s · Explorador de Windows: 27,7 s |
-| Listar y ordenar 100.000 archivos (mismo PC y carpeta) | **69,9 ms** | Arke 0.15.2 (`--bench list`): 150,8 ms |
+| Operación | Cajonera | Arke | Explorador de Windows |
+| :--- | ---: | ---: | ---: |
+| Copiar 20.011 archivos (154 MB) a otra carpeta | **3,79 s** | 7,1 s | 41,6 s |
+| Enviar una carpeta de 20.011 archivos a la Papelera | **0,24 s** | 0,1 s | 1,5 s |
+| Borrar permanentemente una carpeta de 20.011 archivos (`Shift+Supr`) | **0,96 s** | 1,1 s | 9,1 s |
+| Mover 20.000 archivos vacíos a otra carpeta en el mismo disco | **4,17 s** | 7,0 s | 19,9 s |
+| Extraer 10.019 archivos de un ZIP | **5,45 s** | 20,8 s | 27,7 s |
+| Listar y ordenar 100.000 archivos (mismo PC y carpeta) | **69,9 ms** | 150,8 ms | — |
 
 El listado y ordenación de 100.000 archivos se midió cara a cara en este mismo equipo (`65,4 ms` listado + `4,5 ms` ordenación paralela frente a `68,9 ms` + `81,9 ms`); el resto de referencias de Arke y Explorador de Windows proceden de la tabla publicada por Arke en Windows 11 con Microsoft Defender. En el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
 
