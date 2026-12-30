@@ -567,7 +567,7 @@ mod platform {
             WinNetworkError::Cancelled => NetworkError::Cancelled,
             WinNetworkError::NotFound => NetworkError::Unreachable,
             WinNetworkError::WebClientUnavailable => NetworkError::BackendUnavailable(
-                "Windows WebClient service is not running or rejected the WebDAV path (check that the WebClient service is started and use HTTPS)".to_owned(),
+                "Windows could not open the WebDAV address (check the URL, that the WebClient service is running, and use HTTPS)".to_owned(),
             ),
             WinNetworkError::Other(code) => {
                 NetworkError::Io(format!("Windows network error code {code}"))
@@ -683,6 +683,9 @@ mod platform {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
 
+    /// The package that ships GVfs' WebDAV module differs between distributions.
+    const WEBDAV_BACKEND_HINT: &str = "GVfs or its WebDAV module is not installed; install gvfs and gvfs-dnssd (Arch) or gvfs-backends (Debian, Ubuntu)";
+
     fn gio_local_path(uri: &str) -> Option<PathBuf> {
         let out = Command::new("gio")
             .args(["info", "--attributes=standard::*", uri])
@@ -775,17 +778,17 @@ mod platform {
                         NetworkTarget::Smb(_) => {
                             "gio (GVfs) is not installed; install gvfs and gvfs-smb".to_owned()
                         }
-                        NetworkTarget::WebDav(_) => {
-                            "gio (GVfs) is not installed; install gvfs and gvfs-dav".to_owned()
-                        }
+                        NetworkTarget::WebDav(_) => WEBDAV_BACKEND_HINT.to_owned(),
                     })
                 } else {
                     NetworkError::Io(e.to_string())
                 }
             })?;
 
-            if let Some(creds) = credentials
-                && let Some(mut stdin) = child.stdin.take()
+            // Take `stdin` first so it closes even without credentials: `gio` ignores
+            // `--anonymous` for WebDAV, and would wait forever at its prompt on an open pipe.
+            if let Some(mut stdin) = child.stdin.take()
+                && let Some(creds) = credentials
                 && let Some(user) = creds.username.as_deref().filter(|u| !u.is_empty())
             {
                 match target {
@@ -823,6 +826,14 @@ mod platform {
                     || stderr.contains("unauthorized")
                 {
                     return Err(NetworkError::AuthRequired);
+                }
+                // `gio` is there, but no GVfs module handles `dav://`.
+                if matches!(target, NetworkTarget::WebDav(_))
+                    && (stderr.contains("not mountable") || stderr.contains("not supported"))
+                {
+                    return Err(NetworkError::BackendUnavailable(
+                        WEBDAV_BACKEND_HINT.to_owned(),
+                    ));
                 }
                 if stderr.contains("host")
                     || stderr.contains("unreachable")
@@ -1209,14 +1220,22 @@ impl SavedConnection {
     }
 }
 
-/// Match a Linux GVfs FUSE mount directory name (e.g. `smb-share:server=nas,share=media`
-/// or `dav:host=webdav.yandex.ru,ssl=true`) against a [`NetworkTarget`].
+/// Match a path under a Linux GVfs FUSE mount directory (e.g.
+/// `smb-share:server=nas,share=media` or `dav:host=webdav.yandex.ru,ssl=true`) against a
+/// [`NetworkTarget`].
+///
+/// GVfs mounts the topmost WebDAV collection it can read, so the target may be a folder
+/// below the mount directory: its path is the mount's `prefix` plus the folders after it.
 #[cfg(any(not(windows), test))]
 fn matches_gvfs_mount_path(target: &NetworkTarget, mount_path: &Path) -> bool {
-    let Some(name) = mount_path.file_name().and_then(|n| n.to_str()) else {
+    let mut components = mount_path.iter().map(|part| part.to_str());
+    let Some((scheme, rest)) = components.by_ref().flatten().find_map(|name| {
+        name.split_once(':')
+            .filter(|(scheme, _)| matches!(*scheme, "smb-share" | "dav"))
+    }) else {
         return false;
     };
-    let Some((scheme, rest)) = name.split_once(':') else {
+    let Some(below) = components.collect::<Option<Vec<_>>>() else {
         return false;
     };
     let params: std::collections::BTreeMap<&str, &str> = rest
@@ -1226,6 +1245,7 @@ fn matches_gvfs_mount_path(target: &NetworkTarget, mount_path: &Path) -> bool {
     match target {
         NetworkTarget::Smb(smb) => {
             scheme == "smb-share"
+                && below.is_empty()
                 && params
                     .get("server")
                     .is_some_and(|s| s.eq_ignore_ascii_case(smb.server()))
@@ -1248,13 +1268,14 @@ fn matches_gvfs_mount_path(target: &NetworkTarget, mount_path: &Path) -> bool {
                 Some(port) => params.get("port").and_then(|p| p.parse::<u16>().ok()) == Some(port),
                 None => !params.contains_key("port"),
             };
-            let path_ok = match params.get("prefix") {
-                Some(prefix) => {
-                    let clean = decode_share(prefix).unwrap_or_else(|| (*prefix).to_owned());
-                    clean.trim_matches('/') == dav.path()
-                }
-                None => dav.path().is_empty(),
-            };
+            let prefix = params.get("prefix").map_or_else(String::new, |prefix| {
+                decode_share(prefix).unwrap_or_else(|| (*prefix).to_owned())
+            });
+            let path_ok = prefix
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .chain(below)
+                .eq(dav.path().split('/').filter(|part| !part.is_empty()));
             host_ok && ssl_ok && port_ok && path_ok
         }
     }
@@ -1688,6 +1709,25 @@ remember_credentials = true
             Path::new(
                 "/run/user/1000/gvfs/dav:host=cloud.example.com,port=8443,ssl=true,prefix=%2Fremote.php%2Fdav%2Ffiles%2Falice"
             )
+        ));
+
+        // GVfs mounted a parent collection: only the saved folder itself matches.
+        let parent = Path::new(
+            "/run/user/1000/gvfs/dav:host=cloud.example.com,port=8443,ssl=true,prefix=%2Fremote.php%2Fdav",
+        );
+        assert!(matches_gvfs_mount_path(
+            &dav_sub,
+            &parent.join("files/alice")
+        ));
+        assert!(!matches_gvfs_mount_path(&dav_sub, parent));
+        assert!(!matches_gvfs_mount_path(&dav_sub, &parent.join("files")));
+        assert!(!matches_gvfs_mount_path(
+            &dav_sub,
+            &parent.join("files/alice/docs")
+        ));
+        assert!(!matches_gvfs_mount_path(
+            &smb,
+            Path::new("/run/user/1000/gvfs/smb-share:server=nas.local,share=media/photos")
         ));
     }
 
