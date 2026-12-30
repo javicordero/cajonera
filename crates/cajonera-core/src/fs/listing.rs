@@ -255,7 +255,6 @@ fn stream_directory_windows(
 
         struct ChunkOut {
             entry_batches: Vec<Vec<FileEntry>>,
-            meta_batches: Vec<Vec<MetaUpdate>>,
             count: usize,
             dirs: u64,
             files: u64,
@@ -268,17 +267,7 @@ fn stream_directory_windows(
             .map(|slice| {
                 let mut entry_batches: Vec<Vec<FileEntry>> =
                     Vec::with_capacity(slice.len().div_ceil(entry_batch));
-                let mut meta_batches: Vec<Vec<MetaUpdate>> = if fill_metadata {
-                    Vec::with_capacity(slice.len().div_ceil(meta_batch))
-                } else {
-                    Vec::new()
-                };
                 let mut cur_entries = Vec::with_capacity(entry_batch.min(slice.len()));
-                let mut cur_metas = if fill_metadata {
-                    Vec::with_capacity(meta_batch.min(slice.len()))
-                } else {
-                    Vec::new()
-                };
                 let mut count = 0usize;
                 let mut dirs = 0u64;
                 let mut files = 0u64;
@@ -313,7 +302,7 @@ fn stream_directory_windows(
                     full.push(&name);
                     let entry_path = std::path::PathBuf::from(full);
 
-                    if fill_metadata {
+                    let (readonly, size, modified, mime, meta) = if fill_metadata {
                         let size = (kind == EntryKind::File).then_some(raw.size);
                         if let Some(b) = size {
                             bytes += b;
@@ -347,22 +336,10 @@ fn stream_directory_windows(
                         } else {
                             super::metadata::sized_mime(&entry_path, kind, raw.size)
                         };
-                        cur_metas.push(MetaUpdate {
-                            id,
-                            size,
-                            modified,
-                            mime,
-                            icon: None,
-                            readonly: raw.is_readonly(),
-                            meta: MetaState::Ready,
-                        });
-                        if cur_metas.len() >= meta_batch {
-                            meta_batches.push(std::mem::replace(
-                                &mut cur_metas,
-                                Vec::with_capacity(meta_batch),
-                            ));
-                        }
-                    }
+                        (raw.is_readonly(), size, modified, mime, MetaState::Ready)
+                    } else {
+                        (false, None, None, None, MetaState::Pending)
+                    };
 
                     cur_entries.push(FileEntry {
                         id,
@@ -370,12 +347,12 @@ fn stream_directory_windows(
                         name,
                         kind,
                         hidden,
-                        readonly: false,
-                        size: None,
-                        modified: None,
-                        mime: None,
+                        readonly,
+                        size,
+                        modified,
+                        mime,
                         icon: crate::model::SharedStr::default(),
-                        meta: MetaState::Pending,
+                        meta,
                     });
                     if cur_entries.len() >= entry_batch {
                         entry_batches.push(std::mem::replace(
@@ -388,13 +365,9 @@ fn stream_directory_windows(
                 if !cur_entries.is_empty() {
                     entry_batches.push(cur_entries);
                 }
-                if !cur_metas.is_empty() {
-                    meta_batches.push(cur_metas);
-                }
 
                 ChunkOut {
                     entry_batches,
-                    meta_batches,
                     count,
                     dirs,
                     files,
@@ -403,6 +376,8 @@ fn stream_directory_windows(
                 }
             })
             .collect();
+        // Release raw directory entries immediately so they do not coexist with UI copies.
+        drop(raw_entries);
 
         // Prefix-sum base IDs per chunk and rebase in parallel.
         let mut base_ids = Vec::with_capacity(chunks.len());
@@ -429,11 +404,6 @@ fn stream_directory_windows(
                         e.id += base;
                     }
                 }
-                for batch in &mut c.meta_batches {
-                    for m in batch {
-                        m.id += base;
-                    }
-                }
             });
 
         for c in chunks {
@@ -441,14 +411,6 @@ fn stream_directory_windows(
                 if !task.is_current() || !sink(ListingEvent::Entries(batch)) {
                     outcome.cancelled = true;
                     return Ok(outcome);
-                }
-            }
-            if fill_metadata {
-                for batch in c.meta_batches {
-                    if !task.is_current() || !sink(ListingEvent::Metadata(batch)) {
-                        outcome.cancelled = true;
-                        return Ok(outcome);
-                    }
                 }
             }
         }
@@ -740,6 +702,7 @@ mod tests {
         let mut entry_batches = 0usize;
         let mut meta_batches = 0usize;
         let mut entries = 0usize;
+        let mut inline_ready = 0usize;
         let mut updates = 0usize;
         let outcome = stream_directory(
             dir.path(),
@@ -750,6 +713,7 @@ mod tests {
                     ListingEvent::Entries(batch) => {
                         entry_batches += 1;
                         entries += batch.len();
+                        inline_ready += batch.iter().filter(|e| e.meta == MetaState::Ready).count();
                         assert!(batch.len() <= ENTRY_BATCH);
                     }
                     ListingEvent::Metadata(batch) => {
@@ -764,12 +728,14 @@ mod tests {
         .unwrap();
 
         assert_eq!(entries, 5000);
-        assert_eq!(updates, 5000);
+        assert_eq!(inline_ready + updates, 5000);
         assert_eq!(outcome.stats.entries, 5000);
         assert_eq!(outcome.stats.files, 5000);
         assert_eq!(outcome.stats.dirs, 0);
         assert!(entry_batches >= 5000 / ENTRY_BATCH);
-        assert!(meta_batches >= 5000 / META_BATCH);
+        if updates > 0 {
+            assert!(meta_batches >= updates / META_BATCH);
+        }
         assert!(!outcome.cancelled);
     }
 

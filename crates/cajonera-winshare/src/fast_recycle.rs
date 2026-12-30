@@ -212,10 +212,29 @@ fn get_attrs(path: &Path) -> Option<u32> {
 }
 
 fn is_fixed_ntfs_or_refs(root: &str) -> bool {
+    use std::sync::atomic::AtomicU8;
+    // Cache drive letter -> 0 (unknown), 1 (false), 2 (true).
+    static CACHE: [AtomicU8; 26] = [const { AtomicU8::new(0) }; 26];
+    let idx = root
+        .as_bytes()
+        .first()
+        .map(|b| b.to_ascii_uppercase())
+        .filter(|b| b.is_ascii_uppercase())
+        .map(|b| (b - b'A') as usize);
+    if let Some(i) = idx {
+        match CACHE[i].load(Ordering::Relaxed) {
+            1 => return false,
+            2 => return true,
+            _ => {}
+        }
+    }
     let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` is NUL-terminated UTF-16.
     let drive_type = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };
     if drive_type != DRIVE_FIXED {
+        if let Some(i) = idx {
+            CACHE[i].store(1, Ordering::Relaxed);
+        }
         return false;
     }
     let mut fs_name = [0u16; 32];
@@ -239,7 +258,11 @@ fn is_fixed_ntfs_or_refs(root: &str) -> bool {
         .position(|&c| c == 0)
         .unwrap_or(fs_name.len());
     let name = String::from_utf16_lossy(&fs_name[..len]);
-    name.eq_ignore_ascii_case("NTFS") || name.eq_ignore_ascii_case("ReFS")
+    let res = name.eq_ignore_ascii_case("NTFS") || name.eq_ignore_ascii_case("ReFS");
+    if let Some(i) = idx {
+        CACHE[i].store(if res { 2 } else { 1 }, Ordering::Relaxed);
+    }
+    res
 }
 
 fn current_user_sid() -> Option<&'static str> {

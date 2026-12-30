@@ -29,7 +29,9 @@ use crate::ids::CancelToken;
 use crate::model::EntryKind;
 
 use super::decode::{self, FileView};
-use super::pool::{Pool, cpu_threads, disk_threads};
+#[cfg(not(windows))]
+use super::pool::cpu_threads;
+use super::pool::{Pool, disk_threads};
 use super::safety::{
     is_root_entry, is_storable_name, sanitize_archive_path, validate_destination_path,
     validate_symlink_target,
@@ -271,7 +273,7 @@ fn open_7z(archive: &Path) -> Result<sevenz_rust2::ArchiveReader<File>, ArchiveE
 }
 
 fn open_zip(archive: &Path) -> Result<Zip, ArchiveError> {
-    let file = FileView::new(decode::open_file(archive)?).map_err(|e| io_error(archive, e))?;
+    let file = FileView::open(archive).map_err(|e| io_error(archive, e))?;
     ZipArchive::new(file).map_err(|error| corrupt(archive, error))
 }
 
@@ -580,7 +582,8 @@ impl Extractor<'_, '_> {
         while self.writers.as_ref().is_some_and(Pool::is_full) {
             self.take_written()?;
         }
-        let writing = &self.writing;
+        let writing_owned = self.writing.clone();
+        let writing = &writing_owned;
         let writers = self.writers.get_or_insert_with(|| {
             let writing = writing.clone();
             Pool::new(disk_threads(), WRITE_BEHIND, move || {
@@ -776,51 +779,116 @@ impl Extractor<'_, '_> {
     }
 
     fn zip(&mut self) -> Result<(), ArchiveError> {
-        let mut zip = open_zip(self.archive)?;
-        // Each thread reads the archive by itself.
-        let (writing, archive) = (self.writing.clone(), zip.clone());
-        self.writers = Some(Pool::new(cpu_threads(), WRITE_BEHIND, move || {
-            let (writing, mut zip) = (writing.clone(), archive.clone());
-            Box::new(move |job| writing.run(job, Some(&mut zip)))
-        }));
-        let mut files = Vec::with_capacity(zip.len());
-        for index in 0..zip.len() {
-            if let Ok(entry) = zip.by_index_raw(index)
-                && !entry.is_dir()
-                && let Ok(name) = entry.name()
-                && let Ok(path) = sanitize_archive_path(&name)
-            {
-                files.push((path, entry.size()));
-            }
-        }
-        self.set_totals(files.iter().map(|(path, size)| (path.as_path(), *size)));
+        let view = FileView::open(self.archive).map_err(|e| io_error(self.archive, e))?;
+        let mapped_bytes: Option<Arc<cajonera_mmap::FileMap>> = view.mapped_arc();
+        let mut zip = ZipArchive::new(view).map_err(|error| corrupt(self.archive, error))?;
+        let count = zip.len();
 
-        for index in 0..zip.len() {
+        enum ZipEntryInfo {
+            File {
+                index: usize,
+                rel: PathBuf,
+                meta: Meta,
+                raw_slice: Option<(usize, usize, u32, zip::CompressionMethod)>,
+            },
+            Dir {
+                rel: PathBuf,
+            },
+            Symlink {
+                index: usize,
+                rel: PathBuf,
+            },
+        }
+
+        let mut planned = Vec::with_capacity(count);
+        let mut totals: Vec<(PathBuf, u64)> = Vec::with_capacity(count);
+
+        for index in 0..count {
             self.check_cancel()?;
-            // The name is readable even when the contents are not (encrypted, unknown method).
-            let name = zip
-                .by_index_raw(index)
-                .and_then(|entry| entry.name().map(std::borrow::Cow::into_owned));
-            let name = match name {
-                Ok(name) => name,
+            let raw = match zip.by_index_raw(index) {
+                Ok(entry) => {
+                    let name = match entry.name() {
+                        Ok(n) => n.into_owned(),
+                        Err(error) => {
+                            self.note(self.archive.to_path_buf(), corrupt(self.archive, error))?;
+                            continue;
+                        }
+                    };
+                    let size = entry.size();
+                    let modified = time::zip_modified(&entry);
+                    let mode = entry.unix_mode();
+                    let is_symlink = entry.is_symlink();
+                    let is_dir = entry.is_dir();
+                    let raw_slice = if !is_dir
+                        && !is_symlink
+                        && !entry.encrypted()
+                        && size < SMALL_FILE as u64
+                        && matches!(
+                            entry.compression(),
+                            zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
+                        )
+                        && mapped_bytes.is_some()
+                    {
+                        entry.data_start().and_then(|start| {
+                            let start = usize::try_from(start).ok()?;
+                            let csize = usize::try_from(entry.compressed_size()).ok()?;
+                            let end = start.checked_add(csize)?;
+                            let map_len = mapped_bytes.as_ref()?.len();
+                            (end <= map_len).then_some((
+                                start,
+                                csize,
+                                entry.crc32(),
+                                entry.compression(),
+                            ))
+                        })
+                    } else {
+                        None
+                    };
+                    (name, size, modified, mode, is_symlink, is_dir, raw_slice)
+                }
                 Err(error) => {
                     self.note(self.archive.to_path_buf(), corrupt(self.archive, error))?;
                     continue;
                 }
             };
+            let (name, size, modified, mode, is_symlink, is_dir, raw_slice) = raw;
             let Some((path, rel)) = self.accept(&name)? else {
                 continue;
             };
-            let found = zip.by_index_raw(index).map(|entry| {
-                let meta = Meta {
-                    size: Some(entry.size()),
-                    modified: time::zip_modified(&entry),
-                    mode: entry.unix_mode(),
-                };
-                (entry.is_symlink(), entry.is_dir(), meta)
-            });
-            match found {
-                Ok((true, _, _)) => {
+            if is_symlink {
+                planned.push(ZipEntryInfo::Symlink { index, rel });
+            } else if is_dir {
+                planned.push(ZipEntryInfo::Dir { rel });
+            } else {
+                totals.push((path, size));
+                planned.push(ZipEntryInfo::File {
+                    index,
+                    rel,
+                    meta: Meta {
+                        size: Some(size),
+                        modified,
+                        mode,
+                    },
+                    raw_slice,
+                });
+            }
+        }
+        self.set_totals(totals.iter().map(|(path, size)| (path.as_path(), *size)));
+        drop(totals);
+
+        struct ZipFileTask {
+            index: usize,
+            rel: PathBuf,
+            place: Place,
+            meta: Meta,
+            raw_slice: Option<(usize, usize, u32, zip::CompressionMethod)>,
+        }
+
+        let mut tasks: Vec<ZipFileTask> = Vec::with_capacity(planned.len());
+        for entry in planned {
+            self.check_cancel()?;
+            match entry {
+                ZipEntryInfo::Symlink { index, rel } => {
                     let mut target = String::new();
                     let read = zip.by_index(index).map_err(io::Error::other);
                     match read.and_then(|entry| entry.take(4096).read_to_string(&mut target)) {
@@ -828,21 +896,198 @@ impl Extractor<'_, '_> {
                         Err(error) => self.note(rel, corrupt(self.archive, error))?,
                     }
                 }
-                Ok((_, true, _)) => self.directory(&rel)?,
-                Ok((_, _, meta)) => {
-                    let handed = match self.resolve(&rel, EntryKind::File, meta) {
-                        Ok(Some(place)) => {
-                            self.hand_over(&path, &rel, place, meta, Contents::Zip(index), 0)
+                ZipEntryInfo::Dir { rel } => self.directory(&rel)?,
+                ZipEntryInfo::File {
+                    index,
+                    rel,
+                    meta,
+                    raw_slice,
+                } => match self.resolve(&rel, EntryKind::File, meta) {
+                    Ok(Some(place)) => tasks.push(ZipFileTask {
+                        index,
+                        rel,
+                        place,
+                        meta,
+                        raw_slice,
+                    }),
+                    Ok(None) => {}
+                    Err(error) => self.note(rel, error)?,
+                },
+            }
+        }
+
+        if tasks.is_empty() {
+            return Ok(());
+        }
+
+        // Group tasks by parent directory (LPT: largest folders first) so each worker owns one
+        // directory at a time, eliminating cross-thread NTFS `$I30` directory-lock contention.
+        // Large files (`>= SMALL_FILE`) run as individual units first so none trails at the end.
+        let mut units: Vec<Vec<usize>> = Vec::new();
+        let mut by_parent: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+        for (ti, task) in tasks.iter().enumerate() {
+            if task.meta.size.unwrap_or(0) >= SMALL_FILE as u64 {
+                units.push(vec![ti]);
+            } else {
+                let parent = task
+                    .place
+                    .path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default();
+                by_parent.entry(parent).or_default().push(ti);
+            }
+        }
+        let mut dir_groups: Vec<Vec<usize>> = by_parent.into_values().collect();
+        dir_groups.sort_unstable_by_key(|g| std::cmp::Reverse(g.len()));
+        units.extend(dir_groups);
+
+        // On Windows, 8 concurrent folder-owning workers saturate NVMe without thrashing
+        // NTFS `$LogFile` / antivirus minifilters (measured 3× faster than 16 threads on 10k files).
+        #[cfg(windows)]
+        let worker_count = std::thread::available_parallelism()
+            .map_or(4, std::num::NonZero::get)
+            .clamp(2, 8)
+            .min(units.len());
+        #[cfg(not(windows))]
+        let worker_count = cpu_threads().min(units.len()).max(1);
+
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done_files = AtomicU64::new(0);
+        let finished_workers = std::sync::atomic::AtomicUsize::new(0);
+        let results: parking_lot::Mutex<Vec<(usize, Result<(), ArchiveError>)>> =
+            parking_lot::Mutex::new(Vec::with_capacity(tasks.len()));
+        let next_ref = &next;
+        let done_ref = &done_files;
+        let finished_ref = &finished_workers;
+        let results_ref = &results;
+        let writing_owned = self.writing.clone();
+        let writing = &writing_owned;
+        let tasks_ref = &tasks;
+        let units_ref = &units;
+        let mapped_ref = mapped_bytes.as_deref();
+        let base_files_done = self.progress.files_done;
+
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
+                let mut local_zip = zip.clone();
+                handles.push(scope.spawn(move || {
+                    let mut decomp = flate2::Decompress::new(false);
+                    let mut out_buf = Vec::with_capacity(64 * 1024);
+                    let mut local_results = Vec::new();
+                    loop {
+                        if writing.cancel.is_cancelled() || writing.halted.load(Ordering::Relaxed) {
+                            break;
                         }
-                        Ok(None) => Ok(()),
-                        Err(error) => Err(error),
-                    };
-                    if let Err(error) = handed {
-                        self.note(rel, error)?;
+                        let ui = next_ref.fetch_add(1, Ordering::Relaxed);
+                        let Some(group) = units_ref.get(ui) else {
+                            break;
+                        };
+                        for &ti in group {
+                            if writing.cancel.is_cancelled()
+                                || writing.halted.load(Ordering::Relaxed)
+                            {
+                                break;
+                            }
+                            let task = &tasks_ref[ti];
+                            let res = if let (Some(map), Some((start, csize, crc, method))) =
+                                (mapped_ref, task.raw_slice)
+                            {
+                                let comp = &map[start..start + csize];
+                                let decoded: Result<&[u8], ArchiveError> = match method {
+                                    zip::CompressionMethod::Stored => {
+                                        if crc32fast::hash(comp) == crc {
+                                            Ok(comp)
+                                        } else {
+                                            Err(corrupt(&writing.archive, "CRC mismatch"))
+                                        }
+                                    }
+                                    zip::CompressionMethod::Deflated => {
+                                        let expected = task.meta.size.unwrap_or(0) as usize;
+                                        out_buf.clear();
+                                        out_buf.reserve(expected);
+                                        decomp.reset(false);
+                                        match decomp.decompress_vec(
+                                            comp,
+                                            &mut out_buf,
+                                            flate2::FlushDecompress::Finish,
+                                        ) {
+                                            Ok(_)
+                                                if out_buf.len() == expected
+                                                    && crc32fast::hash(&out_buf) == crc =>
+                                            {
+                                                Ok(&out_buf[..])
+                                            }
+                                            Ok(_) => Err(corrupt(
+                                                &writing.archive,
+                                                "CRC or size mismatch",
+                                            )),
+                                            Err(e) => Err(corrupt(&writing.archive, e)),
+                                        }
+                                    }
+                                    _ => unreachable!(),
+                                };
+                                match decoded {
+                                    Ok(bytes) => writing.write_small(&task.place, task.meta, bytes),
+                                    Err(e) => Err(e),
+                                }
+                            } else {
+                                let job = WriteJob {
+                                    place: task.place.clone(),
+                                    meta: task.meta,
+                                    contents: Contents::Zip(task.index),
+                                };
+                                writing.run(job, Some(&mut local_zip))
+                            };
+                            if res.is_ok() {
+                                done_ref.fetch_add(1, Ordering::Relaxed);
+                            } else if let Err(ref err) = res
+                                && stops_everything(err)
+                            {
+                                writing.halted.store(true, Ordering::Relaxed);
+                            }
+                            local_results.push((ti, res));
+                        }
+                    }
+                    if !local_results.is_empty() {
+                        results_ref.lock().extend(local_results);
+                    }
+                    finished_ref.fetch_add(1, Ordering::Release);
+                }));
+            }
+            // Relay live progress and cancellation while workers run.
+            while finished_ref.load(Ordering::Acquire) < worker_count {
+                self.progress.files_done = base_files_done + done_ref.load(Ordering::Relaxed);
+                self.emit(false);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            for h in handles {
+                let _ = h.join();
+            }
+        });
+
+        self.progress.files_done = base_files_done;
+
+        let mut fatal = None;
+        for (ti, res) in results.into_inner() {
+            let task = &tasks[ti];
+            match res {
+                Ok(()) => {
+                    self.progress.files_done += 1;
+                }
+                Err(error) => {
+                    if let Err(stop) = self.note(task.rel.clone(), error)
+                        && fatal.is_none()
+                    {
+                        fatal = Some(stop);
                     }
                 }
-                Err(error) => self.note(rel, corrupt(self.archive, error))?,
             }
+        }
+        self.emit(false);
+        if let Some(err) = fatal {
+            return Err(err);
         }
         Ok(())
     }

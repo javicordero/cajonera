@@ -451,21 +451,50 @@ fn largest_lzma2_part(file: &mut &File, start: u64) -> io::Result<Option<u64>> {
     }
 }
 
-/// A file with a position of its own, so that each thread can read a clone.
-pub(super) struct FileView {
-    file: Arc<File>,
-    len: u64,
-    position: u64,
-    buffer: Vec<u8>,
-    buffer_start: u64,
+/// A file with a position of its own, so that each thread can read a clone without
+/// contending on a shared OS file-object lock.
+pub(super) enum FileView {
+    /// Memory-mapped read-only view (zero syscalls, completely lock-free across threads).
+    Mapped {
+        map: Arc<cajonera_mmap::FileMap>,
+        position: u64,
+    },
+    /// Buffered positional reader fallback when mapping is unavailable.
+    File {
+        file: Arc<File>,
+        len: u64,
+        position: u64,
+        buffer: Vec<u8>,
+        buffer_start: u64,
+    },
 }
 
 impl FileView {
     const BUFFER: usize = 32 * 1024;
 
+    /// Open `path` as a memory-mapped view when possible (lock-free on Windows where
+    /// `FileMap::open` denies concurrent writers), falling back to a positional `File`.
+    pub(super) fn open(path: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        if let Ok(map) = cajonera_mmap::FileMap::open(path) {
+            return Ok(Self::Mapped {
+                map: Arc::new(map),
+                position: 0,
+            });
+        }
+        Self::new(File::open(path)?)
+    }
+
+    pub(super) fn mapped_arc(&self) -> Option<Arc<cajonera_mmap::FileMap>> {
+        match self {
+            Self::Mapped { map, .. } => Some(Arc::clone(map)),
+            Self::File { .. } => None,
+        }
+    }
+
     pub(super) fn new(file: File) -> io::Result<Self> {
         let len = file.metadata()?.len();
-        Ok(Self {
+        Ok(Self::File {
             file: Arc::new(file),
             len,
             position: 0,
@@ -474,60 +503,92 @@ impl FileView {
         })
     }
 
-    fn read_at(&self, buf: &mut [u8], at: u64) -> io::Result<usize> {
+    fn read_at(file: &File, buf: &mut [u8], at: u64) -> io::Result<usize> {
         #[cfg(windows)]
-        return std::os::windows::fs::FileExt::seek_read(&*self.file, buf, at);
+        return std::os::windows::fs::FileExt::seek_read(file, buf, at);
         #[cfg(unix)]
-        return std::os::unix::fs::FileExt::read_at(&*self.file, buf, at);
+        return std::os::unix::fs::FileExt::read_at(file, buf, at);
     }
 }
 
 impl Clone for FileView {
     fn clone(&self) -> Self {
-        Self {
-            file: Arc::clone(&self.file),
-            len: self.len,
-            position: self.position,
-            buffer: Vec::new(),
-            buffer_start: 0,
+        match self {
+            Self::Mapped { map, position } => Self::Mapped {
+                map: Arc::clone(map),
+                position: *position,
+            },
+            Self::File {
+                file,
+                len,
+                position,
+                ..
+            } => Self::File {
+                file: Arc::clone(file),
+                len: *len,
+                position: *position,
+                buffer: Vec::new(),
+                buffer_start: 0,
+            },
         }
     }
 }
 
 impl Read for FileView {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let buffered = |view: &Self| {
-            view.position
-                .checked_sub(view.buffer_start)
-                .and_then(|at| usize::try_from(at).ok())
-                .filter(|&at| at < view.buffer.len())
-        };
-        let n = if let Some(at) = buffered(self) {
-            (&self.buffer[at..]).read(buf)?
-        } else if buf.len() >= Self::BUFFER {
-            self.read_at(buf, self.position)?
-        } else {
-            let mut buffer = std::mem::take(&mut self.buffer);
-            buffer.resize(Self::BUFFER, 0);
-            let n = self.read_at(&mut buffer, self.position)?;
-            buffer.truncate(n);
-            self.buffer = buffer;
-            self.buffer_start = self.position;
-            (&self.buffer[..]).read(buf)?
-        };
-        self.position += n as u64;
-        Ok(n)
+        match self {
+            Self::Mapped { map, position } => {
+                let bytes: &[u8] = map;
+                let pos = (*position).min(bytes.len() as u64) as usize;
+                let avail = &bytes[pos..];
+                let n = avail.len().min(buf.len());
+                buf[..n].copy_from_slice(&avail[..n]);
+                *position += n as u64;
+                Ok(n)
+            }
+            Self::File {
+                file,
+                position,
+                buffer,
+                buffer_start,
+                ..
+            } => {
+                let buffered = position
+                    .checked_sub(*buffer_start)
+                    .and_then(|at| usize::try_from(at).ok())
+                    .filter(|&at| at < buffer.len());
+                let n = if let Some(at) = buffered {
+                    (&buffer[at..]).read(buf)?
+                } else if buf.len() >= Self::BUFFER {
+                    Self::read_at(file, buf, *position)?
+                } else {
+                    let mut tmp = std::mem::take(buffer);
+                    tmp.resize(Self::BUFFER, 0);
+                    let n = Self::read_at(file, &mut tmp, *position)?;
+                    tmp.truncate(n);
+                    *buffer = tmp;
+                    *buffer_start = *position;
+                    (&buffer[..]).read(buf)?
+                };
+                *position += n as u64;
+                Ok(n)
+            }
+        }
     }
 }
 
 impl Seek for FileView {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        let position = match to {
-            SeekFrom::Start(at) => Some(at),
-            SeekFrom::End(by) => self.len.checked_add_signed(by),
-            SeekFrom::Current(by) => self.position.checked_add_signed(by),
+        let (len, position) = match self {
+            Self::Mapped { map, position } => (map.len() as u64, position),
+            Self::File { len, position, .. } => (*len, position),
         };
-        self.position = position.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-        Ok(self.position)
+        let next = match to {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::End(by) => len.checked_add_signed(by),
+            SeekFrom::Current(by) => position.checked_add_signed(by),
+        };
+        *position = next.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        Ok(*position)
     }
 }

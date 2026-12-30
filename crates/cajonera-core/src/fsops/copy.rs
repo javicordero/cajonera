@@ -295,6 +295,36 @@ impl Job<'_> {
         })?;
         self.set_current(source);
 
+        #[cfg(windows)]
+        if !overwrite && !self.options.verify_after_copy && meta.len() >= 8 * 1024 * 1024 {
+            let size = meta.len();
+            let dst_is_network = target.to_string_lossy().starts_with(r"\\")
+                && !target.to_string_lossy().starts_with(r"\\?\");
+            let cancel_flag = self.cancel.flag();
+            match cajonera_winshare::fast_fs::copy_file2(
+                source,
+                target,
+                size,
+                dst_is_network,
+                &cancel_flag,
+            ) {
+                Ok(()) => {
+                    self.record_copied(target, false);
+                    self.progress.files_done += 1;
+                    self.progress.bytes_done = self.progress.bytes_done.saturating_add(size);
+                    self.emit(false);
+                    return Ok(());
+                }
+                Err(_) if self.cancel.is_cancelled() => {
+                    self.stop(Stop::Cancelled);
+                    return Err(FlowError::Cancel);
+                }
+                Err(_) => {
+                    // Fall through to the portable tempfile+stream path on any CopyFile2 error.
+                }
+            }
+        }
+
         let temp = tempfile::Builder::new()
             .prefix(&format!(".cajonera-{}-", self.id.0))
             .suffix(".tmp")

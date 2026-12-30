@@ -1229,6 +1229,9 @@ impl FilesPane {
                     }
                 }
             }
+            if pending.capacity() > pending.len() + 1024 {
+                pending.shrink_to_fit();
+            }
             self.listing = pending;
             self.files.selection.invalidate();
             self.files.entries_changed();
@@ -1236,6 +1239,9 @@ impl FilesPane {
             self.prune_after_stream();
             self.files.visible_dirty = true;
             return true;
+        }
+        if self.listing.capacity() > self.listing.len() + 1024 {
+            self.listing.shrink_to_fit();
         }
         if order.len() != self.listing.len()
             || self.listing.iter().map(|e| e.id).eq(order.iter().copied())
@@ -1357,8 +1363,16 @@ impl FilesPane {
         self.stream_generation = Some(generation);
         self.refresh_listing = None;
         self.use_listing = true;
-        self.listing.clear();
-        self.entries.clear();
+        if self.listing.capacity() > 4096 {
+            self.listing = Vec::new();
+        } else {
+            self.listing.clear();
+        }
+        if self.entries.capacity() > 4096 {
+            self.entries = Vec::new();
+        } else {
+            self.entries.clear();
+        }
         self.files.grid.reset_folds();
         self.files.set_visible(0..0);
         self.files.visible_dirty = true;

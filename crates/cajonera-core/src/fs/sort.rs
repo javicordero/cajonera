@@ -5,8 +5,8 @@
 //! order. The comparator is a single pass, not a name sort followed by a key sort.
 
 use std::cmp::Ordering;
-use std::ffi::{OsStr, OsString};
-use std::time::SystemTime;
+use std::ffi::OsStr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bstr::BStr;
 
@@ -18,33 +18,76 @@ use super::cancel::Task;
 /// Compact sorting projection of a [`FileEntry`].
 ///
 /// Keeps only the fields read during sorting (`id`, `name`, `kind`, `size`,
-/// `modified`, `mime`) so [`crate::core`] does not duplicate full `PathBuf`s,
-/// icon names or UI-only metadata in its per-pane listing slot.
+/// `modified`, `mime`) in a tightly packed layout (`Box<OsStr>` + sentinel-packed
+/// size/timestamp) so [`crate::core`] minimizes memory on 100k+ entry listings.
 #[derive(Clone, Debug)]
 pub struct SortEntry {
     pub id: EntryId,
-    pub name: OsString,
+    pub name: Box<OsStr>,
     pub kind: EntryKind,
-    pub size: Option<u64>,
-    pub modified: Option<SystemTime>,
+    has_size: bool,
+    size_val: u64,
+    /// Nanoseconds from `UNIX_EPOCH` (`i64::MIN` = unknown, `modified_nanos` holds subsec).
+    modified_secs: i64,
+    modified_nanos: u32,
     pub mime: Option<SharedStr>,
+}
+
+const NO_TIME_NANOS: u32 = u32::MAX;
+
+fn pack_time(t: Option<SystemTime>) -> (i64, u32) {
+    let Some(t) = t else {
+        return (0, NO_TIME_NANOS);
+    };
+    match t.duration_since(UNIX_EPOCH) {
+        Ok(d) => (d.as_secs() as i64, d.subsec_nanos()),
+        Err(e) => {
+            let d = e.duration();
+            (-(d.as_secs() as i64) - i64::from(d.subsec_nanos() > 0), {
+                let n = d.subsec_nanos();
+                if n == 0 { 0 } else { 1_000_000_000 - n }
+            })
+        }
+    }
+}
+
+fn unpack_time(secs: i64, nanos: u32) -> Option<SystemTime> {
+    if nanos == NO_TIME_NANOS {
+        return None;
+    }
+    if secs >= 0 {
+        UNIX_EPOCH.checked_add(Duration::new(secs as u64, nanos))
+    } else {
+        let back_secs = secs.unsigned_abs();
+        if nanos == 0 {
+            UNIX_EPOCH.checked_sub(Duration::new(back_secs, 0))
+        } else {
+            UNIX_EPOCH.checked_sub(Duration::new(back_secs - 1, 1_000_000_000 - nanos))
+        }
+    }
 }
 
 impl SortEntry {
     pub fn from_entry(entry: &FileEntry) -> Self {
+        let (modified_secs, modified_nanos) = pack_time(entry.modified);
         Self {
             id: entry.id,
-            name: entry.name.clone(),
+            name: entry.name.as_os_str().into(),
             kind: entry.kind,
-            size: entry.size,
-            modified: entry.modified,
+            has_size: entry.size.is_some(),
+            size_val: entry.size.unwrap_or(0),
+            modified_secs,
+            modified_nanos,
             mime: entry.mime.as_ref().map(|m| m.mime.clone()),
         }
     }
 
     pub fn apply_meta(&mut self, update: &MetaUpdate) {
-        self.size = update.size;
-        self.modified = update.modified;
+        self.has_size = update.size.is_some();
+        self.size_val = update.size.unwrap_or(0);
+        let (secs, nanos) = pack_time(update.modified);
+        self.modified_secs = secs;
+        self.modified_nanos = nanos;
         self.mime = update.mime.as_ref().map(|m| m.mime.clone());
     }
 }
@@ -90,10 +133,10 @@ impl SortKey for SortEntry {
         self.kind
     }
     fn size(&self) -> Option<u64> {
-        self.size
+        self.has_size.then_some(self.size_val)
     }
     fn modified(&self) -> Option<SystemTime> {
-        self.modified
+        unpack_time(self.modified_secs, self.modified_nanos)
     }
     fn mime(&self) -> Option<&str> {
         self.mime.as_deref()
@@ -225,12 +268,36 @@ fn sort_keys_checked<E: SortKey>(
 /// back to name order, which is exactly the result of the two-pass stable sort, with half
 /// the comparisons. Entries with pending metadata sort last in both directions.
 fn sort_indices<E: SortKey>(entries: &[E], spec: SortSpec) -> Vec<usize> {
-    let mut indices: Vec<usize> = (0..entries.len()).collect();
-    let cmp = |&a: &usize, &b: &usize| {
-        compare(&entries[a], &entries[b], spec)
-            .then_with(|| name_key_cmp(&entries[a], &entries[b], spec.natural))
-    };
-    if indices.len() >= 4096 {
+    let len = entries.len();
+    let mut indices: Vec<usize> = (0..len).collect();
+    if len <= 1 {
+        return indices;
+    }
+    let cmp_entries =
+        |a: &E, b: &E| compare(a, b, spec).then_with(|| name_key_cmp(a, b, spec.natural));
+    // NTFS ($I30) and sorted listings frequently arrive already in name order.
+    // Checking order first avoids sorting 100k+ entries when nothing needs to move.
+    if len >= 4096
+        && cmp_entries(&entries[len - 2], &entries[len - 1]) != Ordering::Greater
+        && cmp_entries(&entries[0], &entries[1]) != Ordering::Greater
+    {
+        use rayon::prelude::*;
+        let check_sorted = || {
+            (0..len - 1)
+                .into_par_iter()
+                .all(|i| cmp_entries(&entries[i], &entries[i + 1]) != Ordering::Greater)
+        };
+        let already_sorted = if let Some(pool) = crate::batch::pool() {
+            pool.install(check_sorted)
+        } else {
+            check_sorted()
+        };
+        if already_sorted {
+            return indices;
+        }
+    }
+    let cmp = |&a: &usize, &b: &usize| cmp_entries(&entries[a], &entries[b]);
+    if len >= 4096 {
         use rayon::prelude::*;
         if let Some(pool) = crate::batch::pool() {
             pool.install(|| indices.par_sort_by(cmp));
