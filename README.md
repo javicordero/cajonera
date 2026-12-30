@@ -269,18 +269,7 @@ Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with n
 
 The PC search index loads on demand and releases its mappings 10 s after closing `Ctrl+P`, off-viewport thumbnails are capped at 16 MiB while scrolling and trimmed at rest, and preview workers only start when needed.
 
-**Bulk file operations and large folders** · Windows 11 x64 · Microsoft Defender · warm cache
-
-| Operation | Cajonera | Arke | File Explorer |
-| :--- | ---: | ---: | ---: |
-| Copy 20,011 files (154 MB) into another folder | **3.79 s** | 7.1 s | 41.6 s |
-| Send a folder of 20,011 files to the Recycle Bin | **0.24 s** | 0.1 s | 1.5 s |
-| Delete a folder of 20,011 files permanently (`Shift+Delete`) | **0.96 s** | 1.1 s | 9.1 s |
-| Move 20,000 empty files into another folder on the same drive | **4.17 s** | 7.0 s | 19.9 s |
-| Extract 10,019 files from a ZIP | **5.45 s** | 20.8 s | 27.7 s |
-| List and sort 100,000 files (same PC and folder) | **69.9 ms** | 150.8 ms | — |
-
-Listing and sorting 100,000 files was measured side by side on this PC (`65.4 ms` list + `4.5 ms` parallel sort vs `68.9 ms` + `81.9 ms`); the other Arke and File Explorer reference figures come from Arke's published Windows 11 + Microsoft Defender benchmark table. The reference laptop (HP Pavilion 15) has not been measured yet. [Method and detail](docs/performance.md).
+The reference laptop (HP Pavilion 15) has not been measured yet. [Method and detail](docs/performance.md).
 
 ## My PC, My Software
 

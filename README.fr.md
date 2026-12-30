@@ -269,18 +269,7 @@ Cajonera est écrit en Rust avec [Rune](https://github.com/anomalyco/rune), sans
 
 L’index de recherche se charge à la demande et libère ses segments 10 s après la fermeture de `Ctrl+P`, les vignettes hors écran sont plafonnées à 16 MiB pendant le défilement puis libérées au repos, et les processus d’aperçu ne démarrent qu’en cas de besoin.
 
-**Opérations massives et grands dossiers** · Windows 11 x64 · Microsoft Defender · cache chaud
-
-| Opération | Cajonera | Arke | Explorateur Windows |
-| :--- | ---: | ---: | ---: |
-| Copier 20 011 fichiers (154 Mo) dans un autre dossier | **3,79 s** | 7,1 s | 41,6 s |
-| Envoyer un dossier de 20 011 fichiers à la Corbeille | **0,24 s** | 0,1 s | 1,5 s |
-| Supprimer définitivement un dossier de 20 011 fichiers (`Shift+Suppr`) | **0,96 s** | 1,1 s | 9,1 s |
-| Déplacer 20 000 fichiers vides sur le même disque | **4,17 s** | 7,0 s | 19,9 s |
-| Extraire 10 019 fichiers d’une archive ZIP | **5,45 s** | 20,8 s | 27,7 s |
-| Lister et trier 100 000 fichiers (même PC et même dossier) | **69,9 ms** | 150,8 ms | — |
-
-Le listage et le tri de 100 000 fichiers ont été mesurés côte à côte sur ce PC (`65,4 ms` + `4,5 ms` contre `68,9 ms` + `81,9 ms`) ; les autres valeurs de référence d’Arke et de l’Explorateur Windows proviennent du tableau publié par Arke sous Windows 11 avec Microsoft Defender. L’ordinateur portable de référence (HP Pavilion 15) n’a pas encore été mesuré. [Méthode et détails](docs/performance.md).
+L’ordinateur portable de référence (HP Pavilion 15) n’a pas encore été mesuré. [Méthode et détails](docs/performance.md).
 
 ## My PC, My Software
 
