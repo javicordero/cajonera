@@ -65,17 +65,16 @@
 
 O Cajonera é escrito em Rust sobre o [Rune](https://github.com/anomalyco/rune), sem navegador embutido. Pastas grandes são carregadas aos poucos, as visualizações só desenham o que está visível e os caches e processos auxiliares liberam memória assim que ficam ociosos.
 
-
-**Operações de arquivo e listagem** · Mesmo PC, mesmos arquivos, CPU ociosa (1–9%) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender ativo
+**Operações de arquivo e listagem** · Mesmo PC, mesmos arquivos, CPU ociosa (1–7%) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender ativo
 
 | Operação | Cajonera | Arke 0.15.2 | Explorador do Windows |
 | :--- | ---: | ---: | ---: |
-| Mover 20.000 arquivos vazios (mesma unidade) | **3.92 s** | 23.97 s | 65.47 s |
-| Extrair ZIP (10.019 arquivos, 25 MB) | **5.01 s** | 7.72 s | 28.55 s |
-| Enviar pasta para a Lixeira (20.011 arquivos) | **0.23 s** | 0.36 s | 2.99 s |
-| Exclusão permanente (20.011 arquivos) | **0.62 s** | 0.67 s | 7.82 s |
-| Listar + ordenar 100.000 arquivos | **44.0 ms** | 49.9 ms | — |
-| Copiar 20.011 arquivos (154 MB) | **3.52 s** | 3.34 s | 43.46 s |
+| Mover 20.000 arquivos vazios (mesma unidade) | **4.70 s** | 16.90 s | 73.33 s |
+| Extrair ZIP (10.019 arquivos, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
+| Enviar pasta para a Lixeira (20.011 arquivos) | **0.25 s** | 0.28 s | 3.81 s |
+| Exclusão permanente (20.011 arquivos) | **0.67 s** | 0.69 s | 7.47 s |
+| Listar + ordenar 100.000 arquivos | **45.5 ms** | 51.7 ms | — |
+| Copiar 20.011 arquivos (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
 
 **Inicialização, memória e busca** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
 

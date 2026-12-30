@@ -65,17 +65,16 @@
 
 Cajonera è scritto in Rust su [Rune](https://github.com/anomalyco/rune), senza browser incorporato. Le cartelle grandi si caricano progressivamente, le viste disegnano solo ciò che è visibile e cache e processi ausiliari rilasciano la memoria appena restano inattivi.
 
-
-**Operazioni sui file ed elenco** · Stesso PC, stessi file, CPU a riposo (1–9%) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender attivo
+**Operazioni sui file ed elenco** · Stesso PC, stessi file, CPU a riposo (1–7%) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender attivo
 
 | Operazione | Cajonera | Arke 0.15.2 | Esplora file di Windows |
 | :--- | ---: | ---: | ---: |
-| Spostare 20.000 file vuoti (stessa unità) | **3.92 s** | 23.97 s | 65.47 s |
-| Estrarre ZIP (10.019 file, 25 MB) | **5.01 s** | 7.72 s | 28.55 s |
-| Spostare cartella nel Cestino (20.011 file) | **0.23 s** | 0.36 s | 2.99 s |
-| Eliminazione definitiva (20.011 file) | **0.62 s** | 0.67 s | 7.82 s |
-| Elencare + ordinare 100.000 file | **44.0 ms** | 49.9 ms | — |
-| Copiare 20.011 file (154 MB) | **3.52 s** | 3.34 s | 43.46 s |
+| Spostare 20.000 file vuoti (stessa unità) | **4.70 s** | 16.90 s | 73.33 s |
+| Estrarre ZIP (10.019 file, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
+| Spostare cartella nel Cestino (20.011 file) | **0.25 s** | 0.28 s | 3.81 s |
+| Eliminazione definitiva (20.011 file) | **0.67 s** | 0.69 s | 7.47 s |
+| Elencare + ordinare 100.000 file | **45.5 ms** | 51.7 ms | — |
+| Copiare 20.011 file (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
 
 **Avvio, memoria e ricerca** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
 

@@ -65,17 +65,16 @@
 
 Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, die Ansichten zeichnen nur das Sichtbare, und Caches sowie Hilfsprozesse geben Speicher im Leerlauf frei.
 
-
-**Dateioperationen und Auflisten** · Gleicher PC, gleiche Dateien, CPU im Leerlauf (1–9 %) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
+**Dateioperationen und Auflisten** · Gleicher PC, gleiche Dateien, CPU im Leerlauf (1–7 %) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
 
 | Vorgang | Cajonera | Arke 0.15.2 | Windows-Explorer |
 | :--- | ---: | ---: | ---: |
-| 20.000 leere Dateien verschieben (gleiches Laufwerk) | **3.92 s** | 23.97 s | 65.47 s |
-| ZIP entpacken (10.019 Dateien, 25 MB) | **5.01 s** | 7.72 s | 28.55 s |
-| Ordner in den Papierkorb (20.011 Dateien) | **0.23 s** | 0.36 s | 2.99 s |
-| Endgültig löschen (20.011 Dateien) | **0.62 s** | 0.67 s | 7.82 s |
-| 100.000 Dateien auflisten + sortieren | **44.0 ms** | 49.9 ms | — |
-| 20.011 Dateien kopieren (154 MB) | **3.52 s** | 3.34 s | 43.46 s |
+| 20.000 leere Dateien verschieben (gleiches Laufwerk) | **4.70 s** | 16.90 s | 73.33 s |
+| ZIP entpacken (10.019 Dateien, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
+| Ordner in den Papierkorb (20.011 Dateien) | **0.25 s** | 0.28 s | 3.81 s |
+| Endgültig löschen (20.011 Dateien) | **0.67 s** | 0.69 s | 7.47 s |
+| 100.000 Dateien auflisten + sortieren | **45.5 ms** | 51.7 ms | — |
+| 20.011 Dateien kopieren (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
 
 **Start, Speicher und Suche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe-SSD
 
