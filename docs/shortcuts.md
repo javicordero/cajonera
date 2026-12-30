@@ -282,8 +282,9 @@ Paste, new file, new folder and terminal need a folder: on the home page their s
 | Mouse buttons 8 / 9 | anywhere | Back / Forward. |
 | Hover | truncated name | Tooltip with the full name. |
 | Hover on folder during drag | folder row / cascade panel | Opens a cascade panel of its subfolders after ~75 ms (spring-loaded); dropping there moves (`Ctrl`/`Cmd` copies) into it. |
-| Drag tab | strip / panel edge / another window / desktop | Reorder, split-dock with guides, transfer across windows, or release outside to open a new window (`Ctrl`/`⌘` copies). |
+| Drag tab | strip / panel edge / sidebar section / another window / desktop | Reorder, split-dock with guides, pin its folder, transfer across windows, or release outside to open a new window (`Ctrl`/`⌘` copies). |
 | Hover on tab during a file drag | inactive tab | Activates the tab after 600 ms and the drag goes on. Leaving, releasing or `Esc` before that cancels it; releasing on a tab moves nothing. |
+| Hover on collapsed sidebar section during a drag | pinned folders / Tags | Opens the section after 600 ms. It collapses again when the drag ends, unless a folder was pinned in it. |
 
 ## 11. Reserved and unbound
 
