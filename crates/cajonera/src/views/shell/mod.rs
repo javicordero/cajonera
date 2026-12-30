@@ -1919,6 +1919,21 @@ mod tests {
     }
 
     #[test]
+    fn type_ahead_selects_without_filtering_the_focused_file_view() {
+        on_big_stack(|| {
+            let (state, pane, root) = state_with_files();
+            let mut rt = runtime_with(state);
+            rt.update(|_, tx| tx.focus("files/details", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text("b".into()), rune::Mods::NONE);
+            let files = &rt.state.files[&pane];
+            assert_eq!(files.entries().len(), 2);
+            assert!(files.files().selection.is_selected(&root.join("b.txt")));
+            assert_eq!(files.files().selection.selected_len(), 1);
+        });
+    }
+
+    #[test]
     fn hidden_toggle_in_the_overflow_menu_updates_app_state() {
         on_big_stack(|| {
             let mut rt = app_runtime(ShellView::sample());
