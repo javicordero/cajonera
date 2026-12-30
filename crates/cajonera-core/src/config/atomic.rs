@@ -29,14 +29,15 @@ fn parent_dir(path: &Path) -> &Path {
 ///
 /// The data goes to a temporary file in the same directory, is flushed and fsynced, and
 /// only then renamed over `path`: a crash mid-write leaves the previous file intact.
+/// Another thread, window or program reading `path` meanwhile does not make it fail.
 pub fn atomic_write(path: &Path, contents: &[u8]) -> io::Result<()> {
     let parent = parent_dir(path);
     fs::create_dir_all(parent)?;
 
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    let mut temp = new_temp_in(parent)?;
     temp.write_all(contents)?;
     temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|error| error.error)?;
+    replace_with(temp, path)?;
 
     // Make the rename durable too (best effort: not every platform can open a directory).
     #[cfg(unix)]
@@ -44,6 +45,53 @@ pub fn atomic_write(path: &Path, contents: &[u8]) -> io::Result<()> {
         let _ = directory.sync_all();
     }
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn new_temp_in(parent: &Path) -> io::Result<tempfile::NamedTempFile> {
+    tempfile::NamedTempFile::new_in(parent)
+}
+
+/// A plain file: `tempfile` marks its own with the temporary attribute, which a rename
+/// would carry over to the saved file.
+#[cfg(windows)]
+fn new_temp_in(parent: &Path) -> io::Result<tempfile::NamedTempFile> {
+    tempfile::Builder::new().make_in(parent, |path| fs::File::create_new(path))
+}
+
+#[cfg(not(windows))]
+fn replace_with(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    temp.persist(path).map(drop).map_err(|error| error.error)
+}
+
+/// Rename `temp` over `path` even while other handles have `path` open.
+///
+/// `NamedTempFile::persist` is refused whenever anyone has the destination open.
+/// `fs::rename` replaces it as long as they opened it with delete sharing, as Rust does.
+/// Programs that don't share it usually hold it for an instant, so that case is retried
+/// for about 150 ms; after that the error is returned and `path` is left untouched.
+#[cfg(windows)]
+fn replace_with(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
+    // Close our handle; the file is still removed on drop if it was not renamed.
+    let temp = temp.into_temp_path();
+    let mut waits = [10, 20, 40, 80].into_iter();
+    loop {
+        let error = match fs::rename(&temp, path) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        let busy = matches!(
+            error.raw_os_error(),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        );
+        match waits.next() {
+            Some(wait) if busy => std::thread::sleep(std::time::Duration::from_millis(wait)),
+            _ => return Err(error),
+        }
+    }
 }
 
 /// Copy `path` to a free sibling name (`<file>.bak`, `<file>.bak.1`, ...).
@@ -99,6 +147,85 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(entries, vec![OsString::from("config.toml")]);
+    }
+
+    #[test]
+    fn atomic_write_replaces_a_file_that_is_being_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "one = 1\n").unwrap();
+
+        let reader = fs::File::open(&path).unwrap();
+        atomic_write(&path, b"two = 2\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two = 2\n");
+        drop(reader);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Open `path` like a program that doesn't let others delete or replace it.
+    #[cfg(windows)]
+    fn open_unshared(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn atomic_write_waits_for_a_reader_that_blocks_it_briefly() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "one = 1\n").unwrap();
+
+        let reader = open_unshared(&path);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            drop(reader);
+        });
+        atomic_write(&path, b"two = 2\n").unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two = 2\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_blocked_atomic_write_fails_and_keeps_the_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "one = 1\n").unwrap();
+
+        let reader = open_unshared(&path);
+        atomic_write(&path, b"two = 2\n").unwrap_err();
+        drop(reader);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one = 1\n");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn atomic_write_respects_read_only_and_leaves_no_temporary_attribute() {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        atomic_write(&path, b"one = 1\n").unwrap();
+        let attributes = fs::metadata(&path).unwrap().file_attributes();
+        assert_eq!(attributes & FILE_ATTRIBUTE_TEMPORARY, 0);
+
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions.clone()).unwrap();
+        atomic_write(&path, b"two = 2\n").unwrap_err();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one = 1\n");
+
+        // Windows-only: clears FILE_ATTRIBUTE_READONLY so the directory can be removed.
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
     }
 
     #[test]
