@@ -1,9 +1,10 @@
 //! The tag panel of the status bar: tag the selection without the sidebar or a drag.
 //!
 //! The button is always at the right end of the bar and opens a small panel above it: a
-//! field that filters the tags, the tags, and an entry that creates the one typed. The
-//! panel works on the items that were selected when it opened. Untagging one can hide it
-//! from a view filtered by that tag, and a second press still has to put the tag back.
+//! field that filters the tags, the tags, and an entry that creates the one typed with the
+//! color chosen under it. The panel works on the items that were selected when it opened.
+//! Untagging one can hide it from a view filtered by that tag, and a second press still has
+//! to put the tag back.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use std::rc::Rc;
 
 use cajonera_core::ToastLevel;
 use cajonera_core::config::ShortcutAction;
-use cajonera_core::tags::{ColorTag, TagLibrary};
+use cajonera_core::tags::{ColorTag, TAG_COLOR_PRESETS, TagLibrary};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
 
@@ -28,6 +29,23 @@ const BUTTON: &str = "status/tags";
 const FIELD: &str = "tag-panel/field";
 const LIST: &str = "tag-panel/list";
 const CREATE: &str = "tag-panel/create";
+const COLORS: &str = "tag-panel/colors";
+
+/// The names of [`TAG_COLOR_PRESETS`], in the same order.
+const COLOR_NAMES: [&str; TAG_COLOR_PRESETS.len()] = [
+    "sidebar.color.rose",
+    "sidebar.color.orange",
+    "sidebar.color.amber",
+    "sidebar.color.lime",
+    "sidebar.color.emerald",
+    "sidebar.color.teal",
+    "sidebar.color.cyan",
+    "sidebar.color.blue",
+    "sidebar.color.indigo",
+    "sidebar.color.purple",
+    "sidebar.color.pink",
+    "sidebar.color.slate",
+];
 
 const WIDTH: f32 = 260.0;
 /// Eight tags and a half, so a longer list shows that it scrolls.
@@ -63,6 +81,8 @@ pub struct TagPanel {
     query: rune::TextEdit,
     /// The line that Enter runs.
     highlighted: Option<Line>,
+    /// The color chosen for the tag to create. Without one it is the least used.
+    color: Option<&'static str>,
     /// The items selected when it opened.
     targets: Rc<[PathBuf]>,
     /// How many targets have each tag.
@@ -181,14 +201,24 @@ fn run(s: &mut AppState, line: Line, tx: &mut Tx) {
         }
         Line::Create => {
             let name = s.tags.panel.query.text.clone();
-            let Some(id) = create_tag_on_paths(s, &targets, &name) else {
+            let color = new_color(s);
+            let Some(id) = create_tag_on_paths(s, &targets, &name, color) else {
                 return;
             };
             s.tags.panel.query = rune::TextEdit::default();
+            s.tags.panel.color = None;
+            // The colors leave with the entry, and one of them may have the focus.
+            tx.focus_when_shown(FIELD, false);
             id
         }
     };
     highlight(s, Some(Line::Tag(id)), tx);
+}
+
+/// The color of the tag to create.
+fn new_color(s: &AppState) -> &'static str {
+    let panel = &s.tags.panel;
+    panel.color.unwrap_or_else(|| s.tags.library.next_color())
 }
 
 fn highlight(s: &mut AppState, line: Option<Line>, tx: &mut Tx) {
@@ -252,6 +282,32 @@ fn handle_shortcut(s: &mut AppState, ev: &KeyEvent, _: &mut Tx) -> bool {
     toggles
 }
 
+/// Keys of the row of colors, which is one stop of the keyboard.
+fn handle_color_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ev.mods != rune::Mods::NONE {
+        return false;
+    }
+    let last = TAG_COLOR_PRESETS.len() - 1;
+    let color = new_color(s);
+    let at = TAG_COLOR_PRESETS.iter().position(|preset| *preset == color);
+    let at = at.unwrap_or_default();
+    let next = match ev.key {
+        Key::Right | Key::Down => (at + 1) % (last + 1),
+        Key::Left | Key::Up => at.checked_sub(1).unwrap_or(last),
+        Key::Home => 0,
+        Key::End => last,
+        Key::Enter => {
+            if !tx.key_repeat() {
+                run(s, Line::Create, tx);
+            }
+            return true;
+        }
+        _ => return false,
+    };
+    s.tags.panel.color = Some(TAG_COLOR_PRESETS[next]);
+    true
+}
+
 /// Keys the panel takes before its text field does.
 fn handle_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let panel = &s.tags.panel;
@@ -298,6 +354,10 @@ fn handle_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 // ---- drawing ------------------------------------------------------------------------
+
+fn color_key(color: &str) -> String {
+    format!("tag-panel/color/{}", color.trim_start_matches('#'))
+}
 
 fn line_key(line: &Line) -> String {
     match line {
@@ -393,7 +453,9 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    for line in lines(s.tags.library.tags(), &panel.query.text) {
+    let lines = lines(s.tags.library.tags(), &panel.query.text);
+    let creates = lines.last() == Some(&Line::Create);
+    for line in lines {
         list = list.child(line_view(s, line, appearance));
     }
     col()
@@ -415,6 +477,55 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .on_key_preview(handle_shortcut)
         .child(field)
         .child(list.scroll_bar_styled(p.scroll_bar_style()))
+        .children(creates.then(|| colors_view(s, &p)))
+}
+
+/// The colors for the tag to create.
+fn colors_view(s: &AppState, p: &theme::Palette) -> El {
+    let chosen = new_color(s);
+    let swatches = TAG_COLOR_PRESETS
+        .iter()
+        .zip(COLOR_NAMES)
+        .map(|(&color, name)| {
+            let on = color == chosen;
+            let tint = theme::Color::parse_hex(color).unwrap_or(p.accent);
+            let ring = if on {
+                p.text_primary.ink()
+            } else {
+                rune::Color::TRANSPARENT
+            };
+            row()
+                .key(color_key(color))
+                .size(18.0, 18.0)
+                .center()
+                .radius(9.0)
+                .border(1.5, ring)
+                .role("radio")
+                .checked(on)
+                .label(t(name))
+                .help(t(name))
+                .focusable(false)
+                .preserve_focus_on_press(true)
+                .cursor(rune::Cursor::Pointer)
+                .hover_fill(p.surface_active.ink())
+                .on_press(move |s: &mut AppState| s.tags.panel.color = Some(color))
+                .child(el().size(12.0, 12.0).radius(6.0).fill(tint.ink()))
+        });
+    row()
+        .key(COLORS)
+        .w_full()
+        .h(24.0)
+        .px(6.0)
+        .center_y()
+        .justify_between()
+        .radius(theme::RADIUS_SM)
+        .role("radiogroup")
+        .label(t("sidebar.color"))
+        .focusable(true)
+        .focus_ring(1.5, -1.0, p.focus_ring.ink())
+        .active_descendant(color_key(chosen))
+        .on_key(handle_color_key)
+        .children(swatches)
 }
 
 fn line_view(s: &AppState, line: Line, appearance: theme::Appearance) -> El {
@@ -441,7 +552,7 @@ fn line_view(s: &AppState, line: Line, appearance: theme::Appearance) -> El {
             )
         }
         Line::Create => (
-            s.tags.library.next_color(),
+            new_color(s),
             t_args(
                 "tags.panel.create",
                 &[("name", panel.query.text.trim().to_owned())],
