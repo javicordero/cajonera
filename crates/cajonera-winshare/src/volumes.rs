@@ -223,9 +223,14 @@ fn enumerate(scope: NET_RESOURCE_SCOPE) -> Vec<Connection> {
     out
 }
 
+/// Connections active in this session, without the remembered ones that are offline.
+pub(crate) fn active_connections() -> Vec<Connection> {
+    enumerate(RESOURCE_CONNECTED)
+}
+
 /// Existing active and remembered connections; no discovery or reconnection.
 pub fn connections() -> Vec<Connection> {
-    let mut result = enumerate(RESOURCE_CONNECTED);
+    let mut result = active_connections();
     result.extend(enumerate(RESOURCE_REMEMBERED));
     result
 }
