@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>Chaque dossier dans son tiroir.</strong></p>
-
 <p align="center">Gestionnaire de fichiers natif pour Linux, Windows et macOS · Pré-alpha · Projet nº 004 de <em>My PC, My Software</em></p>
 
 <p align="center">

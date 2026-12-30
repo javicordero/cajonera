@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>Jeder Ordner in seiner Schublade.</strong></p>
-
 <p align="center">Nativer Dateimanager für Linux, Windows und macOS · Pre-Alpha · Projekt Nr. 004 von <em>My PC, My Software</em></p>
 
 <p align="center">

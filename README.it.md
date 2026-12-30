@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>Ogni cartella nel suo cassetto.</strong></p>
-
 <p align="center">Gestore di file nativo per Linux, Windows e macOS · Pre-alpha · Progetto n. 004 di <em>My PC, My Software</em></p>
 
 <p align="center">

@@ -7,8 +7,6 @@
   </picture>
 </p>
 
-<p align="center"><strong>Every folder in its drawer.</strong></p>
-
 <p align="center">Native file manager for Linux, Windows and macOS · Pre-alpha · Project #004 in <em>My PC, My Software</em></p>
 
 <p align="center">
