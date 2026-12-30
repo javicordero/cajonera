@@ -62,6 +62,28 @@ pub fn set_window_owner(window: isize, owner: isize) -> io::Result<()> {
     Ok(())
 }
 
+/// Memory committed by this process alone, in bytes.
+#[cfg(windows)]
+pub fn private_bytes() -> Option<u64> {
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    // SAFETY: the pseudo handle needs no closing, and `counters` is valid for `size` bytes;
+    // the extended structure starts with the basic one, as the function documents.
+    unsafe {
+        GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>(),
+            size,
+        )
+        .ok()?;
+    }
+    Some(counters.PrivateUsage as u64)
+}
+
 /// The shell's thumbnail for `path` (the one Explorer shows), as `(width, height, rgba)`
 /// fitting a `max_edge` square. Fails when no thumbnail provider handles the file.
 ///

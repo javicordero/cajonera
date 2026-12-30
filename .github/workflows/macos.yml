@@ -62,6 +62,9 @@ jobs:
       - name: Test macOS keyboard handling
         if: success() || failure()
         run: cargo test --locked -p cajonera --bin cajonera hidden_files_shortcut_respects_search_focus -- --quiet
+      - name: Test preview processes
+        if: success() || failure()
+        run: cargo test --locked -p cajonera --test preview_worker -- --quiet
 
   release-package:
     if: github.event_name == 'workflow_dispatch' || contains(github.head_ref, 'macos')

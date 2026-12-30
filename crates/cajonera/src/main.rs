@@ -19,7 +19,6 @@ mod i18n;
 mod picker;
 mod poll;
 mod preview;
-#[cfg(any(target_os = "linux", windows))]
 mod preview_worker;
 #[cfg(target_os = "linux")]
 mod read_ahead;
@@ -38,7 +37,6 @@ fn main() {
     if let Some(code) = admin_helper_entry() {
         std::process::exit(code);
     }
-    #[cfg(any(target_os = "linux", windows))]
     if let Some(code) = preview_worker::entry() {
         std::process::exit(code);
     }
