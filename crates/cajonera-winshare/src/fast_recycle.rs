@@ -63,6 +63,14 @@ pub fn try_recycle_fast(path: &Path) -> Option<FastRecycled> {
 
     // 2. Current user's existing Recycle Bin directory: X:\$Recycle.Bin\<SID>
     let sid = current_user_sid()?;
+    let bin_root_lower = format!("{}:\\$recycle.bin", drive_letter.to_ascii_lowercase());
+    if abs
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .starts_with(&bin_root_lower)
+    {
+        return None;
+    }
     let bin_dir = PathBuf::from(format!("{drive_letter}:\\$Recycle.Bin\\{sid}"));
     let bin_attrs = get_attrs(&bin_dir)?;
     if (bin_attrs & FILE_ATTRIBUTE_DIRECTORY.0) == 0
