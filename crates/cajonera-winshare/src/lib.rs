@@ -6,6 +6,11 @@
 use std::io;
 use std::path::PathBuf;
 
+#[cfg(windows)]
+pub mod fast_fs;
+#[cfg(windows)]
+pub mod fast_recycle;
+
 /// Open the native Windows Share sheet for `paths`.
 ///
 /// On Windows, this must be called from the UI thread while Cajonera's window
