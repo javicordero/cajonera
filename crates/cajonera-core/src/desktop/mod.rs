@@ -141,6 +141,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_shortcut_leads_to_its_folder_and_not_to_its_file() {
+        // The temporary directory can be a short path (`RUNNER~1`) while the shell
+        // answers with the long one, so compare the folders behind both spellings.
+        let real = |path: PathBuf| std::fs::canonicalize(path).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("my folder");
         let file = dir.path().join("file.txt");
@@ -159,7 +162,7 @@ mod tests {
                 .status()
                 .unwrap();
             assert!(made.success());
-            assert_eq!(folder_behind(&link), wanted);
+            assert_eq!(folder_behind(&link).map(real), wanted.map(real));
         }
         let broken = dir.path().join("broken.lnk");
         std::fs::write(&broken, b"not a shortcut").unwrap();
