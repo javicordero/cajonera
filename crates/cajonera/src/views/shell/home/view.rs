@@ -59,7 +59,7 @@ pub(in crate::views::shell) fn view(s: &AppState, pane: u32, appearance: theme::
         .child(search_field(s, pane, appearance));
     let found = results(s, pane);
     if found.is_empty() {
-        if first_time(s) {
+        if first_time(s) && !disks_first(s, pane) {
             page = page.child(welcome(&p));
         }
         for block in blocks(s, pane) {
@@ -297,7 +297,9 @@ fn block_view(
     let title = block_title(kind);
     let options = format!("home/{pane}/{}/options", block_id(kind));
     let menu_key = options.clone();
-    let header = row()
+    // The disks of a "Devices" page are always there and first: nothing to move or hide.
+    let fixed = kind == HomeBlock::Disks && disks_first(s, pane);
+    let mut header = row()
         .w_full()
         .h(28.0)
         .center_y()
@@ -308,8 +310,9 @@ fn block_view(
                 .shrink()
                 .truncate(),
         )
-        .child(el().grow(1.0))
-        .child(
+        .child(el().grow(1.0));
+    if !fixed {
+        header = header.child(
             crate::views::icon_button(
                 appearance,
                 &icons::MORE,
@@ -323,18 +326,21 @@ fn block_view(
             .key(options)
             .size(28.0, 28.0),
         );
+    }
     let mut out = col()
         .key(format!("home/{pane}/{}", block_id(kind)))
         .w_full()
         .gap(6.0)
         .role("group")
         .label(title)
-        .on_secondary_press(move |s: &mut AppState, press, tx| {
+        .child(header);
+    if !fixed {
+        out = out.on_secondary_press(move |s: &mut AppState, press, tx| {
             activate_pane(s, pane);
             let menu = block_menu(s, kind);
             open_menu(s, menu, Some((press.x, press.y)), search_key(pane), tx);
-        })
-        .child(header);
+        });
+    }
     for (index, group) in block.groups.iter().enumerate() {
         if let Some(title) = &group.title {
             out = out.child(

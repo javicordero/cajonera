@@ -1055,6 +1055,8 @@
   "settings.new_tab.home": "Inicio",
   "settings.recent_files": "Archivos recientes de Inicio",
   "settings.recent_files.clear": "Borrar",
+  "settings.startup": "Al iniciar, abrir",
+  "settings.startup.last": "Última sesión",
   "panes.toggle_orientation": "Cambiar orientación de división",
   "shortcuts.group.navigation": "Navegación",
   "shortcuts.group.files": "Archivos y edición",

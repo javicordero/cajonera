@@ -37,7 +37,10 @@ pub const TERMINAL_AUTO: &str = "auto";
 /// Sections and keys Cajonera understands (features §10). Anything else is reported as a
 /// warning but kept in the file, so hand-written keys survive a save (architecture §11.2).
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
-    ("general", &["language", "session_restore"]),
+    (
+        "general",
+        &["language", "session_restore", "startup_folder"],
+    ),
     (
         "appearance",
         &[
@@ -189,8 +192,17 @@ setting_enum! {
 }
 
 setting_enum! {
-    /// Session restore mode (features §9).
-    SessionRestore { Last => "last", Home => "home" } default Last
+    /// `general.session_restore`: what a launch opens (features §9).
+    /// `home_page` is the home page, `home` the user's home folder, `devices` the home page
+    /// with the disks first and `folder` what `general.startup_folder` names.
+    SessionRestore {
+        Last => "last",
+        HomePage => "home_page",
+        Home => "home",
+        Devices => "devices",
+        Folder => "folder",
+    }
+    default Last
 }
 
 setting_enum! {
@@ -243,6 +255,9 @@ trait Setting: Default + Copy {
 pub struct General {
     pub language: Language,
     pub session_restore: SessionRestore,
+    /// The folder a launch opens when `session_restore` is `folder`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub startup_folder: Option<PathBuf>,
 }
 
 setting_enum! {
@@ -459,6 +474,12 @@ impl Config {
             general,
             "session_restore",
             "general.session_restore",
+            &mut issues,
+        );
+        config.general.startup_folder = take_folder(
+            general,
+            "startup_folder",
+            "general.startup_folder",
             &mut issues,
         );
 
@@ -713,6 +734,24 @@ fn take_bool(
     }
 }
 
+/// An absolute folder. Empty text means unset; a relative path is reported and ignored.
+fn take_folder(
+    section: Option<&Table>,
+    key: &str,
+    path: &str,
+    issues: &mut Vec<Issue>,
+) -> Option<PathBuf> {
+    let text = take_string(section, key, path, issues).filter(|text| !text.trim().is_empty())?;
+    let folder = normalize_absolute(&PathBuf::from(&text));
+    if folder.is_none() {
+        issues.push(Issue::warning(
+            path,
+            format!("`{text}` is not an absolute path; ignoring it"),
+        ));
+    }
+    folder
+}
+
 fn take_string(
     section: Option<&Table>,
     key: &str,
@@ -843,18 +882,7 @@ fn take_home(section: Option<&Table>, issues: &mut Vec<Issue>) -> HomeConfig {
         new_tab: take_setting(section, "new_tab", "home.new_tab", issues),
         ..HomeConfig::default()
     };
-    home.new_tab_folder = take_string(section, "new_tab_folder", "home.new_tab_folder", issues)
-        .filter(|text| !text.trim().is_empty())
-        .and_then(|text| {
-            let folder = normalize_absolute(&PathBuf::from(&text));
-            if folder.is_none() {
-                issues.push(Issue::warning(
-                    "home.new_tab_folder",
-                    format!("`{text}` is not an absolute path; ignoring it"),
-                ));
-            }
-            folder
-        });
+    home.new_tab_folder = take_folder(section, "new_tab_folder", "home.new_tab_folder", issues);
     if let Some(blocks) = take_blocks(section, "blocks", "home.blocks", issues) {
         home.blocks = blocks;
         home.complete_blocks();

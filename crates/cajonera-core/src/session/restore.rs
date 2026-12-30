@@ -31,14 +31,14 @@ use super::workspace::{
 /// Deepest split nesting restore walks before giving up on a branch.
 const MAX_RESTORE_DEPTH: usize = 16;
 
-/// What the user asked for in `general.session_restore`.
+/// Whether `general.session_restore` asks for the previous session.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionRestoreMode {
     /// Restore the previous session.
     #[default]
     Last,
-    /// Always open a single tab at Home.
+    /// A single tab at Home, which [`RestoreOutcome::start_at`] can send elsewhere.
     Home,
 }
 
@@ -153,6 +153,32 @@ impl RestoreOutcome {
     /// True when at least one location had to be remapped or dropped.
     pub fn has_warnings(&self) -> bool {
         !self.report.is_empty()
+    }
+
+    /// Replaces the tabs with a single one at `location`. A folder follows the rules of a
+    /// restored pane: a network one is not opened yet, and a missing one gives way to its
+    /// nearest existing ancestor. When there is none, the tabs stay as they were.
+    pub fn start_at(&mut self, location: Location, home: &Path) {
+        let mut report = Vec::new();
+        let location = match location {
+            Location::Folder(path) => {
+                match resolve_restore_path(&path, &normalize_path(home), 0, &mut report) {
+                    Some(path) => Location::Folder(path),
+                    None => return,
+                }
+            }
+            other => other,
+        };
+        // Home is not what opens, so its problems do not matter.
+        self.report.retain(|issue| {
+            !matches!(
+                issue,
+                RestoreIssue::HomeMissing { .. } | RestoreIssue::DeferredHome { .. }
+            )
+        });
+        self.report.extend(report);
+        self.workspace = Workspace::new();
+        self.workspace.open_tab(location, ViewMode::Details);
     }
 }
 
@@ -1391,6 +1417,35 @@ reverse = false
         assert_eq!(outcome.workspace.tab_count(), 1);
         assert_eq!(outcome.workspace.active_index(), 0);
         assert!(outcome.report.is_empty());
+    }
+
+    #[test]
+    fn a_start_location_replaces_the_home_tab() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let shown = |outcome: &RestoreOutcome| {
+            assert_eq!(outcome.workspace.tab_count(), 1);
+            outcome.workspace.active_pane().unwrap().nav.current.clone()
+        };
+        let mut outcome = restore_from_toml(None, SessionRestoreMode::Home, tmp.path());
+        outcome.start_at(Location::Folder(work.clone()), tmp.path());
+        assert_eq!(shown(&outcome), Location::Folder(work.clone()));
+        outcome.start_at(Location::Home, tmp.path());
+        assert_eq!(shown(&outcome), Location::Home);
+        assert!(outcome.report.is_empty());
+
+        let gone = work.join("gone");
+        outcome.start_at(Location::Folder(gone.clone()), tmp.path());
+        assert_eq!(shown(&outcome), Location::Folder(work.clone()));
+        assert_eq!(
+            outcome.report,
+            [RestoreIssue::MissingPath {
+                tab: 0,
+                original: gone,
+                replacement: work,
+            }]
+        );
     }
 
     #[test]

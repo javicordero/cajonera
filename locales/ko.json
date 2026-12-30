@@ -1055,6 +1055,8 @@
   "settings.new_tab.home": "홈",
   "settings.recent_files": "홈의 최근 파일",
   "settings.recent_files.clear": "지우기",
+  "settings.startup": "시작할 때 열 위치",
+  "settings.startup.last": "이전 세션",
   "panes.toggle_orientation": "분할 방향 전환",
   "shortcuts.group.navigation": "탐색",
   "shortcuts.group.files": "파일 및 편집",

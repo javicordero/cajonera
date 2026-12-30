@@ -1055,6 +1055,8 @@
   "settings.new_tab.home": "Accueil",
   "settings.recent_files": "Fichiers récents de l’accueil",
   "settings.recent_files.clear": "Effacer",
+  "settings.startup": "Au démarrage, ouvrir",
+  "settings.startup.last": "Dernière session",
   "panes.toggle_orientation": "Changer l’orientation du partage",
   "shortcuts.group.navigation": "Navigation",
   "shortcuts.group.files": "Fichiers et édition",

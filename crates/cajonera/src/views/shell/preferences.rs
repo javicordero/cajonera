@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use super::*;
 use cajonera_core::config::{
     Appearance as AppearanceConfig, ClickMode, Config, DefaultView, ICON_SIZE_MAX, ICON_SIZE_MIN,
-    Language, NewTab, OPACITY_MAX, OPACITY_MIN, SortDirection, SortKey, Theme,
+    Language, NewTab, OPACITY_MAX, OPACITY_MIN, SessionRestore, SortDirection, SortKey, Theme,
 };
 use rune::{Phase, Pixels, SurfaceFit};
 
@@ -702,29 +702,58 @@ fn theme_index(theme: Theme) -> usize {
 /// Choose what a new tab opens. "Another folder" asks for one; without an answer the
 /// setting stays as it was.
 fn pick_new_tab(s: &mut AppState, tx: &mut Tx, index: usize) {
-    if let Some(choice) = NewTab::ALL.get(index).copied()
-        && choice != NewTab::Folder
-    {
-        if let Some(Panel::Settings { config: d, .. }) = &mut s.shell.overlays.preferences {
-            d.home.new_tab = choice;
-        }
-        return;
+    match NewTab::ALL.get(index).copied() {
+        Some(NewTab::Folder) => pick_folder(s, tx, t("settings.new_tab"), |config, path| {
+            config.home.new_tab = NewTab::Folder;
+            config.home.new_tab_folder = Some(path);
+        }),
+        Some(choice) => edit_draft(s, |config| config.home.new_tab = choice),
+        None => {}
     }
+}
+
+/// Choose what a launch opens, with the same rules.
+fn pick_startup(s: &mut AppState, tx: &mut Tx, index: usize) {
+    match SessionRestore::ALL.get(index).copied() {
+        Some(SessionRestore::Folder) => {
+            pick_folder(s, tx, t("settings.startup"), |config, path| {
+                config.general.session_restore = SessionRestore::Folder;
+                config.general.startup_folder = Some(path);
+            });
+        }
+        Some(choice) => edit_draft(s, |config| config.general.session_restore = choice),
+        None => {}
+    }
+}
+
+fn edit_draft(s: &mut AppState, edit: impl FnOnce(&mut Config)) {
+    if let Some(Panel::Settings { config, .. }) = &mut s.shell.overlays.preferences {
+        edit(config);
+    }
+}
+
+fn pick_folder(s: &mut AppState, tx: &mut Tx, title: String, set: fn(&mut Config, PathBuf)) {
     let options = rune::FileDialogOptions {
-        title: t("settings.new_tab"),
+        title,
         directory: s.home.clone(),
         ..Default::default()
     };
-    tx.open_folder(options, |s: &mut AppState, result, _| match result {
-        Ok(Some(path)) => {
-            if let Some(Panel::Settings { config: d, .. }) = &mut s.shell.overlays.preferences {
-                d.home.new_tab = NewTab::Folder;
-                d.home.new_tab_folder = Some(path);
-            }
-        }
+    tx.open_folder(options, move |s: &mut AppState, result, _| match result {
+        Ok(Some(path)) => edit_draft(s, |config| set(config, path)),
         Ok(None) => {}
         Err(error) => s.push_toast(ToastLevel::Error, error.to_string()),
     });
+}
+
+/// The "Another folder" option, with the name of the folder in use.
+fn folder_option(chosen: bool, folder: Option<&PathBuf>) -> String {
+    match folder {
+        Some(path) if chosen => t_args(
+            "settings.new_tab.folder_named",
+            &[("name", folder_label(path))],
+        ),
+        _ => t("settings.new_tab.folder"),
+    }
 }
 
 fn pick_backdrop_image(s: &mut AppState, tx: &mut Tx) {
@@ -2261,14 +2290,38 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         theme_index(c.appearance.theme),
                         pick_theme_choice,
                     );
+                    let startup_title = t("settings.startup");
+                    let startup_labels = SessionRestore::ALL
+                        .iter()
+                        .map(|choice| match choice {
+                            SessionRestore::Last => t("settings.startup.last"),
+                            SessionRestore::HomePage => t("home.title"),
+                            SessionRestore::Home => t("nav.home"),
+                            SessionRestore::Devices => t("nav.sidebar.devices"),
+                            SessionRestore::Folder => folder_option(
+                                c.general.session_restore == SessionRestore::Folder,
+                                c.general.startup_folder.as_ref(),
+                            ),
+                        })
+                        .collect::<Vec<_>>();
+                    let startup_select = form.select_tx(
+                        "settings-startup",
+                        &startup_title,
+                        &startup_labels
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>(),
+                        SessionRestore::ALL
+                            .iter()
+                            .position(|choice| *choice == c.general.session_restore)
+                            .unwrap_or_default(),
+                        |s, i, tx| pick_startup(s, tx, i),
+                    );
                     let new_tab_title = t("settings.new_tab");
-                    let folder = match (c.home.new_tab, &c.home.new_tab_folder) {
-                        (NewTab::Folder, Some(path)) => t_args(
-                            "settings.new_tab.folder_named",
-                            &[("name", folder_label(path))],
-                        ),
-                        _ => t("settings.new_tab.folder"),
-                    };
+                    let folder = folder_option(
+                        c.home.new_tab == NewTab::Folder,
+                        c.home.new_tab_folder.as_ref(),
+                    );
                     let new_tab_select = form.select_tx(
                         "settings-new-tab",
                         &new_tab_title,
@@ -2304,6 +2357,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .child(look.row(&lang_label, lang_select))
                         .child(rune_settings::divider(look.border))
                         .child(look.row(&theme_title, theme_select))
+                        .child(rune_settings::divider(look.border))
+                        .child(look.row(&startup_title, startup_select))
                         .child(rune_settings::divider(look.border))
                         .child(look.row(&new_tab_title, new_tab_select))
                         .child(rune_settings::divider(look.border))

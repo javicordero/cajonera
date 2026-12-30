@@ -37,6 +37,8 @@ pub struct HomePage {
     /// Files opened from Cajonera. Local, bounded, and cleared by the user.
     recent_files: RecentFiles,
     boxes: HashMap<u32, SearchBox>,
+    /// Panes opened as "Devices": their disks go first, even if the block is hidden.
+    disks_first: HashSet<u32>,
     /// Width of each pane's content, from its last layout.
     widths: HashMap<u32, f32>,
     /// The last of them, for the first frame of a new page.
@@ -167,6 +169,12 @@ struct Block {
 /// The files opened in earlier sessions, loaded with the rest of the launch.
 pub(crate) fn install(s: &mut AppState, files: RecentFiles) {
     s.home_page.recent_files = files;
+}
+
+/// `pane` was opened to see the devices: its page starts with the disks. The order the
+/// user gave to the blocks does not change.
+pub(crate) fn show_disks_first(s: &mut AppState, pane: PaneId) {
+    s.home_page.disks_first.insert(pane.0);
 }
 
 /// Put `text` in a pane's search field, as typing it would, without asking the disk.
@@ -400,10 +408,13 @@ fn bookmark_items(s: &AppState, prefix: &str) -> Vec<Item> {
 /// The blocks to draw, in the user's order. Hidden and empty ones are left out.
 fn blocks(s: &AppState, pane: u32) -> Vec<Block> {
     let home = s.home_config();
-    home.blocks
-        .iter()
-        .filter(|block| !home.is_hidden(**block))
-        .filter_map(|&kind| {
+    let first = disks_first(s, pane).then_some(HomeBlock::Disks);
+    let rest = home.blocks.iter().copied();
+    let rest = rest.filter(|block| Some(*block) != first && !home.is_hidden(*block));
+    first
+        .into_iter()
+        .chain(rest)
+        .filter_map(|kind| {
             let prefix = format!("home/{pane}/{}", block_id(kind));
             let one = |items| vec![(None, items)];
             let groups = match kind {
@@ -448,6 +459,10 @@ fn blocks(s: &AppState, pane: u32) -> Vec<Block> {
             (!groups.is_empty()).then_some(Block { kind, groups })
         })
         .collect()
+}
+
+fn disks_first(s: &AppState, pane: u32) -> bool {
+    s.home_page.disks_first.contains(&pane)
 }
 
 /// Nothing of the user's is here yet: the page explains itself.
