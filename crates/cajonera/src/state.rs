@@ -476,6 +476,16 @@ pub enum TerminalOutcome {
     Failed(String),
 }
 
+/// A background save of `operations.verify_after_copy`.
+pub struct VerifySave {
+    /// The value it writes.
+    enabled: bool,
+    /// The setting was toggled after it started. Even if it is back to `enabled`, another
+    /// save may have written the value in between.
+    toggled: bool,
+    job: rune::task::Reply<Result<(), String>>,
+}
+
 /// Decoded background image reply: `(path, Option<(width, height, rgba)>)`.
 pub type BackdropReply = rune::task::Reply<(PathBuf, Option<(u32, u32, Vec<u8>)>)>;
 /// Background header-probe reply for Photos view: `(pane, Vec<(path, width, height)>)`.
@@ -527,6 +537,8 @@ pub struct AppState {
     pub launch: Option<rune::task::Reply<Result<crate::startup::Launch, String>>>,
     pub wake: Option<rune::Waker>,
     pub saving: Option<rune::task::Reply<Result<ConfigFile, String>>>,
+    /// Background save of `operations.verify_after_copy`.
+    pub verify_save: Option<VerifySave>,
     pub default_file_manager: crate::views::shell::preferences::DefaultFileManagerUi,
     pub termfilechooser: crate::views::shell::preferences::TermFileChooserUi,
     /// Active `--pick` file-picker session, when launched as a dedicated picker window.
@@ -992,20 +1004,62 @@ impl AppState {
     /// Toggle post-copy hash verification from the operations panel and keep config in sync.
     pub fn toggle_verify_after_copy(&mut self) {
         self.verify_after_copy = !self.verify_after_copy;
-        let enabled = self.verify_after_copy;
         if let Some(file) = self.config.as_mut() {
-            let mut updated = file.config().clone();
-            updated.operations.verify_after_copy = enabled;
-            file.set(updated);
-            let mut file_to_save = file.clone();
-            let _ = std::thread::Builder::new()
-                .name("save-verify-setting".to_owned())
-                .spawn(move || {
-                    if let Err(error) = file_to_save.save() {
-                        tracing::warn!(%error, "could not persist operations.verify_after_copy");
-                    }
-                });
+            file.config_mut().operations.verify_after_copy = self.verify_after_copy;
         }
+        self.save_verify_after_copy();
+    }
+
+    /// Write the verification setting in the background: it is toggled while copies keep
+    /// the disk busy. One save runs at a time, and [`Self::poll_verify_save`] starts
+    /// another if the setting was touched meanwhile, so the last choice is the one that stays.
+    fn save_verify_after_copy(&mut self) {
+        if let Some(running) = &mut self.verify_save {
+            running.toggled = true;
+            return;
+        }
+        let Some(mut file) = self.config.clone() else {
+            return;
+        };
+        let enabled = self.verify_after_copy;
+        file.config_mut().operations.verify_after_copy = enabled;
+        // `self.config` doesn't know what earlier background saves wrote.
+        file.mark_changed("operations", "verify_after_copy");
+        match rune::task::spawn_reply("save-verify-setting", self.wake.clone(), move || {
+            file.save().map_err(|error| error.to_string())
+        }) {
+            Ok(job) => {
+                self.verify_save = Some(VerifySave {
+                    enabled,
+                    toggled: false,
+                    job,
+                });
+            }
+            Err(error) => self.push_toast(ToastLevel::Error, error.to_string()),
+        }
+    }
+
+    /// Finish a background save of the verification setting; returns whether one ended.
+    pub fn poll_verify_save(&mut self) -> bool {
+        let Some(save) = &mut self.verify_save else {
+            return false;
+        };
+        let Some(result) = save.job.take() else {
+            return false;
+        };
+        let again = save.toggled || save.enabled != self.verify_after_copy;
+        self.verify_save = None;
+        if let Err(error) = result.unwrap_or_else(|error| Err(error.to_string())) {
+            // The next save of any setting includes it.
+            if let Some(file) = self.config.as_mut() {
+                file.mark_changed("operations", "verify_after_copy");
+            }
+            self.push_toast(ToastLevel::Error, error);
+        }
+        if again {
+            self.save_verify_after_copy();
+        }
+        true
     }
 
     /// The active panel's active pane.
@@ -5880,5 +5934,73 @@ mod tests {
                 .find(|other| *other != level)
                 .unwrap()
         }
+    }
+
+    fn finish_verify_save(state: &mut AppState) {
+        let start = std::time::Instant::now();
+        while state.verify_save.is_some() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(30));
+            if !state.poll_verify_save() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
+    #[test]
+    fn verify_after_copy_saves_the_last_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut state = AppState {
+            config: Some(ConfigFile::load(path.clone())),
+            ..AppState::default()
+        };
+        let saved = || {
+            ConfigFile::load(path.clone())
+                .config()
+                .operations
+                .verify_after_copy
+        };
+        for enabled in [true, false, true] {
+            state.toggle_verify_after_copy();
+            finish_verify_save(&mut state);
+            assert_eq!(saved(), enabled);
+        }
+        // Toggled off, on and off before the first save is settled. That save writes "off",
+        // but then another setting is saved while this one is on.
+        state.toggle_verify_after_copy();
+        while saved() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        state.toggle_verify_after_copy();
+        state.config.as_mut().unwrap().config_mut().general.language =
+            cajonera_core::config::Language::Es;
+        state.save_config();
+        state.toggle_verify_after_copy();
+        finish_verify_save(&mut state);
+        assert!(!saved());
+        assert!(state.toasts.is_empty());
+    }
+
+    #[test]
+    fn a_failed_save_of_verify_after_copy_is_reported_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the configuration directory should be: nothing can be saved.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "not a directory").unwrap();
+        let path = blocker.join("config.toml");
+        let mut state = AppState {
+            config: Some(ConfigFile::from_source(path.clone(), "")),
+            ..AppState::default()
+        };
+        state.toggle_verify_after_copy();
+        finish_verify_save(&mut state);
+        assert_eq!(state.toasts.len(), 1);
+        assert!(state.verify_after_copy);
+
+        std::fs::remove_file(&blocker).unwrap();
+        state.save_config();
+        assert_eq!(state.toasts.len(), 1);
+        let saved = ConfigFile::load(path);
+        assert!(saved.config().operations.verify_after_copy);
     }
 }

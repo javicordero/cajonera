@@ -163,6 +163,18 @@ impl ConfigFile {
         self.read_only = true;
     }
 
+    /// Make the next save write `key` of `[section]` even if it has not changed since this
+    /// instance last loaded or saved: a copy of it may have written another value since.
+    pub fn mark_changed(&mut self, section: &str, key: &str) {
+        if let Some(Value::Table(known)) = self
+            .last_saved_known
+            .as_mut()
+            .and_then(|known| known.get_mut(section))
+        {
+            known.remove(key);
+        }
+    }
+
     /// Re-read `config.toml` from disk (when present and valid), apply only the keys
     /// modified or removed by this instance since its last load or save, and write the
     /// merged document atomically.
@@ -1184,6 +1196,26 @@ flag = true
 
         let reloaded = ConfigFile::load(a.path());
         assert_eq!(reloaded.config().appearance.icon_size, 112);
+    }
+
+    #[test]
+    fn a_marked_key_is_written_over_the_value_saved_by_a_copy() {
+        let (_dir, mut file) = temp_config("[operations]\nverify_after_copy = false\n");
+        let mut copy = file.clone();
+        copy.config_mut().operations.verify_after_copy = true;
+        copy.config_mut().appearance.icon_size = 88;
+        copy.save().unwrap();
+
+        // Unchanged here, so a plain save leaves the copy's value alone.
+        file.save().unwrap();
+        let saved = ConfigFile::load(file.path());
+        assert!(saved.config().operations.verify_after_copy);
+
+        file.mark_changed("operations", "verify_after_copy");
+        file.save().unwrap();
+        let saved = ConfigFile::load(file.path());
+        assert!(!saved.config().operations.verify_after_copy);
+        assert_eq!(saved.config().appearance.icon_size, 88);
     }
 
     #[test]
