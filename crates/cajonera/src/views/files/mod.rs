@@ -2068,18 +2068,38 @@ pub(crate) fn press_entry<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
     s.clicked(path, tx);
 }
 
-/// The key of an entry's row or tile in a virtualized listing: its path without `/`.
+/// The key of an entry's row or tile in a virtualized listing: a slash-free
+/// 22-byte base64url 128-bit hash of the path's raw bytes.
 ///
-/// Rune drops a drag whose row scrolls out of the mounted window unless it finds the row's key
-/// in the element path, where it writes a `/` inside a key as `%2F` but looks it up unescaped.
-/// Unix paths would never match, so they are escaped here first.
+/// Keeping every key `<= 22` bytes fits inside Rune's `RowKey::INLINE_CAP`
+/// (zero `Rc<str>` heap allocations per row in 100k+ listings), avoids `/`
+/// escaping mismatches with Rune's element path lookups, and distinguishes
+/// arbitrary non-UTF-8 paths.
 pub(crate) fn row_key(path: &Path) -> Cow<'_, str> {
-    let key = path.to_string_lossy();
-    if key.contains('/') {
-        Cow::Owned(key.replace('%', "%25").replace('/', "%2F"))
-    } else {
-        key
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let bytes = path.as_os_str().as_encoded_bytes();
+    // Two independent 64-bit FNV-1a lanes mixed with splitmix64 -> 128-bit key.
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for &b in bytes {
+        h1 ^= u64::from(b);
+        h1 = h1.wrapping_mul(0x0000_0100_0000_01b3);
+        h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+        h2 ^= u64::from(b).wrapping_add(0x9e37_79b9_7f4a_7c15);
     }
+    let mix = |mut x: u64| -> u64 {
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    };
+    let mut bits = (u128::from(mix(h1 ^ (bytes.len() as u64))) << 64)
+        | u128::from(mix(h2 ^ (bytes.len() as u64).rotate_left(32)));
+    let mut out = [0u8; 22];
+    for slot in &mut out {
+        *slot = B64[(bits & 0x3f) as usize];
+        bits >>= 6;
+    }
+    Cow::Owned(String::from_utf8(out.to_vec()).expect("ASCII base64url"))
 }
 
 /// The icon and name of a List or Details row: the part that drags the entry away while
@@ -3665,9 +3685,14 @@ mod tests {
     #[test]
     fn row_keys_have_no_slash_and_stay_distinct() {
         let key = |path: &str| row_key(Path::new(path)).into_owned();
-        assert_eq!(key("/home/ana/100%.txt"), "%2Fhome%2Fana%2F100%25.txt");
+        for p in ["/home/ana/100%.txt", "/a/b", "/a%2Fb", r"C:\Users\100%.txt"] {
+            let k = key(p);
+            assert!(k.len() <= 22, "key {k:?} must fit Rune RowKey inline cap");
+            assert!(!k.contains('/'), "key {k:?} must not contain '/'");
+            assert!(!k.contains('%'), "key {k:?} must not contain '%'");
+        }
         assert_ne!(key("/a/b"), key("/a%2Fb"));
-        assert_eq!(key(r"C:\Users\100%.txt"), r"C:\Users\100%.txt");
+        assert_eq!(key("/home/ana/100%.txt"), key("/home/ana/100%.txt"));
     }
 
     #[test]

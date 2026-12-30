@@ -5052,13 +5052,14 @@ mod tests {
 
             // A row drags straight out of the pane without the keyboard.
             // The rows of the unfocused pane are keyed by path under its box.
-            let row = |rt: &Runtime<AppState>, name: &str| {
+            let row = |rt: &Runtime<AppState>, target: &Path| {
                 let pane = format!("pane%2F{}", first.0);
+                let key = crate::views::files::row_key(target);
                 let el = rt
                     .elements()
                     .into_iter()
-                    .find(|el| el.path.contains(&pane) && el.path.ends_with(name))
-                    .unwrap_or_else(|| panic!("missing row {name}"));
+                    .find(|el| el.path.contains(&pane) && el.path.ends_with(key.as_ref()))
+                    .unwrap_or_else(|| panic!("missing row {}", target.display()));
                 let [x, y, w, h] = el.target;
                 (x + w * 0.5, y + h * 0.5)
             };
@@ -5077,7 +5078,7 @@ mod tests {
             assert!(!rt.state.drag.is_active());
 
             // A double click on a folder there opens it.
-            let (x, y) = row(&rt, "sub");
+            let (x, y) = row(&rt, &folder);
             for _ in 0..2 {
                 rt.pointer_move(x, y);
                 rt.pointer_down(x, y);
