@@ -54,8 +54,8 @@ and with no labels or effects. Only the pointer is drawn on top. `palette` was
 recorded offscreen from the development version after 0.8.1, with the keyboard
 only and no pointer. `archives` was recorded offscreen from 0.8.2: the main window
 and the one that chooses the folder are two takes of the same script, put together
-where the app opens that window. `themes` is a
-sequence of screenshots. The cats in the sample files are original illustrations
+where the app opens that window. `archives-extract` and `archives-compress` were
+recorded the same way, in one take each. `themes` is a sequence of screenshots. The cats in the sample files are original illustrations
 made for these videos.
 
 `Cajonera-004.mp4` and `Cajonera-004-es.mp4` in the repository root are the video

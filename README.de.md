@@ -60,7 +60,11 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J öffnet die Palette: split r teilt das Fenster, photos wechselt die Ansicht"><br><b>Jede Aktion mit <code>Ctrl+J</code></b><br>Tippen Sie, was Sie tun möchten, etwa den Bereich teilen, nach Größe sortieren oder einen Ordner anlegen, und drücken Sie <code>Enter</code>. Das Tastenkürzel steht gleich daneben.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z wie ein Ordner geöffnet, aus einem Cajonera-Fenster nach Picks entpackt und der Ordner Portraits als RAR komprimiert"><br><b>Auch Archive sind Ordner</b><br>Öffnen Sie ein ZIP, 7z, RAR oder TAR und sehen Sie hinein, ohne es zu entpacken. Entpacken Sie alles in den Ordner Ihrer Wahl oder komprimieren Sie über das Menü in sechs Formate.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z wie ein Ordner geöffnet, aus einem Cajonera-Fenster nach Picks entpackt und der Ordner Portraits als RAR komprimiert"><br><b>Ihr Packprogramm, direkt im Dateimanager</b><br>Öffnen Sie ZIP, 7z, RAR und TAR wie jeden anderen Ordner, entpacken Sie, wohin Sie möchten, und komprimieren Sie in sechs Formate. Ohne ein weiteres Programm zu installieren.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-extract.webp" width="100%" alt="Zwei Fotos in Cats.7z ausgewählt und einzeln entpackt"><br><b>Nur entpacken, was Sie brauchen</b><br>Öffnen Sie das Archiv, wählen Sie ein paar Dateien und entpacken Sie nur diese.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-compress.webp" width="100%" alt="Der Ordner Portraits unter eigenem Namen als 7z mit maximaler Stufe komprimiert"><br><b>Komprimieren, wie Sie möchten</b><br>Wählen Sie Name, Format und Stufe: schnell, normal oder maximal. Genutzt werden alle Prozessorkerne bis auf einen.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Ein aus dem Fenster gezogener Tab wird zu einem neuen Fenster und kehrt dann zurück"><br><b>Tabs zwischen Fenstern</b><br>Ziehen Sie einen heraus und er öffnet sich in einem eigenen Fenster. Holen Sie ihn zurück, wann Sie möchten.</td>

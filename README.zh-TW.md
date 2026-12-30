@@ -60,7 +60,11 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="按 Ctrl+J 開啟命令面板：輸入 split r 分割視窗，輸入 photos 切換檢視"><br><b>按 <code>Ctrl+J</code> 執行任何動作</b><br>輸入您想做的事，例如分割窗格、依大小排序或新增資料夾，然後按 <code>Enter</code>。旁邊也會顯示對應的快速鍵。</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="像資料夾一樣開啟 Cats.7z，在 Cajonera 視窗中選擇 Picks 解壓縮，再將 Portraits 資料夾壓縮為 RAR"><br><b>壓縮檔也是資料夾</b><br>開啟 ZIP、7z、RAR 或 TAR，不必解壓縮就能查看內容。可全部解壓縮到你選擇的資料夾，也可從選單壓縮為六種格式。</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="像資料夾一樣開啟 Cats.7z，在 Cajonera 視窗中選擇 Picks 解壓縮，再將 Portraits 資料夾壓縮為 RAR"><br><b>內建於檔案管理員的壓縮工具</b><br>像一般資料夾一樣開啟 ZIP、7z、RAR 和 TAR，解壓縮到任何位置，並可壓縮為六種格式。不必安裝其他程式。</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-extract.webp" width="100%" alt="在 Cats.7z 中選擇兩張照片並單獨解壓縮"><br><b>只取出需要的檔案</b><br>進入壓縮檔，選擇幾個檔案，只解壓縮這些檔案。</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-compress.webp" width="100%" alt="將 Portraits 資料夾以自訂名稱、7z 格式和最高等級壓縮"><br><b>照你的方式壓縮</b><br>選擇名稱、格式和等級：快速、標準或最大。壓縮時會使用除一個以外的所有處理器核心。</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="把分頁拖出視窗變成新視窗，再拖回去"><br><b>跨視窗的分頁</b><br>拖出去就會在獨立視窗開啟，想拖回來隨時都行。</td>

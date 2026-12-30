@@ -60,7 +60,11 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette-es.webp" width="100%" alt="Ctrl+J abre la paleta: al escribir dividir se parte la ventana y al escribir fotos cambia la vista"><br><b>Cualquier acción con <code>Ctrl+J</code></b><br>Escribe lo que quieres hacer, como dividir el panel, ordenar por tamaño o crear una carpeta, y pulsa <code>Intro</code>. De paso te enseña su atajo.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/archives-es.webp" width="100%" alt="Gatos.7z abierto como una carpeta, extraído en Selección desde una ventana de Cajonera y la carpeta Retratos comprimida a RAR"><br><b>Los comprimidos también son carpetas</b><br>Abre un ZIP, 7z, RAR o TAR y mira dentro sin extraerlo. Sácalo todo a la carpeta que elijas o comprime en seis formatos desde el menú.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives-es.webp" width="100%" alt="Gatos.7z abierto como una carpeta, extraído en Selección desde una ventana de Cajonera y la carpeta Retratos comprimida a RAR"><br><b>Tu compresor, dentro del explorador</b><br>Abre ZIP, 7z, RAR y TAR como una carpeta más, extrae donde quieras y comprime en seis formatos. Sin instalar otro programa.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-extract-es.webp" width="100%" alt="Dos fotos elegidas dentro de Gatos.7z y extraídas sin sacar el resto"><br><b>Saca solo lo que necesitas</b><br>Entra en el comprimido, elige unos archivos y extrae solo esos.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-compress-es.webp" width="100%" alt="La carpeta Retratos comprimida con otro nombre, en 7z y al nivel máximo"><br><b>Comprime a tu manera</b><br>Elige nombre, formato y nivel: rápido, normal o máximo. Usa todos los núcleos de tu procesador menos uno.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows-es.webp" width="100%" alt="Una pestaña que sale de la ventana, se abre en la suya y vuelve"><br><b>Pestañas entre ventanas</b><br>Sácala y se abre en su propia ventana. Devuélvela cuando quieras.</td>

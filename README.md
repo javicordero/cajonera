@@ -60,7 +60,11 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J opens the palette: typing split r divides the window and typing photos changes the view"><br><b>Any action with <code>Ctrl+J</code></b><br>Type what you want to do, such as splitting the pane, sorting by size or creating a folder, and press <code>Enter</code>. It also shows you its shortcut.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z opened like a folder, extracted into Picks from a Cajonera window, and the Portraits folder compressed to RAR"><br><b>Archives are folders too</b><br>Open a ZIP, 7z, RAR or TAR and look inside without extracting it. Take everything out to the folder you choose, or compress to six formats from the menu.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z opened like a folder, extracted into Picks from a Cajonera window, and the Portraits folder compressed to RAR"><br><b>Your archive manager, built into the explorer</b><br>Open ZIP, 7z, RAR and TAR like any other folder, extract wherever you want and compress to six formats. No other program to install.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-extract.webp" width="100%" alt="Two photos picked inside Cats.7z and extracted on their own"><br><b>Take out only what you need</b><br>Go into the archive, pick a few files and extract just those.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-compress.webp" width="100%" alt="The Portraits folder compressed with its own name, as 7z and at the maximum level"><br><b>Compress it your way</b><br>Choose the name, format and level: fast, normal or maximum. It uses all your processor cores but one.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="A tab dragged out of the window becomes a new window and then goes back"><br><b>Tabs between windows</b><br>Drag one outside and it opens in its own window. Drag it back whenever you like.</td>

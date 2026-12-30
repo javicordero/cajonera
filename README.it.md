@@ -60,7 +60,11 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J apre la tavolozza: digitando split r la finestra si divide e digitando photos cambia la vista"><br><b>Qualsiasi azione con <code>Ctrl+J</code></b><br>Scrivi cosa vuoi fare, come dividere il pannello, ordinare per dimensione o creare una cartella, e premi <code>Invio</code>. Ti mostra anche la scorciatoia.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z aperto come una cartella, estratto in Picks da una finestra di Cajonera e la cartella Portraits compressa in RAR"><br><b>Anche gli archivi sono cartelle</b><br>Apri uno ZIP, 7z, RAR o TAR e guarda dentro senza estrarlo. Estrai tutto nella cartella che scegli, o comprimi in sei formati dal menu.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z aperto come una cartella, estratto in Picks da una finestra di Cajonera e la cartella Portraits compressa in RAR"><br><b>Il tuo programma di compressione, dentro il gestore di file</b><br>Apri ZIP, 7z, RAR e TAR come una cartella qualsiasi, estrai dove vuoi e comprimi in sei formati. Senza installare altri programmi.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-extract.webp" width="100%" alt="Due foto scelte dentro Cats.7z ed estratte da sole"><br><b>Estrai solo ciò che ti serve</b><br>Entra nell’archivio, scegli qualche file ed estrai solo quelli.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-compress.webp" width="100%" alt="La cartella Portraits compressa con un altro nome, in 7z e al livello massimo"><br><b>Comprimi a modo tuo</b><br>Scegli nome, formato e livello: veloce, normale o massimo. Usa tutti i core del processore tranne uno.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Una scheda trascinata fuori dalla finestra diventa una nuova finestra e poi torna indietro"><br><b>Schede tra finestre</b><br>Trascinane una fuori e si apre in una finestra propria. Riportala indietro quando vuoi.</td>
