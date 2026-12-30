@@ -12,7 +12,7 @@ Units are **logical pixels at 96 DPI, scale factor 1x**, unless stated otherwise
 
 ## Desktop layout refinements
 
-- Hovering a view button opens its spacing controls. The grid also offers XS, S, M, L and XL (48, 64, 80, 96 and 128 logical pixels). Choosing an option activates the view. Spacing and zoom are independent session settings shared across panes.
+- Hovering a view button opens its spacing slider. Icons also has a 16–128 px zoom slider. Changing a value activates that view. List and Columns share row height.
 - Hovering the toolbar Layouts button opens the layouts popover to pick any split, preset or saved layout; selecting Split right, Split down or a preset both applies it and marks it as the button's persisted default action (updating the button icon). Clicking the button directly applies that marked default. Split panes show a dedicated close button (`×`) at the trailing edge of each pane's toolbar instead of inside the layouts popover.
 - Only tabs with repeated names show a second line. Use the shortest distinguishing parent suffix and number identical paths.
 - Single-panel windows integrate their tab strip into the titlebar; split layouts show a slim window titlebar and give each panel its own independent tab strip. Dragging a tab shows a preview with a move/copy hint, a 2px accent line in tab strips, and floating dock guides with a 50% accent shade over panel edges and outer workspace edges (plus a center target on other panels to move or Ctrl-copy the tab there). Keep tabs in place until release.
@@ -303,7 +303,7 @@ One centered column that scrolls under the pane's toolbar: the search field, the
 
 Sections (the dialog edits `config.toml`; features §10 is the single schema):
 - **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), New tabs open (Home / Current folder / Another folder), Recent files on Home (Clear), Terminal command (Auto-detect or an explicit command), Set as default file manager (button with confirmation).
-- **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Icon size (16–256, default 64), Folder sizes (Off / On demand / Smart; Smart is the default), Show hidden files, Folders first.
+- **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Spacing and sizes (grid icons 16–128, default 48), Folder sizes (Off / On demand / Smart; Smart is the default), Show hidden files, Folders first.
 - **Views:** Default view (Details / List / Icons), Default sort (Name / Size / Type / Modified), Sort direction (Ascending / Descending).
 - **Search:** Include subfolders by default.
 - **Folders with a saved view** (Files & Search): how many there are and Clear All, which asks for a second press on the same button.
@@ -393,7 +393,7 @@ View modes: **List**, **Details** (default), **Icons**, **Columns**.
 |---|---:|---:|---:|
 | Row height (compact / default / cozy) | 22 / 26 / 30 | 24 / 28 / 32 | cell-based (below) |
 | Horizontal padding | 10 | 10 per cell | 12 container |
-| Icon size | 20 | 20 | 48 / 64 / 96 / 128 (default 64) |
+| Icon size | 20 | 20 | 16–128 (default 48) |
 | Gap icon-text | 8 | 8 | 2 vertical |
 | Text | 13/18 name, 12/16 meta right | 13/18 name; 12/16 other cells | 12/16 centered, 2 lines max |
 | Header | none | 30px sticky | none |
@@ -439,21 +439,23 @@ Grid container padding 12, gap 4, cell padding 5. Grid names use two 12/16 lines
 
 ## 3.6 Density
 
-Settings → Files stores the default spacing in `appearance.file_density` as `compact`, `normal` or `spacious`. The sidebar has its own setting.
+Settings → Appearance → Spacing and sizes provides one overall slider and expandable controls for each region. Moving the overall slider sets all spacing and heights again, leaving icon sizes alone. The midpoint restores standard spacing. The sidebar retains its independent icons-only switch. Right-clicking the toolbar, empty tab strip or status bar opens the corresponding group. Sidebar properties also expose the three sidebar sliders.
 
-| Token | Compact | Default | Cozy |
+| Logical pixels | Minimum | Default | Maximum |
 |---|---:|---:|---:|
-| List row | 22 | 26 | 30 |
-| Details row | 24 | 28 | 32 |
-| Sidebar row | 26 | 28 | 32 |
-| Toolbar height | 40 | 44 | 48 |
-| Tab strip height | 32 | 36 | 40 |
-| Tab height | 28 | 30 | 34 |
-| Table header | 26 | 30 | 34 |
-| Status bar | 24 | 26 | 28 |
-| Section header | 22 | 24 | 26 |
+| Details row | 6 | 34 | 70 |
+| List and Columns row | 6 | 26 | 64 |
+| Grid gap | 0 | 6 | 64 |
+| Photo gap | 0 | 8 | 64 |
+| Sidebar row | 6 | 32 | 64 |
+| Sidebar section gap | 0 | 15 | 64 |
+| Toolbar height | 32 | 46 | 76 |
+| Toolbar button gap | 0 | 4 | 16 |
+| Tab height | 32 | 36 | 64 |
+| Tab gap | 0 | 2 | 20 |
+| Status bar height | 20 | 30 | 64 |
 
-Density changes row heights, grid cell padding and photo gutters. It preserves font size and icon zoom.
+Row labels and icons shrink to fit very small heights. These extremes reduce readability. Values change by one unit with arrows or the wheel. Click a value to edit it and press Enter to commit. Double-click a slider to restore its default. Settings previews follow the dialog's Save and Cancel actions. Quick slider changes in an ordinary folder become the defaults for other ordinary folders. Remember here saves the current spacing and zoom for this folder and restores the previous defaults elsewhere. Further slider changes in a folder with its own view update its saved sizes on release. An inherited view never writes back to its parent. Legacy density names supply defaults for missing entries in `appearance.sizes`.
 
 ## 3.7 Borders, radii and hit areas
 
@@ -1066,7 +1068,7 @@ Strategy: **theme first, bundled fallback, always normalized**.
 Thumbnails replace the icon for pictures and videos at any size, and for documents from 48 px up. Document thumbnails keep their own aspect ratio, with a 1 px `border.strong` hairline at 50% so white pages stand out on a light background. Video frames get the same hairline and a centered play mark (28% of the icon size) from 48 px up, except from 64 to 95 px, where it would collide with the tag. PDF, Illustrator, Photoshop, audio, font and video thumbnails show the extension in a dark tag at the bottom right from 64 px up; book covers and photos have no tag. Program icons are drawn as they are; shortcuts add a white arrow mark at the bottom right (30% of the icon size, from 32 px).
 
 Rules:
-- Icons are rendered into a 20x20 box at 90% fit for list/details, and into the configured grid size (48–128) with the same optical fit.
+- Icons are rendered into a 20x20 box at 90% fit for list/details, and into the configured grid size (16–128) with the same optical fit.
 - Never recolor theme icons. They adapt through the theme's own dark/light variants.
 - Overlay badges (10px, bottom-right, 2px `surface` cutout): symlink arrow, lock (no permission), danger dot (broken link), and a hidden-file dot when hidden files are shown.
 - Unknown types always get the blank sheet with a gray corner, never a broken-image placeholder.
@@ -1102,7 +1104,7 @@ Devices use `text.secondary`; the mounted volume's label uses `text.primary`; un
 | Tabs | 14 |
 | Status bar | 12 (indicator glyphs) |
 | File rows | 20 |
-| Grid | 48 / 64 / 96 / 128 (setting) |
+| Grid | 16–128 (setting) |
 | Preview header | 16 |
 | Dialogs | 32 (header), 16 (inline) |
 | Empty states | 48 |
