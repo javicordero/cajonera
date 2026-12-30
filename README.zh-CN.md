@@ -60,6 +60,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="按 Ctrl+J 打开命令面板：输入 split r 拆分窗口，输入 photos 切换视图"><br><b>按 <code>Ctrl+J</code> 执行任何操作</b><br>输入您想做的事，例如拆分窗格、按大小排序或新建文件夹，然后按 <code>Enter</code>。旁边还会显示对应的快捷键。</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="像文件夹一样打开 Cats.7z，在 Cajonera 窗口中选择 Picks 解压，再将 Portraits 文件夹压缩为 RAR"><br><b>压缩包也是文件夹</b><br>打开 ZIP、7z、RAR 或 TAR，无需解压就能查看内容。可全部解压到你选择的文件夹，也可从菜单压缩为六种格式。</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="把标签页拖出窗口变成新窗口，再拖回去"><br><b>跨窗口的标签页</b><br>拖出去就在独立窗口中打开，想拖回来随时可以。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="三张照片叠成一摞拖动，放下前先切换标签页"><br><b>成摞拖动文件</b><br>一次移动多个文件，不松手就能切换标签页。</td>
   </tr>

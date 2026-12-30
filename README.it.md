@@ -60,6 +60,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J apre la tavolozza: digitando split r la finestra si divide e digitando photos cambia la vista"><br><b>Qualsiasi azione con <code>Ctrl+J</code></b><br>Scrivi cosa vuoi fare, come dividere il pannello, ordinare per dimensione o creare una cartella, e premi <code>Invio</code>. Ti mostra anche la scorciatoia.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z aperto come una cartella, estratto in Picks da una finestra di Cajonera e la cartella Portraits compressa in RAR"><br><b>Anche gli archivi sono cartelle</b><br>Apri uno ZIP, 7z, RAR o TAR e guarda dentro senza estrarlo. Estrai tutto nella cartella che scegli, o comprimi in sei formati dal menu.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Una scheda trascinata fuori dalla finestra diventa una nuova finestra e poi torna indietro"><br><b>Schede tra finestre</b><br>Trascinane una fuori e si apre in una finestra propria. Riportala indietro quando vuoi.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Tre foto trascinate in pila, cambiando scheda prima di rilasciarle"><br><b>Trascina i file in pila</b><br>Spostane diversi insieme e cambia scheda senza lasciarli.</td>
   </tr>

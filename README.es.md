@@ -60,6 +60,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette-es.webp" width="100%" alt="Ctrl+J abre la paleta: al escribir dividir se parte la ventana y al escribir fotos cambia la vista"><br><b>Cualquier acción con <code>Ctrl+J</code></b><br>Escribe lo que quieres hacer, como dividir el panel, ordenar por tamaño o crear una carpeta, y pulsa <code>Intro</code>. De paso te enseña su atajo.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives-es.webp" width="100%" alt="Gatos.7z abierto como una carpeta, extraído en Selección desde una ventana de Cajonera y la carpeta Retratos comprimida a RAR"><br><b>Los comprimidos también son carpetas</b><br>Abre un ZIP, 7z, RAR o TAR y mira dentro sin extraerlo. Sácalo todo a la carpeta que elijas o comprime en seis formatos desde el menú.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows-es.webp" width="100%" alt="Una pestaña que sale de la ventana, se abre en la suya y vuelve"><br><b>Pestañas entre ventanas</b><br>Sácala y se abre en su propia ventana. Devuélvela cuando quieras.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack-es.webp" width="100%" alt="Tres fotos arrastradas en pila que cambian de pestaña antes de soltarse"><br><b>Arrastra archivos en pila</b><br>Mueve varios a la vez y cambia de pestaña sin soltarlos.</td>
   </tr>
