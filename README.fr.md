@@ -27,11 +27,11 @@
 
 <p align="center">
   <a href="#fonctionnalités">Fonctionnalités</a> ·
+  <a href="#performances">Performances</a> ·
   <a href="#personnalisation">Personnalisation</a> ·
   <a href="#télécharger">Télécharger</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#raccourcis">Raccourcis</a> ·
-  <a href="#performances">Performances</a> ·
   <a href="#my-pc-my-software">Le projet</a>
 </p>
 
@@ -59,6 +59,43 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J ouvre la palette : taper split r divise la fenêtre et taper photos change la vue"><br><b>Toutes les actions avec <code>Ctrl+J</code></b><br>Tapez ce que vous voulez faire, comme diviser le panneau, trier par taille ou créer un dossier, puis appuyez sur <code>Entrée</code>. Le raccourci s’affiche à côté.</td>
   </tr>
+</table>
+
+## Performances
+
+Cajonera est écrit en Rust avec [Rune](https://github.com/anomalyco/rune), sans navigateur embarqué. Les grands dossiers se chargent au fil de l’eau, les vues ne dessinent que ce qui est visible et les caches ainsi que les processus auxiliaires libèrent la mémoire dès qu’ils sont inactifs.
+
+<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Benchmark de performances : Cajonera vs Arke 0.15.2 vs Explorateur de fichiers Windows"></p>
+
+**Opérations sur les fichiers et listage** · Même PC, mêmes fichiers, CPU au repos (1–9 %) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender actif
+
+| Opération | Cajonera | Arke 0.15.2 | Explorateur Windows |
+| :--- | ---: | ---: | ---: |
+| Déplacer 20 000 fichiers vides (même lecteur) | **3.92 s** | 23.97 s | 65.47 s |
+| Extraire ZIP (10 019 fichiers, 25 Mo) | **5.01 s** | 7.72 s | 28.55 s |
+| Mettre un dossier à la Corbeille (20 011 fichiers) | **0.23 s** | 0.36 s | 2.99 s |
+| Suppression définitive (20 011 fichiers) | **0.62 s** | 0.67 s | 7.82 s |
+| Lister + trier 100 000 fichiers | **44.0 ms** | 49.9 ms | — |
+| Copier 20 011 fichiers (154 Mo) | **3.52 s** | 3.34 s | 43.46 s |
+
+**Démarrage, mémoire et recherche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
+
+| Mesure | Résultat |
+| :--- | ---: |
+| Première image (médiane, 6 lancements) | **0,23 s** |
+| Mémoire au démarrage (2 processus simultanés, WS privée) | **117,7 MiB** (~59 MiB chacun) |
+| Défilement sur 600 photos (pic → repos, WS privée) | **102 MiB** → **68,4 MiB** |
+| Dossier de 50 000 éléments (WS privée) | **100 MiB** |
+| Recherche globale `Ctrl+P` (4,26 M d’entrées, à chaud / après libération) | **7,4 ms** / **20,3 ms** |
+| Processeur au repos | **0,1 %** d’un cœur |
+
+L’index de recherche se charge à la demande et libère ses segments 10 s après la fermeture de `Ctrl+P`, les vignettes hors écran sont plafonnées à 16 MiB pendant le défilement puis libérées au repos, et les processus d’aperçu ne démarrent qu’en cas de besoin.
+
+L’ordinateur portable de référence (HP Pavilion 15) n’a pas encore été mesuré. [Méthode et détails](docs/performance.md).
+
+### Plus de fonctionnalités
+
+<table>
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z ouvert comme un dossier, extrait dans Picks depuis une fenêtre de Cajonera, puis le dossier Portraits compressé en RAR"><br><b>Votre outil de compression, dans l’explorateur</b><br>Ouvrez les ZIP, 7z, RAR et TAR comme n’importe quel dossier, extrayez où vous voulez et compressez en six formats. Sans installer d’autre programme.</td>
   </tr>
@@ -251,25 +288,6 @@ Dis-moi comment l’ouvrir ou ce qui manque.
 | Terminal ici / paramètres | `F4` / `Ctrl+,` |
 
 [Tous les raccourcis](docs/shortcuts.md).
-
-## Performances
-
-Cajonera est écrit en Rust avec [Rune](https://github.com/anomalyco/rune), sans navigateur embarqué. Les grands dossiers se chargent au fil de l’eau, les vues ne dessinent que ce qui est visible et les caches ainsi que les processus auxiliaires libèrent la mémoire dès qu’ils sont inactifs.
-
-**Démarrage, mémoire et recherche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
-
-| Mesure | Résultat |
-| :--- | ---: |
-| Première image (médiane, 6 lancements) | **0,23 s** |
-| Mémoire au démarrage (2 processus simultanés, WS privée) | **117,7 MiB** (~59 MiB chacun) |
-| Défilement sur 600 photos (pic → repos, WS privée) | **102 MiB** → **68,4 MiB** |
-| Dossier de 50 000 éléments (WS privée) | **100 MiB** |
-| Recherche globale `Ctrl+P` (4,26 M d’entrées, à chaud / après libération) | **7,4 ms** / **20,3 ms** |
-| Processeur au repos | **0,1 %** d’un cœur |
-
-L’index de recherche se charge à la demande et libère ses segments 10 s après la fermeture de `Ctrl+P`, les vignettes hors écran sont plafonnées à 16 MiB pendant le défilement puis libérées au repos, et les processus d’aperçu ne démarrent qu’en cas de besoin.
-
-L’ordinateur portable de référence (HP Pavilion 15) n’a pas encore été mesuré. [Méthode et détails](docs/performance.md).
 
 ## My PC, My Software
 

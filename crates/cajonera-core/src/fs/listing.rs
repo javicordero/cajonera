@@ -218,12 +218,15 @@ fn stream_directory_windows(
     task: &Task,
     sink: &mut dyn FnMut(ListingEvent) -> bool,
 ) -> Result<ListingOutcome, FsError> {
+    use rayon::prelude::*;
+    use std::ffi::OsString;
+
     const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
     const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
     const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
 
     let mut outcome = ListingOutcome::default();
-    let raw_entries =
+    let mut raw_entries =
         cajonera_winshare::fast_fs::read_dir(path).map_err(|error| io_error(path, error))?;
     if !task.is_current() {
         outcome.cancelled = true;
@@ -233,6 +236,230 @@ fn stream_directory_windows(
     let entry_batch = options.entry_batch.max(1);
     let meta_batch = options.meta_batch.max(1);
     let meta_queue = meta_batch.saturating_mul(4);
+
+    // Pre-build parent prefix with trailing separator once to avoid Path::join reparsing per entry.
+    let mut parent_prefix = path.as_os_str().to_os_string();
+    let prefix_str = parent_prefix.to_string_lossy();
+    if !prefix_str.ends_with('\\') && !prefix_str.ends_with('/') {
+        parent_prefix.push("\\");
+    }
+
+    // Fast parallel conversion for large directories (>= 4,096 entries):
+    // - Moves `raw.name` out (zero OsString clones)
+    // - Builds exact `entry_batch` / `meta_batch` Vecs in parallel (zero O(N²) drain shifts)
+    // - Uses a per-chunk extension -> MimeInfo cache to avoid repeated mime_guess & interner locks.
+    if raw_entries.len() >= 4096 {
+        let show_hidden = options.show_hidden;
+        let fill_metadata = options.fill_metadata;
+        let chunk_size = meta_queue.max(entry_batch).max(2048);
+
+        struct ChunkOut {
+            entry_batches: Vec<Vec<FileEntry>>,
+            meta_batches: Vec<Vec<MetaUpdate>>,
+            count: usize,
+            dirs: u64,
+            files: u64,
+            bytes: u64,
+            filtered: bool,
+        }
+
+        let mut chunks: Vec<ChunkOut> = raw_entries
+            .par_chunks_mut(chunk_size)
+            .map(|slice| {
+                let mut entry_batches: Vec<Vec<FileEntry>> =
+                    Vec::with_capacity(slice.len().div_ceil(entry_batch));
+                let mut meta_batches: Vec<Vec<MetaUpdate>> = if fill_metadata {
+                    Vec::with_capacity(slice.len().div_ceil(meta_batch))
+                } else {
+                    Vec::new()
+                };
+                let mut cur_entries = Vec::with_capacity(entry_batch.min(slice.len()));
+                let mut cur_metas = if fill_metadata {
+                    Vec::with_capacity(meta_batch.min(slice.len()))
+                } else {
+                    Vec::new()
+                };
+                let mut count = 0usize;
+                let mut dirs = 0u64;
+                let mut files = 0u64;
+                let mut bytes = 0u64;
+                let mut filtered = false;
+                let mut last_ext: Option<OsString> = None;
+                let mut last_mime: Option<crate::model::MimeInfo> = None;
+
+                for raw in slice.iter_mut() {
+                    let hidden = is_hidden_name(&raw.name) || raw.is_hidden();
+                    if hidden && !show_hidden {
+                        filtered = true;
+                        continue;
+                    }
+                    let id = count as EntryId; // rebased after parallel pass
+                    count += 1;
+                    let is_symlink = raw.is_reparse()
+                        && (raw.reparse_tag == IO_REPARSE_TAG_SYMLINK
+                            || raw.reparse_tag == IO_REPARSE_TAG_MOUNT_POINT);
+                    let kind = if is_symlink {
+                        EntryKind::Symlink
+                    } else if raw.is_dir() {
+                        dirs += 1;
+                        EntryKind::Dir
+                    } else {
+                        files += 1;
+                        EntryKind::File
+                    };
+                    let name = std::mem::take(&mut raw.name);
+                    let mut full = OsString::with_capacity(parent_prefix.len() + name.len());
+                    full.push(&parent_prefix);
+                    full.push(&name);
+                    let entry_path = std::path::PathBuf::from(full);
+
+                    if fill_metadata {
+                        let size = (kind == EntryKind::File).then_some(raw.size);
+                        if let Some(b) = size {
+                            bytes += b;
+                        }
+                        let modified = (raw.mtime_100ns >= UNIX_EPOCH_TICKS).then(|| {
+                            let since = raw.mtime_100ns - UNIX_EPOCH_TICKS;
+                            std::time::UNIX_EPOCH
+                                + std::time::Duration::new(
+                                    since / 10_000_000,
+                                    ((since % 10_000_000) * 100) as u32,
+                                )
+                        });
+                        let mime = if kind == EntryKind::File {
+                            let ext = Path::new(&name).extension();
+                            let cacheable = ext.and_then(|e| e.to_str()).is_none_or(|s| {
+                                !s.eq_ignore_ascii_case("ts")
+                                    && !s.eq_ignore_ascii_case("mts")
+                                    && !s.eq_ignore_ascii_case("cts")
+                                    && !s.eq_ignore_ascii_case("key")
+                            });
+                            if cacheable && ext == last_ext.as_deref() {
+                                last_mime.clone()
+                            } else {
+                                let m = super::metadata::sized_mime(&entry_path, kind, raw.size);
+                                if cacheable {
+                                    last_ext = ext.map(ToOwned::to_owned);
+                                    last_mime = m.clone();
+                                }
+                                m
+                            }
+                        } else {
+                            super::metadata::sized_mime(&entry_path, kind, raw.size)
+                        };
+                        cur_metas.push(MetaUpdate {
+                            id,
+                            size,
+                            modified,
+                            mime,
+                            icon: None,
+                            readonly: raw.is_readonly(),
+                            meta: MetaState::Ready,
+                        });
+                        if cur_metas.len() >= meta_batch {
+                            meta_batches.push(std::mem::replace(
+                                &mut cur_metas,
+                                Vec::with_capacity(meta_batch),
+                            ));
+                        }
+                    }
+
+                    cur_entries.push(FileEntry {
+                        id,
+                        path: entry_path,
+                        name,
+                        kind,
+                        hidden,
+                        readonly: false,
+                        size: None,
+                        modified: None,
+                        mime: None,
+                        icon: crate::model::SharedStr::default(),
+                        meta: MetaState::Pending,
+                    });
+                    if cur_entries.len() >= entry_batch {
+                        entry_batches.push(std::mem::replace(
+                            &mut cur_entries,
+                            Vec::with_capacity(entry_batch),
+                        ));
+                    }
+                }
+
+                if !cur_entries.is_empty() {
+                    entry_batches.push(cur_entries);
+                }
+                if !cur_metas.is_empty() {
+                    meta_batches.push(cur_metas);
+                }
+
+                ChunkOut {
+                    entry_batches,
+                    meta_batches,
+                    count,
+                    dirs,
+                    files,
+                    bytes,
+                    filtered,
+                }
+            })
+            .collect();
+
+        // Prefix-sum base IDs per chunk and rebase in parallel.
+        let mut base_ids = Vec::with_capacity(chunks.len());
+        let mut running = 0u64;
+        let mut any_filtered = false;
+        for c in &chunks {
+            base_ids.push(running as EntryId);
+            running += c.count as u64;
+            any_filtered |= c.filtered;
+            outcome.stats.entries += c.count as u64;
+            outcome.stats.dirs += c.dirs;
+            outcome.stats.files += c.files;
+            outcome.stats.bytes += c.bytes;
+        }
+        chunks
+            .par_iter_mut()
+            .zip(base_ids.par_iter())
+            .for_each(|(c, &base)| {
+                if base == 0 {
+                    return;
+                }
+                for batch in &mut c.entry_batches {
+                    for e in batch {
+                        e.id += base;
+                    }
+                }
+                for batch in &mut c.meta_batches {
+                    for m in batch {
+                        m.id += base;
+                    }
+                }
+            });
+
+        for c in chunks {
+            for batch in c.entry_batches {
+                if !task.is_current() || !sink(ListingEvent::Entries(batch)) {
+                    outcome.cancelled = true;
+                    return Ok(outcome);
+                }
+            }
+            if fill_metadata {
+                for batch in c.meta_batches {
+                    if !task.is_current() || !sink(ListingEvent::Metadata(batch)) {
+                        outcome.cancelled = true;
+                        return Ok(outcome);
+                    }
+                }
+            }
+        }
+
+        outcome.stats.complete_bytes = !any_filtered
+            && options.fill_metadata
+            && !outcome.cancelled
+            && outcome.errors.is_empty();
+        return Ok(outcome);
+    }
+
     let mut next_id: EntryId = 0;
     let mut batch: Vec<FileEntry> = Vec::with_capacity(entry_batch);
     let mut metas: Vec<MetaUpdate> = if options.fill_metadata {
@@ -264,7 +491,10 @@ fn stream_directory_windows(
         } else {
             EntryKind::File
         };
-        let entry_path = path.join(&raw.name);
+        let mut full = OsString::with_capacity(parent_prefix.len() + raw.name.len());
+        full.push(&parent_prefix);
+        full.push(&raw.name);
+        let entry_path = std::path::PathBuf::from(full);
         let id = next_id;
         next_id += 1;
 
@@ -322,9 +552,10 @@ fn stream_directory_windows(
             }
             batch = Vec::with_capacity(entry_batch);
             if options.fill_metadata && metas.len() >= meta_queue {
-                let pending = std::mem::take(&mut metas);
-                for chunk in pending.chunks(meta_batch) {
-                    if !task.is_current() || !sink(ListingEvent::Metadata(chunk.to_vec())) {
+                while !metas.is_empty() {
+                    let take = metas.len().min(meta_batch);
+                    let chunk: Vec<MetaUpdate> = metas.drain(..take).collect();
+                    if !task.is_current() || !sink(ListingEvent::Metadata(chunk)) {
                         stopped = true;
                         break;
                     }
@@ -332,7 +563,6 @@ fn stream_directory_windows(
                 if stopped {
                     break;
                 }
-                metas = Vec::with_capacity(meta_queue);
             }
         }
     }
@@ -345,8 +575,10 @@ fn stream_directory_windows(
         return Ok(outcome);
     }
     if options.fill_metadata && !metas.is_empty() {
-        for chunk in metas.chunks(meta_batch) {
-            if !task.is_current() || !sink(ListingEvent::Metadata(chunk.to_vec())) {
+        while !metas.is_empty() {
+            let take = metas.len().min(meta_batch);
+            let chunk: Vec<MetaUpdate> = metas.drain(..take).collect();
+            if !task.is_current() || !sink(ListingEvent::Metadata(chunk)) {
                 outcome.cancelled = true;
                 return Ok(outcome);
             }

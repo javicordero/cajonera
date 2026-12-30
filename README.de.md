@@ -27,11 +27,11 @@
 
 <p align="center">
   <a href="#funktionen">Funktionen</a> ·
+  <a href="#leistung">Leistung</a> ·
   <a href="#anpassung">Anpassung</a> ·
   <a href="#herunterladen">Herunterladen</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#tastenkürzel">Tastenkürzel</a> ·
-  <a href="#leistung">Leistung</a> ·
   <a href="#my-pc-my-software">Das Projekt</a>
 </p>
 
@@ -59,6 +59,43 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J öffnet die Palette: split r teilt das Fenster, photos wechselt die Ansicht"><br><b>Jede Aktion mit <code>Ctrl+J</code></b><br>Tippen Sie, was Sie tun möchten, etwa den Bereich teilen, nach Größe sortieren oder einen Ordner anlegen, und drücken Sie <code>Enter</code>. Das Tastenkürzel steht gleich daneben.</td>
   </tr>
+</table>
+
+## Leistung
+
+Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, die Ansichten zeichnen nur das Sichtbare, und Caches sowie Hilfsprozesse geben Speicher im Leerlauf frei.
+
+<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Leistungsvergleich: Cajonera vs. Arke 0.15.2 vs. Windows-Explorer unter Windows 11 x64"></p>
+
+**Dateioperationen und Auflisten** · Gleicher PC, gleiche Dateien, CPU im Leerlauf (1–9 %) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
+
+| Vorgang | Cajonera | Arke 0.15.2 | Windows-Explorer |
+| :--- | ---: | ---: | ---: |
+| 20.000 leere Dateien verschieben (gleiches Laufwerk) | **3.92 s** | 23.97 s | 65.47 s |
+| ZIP entpacken (10.019 Dateien, 25 MB) | **5.01 s** | 7.72 s | 28.55 s |
+| Ordner in den Papierkorb (20.011 Dateien) | **0.23 s** | 0.36 s | 2.99 s |
+| Endgültig löschen (20.011 Dateien) | **0.62 s** | 0.67 s | 7.82 s |
+| 100.000 Dateien auflisten + sortieren | **44.0 ms** | 49.9 ms | — |
+| 20.011 Dateien kopieren (154 MB) | **3.52 s** | 3.34 s | 43.46 s |
+
+**Start, Speicher und Suche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe-SSD
+
+| Messwert | Ergebnis |
+| :--- | ---: |
+| Erstes Bild (Median, 6 Starts) | **0,23 s** |
+| Speicher beim Start (2 gleichzeitige Prozesse, privater WS) | **117,7 MiB** (~59 MiB je Prozess) |
+| Scrollen durch 600 Fotos (Spitze → Leerlauf, privater WS) | **102 MiB** → **68,4 MiB** |
+| Ordner mit 50.000 Einträgen (privater WS) | **100 MiB** |
+| Globale Suche `Ctrl+P` (4,26 Mio. Einträge, warm / nach Freigabe) | **7,4 ms** / **20,3 ms** |
+| CPU im Leerlauf | **0,1 %** eines Kerns |
+
+Der PC-Suchindex lädt bei Bedarf und gibt seine Segmente 10 s nach dem Schließen von `Ctrl+P` wieder frei, unsichtbare Miniaturansichten sind beim Scrollen auf 16 MiB begrenzt und werden im Leerlauf freigegeben, und Vorschauprozesse starten nur bei Bedarf.
+
+Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und Details](docs/performance.md).
+
+### Weitere Funktionen
+
+<table>
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z wie ein Ordner geöffnet, aus einem Cajonera-Fenster nach Picks entpackt und der Ordner Portraits als RAR komprimiert"><br><b>Ihr Packprogramm, direkt im Dateimanager</b><br>Öffnen Sie ZIP, 7z, RAR und TAR wie jeden anderen Ordner, entpacken Sie, wohin Sie möchten, und komprimieren Sie in sechs Formate. Ohne ein weiteres Programm zu installieren.</td>
   </tr>
@@ -252,25 +289,6 @@ Sag mir, wie ich es öffne oder was fehlt.
 | Terminal hier / Einstellungen | `F4` / `Ctrl+,` |
 
 [Alle Tastenkürzel](docs/shortcuts.md).
-
-## Leistung
-
-Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, die Ansichten zeichnen nur das Sichtbare, und Caches sowie Hilfsprozesse geben Speicher im Leerlauf frei.
-
-**Start, Speicher und Suche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe-SSD
-
-| Messwert | Ergebnis |
-| :--- | ---: |
-| Erstes Bild (Median, 6 Starts) | **0,23 s** |
-| Speicher beim Start (2 gleichzeitige Prozesse, privater WS) | **117,7 MiB** (~59 MiB je Prozess) |
-| Scrollen durch 600 Fotos (Spitze → Leerlauf, privater WS) | **102 MiB** → **68,4 MiB** |
-| Ordner mit 50.000 Einträgen (privater WS) | **100 MiB** |
-| Globale Suche `Ctrl+P` (4,26 Mio. Einträge, warm / nach Freigabe) | **7,4 ms** / **20,3 ms** |
-| CPU im Leerlauf | **0,1 %** eines Kerns |
-
-Der PC-Suchindex lädt bei Bedarf und gibt seine Segmente 10 s nach dem Schließen von `Ctrl+P` wieder frei, unsichtbare Miniaturansichten sind beim Scrollen auf 16 MiB begrenzt und werden im Leerlauf freigegeben, und Vorschauprozesse starten nur bei Bedarf.
-
-Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und Details](docs/performance.md).
 
 ## My PC, My Software
 

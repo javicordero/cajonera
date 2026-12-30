@@ -27,11 +27,11 @@
 
 <p align="center">
   <a href="#funciones">Funciones</a> ·
+  <a href="#rendimiento">Rendimiento</a> ·
   <a href="#a-tu-gusto">A tu gusto</a> ·
   <a href="#descargar">Descargar</a> ·
   <a href="#instalación">Instalación</a> ·
   <a href="#atajos">Atajos</a> ·
-  <a href="#rendimiento">Rendimiento</a> ·
   <a href="#my-pc-my-software">El proyecto</a>
 </p>
 
@@ -59,6 +59,43 @@
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/palette-es.webp" width="100%" alt="Ctrl+J abre la paleta: al escribir dividir se parte la ventana y al escribir fotos cambia la vista"><br><b>Cualquier acción con <code>Ctrl+J</code></b><br>Escribe lo que quieres hacer, como dividir el panel, ordenar por tamaño o crear una carpeta, y pulsa <code>Intro</code>. De paso te enseña su atajo.</td>
   </tr>
+</table>
+
+## Rendimiento
+
+Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), sin navegador embebido. Las carpetas grandes se listan en streaming, las vistas solo dibujan lo visible y las cachés y procesos auxiliares liberan memoria en cuanto quedan en reposo.
+
+<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Comparativa de rendimiento entre Cajonera, Arke 0.15.2 y el Explorador de archivos en Windows 11 x64"></p>
+
+**Operaciones de archivo y listado** · Mismo PC, mismos archivos, CPU en reposo (1–9 %) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender activo
+
+| Operación | Cajonera | Arke 0.15.2 | Explorador de Windows |
+| :--- | ---: | ---: | ---: |
+| Mover 20.000 archivos vacíos (misma unidad) | **3.92 s** | 23.97 s | 65.47 s |
+| Extraer ZIP (10.019 archivos, 25 MB) | **5.01 s** | 7.72 s | 28.55 s |
+| Enviar carpeta a la Papelera (20.011 archivos) | **0.23 s** | 0.36 s | 2.99 s |
+| Borrado permanente (20.011 archivos) | **0.62 s** | 0.67 s | 7.82 s |
+| Listar + ordenar 100.000 archivos | **44.0 ms** | 49.9 ms | — |
+| Copiar 20.011 archivos (154 MB) | **3.52 s** | 3.34 s | 43.46 s |
+
+**Arranque, memoria y búsqueda** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
+
+| Medida | Resultado |
+| :--- | ---: |
+| Primer fotograma (mediana, 6 arranques) | **0,23 s** |
+| Memoria al arrancar (2 procesos simultáneos, WS privada) | **117,7 MiB** (~59 MiB cada uno) |
+| Scroll por 600 fotos (pico → reposo, WS privada) | **102 MiB** → **68,4 MiB** |
+| Carpeta con 50.000 elementos (WS privada) | **100 MiB** |
+| Búsqueda global `Ctrl+P` (4,26 M entradas, en caliente / tras liberar) | **7,4 ms** / **20,3 ms** |
+| CPU en reposo | **0,1 %** de un núcleo |
+
+El índice global se carga bajo demanda y libera sus segmentos 10 s después de cerrar `Ctrl+P`, las miniaturas fuera de vista se limitan a 16 MiB durante el scroll y se recortan en reposo, y los procesos de previsualización solo arrancan cuando hacen falta.
+
+En el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
+
+### Más funciones
+
+<table>
   <tr>
     <td colspan="2" valign="top"><img src="docs/assets/features/archives-es.webp" width="100%" alt="Gatos.7z abierto como una carpeta, extraído en Selección desde una ventana de Cajonera y la carpeta Retratos comprimida a RAR"><br><b>Tu compresor, dentro del explorador</b><br>Abre ZIP, 7z, RAR y TAR como una carpeta más, extrae donde quieras y comprime en seis formatos. Sin instalar otro programa.</td>
   </tr>
@@ -251,25 +288,6 @@ Dime cómo abrirlo o qué falta.
 | Terminal aquí / configuración | `F4` / `Ctrl+,` |
 
 [Todos los atajos](docs/shortcuts.md).
-
-## Rendimiento
-
-Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), sin navegador embebido. Las carpetas grandes se listan en streaming, las vistas solo dibujan lo visible y las cachés y procesos auxiliares liberan memoria en cuanto quedan en reposo.
-
-**Arranque, memoria y búsqueda** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
-
-| Medida | Resultado |
-| :--- | ---: |
-| Primer fotograma (mediana, 6 arranques) | **0,23 s** |
-| Memoria al arrancar (2 procesos simultáneos, WS privada) | **117,7 MiB** (~59 MiB cada uno) |
-| Scroll por 600 fotos (pico → reposo, WS privada) | **102 MiB** → **68,4 MiB** |
-| Carpeta con 50.000 elementos (WS privada) | **100 MiB** |
-| Búsqueda global `Ctrl+P` (4,26 M entradas, en caliente / tras liberar) | **7,4 ms** / **20,3 ms** |
-| CPU en reposo | **0,1 %** de un núcleo |
-
-El índice global se carga bajo demanda y libera sus segmentos 10 s después de cerrar `Ctrl+P`, las miniaturas fuera de vista se limitan a 16 MiB durante el scroll y se recortan en reposo, y los procesos de previsualización solo arrancan cuando hacen falta.
-
-En el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
 
 ## My PC, My Software
 

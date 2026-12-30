@@ -23,7 +23,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::{
-    SHCNE_DELETE, SHCNE_RMDIR, SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify,
+    SHCNE_DELETE, SHCNE_RMDIR, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_PATHW, SHChangeNotify,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -291,92 +291,7 @@ fn query_current_user_sid() -> Option<String> {
 }
 
 fn sum_dir_bytes_no_cloud(root: &Path) -> Option<u64> {
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
-
-    let first = fast_fs::read_dir(root).ok()?;
-    let mut total = 0u64;
-    let mut subdirs = Vec::new();
-    for entry in first {
-        if (entry.attrs & (FILE_ATTRIBUTE_REPARSE_POINT.0 | CLOUD_ATTRIBUTES)) != 0 {
-            return None;
-        }
-        if entry.is_dir() {
-            subdirs.push(root.join(&entry.name));
-        } else {
-            total = total.saturating_add(entry.size);
-        }
-    }
-    if subdirs.len() <= 4 {
-        let mut stack = subdirs;
-        while let Some(dir) = stack.pop() {
-            let entries = fast_fs::read_dir(&dir).ok()?;
-            for entry in entries {
-                if (entry.attrs & (FILE_ATTRIBUTE_REPARSE_POINT.0 | CLOUD_ATTRIBUTES)) != 0 {
-                    return None;
-                }
-                if entry.is_dir() {
-                    stack.push(dir.join(&entry.name));
-                } else {
-                    total = total.saturating_add(entry.size);
-                }
-            }
-        }
-        return Some(total);
-    }
-
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .clamp(2, 8)
-        .min(subdirs.len());
-    let next_idx = AtomicUsize::new(0);
-    let aborted = AtomicBool::new(false);
-    let acc = AtomicU64::new(total);
-
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                let mut local_total = 0u64;
-                let mut stack = Vec::new();
-                while !aborted.load(Ordering::Relaxed) {
-                    let i = next_idx.fetch_add(1, Ordering::Relaxed);
-                    if i >= subdirs.len() {
-                        break;
-                    }
-                    stack.push(subdirs[i].clone());
-                    while let Some(dir) = stack.pop() {
-                        if aborted.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        let Ok(entries) = fast_fs::read_dir(&dir) else {
-                            aborted.store(true, Ordering::Relaxed);
-                            break;
-                        };
-                        for entry in entries {
-                            if (entry.attrs & (FILE_ATTRIBUTE_REPARSE_POINT.0 | CLOUD_ATTRIBUTES))
-                                != 0
-                            {
-                                aborted.store(true, Ordering::Relaxed);
-                                break;
-                            }
-                            if entry.is_dir() {
-                                stack.push(dir.join(&entry.name));
-                            } else {
-                                local_total = local_total.saturating_add(entry.size);
-                            }
-                        }
-                    }
-                }
-                acc.fetch_add(local_total, Ordering::Relaxed);
-            });
-        }
-    });
-
-    if aborted.load(Ordering::Relaxed) {
-        None
-    } else {
-        Some(acc.load(Ordering::Relaxed))
-    }
+    fast_fs::sum_dir_bytes_nt_checked(root, FILE_ATTRIBUTE_REPARSE_POINT.0 | CLOUD_ATTRIBUTES)
 }
 
 fn random_tag() -> String {
@@ -410,17 +325,13 @@ fn notify_shell(removed: &Path, bin_dir: &Path, is_dir: bool) {
         .chain(std::iter::once(0))
         .collect();
     let event = if is_dir { SHCNE_RMDIR } else { SHCNE_DELETE };
+    let flags = SHCNF_PATHW | SHCNF_FLUSHNOWAIT;
     // SAFETY: both buffers are NUL-terminated UTF-16 paths.
     unsafe {
-        SHChangeNotify(
-            event,
-            SHCNF_PATHW,
-            Some(rem_w.as_ptr() as *const c_void),
-            None,
-        );
+        SHChangeNotify(event, flags, Some(rem_w.as_ptr() as *const c_void), None);
         SHChangeNotify(
             SHCNE_UPDATEITEM,
-            SHCNF_PATHW,
+            flags,
             Some(bin_w.as_ptr() as *const c_void),
             None,
         );

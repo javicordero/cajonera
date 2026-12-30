@@ -4,11 +4,13 @@
 //! `RemoveDirectoryW`, `MoveFileExW`, `SetFileAttributesW`, `SetFileTime`) so
 //! `cajonera-core` keeps `#![forbid(unsafe_code)]`.
 
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString, c_void};
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES,
@@ -193,13 +195,24 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+const FILE_LIST_DIRECTORY: u32 = 0x0001;
+const FILE_FULL_DIRECTORY_INFORMATION: u32 = 2;
+const STATUS_NO_MORE_FILES: i32 = 0x8000_0006u32 as i32;
+const STATUS_NO_SUCH_FILE: i32 = 0xC000_000Fu32 as i32;
+const FILE_NAME_OFFSET: usize = 68;
+
+struct CloseOnDrop(HANDLE);
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        // SAFETY: handle returned by CreateFileW.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 fn read_dir_nt(dir: &Path) -> io::Result<Vec<RawDirEntry>> {
-    const FILE_LIST_DIRECTORY: u32 = 0x0001;
-    const FILE_FULL_DIRECTORY_INFORMATION: u32 = 2;
-    const STATUS_NO_MORE_FILES: i32 = 0x8000_0006u32 as i32;
-    const STATUS_NO_SUCH_FILE: i32 = 0xC000_000Fu32 as i32;
-    const FILE_NAME_OFFSET: usize = 68;
-    const BUF_LEN: usize = 256 * 1024;
+    const BUF_LEN: usize = 512 * 1024;
 
     let wide = to_wide(dir);
     // SAFETY: `wide` is NUL-terminated UTF-16.
@@ -216,21 +229,12 @@ fn read_dir_nt(dir: &Path) -> io::Result<Vec<RawDirEntry>> {
     }
     .map_err(|_| io::Error::last_os_error())?;
 
-    struct HandleGuard(HANDLE);
-    impl Drop for HandleGuard {
-        fn drop(&mut self) {
-            // SAFETY: handle returned by CreateFileW.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
-    let _guard = HandleGuard(handle);
+    let _guard = CloseOnDrop(handle);
 
-    // 8-byte aligned 256 KiB buffer for NtQueryDirectoryFile.
+    // 8-byte aligned 512 KiB buffer for NtQueryDirectoryFile.
     let mut buf: Vec<u64> = vec![0u64; BUF_LEN / 8];
     let buf_bytes = buf.len() * 8;
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(128);
     let mut restart: u8 = 1;
 
     loop {
@@ -603,5 +607,1040 @@ fn is_already_compressed(path: &Path) -> bool {
             | "opus"
             | "flac"
             | "pdf"
+    )
+}
+
+/// Convert a directory path into a UTF-16 `\\?\` prefix ending with `\` (no trailing NUL).
+fn dir_wide_prefix(dir: &Path) -> Vec<u16> {
+    let mut w = to_wide(dir);
+    if w.last() == Some(&0) {
+        w.pop();
+    }
+    if w.last() != Some(&(b'\\' as u16)) {
+        w.push(b'\\' as u16);
+    }
+    w
+}
+
+/// Convert a `\\?\` UTF-16 prefix (ending in `\`) into a NUL-terminated directory path
+/// (removing the trailing `\` unless it is a drive root like `\\?\C:\`).
+fn prefix_to_dir_wide_nul(prefix: &[u16]) -> Vec<u16> {
+    let mut out = Vec::with_capacity(prefix.len() + 1);
+    if prefix.len() > 7 && prefix.last() == Some(&(b'\\' as u16)) {
+        out.extend_from_slice(&prefix[..prefix.len() - 1]);
+    } else {
+        out.extend_from_slice(prefix);
+    }
+    out.push(0);
+    out
+}
+
+/// Build a child UTF-16 NUL-terminated path into `scratch` from `prefix` (ending in `\`) + `name`.
+#[inline]
+fn build_child_wide_nul(prefix: &[u16], name: &[u16], scratch: &mut Vec<u16>) {
+    scratch.clear();
+    scratch.reserve(prefix.len() + name.len() + 1);
+    scratch.extend_from_slice(prefix);
+    scratch.extend_from_slice(name);
+    scratch.push(0);
+}
+
+/// Build a child directory UTF-16 prefix (ending in `\`, no trailing NUL).
+#[inline]
+fn build_child_prefix(prefix: &[u16], name: &[u16]) -> Vec<u16> {
+    let mut out = Vec::with_capacity(prefix.len() + name.len() + 1);
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(name);
+    out.push(b'\\' as u16);
+    out
+}
+
+/// Convert a NUL-terminated UTF-16 `\\?\` path back into a `PathBuf` (only used on error paths).
+fn wide_nul_to_pathbuf(wide: &[u16]) -> PathBuf {
+    let slice = match wide.last() {
+        Some(&0) => &wide[..wide.len() - 1],
+        _ => wide,
+    };
+    let trimmed = if slice.starts_with(&[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16]) {
+        &slice[4..]
+    } else {
+        slice
+    };
+    PathBuf::from(OsString::from_wide(trimmed))
+}
+
+/// Zero-allocation directory enumeration via `NtQueryDirectoryFile` using a caller-owned buffer.
+///
+/// Calls `f(name_utf16, attrs, size, mtime_100ns)` for each non-dot entry. Returning `false`
+/// from `f` stops enumeration early.
+fn for_each_entry_nt(
+    dir_wide_nul: &[u16],
+    buf: &mut Vec<u64>,
+    mut f: impl FnMut(&[u16], u32, u64, u64) -> bool,
+) -> io::Result<()> {
+    // FILE_LIST_DIRECTORY (0x1) | SYNCHRONIZE (0x0010_0000)
+    const DIR_ACCESS: u32 = 0x0010_0001;
+    // SAFETY: `dir_wide_nul` is NUL-terminated UTF-16.
+    let raw = unsafe {
+        CreateFileW(
+            PCWSTR(dir_wide_nul.as_ptr()),
+            DIR_ACCESS,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(FILE_FLAG_BACKUP_SEMANTICS.0),
+            None,
+        )
+    };
+    let handle = match raw {
+        Ok(h) if h != INVALID_HANDLE_VALUE => CloseOnDrop(h),
+        Ok(_) => return Err(io::Error::last_os_error()),
+        Err(e) => return Err(win_err_to_io(e)),
+    };
+
+    if buf.is_empty() {
+        buf.resize((64 * 1024) / 8, 0u64);
+    }
+    let buf_bytes = buf.len() * 8;
+    let mut restart: u8 = 1;
+
+    loop {
+        let mut iosb = IoStatusBlock {
+            status: 0,
+            information: 0,
+        };
+        // SAFETY: `handle` is an open directory handle and `buf` is 8-byte aligned.
+        let status = unsafe {
+            NtQueryDirectoryFile(
+                handle.0.0,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                &mut iosb,
+                buf.as_mut_ptr() as *mut c_void,
+                buf_bytes as u32,
+                FILE_FULL_DIRECTORY_INFORMATION,
+                0,
+                std::ptr::null(),
+                restart,
+            )
+        };
+        restart = 0;
+
+        if status == STATUS_NO_MORE_FILES || status == STATUS_NO_SUCH_FILE {
+            break;
+        }
+        if status < 0 {
+            return Err(io::Error::other(format!(
+                "NtQueryDirectoryFile failed: 0x{:08x}",
+                status as u32
+            )));
+        }
+        let filled = iosb.information.min(buf_bytes);
+        if filled < FILE_NAME_OFFSET {
+            break;
+        }
+
+        let base = buf.as_ptr() as *const u8;
+        let mut offset = 0usize;
+        loop {
+            if offset + FILE_NAME_OFFSET > filled {
+                break;
+            }
+            // SAFETY: `offset` is 8-byte aligned by Windows and within `filled`.
+            let info = unsafe { &*(base.add(offset) as *const FileFullDirInformation) };
+            let name_units = (info.file_name_length as usize) / 2;
+            if offset + FILE_NAME_OFFSET + name_units * 2 <= filled {
+                // SAFETY: `FileName` is UTF-16LE starting at offset 68 (2-byte aligned).
+                let slice = unsafe {
+                    std::slice::from_raw_parts(
+                        base.add(offset + FILE_NAME_OFFSET) as *const u16,
+                        name_units,
+                    )
+                };
+                let is_dot = slice == [b'.' as u16] || slice == [b'.' as u16, b'.' as u16];
+                if !is_dot {
+                    let keep_going = f(
+                        slice,
+                        info.file_attributes,
+                        info.end_of_file.max(0) as u64,
+                        info.last_write_time.max(0) as u64,
+                    );
+                    if !keep_going {
+                        return Ok(());
+                    }
+                }
+            }
+            if info.next_entry_offset == 0 {
+                break;
+            }
+            offset = offset.saturating_add(info.next_entry_offset as usize);
+        }
+    }
+
+    Ok(())
+}
+
+/// Bounded parallel work-queue helper for directory-tree traversals.
+struct DirQueue<T> {
+    state: Mutex<(VecDeque<T>, usize)>, // (queue, active_workers)
+    cv: Condvar,
+}
+
+impl<T> DirQueue<T> {
+    fn new(initial: T) -> Self {
+        let mut q = VecDeque::with_capacity(256);
+        q.push_back(initial);
+        Self {
+            state: Mutex::new((q, 0)),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn pop(&self, abort: &AtomicBool) -> Option<T> {
+        let mut guard = self.state.lock().unwrap();
+        loop {
+            if abort.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(item) = guard.0.pop_front() {
+                guard.1 += 1;
+                return Some(item);
+            }
+            if guard.1 == 0 {
+                self.cv.notify_all();
+                return None;
+            }
+            guard = self.cv.wait(guard).unwrap();
+        }
+    }
+
+    fn finish_and_push(&self, new_items: &mut Vec<T>) {
+        let mut guard = self.state.lock().unwrap();
+        guard.1 -= 1;
+        let pushed = !new_items.is_empty();
+        for item in new_items.drain(..) {
+            guard.0.push_back(item);
+        }
+        if pushed || (guard.0.is_empty() && guard.1 == 0) {
+            self.cv.notify_all();
+        }
+    }
+
+    fn abort_all(&self, abort: &AtomicBool) {
+        abort.store(true, Ordering::Relaxed);
+        let _guard = self.state.lock().unwrap();
+        self.cv.notify_all();
+    }
+}
+
+fn nt_walk_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 8)
+}
+
+/// Sum the total byte size of `root` in parallel using zero-allocation `NtQueryDirectoryFile`.
+///
+/// Returns `None` if any descendant has any attribute bit in `forbidden_attrs` (e.g. reparse
+/// point or Cloud Files placeholder) or if any directory cannot be enumerated.
+pub fn sum_dir_bytes_nt_checked(root: &Path, forbidden_attrs: u32) -> Option<u64> {
+    let queue = DirQueue::new(dir_wide_prefix(root));
+    let total_bytes = AtomicU64::new(0);
+    let aborted = AtomicBool::new(false);
+    let threads = nt_walk_threads();
+
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                let mut buf = vec![0u64; (64 * 1024) / 8];
+                let mut local_dirs = Vec::with_capacity(32);
+                let mut local_bytes: u64 = 0;
+
+                while let Some(prefix) = queue.pop(&aborted) {
+                    let dir_nul = prefix_to_dir_wide_nul(&prefix);
+                    let mut bad = false;
+                    let res = for_each_entry_nt(&dir_nul, &mut buf, |name, attrs, size, _| {
+                        if aborted.load(Ordering::Relaxed) {
+                            return false;
+                        }
+                        if (attrs & forbidden_attrs) != 0 {
+                            bad = true;
+                            return false;
+                        }
+                        if (attrs & FILE_ATTRIBUTE_DIRECTORY.0) != 0 {
+                            local_dirs.push(build_child_prefix(&prefix, name));
+                        } else {
+                            local_bytes = local_bytes.saturating_add(size);
+                        }
+                        true
+                    });
+                    if bad || res.is_err() {
+                        queue.abort_all(&aborted);
+                        local_dirs.clear();
+                        queue.finish_and_push(&mut local_dirs);
+                        break;
+                    }
+                    queue.finish_and_push(&mut local_dirs);
+                }
+
+                if local_bytes > 0 {
+                    total_bytes.fetch_add(local_bytes, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+
+    if aborted.load(Ordering::Relaxed) {
+        None
+    } else {
+        Some(total_bytes.load(Ordering::Relaxed))
+    }
+}
+
+/// Count `(entries, bytes)` in `root` in parallel using zero-allocation `NtQueryDirectoryFile`.
+///
+/// Includes `root` itself in `entries`. Does not recurse into reparse points.
+pub fn count_tree_parallel(root: &Path, cancel: &AtomicBool) -> (u64, u64) {
+    let queue = DirQueue::new(dir_wide_prefix(root));
+    let total_entries = AtomicU64::new(1); // root itself
+    let total_bytes = AtomicU64::new(0);
+    let threads = nt_walk_threads();
+
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                let mut buf = vec![0u64; (64 * 1024) / 8];
+                let mut local_dirs = Vec::with_capacity(32);
+                let mut local_entries: u64 = 0;
+                let mut local_bytes: u64 = 0;
+
+                while let Some(prefix) = queue.pop(cancel) {
+                    let dir_nul = prefix_to_dir_wide_nul(&prefix);
+                    let _ = for_each_entry_nt(&dir_nul, &mut buf, |name, attrs, size, _| {
+                        if cancel.load(Ordering::Relaxed) {
+                            return false;
+                        }
+                        local_entries += 1;
+                        let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY.0) != 0;
+                        let is_reparse = (attrs & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0;
+                        if is_dir && !is_reparse {
+                            local_dirs.push(build_child_prefix(&prefix, name));
+                        } else {
+                            local_bytes = local_bytes.saturating_add(size);
+                        }
+                        true
+                    });
+                    queue.finish_and_push(&mut local_dirs);
+                }
+
+                if local_entries > 0 {
+                    total_entries.fetch_add(local_entries, Ordering::Relaxed);
+                }
+                if local_bytes > 0 {
+                    total_bytes.fetch_add(local_bytes, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+
+    (
+        total_entries.load(Ordering::Relaxed),
+        total_bytes.load(Ordering::Relaxed),
+    )
+}
+
+#[inline]
+fn delete_file_wide_nul(wide: &[u16], readonly: bool) -> io::Result<()> {
+    if readonly {
+        // SAFETY: `wide` is NUL-terminated UTF-16.
+        unsafe {
+            let _ = SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_NORMAL);
+        }
+    }
+    // SAFETY: `wide` is NUL-terminated UTF-16.
+    match unsafe { DeleteFileW(PCWSTR(wide.as_ptr())) } {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            if !readonly {
+                // Retry once after clearing read-only in case attributes changed.
+                unsafe {
+                    let _ = SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_NORMAL);
+                }
+                if unsafe { DeleteFileW(PCWSTR(wide.as_ptr())) }.is_ok() {
+                    return Ok(());
+                }
+            }
+            Err(win_err_to_io(err))
+        }
+    }
+}
+
+#[inline]
+fn remove_dir_wide_nul(wide: &[u16], readonly: bool) -> io::Result<()> {
+    if readonly {
+        // SAFETY: `wide` is NUL-terminated UTF-16.
+        unsafe {
+            let _ = SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_NORMAL);
+        }
+    }
+    // SAFETY: `wide` is NUL-terminated UTF-16.
+    match unsafe { RemoveDirectoryW(PCWSTR(wide.as_ptr())) } {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            if !readonly {
+                unsafe {
+                    let _ = SetFileAttributesW(PCWSTR(wide.as_ptr()), FILE_ATTRIBUTE_NORMAL);
+                }
+                if unsafe { RemoveDirectoryW(PCWSTR(wide.as_ptr())) }.is_ok() {
+                    return Ok(());
+                }
+            }
+            Err(win_err_to_io(err))
+        }
+    }
+}
+
+struct PendingDir {
+    wide_nul: Vec<u16>,
+    readonly: bool,
+    parent: Option<usize>,
+    remaining: AtomicUsize,
+}
+
+/// Delete a directory tree in parallel in a single pass using `NtQueryDirectoryFile` +
+/// per-folder worker ownership (closing the directory handle before deleting its files to
+/// avoid NTFS `$I30` enumerator lock contention) and lock-free post-order directory removal.
+///
+/// Returns `(entries_deleted, bytes_deleted, errors)`.
+pub fn delete_tree_parallel(
+    root: &Path,
+    root_readonly: bool,
+    cancel: &AtomicBool,
+) -> (u64, u64, Vec<(PathBuf, io::Error)>) {
+    let root_prefix = dir_wide_prefix(root);
+    let queue: DirQueue<(Vec<u16>, bool, Option<usize>)> =
+        DirQueue::new((root_prefix, root_readonly, None));
+    let pending_dirs: Mutex<Vec<std::sync::Arc<PendingDir>>> = Mutex::new(Vec::new());
+    let deleted = AtomicU64::new(0);
+    let deleted_bytes = AtomicU64::new(0);
+    let errors: Mutex<Vec<(PathBuf, io::Error)>> = Mutex::new(Vec::new());
+
+    // Cap at 8 threads: past 8, NTFS journal and real-time antivirus contention slows deletions.
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 8);
+
+    let finish_dir = |parent_opt: Option<usize>,
+                      pending_dirs: &Mutex<Vec<std::sync::Arc<PendingDir>>>,
+                      deleted: &AtomicU64,
+                      errors: &Mutex<Vec<(PathBuf, io::Error)>>| {
+        let mut cur = parent_opt;
+        while let Some(idx) = cur {
+            let node = {
+                let guard = pending_dirs.lock().unwrap();
+                guard[idx].clone()
+            };
+            if node.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+                match remove_dir_wide_nul(&node.wide_nul, node.readonly) {
+                    Ok(()) => {
+                        deleted.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        errors
+                            .lock()
+                            .unwrap()
+                            .push((wide_nul_to_pathbuf(&node.wide_nul), e));
+                    }
+                }
+                cur = node.parent;
+            } else {
+                break;
+            }
+        }
+    };
+
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                let mut buf = vec![0u64; (64 * 1024) / 8];
+                let mut child_wide = Vec::with_capacity(512);
+                let mut name_arena: Vec<u16> = Vec::with_capacity(8192);
+                // (name_start, name_len, is_dir_reparse, readonly, size)
+                let mut files_to_del: Vec<(usize, usize, bool, bool, u64)> =
+                    Vec::with_capacity(128);
+                let mut subdirs: Vec<(Vec<u16>, bool)> = Vec::with_capacity(32);
+                let mut push_items: Vec<(Vec<u16>, bool, Option<usize>)> = Vec::with_capacity(32);
+                let mut local_deleted: u64 = 0;
+                let mut local_bytes: u64 = 0;
+
+                while let Some((prefix, readonly, parent_idx)) = queue.pop(cancel) {
+                    subdirs.clear();
+                    name_arena.clear();
+                    files_to_del.clear();
+
+                    let dir_nul = prefix_to_dir_wide_nul(&prefix);
+                    // 1. Enumerate directory and immediately close the handle before deleting.
+                    let res = for_each_entry_nt(&dir_nul, &mut buf, |name, attrs, size, _| {
+                        if cancel.load(Ordering::Relaxed) {
+                            return false;
+                        }
+                        let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY.0) != 0;
+                        let is_reparse = (attrs & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0;
+                        let ro = (attrs & FILE_ATTRIBUTE_READONLY.0) != 0;
+
+                        if is_dir && !is_reparse {
+                            subdirs.push((build_child_prefix(&prefix, name), ro));
+                        } else {
+                            let start = name_arena.len();
+                            name_arena.extend_from_slice(name);
+                            files_to_del.push((start, name.len(), is_dir, ro, size));
+                        }
+                        true
+                    });
+
+                    if let Err(e) = res {
+                        errors
+                            .lock()
+                            .unwrap()
+                            .push((wide_nul_to_pathbuf(&dir_nul), e));
+                    }
+
+                    // 2. Push subdirectories to other workers right away so they start in parallel!
+                    let my_pending_idx = if !subdirs.is_empty() && !cancel.load(Ordering::Relaxed) {
+                        let node = std::sync::Arc::new(PendingDir {
+                            wide_nul: dir_nul.clone(),
+                            readonly,
+                            parent: parent_idx,
+                            remaining: AtomicUsize::new(subdirs.len() + 1), // +1 for our own file deletions
+                        });
+                        let my_idx = {
+                            let mut guard = pending_dirs.lock().unwrap();
+                            let idx = guard.len();
+                            guard.push(node);
+                            idx
+                        };
+                        push_items.clear();
+                        for (sub_prefix, sub_ro) in subdirs.drain(..) {
+                            push_items.push((sub_prefix, sub_ro, Some(my_idx)));
+                        }
+                        // Push subdirs while keeping ourselves active (we finish after deleting files).
+                        {
+                            let mut guard = queue.state.lock().unwrap();
+                            for item in push_items.drain(..) {
+                                guard.0.push_back(item);
+                            }
+                            queue.cv.notify_all();
+                        }
+                        Some(my_idx)
+                    } else {
+                        None
+                    };
+
+                    // 3. Delete all files in this directory now that the directory handle is closed.
+                    for &(start, len, is_dir, ro, size) in &files_to_del {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let name = &name_arena[start..start + len];
+                        build_child_wide_nul(&prefix, name, &mut child_wide);
+                        let del_res = if is_dir {
+                            remove_dir_wide_nul(&child_wide, ro)
+                        } else {
+                            delete_file_wide_nul(&child_wide, ro)
+                        };
+                        match del_res {
+                            Ok(()) => {
+                                local_deleted += 1;
+                                if !is_dir {
+                                    local_bytes = local_bytes.saturating_add(size);
+                                }
+                            }
+                            Err(e) => {
+                                errors
+                                    .lock()
+                                    .unwrap()
+                                    .push((wide_nul_to_pathbuf(&child_wide), e));
+                            }
+                        }
+                    }
+
+                    if cancel.load(Ordering::Relaxed) {
+                        push_items.clear();
+                        queue.finish_and_push(&mut push_items);
+                        break;
+                    }
+
+                    if let Some(my_idx) = my_pending_idx {
+                        finish_dir(Some(my_idx), &pending_dirs, &deleted, &errors);
+                    } else {
+                        // Leaf directory: remove immediately while hot in MFT cache.
+                        match remove_dir_wide_nul(&dir_nul, readonly) {
+                            Ok(()) => local_deleted += 1,
+                            Err(e) => {
+                                errors
+                                    .lock()
+                                    .unwrap()
+                                    .push((wide_nul_to_pathbuf(&dir_nul), e));
+                            }
+                        }
+                        finish_dir(parent_idx, &pending_dirs, &deleted, &errors);
+                    }
+                    push_items.clear();
+                    queue.finish_and_push(&mut push_items);
+                }
+
+                if local_deleted > 0 {
+                    deleted.fetch_add(local_deleted, Ordering::Relaxed);
+                }
+                if local_bytes > 0 {
+                    deleted_bytes.fetch_add(local_bytes, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+
+    (
+        deleted.load(Ordering::Relaxed),
+        deleted_bytes.load(Ordering::Relaxed),
+        errors.into_inner().unwrap(),
+    )
+}
+
+/// Fast `CopyFile2` directly on pre-built NUL-terminated UTF-16 `\\?\` paths (zero path allocs).
+fn copy_file2_wide_nul(
+    src_wide: &[u16],
+    dst_wide: &[u16],
+    size: u64,
+    dst_is_network: bool,
+    compressed_ext: bool,
+    cancel_flag: &AtomicBool,
+) -> io::Result<()> {
+    let mut flags = COPY_FILE_FAIL_IF_EXISTS;
+    if size >= NO_BUFFERING_MIN {
+        flags |= COPY_FILE_NO_BUFFERING;
+    }
+    if dst_is_network && !compressed_ext {
+        flags |= COPY_FILE_REQUEST_COMPRESSED_TRAFFIC;
+    }
+
+    unsafe extern "system" fn progress_cb(
+        _message: *const COPYFILE2_MESSAGE,
+        context: *const c_void,
+    ) -> COPYFILE2_MESSAGE_ACTION {
+        if !context.is_null() {
+            // SAFETY: `context` points to the caller's `AtomicBool` for the duration of CopyFile2.
+            let cancel = unsafe { &*(context as *const AtomicBool) };
+            if cancel.load(Ordering::Relaxed) {
+                return COPYFILE2_PROGRESS_CANCEL;
+            }
+        }
+        COPYFILE2_PROGRESS_CONTINUE
+    }
+
+    let try_copy = |f: COPYFILE_FLAGS| -> windows::core::Result<()> {
+        let params = COPYFILE2_EXTENDED_PARAMETERS {
+            dwSize: std::mem::size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
+            dwCopyFlags: f,
+            pfCancel: std::ptr::null_mut(),
+            pProgressRoutine: if size >= BIG_FILE_MIN {
+                Some(progress_cb)
+            } else {
+                None
+            },
+            pvCallbackContext: if size >= BIG_FILE_MIN {
+                cancel_flag as *const AtomicBool as *mut c_void
+            } else {
+                std::ptr::null_mut()
+            },
+        };
+        // SAFETY: `src_wide` and `dst_wide` are NUL-terminated UTF-16 and `params` is valid.
+        unsafe {
+            CopyFile2(
+                PCWSTR(src_wide.as_ptr()),
+                PCWSTR(dst_wide.as_ptr()),
+                Some(&params),
+            )
+        }
+    };
+
+    match try_copy(flags) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            if (flags.0 & (COPY_FILE_NO_BUFFERING.0 | COPY_FILE_REQUEST_COMPRESSED_TRAFFIC.0)) != 0
+            {
+                try_copy(COPY_FILE_FAIL_IF_EXISTS).map_err(win_err_to_io)
+            } else {
+                Err(win_err_to_io(err))
+            }
+        }
+    }
+}
+
+/// Outcome of a fast zero-allocation parallel directory copy.
+pub struct FastTreeCopy {
+    pub files_done: u64,
+    pub bytes_done: u64,
+    pub errors: Vec<(PathBuf, io::Error)>,
+}
+
+/// Copy a brand-new directory tree `source` into `target` (which must not exist yet) using
+/// parallel `NtQueryDirectoryFile` walking, per-folder worker ownership (eliminating NTFS
+/// `$I30` contention), and reusable UTF-16 buffers with `CopyFile2`.
+///
+/// Returns `None` if any entry is a reparse point/symlink or if the tree cannot be walked cleanly,
+/// signaling the caller to fall back to the sequential copier.
+pub fn copy_tree_parallel(
+    source: &Path,
+    target: &Path,
+    root_mtime_100ns: u64,
+    preserve_metadata: bool,
+    dst_is_network: bool,
+    cancel: &AtomicBool,
+) -> Option<FastTreeCopy> {
+    if cancel.load(Ordering::Relaxed) {
+        return Some(FastTreeCopy {
+            files_done: 0,
+            bytes_done: 0,
+            errors: Vec::new(),
+        });
+    }
+
+    // 1. Parallel zero-alloc walk to verify no reparse points and collect directories + per-dir files.
+    struct DirBucket {
+        src_prefix: Vec<u16>,
+        dst_prefix: Vec<u16>,
+        dst_dir_nul: Vec<u16>,
+        mtime_100ns: u64,
+        depth: usize,
+        name_arena: Vec<u16>,
+        // (start, len, size, attrs, mtime_100ns)
+        files: Vec<(usize, usize, u64, u32, u64)>,
+    }
+
+    let walk_queue: DirQueue<(Vec<u16>, Vec<u16>, u64, usize)> = DirQueue::new((
+        dir_wide_prefix(source),
+        dir_wide_prefix(target),
+        root_mtime_100ns,
+        0,
+    ));
+    let aborted = AtomicBool::new(false);
+    let buckets: Mutex<Vec<DirBucket>> = Mutex::new(Vec::with_capacity(256));
+    let walk_threads = nt_walk_threads();
+
+    std::thread::scope(|s| {
+        for _ in 0..walk_threads {
+            s.spawn(|| {
+                let mut buf = vec![0u64; (64 * 1024) / 8];
+                let mut local_next: Vec<(Vec<u16>, Vec<u16>, u64, usize)> = Vec::with_capacity(32);
+                let mut local_buckets: Vec<DirBucket> = Vec::with_capacity(64);
+
+                while let Some((src_prefix, dst_prefix, mtime_100ns, depth)) =
+                    walk_queue.pop(&aborted)
+                {
+                    if cancel.load(Ordering::Relaxed) {
+                        walk_queue.abort_all(&aborted);
+                        local_next.clear();
+                        walk_queue.finish_and_push(&mut local_next);
+                        break;
+                    }
+                    let src_nul = prefix_to_dir_wide_nul(&src_prefix);
+                    let dst_nul = prefix_to_dir_wide_nul(&dst_prefix);
+                    let mut name_arena = Vec::new();
+                    let mut files = Vec::new();
+                    let mut bad = false;
+
+                    let res = for_each_entry_nt(&src_nul, &mut buf, |name, attrs, size, mtime| {
+                        if aborted.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
+                            return false;
+                        }
+                        if (attrs & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 {
+                            bad = true;
+                            return false;
+                        }
+                        if (attrs & FILE_ATTRIBUTE_DIRECTORY.0) != 0 {
+                            local_next.push((
+                                build_child_prefix(&src_prefix, name),
+                                build_child_prefix(&dst_prefix, name),
+                                mtime,
+                                depth + 1,
+                            ));
+                        } else {
+                            let start = name_arena.len();
+                            name_arena.extend_from_slice(name);
+                            files.push((start, name.len(), size, attrs, mtime));
+                        }
+                        true
+                    });
+
+                    if bad || res.is_err() {
+                        walk_queue.abort_all(&aborted);
+                        local_next.clear();
+                        walk_queue.finish_and_push(&mut local_next);
+                        break;
+                    }
+
+                    local_buckets.push(DirBucket {
+                        src_prefix,
+                        dst_prefix,
+                        dst_dir_nul: dst_nul,
+                        mtime_100ns,
+                        depth,
+                        name_arena,
+                        files,
+                    });
+                    walk_queue.finish_and_push(&mut local_next);
+                }
+
+                if !local_buckets.is_empty() && !aborted.load(Ordering::Relaxed) {
+                    buckets.lock().unwrap().extend(local_buckets);
+                }
+            });
+        }
+    });
+
+    if aborted.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed) {
+            return Some(FastTreeCopy {
+                files_done: 0,
+                bytes_done: 0,
+                errors: Vec::new(),
+            });
+        }
+        return None;
+    }
+
+    let mut buckets = buckets.into_inner().unwrap();
+    // Schedule largest directories first (LPT) so no worker trails at the end.
+    buckets.sort_unstable_by_key(|a| std::cmp::Reverse(a.files.len()));
+
+    let max_depth = buckets.iter().map(|b| b.depth).max().unwrap_or(0);
+    let mut by_depth: Vec<Vec<usize>> = vec![Vec::new(); max_depth + 1];
+    for (idx, b) in buckets.iter().enumerate() {
+        by_depth[b.depth].push(idx);
+    }
+
+    // Cap copy workers at 8 on local SSD (4 on network): past 8, NTFS + Defender contention grows.
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, if dst_is_network { 4 } else { 8 });
+
+    // 2. Create directories level by level.
+    let mut dirs_created: u64 = 0;
+    for level in &by_depth {
+        if cancel.load(Ordering::Relaxed) {
+            return Some(FastTreeCopy {
+                files_done: dirs_created,
+                bytes_done: 0,
+                errors: Vec::new(),
+            });
+        }
+        if level.len() <= 16 {
+            for &bi in level {
+                let dst = &buckets[bi].dst_dir_nul;
+                // SAFETY: `dst` is NUL-terminated UTF-16.
+                if unsafe { CreateDirectoryW(PCWSTR(dst.as_ptr()), None) }.is_err() {
+                    return None;
+                }
+                dirs_created += 1;
+            }
+        } else {
+            let failed = AtomicBool::new(false);
+            let idx = AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                let n = threads.min(level.len());
+                for _ in 0..n {
+                    s.spawn(|| {
+                        while !failed.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
+                            let i = idx.fetch_add(1, Ordering::Relaxed);
+                            if i >= level.len() {
+                                break;
+                            }
+                            let dst = &buckets[level[i]].dst_dir_nul;
+                            // SAFETY: `dst` is NUL-terminated UTF-16.
+                            if unsafe { CreateDirectoryW(PCWSTR(dst.as_ptr()), None) }.is_err() {
+                                failed.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                        }
+                    });
+                }
+            });
+            if failed.load(Ordering::Relaxed) {
+                return None;
+            }
+            dirs_created += level.len() as u64;
+        }
+    }
+
+    // 3. Copy files: each worker steals a whole directory bucket at a time (LPT order) so two
+    // threads never contend on the same destination directory's NTFS `$I30` lock, reusing
+    // UTF-16 path buffers and preserving all streams/EAs/timestamps via `CopyFile2`.
+    let bucket_idx = AtomicUsize::new(0);
+    let files_done = AtomicU64::new(dirs_created);
+    let bytes_done = AtomicU64::new(0);
+    let errors: Mutex<Vec<(PathBuf, io::Error)>> = Mutex::new(Vec::new());
+
+    std::thread::scope(|s| {
+        let n = threads.min(buckets.len().max(1));
+        for _ in 0..n {
+            s.spawn(|| {
+                let mut src_wide = Vec::with_capacity(512);
+                let mut dst_wide = Vec::with_capacity(512);
+                let mut local_files: u64 = 0;
+                let mut local_bytes: u64 = 0;
+
+                while !cancel.load(Ordering::Relaxed) {
+                    let bi = bucket_idx.fetch_add(1, Ordering::Relaxed);
+                    if bi >= buckets.len() {
+                        break;
+                    }
+                    let b = &buckets[bi];
+                    for &(start, len, size, _attrs, _mtime_100ns) in &b.files {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let name = &b.name_arena[start..start + len];
+                        build_child_wide_nul(&b.src_prefix, name, &mut src_wide);
+                        build_child_wide_nul(&b.dst_prefix, name, &mut dst_wide);
+
+                        let compressed = dst_is_network && is_already_compressed_wide(name);
+                        match copy_file2_wide_nul(
+                            &src_wide,
+                            &dst_wide,
+                            size,
+                            dst_is_network,
+                            compressed,
+                            cancel,
+                        ) {
+                            Ok(()) => {
+                                local_files += 1;
+                                local_bytes = local_bytes.saturating_add(size);
+                            }
+                            Err(e) => {
+                                errors
+                                    .lock()
+                                    .unwrap()
+                                    .push((wide_nul_to_pathbuf(&src_wide), e));
+                            }
+                        }
+                    }
+                }
+
+                if local_files > 0 {
+                    files_done.fetch_add(local_files, Ordering::Relaxed);
+                }
+                if local_bytes > 0 {
+                    bytes_done.fetch_add(local_bytes, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+
+    // 4. Restore directory modified times bottom-up in parallel.
+    if preserve_metadata && !cancel.load(Ordering::Relaxed) {
+        for level in by_depth.iter().rev() {
+            if level.len() <= 16 {
+                for &bi in level {
+                    set_dir_mtime_wide_nul(&buckets[bi].dst_dir_nul, buckets[bi].mtime_100ns);
+                }
+            } else {
+                let idx = AtomicUsize::new(0);
+                std::thread::scope(|s| {
+                    let n = threads.min(level.len());
+                    for _ in 0..n {
+                        s.spawn(|| {
+                            loop {
+                                let i = idx.fetch_add(1, Ordering::Relaxed);
+                                if i >= level.len() {
+                                    break;
+                                }
+                                let b = &buckets[level[i]];
+                                set_dir_mtime_wide_nul(&b.dst_dir_nul, b.mtime_100ns);
+                            }
+                        });
+                    }
+                });
+            }
+        }
+    }
+
+    Some(FastTreeCopy {
+        files_done: files_done.load(Ordering::Relaxed),
+        bytes_done: bytes_done.load(Ordering::Relaxed),
+        errors: errors.into_inner().unwrap(),
+    })
+}
+
+fn set_dir_mtime_wide_nul(wide: &[u16], mtime_100ns: u64) {
+    if mtime_100ns == 0 {
+        return;
+    }
+    let mtime = FILETIME {
+        dwLowDateTime: mtime_100ns as u32,
+        dwHighDateTime: (mtime_100ns >> 32) as u32,
+    };
+    // SAFETY: `wide` is NUL-terminated UTF-16.
+    let Ok(handle) = (unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            FILE_WRITE_ATTRIBUTES.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(FILE_FLAG_BACKUP_SEMANTICS.0),
+            None,
+        )
+    }) else {
+        return;
+    };
+    // SAFETY: `handle` was just opened by CreateFileW.
+    unsafe {
+        let _ = SetFileTime(handle, None, None, Some(&mtime));
+        let _ = CloseHandle(handle);
+    }
+}
+
+fn is_already_compressed_wide(name: &[u16]) -> bool {
+    let Some(dot) = name.iter().rposition(|&c| c == b'.' as u16) else {
+        return false;
+    };
+    let ext_u16 = &name[dot + 1..];
+    if ext_u16.is_empty() || ext_u16.len() > 5 {
+        return false;
+    }
+    let mut buf = [0u8; 5];
+    for (i, &c) in ext_u16.iter().enumerate() {
+        if c > 0x7F {
+            return false;
+        }
+        buf[i] = (c as u8).to_ascii_lowercase();
+    }
+    matches!(
+        &buf[..ext_u16.len()],
+        b"zip"
+            | b"gz"
+            | b"zst"
+            | b"xz"
+            | b"7z"
+            | b"rar"
+            | b"jpg"
+            | b"jpeg"
+            | b"png"
+            | b"webp"
+            | b"avif"
+            | b"heic"
+            | b"mp4"
+            | b"mkv"
+            | b"mov"
+            | b"mp3"
+            | b"aac"
+            | b"ogg"
+            | b"opus"
+            | b"flac"
+            | b"pdf"
     )
 }
