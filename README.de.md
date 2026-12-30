@@ -164,7 +164,7 @@ Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und D
 **Ihr Computer und mehr**
 
 - **Laufwerke:** freier Speicherplatz auf einen Blick. Unter Linux hängen Sie sie über die Seitenleiste ein und werfen sie aus.
-- **Netzwerk:** öffnet bereits im System eingehängte Netzwerkordner (SMB, NFS, SSHFS, WebDAV) und die von Windows gespeicherten Verbindungen. Es sucht keine Server und erstellt keine Verbindungen.
+- **Netzwerk:** öffnet bereits im System eingehängte Netzwerkordner (SMB, NFS, SSHFS, WebDAV) und die von Windows gespeicherten Verbindungen. Unter Windows und Linux kann es sich auch mit SMB- und WebDAV-Servern verbinden und auf Wunsch nach SMB-Servern suchen.
 - **Smartphones:** sendet Dateien mit KDE Connect und durchsucht gekoppelte Geräte, unter Linux.
 - **Ihr System:** mit jeder beliebigen App öffnen, ein Terminal im Ordner (`F4`) und Cajonera als Standard-Dateimanager, wenn Sie möchten.
 - **Zehn Sprachen:** Englisch, Spanisch, Französisch, Deutsch, Italienisch, brasilianisches Portugiesisch, vereinfachtes und traditionelles Chinesisch, Japanisch und Koreanisch.

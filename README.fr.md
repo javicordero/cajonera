@@ -164,7 +164,7 @@ L’ordinateur portable de référence (HP Pavilion 15) n’a pas encore été m
 **Votre ordinateur et au-delà**
 
 - **Disques :** l’espace libre en un coup d’œil. Sous Linux, montez-les et éjectez-les depuis la barre latérale.
-- **Réseau :** ouvre les dossiers réseau déjà montés sur votre système (SMB, NFS, SSHFS, WebDAV) et les connexions mémorisées par Windows. Il ne recherche pas de serveurs et ne crée pas de connexions.
+- **Réseau :** ouvre les dossiers réseau déjà montés sur votre système (SMB, NFS, SSHFS, WebDAV) et les connexions mémorisées par Windows. Sous Windows et Linux, il peut aussi se connecter à des serveurs SMB et WebDAV, et rechercher des serveurs SMB à votre demande.
 - **Téléphones :** envoie des fichiers avec KDE Connect et parcourt les appareils associés, sous Linux.
 - **Votre système :** ouvrez avec n’importe quelle application, lancez un terminal dans le dossier (`F4`) et, si vous le souhaitez, faites de Cajonera votre gestionnaire de fichiers par défaut.
 - **Dix langues :** anglais, espagnol, français, allemand, italien, portugais du Brésil, chinois simplifié et traditionnel, japonais et coréen.

@@ -164,7 +164,7 @@ Cajonera 使用 Rust 编写，基于 [Rune](https://github.com/anomalyco/rune)�
 **您的电脑及其他**
 
 - **驱动器**：可用空间一目了然。在 Linux 上可从侧边栏挂载和弹出。
-- **网络**：打开系统中已挂载的网络文件夹（SMB、NFS、SSHFS、WebDAV）以及 Windows 记住的连接。不会发现服务器，也不会创建连接。
+- **网络**：打开系统中已挂载的网络文件夹（SMB、NFS、SSHFS、WebDAV）以及 Windows 记住的连接。在 Windows 和 Linux 上，还可以连接 SMB 和 WebDAV 服务器，并在你要求时查找 SMB 服务器。
 - **手机**：在 Linux 上通过 KDE Connect 发送文件，并浏览已配对的设备。
 - **您的系统**：用任意应用打开、在当前文件夹打开终端（`F4`），还可按需将 Cajonera 设为默认文件管理器。
 - **十种语言**：英语、西班牙语、法语、德语、意大利语、巴西葡萄牙语、简体中文、繁体中文、日语和韩语。

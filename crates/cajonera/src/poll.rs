@@ -1187,6 +1187,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
         UiEvent::VolumesChanged(volumes) => {
             state.folder_sizes.invalidate();
             apply_volumes(state, &volumes);
+            state.sync_shell();
             true
         }
         UiEvent::Toast(toast) => {
@@ -1542,6 +1543,7 @@ pub(crate) fn format_volume_tooltip(volume: &cajonera_core::Volume) -> Option<St
 
 pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volume]) {
     state.volumes = volumes.to_vec();
+    crate::views::shell::network_connect::refresh_saved_connections(state);
     let sidebar_cfg = state.config.as_ref().map(|file| &file.config().sidebar);
     let show_hidden_devices = sidebar_cfg.is_some_and(|cfg| cfg.show_hidden_devices);
     let mut rows: Vec<(bool, SidebarRowView)> = volumes
@@ -1578,15 +1580,22 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             let custom_icon =
                 crate::views::shell::icon_overrides::load_override_pixels(state, &icon_key)
                     .map(crate::views::sidebar::RowIcon);
+            let saved_label = if network {
+                state.network_label_for(&volume.mount_point)
+            } else {
+                None
+            };
             Some((
                 network,
                 SidebarRowView {
                     id: volume.mount_point.display().to_string(),
-                    label: if volume.label.trim().is_empty() {
-                        volume.mount_point.display().to_string()
-                    } else {
-                        volume.label.clone()
-                    },
+                    label: saved_label.unwrap_or_else(|| {
+                        if volume.label.trim().is_empty() {
+                            volume.mount_point.display().to_string()
+                        } else {
+                            volume.label.clone()
+                        }
+                    }),
                     glyph: if network {
                         SidebarGlyph::Network
                     } else {

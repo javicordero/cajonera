@@ -164,7 +164,7 @@ O notebook de referência (HP Pavilion 15) ainda não foi medido. [Método e det
 **Seu computador e além**
 
 - **Unidades:** o espaço livre à vista. No Linux, monte e ejete pela barra lateral.
-- **Rede:** abre pastas de rede já montadas no sistema (SMB, NFS, SSHFS, WebDAV) e as conexões que o Windows memoriza. Não procura servidores nem cria conexões.
+- **Rede:** abre pastas de rede já montadas no sistema (SMB, NFS, SSHFS, WebDAV) e as conexões que o Windows memoriza. No Windows e no Linux, também pode se conectar a servidores SMB e WebDAV e procurar servidores SMB quando você pedir.
 - **Celulares:** envia arquivos com o KDE Connect e navega por dispositivos pareados, no Linux.
 - **Seu sistema:** abra com qualquer aplicativo, um terminal na pasta (`F4`) e o Cajonera como gerenciador de arquivos padrão, se quiser.
 - **Dez idiomas:** inglês, espanhol, francês, alemão, italiano, português do Brasil, chinês simplificado e tradicional, japonês e coreano.

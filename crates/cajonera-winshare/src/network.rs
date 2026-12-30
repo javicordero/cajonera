@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_CANCELLED,
     ERROR_HOST_UNREACHABLE, ERROR_INVALID_PASSWORD, ERROR_LOGON_FAILURE, ERROR_MORE_DATA,
-    ERROR_NETWORK_UNREACHABLE, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND,
-    ERROR_SESSION_CREDENTIAL_CONFLICT, HANDLE, WIN32_ERROR,
+    ERROR_NETWORK_UNREACHABLE, ERROR_NO_MORE_ITEMS, ERROR_NO_NET_OR_BAD_PATH,
+    ERROR_NOT_AUTHENTICATED, ERROR_NOT_FOUND, ERROR_SESSION_CREDENTIAL_CONFLICT, HANDLE,
+    WIN32_ERROR,
 };
 use windows::Win32::NetworkManagement::WNet::{
     NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCE_GLOBALNET, RESOURCETYPE_DISK,
@@ -42,6 +43,7 @@ pub enum WinNetworkError {
     Unreachable,
     Cancelled,
     NotFound,
+    WebClientUnavailable,
     Other(u32),
 }
 
@@ -62,7 +64,9 @@ fn zeroize_wide(buf: &mut [u16]) {
 
 fn map_win32_error(err: WIN32_ERROR) -> WinNetworkError {
     match err {
-        ERROR_LOGON_FAILURE | ERROR_INVALID_PASSWORD => WinNetworkError::AuthRequired,
+        ERROR_LOGON_FAILURE | ERROR_INVALID_PASSWORD | ERROR_NOT_AUTHENTICATED => {
+            WinNetworkError::AuthRequired
+        }
         ERROR_ACCESS_DENIED => WinNetworkError::AccessDenied,
         ERROR_SESSION_CREDENTIAL_CONFLICT => WinNetworkError::CredentialConflict,
         ERROR_BAD_NETPATH
@@ -72,6 +76,15 @@ fn map_win32_error(err: WIN32_ERROR) -> WinNetworkError {
         ERROR_CANCELLED => WinNetworkError::Cancelled,
         ERROR_NOT_FOUND => WinNetworkError::NotFound,
         other => WinNetworkError::Other(other.0),
+    }
+}
+
+/// Windows reports a stopped WebClient service as an unknown network name (67) or path
+/// (1203), the same codes as a wrong address.
+fn map_webdav_error(err: WIN32_ERROR) -> WinNetworkError {
+    match err {
+        ERROR_BAD_NET_NAME | ERROR_NO_NET_OR_BAD_PATH => WinNetworkError::WebClientUnavailable,
+        other => map_win32_error(other),
     }
 }
 
@@ -88,6 +101,14 @@ pub fn connect_smb(
     username: Option<&str>,
     password: Option<&str>,
 ) -> Result<WinConnectOutcome, WinNetworkError> {
+    connect_unc(unc, username, password).map_err(map_win32_error)
+}
+
+fn connect_unc(
+    unc: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<WinConnectOutcome, WIN32_ERROR> {
     let target_norm = normalize_unc(unc);
     for existing in crate::volumes::connections() {
         if normalize_unc(&existing.remote) == target_norm {
@@ -128,12 +149,34 @@ pub fn connect_smb(
             path: PathBuf::from(unc),
         })
     } else {
-        Err(map_win32_error(status))
+        Err(status)
     }
 }
 
 /// Disconnect a UNC share previously connected by Cajonera (non-forced).
 pub fn disconnect_smb(unc: &str) -> Result<(), WinNetworkError> {
+    disconnect_unc(unc)
+}
+
+/// Connect to a WebDAV endpoint via Windows WebClient Mini-Redirector UNC path
+/// (e.g. `\\host@SSL\DavWWWRoot\path`) without assigning a drive letter.
+///
+/// Respects pre-existing connections: if the endpoint is already connected in this
+/// session, returns [`WinConnectOutcome::AlreadyConnected`] without altering it.
+pub fn connect_webdav(
+    unc: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<WinConnectOutcome, WinNetworkError> {
+    connect_unc(unc, username, password).map_err(map_webdav_error)
+}
+
+/// Disconnect a WebDAV UNC connection previously created by Cajonera (non-forced).
+pub fn disconnect_webdav(unc: &str) -> Result<(), WinNetworkError> {
+    disconnect_unc(unc)
+}
+
+fn disconnect_unc(unc: &str) -> Result<(), WinNetworkError> {
     let remote_w = to_wide_nul(unc);
     // SAFETY: `remote_w` is NUL-terminated UTF-16.
     let status =
@@ -361,6 +404,24 @@ mod tests {
             load_credential(&target)
                 .expect("load after delete")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn unknown_name_points_to_webclient_only_for_webdav() {
+        for code in [ERROR_BAD_NET_NAME, ERROR_NO_NET_OR_BAD_PATH] {
+            assert_eq!(
+                map_webdav_error(code),
+                WinNetworkError::WebClientUnavailable
+            );
+        }
+        assert_eq!(
+            map_win32_error(ERROR_BAD_NET_NAME),
+            WinNetworkError::Unreachable
+        );
+        assert_eq!(
+            map_webdav_error(ERROR_NOT_AUTHENTICATED),
+            WinNetworkError::AuthRequired
         );
     }
 

@@ -1,11 +1,13 @@
-//! SMB network connections, native authentication, discovery, and saved connections.
+//! Network connections (SMB & WebDAV), native authentication, discovery, and saved connections.
 //!
-//! - Address parsing (`SmbShare`) never performs I/O and rejects embedded credentials.
+//! - Address parsing (`SmbShare`, `WebDavShare`, `NetworkTarget`) never performs I/O
+//!   and rejects embedded credentials.
 //! - Native backends delegate to Windows WNet/Credential Manager (`cajonera-winshare`)
 //!   or Linux GIO/GVfs and Secret Service (`secret-tool`), never storing secrets in
 //!   plaintext files, command arguments, or logs.
-//! - Saved connections store only metadata (server, share, label, optional username,
-//!   and whether credentials are stored in the OS keyring), never passwords.
+//! - Saved connections store only metadata (protocol, server/host, share/path, optional
+//!   port/TLS, label, optional username, and whether credentials are stored in the OS
+//!   keyring), never passwords.
 //! - Discovery is explicit, user-initiated, cancellable, and never runs automatically
 //!   or against the user's LAN in tests.
 
@@ -16,6 +18,24 @@ use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{PersistError, atomic_write};
+
+/// Supported remote filesystem protocols.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkProtocol {
+    #[default]
+    Smb,
+    WebDav,
+}
+
+impl NetworkProtocol {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Smb => "SMB",
+            Self::WebDav => "WebDAV",
+        }
+    }
+}
 
 /// A server and share supplied explicitly by the user.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -119,6 +139,281 @@ impl SmbShare {
     }
 }
 
+/// A WebDAV endpoint (`http://`, `https://`, `dav://`, or `davs://`) supplied by the user.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct WebDavShare {
+    tls: bool,
+    host: String,
+    port: Option<u16>,
+    /// Normalized path without leading or trailing slashes (empty for root).
+    path: String,
+}
+
+impl WebDavShare {
+    /// Parse an explicit WebDAV URL (`https://`, `http://`, `davs://`, or `dav://`).
+    /// Rejects embedded credentials, query strings, fragments, backslashes, control
+    /// characters, empty hosts, and `.` / `..` path segments.
+    pub fn parse(input: &str) -> Option<Self> {
+        let input = input.trim();
+        let (tls, rest) = if let Some(r) = strip_scheme_ci(input, "https://") {
+            (true, r)
+        } else if let Some(r) = strip_scheme_ci(input, "http://") {
+            (false, r)
+        } else if let Some(r) = strip_scheme_ci(input, "davs://") {
+            (true, r)
+        } else {
+            let r = strip_scheme_ci(input, "dav://")?;
+            (false, r)
+        };
+
+        if rest.is_empty() || rest.contains('\\') || rest.contains('?') || rest.contains('#') {
+            return None;
+        }
+
+        let (authority, raw_path) = match rest.find('/') {
+            Some(idx) => (&rest[..idx], &rest[idx + 1..]),
+            None => (rest, ""),
+        };
+
+        if authority.is_empty() || authority.contains('@') {
+            return None;
+        }
+
+        let (host, port) = if let Some(idx) = authority.rfind(':') {
+            let h = &authority[..idx];
+            let p_str = &authority[idx + 1..];
+            if p_str.is_empty() {
+                return None;
+            }
+            let parsed_port = p_str.parse::<u16>().ok()?;
+            if parsed_port == 0 {
+                return None;
+            }
+            let default_port = if tls { 443 } else { 80 };
+            let normalized_port = (parsed_port != default_port).then_some(parsed_port);
+            (h, normalized_port)
+        } else {
+            (authority, None)
+        };
+
+        if host.is_empty()
+            || host == "."
+            || host == ".."
+            || host.chars().any(|c| {
+                c.is_whitespace()
+                    || c.is_control()
+                    || matches!(c, '@' | ':' | '%' | '*' | '?' | '#' | '"' | '<' | '>' | '|')
+            })
+        {
+            return None;
+        }
+
+        let mut segments = Vec::new();
+        for seg in raw_path.split('/') {
+            if seg.is_empty() {
+                continue;
+            }
+            let decoded = decode_share(seg)?;
+            if decoded.is_empty()
+                || decoded == "."
+                || decoded == ".."
+                || decoded.chars().any(|c| {
+                    c.is_control()
+                        || matches!(c, '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' | ':')
+                })
+            {
+                return None;
+            }
+            segments.push(decoded);
+        }
+
+        Some(Self {
+            tls,
+            host: host.to_owned(),
+            port,
+            path: segments.join("/"),
+        })
+    }
+
+    /// Construct from already-validated parts.
+    pub fn from_parts(tls: bool, host: &str, port: Option<u16>, path: &str) -> Option<Self> {
+        let scheme = if tls { "https" } else { "http" };
+        let clean_path = path.trim().trim_matches('/');
+        let encoded_path = if clean_path.is_empty() {
+            String::new()
+        } else {
+            let parts: Vec<String> = clean_path.split('/').map(encode_share).collect();
+            format!("/{}", parts.join("/"))
+        };
+        let url = match port {
+            Some(p) => format!("{scheme}://{}:{p}{encoded_path}", host.trim()),
+            None => format!("{scheme}://{}{encoded_path}", host.trim()),
+        };
+        Self::parse(&url)
+    }
+
+    pub fn tls(&self) -> bool {
+        self.tls
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        self.port
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn encoded_path(&self) -> String {
+        if self.path.is_empty() {
+            String::new()
+        } else {
+            let parts: Vec<String> = self.path.split('/').map(encode_share).collect();
+            format!("/{}", parts.join("/"))
+        }
+    }
+
+    fn format_url(&self, scheme: &str) -> String {
+        match self.port {
+            Some(p) => format!("{scheme}://{}:{p}{}", self.host, self.encoded_path()),
+            None => format!("{scheme}://{}{}", self.host, self.encoded_path()),
+        }
+    }
+
+    /// Canonical `https://...` or `http://...` URL.
+    pub fn http_url(&self) -> String {
+        self.format_url(if self.tls { "https" } else { "http" })
+    }
+
+    /// Canonical `davs://...` or `dav://...` URI for Linux GVfs (`gio mount`).
+    pub fn dav_uri(&self) -> String {
+        self.format_url(if self.tls { "davs" } else { "dav" })
+    }
+
+    /// Canonical Windows WebClient Mini-Redirector UNC path:
+    /// - `https://host/path` -> `\\host@SSL\DavWWWRoot\path`
+    /// - `https://host:8443/path` -> `\\host@SSL@8443\DavWWWRoot\path`
+    /// - `http://host/path` -> `\\host\DavWWWRoot\path`
+    /// - `http://host:8080/path` -> `\\host@8080\DavWWWRoot\path`
+    pub fn windows_unc(&self) -> String {
+        let mut authority = self.host.clone();
+        if self.tls {
+            authority.push_str("@SSL");
+        }
+        if let Some(port) = self.port {
+            use std::fmt::Write;
+            let _ = write!(authority, "@{port}");
+        }
+        if self.path.is_empty() {
+            format!("\\\\{authority}\\DavWWWRoot")
+        } else {
+            let win_path = self.path.replace('/', "\\");
+            format!("\\\\{authority}\\DavWWWRoot\\{win_path}")
+        }
+    }
+
+    /// Stable, case-insensitive key for deduplication and credential lookup.
+    pub fn key(&self) -> String {
+        let scheme = if self.tls { "https" } else { "http" };
+        let host = self.host.to_ascii_lowercase();
+        let port = self.port.map_or(String::new(), |p| format!(":{p}"));
+        let path = if self.path.is_empty() {
+            String::new()
+        } else {
+            format!("/{}", self.path)
+        };
+        format!("webdav:{scheme}://{host}{port}{path}")
+    }
+
+    /// Target identifier used in the OS credential store.
+    pub fn credential_target(&self) -> String {
+        format!("cajonera:{}", self.key())
+    }
+}
+
+fn strip_scheme_ci<'a>(input: &'a str, scheme: &str) -> Option<&'a str> {
+    let prefix = input.get(..scheme.len())?;
+    prefix
+        .eq_ignore_ascii_case(scheme)
+        .then(|| &input[scheme.len()..])
+}
+
+/// A validated remote network target (SMB or WebDAV).
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum NetworkTarget {
+    Smb(SmbShare),
+    WebDav(WebDavShare),
+}
+
+impl NetworkTarget {
+    /// Parse either an SMB address (`\\server\share`, `smb://...`) or a WebDAV URL
+    /// (`https://...`, `http://...`, `davs://...`, `dav://...`).
+    pub fn parse(input: &str) -> Option<Self> {
+        let trimmed = input.trim();
+        if strip_scheme_ci(trimmed, "https://").is_some()
+            || strip_scheme_ci(trimmed, "http://").is_some()
+            || strip_scheme_ci(trimmed, "davs://").is_some()
+            || strip_scheme_ci(trimmed, "dav://").is_some()
+        {
+            WebDavShare::parse(trimmed).map(Self::WebDav)
+        } else {
+            SmbShare::parse(trimmed).map(Self::Smb)
+        }
+    }
+
+    pub fn protocol(&self) -> NetworkProtocol {
+        match self {
+            Self::Smb(_) => NetworkProtocol::Smb,
+            Self::WebDav(_) => NetworkProtocol::WebDav,
+        }
+    }
+
+    pub fn key(&self) -> String {
+        match self {
+            Self::Smb(s) => s.key(),
+            Self::WebDav(d) => d.key(),
+        }
+    }
+
+    pub fn credential_target(&self) -> String {
+        match self {
+            Self::Smb(s) => s.credential_target(),
+            Self::WebDav(d) => d.credential_target(),
+        }
+    }
+
+    /// Human-readable address suitable for the input field or toast notifications.
+    pub fn display_address(&self) -> String {
+        match self {
+            Self::Smb(s) => {
+                #[cfg(windows)]
+                {
+                    s.unc_path()
+                }
+                #[cfg(not(windows))]
+                {
+                    s.smb_uri()
+                }
+            }
+            Self::WebDav(d) => d.http_url(),
+        }
+    }
+
+    pub fn default_label(&self) -> String {
+        match self {
+            Self::Smb(s) => format!("{} ({})", s.share(), s.server()),
+            Self::WebDav(d) => match d.path().rsplit('/').next().filter(|s| !s.is_empty()) {
+                Some(seg) => format!("{seg} ({})", d.host()),
+                None => d.host().to_owned(),
+            },
+        }
+    }
+}
+
 fn encode_share(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -173,10 +468,10 @@ impl fmt::Debug for Credentials {
     }
 }
 
-/// Structured error for SMB connection, authentication, and discovery operations.
+/// Structured error for network connection, authentication, and discovery operations.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NetworkError {
-    #[error("invalid SMB address; use \\\\server\\share or smb://server/share")]
+    #[error("invalid address; use \\\\server\\share, smb://server/share, or https://host/path")]
     InvalidAddress,
     #[error("authentication required or invalid credentials")]
     AuthRequired,
@@ -200,10 +495,10 @@ pub enum NetworkError {
     Io(String),
 }
 
-/// Outcome of a successful SMB connection.
+/// Outcome of a successful network connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionOutcome {
-    pub share: SmbShare,
+    pub target: NetworkTarget,
     pub mount_path: PathBuf,
     /// True if Cajonera created this connection (and may disconnect it later).
     /// False if it was already connected in the OS session.
@@ -218,27 +513,30 @@ pub struct DiscoveredDevice {
     pub port: Option<u16>,
 }
 
-/// Abstraction over platform SMB connection and credential storage.
+/// Abstraction over platform network connection (SMB / WebDAV) and credential storage.
 pub trait NetworkBackend: Send + Sync {
     fn connect(
         &self,
-        share: &SmbShare,
+        target: &NetworkTarget,
         credentials: Option<&Credentials>,
         cancel: &AtomicBool,
     ) -> Result<ConnectionOutcome, NetworkError>;
 
-    fn disconnect(&self, share: &SmbShare, mount_path: &Path) -> Result<(), NetworkError>;
+    fn disconnect(&self, target: &NetworkTarget, mount_path: &Path) -> Result<(), NetworkError>;
 
-    fn load_credentials(&self, share: &SmbShare) -> Result<Option<(String, String)>, NetworkError>;
+    fn load_credentials(
+        &self,
+        target: &NetworkTarget,
+    ) -> Result<Option<(String, String)>, NetworkError>;
 
     fn store_credentials(
         &self,
-        share: &SmbShare,
+        target: &NetworkTarget,
         username: &str,
         password: &str,
     ) -> Result<(), NetworkError>;
 
-    fn delete_credentials(&self, share: &SmbShare) -> Result<(), NetworkError>;
+    fn delete_credentials(&self, target: &NetworkTarget) -> Result<(), NetworkError>;
 }
 
 /// Abstraction over user-initiated, cancellable native SMB discovery.
@@ -268,70 +566,96 @@ mod platform {
             WinNetworkError::Unreachable => NetworkError::Unreachable,
             WinNetworkError::Cancelled => NetworkError::Cancelled,
             WinNetworkError::NotFound => NetworkError::Unreachable,
+            WinNetworkError::WebClientUnavailable => NetworkError::BackendUnavailable(
+                "Windows could not open the WebDAV address (check the URL, that the WebClient service is running, and use HTTPS)".to_owned(),
+            ),
             WinNetworkError::Other(code) => {
                 NetworkError::Io(format!("Windows network error code {code}"))
             }
         }
     }
 
+    fn windows_unc(target: &NetworkTarget) -> String {
+        match target {
+            NetworkTarget::Smb(s) => s.unc_path(),
+            NetworkTarget::WebDav(d) => d.windows_unc(),
+        }
+    }
+
     impl NetworkBackend for NativeNetworkBackend {
         fn connect(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
             credentials: Option<&Credentials>,
             cancel: &AtomicBool,
         ) -> Result<ConnectionOutcome, NetworkError> {
             if cancel.load(Ordering::Relaxed) {
                 return Err(NetworkError::Cancelled);
             }
-            let unc = share.unc_path();
+            let unc = windows_unc(target);
             let user = credentials.and_then(|c| c.username.as_deref());
             let pass = credentials.and_then(|c| c.password.as_deref());
-            let outcome = win_net::connect_smb(&unc, user, pass).map_err(map_err)?;
+            let outcome = match target {
+                NetworkTarget::Smb(_) => win_net::connect_smb(&unc, user, pass),
+                NetworkTarget::WebDav(_) => win_net::connect_webdav(&unc, user, pass),
+            }
+            .map_err(map_err)?;
             if cancel.load(Ordering::Relaxed) {
                 if matches!(outcome, WinConnectOutcome::Connected { .. }) {
-                    let _ = win_net::disconnect_smb(&unc);
+                    let _ = match target {
+                        NetworkTarget::Smb(_) => win_net::disconnect_smb(&unc),
+                        NetworkTarget::WebDav(_) => win_net::disconnect_webdav(&unc),
+                    };
                 }
                 return Err(NetworkError::Cancelled);
             }
             match outcome {
                 WinConnectOutcome::Connected { path } => Ok(ConnectionOutcome {
-                    share: share.clone(),
+                    target: target.clone(),
                     mount_path: path,
                     owned: true,
                 }),
                 WinConnectOutcome::AlreadyConnected { path } => Ok(ConnectionOutcome {
-                    share: share.clone(),
+                    target: target.clone(),
                     mount_path: path,
                     owned: false,
                 }),
             }
         }
 
-        fn disconnect(&self, share: &SmbShare, _mount_path: &Path) -> Result<(), NetworkError> {
-            win_net::disconnect_smb(&share.unc_path()).map_err(map_err)
+        fn disconnect(
+            &self,
+            target: &NetworkTarget,
+            _mount_path: &Path,
+        ) -> Result<(), NetworkError> {
+            let unc = windows_unc(target);
+            match target {
+                NetworkTarget::Smb(_) => win_net::disconnect_smb(&unc),
+                NetworkTarget::WebDav(_) => win_net::disconnect_webdav(&unc),
+            }
+            .map_err(map_err)
         }
 
         fn load_credentials(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
         ) -> Result<Option<(String, String)>, NetworkError> {
-            win_net::load_credential(&share.credential_target())
+            win_net::load_credential(&target.credential_target())
                 .map_err(|e| NetworkError::CredentialStoreUnavailable(format!("{e:?}")))
         }
 
         fn store_credentials(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
             username: &str,
             password: &str,
         ) -> Result<(), NetworkError> {
-            win_net::store_credential(&share.credential_target(), username, password)
+            win_net::store_credential(&target.credential_target(), username, password)
                 .map_err(|e| NetworkError::CredentialStoreUnavailable(format!("{e:?}")))
         }
 
-        fn delete_credentials(&self, share: &SmbShare) -> Result<(), NetworkError> {
-            win_net::delete_credential(&share.credential_target())
+        fn delete_credentials(&self, target: &NetworkTarget) -> Result<(), NetworkError> {
+            win_net::delete_credential(&target.credential_target())
                 .map_err(|e| NetworkError::CredentialStoreUnavailable(format!("{e:?}")))
         }
     }
@@ -358,6 +682,9 @@ mod platform {
     use std::process::{Command, Stdio};
     use std::sync::atomic::Ordering;
     use std::time::Duration;
+
+    /// The package that ships GVfs' WebDAV module differs between distributions.
+    const WEBDAV_BACKEND_HINT: &str = "GVfs or its WebDAV module is not installed; install gvfs and gvfs-dnssd (Arch) or gvfs-backends (Debian, Ubuntu)";
 
     fn gio_local_path(uri: &str) -> Option<PathBuf> {
         let out = Command::new("gio")
@@ -399,20 +726,34 @@ mod platform {
         }
     }
 
+    fn gio_uri(target: &NetworkTarget) -> String {
+        match target {
+            NetworkTarget::Smb(s) => s.smb_uri(),
+            NetworkTarget::WebDav(d) => d.dav_uri(),
+        }
+    }
+
+    fn secret_service_name(target: &NetworkTarget) -> &'static str {
+        match target {
+            NetworkTarget::Smb(_) => "cajonera-smb",
+            NetworkTarget::WebDav(_) => "cajonera-webdav",
+        }
+    }
+
     impl NetworkBackend for NativeNetworkBackend {
         fn connect(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
             credentials: Option<&Credentials>,
             cancel: &AtomicBool,
         ) -> Result<ConnectionOutcome, NetworkError> {
             if cancel.load(Ordering::Relaxed) {
                 return Err(NetworkError::Cancelled);
             }
-            let uri = share.smb_uri();
+            let uri = gio_uri(target);
             if let Some(path) = gio_local_path(&uri) {
                 return Ok(ConnectionOutcome {
-                    share: share.clone(),
+                    target: target.clone(),
                     mount_path: path,
                     owned: false,
                 });
@@ -433,23 +774,39 @@ mod platform {
 
             let mut child = cmd.spawn().map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
-                    NetworkError::BackendUnavailable(
-                        "gio (GVfs) is not installed; install gvfs and gvfs-smb".to_owned(),
-                    )
+                    NetworkError::BackendUnavailable(match target {
+                        NetworkTarget::Smb(_) => {
+                            "gio (GVfs) is not installed; install gvfs and gvfs-smb".to_owned()
+                        }
+                        NetworkTarget::WebDav(_) => WEBDAV_BACKEND_HINT.to_owned(),
+                    })
                 } else {
                     NetworkError::Io(e.to_string())
                 }
             })?;
 
-            if let Some(creds) = credentials
-                && let Some(mut stdin) = child.stdin.take()
+            // Take `stdin` first so it closes even without credentials: `gio` ignores
+            // `--anonymous` for WebDAV, and would wait forever at its prompt on an open pipe.
+            if let Some(mut stdin) = child.stdin.take()
+                && let Some(creds) = credentials
                 && let Some(user) = creds.username.as_deref().filter(|u| !u.is_empty())
             {
-                // GIO prompts: User, Domain (empty = default), Password
-                let _ = writeln!(stdin, "{user}");
-                let _ = writeln!(stdin);
-                if let Some(pass) = creds.password.as_deref() {
-                    let _ = writeln!(stdin, "{pass}");
+                match target {
+                    NetworkTarget::Smb(_) => {
+                        // GIO SMB prompts: User, Domain (empty = default), Password
+                        let _ = writeln!(stdin, "{user}");
+                        let _ = writeln!(stdin);
+                        if let Some(pass) = creds.password.as_deref() {
+                            let _ = writeln!(stdin, "{pass}");
+                        }
+                    }
+                    NetworkTarget::WebDav(_) => {
+                        // GIO WebDAV prompts: User, Password
+                        let _ = writeln!(stdin, "{user}");
+                        if let Some(pass) = creds.password.as_deref() {
+                            let _ = writeln!(stdin, "{pass}");
+                        }
+                    }
                 }
             }
 
@@ -466,8 +823,17 @@ mod platform {
                 if stderr.contains("authentication")
                     || stderr.contains("logon")
                     || stderr.contains("password")
+                    || stderr.contains("unauthorized")
                 {
                     return Err(NetworkError::AuthRequired);
+                }
+                // `gio` is there, but no GVfs module handles `dav://`.
+                if matches!(target, NetworkTarget::WebDav(_))
+                    && (stderr.contains("not mountable") || stderr.contains("not supported"))
+                {
+                    return Err(NetworkError::BackendUnavailable(
+                        WEBDAV_BACKEND_HINT.to_owned(),
+                    ));
                 }
                 if stderr.contains("host")
                     || stderr.contains("unreachable")
@@ -484,15 +850,19 @@ mod platform {
                 ));
             };
             Ok(ConnectionOutcome {
-                share: share.clone(),
+                target: target.clone(),
                 mount_path: path,
                 owned: true,
             })
         }
 
-        fn disconnect(&self, share: &SmbShare, _mount_path: &Path) -> Result<(), NetworkError> {
+        fn disconnect(
+            &self,
+            target: &NetworkTarget,
+            _mount_path: &Path,
+        ) -> Result<(), NetworkError> {
             let status = Command::new("gio")
-                .args(["mount", "-u", &share.smb_uri()])
+                .args(["mount", "-u", &gio_uri(target)])
                 .stdin(Stdio::null())
                 .status()
                 .map_err(|e| NetworkError::Io(e.to_string()))?;
@@ -505,15 +875,15 @@ mod platform {
 
         fn load_credentials(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
         ) -> Result<Option<(String, String)>, NetworkError> {
             let out = Command::new("secret-tool")
                 .args([
                     "lookup",
                     "service",
-                    "cajonera-smb",
+                    secret_service_name(target),
                     "target",
-                    &share.credential_target(),
+                    &target.credential_target(),
                 ])
                 .stdin(Stdio::null())
                 .output()
@@ -536,19 +906,23 @@ mod platform {
 
         fn store_credentials(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
             username: &str,
             password: &str,
         ) -> Result<(), NetworkError> {
-            let label = format!("Cajonera SMB {}", share.key());
+            let label = format!(
+                "Cajonera {} {}",
+                target.protocol().display_name(),
+                target.key()
+            );
             let mut child = Command::new("secret-tool")
                 .args([
                     "store",
                     &format!("--label={label}"),
                     "service",
-                    "cajonera-smb",
+                    secret_service_name(target),
                     "target",
-                    &share.credential_target(),
+                    &target.credential_target(),
                 ])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -574,14 +948,14 @@ mod platform {
             }
         }
 
-        fn delete_credentials(&self, share: &SmbShare) -> Result<(), NetworkError> {
+        fn delete_credentials(&self, target: &NetworkTarget) -> Result<(), NetworkError> {
             let _ = Command::new("secret-tool")
                 .args([
                     "clear",
                     "service",
-                    "cajonera-smb",
+                    secret_service_name(target),
                     "target",
-                    &share.credential_target(),
+                    &target.credential_target(),
                 ])
                 .stdin(Stdio::null())
                 .status();
@@ -632,7 +1006,7 @@ mod platform {
     impl NetworkBackend for NativeNetworkBackend {
         fn connect(
             &self,
-            _share: &SmbShare,
+            _target: &NetworkTarget,
             _credentials: Option<&Credentials>,
             _cancel: &AtomicBool,
         ) -> Result<ConnectionOutcome, NetworkError> {
@@ -641,7 +1015,11 @@ mod platform {
             ))
         }
 
-        fn disconnect(&self, _share: &SmbShare, _mount_path: &Path) -> Result<(), NetworkError> {
+        fn disconnect(
+            &self,
+            _target: &NetworkTarget,
+            _mount_path: &Path,
+        ) -> Result<(), NetworkError> {
             Err(NetworkError::BackendUnavailable(
                 "unsupported platform".to_owned(),
             ))
@@ -649,14 +1027,14 @@ mod platform {
 
         fn load_credentials(
             &self,
-            _share: &SmbShare,
+            _target: &NetworkTarget,
         ) -> Result<Option<(String, String)>, NetworkError> {
             Ok(None)
         }
 
         fn store_credentials(
             &self,
-            _share: &SmbShare,
+            _target: &NetworkTarget,
             _username: &str,
             _password: &str,
         ) -> Result<(), NetworkError> {
@@ -665,7 +1043,7 @@ mod platform {
             ))
         }
 
-        fn delete_credentials(&self, _share: &SmbShare) -> Result<(), NetworkError> {
+        fn delete_credentials(&self, _target: &NetworkTarget) -> Result<(), NetworkError> {
             Ok(())
         }
     }
@@ -716,13 +1094,20 @@ pub fn parse_avahi_browse_output(stdout: &str) -> Vec<DiscoveredDevice> {
 /// Current schema version for `network_connections.toml`.
 pub const SAVED_CONNECTIONS_VERSION: u32 = 1;
 
-/// A saved SMB connection definition. Never stores passwords or secrets.
+/// A saved network connection definition (SMB or WebDAV). Never stores passwords or secrets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedConnection {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub protocol: NetworkProtocol,
     pub server: String,
+    #[serde(default)]
     pub share: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub tls: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     #[serde(default)]
@@ -730,9 +1115,65 @@ pub struct SavedConnection {
 }
 
 impl SavedConnection {
-    /// Validate and convert to an [`SmbShare`].
+    /// Validate and convert to a [`NetworkTarget`].
+    pub fn to_target(&self) -> Option<NetworkTarget> {
+        match self.protocol {
+            NetworkProtocol::Smb => {
+                SmbShare::from_parts(&self.server, &self.share).map(NetworkTarget::Smb)
+            }
+            NetworkProtocol::WebDav => {
+                WebDavShare::from_parts(self.tls, &self.server, self.port, &self.share)
+                    .map(NetworkTarget::WebDav)
+            }
+        }
+    }
+
+    /// Validate and convert to an [`SmbShare`] if this is an SMB connection.
     pub fn to_share(&self) -> Option<SmbShare> {
-        SmbShare::from_parts(&self.server, &self.share)
+        match self.to_target()? {
+            NetworkTarget::Smb(share) => Some(share),
+            NetworkTarget::WebDav(_) => None,
+        }
+    }
+
+    /// Build a new saved connection from a validated [`NetworkTarget`].
+    pub fn from_target(
+        target: &NetworkTarget,
+        label: Option<String>,
+        username: Option<String>,
+        remember_credentials: bool,
+    ) -> Self {
+        let clean_label = label
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| target.default_label());
+        let clean_user = username
+            .map(|u| u.trim().to_owned())
+            .filter(|u| !u.is_empty());
+        match target {
+            NetworkTarget::Smb(share) => Self {
+                id: share.key(),
+                label: clean_label,
+                protocol: NetworkProtocol::Smb,
+                server: share.server().to_owned(),
+                share: share.share().to_owned(),
+                port: None,
+                tls: false,
+                username: clean_user,
+                remember_credentials,
+            },
+            NetworkTarget::WebDav(dav) => Self {
+                id: dav.key(),
+                label: clean_label,
+                protocol: NetworkProtocol::WebDav,
+                server: dav.host().to_owned(),
+                share: dav.path().to_owned(),
+                port: dav.port(),
+                tls: dav.tls(),
+                username: clean_user,
+                remember_credentials,
+            },
+        }
     }
 
     /// Build a new saved connection from a validated [`SmbShare`].
@@ -742,19 +1183,100 @@ impl SavedConnection {
         username: Option<String>,
         remember_credentials: bool,
     ) -> Self {
-        let clean_label = label
-            .map(|l| l.trim().to_owned())
-            .filter(|l| !l.is_empty())
-            .unwrap_or_else(|| format!("{} ({})", share.share(), share.server()));
-        Self {
-            id: share.key(),
-            label: clean_label,
-            server: share.server().to_owned(),
-            share: share.share().to_owned(),
-            username: username
-                .map(|u| u.trim().to_owned())
-                .filter(|u| !u.is_empty()),
+        Self::from_target(
+            &NetworkTarget::Smb(share.clone()),
+            label,
+            username,
             remember_credentials,
+        )
+    }
+
+    /// Human-readable address for list rows.
+    pub fn display_address(&self) -> String {
+        self.to_target()
+            .map(|t| t.display_address())
+            .unwrap_or_else(|| format!("\\\\{}\\{}", self.server, self.share))
+    }
+
+    /// Whether `mount_path` corresponds to this saved connection's OS mount point.
+    pub fn matches_mount_path(&self, mount_path: &Path) -> bool {
+        let Some(target) = self.to_target() else {
+            return false;
+        };
+        #[cfg(windows)]
+        {
+            let expected = match target {
+                NetworkTarget::Smb(s) => s.unc_path(),
+                NetworkTarget::WebDav(d) => d.windows_unc(),
+            };
+            let a = expected.trim_end_matches(['\\', '/']);
+            let b = mount_path.to_string_lossy();
+            a.eq_ignore_ascii_case(b.trim_end_matches(['\\', '/']))
+        }
+        #[cfg(not(windows))]
+        {
+            matches_gvfs_mount_path(&target, mount_path)
+        }
+    }
+}
+
+/// Match a path under a Linux GVfs FUSE mount directory (e.g.
+/// `smb-share:server=nas,share=media` or `dav:host=webdav.yandex.ru,ssl=true`) against a
+/// [`NetworkTarget`].
+///
+/// GVfs mounts the topmost WebDAV collection it can read, so the target may be a folder
+/// below the mount directory: its path is the mount's `prefix` plus the folders after it.
+#[cfg(any(not(windows), test))]
+fn matches_gvfs_mount_path(target: &NetworkTarget, mount_path: &Path) -> bool {
+    let mut components = mount_path.iter().map(|part| part.to_str());
+    let Some((scheme, rest)) = components.by_ref().flatten().find_map(|name| {
+        name.split_once(':')
+            .filter(|(scheme, _)| matches!(*scheme, "smb-share" | "dav"))
+    }) else {
+        return false;
+    };
+    let Some(below) = components.collect::<Option<Vec<_>>>() else {
+        return false;
+    };
+    let params: std::collections::BTreeMap<&str, &str> = rest
+        .split(',')
+        .filter_map(|pair| pair.split_once('='))
+        .collect();
+    match target {
+        NetworkTarget::Smb(smb) => {
+            scheme == "smb-share"
+                && below.is_empty()
+                && params
+                    .get("server")
+                    .is_some_and(|s| s.eq_ignore_ascii_case(smb.server()))
+                && params
+                    .get("share")
+                    .is_some_and(|s| s.eq_ignore_ascii_case(smb.share()))
+        }
+        NetworkTarget::WebDav(dav) => {
+            if scheme != "dav" {
+                return false;
+            }
+            let host_ok = params
+                .get("host")
+                .is_some_and(|h| h.eq_ignore_ascii_case(dav.host()));
+            let ssl_ok = params
+                .get("ssl")
+                .is_some_and(|s| s.eq_ignore_ascii_case("true"))
+                == dav.tls();
+            let port_ok = match dav.port() {
+                Some(port) => params.get("port").and_then(|p| p.parse::<u16>().ok()) == Some(port),
+                None => !params.contains_key("port"),
+            };
+            let prefix = params.get("prefix").map_or_else(String::new, |prefix| {
+                decode_share(prefix).unwrap_or_else(|| (*prefix).to_owned())
+            });
+            let path_ok = prefix
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .chain(below)
+                .eq(dav.path().split('/').filter(|part| !part.is_empty()));
+            host_ok && ssl_ok && port_ok && path_ok
         }
     }
 }
@@ -791,7 +1313,7 @@ impl SavedConnectionsStore {
             Ok(parsed) if parsed.version <= SAVED_CONNECTIONS_VERSION => parsed
                 .connections
                 .into_iter()
-                .filter(|c| c.to_share().is_some())
+                .filter(|c| c.to_target().is_some())
                 .collect(),
             _ => {
                 let mut bak = self.path.clone().into_os_string();
@@ -861,19 +1383,23 @@ mod tests {
     impl NetworkBackend for FakeBackend {
         fn connect(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
             credentials: Option<&Credentials>,
             cancel: &AtomicBool,
         ) -> Result<ConnectionOutcome, NetworkError> {
             if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(NetworkError::Cancelled);
             }
-            let key = share.key();
+            let key = target.key();
+            let mount_path = match target {
+                NetworkTarget::Smb(s) => PathBuf::from(s.unc_path()),
+                NetworkTarget::WebDav(d) => PathBuf::from(d.windows_unc()),
+            };
             let mut list = self.connected.lock().unwrap();
             if list.contains(&key) {
                 return Ok(ConnectionOutcome {
-                    share: share.clone(),
-                    mount_path: PathBuf::from(share.unc_path()),
+                    target: target.clone(),
+                    mount_path,
                     owned: false,
                 });
             }
@@ -884,48 +1410,52 @@ mod tests {
             }
             list.push(key);
             Ok(ConnectionOutcome {
-                share: share.clone(),
-                mount_path: PathBuf::from(share.unc_path()),
+                target: target.clone(),
+                mount_path,
                 owned: true,
             })
         }
 
-        fn disconnect(&self, share: &SmbShare, _mount_path: &Path) -> Result<(), NetworkError> {
-            let key = share.key();
+        fn disconnect(
+            &self,
+            target: &NetworkTarget,
+            _mount_path: &Path,
+        ) -> Result<(), NetworkError> {
+            let key = target.key();
             self.connected.lock().unwrap().retain(|k| k != &key);
             Ok(())
         }
 
         fn load_credentials(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
         ) -> Result<Option<(String, String)>, NetworkError> {
             Ok(self
                 .creds
                 .lock()
                 .unwrap()
-                .get(&share.credential_target())
+                .get(&target.credential_target())
                 .cloned())
         }
 
         fn store_credentials(
             &self,
-            share: &SmbShare,
+            target: &NetworkTarget,
             username: &str,
             password: &str,
         ) -> Result<(), NetworkError> {
             self.creds.lock().unwrap().insert(
-                share.credential_target(),
+                target.credential_target(),
                 (username.to_owned(), password.to_owned()),
             );
             Ok(())
         }
 
-        fn delete_credentials(&self, share: &SmbShare) -> Result<(), NetworkError> {
+        fn delete_credentials(&self, target: &NetworkTarget) -> Result<(), NetworkError> {
             self.creds
                 .lock()
                 .unwrap()
-                .remove(&share.credential_target());
+                .remove(&target.credential_target());
             Ok(())
         }
     }
@@ -1019,25 +1549,186 @@ mod tests {
     #[test]
     fn fake_backend_respects_preexisting_connections_and_cancellation() {
         let backend = FakeBackend::new();
-        let share = SmbShare::parse(r"\\nas.local\Public").unwrap();
+        let target = NetworkTarget::parse(r"\\nas.local\Public").unwrap();
         let cancel = AtomicBool::new(false);
 
-        let first = backend.connect(&share, None, &cancel).unwrap();
+        let first = backend.connect(&target, None, &cancel).unwrap();
         assert!(first.owned);
 
         // Second connect sees it as already connected -> owned = false
-        let second = backend.connect(&share, None, &cancel).unwrap();
+        let second = backend.connect(&target, None, &cancel).unwrap();
         assert!(!second.owned);
 
         // Disconnect removes it
-        backend.disconnect(&share, &first.mount_path).unwrap();
+        backend.disconnect(&target, &first.mount_path).unwrap();
 
         // Cancelled connect returns Cancelled
         let cancelled = AtomicBool::new(true);
         assert_eq!(
-            backend.connect(&share, None, &cancelled),
+            backend.connect(&target, None, &cancelled),
             Err(NetworkError::Cancelled)
         );
+    }
+
+    #[test]
+    fn webdav_parses_urls_and_formats_platform_paths() {
+        let https = WebDavShare::parse("https://cloud.example.com/remote.php/dav/files/alice/")
+            .expect("valid https webdav");
+        assert!(https.tls());
+        assert_eq!(https.host(), "cloud.example.com");
+        assert_eq!(https.port(), None);
+        assert_eq!(https.path(), "remote.php/dav/files/alice");
+        assert_eq!(
+            https.http_url(),
+            "https://cloud.example.com/remote.php/dav/files/alice"
+        );
+        assert_eq!(
+            https.dav_uri(),
+            "davs://cloud.example.com/remote.php/dav/files/alice"
+        );
+        assert_eq!(
+            https.windows_unc(),
+            r"\\cloud.example.com@SSL\DavWWWRoot\remote.php\dav\files\alice"
+        );
+
+        // Default port 443 normalizes away, matching davs://
+        let davs_default =
+            WebDavShare::parse("DAVS://cloud.example.com:443/remote.php/dav/files/alice").unwrap();
+        assert_eq!(https, davs_default);
+
+        // Custom port + percent-encoded space
+        let custom = WebDavShare::parse("http://nas.local:8080/My%20Files/").unwrap();
+        assert!(!custom.tls());
+        assert_eq!(custom.port(), Some(8080));
+        assert_eq!(custom.path(), "My Files");
+        assert_eq!(custom.http_url(), "http://nas.local:8080/My%20Files");
+        assert_eq!(custom.dav_uri(), "dav://nas.local:8080/My%20Files");
+        assert_eq!(
+            custom.windows_unc(),
+            r"\\nas.local@8080\DavWWWRoot\My Files"
+        );
+
+        // Root path
+        let root = WebDavShare::parse("https://webdav.example.com:8443/").unwrap();
+        assert_eq!(root.path(), "");
+        assert_eq!(root.http_url(), "https://webdav.example.com:8443");
+        assert_eq!(
+            root.windows_unc(),
+            r"\\webdav.example.com@SSL@8443\DavWWWRoot"
+        );
+    }
+
+    #[test]
+    fn webdav_rejects_credentials_traversal_and_invalid_urls() {
+        for value in [
+            "https://user:pass@cloud.example.com/dav",
+            "https://cloud.example.com/dav?token=1",
+            "https://cloud.example.com/dav#frag",
+            "https://cloud.example.com/../etc",
+            "https://cloud.example.com/dav/%2e%2e/secret",
+            "https://cloud.example.com:0/dav",
+            "https://cloud.example.com:99999/dav",
+            "https://cloud.example.com:/dav",
+            "https:///dav",
+            "https://cloud.example.com\\dav",
+            "ftp://cloud.example.com/dav",
+        ] {
+            assert!(WebDavShare::parse(value).is_none(), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn saved_connections_support_webdav_and_legacy_smb_v1() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SavedConnectionsStore::new(dir.path().join("network_connections.toml"));
+
+        // Legacy v1 SMB entry without `protocol`, `port`, or `tls` fields.
+        std::fs::write(
+            store.path(),
+            r#"
+version = 1
+
+[[connections]]
+id = "nas.local/media"
+label = "Home NAS"
+server = "nas.local"
+share = "Media"
+username = "alice"
+remember_credentials = true
+"#,
+        )
+        .unwrap();
+
+        let loaded = store.load();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].protocol, NetworkProtocol::Smb);
+        assert!(matches!(loaded[0].to_target(), Some(NetworkTarget::Smb(_))));
+
+        // Add a WebDAV connection alongside it.
+        let dav = NetworkTarget::parse("https://cloud.example.com:8443/dav/docs").unwrap();
+        let dav_conn = SavedConnection::from_target(
+            &dav,
+            Some("Nextcloud".to_owned()),
+            Some("bob".to_owned()),
+            true,
+        );
+        let list = store.upsert(dav_conn.clone()).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1], dav_conn);
+        assert_eq!(list[1].protocol, NetworkProtocol::WebDav);
+        assert_eq!(list[1].to_target(), Some(dav));
+    }
+
+    #[test]
+    fn gvfs_mount_path_matches_smb_and_webdav_targets() {
+        let smb = NetworkTarget::parse("smb://nas.local/Media").unwrap();
+        assert!(matches_gvfs_mount_path(
+            &smb,
+            Path::new("/run/user/1000/gvfs/smb-share:server=nas.local,share=media")
+        ));
+        assert!(!matches_gvfs_mount_path(
+            &smb,
+            Path::new("/run/user/1000/gvfs/smb-share:server=nas.local,share=other")
+        ));
+
+        let dav = NetworkTarget::parse("https://webdav.yandex.ru").unwrap();
+        assert!(matches_gvfs_mount_path(
+            &dav,
+            Path::new("/run/user/1000/gvfs/dav:host=webdav.yandex.ru,ssl=true")
+        ));
+        assert!(!matches_gvfs_mount_path(
+            &dav,
+            Path::new("/run/user/1000/gvfs/dav:host=webdav.yandex.ru,ssl=false")
+        ));
+
+        let dav_sub =
+            NetworkTarget::parse("https://cloud.example.com:8443/remote.php/dav/files/alice")
+                .unwrap();
+        assert!(matches_gvfs_mount_path(
+            &dav_sub,
+            Path::new(
+                "/run/user/1000/gvfs/dav:host=cloud.example.com,port=8443,ssl=true,prefix=%2Fremote.php%2Fdav%2Ffiles%2Falice"
+            )
+        ));
+
+        // GVfs mounted a parent collection: only the saved folder itself matches.
+        let parent = Path::new(
+            "/run/user/1000/gvfs/dav:host=cloud.example.com,port=8443,ssl=true,prefix=%2Fremote.php%2Fdav",
+        );
+        assert!(matches_gvfs_mount_path(
+            &dav_sub,
+            &parent.join("files/alice")
+        ));
+        assert!(!matches_gvfs_mount_path(&dav_sub, parent));
+        assert!(!matches_gvfs_mount_path(&dav_sub, &parent.join("files")));
+        assert!(!matches_gvfs_mount_path(
+            &dav_sub,
+            &parent.join("files/alice/docs")
+        ));
+        assert!(!matches_gvfs_mount_path(
+            &smb,
+            Path::new("/run/user/1000/gvfs/smb-share:server=nas.local,share=media/photos")
+        ));
     }
 
     #[test]
