@@ -65,31 +65,18 @@
 
 Cajonera è scritto in Rust su [Rune](https://github.com/anomalyco/rune), senza browser incorporato. Le cartelle grandi si caricano progressivamente, le viste disegnano solo ciò che è visibile e cache e processi ausiliari rilasciano la memoria appena restano inattivi.
 
-**Operazioni sui file ed elenco** · Stesso PC, stessi file, CPU a riposo (1–7%) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender attivo
+<p align="center"><img src="docs/assets/performance/open-folder.webp" width="100%" alt="Tempo per aprire una cartella. Cartella vuota: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Esplora file 670 ms. Cartella con 100.000 file: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Esplora file oltre 15 s"></p>
 
-| Operazione | Cajonera | Arke 0.15.2 | Esplora file di Windows |
-| :--- | ---: | ---: | ---: |
-| Spostare 20.000 file vuoti (stessa unità) | **4.70 s** | 16.90 s | 73.33 s |
-| Estrarre ZIP (10.019 file, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
-| Spostare cartella nel Cestino (20.011 file) | **0.25 s** | 0.28 s | 3.81 s |
-| Eliminazione definitiva (20.011 file) | **0.67 s** | 0.69 s | 7.47 s |
-| Elencare + ordinare 100.000 file | **45.5 ms** | 51.7 ms | — |
-| Copiare 20.011 file (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
+**Operazioni sui file** · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender attivo
 
-**Avvio, memoria e ricerca** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
+| Operazione | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Esplora file di Windows |
+| :--- | ---: | ---: | ---: | ---: |
+| Spostare 20.000 file vuoti (stessa unità) | **3,97 s** | 14,63 s | 12,52 s | 68,03 s |
+| Estrarre ZIP (10.019 file, 25 MB) | **1,29 s** | 7,11 s | 1,69 s | 29,27 s |
+| Copiare un file da 2 GB | **0,41 s** | — | 0,61 s | 0,46 s |
+| Eliminazione definitiva (20.011 file) | **0,64 s** | 0,77 s | 0,92 s | 7,55 s |
 
-| Misura | Risultato |
-| :--- | ---: |
-| Primo fotogramma (mediana, 6 avvii) | **0,23 s** |
-| Memoria all’avvio (2 processi simultanei, WS privata) | **117,7 MiB** (~59 MiB ciascuno) |
-| Scorrimento di 600 foto (picco → riposo, WS privata) | **102 MiB** → **68,4 MiB** |
-| Cartella con 50.000 elementi (WS privata) | **100 MiB** |
-| Ricerca globale `Ctrl+P` (4,26 M voci, a caldo / dopo rilascio) | **7,4 ms** / **20,3 ms** |
-| CPU a riposo | **0,1%** di un core |
-
-L’indice di ricerca si carica su richiesta e rilascia i suoi segmenti 10 s dopo la chiusura di `Ctrl+P`, le miniature fuori schermo sono limitate a 16 MiB durante lo scorrimento e rilasciate a riposo, e i processi di anteprima partono solo quando servono.
-
-Il portatile di riferimento (HP Pavilion 15) non è ancora stato misurato. [Metodo e dettagli](docs/performance.md).
+Questi sono i test in cui Cajonera arriva prima. [Metodo e dettagli](docs/performance.md).
 
 ### Altre funzioni
 

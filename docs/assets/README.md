@@ -64,3 +64,16 @@ linked from the top of each README, edited from the same recordings with a
 camera, keycaps and labels, and the `.webp` next to each one is its silent
 preview. In the video, the NAS, phone and operating system scenes are
 illustrations, not recordings.
+
+## `performance/`
+
+Charts for the performance section of the READMEs: `open-folder.webp` in English
+(used by every README except the Spanish one) and `open-folder-es.webp` in
+Spanish. 2400 × 1200 px, lossless WebP with transparent corners, rendered from
+HTML with the app's colors and Inter. The figures and their limits are in
+[`docs/performance.md`](../performance.md). SHA-256:
+
+- `open-folder.webp`:
+  `8d0b2265ed8817a8e4be113ee556075054ac16f488c48e6e423b5ff29326529d`
+- `open-folder-es.webp`:
+  `0e1c1227a6eeca3097fe939779b2d4996d148e8e3dfaf4b2a0fc15d447ca5026`

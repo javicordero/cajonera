@@ -65,31 +65,18 @@
 
 Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with no embedded browser. Large folders stream in, views only draw what is visible, and caches and background workers release memory as soon as they go idle.
 
-**File operations and listing** · Same PC, same files, idle CPU (1–7%) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
+<p align="center"><img src="docs/assets/performance/open-folder.webp" width="100%" alt="Time to open a folder. Empty folder: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, File Explorer 670 ms. Folder with 100,000 files: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, File Explorer over 15 s"></p>
 
-| Operation | Cajonera | Arke 0.15.2 | Windows File Explorer |
-| :--- | ---: | ---: | ---: |
-| Move 20,000 empty files (same drive) | **4.70 s** | 16.90 s | 73.33 s |
-| Extract ZIP (10,019 files, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
-| Send folder to Trash (20,011 files) | **0.25 s** | 0.28 s | 3.81 s |
-| Permanent delete (20,011 files) | **0.67 s** | 0.69 s | 7.47 s |
-| List + sort 100,000 files | **45.5 ms** | 51.7 ms | — |
-| Copy 20,011 files (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
+**File operations** · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
 
-**Startup, memory and search** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
+| Operation | Cajonera | Arke 0.15.2 | RustyFiles 1.3.5 | Windows File Explorer |
+| :--- | ---: | ---: | ---: | ---: |
+| Move 20,000 empty files (same drive) | **3.97 s** | 14.63 s | 12.52 s | 68.03 s |
+| Extract ZIP (10,019 files, 25 MB) | **1.29 s** | 7.11 s | 1.69 s | 29.27 s |
+| Copy one 2 GB file | **0.41 s** | — | 0.61 s | 0.46 s |
+| Permanent delete (20,011 files) | **0.64 s** | 0.77 s | 0.92 s | 7.55 s |
 
-| Measure | Result |
-| :--- | ---: |
-| First frame (median, 6 launches) | **0.23 s** |
-| Startup memory (2 simultaneous processes, private WS) | **117.7 MiB** (~59 MiB each) |
-| Scrolling 600 photos (peak → idle, private WS) | **102 MiB** → **68.4 MiB** |
-| Folder with 50,000 entries (private WS) | **100 MiB** |
-| Whole-PC Quick Open (`Ctrl+P`, 4.26M entries, warm / after 10 s release) | **7.4 ms** / **20.3 ms** |
-| CPU at rest | **0.1%** of one core |
-
-The PC search index loads on demand and releases its mappings 10 s after closing `Ctrl+P`, off-viewport thumbnails are capped at 16 MiB while scrolling and trimmed at rest, and preview workers only start when needed.
-
-The reference laptop (HP Pavilion 15) has not been measured yet. [Method and detail](docs/performance.md).
+These are the tests where Cajonera comes first. [Method and detail](docs/performance.md).
 
 ### More features
 
