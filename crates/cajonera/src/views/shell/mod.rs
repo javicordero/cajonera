@@ -6620,6 +6620,30 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_asked_in_another_column_waits_for_its_entry() {
+        on_big_stack(|| {
+            let tree = TempTree::new("columns-menu-late");
+            let (mut rt, one) = columns_runtime(&tree);
+            let file = one.join("a.txt");
+            rt.update(|s, tx| {
+                let pane = s.active_pane_id().unwrap();
+                s.reveal_in_columns(pane, &file, false, Some((300.0, 200.0)), tx);
+                // The listing is complete, but its rows have not arrived yet.
+                let files = s.files.get_mut(&pane).unwrap();
+                let rows = files.entries().to_vec();
+                files.set_entries(Vec::new());
+                files.files_mut().selection.select_only(&file);
+                crate::columns::poll(s, tx);
+                assert!(s.shell.overlays.menu.is_none());
+                let files = s.files.get_mut(&pane).unwrap();
+                files.set_entries(rows);
+                crate::columns::poll(s, tx);
+                assert!(s.shell.overlays.menu.is_some());
+            });
+        });
+    }
+
+    #[test]
     fn columns_draw_in_a_pane_without_the_keyboard_and_take_it_on_click() {
         on_big_stack(|| {
             let tree = TempTree::new("columns-inactive");
