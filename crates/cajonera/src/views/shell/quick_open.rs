@@ -996,7 +996,6 @@ fn global_hit_entry(hit: &GlobalHit) -> FileEntry {
     FileEntry {
         id: 0,
         path: hit.path.clone(),
-        name: hit.name.clone(),
         kind: hit.kind,
         hidden: hit.name.to_string_lossy().starts_with('.'),
         readonly: false,

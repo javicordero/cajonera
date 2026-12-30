@@ -105,7 +105,7 @@ struct CachedRow {
 impl CachedRow {
     fn matches(&self, entry: &FileEntry, locale: Locale, today: Date) -> bool {
         self.kind == entry.kind
-            && self.name == entry.name
+            && self.name == entry.name()
             && self.size == entry.size
             && self.modified == entry.modified
             && self.mime.as_deref() == entry.mime.as_ref().map(|m| m.mime.as_str())
@@ -244,7 +244,7 @@ impl DetailsState {
             entry.path.clone(),
             CachedRow {
                 kind: entry.kind,
-                name: entry.name.clone(),
+                name: entry.name().to_os_string(),
                 size: entry.size,
                 modified: entry.modified,
                 mime: entry.mime.as_ref().map(|m| m.mime.clone()),
@@ -643,13 +643,11 @@ fn cell_el<S: FilesHost>(
 mod tests {
     use super::*;
     use cajonera_core::MetaState;
-    use std::ffi::OsString;
 
     fn entry(id: u32, dir: bool) -> FileEntry {
         FileEntry {
             id,
             path: PathBuf::from(format!("/tmp/f{id}")),
-            name: OsString::from(format!("f{id}")),
             kind: if dir { EntryKind::Dir } else { EntryKind::File },
             hidden: false,
             readonly: false,

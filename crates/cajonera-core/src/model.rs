@@ -4,7 +4,6 @@
 //! state that both sides exchange.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
@@ -178,8 +177,6 @@ pub struct MimeInfo {
 pub struct FileEntry {
     pub id: EntryId,
     pub path: PathBuf,
-    /// Never lossy: display goes through display_name().
-    pub name: OsString,
     pub kind: EntryKind,
     pub hidden: bool,
     pub readonly: bool,
@@ -195,13 +192,22 @@ pub struct FileEntry {
 const _: () = {
     assert!(std::mem::size_of::<SharedStr>() == 8);
     assert!(std::mem::size_of::<Option<MimeInfo>>() <= 16);
-    assert!(std::mem::size_of::<FileEntry>() <= 128);
+    assert!(std::mem::size_of::<FileEntry>() <= 104);
 };
 
 impl FileEntry {
+    /// Never lossy: derived directly from `self.path` with zero extra heap allocation.
+    #[inline]
+    pub fn name(&self) -> &std::ffi::OsStr {
+        self.path
+            .file_name()
+            .unwrap_or_else(|| self.path.as_os_str())
+    }
+
     /// User-facing name: invalid UTF-8 is replaced for display only, never for IO.
+    #[inline]
     pub fn display_name(&self) -> std::borrow::Cow<'_, str> {
-        self.name.to_string_lossy()
+        self.name().to_string_lossy()
     }
 }
 

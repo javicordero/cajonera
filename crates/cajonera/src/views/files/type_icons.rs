@@ -100,7 +100,7 @@ impl TypeIcon {
         }
         let mime = entry.mime.as_ref().map(|info| info.mime.as_str());
         // `.env` has no extension, and `.env.local` a meaningless one.
-        let name = entry.name.to_string_lossy();
+        let name = entry.name().to_string_lossy();
         if name == ".env" || name.starts_with(".env.") {
             return Self::Code;
         }
@@ -534,7 +534,6 @@ mod tests {
         FileEntry {
             id: 0,
             path: PathBuf::from(format!("/tmp/{name}")),
-            name: name.into(),
             kind: EntryKind::File,
             hidden: false,
             readonly: false,

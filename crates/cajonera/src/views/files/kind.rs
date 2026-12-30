@@ -403,7 +403,6 @@ mod tests {
         FileEntry {
             id: 0,
             path: PathBuf::from(format!("/tmp/{name}")),
-            name: name.into(),
             kind: EntryKind::File,
             hidden: false,
             readonly: false,

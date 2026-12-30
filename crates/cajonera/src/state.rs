@@ -2424,8 +2424,8 @@ impl AppState {
                 (None, None) => std::cmp::Ordering::Equal,
             };
             by_size.then_with(|| {
-                let na = entries[a].name.to_string_lossy().to_lowercase();
-                let nb = entries[b].name.to_string_lossy().to_lowercase();
+                let na = entries[a].name().to_string_lossy().to_lowercase();
+                let nb = entries[b].name().to_string_lossy().to_lowercase();
                 na.cmp(&nb)
             })
         });
@@ -5196,7 +5196,6 @@ mod tests {
         FileEntry {
             readonly: false,
             id,
-            name: path.file_name().unwrap_or_default().to_os_string(),
             path,
             kind: cajonera_core::EntryKind::File,
             hidden: false,

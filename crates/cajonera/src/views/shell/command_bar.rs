@@ -841,7 +841,6 @@ mod tests {
         FileEntry {
             readonly: false,
             id,
-            name: name.into(),
             path: PathBuf::from(format!("/tmp/{name}")),
             kind,
             hidden: false,

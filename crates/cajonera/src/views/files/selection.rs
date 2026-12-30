@@ -468,7 +468,6 @@ mod tests {
         FileEntry {
             id: i,
             path: PathBuf::from(format!("/tmp/f{i}")),
-            name: format!("f{i}").into(),
             kind: if i.is_multiple_of(2) {
                 EntryKind::Dir
             } else {

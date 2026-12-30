@@ -1761,7 +1761,6 @@ mod tests {
             readonly: false,
             id,
             path: PathBuf::from(name),
-            name: name.into(),
             kind: EntryKind::File,
             hidden: false,
             size: None,
@@ -1815,7 +1814,7 @@ mod tests {
             }
         ));
         assert_eq!(state.files_pane().unwrap().entries().len(), 1);
-        assert_eq!(state.files_pane().unwrap().entries()[0].name, "fresh.txt");
+        assert_eq!(state.files_pane().unwrap().entries()[0].name(), "fresh.txt");
     }
 
     #[test]
@@ -1874,7 +1873,7 @@ mod tests {
             .unwrap()
             .entries()
             .iter()
-            .map(|row| row.name.to_str().unwrap())
+            .map(|row| row.name().to_str().unwrap())
             .collect();
         assert_eq!(names, ["a.txt", "b.txt"]);
     }
@@ -1993,7 +1992,7 @@ mod tests {
             .unwrap()
             .entries()
             .iter()
-            .map(|row| row.name.to_str().unwrap())
+            .map(|row| row.name().to_str().unwrap())
             .collect();
         assert!(names.contains(&"alpha.txt"), "rows: {names:?}");
         assert!(names.contains(&"beta.txt"), "rows: {names:?}");
@@ -2178,7 +2177,7 @@ mod tests {
                 .unwrap()
                 .entries()
                 .iter()
-                .map(|entry| entry.name.to_string_lossy().into_owned())
+                .map(|entry| entry.name().to_string_lossy().into_owned())
                 .collect()
         };
 
@@ -2396,7 +2395,6 @@ mod tests {
             readonly: false,
             id: 0,
             path: img,
-            name: "photo.png".into(),
             kind: EntryKind::File,
             hidden: false,
             size: None,

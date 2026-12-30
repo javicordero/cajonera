@@ -683,7 +683,6 @@ mod tests {
         let entry = FileEntry {
             id: 0,
             path: at(&["a", "b"]),
-            name: "b".into(),
             kind: cajonera_core::EntryKind::Dir,
             hidden: false,
             readonly: false,

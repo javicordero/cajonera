@@ -376,7 +376,6 @@ pub fn build_virtual_dir(
         result.push(FileEntry {
             id: next_id,
             path: virtual_path,
-            name,
             kind: rec.kind,
             hidden,
             readonly: true,

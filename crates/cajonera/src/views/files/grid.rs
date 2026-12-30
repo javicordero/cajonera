@@ -1699,7 +1699,6 @@ mod tests {
         FileEntry {
             id: i,
             path: PathBuf::from(format!("/tmp/f{i}")),
-            name: format!("f{i}").into(),
             kind: if dir { EntryKind::Dir } else { EntryKind::File },
             hidden: false,
             readonly: false,
@@ -1985,7 +1984,6 @@ mod tests {
         FileEntry {
             id: i,
             path: PathBuf::from(format!("/tmp/{name}")),
-            name: name.into(),
             kind: EntryKind::File,
             hidden: false,
             readonly: false,
@@ -2147,7 +2145,6 @@ mod tests {
                     FileEntry {
                         id: 1,
                         path: photos.clone(),
-                        name: "Photos".into(),
                         kind: EntryKind::Dir,
                         hidden: false,
                         readonly: false,
@@ -2160,7 +2157,6 @@ mod tests {
                     FileEntry {
                         id: 2,
                         path: custom.clone(),
-                        name: "Custom".into(),
                         kind: EntryKind::Dir,
                         hidden: false,
                         readonly: false,

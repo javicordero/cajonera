@@ -1241,7 +1241,6 @@ mod tests {
     fn make_entry(id: u32, path: PathBuf, kind: EntryKind) -> FileEntry {
         FileEntry {
             id,
-            name: path.file_name().unwrap().to_os_string(),
             path,
             kind,
             size: Some(128),

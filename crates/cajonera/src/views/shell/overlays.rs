@@ -1536,7 +1536,6 @@ pub(crate) fn hit_entry(hit: &cajonera_core::SearchHit) -> cajonera_core::FileEn
         readonly: hit.metadata.as_ref().is_some_and(|m| m.readonly),
         id: 0,
         path: hit.path.clone(),
-        name: hit.name.clone(),
         kind: hit.kind,
         hidden: hit.hidden,
         size: hit.metadata.as_ref().and_then(|m| m.size),

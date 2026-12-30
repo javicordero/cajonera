@@ -251,7 +251,7 @@ fn tile(s: &AppState, index: usize, appearance: theme::Appearance) -> El {
         return el().size(TILE_W, TILE_H);
     };
     let path = &item.entry.path;
-    let name = item.entry.name.to_string_lossy().into_owned();
+    let name = item.entry.name().to_string_lossy().into_owned();
     let ink = if item.missing {
         p.text_muted
     } else {

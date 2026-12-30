@@ -147,7 +147,6 @@ pub fn stream_directory(
             let entry = FileEntry {
                 id: next_id,
                 path: entry_path,
-                name,
                 kind,
                 hidden,
                 readonly: false,
@@ -359,7 +358,6 @@ fn stream_directory_windows(
                             cur_entries.push(FileEntry {
                                 id,
                                 path: entry_path,
-                                name,
                                 kind,
                                 hidden,
                                 readonly,
@@ -512,7 +510,6 @@ fn stream_directory_windows(
         batch.push(FileEntry {
             id,
             path: entry_path,
-            name: raw.name,
             kind,
             hidden,
             readonly: false,
@@ -629,7 +626,7 @@ mod tests {
         let mut names = Vec::new();
         for event in events {
             if let ListingEvent::Entries(batch) = event {
-                names.extend(batch.iter().map(|entry| entry.name.clone()));
+                names.extend(batch.iter().map(|entry| entry.name().to_os_string()));
             }
         }
         names

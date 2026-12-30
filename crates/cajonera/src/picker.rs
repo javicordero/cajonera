@@ -1003,7 +1003,6 @@ mod tests {
             entries.push(FileEntry {
                 id: id as u32,
                 path: root.join(name),
-                name: name.into(),
                 kind: if dir { EntryKind::Dir } else { EntryKind::File },
                 hidden: false,
                 readonly: false,

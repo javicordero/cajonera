@@ -92,7 +92,7 @@ impl SortTable {
     }
 
     pub fn push_entry(&mut self, entry: &FileEntry) {
-        let bytes = entry.name.as_encoded_bytes();
+        let bytes = entry.name().as_encoded_bytes();
         let name_len = bytes.len().min(u16::MAX as usize);
         let name_off = if self.names.len() + name_len <= u32::MAX as usize {
             let off = self.names.len() as u32;
@@ -122,7 +122,7 @@ impl SortTable {
         self.rows.reserve(entries.len());
         let extra_bytes: usize = entries
             .iter()
-            .map(|e| e.name.as_encoded_bytes().len().min(u16::MAX as usize))
+            .map(|e| e.name().as_encoded_bytes().len().min(u16::MAX as usize))
             .sum();
         self.names.reserve(extra_bytes);
         for entry in entries {
@@ -354,8 +354,8 @@ fn compare_entries(a: &FileEntry, b: &FileEntry, spec: SortSpec) -> Ordering {
         match spec.by {
             SortBy::Name => {
                 let ordering = name_bytes_cmp(
-                    a.name.as_encoded_bytes(),
-                    b.name.as_encoded_bytes(),
+                    a.name().as_encoded_bytes(),
+                    b.name().as_encoded_bytes(),
                     spec.natural,
                 );
                 if spec.reverse {
@@ -375,8 +375,8 @@ fn compare_entries(a: &FileEntry, b: &FileEntry, spec: SortSpec) -> Ordering {
     };
     primary.then_with(|| {
         name_bytes_cmp(
-            a.name.as_encoded_bytes(),
-            b.name.as_encoded_bytes(),
+            a.name().as_encoded_bytes(),
+            b.name().as_encoded_bytes(),
             spec.natural,
         )
     })
@@ -438,7 +438,6 @@ mod tests {
     use crate::fs::cancel::TaskGuard;
     use crate::ids::Generation;
     use crate::model::{EntryKind, MetaState, MimeInfo, MimeSource};
-    use std::ffi::OsString;
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
 
@@ -453,7 +452,6 @@ mod tests {
         FileEntry {
             id,
             path: PathBuf::from(name),
-            name: OsString::from(name),
             kind,
             hidden: false,
             readonly: false,
@@ -475,7 +473,7 @@ mod tests {
     fn names<'a>(entries: &'a [FileEntry], order: &[EntryId]) -> Vec<&'a str> {
         order
             .iter()
-            .map(|id| entries[*id as usize].name.to_str().unwrap())
+            .map(|id| entries[*id as usize].name().to_str().unwrap())
             .collect()
     }
 

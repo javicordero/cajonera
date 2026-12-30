@@ -1616,7 +1616,6 @@ mod tests {
                 &folder,
                 vec![FileEntry {
                     id: 1,
-                    name: "item.txt".into(),
                     path: path.clone(),
                     kind: EntryKind::File,
                     readonly: false,
@@ -1936,7 +1935,6 @@ mod tests {
                 &folder_a,
                 vec![FileEntry {
                     id: 1,
-                    name: "doc.txt".into(),
                     path: item_path.clone(),
                     kind: EntryKind::File,
                     readonly: false,
@@ -1955,7 +1953,6 @@ mod tests {
                 &folder_b,
                 vec![FileEntry {
                     id: 2,
-                    name: "note.txt".into(),
                     path: folder_b.join("note.txt"),
                     kind: EntryKind::File,
                     readonly: false,

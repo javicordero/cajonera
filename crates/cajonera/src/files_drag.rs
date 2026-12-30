@@ -781,7 +781,6 @@ pub fn list_cascade(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
             readonly: false,
             id: entries.len() as EntryId,
             path,
-            name,
             kind,
             hidden,
             size: None,
@@ -804,11 +803,11 @@ pub fn list_cascade(dir: &Path, show_hidden: bool) -> Result<Vec<FileEntry>, Str
             .cmp(&a.kind.is_dir())
             .then_with(|| {
                 cajonera_core::fs::natural_cmp_ci(
-                    a.name.as_encoded_bytes(),
-                    b.name.as_encoded_bytes(),
+                    a.name().as_encoded_bytes(),
+                    b.name().as_encoded_bytes(),
                 )
             })
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.name().cmp(b.name()))
     });
     Ok(entries)
 }

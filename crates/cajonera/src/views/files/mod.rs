@@ -917,7 +917,7 @@ pub(crate) const TEST_PNG_1X1: &[u8] = &[
 ];
 
 fn matches_filter(entry: &FileEntry, lower: &str) -> bool {
-    let name = entry.name.as_encoded_bytes();
+    let name = entry.name().as_encoded_bytes();
     if name.is_ascii() {
         let Some((&first, rest)) = lower.as_bytes().split_first() else {
             return true;
@@ -2808,7 +2808,6 @@ mod tests {
         FileEntry {
             id: i,
             path: PathBuf::from(format!("/tmp/{name}")),
-            name: name.into(),
             kind: EntryKind::File,
             hidden: false,
             readonly: false,
@@ -3804,7 +3803,6 @@ mod tests {
         FileEntry {
             id,
             path: PathBuf::from(format!("/dir/{name}")),
-            name: name.into(),
             kind,
             hidden: false,
             readonly: false,

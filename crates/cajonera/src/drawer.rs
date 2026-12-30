@@ -320,7 +320,6 @@ pub(crate) fn bare_entry(path: &Path, kind: EntryKind) -> FileEntry {
         id: 0,
         hidden: cajonera_core::fs::is_hidden_name(&name),
         path: path.to_path_buf(),
-        name,
         kind,
         size: None,
         modified: None,

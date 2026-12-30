@@ -24,14 +24,12 @@ pub fn stats_of(entries: &[FileEntry]) -> DirStats {
 mod tests {
     use super::*;
     use crate::model::{MetaState, MimeInfo, MimeSource};
-    use std::ffi::OsString;
     use std::path::PathBuf;
 
     fn entry(id: u32, kind: EntryKind, size: Option<u64>) -> FileEntry {
         FileEntry {
             id,
             path: PathBuf::from(format!("entry{id}")),
-            name: OsString::from(format!("entry{id}")),
             kind,
             hidden: false,
             readonly: false,

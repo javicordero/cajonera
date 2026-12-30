@@ -1816,7 +1816,6 @@ mod tests {
                     readonly: false,
                     id: 1,
                     path: root.join("src"),
-                    name: "src".into(),
                     kind: EntryKind::Dir,
                     hidden: false,
                     size: None,
@@ -1875,7 +1874,6 @@ mod tests {
         cajonera_core::FileEntry {
             readonly: false,
             id,
-            name: path.file_name().unwrap_or_default().to_os_string(),
             path,
             kind: cajonera_core::EntryKind::File,
             hidden: false,
@@ -3049,7 +3047,6 @@ mod tests {
             let mut entries = state.files_pane().expect("pane").entries().to_vec();
             let mut dir_entry = entries[0].clone();
             dir_entry.path = folder_path.clone();
-            dir_entry.name = "sub".into();
             dir_entry.kind = cajonera_core::EntryKind::Dir;
             dir_entry.size = None;
             entries.push(dir_entry);

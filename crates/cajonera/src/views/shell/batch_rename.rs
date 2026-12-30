@@ -154,7 +154,7 @@ pub(crate) fn dialog(s: &AppState) -> Option<BatchRenameDialog> {
     let mut siblings = SiblingNames::default();
     for entry in files.source_entries().iter().chain(files.entries()) {
         if let Some(folder) = entry.path.parent() {
-            siblings.add(folder, &entry.name);
+            siblings.add(folder, entry.name());
         }
     }
     Some(BatchRenameDialog::new(entries, siblings))

@@ -253,7 +253,6 @@ fn entry(id: u32, path: PathBuf, kind: EntryKind, size: Option<u64>) -> FileEntr
         readonly: false,
         id,
         path,
-        name,
         kind,
         hidden,
         size,

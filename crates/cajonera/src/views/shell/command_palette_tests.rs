@@ -34,7 +34,6 @@ fn file(id: u32, name: &str, kind: EntryKind) -> FileEntry {
     FileEntry {
         id,
         path: root().join(name),
-        name: name.into(),
         kind,
         hidden: false,
         readonly: false,

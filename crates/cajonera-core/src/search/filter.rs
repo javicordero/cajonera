@@ -55,7 +55,7 @@ pub fn filter_entries(
         .enumerate()
         .filter_map(|(index, entry)| {
             matcher
-                .score_os(&entry.name)
+                .score_os(entry.name())
                 .map(|score| FilterHit { index, score })
         })
         .collect();
@@ -92,7 +92,6 @@ fn sort_hits(hits: &mut [FilterHit]) {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
     use std::path::PathBuf;
 
     use crate::model::{EntryKind, FileEntry, MetaState};
@@ -103,7 +102,6 @@ mod tests {
         FileEntry {
             id,
             path: PathBuf::from(name),
-            name: OsString::from(name),
             kind: EntryKind::File,
             hidden: false,
             readonly: false,

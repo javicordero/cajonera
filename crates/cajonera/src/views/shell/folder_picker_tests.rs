@@ -52,7 +52,6 @@ fn image_picker() -> (AppState, PathBuf) {
         .enumerate()
         .map(|(id, (name, kind))| FileEntry {
             id: id as EntryId,
-            name: name.into(),
             path: root.join(name),
             kind,
             hidden: false,
