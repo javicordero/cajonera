@@ -60,6 +60,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J でパレットを開き、split r と入力してウィンドウを分割し、photos と入力して表示を切り替える様子"><br><b><code>Ctrl+J</code> であらゆる操作を</b><br>ペインの分割、サイズ順の並べ替え、フォルダーの作成など、したいことを入力して <code>Enter</code> を押すだけ。ショートカットも横に表示されます。</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z をフォルダーのように開き、Cajonera のウィンドウで Picks に展開し、Portraits フォルダーを RAR に圧縮"><br><b>アーカイブもフォルダー</b><br>ZIP、7z、RAR、TAR を展開せずに開いて中を確認できます。選んだフォルダーにまとめて展開したり、メニューから 6 つの形式に圧縮したりできます。</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="タブをウィンドウの外にドラッグすると新しいウィンドウになり、また元に戻る様子"><br><b>ウィンドウ間のタブ</b><br>外にドラッグすると別ウィンドウで開きます。いつでも元に戻せます。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="3 枚の写真を重ねてドラッグし、ドロップする前にタブを切り替える様子"><br><b>ファイルを重ねてドラッグ</b><br>複数のファイルをまとめて移動でき、離さずにタブを切り替えられます。</td>
   </tr>

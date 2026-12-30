@@ -60,6 +60,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J abre a paleta: digitar split r divide a janela e digitar photos muda a visualização"><br><b>Qualquer ação com <code>Ctrl+J</code></b><br>Digite o que você quer fazer, como dividir o painel, ordenar por tamanho ou criar uma pasta, e pressione <code>Enter</code>. O atalho aparece ao lado.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z aberto como uma pasta, extraído em Picks por uma janela do Cajonera e a pasta Portraits compactada em RAR"><br><b>Arquivos compactados também são pastas</b><br>Abra um ZIP, 7z, RAR ou TAR e veja o que há dentro sem extrair. Extraia tudo para a pasta que escolher ou compacte em seis formatos pelo menu.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Uma aba arrastada para fora da janela vira uma nova janela e depois volta"><br><b>Abas entre janelas</b><br>Arraste uma para fora e ela abre em sua própria janela. Traga de volta quando quiser.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Três fotos arrastadas em pilha, trocando de aba antes de soltar"><br><b>Arraste arquivos em pilha</b><br>Mova vários de uma vez e troque de aba sem soltar.</td>
   </tr>

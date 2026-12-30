@@ -60,6 +60,9 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J ouvre la palette : taper split r divise la fenêtre et taper photos change la vue"><br><b>Toutes les actions avec <code>Ctrl+J</code></b><br>Tapez ce que vous voulez faire, comme diviser le panneau, trier par taille ou créer un dossier, puis appuyez sur <code>Entrée</code>. Le raccourci s’affiche à côté.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z ouvert comme un dossier, extrait dans Picks depuis une fenêtre de Cajonera, puis le dossier Portraits compressé en RAR"><br><b>Les archives sont aussi des dossiers</b><br>Ouvrez un ZIP, 7z, RAR ou TAR et regardez dedans sans l’extraire. Extrayez tout dans le dossier de votre choix, ou compressez en six formats depuis le menu.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="Un onglet glissé hors de la fenêtre devient une nouvelle fenêtre, puis revient"><br><b>Des onglets entre les fenêtres</b><br>Sortez-en un et il s’ouvre dans sa propre fenêtre. Ramenez-le quand vous voulez.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/stack.webp" width="100%" alt="Trois photos glissées en pile, avec changement d’onglet avant de les déposer"><br><b>Glissez les fichiers en pile</b><br>Déplacez-en plusieurs à la fois et changez d’onglet sans les lâcher.</td>
   </tr>
