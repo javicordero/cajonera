@@ -531,6 +531,7 @@
   "sizes.status": "状态栏",
   "sizes.sections": "分区间距",
   "sizes.gap": "间距",
+  "sizes.photo": "照片大小",
   "sizes.height": "高度",
   "sizes.reset": "重置所有大小",
   "settings.icon_size": "图标大小",

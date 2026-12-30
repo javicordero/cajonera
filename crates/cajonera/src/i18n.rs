@@ -183,6 +183,20 @@ pub fn set_language(locale: Locale) {
     rust_i18n::set_locale(locale.tag());
     // The same Han code points are drawn differently in Chinese, Japanese and Korean.
     rune::text::set_language(locale.text_language());
+    rune::set_labels(|label| rune_label_key(label).map(t));
+}
+
+/// The message for a word Rune writes itself, in the menus of text fields and selectable text.
+const fn rune_label_key(label: rune::Label<'_>) -> Option<&'static str> {
+    match label {
+        rune::Label::Cut => Some("ops.cut"),
+        rune::Label::Copy => Some("ops.copy"),
+        rune::Label::Paste => Some("ops.paste"),
+        rune::Label::SelectAll => Some("ops.select_all"),
+        rune::Label::Undo => Some("ops.undo"),
+        rune::Label::Redo => Some("ops.redo"),
+        _ => None,
+    }
 }
 
 /// The language of a headless scene: English whatever the system speaks, so snapshots are
@@ -308,12 +322,31 @@ mod tests {
     }
 
     #[test]
+    fn the_words_rune_writes_are_translated() {
+        use rune::Label;
+        let en = catalog(EN_CATALOG);
+        let spanish = |label| rune_label_key(label).map(|key| t_in(Locale::Es, key));
+        for label in [
+            Label::Cut,
+            Label::Copy,
+            Label::Paste,
+            Label::SelectAll,
+            Label::Undo,
+            Label::Redo,
+        ] {
+            assert!(en.contains_key(rune_label_key(label).unwrap()), "{label:?}");
+        }
+        assert_eq!(spanish(Label::Copy).as_deref(), Some("Copiar"));
+        assert_eq!(rune_label_key(Label::Maximize), None);
+    }
+
+    #[test]
     fn catalogs_have_key_and_placeholder_parity() {
         let en = catalog(EN_CATALOG);
         let en_keys: BTreeSet<&String> = en.keys().collect();
         assert_eq!(
             en.len(),
-            1336,
+            1337,
             "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, disk usage map, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, toolbar editor, photos and columns views, color theme, window opacity, drawer, updates, undo history, journal recovery, folder view, home page, startup page, shortcut editor, context menu search, click mode, trash confirmation, tag management, quick-open, structured filter, disk SMART health, batch rename, rich preview, file picker, administrator retry, custom action, command palette, conflict pre-scan, newer-only/rename-existing, verify-after-copy, archive and sizing keys"
         );
         for key in en.keys() {

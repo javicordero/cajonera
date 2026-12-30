@@ -2268,9 +2268,16 @@ fn run_shortcut_action(
             state.set_view_mode(toolbar::ViewMode::Photos);
             focus_file_view(state, tx);
         }
-        SA::ZoomIn => state.step_icon_size(1),
-        SA::ZoomOut => state.step_icon_size(-1),
-        SA::ZoomReset => crate::folder_views::reset_icon_size(state),
+        SA::ZoomIn | SA::ZoomOut | SA::ZoomReset => {
+            let Some(pane) = state.active_pane_id() else {
+                return true;
+            };
+            state.resize_icons(pane, tx, |s| match action {
+                SA::ZoomIn => s.step_icon_size(pane, 1),
+                SA::ZoomOut => s.step_icon_size(pane, -1),
+                _ => crate::folder_views::reset_icon_size(s),
+            });
+        }
         SA::Settings => preferences::launch(state, tx, true),
         SA::Shortcuts => preferences::launch(state, tx, false),
         SA::NewWindow => crate::windows::new_window(state),

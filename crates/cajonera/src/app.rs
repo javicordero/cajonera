@@ -284,6 +284,123 @@ mod tests {
     }
 
     #[test]
+    fn photos_zoom_with_the_wheel_and_the_keys_and_keep_their_place() {
+        use std::path::PathBuf;
+
+        use crate::views::files::FilesHost;
+        use cajonera_core::session::Workspace;
+        use cajonera_core::{EntryKind, FileEntry, MetaState, ViewMode};
+        use rune::{Key, KeyEvent, Mods, WheelEvent};
+
+        on_big_stack(|| {
+            let root = PathBuf::from("/work");
+            let mut workspace = Workspace::new();
+            workspace.open_tab(&root, ViewMode::Photos);
+            let mut state = AppState {
+                workspace,
+                ..AppState::default()
+            };
+            state.sync_shell();
+            state.set_icon_size(64);
+            let entries = (0..300)
+                .map(|id| FileEntry {
+                    readonly: false,
+                    id,
+                    path: root.join(format!("{id:03}.png")),
+                    name: format!("{id:03}.png").into(),
+                    kind: EntryKind::File,
+                    hidden: false,
+                    size: None,
+                    modified: None,
+                    mime: None,
+                    icon: Default::default(),
+                    meta: MetaState::Pending,
+                })
+                .collect();
+            let files = state.files_pane_mut();
+            files.change_directory(root.clone(), entries);
+            files.set_mode(ViewMode::Photos);
+            let mut rt = Runtime::new(state, view, (1180.0, 760.0), Env::new(true, 1.0));
+            fn settle(rt: &mut Runtime<AppState>) {
+                for _ in 0..90 {
+                    let _ = rt.frame(1.0 / 60.0);
+                }
+            }
+            /// Name, top and width of the pictures on screen, from the top.
+            fn shown(rt: &Runtime<AppState>) -> Vec<(String, f32, f32)> {
+                let elements = rt.elements();
+                let mut tiles: Vec<_> = elements
+                    .iter()
+                    .filter_map(|e| {
+                        let name = e.key.as_deref()?.strip_prefix("photo/")?;
+                        Some((name.to_owned(), e.rect[1], e.rect[2]))
+                    })
+                    .collect();
+                tiles.sort_by(|a, b| a.0.cmp(&b.0));
+                tiles
+            }
+            settle(&mut rt);
+            let start = shown(&rt);
+            let wall_top = start[0].1;
+            let ctrl = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            let wheel = |rt: &mut Runtime<AppState>, ticks: f32, mods: Mods| {
+                let event = WheelEvent::new(0.0, ticks * 48.0)
+                    .at(600.0, 450.0)
+                    .ticks(Some(ticks))
+                    .mods(mods);
+                rt.wheel_event(event);
+                settle(rt);
+            };
+            rt.pointer_move(600.0, 450.0);
+
+            wheel(&mut rt, 1.0, ctrl);
+            let bigger = shown(&rt);
+            assert_eq!(bigger[0].0, start[0].0);
+            assert!((bigger[0].1 - start[0].1).abs() < 1.0, "stays at the top");
+            assert!(bigger[0].2 > start[0].2 + 10.0, "one notch is enough");
+            wheel(&mut rt, -1.0, ctrl);
+            assert_eq!(shown(&rt)[0].2, start[0].2, "and one goes back");
+
+            wheel(&mut rt, -30.0, Mods::default());
+            let top = |rt: &Runtime<AppState>| {
+                rt.state
+                    .files_pane()
+                    .unwrap()
+                    .files()
+                    .photos
+                    .place()
+                    .unwrap()
+            };
+            let before = top(&rt);
+            assert!(before.index() > 12, "scrolled: {before:?}");
+            for (key, wider) in [('+', true), ('+', true), ('-', false), ('0', false)] {
+                let was = shown(&rt)[0].2;
+                rt.key(KeyEvent {
+                    key: Key::Command(key),
+                    mods: ctrl,
+                });
+                settle(&mut rt);
+                let tiles = shown(&rt);
+                assert_eq!(tiles[0].2 > was, wider, "Ctrl+{key}");
+                assert_eq!(top(&rt).index(), before.index(), "Ctrl+{key}");
+                let kept = format!("{:03}.png", before.index());
+                let kept = tiles.iter().find(|t| t.0.ends_with(&kept)).unwrap();
+                assert!((kept.1 - wall_top).abs() < 200.0, "Ctrl+{key}: {kept:?}");
+                assert!(tiles.iter().any(|t| t.1 > 300.0 && t.1 < 600.0), "drawn");
+            }
+            assert_eq!(rt.state.icon_size, 48, "Ctrl+0 is the configured size");
+
+            wheel(&mut rt, 50.0, ctrl);
+            let largest = rt.state.icon_size;
+            wheel(&mut rt, -1.0, ctrl);
+            assert!(rt.state.icon_size < largest, "no hidden steps past the end");
+        });
+    }
+
+    #[test]
     fn virtual_row_hover_exit_is_instant_under_within_context() {
         on_big_stack(|| {
             assert!(

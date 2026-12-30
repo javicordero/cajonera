@@ -546,6 +546,12 @@ pub struct AppState {
     pub picker: Option<crate::picker::PickerState>,
     pub preview: crate::preview::Preview,
     pub quick_preview: Option<PathBuf>,
+    /// Zoom of Quick Look, back to normal each time it opens.
+    pub preview_zoom: crate::preview::Zoom,
+    /// Where Quick Look reports how far a zoomed picture is scrolled.
+    pub preview_scroll: std::rc::Rc<Cell<[f32; 2]>>,
+    /// Where that scroll was when the drag moving the picture began.
+    pub preview_pan: Option<[f32; 2]>,
     /// In-app file drag payload and spring-loaded folder cascade.
     pub drag: crate::files_drag::DragCascade,
     /// Items gathered from any folder to copy or move together.
@@ -760,8 +766,8 @@ pub struct AppState {
     pub layouts_hover: crate::views::toolbar::LayoutsHover,
     /// Action executed when clicking the toolbar Layouts button directly.
     pub default_layout_action: cajonera_core::config::DefaultLayoutAction,
-    /// Part of an icon size step turned with the wheel but not applied yet.
-    pub icon_zoom_rest: f32,
+    /// Part of a zoom step turned with the wheel but not applied yet.
+    pub zoom_rest: f32,
     /// Mounted file views (selection, filter, sort) per pane, keyed by pane id.
     pub files: HashMap<PaneId, FilesPane>,
     /// Stand-in file state for a pane that has not mounted its file view yet.
@@ -1233,37 +1239,63 @@ impl AppState {
             .map_or(48, |file| file.config().appearance.icon_size)
     }
 
-    /// Grow (or shrink, when negative) the icons by steps of 8 px, within the sizes the
-    /// grid draws, so that every step shows.
-    pub fn step_icon_size(&mut self, steps: i32) {
-        let applied = self
-            .active_pane_id()
-            .is_some_and(|pane| crate::folder_views::applied(self, pane));
+    /// Grow (or shrink, when negative) the icons or photos of `pane` by steps, within the
+    /// sizes its view draws, so that every step shows.
+    pub fn step_icon_size(&mut self, pane: PaneId, steps: i32) {
         let current = match self.icon_size {
-            0 if !applied => self.default_icon_size(),
-            _ => crate::folder_views::icon_size(self),
+            0 if !crate::folder_views::applied(self, pane) => self.default_icon_size(),
+            _ => crate::folder_views::icon_size_in(self, pane),
         };
-        let change = (steps.unsigned_abs().min(100) * 8) as u16;
         let current = current.clamp(IconSize::MIN, IconSize::MAX);
-        let size = if steps < 0 {
-            current.saturating_sub(change)
-        } else {
-            current + change
+        let files = self.files.get(&pane).map(FilesPane::files);
+        let size = match files.filter(|files| files.mode == ViewMode::Photos) {
+            Some(files) => files.photos.step_size(current, steps, files.density),
+            None => IconSize::new(current).step(steps),
         };
-        crate::folder_views::pick_icon_size(self, size.clamp(IconSize::MIN, IconSize::MAX));
+        crate::folder_views::pick_icon_size_in(self, pane, size);
     }
 
-    /// Zoom the icons by `notches` of the wheel. Touchpads and fine wheels send fractions,
-    /// which add up until they make a step.
-    pub fn zoom_icons(&mut self, notches: f32) {
-        if self.icon_zoom_rest * notches < 0.0 {
-            self.icon_zoom_rest = 0.0;
+    /// Run `change`, which sets the size of the icons or photos of `pane`, keeping the photos
+    /// on screen where they are. Does nothing in the views without a size.
+    pub fn resize_icons(&mut self, pane: PaneId, tx: &mut Tx, change: impl FnOnce(&mut Self)) {
+        let mode = self.files.get(&pane).map(FilesPane::mode);
+        if !mode.is_some_and(has_icon_size) {
+            return;
         }
-        let turned = self.icon_zoom_rest + notches;
-        self.icon_zoom_rest = turned.fract();
-        let steps = turned.trunc() as i32;
+        // Panes share the size, so another one can change too.
+        let places: Vec<_> = self
+            .visible_panes()
+            .into_iter()
+            .filter_map(|id| {
+                let files = self.files.get(&id)?.files();
+                let photos = files.mode == ViewMode::Photos;
+                Some((id, photos.then(|| files.photos.place()).flatten()?))
+            })
+            .collect();
+        change(self);
+        for (id, place) in places {
+            if let Some(files) = self.files.get_mut(&id) {
+                crate::views::files::photos::return_to(files, id.0, place, tx);
+            }
+        }
+    }
+
+    /// Whole zoom steps in `notches` of the wheel. Touchpads and fine wheels send fractions,
+    /// which add up until they make a step.
+    pub fn zoom_steps(&mut self, notches: f32) -> i32 {
+        if self.zoom_rest * notches < 0.0 {
+            self.zoom_rest = 0.0;
+        }
+        let turned = self.zoom_rest + notches;
+        self.zoom_rest = turned.fract();
+        turned.trunc() as i32
+    }
+
+    /// Zoom the icons or photos of `pane` by `notches` of the wheel.
+    pub fn zoom_icons(&mut self, pane: PaneId, notches: f32, tx: &mut Tx) {
+        let steps = self.zoom_steps(notches);
         if steps != 0 {
-            self.step_icon_size(steps);
+            self.resize_icons(pane, tx, |s| s.step_icon_size(pane, steps));
         }
     }
 
@@ -4454,6 +4486,8 @@ impl FilesHost for AppState {
             return false;
         }
         self.quick_preview = Some(entry.path.clone());
+        self.preview_zoom = Default::default();
+        self.preview_pan = None;
         tx.focus_when_shown("quick-preview/close", false);
         true
     }
@@ -4792,6 +4826,11 @@ fn window_title_for(location: &Location, home: Option<&Path>) -> String {
     } else {
         format!("{label} — Cajonera")
     }
+}
+
+/// Whether a view draws its entries at a size the user can change.
+pub fn has_icon_size(view: ViewMode) -> bool {
+    matches!(view, ViewMode::Grid | ViewMode::Photos)
 }
 
 fn segments(path: &Path, home: Option<&Path>) -> Vec<Segment> {

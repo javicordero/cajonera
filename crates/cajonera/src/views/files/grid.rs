@@ -54,6 +54,8 @@ impl IconSize {
     pub const MIN: u16 = 16;
     /// Largest icon.
     pub const MAX: u16 = 128;
+    /// What one press of the zoom keys or one notch of the wheel changes.
+    pub const STEP: u16 = 8;
     /// Default icon size (design §3.4).
     pub const DEFAULT: u16 = 64;
 
@@ -65,6 +67,12 @@ impl IconSize {
     /// The size in points.
     pub fn px(self) -> f32 {
         f32::from(self.0)
+    }
+
+    /// The size `steps` of [`Self::STEP`] away, smaller when negative.
+    pub fn step(self, steps: i32) -> u16 {
+        let change = steps.clamp(-100, 100) * i32::from(Self::STEP);
+        (i32::from(self.0) + change).clamp(Self::MIN.into(), Self::MAX.into()) as u16
     }
 
     /// The square cell side: icon + 44 (two-line label included).

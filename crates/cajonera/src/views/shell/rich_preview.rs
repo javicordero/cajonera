@@ -31,7 +31,9 @@ fn styled_rich(
             .color(base_color)
             .wrap()
             .w_full()
-            .min_w(0.0);
+            .min_w(0.0)
+            .selectable(true)
+            .selection_color(p.text_selection().ink());
     }
     let spans: Vec<Span> = styled
         .spans
@@ -64,6 +66,8 @@ fn styled_rich(
         .color(base_color)
         .w_full()
         .min_w(0.0)
+        .selectable(true)
+        .selection_color(p.text_selection().ink())
 }
 
 /// Renders a Markdown document either formatted or as plain source text.
@@ -72,6 +76,7 @@ pub(super) fn markdown_view(
     raw: bool,
     appearance: theme::Appearance,
     quick: bool,
+    zoom: f32,
     plain_renderer: impl FnOnce(&str) -> El,
 ) -> El {
     if raw {
@@ -87,10 +92,12 @@ pub(super) fn markdown_view(
         .w_full()
         .min_w(0.0)
         .pr(12.0)
-        .gap(8.0);
+        .gap(8.0)
+        .selection_group(true)
+        .selection_enabled(quick);
 
     for block in &doc.blocks {
-        stack = stack.child(render_markdown_block(block, &p));
+        stack = stack.child(render_markdown_block(block, &p, zoom));
     }
 
     if doc.truncated {
@@ -116,7 +123,15 @@ pub(super) fn markdown_view(
         .scroll_bar_styled(p.scroll_bar_style())
 }
 
-fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
+fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette, zoom: f32) -> El {
+    let [body, small, small_medium, micro, code_font] = [
+        TYPE_BODY,
+        TYPE_SMALL,
+        TYPE_SMALL_MEDIUM,
+        TYPE_MICRO,
+        TYPE_MONO,
+    ]
+    .map(|font| font.scaled(zoom));
     match block {
         MarkdownBlock::Heading { level, content } => {
             let (size, lh) = match level {
@@ -125,7 +140,7 @@ fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
                 3 => (15.0, 20.0),
                 _ => (13.0, 18.0),
             };
-            let style = rune::tok::TextStyle::new(size, 600.0).lh(lh);
+            let style = rune::tok::TextStyle::new(size * zoom, 600.0).lh(lh * zoom);
             let color = if *level <= 3 {
                 p.text_primary.ink()
             } else {
@@ -136,14 +151,14 @@ fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
                 .min_w(0.0)
                 .pt(if *level <= 2 { 6.0 } else { 2.0 })
                 .gap(4.0)
-                .child(styled_rich(content, style, color, p));
+                .child(styled_rich(content, style, color, p).copy_breaks(2, 2));
             if *level <= 2 {
                 box_el = box_el.child(hairline(p.border_subtle.ink()));
             }
             box_el
         }
         MarkdownBlock::Paragraph(content) => {
-            styled_rich(content, TYPE_BODY.rune(), p.text_primary.ink(), p)
+            styled_rich(content, body.rune(), p.text_primary.ink(), p).copy_breaks(2, 2)
         }
         MarkdownBlock::CodeBlock { language, code } => {
             let mut card = col()
@@ -156,13 +171,16 @@ fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
                 .fill(p.surface_inset.ink())
                 .border(1.0, p.border_subtle.ink());
             if let Some(lang) = language {
-                card = card.child(mono(lang.clone(), TYPE_MICRO, p.text_muted.ink()));
+                card = card.child(mono(lang.clone(), micro, p.text_muted.ink()));
             }
             card.child(
-                mono(code.clone(), TYPE_MONO, p.text_primary.ink())
+                mono(code.clone(), code_font, p.text_primary.ink())
                     .w_full()
                     .min_w(0.0)
-                    .wrap_anywhere(),
+                    .wrap_anywhere()
+                    .selectable(true)
+                    .selection_color(p.text_selection().ink())
+                    .copy_breaks(2, 2),
             )
         }
         MarkdownBlock::ListItem {
@@ -171,33 +189,40 @@ fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
             checked,
             content,
         } => {
-            let indent = f32::from(*depth) * 16.0;
+            let indent = f32::from(*depth) * 16.0 * zoom;
             let marker: El = match checked {
                 Some(true) => row()
-                    .size(14.0, 14.0)
-                    .mt(2.0)
+                    .size(14.0 * zoom, 14.0 * zoom)
+                    .mt(2.0 * zoom)
                     .center()
                     .radius(theme::RADIUS_XS)
                     .fill(p.accent.ink())
-                    .child(txt("\u{2713}", TYPE_MICRO, p.text_on_accent.ink())),
+                    .child(txt("\u{2713}", micro, p.text_on_accent.ink())),
                 Some(false) => row()
-                    .size(14.0, 14.0)
-                    .mt(2.0)
+                    .size(14.0 * zoom, 14.0 * zoom)
+                    .mt(2.0 * zoom)
                     .radius(theme::RADIUS_XS)
                     .fill(p.surface_inset.ink())
                     .border(1.0, p.border_strong.ink()),
                 None => match ordered {
                     Some(n) => {
-                        mono(format!("{n}."), TYPE_SMALL_MEDIUM, p.text_muted.ink()).min_w(18.0)
+                        mono(format!("{n}."), small_medium, p.text_muted.ink()).min_w(18.0 * zoom)
                     }
                     None => txt(
                         if *depth == 0 { "\u{2022}" } else { "\u{25e6}" },
-                        TYPE_BODY,
+                        body,
                         p.accent.ink(),
                     )
-                    .w(12.0),
+                    .w(12.0 * zoom),
                 },
             };
+            let mark = match (checked, ordered) {
+                (Some(true), _) => "- [x] ".to_owned(),
+                (Some(false), _) => "- [ ] ".to_owned(),
+                (None, Some(n)) => format!("{n}. "),
+                (None, None) => "- ".to_owned(),
+            };
+            let mark = "  ".repeat(usize::from(*depth)) + &mark;
             let text_color = if *checked == Some(true) {
                 p.text_muted.ink()
             } else {
@@ -210,7 +235,8 @@ fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
                 .gap(8.0)
                 .child(marker)
                 .child(
-                    styled_rich(content, TYPE_BODY.rune(), text_color, p)
+                    styled_rich(content, body.rune(), text_color, p)
+                        .copy_prefix(mark)
                         .grow(1.0)
                         .min_w(0.0),
                 )
@@ -229,7 +255,7 @@ fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
                     .border_sides([0.0, 0.0, 0.0, 3.0], p.accent.ink())
                     .child(styled_rich(
                         content,
-                        TYPE_BODY.rune().italic(),
+                        body.rune().italic(),
                         p.text_secondary.ink(),
                         p,
                     )),
@@ -261,7 +287,7 @@ fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
                 .fill(p.surface.ink());
             for (idx, cell) in headers.iter().enumerate() {
                 header_row = header_row.child(
-                    styled_rich(cell, TYPE_SMALL_MEDIUM.rune(), p.text_primary.ink(), p)
+                    styled_rich(cell, small_medium.rune(), p.text_primary.ink(), p)
                         .align(align_of(idx))
                         .grow(1.0)
                         .min_w(0.0),
@@ -277,7 +303,7 @@ fn render_markdown_block(block: &MarkdownBlock, p: &theme::Palette) -> El {
                 }
                 for (idx, cell) in cells.iter().enumerate() {
                     tr = tr.child(
-                        styled_rich(cell, TYPE_SMALL.rune(), p.text_secondary.ink(), p)
+                        styled_rich(cell, small.rune(), p.text_secondary.ink(), p)
                             .align(align_of(idx))
                             .grow(1.0)
                             .min_w(0.0),
@@ -295,6 +321,7 @@ pub(super) fn archive_view(
     listing: &ArchiveListing,
     appearance: theme::Appearance,
     quick: bool,
+    zoom: f32,
 ) -> El {
     let p = appearance.palette();
     let summary = t_args(
@@ -364,7 +391,7 @@ pub(super) fn archive_view(
     }
 
     let rows_data = listing.rows.clone();
-    let row_h = 24.0;
+    let row_h = 24.0 * zoom;
     let accent = p.accent.ink();
     let primary = p.text_primary.ink();
     let secondary = p.text_secondary.ink();
@@ -379,7 +406,7 @@ pub(super) fn archive_view(
             |_: &AppState, i| i.to_string().into(),
             move |_: &AppState, i| {
                 let item = &rows_data[i];
-                let indent = f32::from(item.depth.min(12)) * 14.0;
+                let indent = f32::from(item.depth.min(12)) * 14.0 * zoom;
                 let mut line = row()
                     .w_full()
                     .h(row_h)
@@ -393,7 +420,7 @@ pub(super) fn archive_view(
                         } else {
                             &icons::DOCUMENT
                         },
-                        13.0,
+                        13.0 * zoom,
                         if item.is_dir { accent } else { muted },
                     ))
                     .child(
@@ -403,9 +430,12 @@ pub(super) fn archive_view(
                                 TYPE_SMALL_MEDIUM
                             } else {
                                 TYPE_SMALL
-                            },
+                            }
+                            .scaled(zoom),
                             if item.is_dir { primary } else { secondary },
                         )
+                        .selectable(true)
+                        .selection_color(p.text_selection().ink())
                         .grow(1.0)
                         .min_w(0.0)
                         .truncate(),
@@ -413,14 +443,16 @@ pub(super) fn archive_view(
                 if !item.is_dir {
                     line = line.child(mono(
                         files::format_size(Some(item.size)),
-                        TYPE_MONO_SMALL,
+                        TYPE_MONO_SMALL.scaled(zoom),
                         muted,
                     ));
                 }
                 line
             },
         )
-        .virtual_overscan(2.0, 2.0);
+        .virtual_overscan(2.0, 2.0)
+        .selection_group(true)
+        .selection_enabled(quick);
 
     col()
         .key(if quick {
@@ -455,6 +487,7 @@ pub(super) fn font_view(
     specimen: &RenderedFontSpecimen,
     appearance: theme::Appearance,
     quick: bool,
+    zoom: f32,
 ) -> El {
     let p = appearance.palette();
 
@@ -507,8 +540,8 @@ pub(super) fn font_view(
                 .child(mono(caption, TYPE_MICRO, p.text_muted.ink()))
                 .child(
                     el().w_full()
-                        .max_w(line.width)
-                        .h(line.height)
+                        .max_w(line.width * zoom)
+                        .h(line.height * zoom)
                         .pixels_fit(&line.pixels, rune::SurfaceFit::Fit),
                 )
                 .child(hairline(p.border_subtle.ink())),

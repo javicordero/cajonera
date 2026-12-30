@@ -163,7 +163,7 @@ fn trying_another_view_saves_nothing() {
 }
 
 fn step(s: &mut AppState, steps: i32) {
-    s.step_icon_size(steps);
+    s.step_icon_size(s.active_pane_id().unwrap(), steps);
 }
 
 #[test]

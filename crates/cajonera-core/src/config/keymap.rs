@@ -1139,6 +1139,14 @@ impl ResolvedKeymap {
                 return Some(entry.action);
             }
         }
+        // Where `+` is typed with Shift, `Ctrl++` arrives with it held.
+        if chord.key == KeyCode::Char('+') && chord.mods.shift {
+            let mods = KeyMods {
+                shift: false,
+                ..chord.mods
+            };
+            return self.resolve(KeyChord::new(mods, chord.key));
+        }
         None
     }
 
@@ -1304,5 +1312,16 @@ mod tests {
             KeyChord::new(KeyMods::SHIFT, KeyCode::Delete).display(),
             "Shift+Del"
         );
+    }
+
+    #[test]
+    fn plus_zooms_in_with_and_without_shift() {
+        let keymap = ResolvedKeymap::default();
+        for mods in [KeyMods::CTRL, KeyMods::CTRL_SHIFT] {
+            let plus = KeyChord::new(mods, KeyCode::Char('+'));
+            assert_eq!(keymap.resolve(plus), Some(ShortcutAction::ZoomIn));
+        }
+        let minus = KeyChord::new(KeyMods::CTRL, KeyCode::Char('-'));
+        assert_eq!(keymap.resolve(minus), Some(ShortcutAction::ZoomOut));
     }
 }

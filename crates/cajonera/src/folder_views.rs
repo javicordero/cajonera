@@ -10,7 +10,7 @@ use cajonera_core::folder_views::{
     FolderLook, FolderViewLibrary, FolderViewSaver, FolderViewStore, LoadedFolderViews,
     ResolvedView, ViewOrigin,
 };
-use cajonera_core::{PaneFolderView, PaneId, PaneState, ToastLevel, session};
+use cajonera_core::{PaneFolderView, PaneId, PaneState, ToastLevel, ViewMode, session};
 
 use crate::i18n::{t, t_args};
 use crate::state::AppState;
@@ -155,7 +155,12 @@ pub fn applied(s: &AppState, pane: PaneId) -> bool {
 
 /// Icon size of the active pane.
 pub fn icon_size(s: &AppState) -> u16 {
-    match s.workspace.active_pane() {
+    s.active_pane_id()
+        .map_or_else(|| normal_icon_size(s), |pane| icon_size_in(s, pane))
+}
+
+pub fn icon_size_in(s: &AppState, pane: PaneId) -> u16 {
+    match s.pane(pane) {
         Some(pane) if pane.folder_view.applied.is_some() => live(s, pane).icon_size,
         _ => normal_icon_size(s),
     }
@@ -172,13 +177,21 @@ pub fn reset_icon_size(s: &mut AppState) {
     pick_icon_size(s, size);
 }
 
-/// The user picked a size in the active pane. With a saved view on screen only that pane
-/// changes; otherwise the normal size does, in every pane that shows it.
+/// The user picked a size in the active pane; see [`pick_icon_size_in`].
 pub fn pick_icon_size(s: &mut AppState, size: u16) {
-    let Some(pane) = s.workspace.active_pane() else {
+    match s.active_pane_id() {
+        Some(pane) => pick_icon_size_in(s, pane, size),
+        None => s.set_icon_size(size),
+    }
+}
+
+/// The user picked a size in a pane. With a saved view on screen only that pane changes;
+/// otherwise the normal size does, in every pane that shows it.
+pub fn pick_icon_size_in(s: &mut AppState, id: PaneId, size: u16) {
+    let Some(pane) = s.pane(id) else {
         return s.set_icon_size(size);
     };
-    let (id, before) = (pane.id, pane.folder_view.normal);
+    let before = pane.folder_view.normal;
     if pane.folder_view.applied.is_some() {
         if let Some(files) = s.files.get_mut(&id) {
             files.files_mut().grid.set_icon_size(size);
@@ -226,14 +239,15 @@ fn open_folder(s: &AppState) -> Option<&PaneState> {
 fn changed(s: &AppState, pane: &PaneState) -> bool {
     let live = live(s, pane);
     pane.folder_view.applied.is_some_and(|saved| {
-        // The icon size is not visible in the other views, and neither is the grouping.
-        let icons = saved.mode == cajonera_core::ViewMode::Grid;
+        // The other views show neither the icon size nor the grouping.
+        let icons = saved.mode == ViewMode::Grid;
+        let sized = icons || saved.mode == ViewMode::Photos;
+        let saved_size = saved.icon_size.clamp(IconSize::MIN, IconSize::MAX);
         saved.mode != live.mode
             || saved.sort != live.sort
             || saved.spacing.unwrap_or(s.file_density.values()) != live.spacing.unwrap_or_default()
-            || icons
-                && (saved.icon_size.clamp(IconSize::MIN, IconSize::MAX) != live.icon_size
-                    || saved.group_by_kind != live.group_by_kind)
+            || sized && saved_size != live.icon_size
+            || icons && saved.group_by_kind != live.group_by_kind
     })
 }
 

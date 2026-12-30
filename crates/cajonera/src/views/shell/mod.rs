@@ -1116,7 +1116,10 @@ mod tests {
                 for _ in 0..20 {
                     let _ = rt.frame(0.016);
                 }
-                assert_eq!(rt.find("size/zoom").is_some(), mode == "icons");
+                assert_eq!(
+                    rt.find("size/zoom").is_some(),
+                    matches!(mode, "icons" | "photos")
+                );
                 let key = match mode {
                     "icons" => "grid",
                     "columns" => "list",
@@ -1140,6 +1143,46 @@ mod tests {
                         _ => cajonera_core::ViewMode::List,
                     }
                 );
+            }
+        });
+    }
+
+    #[test]
+    fn zoom_keys_move_the_size_slider_of_icons_and_photos() {
+        on_big_stack(|| {
+            let tree = TempTree::new("zoom-slider");
+            use crate::views::toolbar::ViewMode;
+            for (mode, view) in [("icons", ViewMode::Icons), ("photos", ViewMode::Photos)] {
+                let mut rt = runtime_with(drag_state(tree.path(), vec![]));
+                rt.state.set_icon_size(64);
+                let settle = |rt: &mut Runtime<AppState>| {
+                    for _ in 0..20 {
+                        let _ = rt.frame(0.016);
+                    }
+                };
+                settle(&mut rt);
+                rt.state.set_view_mode(view);
+                settle(&mut rt);
+                hover_row(&mut rt, &format!("toolbar/view/{mode}"));
+                settle(&mut rt);
+                text_rect(&rt, "64 px");
+
+                press(&mut rt, Key::Command('+'), rune::Mods::CTRL);
+                settle(&mut rt);
+                let size = rt.state.icon_size;
+                assert!(size > 64, "{mode}: {size}");
+                text_rect(&rt, &format!("{size} px"));
+
+                let (x, y) = hover_row(&mut rt, "size/zoom");
+                rt.pointer_down(x, y);
+                rt.pointer_move(x + 60.0, y);
+                let _ = rt.frame(0.016);
+                rt.pointer_up(x + 60.0, y);
+                settle(&mut rt);
+                let dragged = rt.state.icon_size;
+                assert!(dragged > size, "{mode}: {dragged}");
+                let grid = &rt.state.files_pane().unwrap().files().grid;
+                assert_eq!(grid.icon_size.px(), f32::from(dragged), "{mode}");
             }
         });
     }
@@ -5912,6 +5955,268 @@ mod tests {
                     .filter(|e| e.text.as_deref().is_some_and(|s| s.starts_with("markup-")))
                     .all(|e| e.target[1] + e.target[3] <= footer[1])
             );
+        });
+    }
+
+    #[test]
+    fn quick_preview_zooms_text_with_the_keys_and_the_wheel() {
+        on_big_stack(|| {
+            let (state, _, root) = state_with_files();
+            let mut rt = runtime_with(state);
+            rt.state.window_size.set((1180., 760.));
+            rt.state.preview =
+                crate::preview::Preview::with_text(root.join("a.txt"), "first\nsecond".into());
+            let icons = rt.state.icon_size;
+            let space = Key::Text(" ".into());
+            rt.update(|_, tx| tx.focus("files/details", true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, space.clone(), rune::Mods::NONE);
+            let line =
+                |rt: &Runtime<AppState>| text_rect(rt, "second")[1] - text_rect(rt, "first")[1];
+            assert_eq!(line(&rt), 16.0);
+            press(&mut rt, Key::Command('+'), rune::Mods::CTRL);
+            assert!((line(&rt) - 17.6).abs() < 0.6, "{}", line(&rt));
+            press(&mut rt, Key::Command('0'), rune::Mods::CTRL);
+            assert_eq!(line(&rt), 16.0);
+            press(&mut rt, Key::Command('-'), rune::Mods::CTRL);
+            assert!(line(&rt) < 16.0);
+
+            rt.pointer_move(590.0, 380.0);
+            let mut now = 1.0;
+            let mut turn = |rt: &mut Runtime<AppState>, ticks: f32, mods: rune::Mods| {
+                let event = rune::WheelEvent::new(0.0, ticks * 48.0)
+                    .at(590.0, 380.0)
+                    .ticks(Some(ticks))
+                    .mods(mods);
+                rt.wheel_event(event);
+                now += 0.1;
+                let _ = rt.frame(now);
+            };
+            turn(&mut rt, 1.0, rune::Mods::NONE);
+            assert!(line(&rt) < 16.0, "a plain wheel does not zoom");
+            turn(&mut rt, 30.0, rune::Mods::CTRL);
+            assert_eq!(line(&rt), 48.0, "three times as large at most");
+            assert_eq!(
+                rt.state.icon_size, icons,
+                "the files behind stay as they are"
+            );
+
+            press(&mut rt, space.clone(), rune::Mods::NONE);
+            press(&mut rt, space, rune::Mods::NONE);
+            assert_eq!(line(&rt), 16.0, "it opens at the normal size");
+        });
+    }
+
+    /// The boxes painted behind selected text in the theme's colour.
+    fn selection_marks(rt: &Runtime<AppState>) -> Vec<[f32; 4]> {
+        let mark = rt.state.appearance().palette().text_selection();
+        let alpha = f32::from(mark.a) / 255.0;
+        let fill = [mark.r, mark.g, mark.b].map(|c| f32::from(c) / 255.0 * alpha);
+        rt.instances()
+            .iter()
+            .filter(|inst| {
+                let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+                near(inst.fill[3], alpha) && (0..3).all(|c| near(inst.fill[c], fill[c]))
+            })
+            .map(|inst| inst.rect)
+            .filter(|rect| rect[2] > 0.0 && rect[3] > 0.0)
+            .collect()
+    }
+
+    #[test]
+    fn quick_preview_text_can_be_selected_and_copied() {
+        on_big_stack(|| {
+            let (mut state, _, root) = state_with_files();
+            let long = "word ".repeat(60);
+            let body: String = (0..300).map(|i| format!("\tline {i}\r\n")).collect();
+            let text = format!("first line\r\n{long}\r\n{body}");
+            state.window_size.set((1180., 760.));
+            state.quick_preview = Some(root.join("a.txt"));
+            state.preview = crate::preview::Preview::with_text(root.join("a.txt"), text.clone());
+            let mut rt = runtime_with(state);
+            let clipboard = rune::clipboard::memory();
+            rt.use_clipboard(&clipboard);
+            let copied = |rt: &mut Runtime<AppState>| {
+                press(rt, Key::Command('c'), rune::Mods::CTRL);
+                clipboard
+                    .text()
+                    .map(|text| text.to_string())
+                    .unwrap_or_default()
+            };
+
+            // From the middle of the first line to the middle of a wrapped one.
+            let from = text_rect(&rt, "first line");
+            let mid = |r: [f32; 4]| r[1] + r[3] / 2.0;
+            let advance = rune::text::measure("M", &[], theme::TYPE_MONO.rune().mono(), None).0;
+            let start = (from[0] + advance * 6.0, mid(from));
+            rt.pointer_move(start.0, start.1);
+            rt.pointer_down(start.0, start.1);
+            for step in 1..=4 {
+                let _ = rt.frame(f64::from(step) / 60.0);
+                rt.pointer_move(from[0] + advance * 3.0, start.1 + 8.0 * step as f32);
+            }
+            rt.pointer_up(from[0] + advance * 3.0, start.1 + 32.0);
+            let _ = rt.frame(1.0);
+            let marks = selection_marks(&rt);
+            assert!(marks.len() >= 2, "both lines are marked: {marks:?}");
+            assert_eq!(
+                marks[0][0].round(),
+                start.0.round(),
+                "from the letter pressed"
+            );
+            let part = copied(&mut rt);
+            assert!(part.starts_with("line\r\nword word"), "{part:?}");
+            assert_eq!(
+                part.matches('\n').count(),
+                1,
+                "wrapping adds no breaks: {part:?}"
+            );
+            assert!(text.contains(&part));
+            assert!(
+                rt.state.clipboard.sources.is_empty(),
+                "the file is not copied"
+            );
+            assert!(rt.state.quick_preview.is_some());
+
+            press(&mut rt, Key::Command('a'), rune::Mods::CTRL);
+            let _ = rt.frame(2.0);
+            assert_eq!(copied(&mut rt), text.trim_end(), "all of it, tabs included");
+
+            rt.update(|_, tx| tx.clear_text_selection());
+            let _ = rt.frame(3.0);
+            press(&mut rt, Key::Command('c'), rune::Mods::CTRL);
+            assert_eq!(clipboard.text().unwrap().as_str(), text.trim_end());
+            assert!(rt.state.clipboard.sources.is_empty(), "nothing to copy");
+
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            assert!(rt.state.quick_preview.is_none(), "Escape still closes it");
+        });
+    }
+
+    #[test]
+    fn quick_preview_copies_markdown_with_its_lists() {
+        on_big_stack(|| {
+            let (mut state, _, root) = state_with_files();
+            let path = root.join("a.txt");
+            let doc = cajonera_core::preview::parse_markdown(
+                "# Title\n\nSome **bold** text\n\n- one\n- [x] two\n",
+            );
+            state.window_size.set((1180., 760.));
+            state.quick_preview = Some(path.clone());
+            state.preview = crate::preview::Preview::with_content(
+                path,
+                crate::preview::PreviewContent::Markdown(doc),
+            );
+            let mut rt = runtime_with(state);
+            let clipboard = rune::clipboard::memory();
+            rt.use_clipboard(&clipboard);
+            assert!(selection_marks(&rt).is_empty());
+            press(&mut rt, Key::Command('a'), rune::Mods::CTRL);
+            let _ = rt.frame(1.0);
+            assert!(selection_marks(&rt).len() >= 4, "every block is marked");
+            press(&mut rt, Key::Command('c'), rune::Mods::CTRL);
+            assert_eq!(
+                clipboard.text().unwrap_or_default().as_str(),
+                "Title\n\nSome bold text\n\n- one\n- [x] two"
+            );
+        });
+    }
+
+    #[test]
+    fn quick_preview_zooms_a_picture_around_its_middle() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            let path = root.join("a.png");
+            state.window_size.set((1180., 760.));
+            let files = state.files.get_mut(&pane).unwrap();
+            files.change_directory(root, vec![entry(0, path.clone())]);
+            files.files_mut().selection.select_only(&path);
+            let generation = cajonera_core::Generation(1);
+            files
+                .files_mut()
+                .note_thumb_request(generation, path.clone());
+            assert!(files.files_mut().accept_thumb(
+                generation,
+                &path,
+                cajonera_core::ThumbKey(1),
+                200,
+                100,
+                vec![0; 200 * 100 * 4],
+            ));
+            state.quick_preview = Some(path);
+            let mut rt = runtime_with(state);
+            let rect = |rt: &Runtime<AppState>, key: &str| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("{key} is mounted"))
+                    .rect
+            };
+            let start = rect(&rt, "quick-preview/thumb");
+            assert!((start[2] - 512.0).abs() < 1.0, "{start:?}");
+            for step in 1..=7 {
+                press(&mut rt, Key::Command('+'), rune::Mods::CTRL);
+                let _ = rt.frame(f64::from(step));
+                let picture = rect(&rt, "quick-preview/thumb");
+                let room = rect(&rt, "quick-preview/picture");
+                let dialog = rect(&rt, "quick-preview");
+                assert!(dialog[2] <= 1132.5 && dialog[3] <= 712.5, "{dialog:?}");
+                assert!((picture[2] / picture[3] - 2.0).abs() < 0.02, "{picture:?}");
+                for (at, size) in [(0, 2), (1, 3)] {
+                    let middle = picture[at] + picture[size] / 2.0;
+                    let wanted = room[at] + room[size] / 2.0;
+                    assert!(
+                        (middle - wanted).abs() < 1.5,
+                        "step {step}: {picture:?} in {room:?}"
+                    );
+                }
+            }
+            let end = rect(&rt, "quick-preview/thumb");
+            assert!((end[2] - 1536.0).abs() < 2.0, "three times: {end:?}");
+
+            // Dragging takes the picture along, up to its edges.
+            let (x, y) = (590.0, 380.0);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            let mut now = 20.0;
+            let mut drag = |rt: &mut Runtime<AppState>, dx: f32, dy: f32| {
+                rt.pointer_move(x + dx, y + dy);
+                now += 0.1;
+                let _ = rt.frame(now);
+                rect(rt, "quick-preview/thumb")
+            };
+            drag(&mut rt, 10.0, 5.0);
+            let moved = drag(&mut rt, 100.0, 40.0);
+            assert!((moved[0] - end[0] - 100.0).abs() < 1.5, "{end:?} {moved:?}");
+            assert!((moved[1] - end[1] - 40.0).abs() < 1.5, "{end:?} {moved:?}");
+            let edge = drag(&mut rt, 900.0, 900.0);
+            let room = rect(&rt, "quick-preview/picture");
+            assert!((edge[0] - room[0]).abs() < 1.5, "{edge:?} in {room:?}");
+            assert!((edge[1] - room[1]).abs() < 1.5, "{edge:?} in {room:?}");
+            rt.pointer_up(x + 900.0, y + 900.0);
+            let _ = rt.frame(40.0);
+            assert!(rt.state.quick_preview.is_some(), "a drag does not close it");
+            assert!(rt.state.preview_pan.is_none());
+
+            // The wheel zooms around the pointer.
+            let (x, y) = (room[0] + 300.0, room[1] + 200.0);
+            let under = |rt: &Runtime<AppState>| {
+                let r = rect(rt, "quick-preview/thumb");
+                ((x - r[0]) / r[2], (y - r[1]) / r[3])
+            };
+            rt.pointer_move(x, y);
+            let before = under(&rt);
+            let event = rune::WheelEvent::new(0.0, -48.0)
+                .at(x, y)
+                .ticks(Some(-1.0))
+                .mods(rune::Mods::CTRL);
+            rt.wheel_event(event);
+            let _ = rt.frame(50.0);
+            assert!(rect(&rt, "quick-preview/thumb")[2] < edge[2]);
+            let after = under(&rt);
+            // The edges of the picture stay at the edges of the room, so allow what that moves.
+            assert!((before.0 - after.0).abs() < 0.05, "{before:?} {after:?}");
+            assert!((before.1 - after.1).abs() < 0.08, "{before:?} {after:?}");
         });
     }
 

@@ -343,10 +343,24 @@ pub(crate) fn change(s: &mut AppState, k: Size, n: u16, done: bool, mode: Option
         s.save_config();
     }
 }
+/// [`change`] from a slider. The photos on screen stay in place when their size changes.
+fn slide(s: &mut AppState, k: Size, n: u16, done: bool, mode: Option<ViewMode>, tx: &mut rune::Tx) {
+    let pane = s.workspace.active_pane().map(|p| (p.id, p.view));
+    match pane {
+        Some((id, view)) if k == Zoom && mode.is_some_and(|m| m.model() == view) => {
+            s.resize_icons(id, tx, |s| change(s, k, n, done, mode));
+        }
+        _ => change(s, k, n, done, mode),
+    }
+    tx.request_poll();
+}
 fn slider(s: &AppState, k: Size, mode: Option<ViewMode>) -> El {
     let p = s.appearance().palette();
     let (key, min, default, max) = k.spec();
-    let label = k.label();
+    let label = match (k, mode) {
+        (Zoom, Some(ViewMode::Photos)) => t("sizes.photo"),
+        _ => k.label(),
+    };
     let n = value(s, k, mode);
     let kit = rune_kit::Kit::from_palette(rune_kit::PaletteSeed {
         bg: p.surface_overlay.with_alpha(255).to_rune(),
@@ -368,7 +382,7 @@ fn slider(s: &AppState, k: Size, mode: Option<ViewMode>) -> El {
                 if let Some((_, edit)) = s.sizing.edit.take()
                     && let Ok(v) = edit.text.trim().parse()
                 {
-                    change(s, k, v, true, mode);
+                    slide(s, k, v, true, mode, tx);
                 }
                 tx.request_poll();
             })
@@ -408,8 +422,7 @@ fn slider(s: &AppState, k: Size, mode: Option<ViewMode>) -> El {
                 .hide_label()
                 .value_text(display)
                 .on_change_tx(move |s: &mut AppState, v, done, tx| {
-                    change(s, k, v.round() as u16, done, mode);
-                    tx.request_poll();
+                    slide(s, k, v.round() as u16, done, mode, tx);
                 })
                 .build(&kit)
                 .on_wheel(move |s: &mut AppState, event, tx| {
@@ -417,23 +430,16 @@ fn slider(s: &AppState, k: Size, mode: Option<ViewMode>) -> El {
                         return false;
                     }
                     let current = value(s, k, mode);
-                    change(
-                        s,
-                        k,
-                        if event.dy < 0. {
-                            current.saturating_sub(1)
-                        } else {
-                            current.saturating_add(1)
-                        },
-                        true,
-                        mode,
-                    );
-                    tx.request_poll();
+                    let n = if event.dy < 0. {
+                        current.saturating_sub(1)
+                    } else {
+                        current.saturating_add(1)
+                    };
+                    slide(s, k, n, true, mode, tx);
                     true
                 })
                 .on_double_press(move |s: &mut AppState, tx: &mut rune::Tx| {
-                    change(s, k, default, true, mode);
-                    tx.request_poll();
+                    slide(s, k, default, true, mode, tx);
                 }),
         );
     // Reference ticks for the previous presets. Keep the full track continuous.
@@ -465,7 +471,7 @@ pub(crate) fn picker(s: &AppState, mode: ViewMode) -> El {
         ViewMode::Icons => &[Zoom, Grid],
         ViewMode::Details => &[Details],
         ViewMode::List | ViewMode::Columns => &[List],
-        ViewMode::Photos => &[Photos],
+        ViewMode::Photos => &[Zoom, Photos],
     };
     col()
         .w_full()
