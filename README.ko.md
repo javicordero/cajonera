@@ -60,7 +60,11 @@
     <td colspan="2" valign="top"><img src="docs/assets/features/palette.webp" width="100%" alt="Ctrl+J로 팔레트를 열고 split r을 입력해 창을 나누고 photos를 입력해 보기를 바꾸는 모습"><br><b><code>Ctrl+J</code>로 모든 작업 실행</b><br>창 나누기, 크기순 정렬, 폴더 만들기처럼 하고 싶은 일을 입력하고 <code>Enter</code>를 누르세요. 단축키도 옆에 표시됩니다.</td>
   </tr>
   <tr>
-    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z를 폴더처럼 열고, Cajonera 창에서 Picks에 압축을 푼 뒤 Portraits 폴더를 RAR로 압축"><br><b>압축 파일도 폴더처럼</b><br>ZIP, 7z, RAR, TAR를 풀지 않고 열어 안을 볼 수 있습니다. 원하는 폴더에 모두 풀거나 메뉴에서 여섯 가지 형식으로 압축하세요.</td>
+    <td colspan="2" valign="top"><img src="docs/assets/features/archives.webp" width="100%" alt="Cats.7z를 폴더처럼 열고, Cajonera 창에서 Picks에 압축을 푼 뒤 Portraits 폴더를 RAR로 압축"><br><b>파일 관리자에 내장된 압축 프로그램</b><br>ZIP, 7z, RAR, TAR를 일반 폴더처럼 열고, 원하는 곳에 풀고, 여섯 가지 형식으로 압축하세요. 다른 프로그램을 설치할 필요가 없습니다.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-extract.webp" width="100%" alt="Cats.7z 안에서 사진 두 장을 골라 그것만 압축 해제"><br><b>필요한 것만 꺼내기</b><br>압축 파일에 들어가 파일 몇 개를 고르고 그것만 풀 수 있습니다.</td>
+    <td width="50%" valign="top"><img src="docs/assets/features/archives-compress.webp" width="100%" alt="Portraits 폴더를 다른 이름, 7z 형식, 최대 수준으로 압축"><br><b>원하는 방식으로 압축</b><br>이름, 형식, 수준(빠름, 보통, 최대)을 선택하세요. 프로세서 코어를 하나만 남기고 모두 사용합니다.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/windows.webp" width="100%" alt="탭을 윈도우 밖으로 끌면 새 윈도우가 되고 다시 돌아오는 모습"><br><b>윈도우를 오가는 탭</b><br>밖으로 끌면 별도의 윈도우에서 열립니다. 언제든 다시 가져올 수 있습니다.</td>
