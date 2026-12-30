@@ -1055,6 +1055,8 @@
   "settings.new_tab.home": "Home",
   "settings.recent_files": "Recent files on Home",
   "settings.recent_files.clear": "Clear",
+  "settings.startup": "On startup, open",
+  "settings.startup.last": "Last session",
   "panes.toggle_orientation": "Toggle Split Orientation",
   "shortcuts.group.navigation": "Navigation",
   "shortcuts.group.files": "Files & Editing",

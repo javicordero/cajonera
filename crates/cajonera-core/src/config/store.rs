@@ -440,6 +440,7 @@ const TOOLBAR_OPTIONAL_KEYS: &[&str] = &["items", "labels"];
 fn optional_keys(section: &str) -> &'static [&'static str] {
     match section {
         "appearance" => APPEARANCE_OPTIONAL_KEYS,
+        "general" => &["startup_folder"],
         "home" => &["new_tab_folder"],
         "sidebar" => SIDEBAR_OPTIONAL_KEYS,
         "toolbar" => TOOLBAR_OPTIONAL_KEYS,
@@ -975,6 +976,42 @@ show_hidden = false
         assert_eq!(reloaded.config().general.language, Language::Fr);
         assert_eq!(reloaded.config().appearance.icon_size, 96);
         assert!(reloaded.config().search.recursive_default);
+    }
+
+    #[test]
+    fn the_startup_choice_survives_a_save_and_a_reload() {
+        use crate::config::SessionRestore;
+        let folder = std::env::temp_dir().join("work");
+        for choice in SessionRestore::ALL {
+            let (_dir, mut file) = temp_config("");
+            assert_eq!(file.config().general.session_restore, SessionRestore::Last);
+            file.config_mut().general.session_restore = *choice;
+            file.config_mut().general.startup_folder = Some(folder.clone());
+            file.save().unwrap();
+
+            let mut reloaded = ConfigFile::load(file.path());
+            assert!(reloaded.issues().is_empty(), "{:?}", reloaded.issues());
+            assert_eq!(reloaded.config().general, file.config().general);
+
+            reloaded.config_mut().general.startup_folder = None;
+            reloaded.save().unwrap();
+            let cleared = ConfigFile::load(file.path());
+            assert_eq!(cleared.config().general.startup_folder, None);
+            assert_eq!(cleared.config().general.session_restore, *choice);
+        }
+    }
+
+    #[test]
+    fn a_broken_startup_choice_falls_back_and_says_why() {
+        let source = "[general]\nsession_restore = \"moon\"\nstartup_folder = \"relative\"\n";
+        let file = ConfigFile::from_source("config.toml", source);
+        assert_eq!(file.config().general, Default::default());
+        let keys: Vec<_> = file
+            .issues()
+            .iter()
+            .filter_map(|issue| issue.key.as_deref())
+            .collect();
+        assert_eq!(keys, ["general.session_restore", "general.startup_folder"]);
     }
 
     #[test]

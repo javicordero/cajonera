@@ -1055,6 +1055,8 @@
   "settings.new_tab.home": "ホーム",
   "settings.recent_files": "ホームの最近使ったファイル",
   "settings.recent_files.clear": "消去",
+  "settings.startup": "起動時に開く場所",
+  "settings.startup.last": "前回のセッション",
   "panes.toggle_orientation": "分割の向きを切り替え",
   "shortcuts.group.navigation": "ナビゲーション",
   "shortcuts.group.files": "ファイルと編集",

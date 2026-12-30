@@ -1382,6 +1382,8 @@ mod tests {
             rt.update(|s, tx| preferences::launch(s, tx, true));
             rt.with_window("settings", |rt| {
                 for key in [
+                    "settings-startup-value",
+                    "settings-startup-option-3",
                     "settings-new-tab-value",
                     "settings-new-tab-option-1",
                     "settings-tab/files",
@@ -1411,6 +1413,10 @@ mod tests {
             }
             let saved = ConfigFile::load(path);
             assert_eq!(saved.config().home.new_tab, NewTab::Current);
+            assert_eq!(
+                saved.config().general.session_restore,
+                cajonera_core::config::SessionRestore::Devices
+            );
             assert_eq!(saved.config().views.default_mode, DefaultView::List);
             assert!(rt.state.saving.is_none());
             rt.state.new_tab();

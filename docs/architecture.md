@@ -865,7 +865,8 @@ The first window needs its geometry before it opens, so `main` reads only that p
 
 Restore policy (`general.session_restore`):
 - `last` (default): restore the previous session; a missing path falls back to its nearest existing ancestor with a toast naming the original path; a corrupt session file falls back to Home with a notice.
-- `home`: one tab at Home.
+- `home`: one tab at the home folder.
+- `home_page`, `devices`, `folder`: one tab at the home page, at the home page with the disks first, or at `general.startup_folder`. `RestoreOutcome::start_at` replaces the home tab on the startup thread, with the path rules of a restored pane.
 
 The view and sort of each pane are its normal ones, never those of a folder with a saved view: `PaneState::normal_view` returns them. The saved view is applied again when the restored pane opens its folder.
 

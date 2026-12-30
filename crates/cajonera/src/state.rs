@@ -4776,7 +4776,10 @@ pub fn sort_from_config(config: &cajonera_core::config::Config) -> SortSpec {
 pub fn restore_mode(config: &cajonera_core::config::Config) -> SessionRestoreMode {
     match config.general.session_restore {
         ConfigSessionRestore::Last => SessionRestoreMode::Last,
-        ConfigSessionRestore::Home => SessionRestoreMode::Home,
+        ConfigSessionRestore::HomePage
+        | ConfigSessionRestore::Home
+        | ConfigSessionRestore::Devices
+        | ConfigSessionRestore::Folder => SessionRestoreMode::Home,
     }
 }
 

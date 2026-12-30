@@ -2,8 +2,9 @@
 use crate::state::{AppState, Startup, home_dir, restore_mode};
 use cajonera_core::{
     CoreHandle,
-    config::{ConfigFile, Issue, Paths, SessionStore, Severity},
+    config::{ConfigFile, General, Issue, Paths, SessionRestore, SessionStore, Severity},
     fsops::{Journal, JournalRecovery},
+    nav::Location,
     session::{self, RestoreOutcome, SessionRestoreMode},
 };
 use std::path::PathBuf;
@@ -16,6 +17,8 @@ pub struct Launch {
     pub recovery: Option<JournalRecovery>,
     pub restored: bool,
     pub outcome: RestoreOutcome,
+    /// The first tab is the home page with the disks first.
+    pub devices: bool,
     pub windows: Vec<cajonera_core::WindowSnapshot>,
     pub notices: Vec<String>,
     pub places: crate::views::sidebar::SidebarView,
@@ -139,6 +142,11 @@ fn load(
     } else {
         notices.push("Configuration directory unavailable; using defaults".into());
     }
+    // A window the user opens or detaches brings its own tab, and so does a path in the
+    // command line.
+    let start_page = initial.is_none()
+        && picker.is_none()
+        && !requested.as_ref().is_some_and(|path| path.is_absolute());
     match initial {
         Some(SessionStart::Restore(window)) => {
             mode = SessionRestoreMode::Last;
@@ -170,6 +178,9 @@ fn load(
             None => session::restore_from_toml(None, mode, &home),
         }
     };
+    let general = config.as_ref().map(|file| &file.config().general);
+    let devices =
+        start_page && general.is_some_and(|general| open_start_page(&mut outcome, general, &home));
     if picker.is_none() {
         // A command-line path is an explicit request to open the location.
         if let Some(path) = requested.as_ref().filter(|path| path.is_absolute()) {
@@ -194,6 +205,7 @@ fn load(
         recovery,
         restored,
         outcome,
+        devices,
         windows,
         notices,
         places,
@@ -395,6 +407,25 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+/// Open what `general.session_restore` says when it is not the previous session or the
+/// home folder, which are already there. Returns whether it is the devices.
+fn open_start_page(
+    outcome: &mut RestoreOutcome,
+    general: &General,
+    home: &std::path::Path,
+) -> bool {
+    let location = match general.session_restore {
+        SessionRestore::Last | SessionRestore::Home => return false,
+        SessionRestore::HomePage | SessionRestore::Devices => Location::Home,
+        SessionRestore::Folder => match &general.startup_folder {
+            Some(folder) => Location::Folder(folder.clone()),
+            None => return false,
+        },
+    };
+    outcome.start_at(location, home);
+    general.session_restore == SessionRestore::Devices
+}
+
 fn open_requested_folder(
     workspace: &mut session::Workspace,
     restored: bool,
@@ -430,6 +461,80 @@ mod tests {
             config_notices(&issues),
             ["[appearance.icon_size] out of range"],
             "a real problem is not crowded out"
+        );
+    }
+
+    #[test]
+    fn a_launch_opens_what_the_setting_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let [home, work, last] = ["home", "work", "last"].map(|name| root.join(name));
+        for folder in [&home, &work, &last] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let paths = Paths::with_roots(root.join("cfg"), root.join("state"), root.join("cache"));
+        let mut workspace = session::Workspace::new();
+        workspace.open_tab(&last, cajonera_core::ViewMode::Details);
+        let snapshot =
+            session::snapshot_from_workspace(&workspace, Default::default(), Default::default());
+        SessionStore::new(paths.session_file())
+            .save(&snapshot)
+            .unwrap();
+
+        let launch = |choice, folder: Option<&PathBuf>, requested: Option<&PathBuf>, start| {
+            let mut file = ConfigFile::load(paths.config_file());
+            file.config_mut().general.session_restore = choice;
+            file.config_mut().general.startup_folder = folder.cloned();
+            file.save().unwrap();
+            let launch = load(
+                Some(home.clone()),
+                Some(paths.clone()),
+                None,
+                requested.cloned(),
+                start,
+                None,
+            )
+            .unwrap();
+            let shown = launch.outcome.workspace.active_pane().unwrap();
+            (shown.nav.current.clone(), launch.restored, launch.devices)
+        };
+        let at = |path: &PathBuf| Location::Folder(path.clone());
+        use SessionRestore::*;
+        assert_eq!(launch(Last, None, None, None), (at(&last), true, false));
+        assert_eq!(launch(Home, None, None, None), (at(&home), false, false));
+        assert_eq!(
+            launch(HomePage, None, None, None),
+            (Location::Home, false, false)
+        );
+        assert_eq!(
+            launch(Devices, None, None, None),
+            (Location::Home, false, true)
+        );
+        assert_eq!(
+            launch(Folder, Some(&work), None, None),
+            (at(&work), false, false)
+        );
+        assert_eq!(
+            launch(Folder, None, None, None),
+            (at(&home), false, false),
+            "no folder chosen yet"
+        );
+        assert_eq!(
+            launch(Devices, None, Some(&work), None),
+            (at(&work), false, false),
+            "a path in the command line wins"
+        );
+        let mut window = snapshot.clone();
+        let window = Box::new(cajonera_core::WindowSnapshot {
+            window: window.window,
+            sidebar: window.sidebar,
+            layout: window.layout.take().unwrap(),
+            active_group: 0,
+        });
+        assert_eq!(
+            launch(Devices, None, None, Some(SessionStart::Restore(window))),
+            (at(&last), true, false),
+            "another window keeps its own tabs"
         );
     }
 

@@ -1055,6 +1055,8 @@
   "settings.new_tab.home": "首頁",
   "settings.recent_files": "首頁上的最近檔案",
   "settings.recent_files.clear": "清除",
+  "settings.startup": "啟動時開啟",
+  "settings.startup.last": "上次的工作階段",
   "panes.toggle_orientation": "切換分割方向",
   "shortcuts.group.navigation": "導覽",
   "shortcuts.group.files": "檔案與編輯",

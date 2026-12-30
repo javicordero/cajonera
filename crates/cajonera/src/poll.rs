@@ -207,6 +207,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         recovery,
         restored,
         outcome,
+        devices,
         windows,
         notices,
         places,
@@ -262,6 +263,9 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
     crate::views::shell::tags::install(state, tags, recents);
     crate::folder_views::install(state, folder_views);
     crate::views::shell::home::install(state, recent_files);
+    if devices && let Some(pane) = state.active_pane_id() {
+        crate::views::shell::home::show_disks_first(state, pane);
+    }
     state.palette.recent = recent_actions;
     state.custom_actions.library = custom_actions;
     crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);

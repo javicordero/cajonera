@@ -222,6 +222,42 @@ fn a_new_tab_opens_what_the_setting_says() {
 }
 
 #[test]
+fn a_devices_page_starts_with_the_disks_even_when_hidden() {
+    use crate::views::sidebar::{SidebarRowView, SidebarSectionView};
+    let dir = tempfile::tempdir().unwrap();
+    on_big_stack(move || {
+        let mut rt = window(dir.path());
+        let page = pane(&rt.state);
+        let sections = &mut rt.state.shell.sidebar.sections;
+        sections.retain(|section| section.id != "devices");
+        sections.push(SidebarSectionView {
+            id: "devices".into(),
+            rows: vec![SidebarRowView {
+                id: "disk".into(),
+                label: "Disk".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        pin_folder(&mut rt.state, dir.path().join("docs"));
+        let home = &mut rt.state.config.as_mut().unwrap().config_mut().home;
+        home.set_hidden(HomeBlock::Disks, true);
+        let saved = home.clone();
+        let kinds = |s: &AppState| blocks(s, page).iter().map(|b| b.kind).collect::<Vec<_>>();
+        assert!(!kinds(&rt.state).contains(&HomeBlock::Disks));
+
+        show_disks_first(&mut rt.state, PaneId(page));
+        frames(&mut rt);
+        let shown = kinds(&rt.state);
+        assert_eq!(shown[..2], [HomeBlock::Disks, HomeBlock::Pinned]);
+        assert!(rt.find(&format!("home/{page}/disks")).is_some());
+        assert!(rt.find(&format!("home/{page}/disks/options")).is_none());
+        assert!(rt.find(&format!("home/{page}/pinned/options")).is_some());
+        assert_eq!(*rt.state.home_config(), saved, "only this tab changes");
+    });
+}
+
+#[test]
 fn what_needs_a_folder_is_off_on_the_page() {
     let dir = tempfile::tempdir().unwrap();
     on_big_stack(move || {
