@@ -11,7 +11,8 @@ use crate::model::{
 
 use super::workspace::{Workspace, clamp_ratio, group_leaves};
 
-pub const MIN_WINDOW_WIDTH: u32 = 640;
+/// The smallest window the shell lets the user make, so restoring never enlarges one.
+pub const MIN_WINDOW_WIDTH: u32 = 420;
 pub const MIN_WINDOW_HEIGHT: u32 = 400;
 pub const DEFAULT_WINDOW_WIDTH: u32 = 1100;
 pub const DEFAULT_WINDOW_HEIGHT: u32 = 720;
@@ -144,6 +145,7 @@ pub fn sanitize_geometry(geometry: WindowGeometry, screen: Option<ScreenBounds>)
         width,
         height,
         maximized: geometry.maximized,
+        scale: geometry.scale,
     }
 }
 
@@ -179,6 +181,7 @@ mod tests {
             width: 10,
             height: 0,
             maximized: false,
+            scale: 1.0,
         };
         let sanitized = sanitize_geometry(geometry, Some(screen));
         assert_eq!(sanitized.x, 0);
@@ -192,6 +195,7 @@ mod tests {
             width: 1920,
             height: 1080,
             maximized: true,
+            scale: 1.0,
         };
         let sanitized = sanitize_geometry(overflowing, Some(screen));
         assert!(sanitized.x <= 1920 - sanitized.width as i32);
@@ -214,6 +218,7 @@ mod tests {
             width: 800,
             height: 600,
             maximized: false,
+            scale: 1.0,
         };
         let sanitized = sanitize_geometry(geometry, Some(screen));
         assert_eq!(sanitized.x, -1920);

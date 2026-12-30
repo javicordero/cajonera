@@ -15,6 +15,7 @@ mod files_drag;
 mod folder_highlights;
 mod folder_sizes;
 mod folder_views;
+mod geometry;
 mod i18n;
 mod picker;
 mod poll;
@@ -66,7 +67,15 @@ fn main() {
         }
         picker_app(request).run();
     } else {
-        rune_updater::watch_boot!(explorer_app(true)).run();
+        let window = geometry::saved_for_first_window();
+        let mut app = explorer_app(true).with_state(state::AppState {
+            window_memory: geometry::WindowMemory::restored(window),
+            ..state::AppState::default()
+        });
+        if let Some(placement) = geometry::placement(window) {
+            app = app.window_placement(placement);
+        }
+        rune_updater::watch_boot!(app).run();
     }
     report_launch_marks();
 }
@@ -191,6 +200,14 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
         .titlebar(rune_settings::integrated_titlebar(
             views::metrics::TAB_STRIP,
         ));
+    let app = app.on_placement(geometry::on_placement);
+    // It asks for the size on every idle turn, so only where `on_placement` cannot run.
+    #[cfg(target_os = "linux")]
+    let app = if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty()) {
+        app.on_window_geometry(geometry::on_wayland_geometry)
+    } else {
+        app
+    };
     let handle = app.handle();
     let menus = handle.clone();
     let menus_released = handle.clone();

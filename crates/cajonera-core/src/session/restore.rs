@@ -1143,6 +1143,7 @@ reverse = false
             width: 1280,
             height: 800,
             maximized: false,
+            scale: 1.0,
         };
         let sidebar = SidebarSnapshot {
             width: 300.0,
@@ -1585,6 +1586,7 @@ reverse = false
             width: 4000,
             height: 3000,
             maximized: false,
+            scale: 1.0,
         };
         let screen = ScreenBounds {
             x: -1920,

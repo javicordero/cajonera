@@ -361,13 +361,18 @@ pub enum PaneNode {
     },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A window's frame while it is not maximized, in physical pixels: the outer position and
+/// the content size. Zero sizes mean it was never captured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WindowGeometry {
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
     pub maximized: bool,
+    /// Physical pixels per point when it was captured; zero in older sessions.
+    #[serde(default)]
+    pub scale: f64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

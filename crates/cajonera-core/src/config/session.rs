@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::model::SessionSnapshot;
+use crate::model::{SessionSnapshot, WindowGeometry};
 
 use super::atomic::{PersistError, atomic_write, preserve_existing};
 use super::issue::line_number;
@@ -108,6 +108,21 @@ impl SessionStore {
                 notice: Some(notice),
             },
         }
+    }
+
+    /// The first window's frame alone, for opening it before the session is restored.
+    /// `None` when the file is missing, unusable or was written before frames were saved.
+    pub fn load_geometry(&self) -> Option<WindowGeometry> {
+        #[derive(Deserialize)]
+        struct Head {
+            schema: u32,
+            window: WindowGeometry,
+        }
+        let head: Head = toml::from_str(&fs::read_to_string(&self.path).ok()?).ok()?;
+        let usable = (1..=SessionSnapshot::SCHEMA).contains(&head.schema)
+            && head.window.width > 0
+            && head.window.height > 0;
+        usable.then_some(head.window)
     }
 
     /// Parse one session document, validating the schema before restoring anything.
@@ -280,6 +295,31 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn geometry_loads_alone_and_only_when_it_was_captured() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(dir.path().join("session.toml"));
+        assert_eq!(store.load_geometry(), None);
+        let mut snapshot = sample_snapshot();
+        store.save(&snapshot).unwrap();
+        assert_eq!(store.load_geometry(), Some(snapshot.window));
+
+        // Files from before `scale` existed still load.
+        let text = fs::read_to_string(store.path()).unwrap();
+        assert!(text.contains("scale = 1.0\n"));
+        fs::write(store.path(), text.replace("scale = 1.0\n", "")).unwrap();
+        assert_eq!(store.load_geometry().unwrap().scale, 0.0);
+        assert!(store.load().snapshot.is_some());
+
+        snapshot.window = WindowGeometry::default();
+        store.save(&snapshot).unwrap();
+        assert_eq!(store.load_geometry(), None);
+        fs::write(store.path(), text.replace("schema = 2", "schema = 99")).unwrap();
+        assert_eq!(store.load_geometry(), None);
+        fs::write(store.path(), "not toml [").unwrap();
+        assert_eq!(store.load_geometry(), None);
+    }
+
     fn sample_snapshot() -> SessionSnapshot {
         SessionSnapshot {
             schema: SessionSnapshot::SCHEMA,
@@ -290,6 +330,7 @@ mod tests {
                 width: 1280,
                 height: 800,
                 maximized: false,
+                scale: 1.0,
             },
             sidebar: SidebarSnapshot {
                 width: 220.0,
