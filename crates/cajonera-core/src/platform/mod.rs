@@ -106,7 +106,7 @@ pub fn open_with_default(path: &Path) -> std::io::Result<()> {
 pub fn open_url(url: &str) -> std::io::Result<()> {
     let validated = crate::bookmarks::validate_url(url)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err.to_string()))?;
-    open::that(validated)
+    crate::desktop::open_url(&validated)
 }
 
 #[cfg(test)]

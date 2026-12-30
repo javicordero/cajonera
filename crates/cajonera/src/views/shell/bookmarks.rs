@@ -100,8 +100,8 @@ pub struct BookmarksUi {
     pub attempted_fetch: HashSet<String>,
     /// In-flight background preview decode/fetch job.
     pub preview_job: Option<Reply<PreviewJobResult>>,
-    /// In-flight background browser launch job.
-    pub open_url_job: Option<Reply<Result<(), String>>>,
+    /// In-flight browser launches, one per URL.
+    pub open_url_jobs: HashMap<String, Reply<Result<(), String>>>,
 }
 
 impl BookmarksUi {
@@ -452,13 +452,26 @@ fn delete_bookmark(s: &mut AppState, id: &str) {
 }
 
 pub(super) fn open_bookmark_url(s: &mut AppState, url: String) {
-    if s.bookmarks.open_url_job.is_some() {
+    launch_url(s, url, |url| {
+        cajonera_core::platform::open_url(url).map_err(|e| e.to_string())
+    });
+}
+
+/// Run `open` for `url` in the background. A second click on a link that is still being
+/// opened does nothing; other links do not wait for it.
+fn launch_url(
+    s: &mut AppState,
+    url: String,
+    open: impl FnOnce(&str) -> Result<(), String> + Send + 'static,
+) {
+    if s.bookmarks.open_url_jobs.contains_key(&url) {
         return;
     }
-    match rune::task::spawn_reply("bookmark-open-url", s.wake.clone(), move || {
-        cajonera_core::platform::open_url(&url).map_err(|e| e.to_string())
-    }) {
-        Ok(job) => s.bookmarks.open_url_job = Some(job),
+    let target = url.clone();
+    match rune::task::spawn_reply("bookmark-open-url", s.wake.clone(), move || open(&target)) {
+        Ok(job) => {
+            s.bookmarks.open_url_jobs.insert(url, job);
+        }
         Err(err) => {
             s.push_toast(
                 ToastLevel::Error,
@@ -472,15 +485,20 @@ pub(super) fn open_bookmark_url(s: &mut AppState, url: String) {
 pub fn poll(s: &mut AppState) -> bool {
     let mut changed = false;
 
-    if let Some(reply) = s.bookmarks.open_url_job.as_mut().and_then(Reply::take) {
-        s.bookmarks.open_url_job = None;
-        if let Err(err) = reply.unwrap_or_else(|e| Err(e.to_string())) {
-            s.push_toast(
-                ToastLevel::Error,
-                t_args("bookmarks.open_failed", &[("error", err)]),
-            );
-            changed = true;
-        }
+    let mut failed = Vec::new();
+    s.bookmarks.open_url_jobs.retain(|_, job| {
+        let Some(reply) = job.take() else {
+            return true;
+        };
+        failed.extend(reply.unwrap_or_else(|e| Err(e.to_string())).err());
+        false
+    });
+    for err in failed {
+        s.push_toast(
+            ToastLevel::Error,
+            t_args("bookmarks.open_failed", &[("error", err)]),
+        );
+        changed = true;
     }
 
     if let Some(reply) = s.bookmarks.preview_job.as_mut().and_then(Reply::take) {
@@ -1563,6 +1581,48 @@ mod tests {
             .expect("spawn test thread")
             .join()
             .expect("test thread panicked");
+    }
+
+    #[test]
+    fn a_link_still_opening_does_not_block_the_others() {
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+
+        on_big_stack(|| {
+            let mut state = AppState::default();
+            let (release, released) = channel::<()>();
+            launch_url(&mut state, "https://slow.example".into(), move |_| {
+                let _ = released.recv();
+                Ok(())
+            });
+            launch_url(&mut state, "https://slow.example".into(), |_| {
+                panic!("the same link was opened twice")
+            });
+            launch_url(&mut state, "https://other.example".into(), |url| {
+                assert_eq!(url, "https://other.example");
+                Err("no browser".into())
+            });
+
+            let settle = |state: &mut AppState, left: usize| {
+                let start = Instant::now();
+                let mut changed = false;
+                while state.bookmarks.open_url_jobs.len() > left {
+                    assert!(start.elapsed() < Duration::from_secs(30), "still opening");
+                    changed |= poll(state);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                changed
+            };
+            assert!(settle(&mut state, 1), "the failure is shown");
+            assert!(
+                state
+                    .bookmarks
+                    .open_url_jobs
+                    .contains_key("https://slow.example")
+            );
+            release.send(()).unwrap();
+            assert!(!settle(&mut state, 0), "a link that opened says nothing");
+        });
     }
 
     #[test]
