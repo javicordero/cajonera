@@ -448,6 +448,9 @@ fn base_letters(ch: char) -> (char, Option<char>) {
     (base, None)
 }
 
+/// Worst rank of a label where every word starts one of its own.
+pub(super) const WORD_START: u8 = 4;
+
 /// How well `label` matches every word (lower is better) and which bytes to highlight.
 /// The first `path` bytes are the submenu's name: matching only there counts least.
 pub(super) fn match_label(

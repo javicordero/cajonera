@@ -1900,6 +1900,7 @@ fn shortcut_blocked(state: &AppState) -> bool {
         || overlays.dialog.is_some()
         || overlays.menu.is_some()
         || overlays.layouts_open
+        || state.tags.panel.open
         || state.conflict.is_some()
         || state.journal_cleanup_pending
 }
@@ -2456,6 +2457,11 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.shell.overlays.task_center {
         state.shell.overlays.task_center = false;
         tx.focus_when_shown("status/tasks", true);
+        return true;
+    }
+    if state.tags.panel.open {
+        super::tag_panel::close(state);
+        focus_file_view(state, tx);
         return true;
     }
     if state.shell.overlays.layouts_open {

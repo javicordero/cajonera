@@ -335,6 +335,7 @@ pub(crate) fn open(s: &mut AppState, tx: &mut Tx) {
     overlays.menu = None;
     overlays.task_center = false;
     overlays.layouts_open = false;
+    super::tag_panel::close(s);
     s.palette.origin = Origin::of(s);
     s.palette.custom = custom_entries(s);
     s.palette.query = rune::TextEdit::default();

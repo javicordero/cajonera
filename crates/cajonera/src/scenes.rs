@@ -32,6 +32,8 @@
 //!   narrow windows show what goes to the More menu;
 //! - `filter` (and `-light`) the `files` scene filtered by two tags and an extension;
 //!   `filter-menu` and `filter-tags-light` with the menu and its Type or Tags submenu open;
+//! - `tag-panel` (and `-light`) the `files` scene with two files selected and the tag panel
+//!   of the status bar open; `tag-panel-create` after typing the name of a new tag;
 //! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window;
 //! - `command-palette` (and `-light`) the `files` scene with the command palette open and
 //!   three recent actions; `command-palette-search` after typing "sort";
@@ -145,6 +147,11 @@ pub const ALL: &[Scene] = &[
     ("filter-menu", |s| filter_menu(s, Appearance::Dark, false)),
     ("filter-tags-light", |s| {
         filter_menu(s, Appearance::Light, true)
+    }),
+    ("tag-panel", |s| tag_panel(s, Appearance::Dark, "")),
+    ("tag-panel-light", |s| tag_panel(s, Appearance::Light, "")),
+    ("tag-panel-create", |s| {
+        tag_panel(s, Appearance::Dark, "Invoices")
     }),
     ("toolbar-custom", toolbar_custom),
     ("toolbar-custom-light", toolbar_custom_light),
@@ -751,6 +758,25 @@ fn filter_menu(state: &mut AppState, appearance: Appearance, tags: bool) {
         "view.sort.type"
     };
     crate::views::shell::filter_menu_preview(state, (487.0, 131.0), submenu);
+}
+
+fn tag_panel(state: &mut AppState, appearance: Appearance, query: &str) {
+    files_with(state, appearance);
+    let selected: Vec<PathBuf> = state
+        .files_pane()
+        .into_iter()
+        .flat_map(|files| files.entries())
+        .filter(|entry| ["notes.txt", "photo.png"].contains(&&*entry.display_name()))
+        .map(|entry| entry.path())
+        .collect();
+    let mut library = cajonera_core::tags::TagLibrary::with_defaults();
+    library.add_tag("Work", library.next_color());
+    for path in &selected {
+        library.set_tag(path, "green", true);
+    }
+    library.set_tag(&selected[0], "work", true);
+    state.tags.library = library;
+    crate::views::shell::tag_panel::scene(state, selected, query);
 }
 
 fn toolbar_editor(state: &mut AppState) {

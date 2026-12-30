@@ -80,6 +80,7 @@ pub(crate) fn open(s: &mut AppState, tx: &mut Tx) {
     s.shell.overlays.menu = None;
     s.shell.overlays.task_center = false;
     s.shell.overlays.layouts_open = false;
+    super::tag_panel::close(s);
     s.quick_open.open = true;
     s.quick_open.query.anchor = 0;
     s.quick_open.query.focus = s.quick_open.query.text.len();
