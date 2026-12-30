@@ -42,7 +42,11 @@ impl NetworkProtocol {
 pub struct SmbShare {
     server: String,
     share: String,
+    folders: Vec<String>,
 }
+
+mod browse;
+pub use browse::SmbServer;
 
 impl SmbShare {
     /// Accept a UNC address or an SMB URL naming exactly one share.
@@ -98,6 +102,7 @@ impl SmbShare {
         Some(Self {
             server: server.to_owned(),
             share,
+            folders: Vec::new(),
         })
     }
 
@@ -361,7 +366,7 @@ impl NetworkTarget {
         {
             WebDavShare::parse(trimmed).map(Self::WebDav)
         } else {
-            SmbShare::parse(trimmed).map(Self::Smb)
+            SmbShare::location(trimmed).map(Self::Smb)
         }
     }
 
@@ -393,10 +398,18 @@ impl NetworkTarget {
                 #[cfg(windows)]
                 {
                     s.unc_path()
+                        + &s.folders
+                            .iter()
+                            .map(|f| format!("\\{f}"))
+                            .collect::<String>()
                 }
                 #[cfg(not(windows))]
                 {
                     s.smb_uri()
+                        + &s.folders
+                            .iter()
+                            .map(|f| format!("/{}", encode_share(f)))
+                            .collect::<String>()
                 }
             }
             Self::WebDav(d) => d.http_url(),
@@ -558,7 +571,7 @@ mod platform {
     use cajonera_winshare::network::{self as win_net, WinConnectOutcome, WinNetworkError};
     use std::sync::atomic::Ordering;
 
-    fn map_err(err: WinNetworkError) -> NetworkError {
+    pub(super) fn map_err(err: WinNetworkError) -> NetworkError {
         match err {
             WinNetworkError::AuthRequired => NetworkError::AuthRequired,
             WinNetworkError::AccessDenied => NetworkError::AccessDenied,
@@ -688,6 +701,7 @@ mod platform {
 
     fn gio_local_path(uri: &str) -> Option<PathBuf> {
         let out = Command::new("gio")
+            .env("LC_ALL", "C.UTF-8")
             .args(["info", "--attributes=standard::*", uri])
             .stdin(Stdio::null())
             .output()
@@ -1010,6 +1024,10 @@ mod platform {
             _credentials: Option<&Credentials>,
             _cancel: &AtomicBool,
         ) -> Result<ConnectionOutcome, NetworkError> {
+            #[cfg(target_os = "macos")]
+            if let NetworkTarget::Smb(share) = _target {
+                return browse::mount_macos(share, _credentials, _cancel);
+            }
             Err(NetworkError::BackendUnavailable(
                 "unsupported platform".to_owned(),
             ))
@@ -1104,6 +1122,8 @@ pub struct SavedConnection {
     pub server: String,
     #[serde(default)]
     pub share: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     #[serde(default)]
@@ -1119,7 +1139,9 @@ impl SavedConnection {
     pub fn to_target(&self) -> Option<NetworkTarget> {
         match self.protocol {
             NetworkProtocol::Smb => {
-                SmbShare::from_parts(&self.server, &self.share).map(NetworkTarget::Smb)
+                let mut root = SmbShare::from_parts(&self.server, &self.share)?;
+                root.set_folders(self.folders.clone())?;
+                Some(NetworkTarget::Smb(root))
             }
             NetworkProtocol::WebDav => {
                 WebDavShare::from_parts(self.tls, &self.server, self.port, &self.share)
@@ -1157,6 +1179,7 @@ impl SavedConnection {
                 protocol: NetworkProtocol::Smb,
                 server: share.server().to_owned(),
                 share: share.share().to_owned(),
+                folders: share.folders.clone(),
                 port: None,
                 tls: false,
                 username: clean_user,
@@ -1168,6 +1191,7 @@ impl SavedConnection {
                 protocol: NetworkProtocol::WebDav,
                 server: dav.host().to_owned(),
                 share: dav.path().to_owned(),
+                folders: Vec::new(),
                 port: dav.port(),
                 tls: dav.tls(),
                 username: clean_user,

@@ -407,6 +407,61 @@ fn enum_containers(
     Ok(())
 }
 
+/// Enumerate visible disk shares using the current Windows session.
+pub fn disk_shares(host: &str, cancel: &AtomicBool) -> Result<Vec<String>, WinNetworkError> {
+    use windows::Win32::{
+        NetworkManagement::NetManagement::NetApiBufferFree,
+        Storage::FileSystem::{NetShareEnum, SHARE_INFO_1, STYPE_DISKTREE},
+    };
+    let server = to_wide_nul(&format!(r"\\{host}"));
+    let mut resume = 0;
+    let mut shares = Vec::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(WinNetworkError::Cancelled);
+        }
+        let mut ptr = std::ptr::null_mut();
+        let (mut count, mut total) = (0, 0);
+        // SAFETY: NUL-terminated server and valid out parameters. Level 1 returns SHARE_INFO_1.
+        let status = WIN32_ERROR(unsafe {
+            NetShareEnum(
+                PCWSTR(server.as_ptr()),
+                1,
+                &mut ptr,
+                65536,
+                &mut count,
+                &mut total,
+                Some(&mut resume),
+            )
+        });
+        if !ptr.is_null() {
+            if status.0 == 0 || status == ERROR_MORE_DATA {
+                // SAFETY: Windows owns count initialized records until NetApiBufferFree.
+                for entry in unsafe {
+                    std::slice::from_raw_parts(ptr.cast::<SHARE_INFO_1>(), count as usize)
+                } {
+                    if entry.shi1_type == STYPE_DISKTREE && !entry.shi1_netname.is_null()
+                        // SAFETY: the name is NUL-terminated and the buffer is still live.
+                        && let Ok(name) = unsafe { entry.shi1_netname.to_string() }
+                    {
+                        shares.push(name);
+                    }
+                }
+            }
+            // SAFETY: release exactly once, including partial pages.
+            unsafe {
+                NetApiBufferFree(Some(ptr.cast()));
+            }
+        }
+        if status.0 == 0 || shares.len() >= 512 {
+            return Ok(shares);
+        }
+        if status != ERROR_MORE_DATA || count == 0 {
+            return Err(map_win32_error(status));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

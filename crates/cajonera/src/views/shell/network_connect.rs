@@ -14,7 +14,7 @@ use cajonera_core::ToastLevel;
 use cajonera_core::network::{
     ConnectionOutcome, Credentials, DiscoveredDevice, DiscoveryProvider, NativeDiscoveryProvider,
     NativeNetworkBackend, NetworkBackend, NetworkError, NetworkProtocol, NetworkTarget,
-    SavedConnection, SavedConnectionsStore,
+    SavedConnection, SavedConnectionsStore, SmbServer, SmbShare,
 };
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
@@ -43,6 +43,8 @@ pub struct NetworkConnectDialog {
     pub remember_credentials: bool,
     pub save_connection: bool,
     pub status: ConnectStatus,
+    shares: Vec<SmbShare>,
+    shares_for: String,
     pub discovering: bool,
     pub discovered: Vec<DiscoveredDevice>,
     pub discovery_ran: bool,
@@ -51,10 +53,18 @@ pub struct NetworkConnectDialog {
     pub editing_id: Option<String>,
 }
 
+enum Reply {
+    Mounted(ConnectionOutcome),
+    Shares(Vec<SmbShare>),
+}
+
+type Response = Result<Reply, NetworkError>;
+
 /// Background worker state and Cajonera-owned active SMB connections.
 #[derive(Default)]
 pub struct NetworkConnectRuntime {
-    connect_rx: Option<mpsc::Receiver<Result<ConnectionOutcome, NetworkError>>>,
+    connect_rx: Option<mpsc::Receiver<Response>>,
+    browsing: Option<String>,
     connect_cancel: Option<Arc<AtomicBool>>,
     pending_save: Option<SavedConnection>,
     pending_creds: Option<(NetworkTarget, String, String)>,
@@ -114,6 +124,7 @@ pub fn cancel_connect(s: &mut AppState) {
     if let Some(flag) = s.network_runtime.connect_cancel.take() {
         flag.store(true, Ordering::Relaxed);
     }
+    s.network_runtime.browsing = None;
     s.network_runtime.connect_rx = None;
     s.network_runtime.pending_save = None;
     s.network_runtime.pending_creds = None;
@@ -165,11 +176,20 @@ pub fn start_connect(s: &mut AppState) {
     if dlg.status == ConnectStatus::Connecting {
         return;
     }
-    let Some(target) = NetworkTarget::parse(&dlg.address.text) else {
-        dlg.status = ConnectStatus::Error(NetworkError::InvalidAddress.to_string());
+    dlg.shares.clear();
+    let server = (dlg.protocol == NetworkProtocol::Smb)
+        .then(|| SmbServer::parse(&dlg.address.text))
+        .flatten();
+    let target = NetworkTarget::parse(&dlg.address.text);
+    if server.is_none() && target.is_none() {
+        dlg.status = ConnectStatus::Error(t(if dlg.protocol == NetworkProtocol::Smb {
+            "network.connect.invalid_smb"
+        } else {
+            "network.connect.invalid_dav"
+        }));
         return;
     };
-    dlg.protocol = target.protocol();
+
     let username = {
         let u = dlg.username.text.trim();
         (!u.is_empty()).then(|| u.to_owned())
@@ -178,6 +198,27 @@ pub fn start_connect(s: &mut AppState) {
         let p = dlg.password.text.as_str();
         (!p.is_empty()).then(|| p.to_owned())
     };
+    if let Some(server) = server {
+        dlg.protocol = NetworkProtocol::Smb;
+        let address = dlg.address.text.clone();
+        let credentials = Credentials {
+            username,
+            password,
+            remember: false,
+        };
+        let (cancel, sender) = begin_connect(s, None, None);
+        s.network_runtime.browsing = Some(address);
+        let _ = std::thread::Builder::new()
+            .name("cajonera-shares".into())
+            .spawn(move || {
+                let _ = sender.send(server.shares(&credentials, &cancel).map(Reply::Shares));
+            });
+        return;
+    }
+    let Some(target) = target else {
+        return;
+    };
+    dlg.protocol = target.protocol();
     let remember = dlg.remember_credentials;
     let save_conn = dlg.save_connection;
     let label = {
@@ -239,10 +280,7 @@ fn begin_connect(
     s: &mut AppState,
     pending_save: Option<SavedConnection>,
     pending_creds: Option<(NetworkTarget, String, String)>,
-) -> (
-    Arc<AtomicBool>,
-    mpsc::Sender<Result<ConnectionOutcome, NetworkError>>,
-) {
+) -> (Arc<AtomicBool>, mpsc::Sender<Response>) {
     // Resets the status to idle, so the new one is set after it.
     cancel_connect(s);
     let cancel = Arc::new(AtomicBool::new(false));
@@ -280,7 +318,7 @@ fn spawn_connect_worker(
             }
             let has_creds = creds.username.is_some() || creds.password.is_some();
             let res = backend.connect(&target, has_creds.then_some(&creds), &cancel);
-            let _ = tx_res.send(res);
+            let _ = tx_res.send(res.map(Reply::Mounted));
         });
 }
 
@@ -329,6 +367,7 @@ pub fn edit_saved(s: &mut AppState, id: &str) {
     let Some(conn) = dlg.saved.iter().find(|c| c.id == id).cloned() else {
         return;
     };
+    dlg.shares.clear();
     dlg.protocol = conn.protocol;
     dlg.address = rune::TextEdit::new(conn.display_address());
     dlg.label = rune::TextEdit::new(conn.label);
@@ -357,20 +396,66 @@ pub fn forget_saved(s: &mut AppState, id: &str) {
     }
 }
 
+fn connection_error(err: NetworkError, browsing: bool) -> String {
+    match err {
+        NetworkError::AuthRequired | NetworkError::AccessDenied => t("network.connect.denied"),
+        NetworkError::BackendUnavailable(_) if browsing && cfg!(target_os = "linux") => {
+            t("network.connect.need_client")
+        }
+        _ if browsing => t("network.connect.list_failed"),
+        NetworkError::Unreachable => t("network.connect.unreachable"),
+        _ => err.to_string(),
+    }
+}
+
 /// Poll background connect and discovery workers. Called from `crate::poll::poll`.
 pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
     let mut changed = false;
+    if let Some(d) = &mut s.shell.overlays.network_connect
+        && !d.shares.is_empty()
+        && d.shares_for != d.address.text
+    {
+        d.shares.clear();
+        changed = true;
+    }
 
+    if let Some(address) = &s.network_runtime.browsing
+        && !s
+            .shell
+            .overlays
+            .network_connect
+            .as_ref()
+            .is_some_and(|d| d.address.text == *address && d.protocol == NetworkProtocol::Smb)
+    {
+        cancel_connect(s);
+        changed = true;
+    }
     if let Some(rx) = &s.network_runtime.connect_rx
-        && let Ok(res) = rx.try_recv()
+        && let Some(res) = match rx.try_recv() {
+            Ok(res) => Some(res),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(NetworkError::Unreachable)),
+            Err(mpsc::TryRecvError::Empty) => None,
+        }
     {
         s.network_runtime.connect_rx = None;
         s.network_runtime.connect_cancel = None;
+        let browsing = s.network_runtime.browsing.take().is_some();
         let pending_save = s.network_runtime.pending_save.take();
         let pending_creds = s.network_runtime.pending_creds.take();
         changed = true;
         match res {
-            Ok(outcome) => {
+            Ok(Reply::Shares(shares)) => {
+                if let Some(d) = &mut s.shell.overlays.network_connect {
+                    d.status = if shares.is_empty() {
+                        ConnectStatus::Error(t("network.connect.no_shares"))
+                    } else {
+                        ConnectStatus::Idle
+                    };
+                    d.shares_for = d.address.text.clone();
+                    d.shares = shares;
+                }
+            }
+            Ok(Reply::Mounted(outcome)) => {
                 if outcome.owned {
                     s.network_runtime
                         .owned_connections
@@ -387,7 +472,12 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
                 {
                     s.network_runtime.saved_connections = updated;
                 }
-                let target_path = outcome.mount_path.to_string_lossy().into_owned();
+                let target_path = match &outcome.target {
+                    NetworkTarget::Smb(share) => share.open_path(&outcome.mount_path),
+                    NetworkTarget::WebDav(_) => outcome.mount_path,
+                }
+                .to_string_lossy()
+                .into_owned();
                 s.send(cajonera_core::Command::RefreshVolumes);
                 s.navigate(target_path);
                 s.push_toast(
@@ -401,7 +491,7 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
             }
             Err(err) => {
                 if let Some(ref mut dlg) = s.shell.overlays.network_connect {
-                    dlg.status = ConnectStatus::Error(err.to_string());
+                    dlg.status = ConnectStatus::Error(connection_error(err, browsing));
                 }
             }
         }
@@ -522,6 +612,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             .cursor(rune::Cursor::Pointer)
             .on_press(move |st: &mut AppState, tx: &mut Tx| {
                 if let Some(ref mut d) = st.shell.overlays.network_connect {
+                    d.shares.clear();
                     d.protocol = target;
                     if matches!(d.status, ConnectStatus::Error(_)) {
                         d.status = ConnectStatus::Idle;
@@ -619,6 +710,9 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         .key("network-connect-dialog")
         .w(520.0)
         .max_h(620.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
         .padding(20.0)
         .gap(12.0)
         .radius(theme::RADIUS_LG)
@@ -669,6 +763,61 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                 )),
         );
 
+    if !dialog.shares.is_empty() && dialog.address.text == dialog.shares_for && !is_webdav {
+        card = card.child(
+            txt(
+                t("network.connect.choose_share"),
+                TYPE_SMALL,
+                p.text_secondary.ink(),
+            )
+            .key("net-connect/choose-share"),
+        );
+        let mut list = col()
+            .key("net-connect/shares")
+            .w_full()
+            .max_h(112.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            });
+        for (index, share) in dialog.shares.iter().enumerate() {
+            let select = move |st: &mut AppState, tx: &mut Tx| {
+                if let Some(d) = &mut st.shell.overlays.network_connect
+                    && d.address.text == d.shares_for
+                    && let Some(share) = d.shares.get(index)
+                {
+                    d.address =
+                        rune::TextEdit::new(NetworkTarget::Smb(share.clone()).display_address());
+                    d.shares.clear();
+                    tx.focus("net-connect/submit", false);
+                }
+            };
+            list = list.child(
+                row()
+                    .key(format!("net-connect/share/{index}"))
+                    .w_full()
+                    .h(28.0)
+                    .px(8.0)
+                    .focusable(true)
+                    .role("button")
+                    .label(share.share().to_owned())
+                    .focus_ring(2.0, 0.0, p.focus_ring.ink())
+                    .hover_fill(p.surface_hover.ink())
+                    .on_press(select)
+                    .on_key(move |st: &mut AppState, ev: &rune::KeyEvent, tx: &mut Tx| {
+                        if ev.key == rune::Key::Enter {
+                            select(st, tx);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .child(
+                        txt(share.share().to_owned(), TYPE_SMALL, p.text_primary.ink()).truncate(),
+                    ),
+            );
+        }
+        card = card.child(list);
+    }
     match &dialog.status {
         ConnectStatus::Idle => {}
         ConnectStatus::Connecting => {
@@ -683,8 +832,17 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         }
     }
 
+    let submit = move |st: &mut AppState| {
+        if connecting {
+            cancel_connect(st);
+        } else {
+            start_connect(st);
+        }
+    };
     let primary_btn = row()
         .key("net-connect/submit")
+        .focusable(true)
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .h(30.0)
         .px(14.0)
         .center()
@@ -694,16 +852,20 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         } else {
             p.accent.ink()
         })
-        .on_press(move |st: &mut AppState| {
-            if connecting {
-                cancel_connect(st);
+        .on_press(submit)
+        .on_key(move |st: &mut AppState, ev: &rune::KeyEvent, _: &mut Tx| {
+            if ev.key == rune::Key::Enter {
+                submit(st);
+                true
             } else {
-                start_connect(st);
+                false
             }
         })
         .child(txt(
             if connecting {
                 t("network.connect.cancel")
+            } else if !is_webdav && SmbServer::parse(&dialog.address.text).is_some() {
+                t("network.connect.browse")
             } else {
                 t("network.connect.connect")
             },
@@ -811,6 +973,12 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                                 let prefill = format!("\\\\{addr}\\");
                                 #[cfg(not(windows))]
                                 let prefill = format!("smb://{addr}/");
+                                if d.status == ConnectStatus::Connecting {
+                                    return;
+                                }
+                                d.shares.clear();
+                                d.password = secure_text_edit();
+                                d.status = ConnectStatus::Idle;
                                 d.protocol = NetworkProtocol::Smb;
                                 d.address = rune::TextEdit::new(prefill);
                             }
@@ -1113,6 +1281,55 @@ mod tests {
         rt.update(|s, _| cancel_connect(s));
         assert_eq!(dialog(&rt).status, ConnectStatus::Idle);
         assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn browse_selection_fills_a_mountable_address_without_connecting() {
+        let mut rt = open_dialog_runtime();
+        rt.paste("smb://nas/");
+        let _ = rt.frame(0.016);
+        assert_eq!(dialog(&rt).address.text, "smb://nas/");
+        rt.update(|s, tx| {
+            let (_, sender) = begin_connect(s, None, None);
+            s.network_runtime.browsing = Some("smb://nas/".into());
+            sender
+                .send(Ok(Reply::Shares(vec![
+                    SmbShare::from_parts("nas", "Family Photos").unwrap(),
+                ])))
+                .unwrap();
+            assert!(poll(s, tx));
+        });
+        let _ = rt.frame(0.016);
+        assert_eq!(dialog(&rt).shares.len(), 1);
+        rt.update(|_, tx| tx.focus("net-connect/share/0", true));
+        let _ = rt.frame(0.016);
+        rt.update(|_, tx| assert!(tx.focus_within("net-connect/share/0")));
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::NONE,
+        });
+        let _ = rt.frame(0.016);
+        assert_eq!(
+            NetworkTarget::parse(&dialog(&rt).address.text),
+            NetworkTarget::parse("smb://nas/Family%20Photos")
+        );
+        assert!(dialog(&rt).shares.is_empty());
+        assert_eq!(dialog(&rt).status, ConnectStatus::Idle);
+    }
+
+    #[test]
+    fn changing_server_discards_late_shares() {
+        let mut rt = open_dialog_runtime();
+        rt.update(|s, tx| {
+            let (cancel, sender) = begin_connect(s, None, None);
+            s.network_runtime.browsing = Some("smb://old".into());
+            s.shell.overlays.network_connect.as_mut().unwrap().address =
+                rune::TextEdit::new("smb://new");
+            assert!(poll(s, tx));
+            assert!(cancel.load(Ordering::Relaxed));
+            assert!(sender.send(Ok(Reply::Shares(Vec::new()))).is_err());
+        });
+        assert_eq!(dialog(&rt).status, ConnectStatus::Idle);
     }
 
     #[test]
