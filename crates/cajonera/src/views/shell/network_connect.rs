@@ -90,8 +90,9 @@ pub fn open(s: &mut AppState, tx: &mut Tx) {
     tx.focus_when_shown("net-connect/address", true);
 }
 
-/// Close the Connect to Server modal, cancelling in-flight discovery and clearing password state.
+/// Close the Connect to Server modal, cancelling in-flight work and clearing password state.
 pub fn close(s: &mut AppState) {
+    cancel_connect(s);
     cancel_discovery(s);
     if let Some(ref mut dlg) = s.shell.overlays.network_connect {
         dlg.password = secure_text_edit();
@@ -145,10 +146,16 @@ pub fn start_discovery(s: &mut AppState) {
 }
 
 /// Validate the form and start connecting on a background thread.
+///
+/// Does nothing while an attempt is running: the password has already left the form, so
+/// submitting again would replace that attempt with one that has no password.
 pub fn start_connect(s: &mut AppState) {
     let Some(dlg) = s.shell.overlays.network_connect.as_mut() else {
         return;
     };
+    if dlg.status == ConnectStatus::Connecting {
+        return;
+    }
     let Some(share) = SmbShare::parse(&dlg.address.text) else {
         dlg.status = ConnectStatus::Error(NetworkError::InvalidAddress.to_string());
         return;
@@ -167,7 +174,6 @@ pub fn start_connect(s: &mut AppState) {
         let l = dlg.label.text.trim();
         (!l.is_empty()).then(|| l.to_owned())
     };
-    dlg.status = ConnectStatus::Connecting;
     // Clear password from UI state as soon as we hand it to the worker.
     dlg.password = secure_text_edit();
 
@@ -210,15 +216,35 @@ pub fn connect_saved(s: &mut AppState, id: &str) {
     let Some(share) = conn.to_share() else {
         return;
     };
-    if let Some(ref mut dlg) = s.shell.overlays.network_connect {
-        dlg.status = ConnectStatus::Connecting;
-    }
     let creds = Credentials {
         username: conn.username.clone(),
         password: None,
         remember: conn.remember_credentials,
     };
     spawn_connect_worker(s, share, creds, None, None);
+}
+
+/// Replace any running attempt with a new one and return the worker's ends of it.
+fn begin_connect(
+    s: &mut AppState,
+    pending_save: Option<SavedConnection>,
+    pending_creds: Option<(SmbShare, String, String)>,
+) -> (
+    Arc<AtomicBool>,
+    mpsc::Sender<Result<ConnectionOutcome, NetworkError>>,
+) {
+    // Resets the status to idle, so the new one is set after it.
+    cancel_connect(s);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx_res, rx_res) = mpsc::channel();
+    s.network_runtime.connect_cancel = Some(Arc::clone(&cancel));
+    s.network_runtime.connect_rx = Some(rx_res);
+    s.network_runtime.pending_save = pending_save;
+    s.network_runtime.pending_creds = pending_creds;
+    if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+        dlg.status = ConnectStatus::Connecting;
+    }
+    (cancel, tx_res)
 }
 
 fn spawn_connect_worker(
@@ -228,10 +254,7 @@ fn spawn_connect_worker(
     pending_save: Option<SavedConnection>,
     pending_creds: Option<(SmbShare, String, String)>,
 ) {
-    cancel_connect(s);
-    let cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = Arc::clone(&cancel);
-    let (tx_res, rx_res) = mpsc::channel();
+    let (cancel, tx_res) = begin_connect(s, pending_save, pending_creds);
     let _ = std::thread::Builder::new()
         .name("cajonera-smb-connect".into())
         .spawn(move || {
@@ -246,13 +269,9 @@ fn spawn_connect_worker(
                 creds.password = Some(p);
             }
             let has_creds = creds.username.is_some() || creds.password.is_some();
-            let res = backend.connect(&share, has_creds.then_some(&creds), &worker_cancel);
+            let res = backend.connect(&share, has_creds.then_some(&creds), &cancel);
             let _ = tx_res.send(res);
         });
-    s.network_runtime.connect_cancel = Some(cancel);
-    s.network_runtime.connect_rx = Some(rx_res);
-    s.network_runtime.pending_save = pending_save;
-    s.network_runtime.pending_creds = pending_creds;
 }
 
 /// Disconnect a Cajonera-owned SMB connection.
@@ -512,7 +531,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             .focusable(true)
             .role("checkbox")
             .label(t(label_key))
-            .a11y_selected(checked)
+            .checked(checked)
             .focus_ring(2.0, 1.0, p.focus_ring.ink())
             .cursor(rune::Cursor::Pointer)
             .on_press(move |st: &mut AppState| on_toggle(st))
@@ -943,5 +962,54 @@ mod tests {
         });
         let _ = rt.frame(0.016);
         assert!(rt.state.shell.overlays.network_connect.is_none());
+    }
+
+    fn dialog(rt: &Runtime<AppState>) -> &NetworkConnectDialog {
+        rt.state
+            .shell
+            .overlays
+            .network_connect
+            .as_ref()
+            .expect("dialog open")
+    }
+
+    #[test]
+    fn a_running_attempt_shows_as_connecting_and_ignores_a_second_submit() {
+        let mut rt = open_dialog_runtime();
+        let mut attempt = None;
+        rt.update(|s, _| attempt = Some(begin_connect(s, None, None)));
+        let (cancel, _worker) = attempt.expect("attempt started");
+        assert_eq!(dialog(&rt).status, ConnectStatus::Connecting);
+
+        rt.update(|s, _| {
+            let dlg = s.shell.overlays.network_connect.as_mut().unwrap();
+            dlg.address = rune::TextEdit::new(r"\\server\share");
+            start_connect(s);
+        });
+        assert_eq!(dialog(&rt).status, ConnectStatus::Connecting);
+        assert!(!cancel.load(Ordering::Relaxed));
+
+        rt.update(|s, _| cancel_connect(s));
+        assert_eq!(dialog(&rt).status, ConnectStatus::Idle);
+        assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn closing_the_dialog_cancels_the_running_attempt() {
+        let mut rt = open_dialog_runtime();
+        let mut attempt = None;
+        rt.update(|s, _| attempt = Some(begin_connect(s, None, None)));
+        let (cancel, worker) = attempt.expect("attempt started");
+
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::NONE,
+        });
+        let _ = rt.frame(0.016);
+
+        assert!(rt.state.shell.overlays.network_connect.is_none());
+        assert!(cancel.load(Ordering::Relaxed));
+        // Nobody listens any more, so a late result can't navigate.
+        assert!(worker.send(Err(NetworkError::Cancelled)).is_err());
     }
 }
