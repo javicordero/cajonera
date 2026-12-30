@@ -227,6 +227,18 @@ pub fn is_network_or_automount(path: &Path, mounts: &str) -> bool {
     })
 }
 
+/// Whether the mount holding `path` is a network filesystem, including GVfs. Other FUSE
+/// filesystems (gocryptfs, cryfs, mergerfs...) can be local, so they do not count.
+///
+/// Selects the longest matching mount point (last entry wins on ties).
+pub fn is_network_mount(path: &Path, mounts: &str) -> bool {
+    parse(mounts)
+        .into_iter()
+        .filter(|m| path.starts_with(&m.mount_point))
+        .max_by_key(|m| m.mount_point.as_os_str().len())
+        .is_some_and(|m| m.fs_type == "fuse.gvfsd-fuse" || classify(&m) == MountClass::NetworkShare)
+}
+
 /// Whether `path` sits on a known local filesystem according to `mounts`
 /// (the raw contents of `/proc/self/mountinfo`).
 ///
@@ -581,6 +593,21 @@ mod tests {
             Path::new("/mnt/unknown/path"),
             mounts
         ));
+    }
+
+    #[test]
+    fn network_mounts_exclude_local_fuse_filesystems() {
+        let mounts = "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:7 / /home/u/Vault rw - fuse.gocryptfs /home/u/.vault rw\n3 1 0:8 / /mnt/pool rw - fuse.mergerfs a:b rw\n4 1 0:9 / /mnt/nas rw - nfs host:/x rw\n5 1 0:10 / /mnt/ssh rw - fuse.sshfs host:/ rw\n6 1 0:11 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw";
+        for local in ["/home/u/docs", "/home/u/Vault/docs", "/mnt/pool/docs"] {
+            assert!(!is_network_mount(Path::new(local), mounts), "{local}");
+        }
+        for network in [
+            "/mnt/nas/docs",
+            "/mnt/ssh/docs",
+            "/run/user/1000/gvfs/dav:host=cloud.example.com,ssl=true/docs",
+        ] {
+            assert!(is_network_mount(Path::new(network), mounts), "{network}");
+        }
     }
 
     #[test]

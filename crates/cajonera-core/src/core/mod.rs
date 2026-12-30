@@ -482,7 +482,7 @@ impl Dispatcher {
                 .listing
                 .list_archive(&self.shared, pane, archive, inner, generation),
             Command::WatchDir { pane, path } => {
-                if path.as_os_str().is_empty() || crate::mounts::is_network_or_automount(&path) {
+                if path.as_os_str().is_empty() || crate::mounts::is_network_filesystem(&path) {
                     self.watch_paths.remove(&pane);
                 } else {
                     self.watch_paths.insert(pane, normalize_path(&path));

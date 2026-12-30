@@ -95,6 +95,22 @@ pub fn is_network_or_automount(_path: &Path) -> bool {
     false
 }
 
+/// Whether `path` is on a network filesystem, where change notifications are unreliable.
+/// Local FUSE filesystems such as encrypted vaults are not.
+///
+/// Blocking on Linux (reads `/proc/self/mountinfo`): call from a worker thread.
+#[cfg(target_os = "linux")]
+pub fn is_network_filesystem(path: &Path) -> bool {
+    std::fs::read_to_string("/proc/self/mountinfo")
+        .is_ok_and(|mounts| mountinfo::is_network_mount(path, &mounts))
+}
+
+/// Whether `path` is on a network filesystem, where change notifications are unreliable.
+#[cfg(not(target_os = "linux"))]
+pub fn is_network_filesystem(path: &Path) -> bool {
+    is_network_or_automount(path)
+}
+
 /// Snapshot of the user-facing mounted volumes, ready for `UiEvent::VolumesChanged`.
 ///
 /// Blocking (reads the mount table and stats local disks): call it from a worker

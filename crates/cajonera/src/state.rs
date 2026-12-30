@@ -1024,9 +1024,6 @@ impl AppState {
         self.paths.as_ref().filter(|_| !self.is_picker())
     }
 
-    /// Title Rune shows for this window (title bar, Alt-Tab, taskbar): the
-    /// active pane's folder plus the product name. Search mode does not
-    /// change it, and with no folder it stays the plain product name.
     /// Display name for a saved network connection matching `path`, if any.
     pub fn network_label_for(&self, path: &Path) -> Option<String> {
         let owned_id = self
@@ -1044,6 +1041,9 @@ impl AppState {
             .map(str::to_owned)
     }
 
+    /// Title Rune shows for this window (title bar, Alt-Tab, taskbar): the
+    /// active pane's folder plus the product name. Search mode does not
+    /// change it, and with no folder it stays the plain product name.
     pub fn window_title(&self) -> String {
         if let Some(picker) = &self.picker {
             return format!("{} — Cajonera", picker.mode().window_title());
@@ -1345,7 +1345,6 @@ impl AppState {
         // Network paths may block a watcher or its fallback scans indefinitely.
         // Listing was explicitly requested; do not start a background watcher.
         let network = deferred_network
-            || cajonera_core::mounts::is_network_or_automount(&path)
             || self
                 .network_runtime
                 .owned_connections
