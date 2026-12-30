@@ -3075,6 +3075,16 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    /// Write `config.toml` after changing a setting in memory, and say so if it fails.
+    ///
+    /// For settings remembered as part of another action, which goes on either way. The
+    /// change stays in memory, so the next save that works includes it.
+    fn save_config(&mut self) {
+        if let Some(Err(error)) = self.config.as_mut().map(ConfigFile::save) {
+            self.push_toast(ToastLevel::Error, error.to_string());
+        }
+    }
+
     /// Persist the user's chosen archive format and level into `config.toml`.
     pub fn save_archive_prefs(
         &mut self,
@@ -3088,7 +3098,7 @@ impl AppState {
             }
             ops.archive_format = format;
             ops.archive_level = level;
-            let _ = file.save();
+            self.save_config();
         }
     }
 
@@ -4151,7 +4161,7 @@ impl AppState {
             && file.config().views.default_layout_action != action
         {
             file.config_mut().views.default_layout_action = action;
-            let _ = file.save();
+            self.save_config();
         }
     }
 
@@ -5811,5 +5821,64 @@ mod tests {
             .map(|tab| tab.title.as_str())
             .collect();
         assert_eq!(titles, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn settings_remembered_by_an_action_report_a_failed_save_and_are_kept() {
+        use cajonera_core::archive::{CompressFormat, CompressionLevel};
+        use cajonera_core::config::DefaultLayoutAction;
+
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the configuration directory should be: nothing can be saved.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "not a directory").unwrap();
+        let path = blocker.join("config.toml");
+        let mut state = AppState {
+            config: Some(ConfigFile::from_source(path.clone(), "")),
+            ..AppState::default()
+        };
+        let (format, level) = state.last_archive_prefs();
+        let format = CompressFormat::ALL
+            .iter()
+            .copied()
+            .find(|other| *other != format)
+            .unwrap();
+        let action = DefaultLayoutAction::SplitDown;
+        assert_ne!(
+            state
+                .config
+                .as_ref()
+                .unwrap()
+                .config()
+                .views
+                .default_layout_action,
+            action
+        );
+
+        state.save_archive_prefs(format, level);
+        assert_eq!(state.toasts.len(), 1);
+        state.set_default_layout_action(action);
+        assert_eq!(state.toasts.len(), 2);
+        // Choosing the same again has nothing to save, so it doesn't repeat the error.
+        state.save_archive_prefs(format, level);
+        state.set_default_layout_action(action);
+        assert_eq!(state.toasts.len(), 2);
+
+        // Once the file can be written, the next save includes both.
+        std::fs::remove_file(&blocker).unwrap();
+        state.save_archive_prefs(format, other_level(level));
+        assert_eq!(state.toasts.len(), 2);
+        let saved = ConfigFile::load(path);
+        assert_eq!(saved.config().operations.archive_format, format);
+        assert_eq!(saved.config().operations.archive_level, other_level(level));
+        assert_eq!(saved.config().views.default_layout_action, action);
+
+        fn other_level(level: CompressionLevel) -> CompressionLevel {
+            CompressionLevel::ALL
+                .iter()
+                .copied()
+                .find(|other| *other != level)
+                .unwrap()
+        }
     }
 }

@@ -385,6 +385,16 @@ impl Budget {
     }
 }
 
+/// What one pass over several folders may use.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// Directory entries, shared by all the folders.
+    steps: usize,
+    deadline: Instant,
+    /// Longest time on one folder before moving on to the next.
+    turn: Duration,
+}
+
 #[derive(Default)]
 pub struct Scanner {
     cache: Arc<Mutex<Cache>>,
@@ -578,12 +588,30 @@ impl Scanner {
             1 => (16384, 100),
             _ => (65536, 200),
         };
-        let deadline = Instant::now() + Duration::from_millis(ms);
+        let limits = Limits {
+            steps,
+            deadline: Instant::now() + Duration::from_millis(ms),
+            turn: Duration::from_millis(2),
+        };
         // Release cursors for rows that left the viewport.
         self.parked.retain(|path, _| paths.contains(path));
         if !parallel || paths.len() < 2 {
-            return self.rounds(paths, steps, deadline, cancel);
+            return self.rounds(paths, limits, cancel);
         }
+        self.split(paths, limits, cancel)
+    }
+
+    /// Give each half of `paths` to its own worker, with half of the entries.
+    fn split(
+        &mut self,
+        paths: &[PathBuf],
+        limits: Limits,
+        cancel: &CancelToken,
+    ) -> HashMap<PathBuf, Total> {
+        let limits = Limits {
+            steps: limits.steps / 2,
+            ..limits
+        };
         let (left, right) = paths.split_at(paths.len() / 2);
         let mut peer = Self {
             cache: self.cache.clone(),
@@ -600,8 +628,8 @@ impl Scanner {
         let mut results = std::thread::scope(|scope| {
             let other = std::thread::Builder::new()
                 .name("folder-sizes-nvme".into())
-                .spawn_scoped(scope, || peer.rounds(right, steps / 2, deadline, cancel));
-            let mut out = self.rounds(left, steps / 2, deadline, cancel);
+                .spawn_scoped(scope, || peer.rounds(right, limits, cancel));
+            let mut out = self.rounds(left, limits, cancel);
             if let Ok(handle) = other
                 && let Ok(more) = handle.join()
             {
@@ -619,21 +647,21 @@ impl Scanner {
     fn rounds(
         &mut self,
         paths: &[PathBuf],
-        mut left: usize,
-        deadline: Instant,
+        limits: Limits,
         cancel: &CancelToken,
     ) -> HashMap<PathBuf, Total> {
+        let mut left = limits.steps;
         let mut queue: std::collections::VecDeque<_> =
             paths.iter().filter(|p| self.automatic(p)).collect();
         let mut out = HashMap::new();
         while let Some(path) = queue.pop_front() {
-            if left == 0 || Instant::now() >= deadline || cancel.is_cancelled() {
+            if left == 0 || Instant::now() >= limits.deadline || cancel.is_cancelled() {
                 break;
             }
             let slice = left.min(if queue.is_empty() { left } else { 128 });
             let mut budget = Budget {
                 left: slice,
-                until: deadline.min(Instant::now() + Duration::from_millis(2)),
+                until: limits.deadline.min(Instant::now() + limits.turn),
             };
             if let Some(value) = self.scan(path, Some(&mut budget), cancel) {
                 out.insert(path.clone(), value);
@@ -895,8 +923,13 @@ mod tests {
 
     #[test]
     fn turns_finish_small_siblings_and_resume_in_parallel() {
-        // A 2 ms turn may expire before its 128 entries are consumed. Even
-        // if one sibling gets nearly all steps, it must still need a resume.
+        // Only the entry budget limits this test: with real time limits, a busy
+        // machine could end a turn or a whole pass early.
+        let limits = |steps| Limits {
+            steps,
+            deadline: Instant::now() + TTL,
+            turn: TTL,
+        };
         const FIRST_STEPS: usize = 300;
         const LARGE_FILES: usize = FIRST_STEPS + 1;
         let root = tempfile::tempdir().unwrap();
@@ -911,7 +944,7 @@ mod tests {
             }
         }
         let cancel = CancelToken::default();
-        let first = s.rounds(&paths, FIRST_STEPS, Instant::now() + TTL, &cancel);
+        let first = s.rounds(&paths, limits(FIRST_STEPS), &cancel);
         assert!(first[&paths[0]].partial && first[&paths[1]].partial);
         assert_eq!(
             first[&paths[2]],
@@ -920,7 +953,7 @@ mod tests {
                 partial: false
             }
         );
-        let next = s.batch(&paths[..2], 2, true, &cancel);
+        let next = s.split(&paths[..2], limits(4 * LARGE_FILES), &cancel);
         assert_eq!(next.len(), 2);
         for total in next.values() {
             assert_eq!(
