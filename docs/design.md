@@ -433,6 +433,7 @@ Grid container padding 12, gap 4, cell padding 5. Grid names use two 12/16 lines
 | Context menu | 240–320 wide | Padding 4, item 28. |
 | Search across the PC, command palette | 760x580, less in a small window | Centered horizontally near the top, over a scrim. Search field on top, key hints at the foot. Palette rows 34. |
 | Task center popover | 360 wide, max 420 high | Anchored above the status bar, right. |
+| Tag panel | 260 wide, list max 238 high | Anchored above its status bar button, aligned to its right edge. Field 30, rows 28 with the tag icon 16 in its color and `✓` or `–` at the end. The highlighted row uses `selection` and a focus outline. |
 | Toast | Fits its text, max 360 wide | Bottom-right, 16 margin, gap 8, max 3. |
 | Tooltip | max 320 wide | 12/16, padding 6 8. |
 | Sidebar peek | 280 wide | Overlay with scrim at 40%. |
@@ -851,7 +852,8 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 - Center: active operation with a 48px mini progress bar (4px, accent) and `Copying 2 of 5 · 48%`; clicking opens the task center.
 - Right: free space, read-only badge (when the mount is read-only), clipboard count, view icon, zoom `100%`, task center button with count badge.
 - Folder view sign, first on the right side: folder icon 12 in `text.muted` and `Own view`, `View of "Photos"` or `Normal view kept here`, plus `· not saved` while the view on screen is another one. Only shown when a saved view applies. It is a button: it opens the folder view menu. Narrow windows keep the icon; its name says the rest.
-- In split view the bar is divided into two halves aligned with the panes; the task center stays at the far right.
+- Tag button, last on the right side: 24x20, tag icon 14 in `text.secondary`, `accent` over `surface.active` while its panel is open, `text.disabled` when it can do nothing. It keeps its place in every state, also in narrow windows.
+- In split view the bar is divided into two halves aligned with the panes; the task center and the tag button stay at the far right.
 
 | State | Spec |
 |---|---|
