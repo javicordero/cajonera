@@ -489,7 +489,7 @@ fn placement(point: Option<(f32, f32)>, size: (f32, f32), window: (f32, f32)) ->
             PopupAnchorRect::new(
                 // The rect's right edge, 1pt further, keeps the 8pt margin.
                 (window.0 - 9.0).max(0.0),
-                metrics::TAB_STRIP + metrics::TOOLBAR,
+                crate::views::sizing::toolbar_bottom(),
                 1.0,
                 1.0,
             ),
@@ -973,7 +973,9 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
                 tx.focus_when_shown(menu_search::FIELD, true);
                 (place, kind, None)
             } else {
-                let place = placement(point, menu_size(&menu), window_size);
+                let place = crate::views::sizing::with_sizes(&state.sizing, || {
+                    placement(point, menu_size(&menu), window_size)
+                });
                 let restore = state
                     .shell
                     .overlays
@@ -989,7 +991,9 @@ fn sync(state: &mut AppState, tx: &mut Tx) -> bool {
                 return changed;
             };
             let items = overflow_menu_items(&pane.toolbar);
-            let place = placement(None, overflow_menu_size(&items), window_size);
+            let place = crate::views::sizing::with_sizes(&state.sizing, || {
+                placement(None, overflow_menu_size(&items), window_size)
+            });
             (
                 place,
                 PopupKind::Overflow(items),

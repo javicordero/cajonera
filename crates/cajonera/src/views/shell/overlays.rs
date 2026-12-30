@@ -89,7 +89,7 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
         .key("overlay/tasks")
         .pin(
             None,
-            Some(metrics::TAB_STRIP + metrics::TOOLBAR + 8.0),
+            Some(crate::views::sizing::toolbar_bottom() + 8.0),
             Some(8.0),
             None,
         )
@@ -1699,7 +1699,7 @@ pub(super) fn context_menu(
         Some(_) => m.anchored_fit("menu-anchor", rune::Side::Bottom, rune::Align::Start, 0.0),
         None => m.pin(
             None,
-            Some(metrics::TAB_STRIP + metrics::TOOLBAR),
+            Some(crate::views::sizing::toolbar_bottom()),
             Some(8.0),
             None,
         ),

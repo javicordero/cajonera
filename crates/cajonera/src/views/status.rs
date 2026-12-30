@@ -280,7 +280,10 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
     row()
         .key("status-bar")
         .w_full()
-        .h(metrics::STATUS)
+        .h(super::sizing::px(super::sizing::Status, metrics::STATUS))
+        .on_secondary_press(|s: &mut AppState, _, tx| {
+            super::sizing::open(s, tx, super::sizing::Status)
+        })
         .px(14.0)
         .gap(8.0)
         .center_y()

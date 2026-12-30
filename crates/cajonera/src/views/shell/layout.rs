@@ -16,6 +16,9 @@ use rune_kit::ScrollBar as _;
 /// The root shell view: tab strip, body and status bar, with every overlay rendered last
 /// (design Â§2.9 z-order: content, peek, menus, dialogs, toasts).
 pub fn view(s: &AppState, m: &ShellView) -> El {
+    crate::views::sizing::with_sizes(&s.sizing, || build_view(s, m))
+}
+fn build_view(s: &AppState, m: &ShellView) -> El {
     // ThemeMode::System resolves from the OS value app::view copied into AppState.
     let appearance = s.appearance();
     let p = appearance.palette();
@@ -365,7 +368,9 @@ pub fn view(s: &AppState, m: &ShellView) -> El {
     if !m.overlays.toasts.is_empty() {
         // Over the drawer they would cover the button that clears it.
         let bottom = if crate::drawer::visible(s) {
-            metrics::STATUS + drawer::height(s) + 16.0
+            crate::views::sizing::px(crate::views::sizing::Status, metrics::STATUS)
+                + drawer::height(s)
+                + 16.0
         } else {
             16.0
         };
@@ -672,8 +677,9 @@ pub(super) fn pane_view(
     let p = appearance.palette();
     let id = pane.id;
     let group_id = pane.group_id;
+    let toolbar_h = crate::views::sizing::px(crate::views::sizing::Tools, metrics::TOOLBAR);
     let dock_top_offset = if show_chrome {
-        metrics::PANE_TAB_STRIP
+        crate::views::sizing::px(crate::views::sizing::Tabs, metrics::PANE_TAB_STRIP)
     } else {
         0.0
     };
@@ -725,9 +731,9 @@ pub(super) fn pane_view(
             // Presses inside a split panel's own tab strip are handled directly
             // by its tabs and new-tab button so dragging an inactive tab does
             // not steal focus.
-            let in_tab_strip = show_chrome && press.y <= metrics::PANE_TAB_STRIP;
+            let in_tab_strip = show_chrome && press.y <= dock_top_offset;
             let top_chrome = if show_chrome {
-                metrics::PANE_TAB_STRIP + metrics::TOOLBAR + metrics::COMMAND_BAR
+                dock_top_offset + toolbar_h + metrics::COMMAND_BAR
             } else {
                 0.0
             };

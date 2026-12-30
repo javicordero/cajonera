@@ -63,6 +63,52 @@ fn save_photos(s: &mut AppState) {
 }
 
 #[test]
+fn sliders_follow_navigation_until_remember_here_and_restore_persisted_defaults() {
+    use crate::views::sizing::{Details, Zoom, change};
+    use cajonera_core::config::ConfigFile;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut s = window();
+    s.config = Some(ConfigFile::load(&path));
+    change(&mut s, Details, 42, true, Some(Pick::Details));
+    change(&mut s, Zoom, 73, true, Some(Pick::Icons));
+    go(&mut s, "Music");
+    assert_eq!(shown(&s).2, 73);
+    assert_eq!(s.files_pane().unwrap().files().density.details_row(), 42.);
+    change(&mut s, Details, 20, false, Some(Pick::Details));
+    change(&mut s, Details, 18, true, Some(Pick::Details));
+    change(&mut s, Zoom, 28, true, Some(Pick::Icons));
+    run(&mut s, FolderViewCmd::Save);
+    assert_eq!(shown(&s).2, 28);
+    let config = ConfigFile::load(&path);
+    assert_eq!(config.config().appearance.sizes["details"], 42);
+    assert_eq!(config.config().appearance.icon_size, 73);
+    change(&mut s, Zoom, 35, true, Some(Pick::Icons));
+    go(&mut s, "Downloads");
+    assert_eq!(shown(&s).2, 73);
+    assert_eq!(s.files_pane().unwrap().files().density.details_row(), 42.);
+    change(&mut s, Details, 51, true, Some(Pick::Details));
+    go(&mut s, "Music");
+    assert_eq!(shown(&s).2, 35);
+    assert_eq!(s.files_pane().unwrap().files().density.details_row(), 18.);
+    run(&mut s, FolderViewCmd::UseNormal);
+    assert_eq!(s.files_pane().unwrap().files().density.details_row(), 51.);
+}
+
+#[test]
+fn remembered_spacing_stays_with_its_folder() {
+    let mut s = window();
+    go(&mut s, "Photos");
+    let local = crate::views::files::Density::custom([46, 28, 21, 17]);
+    s.files_pane_mut().files_mut().density = local;
+    run(&mut s, FolderViewCmd::Save);
+    go(&mut s, "Downloads");
+    assert_eq!(s.files_pane().unwrap().files().density, s.file_density);
+    go(&mut s, "Photos");
+    assert_eq!(s.files_pane().unwrap().files().density, local);
+}
+
+#[test]
 fn each_folder_opens_with_its_view_and_the_rest_with_the_normal_one() {
     let mut s = window();
     save_photos(&mut s);
@@ -261,6 +307,7 @@ fn saved_layouts_open_each_folder_with_its_view() {
     std::fs::create_dir(&photos).unwrap();
     let mut s = window();
     let look = FolderLook {
+        spacing: None,
         mode: ViewMode::Grid,
         sort: NEWEST_FIRST,
         icon_size: 96,
@@ -463,6 +510,7 @@ fn a_saved_folder_is_never_drawn_out_of_order() {
     let mut s = launched(dir.path());
     settle(&mut s, |_| {});
     let look = FolderLook {
+        spacing: None,
         mode: ViewMode::List,
         sort: NEWEST_FIRST,
         icon_size: 64,

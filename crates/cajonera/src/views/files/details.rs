@@ -560,6 +560,7 @@ fn cell_el<S: FilesHost>(
     p: &Palette,
     col_index: usize,
 ) -> El {
+    let row_h = s.files().density.details_row();
     let content = match column {
         "name" => {
             // The folder name carries the cascade anchor at its natural
@@ -567,7 +568,7 @@ fn cell_el<S: FilesHost>(
             // covering it); a flexible spacer absorbs the rest of the cell.
             let mut label = text(texts.name.clone())
                 .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
-                .font(TYPE_BODY.rune())
+                .font(TYPE_BODY.fit(row_h).rune())
                 .color(name_color(p, flags))
                 .truncate();
             if let Some(editor) = s.rename_editor(&entry.path) {
@@ -589,7 +590,7 @@ fn cell_el<S: FilesHost>(
                 .h_full()
                 .child(super::row_handle::<S>(
                     &entry.path,
-                    listing_icon(s, entry, 20.0).a11y_hidden(),
+                    listing_icon(s, entry, row_h.min(20.)).a11y_hidden(),
                     label,
                 ))
                 .child(el().grow(1.0));
@@ -603,18 +604,26 @@ fn cell_el<S: FilesHost>(
             name
         }
         "size" => super::size_cell(s, entry, || text(texts.size.clone()))
-            .font(mono_style())
+            .font(if row_h < 18. {
+                crate::theme::TYPE_MONO.fit(row_h).rune().mono()
+            } else {
+                mono_style()
+            })
             .color(p.text_secondary.to_rune())
             .align(Align::End)
             .max_lines(1)
             .w_full(),
         "type" => text(texts.kind.clone())
-            .font(TYPE_SMALL.rune())
+            .font(TYPE_SMALL.fit(row_h).rune())
             .color(p.text_secondary.to_rune())
             .max_lines(1)
             .w_full(),
         "modified" => text(texts.modified.clone())
-            .font(mono_style())
+            .font(if row_h < 18. {
+                crate::theme::TYPE_MONO.fit(row_h).rune().mono()
+            } else {
+                mono_style()
+            })
             .color(p.text_secondary.to_rune())
             .max_lines(1)
             .w_full(),

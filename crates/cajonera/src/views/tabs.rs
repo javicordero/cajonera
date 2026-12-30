@@ -280,7 +280,7 @@ fn build_strip_tabs(
         .min_w(0.0)
         .h_full()
         .center_y()
-        .gap(2.0)
+        .gap(super::sizing::px(super::sizing::TabGap, 2.))
         .scroll_x()
         .child(tabs)
 }
@@ -295,9 +295,10 @@ pub fn tab_strip(
 ) -> El {
     let p = appearance.palette();
     let group_id = m.group_id;
+    let tab_height = super::sizing::px(super::sizing::Tabs, metrics::TAB_HEIGHT);
     let style = StripStyle {
-        strip_height: metrics::TAB_STRIP,
-        tab_height: metrics::TAB_HEIGHT,
+        strip_height: tab_height + 6.,
+        tab_height,
         compact: false,
         pane_active: true,
         group_id,
@@ -334,11 +335,11 @@ pub fn tab_strip(
     let mut strip = row()
         .key("tab-strip")
         .w_full()
-        .h(metrics::TAB_STRIP)
+        .h(style.strip_height)
         .pl(chrome.0 + 8.0 - TAB_FOOT)
         .pr(chrome.1 + 8.0)
-        .pt(metrics::TAB_STRIP - metrics::TAB_HEIGHT)
-        .gap(2.0)
+        .pt(style.strip_height - style.tab_height)
+        .gap(super::sizing::px(super::sizing::TabGap, 2.))
         .center_y()
         .window_drag()
         .fill(crate::theme::window_fill(p.surface).ink())
@@ -346,7 +347,12 @@ pub fn tab_strip(
         .child(scroller)
         .child(row().h_full().center_y().child(plus))
         .child(tab_drop_target(
-            el().key("tabs/spacer").grow(1.0).h_full(),
+            el().key("tabs/spacer")
+                .on_secondary_press(|s: &mut AppState, _, tx| {
+                    super::sizing::open(s, tx, super::sizing::Tabs)
+                })
+                .grow(1.0)
+                .h_full(),
             group_id,
             None,
         ));
@@ -381,9 +387,10 @@ pub fn pane_tab_strip(
 ) -> El {
     let p = appearance.palette();
     let group_id = m.group_id;
+    let strip_height = super::sizing::px(super::sizing::Tabs, metrics::PANE_TAB_STRIP);
     let style = StripStyle {
-        strip_height: metrics::PANE_TAB_STRIP,
-        tab_height: metrics::PANE_TAB_HEIGHT,
+        strip_height,
+        tab_height: strip_height - (metrics::PANE_TAB_STRIP - metrics::PANE_TAB_HEIGHT),
         compact: true,
         pane_active,
         group_id,
@@ -420,6 +427,9 @@ pub fn pane_tab_strip(
 
     let spacer = tab_drop_target(
         el().key(format!("pane/{group_id}/tabs/spacer"))
+            .on_secondary_press(|s: &mut AppState, _, tx| {
+                super::sizing::open(s, tx, super::sizing::Tabs)
+            })
             .grow(1.0)
             .h_full(),
         group_id,
@@ -429,11 +439,11 @@ pub fn pane_tab_strip(
     row()
         .key(format!("pane/{group_id}/tab-strip"))
         .w_full()
-        .h(metrics::PANE_TAB_STRIP)
+        .h(style.strip_height)
         .pl(6.0 - TAB_FOOT)
         .pr(6.0)
-        .pt(metrics::PANE_TAB_STRIP - metrics::PANE_TAB_HEIGHT)
-        .gap(2.0)
+        .pt(style.strip_height - style.tab_height)
+        .gap(super::sizing::px(super::sizing::TabGap, 2.))
         .center_y()
         .fill(crate::theme::window_fill(p.surface).ink())
         .child(hairline)

@@ -8,8 +8,8 @@ use super::folder_picker::Wanted;
 use super::*;
 use crate::windows::Ask;
 use cajonera_core::config::{
-    Appearance as AppearanceConfig, ClickMode, Config, DefaultView, ICON_SIZE_MAX, ICON_SIZE_MIN,
-    Language, NewTab, OPACITY_MAX, OPACITY_MIN, SessionRestore, SortDirection, SortKey, Theme,
+    Appearance as AppearanceConfig, ClickMode, Config, DefaultView, Language, NewTab, OPACITY_MAX,
+    OPACITY_MIN, SessionRestore, SortDirection, SortKey, Theme,
 };
 use rune::{Phase, Pixels, SurfaceFit};
 
@@ -421,27 +421,6 @@ impl Panel {
     }
 }
 
-/// Sizes the icon-size option steps through (config range 16..=256).
-const ICON_SIZE_PRESETS: [u16; 9] = [16, 24, 32, 48, 64, 96, 128, 192, 256];
-
-fn icon_size_up(current: u16) -> u16 {
-    ICON_SIZE_PRESETS
-        .iter()
-        .copied()
-        .find(|&v| v > current)
-        .unwrap_or(ICON_SIZE_MAX)
-}
-
-fn icon_size_down(current: u16) -> u16 {
-    ICON_SIZE_PRESETS
-        .iter()
-        .rev()
-        .copied()
-        .find(|&v| v < current)
-        .unwrap_or(ICON_SIZE_MIN)
-}
-
-/// Generates a crisp 240×240 anti-aliased hue/saturation color wheel image once.
 fn color_wheel_pixels() -> &'static Pixels {
     static WHEEL: OnceLock<Pixels> = OnceLock::new();
     WHEEL.get_or_init(|| {
@@ -605,11 +584,14 @@ pub fn settle(s: &mut AppState) -> bool {
 }
 
 pub(crate) fn apply_saved_config(s: &mut AppState, file: cajonera_core::config::ConfigFile) {
+    crate::views::sizing::commit_preview(s);
     let config = file.config();
     i18n::init(Some(config.general.language.name()));
     // Saving an unrelated setting must preserve the session's zoom and spacing.
     let previous = s.config.as_ref().map(|old| &old.config().appearance);
-    let density_changed = previous.is_none_or(|a| a.file_density != config.appearance.file_density);
+    let density_changed = previous.is_none_or(|a| {
+        a.file_density != config.appearance.file_density || a.sizes != config.appearance.sizes
+    });
     let zoom_changed = previous.is_none_or(|a| a.icon_size != config.appearance.icon_size);
     let folders_first_changed =
         previous.is_some_and(|a| a.folders_first != config.appearance.folders_first);
@@ -619,7 +601,7 @@ pub(crate) fn apply_saved_config(s: &mut AppState, file: cajonera_core::config::
         .as_ref()
         .is_some_and(|old| old.config().views.default_mode != config.views.default_mode);
     if density_changed {
-        s.set_file_density(config.appearance.file_density);
+        crate::views::sizing::load(s, &config.appearance);
     }
     if zoom_changed {
         s.set_icon_size(config.appearance.icon_size);
@@ -831,6 +813,7 @@ fn launch_at(s: &mut AppState, tx: &mut Tx, settings: bool, initial_tab: Setting
             s.shell.overlays.window = Default::default();
             if s.saving.is_none() {
                 s.shell.overlays.preferences = None;
+                crate::views::sizing::finish_preview(s);
             }
         });
     s.settings_window = Some(tx.open_shared_window(spec));
@@ -2151,6 +2134,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         s.shortcuts_recording = None;
         s.shortcuts_conflict = None;
         s.shell.overlays.preferences = None;
+        crate::views::sizing::finish_preview(s);
         if s.shell.overlays.window.visible {
             tx.close_window()
         } else {
@@ -2586,6 +2570,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 .child(rune_settings::divider(look.border))
                                 .child(look.row(&opacity_title, opacity_controls)),
                         )
+                        .child(crate::views::sizing::settings(s))
                 }
                 SettingsTab::Files => {
                     let default_view_title = t("settings.default_view");
@@ -2704,68 +2689,6 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 }),
                         )
                     };
-                    let density_title = t("settings.file_density");
-                    let density = form.select(
-                        "settings-file-density",
-                        &density_title,
-                        &[
-                            &t("sidebar.density.compact"),
-                            &t("sidebar.density.normal"),
-                            &t("settings.file_density.spacious"),
-                        ],
-                        c.appearance.file_density as usize,
-                        |s, i| {
-                            if let Some(Panel::Settings { config, .. }) =
-                                &mut s.shell.overlays.preferences
-                            {
-                                config.appearance.file_density =
-                                    cajonera_core::config::FileDensity::ALL[i];
-                            }
-                        },
-                    );
-                    let icon_size = c.appearance.icon_size;
-                    let mut decrease = look
-                        .step("−")
-                        .on_press(|s: &mut AppState| {
-                            if let Some(Panel::Settings { config: c, .. }) =
-                                &mut s.shell.overlays.preferences
-                            {
-                                c.appearance.icon_size = icon_size_down(c.appearance.icon_size);
-                            }
-                        })
-                        .key("settings.icon_size.decrease");
-                    if icon_size <= ICON_SIZE_MIN {
-                        decrease = decrease
-                            .disabled(true)
-                            .focusable(false)
-                            .opacity(theme::OPACITY_MUTED);
-                    }
-                    let mut increase = look
-                        .step("+")
-                        .on_press(|s: &mut AppState| {
-                            if let Some(Panel::Settings { config: c, .. }) =
-                                &mut s.shell.overlays.preferences
-                            {
-                                c.appearance.icon_size = icon_size_up(c.appearance.icon_size);
-                            }
-                        })
-                        .key("settings.icon_size.increase");
-                    if icon_size >= ICON_SIZE_MAX {
-                        increase = increase
-                            .disabled(true)
-                            .focusable(false)
-                            .opacity(theme::OPACITY_MUTED);
-                    }
-                    let icon_size_row = rune_settings::field()
-                        .child(
-                            txt(t("settings.icon_size"), TYPE_BODY, p.text_primary.ink())
-                                .grow(1.0)
-                                .truncate(),
-                        )
-                        .child(decrease)
-                        .child(mono(format!("{icon_size} px"), TYPE_MONO, look.text))
-                        .child(increase);
-
                     let views_group = look
                         .group(&t("settings.group.views"))
                         .key("preferences/files/views")
@@ -2781,10 +2704,6 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             c.appearance.folders_first,
                             |c| c.appearance.folders_first = !c.appearance.folders_first,
                         ))
-                        .child(rune_settings::divider(look.border))
-                        .child(icon_size_row)
-                        .child(rune_settings::divider(look.border))
-                        .child(look.row(&density_title, density))
                         .child(rune_settings::divider(look.border))
                         .child(look.row(&folder_sizes_title, sizes))
                         .child(rune_settings::divider(look.border))
@@ -3118,33 +3037,6 @@ mod tests {
         assert!(rt.find("default-fm/accept").is_none());
     }
 
-    #[test]
-    fn icon_size_steppers_walk_the_presets() {
-        assert_eq!(icon_size_up(16), 24);
-        assert_eq!(icon_size_up(32), 48);
-        assert_eq!(icon_size_up(128), 192);
-        assert_eq!(icon_size_down(48), 32);
-        assert_eq!(icon_size_down(24), 16);
-    }
-
-    #[test]
-    fn icon_size_steppers_saturate_at_the_config_ends() {
-        assert_eq!(icon_size_up(256), 256);
-        assert_eq!(icon_size_up(999), 256);
-        assert_eq!(icon_size_down(16), 16);
-        assert_eq!(icon_size_down(0), 16);
-    }
-
-    #[test]
-    fn icon_size_steppers_snap_non_preset_values_to_the_nearest_preset() {
-        assert_eq!(icon_size_up(40), 48);
-        assert_eq!(icon_size_down(40), 32);
-        assert_eq!(icon_size_up(20), 24);
-        assert_eq!(icon_size_down(20), 16);
-        assert_eq!(icon_size_up(250), 256);
-        assert_eq!(icon_size_down(250), 192);
-    }
-
     fn shortcuts_settings_runtime() -> rune::Runtime<AppState> {
         let size = (800., 640.);
         let mut rt = rune::App::new(rune::AppSpec::new(
@@ -3399,12 +3291,14 @@ mod tests {
         s.files.insert(saved_pane, saved_files);
 
         let saved_look = FolderLook {
+            spacing: None,
             mode: ViewMode::List,
             sort: SortSpec::default(),
             icon_size: 48,
             group_by_kind: false,
         };
         let normal_look = FolderLook {
+            spacing: None,
             mode: ViewMode::Details,
             ..saved_look
         };

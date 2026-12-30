@@ -33,6 +33,7 @@ const DRAIN_MAX: usize = 256;
 /// With no core events pending this returns false immediately, so Rune stays idle
 /// instead of re-rendering every frame.
 pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
+    crate::views::sizing::finish_preview(state);
     // Deferred startup runs from App::on_ready (see main.rs), after the first
     // frame: AppSpec has no on_ready field, so the app builder installs it.
     let mut changed = crate::startup::poll(state);
@@ -365,7 +366,8 @@ fn apply_runtime_options(state: &mut AppState) {
     let recursive = config.search.recursive_default;
     let default_layout_action = config.views.default_layout_action;
     let verify_after_copy = config.operations.verify_after_copy;
-    state.set_file_density(config.appearance.file_density);
+    let appearance = config.appearance.clone();
+    crate::views::sizing::load(state, &appearance);
     state.set_icon_size(icon_size);
     state.recursive_search = recursive;
     state.default_layout_action = default_layout_action;

@@ -51,7 +51,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     cx.titlebar_height(if state.shell.panes.len() > 1 {
         crate::views::metrics::WINDOW_TITLEBAR
     } else {
-        crate::views::metrics::TAB_STRIP
+        crate::views::sizing::tab_height(state)
     });
     cx.caption_color(state.appearance().palette().text_primary.to_rune());
     // Hover enters instantly (Rune's default) and must also leave instantly:

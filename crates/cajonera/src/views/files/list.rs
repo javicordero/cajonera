@@ -198,7 +198,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     // width, with a flexible spacer keeping the size cell at the row end.
     let mut label = text(entry.display_name())
         .opacity(1.0 - s.throw_fold(&entry.path).unwrap_or_default())
-        .font(TYPE_BODY.rune())
+        .font(TYPE_BODY.fit(row_h).rune())
         .color(name_color(&p, flags))
         .truncate();
     if let Some(editor) = s.rename_editor(&entry.path) {
@@ -224,7 +224,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         .center_y()
         .child(super::row_handle::<S>(
             &entry.path,
-            listing_icon(s, entry, 20.0).a11y_hidden(),
+            listing_icon(s, entry, row_h.min(20.)).a11y_hidden(),
             label,
         ))
         .child(el().grow(1.0));
@@ -238,7 +238,11 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     if s.files().mode != ViewMode::Columns {
         r = r.child(
             super::size_cell(s, entry, || text(format_size(entry.size)))
-                .font(mono_style())
+                .font(if row_h < 18. {
+                    crate::theme::TYPE_MONO.fit(row_h).rune().mono()
+                } else {
+                    mono_style()
+                })
                 .color(p.text_muted.to_rune())
                 .align(Align::End)
                 .max_lines(1),
