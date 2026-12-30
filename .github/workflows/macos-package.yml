@@ -80,7 +80,8 @@ jobs:
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests' || '' }}
+          cache-bin: ${{ matrix.operation == 'build' }}
+          shared-key: release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests-v2' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: true
       - id: cache-state
@@ -96,7 +97,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/release_pipeline.py mark tests start
-          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo test --release --locked -p cajonera-core -p rune-updater -- --quiet
+          # Keep workspace tests optimized. Avoid optimizing third-party code on cold Intel runners.
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo test --release --locked \
+            --config 'profile.release.package."*".opt-level=0' -p cajonera-core -p rune-updater -- --quiet
           python3 .github/scripts/release_pipeline.py mark tests end
       # Without an update feed: only a Developer ID signed bundle can update itself.
       - name: Build release binary
@@ -137,6 +140,6 @@ jobs:
             --job "${{ matrix.operation }} (macos-${{ matrix.arch }})" \
             --os "${{ matrix.runner }}" \
             --profile release \
-            --shared-key "release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests' || '' }}" \
+            --shared-key "release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests-v2' || '' }}" \
             --cache-state "${{ steps.cache-state.outputs.cache_state || 'unknown' }}" \
             --dist-dir packaging/out

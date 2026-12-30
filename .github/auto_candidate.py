@@ -1,9 +1,12 @@
 """Promote unsigned release branch packages only after an exact merge to main."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 import candidate
@@ -52,7 +55,7 @@ def find(repo, source, suffix):
     failures = 0
     while run["status"] in pipeline.ACTIVE_STATUSES:
         candidate.require(time.monotonic() < deadline, "Candidate still running; retry tag job")
-        time.sleep(20)
+        time.sleep(8)
         try:
             run = candidate.api(repo, "actions/runs/" + run_id)
         except subprocess.CalledProcessError:
@@ -71,6 +74,40 @@ def find(repo, source, suffix):
         return ""
 
 
+def download_packages(repo, files, dest):
+    # Verify each ZIP in isolation before assembling the signing directory.
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        folders = [Path(tmp) / str(i) for i in range(len(files))]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(candidate.download, repo, [item], folder)
+                    for item, folder in zip(files, folders)]
+            for job in jobs:
+                job.result()
+        paths = [path for folder in folders for path in folder.iterdir()]
+        candidate.require(len({path.name for path in paths}) == len(paths), "Duplicate release file")
+        dest.mkdir()
+        for path in paths:
+            path.rename(dest / path.name)
+
+
+def report_timing(repo, sha, tag, summary):
+    pulls = candidate.api(repo, f"commits/{sha}/pulls")
+    pr = next((p for p in pulls if p["merged_at"] and p["merge_commit_sha"] == sha
+               and p["base"]["ref"] == "main" and p["base"]["repo"]["full_name"] == repo), None)
+    if not pr:
+        print("::notice::No merged main PR for this tag. PR-to-publication time unavailable.")
+        return
+    release = candidate.api(repo, "releases/tags/" + tag)
+    opened, merged, published = (datetime.fromisoformat(t) for t in
+                                 (pr["created_at"], pr["merged_at"], release["published_at"]))
+    total = int((published - opened).total_seconds())
+    after = int((published - merged).total_seconds())
+    message = (f"PR #{pr['number']} to publication: {total // 60}m {total % 60:02d}s "
+               f"(target 20m). Merge to publication: {after // 60}m {after % 60:02d}s.")
+    pipeline.append_summary(summary, "### Release timing\n\n" + message)
+    print(("::warning::" if total > 1200 else "::notice::") + message)
+
+
 def restore(repo, sha, suffix, ticket):
     candidate.require(not candidate.marker(repo, os.environ["GITHUB_REF_NAME"], sha), "Tag changed")
     source = merged_source(repo, sha)
@@ -82,7 +119,7 @@ def restore(repo, sha, suffix, ticket):
                       and run["conclusion"] == "success", "Untrusted branch run")
     files, expected = inventory(repo, run_id, suffix)
     candidate.require(ticket == expected, "Candidate inventory changed")
-    candidate.download(repo, files, Path("dist"))
+    download_packages(repo, files, Path("dist"))
     pipeline.verify_candidate_evidence(
         repo, run_id, source[1], "cajonera",
         ["ubuntu-22.04", "windows-latest", "macos-15-intel", "macos-15-intel"],
@@ -93,6 +130,12 @@ def main(command):
     env = os.environ
     repo = env["GITHUB_REPOSITORY"]
     sha = pipeline.git_output(["rev-parse", "HEAD"]).strip()
+    if command == "timing":
+        try:
+            report_timing(repo, sha, env["GITHUB_REF_NAME"], env["GITHUB_STEP_SUMMARY"])
+        except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"::warning::Published successfully but timing was unavailable: {exc}")
+        return
     suffix = candidate.context(env["PRIVATE_REPO"], env["RUNE_UPDATE_KEY"])
     if command == "prepare":
         pipeline.append_output(env["GITHUB_OUTPUT"], {"mode": "build", "suffix": suffix})

@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -337,6 +338,44 @@ class TestBranchPromotion(unittest.TestCase):
             "display_title": "Release branch packages", "head_repository": {"full_name": self.repo},
             "status": "completed", "conclusion": "success",
         }
+
+    def test_warm_jobs_have_seven_independent_concurrency_groups(self):
+        text = (SCRIPT_PATH.parents[1] / "workflows/release-cache.yml").read_text()
+        self.assertIn("group: release-cache-warm-${{ matrix.os }}-${{ matrix.shared_key }}", text)
+        pairs = re.findall(r"- os: (\S+)\s+label: [^\n]+\s+shared_key: (\S+)", text)
+        self.assertEqual(len(pairs), 7)
+        self.assertEqual(len(set(pairs)), 7)
+        self.assertIn(("macos-15-intel", "release-v2-x86_64-apple-darwin-tests-v2"), pairs)
+
+    def test_parallel_download_rejects_duplicate_names_before_signing(self):
+        def download(repo, items, folder):
+            folder.mkdir()
+            (folder / "same.bin").write_bytes(b"data")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(auto.candidate, "download", download):
+            dest = Path(tmp) / "dist"
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                auto.download_packages(self.repo, [1, 2], dest)
+            self.assertFalse(dest.exists())
+
+    def test_parallel_download_fails_closed_on_bad_archive(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                auto.candidate, "download", side_effect=ValueError("Bad ZIP digest")):
+            dest = Path(tmp) / "dist"
+            with self.assertRaisesRegex(ValueError, "Bad ZIP digest"):
+                auto.download_packages(self.repo, [1, 2], dest)
+            self.assertFalse(dest.exists())
+
+    def test_twenty_minutes_includes_time_before_merge(self):
+        pr = {"merged_at": "2026-12-30T00:06:00Z", "merge_commit_sha": "merge",
+              "created_at": "2026-12-30T00:00:00Z", "number": 123,
+              "base": {"ref": "main", "repo": {"full_name": self.repo}}}
+        for seconds, level in (("00", "notice"), ("01", "warning")):
+            release = {"published_at": f"2026-12-30T00:20:{seconds}Z"}
+            with patch.object(auto.candidate, "api", side_effect=[[pr], release]), patch("builtins.print") as log:
+                auto.report_timing(self.repo, "merge", "v1.0.0", None)
+                self.assertIn(f"::{level}::PR #123 to publication: 20m {seconds}s", log.call_args.args[0])
+                self.assertIn(f"Merge to publication: 14m {seconds}s", log.call_args.args[0])
 
     def test_squash_requires_exact_tree_and_merged_pr_from_this_repo(self):
         pr = {"merged_at": "today", "merge_commit_sha": "merge",
