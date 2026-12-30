@@ -279,6 +279,7 @@ Each pane shows one of:
   - Clicking an entry in another column makes that column's folder current with the entry selected. Double-click opens it; right-click selects it and opens its menu.
   - `Left` goes to the parent folder, with the folder just left selected; `Right` enters the selected folder.
   - Side columns are read off the UI thread. They are not watched for changes: they are checked again when the current folder is listed again.
+- **Tags** show as color dots at the end of the name in Details, List and Columns and in the corner of the icon, four at most and the rest counted. With **Show tag names on files** (`appearance.tag_names`), rows show up to three pills with the color and the name. The file name goes first: in a narrow row the pills shorten down to their dot. Icons show the name of the first tag and the dots of the others, or only dots below 92 px wide. The list of a tag follows the same option. Photos shows no tags.
 - Column widths (Details) are resizable by dragging the header edge and persist globally. Sorting by clicking a column header; the active column shows an arrow.
 - Rows/cells truncate with an ellipsis; tooltips show the full name. Long names in Icons view wrap to two lines then ellipsize.
 - Empty folder: centered "This folder is empty" with a "New folder" action.
@@ -356,8 +357,10 @@ One status bar per window, always reflecting the active pane:
 - While the results of a search in subfolders cover the listing, its selection is not counted.
 - **Tag button**, always at the right end: opens a panel above it to tag the selection, also with the sidebar hidden.
   - A press on a tag puts it on every selected item. When all of them have it, the press takes it off. A tag that only some have shows a dash, and its tooltip says how many.
-  - The field filters the tags by any part of their name, without case or accents. When no tag has the name typed, the last entry creates it and puts it on the selection. The new tag gets the palette color that the fewest tags use, and Settings can change it. Names that differ only in case are the same tag.
+  - The field filters the tags by any part of their name, without case or accents. When no tag has the name typed, the last entry creates it and puts it on the selection. The new tag gets the palette color that the fewest tags use, unless another one is chosen in the row of colors under that entry. Settings can change it later. Names that differ only in case are the same tag.
   - `Enter` runs the highlighted entry: the tag with that name or with a word that starts like it, and otherwise the new one.
+  - The switch at the foot shows the names of the tags on the files (§2.1), the same as in Settings → Tags.
+  - `Ctrl+Shift+T` and the command palette open it too, and the same shortcut closes it. Where it cannot open, the shortcut says why.
   - The panel stays open to change several tags. It works on the items that were selected when it opened, so one that leaves a view filtered by tag can get its tag back.
   - With nothing selected the button is dimmed and its tooltip asks for a selection. On Home, in Trash, in bookmarks, in a tag's own view and inside archives it is dimmed too, because nothing there takes tags. In the results of a search in subfolders it tags the highlighted one. Windows that choose a file or a folder do not have it.
 
@@ -985,6 +988,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `appearance.show_hidden` | bool | false | Default hidden-file visibility. |
 | `appearance.folder_sizes` | `off` \| `manual` \| `smart` | `smart` | Folder size calculation in Details and List. |
 | `appearance.folders_first` | bool | true | Group folders before files. |
+| `appearance.tag_names` | bool | false | Show the names of the tags on the files, not only their colors. |
 | `views.default_mode` | `details` \| `list` \| `icons` \| `columns` | `details` | View for new panes. |
 | `views.default_sort` | `name` \| `size` \| `type` \| `modified` | `name` | Sort key for new panes. |
 | `views.default_sort_direction` | `asc` \| `desc` | `asc` | Sort direction. |
