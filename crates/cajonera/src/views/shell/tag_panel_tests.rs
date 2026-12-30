@@ -356,3 +356,47 @@ fn the_shortcut_opens_and_closes_the_panel_or_says_why_it_cannot() {
         assert_eq!(toasts[0].message, t("tags.panel.no_selection"));
     });
 }
+
+#[test]
+fn a_color_can_be_chosen_before_creating_the_tag() {
+    on_big_stack(|| {
+        let mut rt = runtime(state(&["a.txt"]));
+        click(&mut rt, BUTTON);
+        assert!(rt.find(COLORS).is_none(), "nothing to create yet");
+
+        // With the pointer: the field keeps the keyboard and Enter creates.
+        write(&mut rt, "Love");
+        click(&mut rt, &color_key("#EC4899"));
+        assert_eq!(rt.presented_focus_key(), Some(FIELD));
+        assert_eq!(
+            node(&rt, &t("sidebar.color.pink")).toggled(),
+            Some(Toggled::True)
+        );
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.tags.library.tag("love").unwrap().color, "#EC4899");
+        assert!(rt.find(COLORS).is_none());
+
+        // The next tag starts from the least used one again. With the keyboard, the colors
+        // are the next stop after the field.
+        write(&mut rt, "Home");
+        assert_eq!(new_color(&rt.state), "#84CC16");
+        press(&mut rt, Key::Tab);
+        assert_eq!(rt.presented_focus_key(), Some(COLORS));
+        press(&mut rt, Key::Left);
+        assert_eq!(new_color(&rt.state), "#F59E0B");
+        press(&mut rt, Key::Home);
+        press(&mut rt, Key::Left);
+        assert_eq!(new_color(&rt.state), "#64748B", "it goes round");
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.tags.library.tag("home").unwrap().color, "#64748B");
+        assert!(tagged(&rt.state, "a.txt", "home"));
+        assert_eq!(rt.presented_focus_key(), Some(FIELD));
+    });
+}
+
+#[test]
+fn every_color_has_its_own_name() {
+    let names: HashSet<String> = COLOR_NAMES.iter().map(|key| t(key)).collect();
+    assert_eq!(names.len(), TAG_COLOR_PRESETS.len());
+    assert!(COLOR_NAMES.iter().all(|key| !names.contains(*key)));
+}

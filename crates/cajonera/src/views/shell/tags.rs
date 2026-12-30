@@ -252,13 +252,13 @@ pub fn create_tag(s: &mut AppState, name: &str, color: &str) -> Option<String> {
     Some(id)
 }
 
-/// Create a tag with the least used color of the palette and put it on `paths`.
+/// Create a tag and put it on `paths`.
 pub(super) fn create_tag_on_paths(
     s: &mut AppState,
     paths: &[PathBuf],
     name: &str,
+    color: &str,
 ) -> Option<String> {
-    let color = s.tags.library.next_color();
     let id = s.tags.library.add_tag(name, color)?;
     for path in paths {
         s.tags.library.set_tag(path, &id, true);
