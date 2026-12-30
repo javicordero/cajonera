@@ -1115,6 +1115,25 @@ impl AppState {
             .map(str::to_owned)
     }
 
+    /// Name of the folder `path` before any alias: its saved connection's name, else its
+    /// last component, else the whole path (a root).
+    pub fn default_folder_label(&self, path: &Path) -> String {
+        self.network_label_for(path)
+            .or_else(|| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| path.display().to_string())
+    }
+
+    /// Name shown for the pinned folder `path`: the user's alias, else its default name.
+    pub fn folder_label(&self, path: &Path) -> String {
+        self.config
+            .as_ref()
+            .and_then(|file| file.config().sidebar.alias_for(path))
+            .map_or_else(|| self.default_folder_label(path), str::to_owned)
+    }
+
     /// Title Rune shows for this window (title bar, Alt-Tab, taskbar): the
     /// active pane's folder plus the product name. Search mode does not
     /// change it, and with no folder it stays the plain product name.
