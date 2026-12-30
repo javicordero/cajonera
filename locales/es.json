@@ -1119,6 +1119,7 @@
   "tags.panel.no_selection": "Selecciona archivos o carpetas para etiquetarlos",
   "tags.panel.unavailable": "Los elementos de aquí no se pueden etiquetar",
   "tags.panel.partial": "En {{count}} de {{total}} elementos seleccionados",
+  "tags.show_names": "Mostrar nombres en los archivos",
   "settings.tab.tags": "Etiquetas",
   "settings.tags.sidebar_group": "Barra lateral",
   "settings.tags.show_in_sidebar": "Mostrar sección de Etiquetas en la barra lateral",

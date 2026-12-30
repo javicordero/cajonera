@@ -16,6 +16,7 @@ use super::{MenuCmd, MenuItemView, MenuView};
 use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL};
+use crate::views::files::FilesHost as _;
 use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
 use crate::views::{Ink, glyph, icons, txt};
 
@@ -466,7 +467,7 @@ pub fn open_recent_row_menu(
         .open_menu(MenuView { title: None, items }, Some(point), Some(trigger));
 }
 
-fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
+pub(super) fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
     let p = appearance.palette();
     rune_settings::Look {
         family: rune::Family::Sans,
@@ -634,17 +635,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
                 &icons::DOCUMENT
             };
 
-            let mut item_dots = row().gap(4.0).center_y().a11y_hidden();
-            for item_tag in s.tags.library.tags_for(&path) {
-                if let Some(c) = theme::Color::parse_hex(&item_tag.color) {
-                    item_dots = item_dots.child(
-                        el().size(8.0, 8.0)
-                            .radius(4.0)
-                            .fill(c.ink())
-                            .border(1.0, p.bg.ink().alpha(0.5)),
-                    );
-                }
-            }
+            let marks = crate::views::files::tag_marks(&s.entry_tags(&path), 24.0, &p);
 
             let item = row()
                 .key(row_key)
@@ -677,7 +668,7 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
                         .child(txt(name, TYPE_BODY_MEDIUM, p.text_primary.ink()).truncate())
                         .child(txt(parent, TYPE_CAPTION, p.text_muted.ink()).truncate()),
                 )
-                .child(item_dots)
+                .children(marks)
                 .child(
                     row()
                         .key(format!("tags/untag/{}", path.display()))

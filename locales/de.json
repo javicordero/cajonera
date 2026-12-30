@@ -1119,6 +1119,7 @@
   "tags.panel.no_selection": "Wähle Dateien oder Ordner aus, um ihnen Tags zuzuweisen",
   "tags.panel.unavailable": "Elemente hier können keine Tags erhalten",
   "tags.panel.partial": "Bei {{count}} von {{total}} ausgewählten Elementen",
+  "tags.show_names": "Tag-Namen bei Dateien anzeigen",
   "settings.tab.tags": "Schlagwörter",
   "settings.tags.sidebar_group": "Seitenleiste",
   "settings.tags.show_in_sidebar": "Bereich „Schlagwörter“ in der Seitenleiste anzeigen",

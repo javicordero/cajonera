@@ -400,3 +400,27 @@ fn every_color_has_its_own_name() {
     assert_eq!(names.len(), TAG_COLOR_PRESETS.len());
     assert!(COLOR_NAMES.iter().all(|key| !names.contains(*key)));
 }
+
+#[test]
+fn the_switch_shows_the_names_on_the_files_and_is_kept() {
+    use cajonera_core::config::ConfigFile;
+    on_big_stack(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut s = state(&["a.txt"]);
+        s.tags.library.set_tag(&root().join("a.txt"), "red", true);
+        s.config = Some(ConfigFile::load(path.clone()));
+        let shown = |s: &AppState| s.entry_tags(&root().join("a.txt"))[0].name.clone();
+        assert_eq!(shown(&s), None);
+
+        let mut rt = runtime(s);
+        click(&mut rt, BUTTON);
+        click(&mut rt, NAMES);
+        assert_eq!(shown(&rt.state).as_deref(), Some("Red"));
+        assert_eq!(rt.presented_focus_key(), Some(FIELD), "the field keeps it");
+        assert!(ConfigFile::load(path.clone()).config().appearance.tag_names);
+        click(&mut rt, NAMES);
+        assert!(!ConfigFile::load(path).config().appearance.tag_names);
+        assert_eq!(shown(&rt.state), None);
+    });
+}

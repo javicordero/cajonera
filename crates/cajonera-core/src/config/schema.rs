@@ -57,6 +57,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "show_hidden",
             "folders_first",
             "folder_sizes",
+            "tag_names",
             "renderer",
         ],
     ),
@@ -311,6 +312,8 @@ pub struct Appearance {
     pub show_hidden: bool,
     pub folder_sizes: FolderSizes,
     pub folders_first: bool,
+    /// Tagged files show the names of their tags next to the colors.
+    pub tag_names: bool,
     pub renderer: Renderer,
 }
 
@@ -354,6 +357,7 @@ impl Default for Appearance {
             show_hidden: false,
             folder_sizes: FolderSizes::default(),
             folders_first: true,
+            tag_names: false,
             renderer: Renderer::default(),
         }
     }
@@ -589,6 +593,13 @@ impl Config {
             "folders_first",
             "appearance.folders_first",
             true,
+            &mut issues,
+        );
+        config.appearance.tag_names = take_bool(
+            appearance,
+            "tag_names",
+            "appearance.tag_names",
+            false,
             &mut issues,
         );
 
@@ -2020,6 +2031,19 @@ collapsed = true
         let (parsed, issues) = parse(&text);
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(parsed.sidebar, config.sidebar);
+    }
+
+    #[test]
+    fn tag_names_are_off_unless_asked_for() {
+        assert!(!parse("").0.appearance.tag_names);
+        let (config, issues) = parse("[appearance]\ntag_names = true\n");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(config.appearance.tag_names);
+        let text = toml::to_string_pretty(&config.to_document().unwrap()).unwrap();
+        assert!(parse(&text).0.appearance.tag_names);
+        let (bad, issues) = parse("[appearance]\ntag_names = \"yes\"\n");
+        assert!(!bad.appearance.tag_names);
+        assert_eq!(issues.len(), 1, "{issues:?}");
     }
 
     #[test]

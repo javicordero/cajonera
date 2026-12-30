@@ -2,9 +2,9 @@
 //!
 //! The button is always at the right end of the bar and opens a small panel above it: a
 //! field that filters the tags, the tags, and an entry that creates the one typed with the
-//! color chosen under it. The panel works on the items that were selected when it opened.
-//! Untagging one can hide it from a view filtered by that tag, and a second press still has
-//! to put the tag back.
+//! color chosen under it. A switch shows the names of the tags on the files. The panel works
+//! on the items that were selected when it opened. Untagging one can hide it from a view
+//! filtered by that tag, and a second press still has to put the tag back.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -30,6 +30,7 @@ const FIELD: &str = "tag-panel/field";
 const LIST: &str = "tag-panel/list";
 const CREATE: &str = "tag-panel/create";
 const COLORS: &str = "tag-panel/colors";
+const NAMES: &str = "tag-panel/names";
 
 /// The names of [`TAG_COLOR_PRESETS`], in the same order.
 const COLOR_NAMES: [&str; TAG_COLOR_PRESETS.len()] = [
@@ -478,6 +479,8 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
         .child(field)
         .child(list.scroll_bar_styled(p.scroll_bar_style()))
         .children(creates.then(|| colors_view(s, &p)))
+        .child(crate::views::hairline(p.border_subtle.ink()))
+        .child(names_view(s, appearance))
 }
 
 /// The colors for the tag to create.
@@ -526,6 +529,32 @@ fn colors_view(s: &AppState, p: &theme::Palette) -> El {
         .active_descendant(color_key(chosen))
         .on_key(handle_color_key)
         .children(swatches)
+}
+
+/// The switch that shows the names of the tags on the files.
+fn names_view(s: &AppState, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let label = t("tags.show_names");
+    let on = s.tag_names();
+    row()
+        .w_full()
+        .h(metrics::MENU_ROW)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .child(
+            txt(label.clone(), TYPE_BODY, p.text_secondary.ink())
+                .a11y_hidden()
+                .grow(1.0)
+                .shrink()
+                .truncate(),
+        )
+        .child(
+            rune_settings::toggle(&label, on, super::tags::settings_look(appearance))
+                .key(NAMES)
+                .preserve_focus_on_press(true)
+                .on_press(super::preferences::toggle_tag_names),
+        )
 }
 
 fn line_view(s: &AppState, line: Line, appearance: theme::Appearance) -> El {

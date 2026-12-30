@@ -1119,6 +1119,7 @@
   "tags.panel.no_selection": "Seleziona file o cartelle per assegnare un’etichetta",
   "tags.panel.unavailable": "Qui non si possono etichettare gli elementi",
   "tags.panel.partial": "Su {{count}} di {{total}} elementi selezionati",
+  "tags.show_names": "Mostra i nomi sui file",
   "settings.tab.tags": "Tag",
   "settings.tags.sidebar_group": "Barra laterale",
   "settings.tags.show_in_sidebar": "Mostra la sezione Tag nella barra laterale",

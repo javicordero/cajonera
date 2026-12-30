@@ -34,6 +34,8 @@
 //!   `filter-menu` and `filter-tags-light` with the menu and its Type or Tags submenu open;
 //! - `tag-panel` (and `-light`) the `files` scene with two files selected and the tag panel
 //!   of the status bar open; `tag-panel-create` after typing the name of a new tag;
+//!   `tag-names`, `tag-names-list` and `tag-names-icons` with the names of the tags shown
+//!   on the files, and `preferences-tags` the Tags page of Settings;
 //! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window;
 //! - `command-palette` (and `-light`) the `files` scene with the command palette open and
 //!   three recent actions; `command-palette-search` after typing "sort";
@@ -134,6 +136,7 @@ pub const ALL: &[Scene] = &[
     ("folder-view-picker", folder_view_picker),
     ("folder-view-inherited-light", folder_view_inherited_light),
     ("preferences-files", preferences_files),
+    ("preferences-tags", preferences_tags),
     ("preferences-files-light", preferences_files_light),
     ("preferences-shortcuts", preferences_shortcuts),
     ("preferences-shortcuts-light", preferences_shortcuts_light),
@@ -152,6 +155,15 @@ pub const ALL: &[Scene] = &[
     ("tag-panel-light", |s| tag_panel(s, Appearance::Light, "")),
     ("tag-panel-create", |s| {
         tag_panel(s, Appearance::Dark, "Invoices")
+    }),
+    ("tag-names", |s| {
+        tag_names(s, crate::views::toolbar::ViewMode::Details)
+    }),
+    ("tag-names-list", |s| {
+        tag_names(s, crate::views::toolbar::ViewMode::List)
+    }),
+    ("tag-names-icons", |s| {
+        tag_names(s, crate::views::toolbar::ViewMode::Icons)
     }),
     ("toolbar-custom", toolbar_custom),
     ("toolbar-custom-light", toolbar_custom_light),
@@ -649,6 +661,13 @@ fn preferences_files_with(state: &mut AppState, appearance: Appearance) {
     switch_tab(state, SettingsTab::Files);
 }
 
+fn preferences_tags(state: &mut AppState) {
+    use crate::views::shell::preferences::{SettingsTab, open, switch_tab};
+    tag_names(state, crate::views::toolbar::ViewMode::Details);
+    open(state, true);
+    switch_tab(state, SettingsTab::Tags);
+}
+
 fn preferences_files(state: &mut AppState) {
     preferences_files_with(state, Appearance::Dark);
 }
@@ -777,6 +796,31 @@ fn tag_panel(state: &mut AppState, appearance: Appearance, query: &str) {
     library.set_tag(&selected[0], "work", true);
     state.tags.library = library;
     crate::views::shell::tag_panel::scene(state, selected, query);
+}
+
+fn tag_names(state: &mut AppState, view: crate::views::toolbar::ViewMode) {
+    files_with(state, Appearance::Dark);
+    state.config = Some(cajonera_core::config::ConfigFile::from_source(
+        fixture("files").join("config.toml"),
+        "[appearance]\ntag_names = true\n",
+    ));
+    state.set_view_mode(view);
+    crate::folder_views::pick_icon_size(state, 96);
+    let mut library = cajonera_core::tags::TagLibrary::with_defaults();
+    for name in ["Work", "Waiting for an answer", "Invoices"] {
+        library.add_tag(name, library.next_color());
+    }
+    let root = fixture("files");
+    for (file, tags) in [
+        ("projects", &["work"][..]),
+        ("notes.txt", &["waiting-for-an-answer", "green"]),
+        ("photo.png", &["invoices", "work", "red", "blue", "purple"]),
+    ] {
+        for tag in tags {
+            library.set_tag(&root.join(file), tag, true);
+        }
+    }
+    state.tags.library = library;
 }
 
 fn toolbar_editor(state: &mut AppState) {

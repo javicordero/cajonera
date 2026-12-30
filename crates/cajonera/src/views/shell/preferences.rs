@@ -712,6 +712,20 @@ fn pick_startup(s: &mut AppState, index: usize) {
     }
 }
 
+/// Show the names of the tags next to the files, or only their colors, and keep it. The tag
+/// panel changes this too, so an open Settings window has to follow.
+pub(super) fn toggle_tag_names(s: &mut AppState) {
+    let Some(file) = s.config.as_mut() else {
+        s.push_toast(ToastLevel::Error, t("settings.unavailable"));
+        return;
+    };
+    let appearance = &mut file.config_mut().appearance;
+    appearance.tag_names = !appearance.tag_names;
+    let on = appearance.tag_names;
+    s.save_config();
+    edit_draft(s, |config| config.appearance.tag_names = on);
+}
+
 fn edit_draft(s: &mut AppState, edit: impl FnOnce(&mut Config)) {
     if let Some(Panel::Settings { config, .. }) = &mut s.shell.overlays.preferences {
         edit(config);
@@ -1687,6 +1701,24 @@ fn tags_settings_body(
             ),
         );
 
+    let names_label = t("tags.show_names");
+    let files_group = look
+        .group(&t("view.mode.menu"))
+        .key("preferences/tags/files")
+        .py(4.)
+        .child(
+            look.row(
+                &names_label,
+                rune_settings::toggle(&names_label, c.appearance.tag_names, look)
+                    .key("settings.tags.show_names")
+                    .on_press(|s: &mut AppState| {
+                        edit_draft(s, |config| {
+                            config.appearance.tag_names = !config.appearance.tag_names;
+                        });
+                    }),
+            ),
+        );
+
     // ---- Create new tag card ----
     let new_hex_resolved = normalize_hex_color(&s.tags.settings.new_hex.text)
         .or_else(|| normalize_hex_color(&s.tags.settings.new_color));
@@ -2078,6 +2110,7 @@ fn tags_settings_body(
     col()
         .w_full()
         .gap(14.)
+        .child(files_group)
         .child(visibility_group)
         .child(create_group)
         .child(list_group)

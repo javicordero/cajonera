@@ -1119,6 +1119,7 @@
   "tags.panel.no_selection": "Selecione arquivos ou pastas para etiquetá-los",
   "tags.panel.unavailable": "Os itens daqui não podem receber etiquetas",
   "tags.panel.partial": "Em {{count}} de {{total}} itens selecionados",
+  "tags.show_names": "Mostrar nomes nos arquivos",
   "settings.tab.tags": "Etiquetas",
   "settings.tags.sidebar_group": "Barra lateral",
   "settings.tags.show_in_sidebar": "Mostrar seção Etiquetas na barra lateral",
