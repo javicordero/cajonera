@@ -5,11 +5,13 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT_PATH = Path(__file__).with_name("release_pipeline.py")
 SPEC = importlib.util.spec_from_file_location("release_pipeline", SCRIPT_PATH)
@@ -320,6 +322,120 @@ class TestActiveRunGuards(unittest.TestCase):
         )
 
 
+sys.path.insert(0, str(SCRIPT_PATH.parents[1]))
+import auto_candidate as auto
+sys.path.pop(0)
+
+
+class TestBranchPromotion(unittest.TestCase):
+    repo = "org/repo"
+    source = ("build/release-1.0.0", "head")
+
+    def setUp(self):
+        self.run_data = {
+            "id": 42, "event": "push", "head_sha": "head", "head_branch": self.source[0],
+            "run_attempt": 1, "path": ".github/workflows/release.yml",
+            "display_title": "Release branch packages", "head_repository": {"full_name": self.repo},
+            "status": "completed", "conclusion": "success",
+        }
+
+    def test_warm_jobs_have_seven_independent_concurrency_groups(self):
+        text = (SCRIPT_PATH.parents[1] / "workflows/release-cache.yml").read_text()
+        self.assertIn("group: release-cache-warm-${{ matrix.os }}-${{ matrix.shared_key }}", text)
+        pairs = re.findall(r"- os: (\S+)\s+label: [^\n]+\s+shared_key: (\S+)", text)
+        self.assertEqual(len(pairs), 7)
+        self.assertEqual(len(set(pairs)), 7)
+        self.assertIn(("macos-15-intel", "release-v2-x86_64-apple-darwin-tests-v2"), pairs)
+
+    def test_parallel_download_rejects_duplicate_names_before_signing(self):
+        def download(repo, items, folder):
+            folder.mkdir()
+            (folder / "same.bin").write_bytes(b"data")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(auto.candidate, "download", download):
+            dest = Path(tmp) / "dist"
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                auto.download_packages(self.repo, [1, 2], dest)
+            self.assertFalse(dest.exists())
+
+    def test_parallel_download_fails_closed_on_bad_archive(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                auto.candidate, "download", side_effect=ValueError("Bad ZIP digest")):
+            dest = Path(tmp) / "dist"
+            with self.assertRaisesRegex(ValueError, "Bad ZIP digest"):
+                auto.download_packages(self.repo, [1, 2], dest)
+            self.assertFalse(dest.exists())
+
+    def test_twenty_minutes_includes_time_before_merge(self):
+        pr = {"merged_at": "2026-12-30T00:06:00Z", "merge_commit_sha": "merge",
+              "created_at": "2026-12-30T00:00:00Z", "number": 123,
+              "base": {"ref": "main", "repo": {"full_name": self.repo}}}
+        for seconds, level in (("00", "notice"), ("01", "warning")):
+            release = {"published_at": f"2026-12-30T00:20:{seconds}Z"}
+            with patch.object(auto.candidate, "api", side_effect=[[pr], release]), patch("builtins.print") as log:
+                auto.report_timing(self.repo, "merge", "v1.0.0", None)
+                self.assertIn(f"::{level}::PR #123 to publication: 20m {seconds}s", log.call_args.args[0])
+                self.assertIn(f"Merge to publication: 14m {seconds}s", log.call_args.args[0])
+
+    def test_squash_requires_exact_tree_and_merged_pr_from_this_repo(self):
+        pr = {"merged_at": "today", "merge_commit_sha": "merge",
+              "base": {"ref": "main", "repo": {"full_name": self.repo}},
+              "head": {"ref": self.source[0], "sha": "head", "repo": {"full_name": self.repo}}}
+        with patch.object(auto.pipeline, "git_output", return_value="tree"), patch.object(
+                auto.candidate, "api", side_effect=[[pr], {"tree": {"sha": "tree"}},
+                                                    [pr], {"tree": {"sha": "other"}}, [pr]]):
+            self.assertEqual(auto.merged_source(self.repo, "merge"), self.source)
+            self.assertIsNone(auto.merged_source(self.repo, "merge"))
+            pr["head"]["repo"]["full_name"] = "fork/repo"
+            self.assertIsNone(auto.merged_source(self.repo, "merge"))
+
+    def test_rejects_unrelated_or_retried_runs(self):
+        for key, value in (("event", "pull_request"), ("head_branch", "main"), ("head_sha", "old"),
+                           ("run_attempt", 2), ("path", "other"), ("display_title", "v1.0.0"),
+                           ("head_repository", {"full_name": "fork/repo"})):
+            self.assertFalse(auto.matches(self.run_data | {key: value}, self.repo, self.source))
+
+    def test_waits_for_same_build(self):
+        pending = self.run_data | {"status": "in_progress", "conclusion": None}
+        with patch.object(auto.candidate, "api", side_effect=[
+                {"workflow_runs": [pending]}, self.run_data]), patch.object(auto.time, "sleep") as sleep, \
+                patch.object(auto, "inventory", return_value=([], "ticket")) as inventory:
+            self.assertEqual(auto.find(self.repo, self.source, "-ctx"), "ticket")
+            sleep.assert_called_once()
+            inventory.assert_called_once_with(self.repo, "42", "-ctx")
+
+    def test_transient_api_failure_keeps_waiting_for_the_same_run(self):
+        pending = self.run_data | {"status": "queued", "conclusion": None}
+        with patch.object(auto.candidate, "api", side_effect=[
+                {"workflow_runs": [pending]}, subprocess.CalledProcessError(1, "gh"), self.run_data]), \
+                patch.object(auto.time, "sleep"), patch.object(auto, "inventory", return_value=([], "ticket")):
+            self.assertEqual(auto.find(self.repo, self.source, "-ctx"), "ticket")
+
+    def test_no_candidate_or_expired_packages_fall_back_to_tag(self):
+        with patch.object(auto.candidate, "api", side_effect=[
+                {"workflow_runs": []}, {"workflow_runs": [self.run_data]},
+                {"total_count": 0, "artifacts": []}]):
+            self.assertEqual(auto.find(self.repo, self.source, "-ctx"), "")
+            self.assertEqual(auto.find(self.repo, self.source, "-ctx"), "")
+
+    def test_failed_tests_do_not_start_a_second_build(self):
+        failed = self.run_data | {"conclusion": "failure"}
+        with patch.object(auto.candidate, "api", return_value={"workflow_runs": [failed]}):
+            with self.assertRaisesRegex(ValueError, "did not succeed"):
+                auto.find(self.repo, self.source, "-ctx")
+
+    def test_changed_inventory_blocks_download(self):
+        with patch.dict(os.environ, GITHUB_REF_NAME="v1.0.0"), \
+                patch.object(auto.candidate, "marker", return_value=""), \
+                patch.object(auto, "merged_source", return_value=self.source), \
+                patch.object(auto.candidate, "api", return_value=self.run_data), \
+                patch.object(auto, "inventory", return_value=([], "changed")), \
+                patch.object(auto.candidate, "download") as download:
+            with self.assertRaisesRegex(ValueError, "inventory changed"):
+                auto.restore(self.repo, "merge", "-ctx", "candidate:42:" + "a" * 64)
+            download.assert_not_called()
+
+
 class TestCandidateTicket(unittest.TestCase):
     def setUp(self):
         self.items = [
@@ -500,6 +616,8 @@ class TestCandidateEvidence(unittest.TestCase):
                 if endpoint.endswith("/jobs?per_page=100"):
                     data = self._base_jobs()
                     data["jobs"].extend([
+                        {"name": "macos / test (macos-x86_64)", "status": "completed",
+                         "conclusion": "success", "run_attempt": 1, "labels": ["macos-15-intel"]},
                         {
                             "name": "macos / build (macos-arm64)",
                             "status": "completed",

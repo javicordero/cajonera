@@ -20,21 +20,28 @@ env:
 
 jobs:
   package:
-    name: build (macos-${{ matrix.arch }})
+    name: ${{ matrix.operation }} (macos-${{ matrix.arch }})
     strategy:
       # GitHub may have no free runner for one of them: only that one has to run again.
       fail-fast: false
       matrix:
         include:
+          - operation: test
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+            native: true
           # Build both macOS release ZIPs on Intel: GitHub's hosted macOS arm64 pool
           # frequently cancels jobs at 15 min due to capacity constraints, while
           # macos-15-intel starts reliably, runs native x86_64 tests/smoke, and
           # cross-compiles arm64 (verified with lipo + codesign).
-          - runner: macos-15-intel
+          - operation: build
+            runner: macos-15-intel
             target: x86_64-apple-darwin
             arch: x86_64
             native: true
-          - runner: macos-15-intel
+          - operation: build
+            runner: macos-15-intel
             target: aarch64-apple-darwin
             arch: arm64
             native: false
@@ -73,7 +80,8 @@ jobs:
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-v2-${{ matrix.target }}
+          cache-bin: ${{ matrix.operation == 'build' }}
+          shared-key: release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests-v2' || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: true
       - id: cache-state
@@ -85,23 +93,27 @@ jobs:
             --profile release \
             --target "${{ matrix.target }}"
       - name: Test core
-        if: matrix.native
+        if: matrix.operation == 'test'
         run: |
           set -euo pipefail
           python3 .github/scripts/release_pipeline.py mark tests start
-          cargo test --release --locked -p cajonera-core -p rune-updater -- --quiet
+          # Keep workspace tests optimized. Avoid optimizing third-party code on cold Intel runners.
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_OPT_LEVEL=1 cargo test --release --locked \
+            --config 'profile.release.package."*".opt-level=0' -p cajonera-core -p rune-updater -- --quiet
           python3 .github/scripts/release_pipeline.py mark tests end
       # Without an update feed: only a Developer ID signed bundle can update itself.
       - name: Build release binary
+        if: matrix.operation == 'build'
         run: |
           set -euo pipefail
           python3 .github/scripts/release_pipeline.py mark build start
           cargo build --release --locked -p cajonera
           python3 .github/scripts/release_pipeline.py mark build end
       - name: Package the app
+        if: matrix.operation == 'build'
         run: bash packaging/macos/build.sh "target/$CARGO_BUILD_TARGET/release/cajonera"
       - name: Verify the archive and open its window
-        if: matrix.native
+        if: matrix.operation == 'build' && matrix.native
         timeout-minutes: 5
         run: bash packaging/macos/smoke.sh packaging/out/Cajonera-*-macos-${{ matrix.arch }}.zip --window-only
       - name: Verify the cross-compiled archive
@@ -113,6 +125,7 @@ jobs:
           xcrun lipo "$app/Contents/MacOS/cajonera" -verify_arch "${{ matrix.arch }}"
           codesign --verify --strict --deep --all-architectures "$app"
       - uses: actions/upload-artifact@v4
+        if: matrix.operation == 'build'
         with:
           name: release-macos-${{ matrix.arch }}${{ inputs.suffix }}
           path: packaging/out/Cajonera-*-macos-${{ matrix.arch }}.zip
@@ -124,9 +137,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/release_pipeline.py record-metrics \
-            --job "build (macos-${{ matrix.arch }})" \
+            --job "${{ matrix.operation }} (macos-${{ matrix.arch }})" \
             --os "${{ matrix.runner }}" \
             --profile release \
-            --shared-key "release-v2-${{ matrix.target }}" \
+            --shared-key "release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests-v2' || '' }}" \
             --cache-state "${{ steps.cache-state.outputs.cache_state || 'unknown' }}" \
             --dist-dir packaging/out
