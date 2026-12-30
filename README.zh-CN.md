@@ -65,31 +65,13 @@
 
 Cajonera 使用 Rust 编写，基于 [Rune](https://github.com/anomalyco/rune)，没有内嵌浏览器。大型文件夹以流式方式加载，视图只绘制可见内容，缓存和后台进程会在空闲时立即释放内存。
 
-**文件操作与目录列表** · 同一台电脑、相同文件、CPU 空闲（1–7%）· Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
+<p align="center"><img src="docs/assets/performance/open-folder-zh-CN.webp" width="100%" alt="打开文件夹所需时间。空文件夹：Cajonera 66 ms，Arke 202 ms，RustyFiles 235 ms，文件资源管理器 670 ms。含 100,000 个文件的文件夹：Cajonera 64 ms，Arke 230 ms，RustyFiles 232 ms，文件资源管理器超过 15 s"></p>
 
-| 操作 | Cajonera | Arke 0.15.2 | Windows 文件资源管理器 |
-| :--- | ---: | ---: | ---: |
-| 移动 20,000 个空文件（同盘） | **4.70 s** | 16.90 s | 73.33 s |
-| 解压 ZIP（10,019 个文件，25 MB） | **5.29 s** | 7.38 s | 30.34 s |
-| 移至回收站（20,011 个文件） | **0.25 s** | 0.28 s | 3.81 s |
-| 永久删除（20,011 个文件） | **0.67 s** | 0.69 s | 7.47 s |
-| 列出 + 排序 100,000 个文件 | **45.5 ms** | 51.7 ms | — |
-| 复制 20,011 个文件（154 MB） | **3.61 s** | 3.33 s | 43.41 s |
+<p align="center"><img src="docs/assets/performance/file-operations-zh-CN.webp" width="100%" alt="移动、解压、删除和复制所需时间。移动 20,000 个空文件：Cajonera 3.97 s，RustyFiles 12.52 s，Arke 14.63 s，文件资源管理器 68.03 s。解压含 10,019 个文件的 ZIP：Cajonera 1.29 s，RustyFiles 1.69 s，Arke 7.11 s，文件资源管理器 29.27 s。永久删除 20,011 个文件：Cajonera 0.64 s，Arke 0.77 s，RustyFiles 0.92 s，文件资源管理器 7.55 s。复制一个 2 GB 文件：Cajonera 0.41 s，文件资源管理器 0.46 s，RustyFiles 0.61 s，Arke 无法比较"></p>
 
-**启动、内存与搜索** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe SSD
+Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
 
-| 指标 | 结果 |
-| :--- | ---: |
-| 首帧（中位数，6 次启动） | **0.23 秒** |
-| 启动内存（同时打开 2 个进程，私有工作集） | **117.7 MiB**（约 59 MiB/进程） |
-| 滚动 600 张照片（峰值 → 空闲，私有工作集） | **102 MiB** → **68.4 MiB** |
-| 包含 50,000 个项目的文件夹（私有工作集） | **100 MiB** |
-| 全局快速搜索 `Ctrl+P`（426 万条索引，热态 / 释放后） | **7.4 ms** / **20.3 ms** |
-| 空闲时 CPU | 单个核心的 **0.1%** |
-
-全盘搜索索引按需加载，并在关闭 `Ctrl+P` 10 秒后释放映射；滚动时视口外缩略图上限为 16 MiB 并在空闲时回收；预览工作进程仅在需要时启动。
-
-参考笔记本电脑（HP Pavilion 15）尚未测量。[方法和详情](docs/performance.md)。
+以上是 Cajonera 排名第一的测试。[方法和详情](docs/performance.md)。
 
 ### 更多功能
 

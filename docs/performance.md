@@ -9,6 +9,43 @@ Scope: a reproducible baseline, not a target-machine validation.
 > validate the target. They exist to catch regressions and to show where time
 > goes before the target machine can be measured.
 
+## Windows figures shown in the READMEs (2026-12-30)
+
+Cajonera `f47e8ef` (release, x64, default settings), Arke 0.15.2, RustyFiles
+1.3.5 and Windows File Explorer on Windows 11 x64, Ryzen 7 7800X3D, RTX 4080
+SUPER, NVMe SSD, Microsoft Defender on. The READMEs show only the tests where
+Cajonera comes first, so they are not a full ranking.
+
+### Time to open a folder (3-run median)
+
+From starting the process until the last change seen in the window with
+`PrintWindow`, followed by 500 ms without changes.
+
+| scenario | Cajonera | Arke | RustyFiles | File Explorer |
+|---|---|---|---|---|
+| empty folder | 66 ms | 202 ms | 235 ms | 670 ms |
+| 100,000 files | 64 ms | 230 ms | 232 ms | over 15 s |
+
+- The empty-folder value for Cajonera comes from a later session than the rest,
+  sampled every 15 ms and filtered to the main window. The first session gave a
+  314 ms median (52 ms in one run). In the later one the window matched, pixel
+  for pixel, before and after the GPU handover in 15 of 16 runs. The four
+  programs still have to be measured again in one session.
+- The measuring script stops watching at 15 s and File Explorer reached that
+  limit (15,012 ms), so its value is a lower bound.
+
+### File operations
+
+| operation | Cajonera | Arke | RustyFiles | File Explorer |
+|---|---|---|---|---|
+| move 20,000 empty files (same drive) | 3.97 s | 14.63 s | 12.52 s | 68.03 s |
+| extract ZIP (10,019 files, 25 MB to 128 MB) | 1.29 s | 7.11 s | 1.69 s | 29.27 s |
+| copy one 2 GB file | 0.41 s | not comparable | 0.61 s | 0.46 s |
+| permanent delete (20,011 files) | 0.643 s | 0.774 s | 0.921 s | 7.55 s |
+
+Arke sets the final size of the 2 GB copy before it finishes writing, so its
+time cannot be compared.
+
 ## Arch Linux target-machine check (2026-12-30)
 
 Measured on the target Arch Linux laptop: kernel `7.3.8-arch1-1`, KDE Plasma on

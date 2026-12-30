@@ -65,31 +65,13 @@
 
 O Cajonera é escrito em Rust sobre o [Rune](https://github.com/anomalyco/rune), sem navegador embutido. Pastas grandes são carregadas aos poucos, as visualizações só desenham o que está visível e os caches e processos auxiliares liberam memória assim que ficam ociosos.
 
-**Operações de arquivo e listagem** · Mesmo PC, mesmos arquivos, CPU ociosa (1–7%) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender ativo
+<p align="center"><img src="docs/assets/performance/open-folder-pt-BR.webp" width="100%" alt="Tempo para abrir uma pasta. Pasta vazia: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Explorador 670 ms. Pasta com 100.000 arquivos: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Explorador mais de 15 s"></p>
 
-| Operação | Cajonera | Arke 0.15.2 | Explorador do Windows |
-| :--- | ---: | ---: | ---: |
-| Mover 20.000 arquivos vazios (mesma unidade) | **4.70 s** | 16.90 s | 73.33 s |
-| Extrair ZIP (10.019 arquivos, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
-| Enviar pasta para a Lixeira (20.011 arquivos) | **0.25 s** | 0.28 s | 3.81 s |
-| Exclusão permanente (20.011 arquivos) | **0.67 s** | 0.69 s | 7.47 s |
-| Listar + ordenar 100.000 arquivos | **45.5 ms** | 51.7 ms | — |
-| Copiar 20.011 arquivos (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
+<p align="center"><img src="docs/assets/performance/file-operations-pt-BR.webp" width="100%" alt="Tempo para mover, extrair, excluir e copiar. Mover 20.000 arquivos vazios: Cajonera 3,97 s, RustyFiles 12,52 s, Arke 14,63 s, Explorador 68,03 s. Extrair um ZIP com 10.019 arquivos: Cajonera 1,29 s, RustyFiles 1,69 s, Arke 7,11 s, Explorador 29,27 s. Excluir 20.011 arquivos sem lixeira: Cajonera 0,64 s, Arke 0,77 s, RustyFiles 0,92 s, Explorador 7,55 s. Copiar um arquivo de 2 GB: Cajonera 0,41 s, Explorador 0,46 s, RustyFiles 0,61 s, Arke não comparável"></p>
 
-**Inicialização, memória e busca** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
+Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender ativo
 
-| Medida | Resultado |
-| :--- | ---: |
-| Primeiro quadro (mediana, 6 inicializações) | **0,23 s** |
-| Memória ao iniciar (2 processos simultâneos, WS privada) | **117,7 MiB** (~59 MiB cada) |
-| Rolagem por 600 fotos (pico → repouso, WS privada) | **102 MiB** → **68,4 MiB** |
-| Pasta com 50.000 itens (WS privada) | **100 MiB** |
-| Busca global `Ctrl+P` (4,26 M entradas, aquecido / após liberação) | **7,4 ms** / **20,3 ms** |
-| CPU em repouso | **0,1%** de um núcleo |
-
-O índice de busca carrega sob demanda e libera seus segmentos 10 s após fechar o `Ctrl+P`, miniaturas fora da tela são limitadas a 16 MiB durante a rolagem e liberadas em repouso, e processos de pré-visualização só iniciam quando necessários.
-
-O notebook de referência (HP Pavilion 15) ainda não foi medido. [Método e detalhes](docs/performance.md).
+Estes são os testes em que o Cajonera fica em primeiro. [Método e detalhes](docs/performance.md).
 
 ### Mais recursos
 

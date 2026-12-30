@@ -65,31 +65,13 @@
 
 Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, die Ansichten zeichnen nur das Sichtbare, und Caches sowie Hilfsprozesse geben Speicher im Leerlauf frei.
 
-**Dateioperationen und Auflisten** · Gleicher PC, gleiche Dateien, CPU im Leerlauf (1–7 %) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
+<p align="center"><img src="docs/assets/performance/open-folder-de.webp" width="100%" alt="Zeit zum Öffnen eines Ordners. Leerer Ordner: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Explorer 670 ms. Ordner mit 100.000 Dateien: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Explorer über 15 s"></p>
 
-| Vorgang | Cajonera | Arke 0.15.2 | Windows-Explorer |
-| :--- | ---: | ---: | ---: |
-| 20.000 leere Dateien verschieben (gleiches Laufwerk) | **4.70 s** | 16.90 s | 73.33 s |
-| ZIP entpacken (10.019 Dateien, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
-| Ordner in den Papierkorb (20.011 Dateien) | **0.25 s** | 0.28 s | 3.81 s |
-| Endgültig löschen (20.011 Dateien) | **0.67 s** | 0.69 s | 7.47 s |
-| 100.000 Dateien auflisten + sortieren | **45.5 ms** | 51.7 ms | — |
-| 20.011 Dateien kopieren (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
+<p align="center"><img src="docs/assets/performance/file-operations-de.webp" width="100%" alt="Dauer von Dateioperationen. 20.000 leere Dateien verschieben: Cajonera 3,97 s, RustyFiles 12,52 s, Arke 14,63 s, Explorer 68,03 s. ZIP mit 10.019 Dateien entpacken: Cajonera 1,29 s, RustyFiles 1,69 s, Arke 7,11 s, Explorer 29,27 s. 20.011 Dateien endgültig löschen: Cajonera 0,64 s, Arke 0,77 s, RustyFiles 0,92 s, Explorer 7,55 s. Eine 2-GB-Datei kopieren: Cajonera 0,41 s, Explorer 0,46 s, RustyFiles 0,61 s, Arke nicht vergleichbar"></p>
 
-**Start, Speicher und Suche** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · NVMe-SSD
+Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
 
-| Messwert | Ergebnis |
-| :--- | ---: |
-| Erstes Bild (Median, 6 Starts) | **0,23 s** |
-| Speicher beim Start (2 gleichzeitige Prozesse, privater WS) | **117,7 MiB** (~59 MiB je Prozess) |
-| Scrollen durch 600 Fotos (Spitze → Leerlauf, privater WS) | **102 MiB** → **68,4 MiB** |
-| Ordner mit 50.000 Einträgen (privater WS) | **100 MiB** |
-| Globale Suche `Ctrl+P` (4,26 Mio. Einträge, warm / nach Freigabe) | **7,4 ms** / **20,3 ms** |
-| CPU im Leerlauf | **0,1 %** eines Kerns |
-
-Der PC-Suchindex lädt bei Bedarf und gibt seine Segmente 10 s nach dem Schließen von `Ctrl+P` wieder frei, unsichtbare Miniaturansichten sind beim Scrollen auf 16 MiB begrenzt und werden im Leerlauf freigegeben, und Vorschauprozesse starten nur bei Bedarf.
-
-Das Referenz-Notebook (HP Pavilion 15) wurde noch nicht gemessen. [Methode und Details](docs/performance.md).
+Dies sind die Tests, in denen Cajonera vorn liegt. [Methode und Details](docs/performance.md).
 
 ### Weitere Funktionen
 

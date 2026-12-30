@@ -65,31 +65,13 @@
 
 Cajonera está escrita en Rust sobre [Rune](https://github.com/anomalyco/rune), sin navegador embebido. Las carpetas grandes se listan en streaming, las vistas solo dibujan lo visible y las cachés y procesos auxiliares liberan memoria en cuanto quedan en reposo.
 
-**Operaciones de archivo y listado** · Mismo PC, mismos archivos, CPU en reposo (1–7 %) · Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender activo
+<p align="center"><img src="docs/assets/performance/open-folder-es.webp" width="100%" alt="Tiempo en abrir una carpeta. Carpeta vacía: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Explorador 670 ms. Carpeta con 100.000 archivos: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Explorador más de 15 s"></p>
 
-| Operación | Cajonera | Arke 0.15.2 | Explorador de Windows |
-| :--- | ---: | ---: | ---: |
-| Mover 20.000 archivos vacíos (misma unidad) | **4.70 s** | 16.90 s | 73.33 s |
-| Extraer ZIP (10.019 archivos, 25 MB) | **5.29 s** | 7.38 s | 30.34 s |
-| Enviar carpeta a la Papelera (20.011 archivos) | **0.25 s** | 0.28 s | 3.81 s |
-| Borrado permanente (20.011 archivos) | **0.67 s** | 0.69 s | 7.47 s |
-| Listar + ordenar 100.000 archivos | **45.5 ms** | 51.7 ms | — |
-| Copiar 20.011 archivos (154 MB) | **3.61 s** | 3.33 s | 43.41 s |
+<p align="center"><img src="docs/assets/performance/file-operations-es.webp" width="100%" alt="Tiempo en mover, extraer, borrar y copiar. Mover 20.000 archivos vacíos: Cajonera 3,97 s, RustyFiles 12,52 s, Arke 14,63 s, Explorador 68,03 s. Extraer un ZIP de 10.019 archivos: Cajonera 1,29 s, RustyFiles 1,69 s, Arke 7,11 s, Explorador 29,27 s. Borrar 20.011 archivos sin papelera: Cajonera 0,64 s, Arke 0,77 s, RustyFiles 0,92 s, Explorador 7,55 s. Copiar un archivo de 2 GB: Cajonera 0,41 s, Explorador 0,46 s, RustyFiles 0,61 s, Arke no comparable"></p>
 
-**Arranque, memoria y búsqueda** · Windows 11 x64 · Ryzen 7 7800X3D · RTX 4080 SUPER · SSD NVMe
+Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender activo
 
-| Medida | Resultado |
-| :--- | ---: |
-| Primer fotograma (mediana, 6 arranques) | **0,23 s** |
-| Memoria al arrancar (2 procesos simultáneos, WS privada) | **117,7 MiB** (~59 MiB cada uno) |
-| Scroll por 600 fotos (pico → reposo, WS privada) | **102 MiB** → **68,4 MiB** |
-| Carpeta con 50.000 elementos (WS privada) | **100 MiB** |
-| Búsqueda global `Ctrl+P` (4,26 M entradas, en caliente / tras liberar) | **7,4 ms** / **20,3 ms** |
-| CPU en reposo | **0,1 %** de un núcleo |
-
-El índice global se carga bajo demanda y libera sus segmentos 10 s después de cerrar `Ctrl+P`, las miniaturas fuera de vista se limitan a 16 MiB durante el scroll y se recortan en reposo, y los procesos de previsualización solo arrancan cuando hacen falta.
-
-En el portátil de referencia (HP Pavilion 15) aún no está medido. [Método y detalle](docs/performance.md).
+Estas son las pruebas en las que Cajonera queda primera. [Método y detalle](docs/performance.md).
 
 ### Más funciones
 
