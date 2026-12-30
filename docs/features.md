@@ -27,7 +27,7 @@ This is a status note, not part of the normative specification: the sections bel
 | Trash view (5) | **Partial** | On-demand listing, restore by native item, confirmed purge of a revalidated snapshot. |
 | Search (6) | **Partial** | Typing filters the current listing in place; Enter returns focus to local matches or, with subfolders enabled, starts recursive search in the core worker, hits stream into the pane's main file area in place of the listing, the status bar shows the count, cancellation works, and the subfolders toggle is wired in the toolbar and Ctrl+Shift+F. |
 | Preview panel (7) | **Partial** | F11 toggles metadata, thumbnails and bounded UTF-8 previews. |
-| Session (9) | **Partial** | Session restore and debounced atomic save work. Window geometry is not captured yet and preview state is not restored. |
+| Session (9) | **Partial** | Session restore and debounced atomic save work. Each window's size, position and maximized state are restored; Wayland does not reveal positions. Preview state is not restored. |
 | Settings (10) | **Partial** | Live theme preview, language, icon size, hidden files, search defaults, tags, custom actions (`.action` / `.nemo_action` manager with live command preview) and shortcuts; asynchronous atomic save. |
 | Custom actions (11.8) | **Implemented** | `.action` / `.nemo_action` loader from user data directory, selection/extension/MIME/dependency matching, safe shell-free execution (`Command`), explicit shell quoting, context-menu integration (with `Group` submenus) above Properties, and Settings → Actions editor. |
 | Integrations (11) | **Partial** | Core: MIME, desktop entries, mimeapps writer, mounts, udisks2 mount/unmount/eject, terminal detection, platform layer, per-extension picker directory store (`picker-dirs.json`) and optional Linux `xdg-desktop-portal-termfilechooser` config/backup writer (tested). App: volumes in the sidebar, opening files, watcher, terminal launch (F4/menu), dedicated `--pick` file-picker mode (`file\|files\|dir\|save`). Open-with submenu (including setting the default app), confirmed default-file-manager action and optional `termfilechooser` portal integration in Settings are wired; KDE/Wayland runtime behavior is unverified on target hardware. |
@@ -927,13 +927,13 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 ## 9. Session
 
 - Saved to `~/.local/state/cajonera/session.toml` (debounced 2 s after changes and on quit; atomic write).
-- Each open explorer restores its sidebar width and visibility, split tree, ratios, active panel, ordered tabs, active tabs, locations, views and sort settings. Native window positions and sizes use defaults.
+- Each open explorer restores its sidebar width and visibility, split tree, ratios, active panel, ordered tabs, active tabs, locations, views and sort settings. Each window also returns to its size, position and maximized state. A window that no longer fits the connected displays is resized and moved inside them. On Wayland the compositor chooses the position.
 - Closing a window removes it from the saved set while others remain. Closing the last window preserves its tabs. Quitting the whole application preserves all open explorers.
 - The view and sort stored for a pane are its normal ones. If its folder has a saved view (§2.7), that view wins on restore.
 - Not restored: selection, history stacks, scroll offsets (best effort), search state, clipboard, jobs.
 - Setting `general.session_restore`:
   - `last` (default): restore the previous session.
-  - `home`: always open a single tab at the home folder.
+  - `home`: always open a single tab at the home folder. The window still returns to its last size and position.
 - A pane on the home page is saved with a `home` flag next to its path, which is empty. Sessions saved before the page existed have no flag and open as before.
 - A pane inside an archive is saved as the folder that holds the archive.
 - Missing restored path → nearest existing ancestor, with a toast naming the original path. Corrupt session file → Home with a notice.
@@ -942,6 +942,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 
 **Acceptance criteria**
 - Quit with two tabs and a split → relaunch restores them.
+- Move and resize the window, quit → relaunch opens it there, also with `general.session_restore = home`.
 - With `general.session_restore = home`, relaunch opens the home folder.
 - Deleting a restored folder before relaunch falls back to its nearest existing ancestor.
 - A corrupt session file does not prevent launch.

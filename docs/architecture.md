@@ -74,6 +74,7 @@ cajonera/                                  # repo root (workspace)
 │   │       ├── main.rs                   # AppSpec + rune::run
 │   │       ├── app.rs                    # setup/poll hooks, Wake adapter, root view
 │   │       ├── state.rs                  # AppState, workspace projection, session saver
+│   │       ├── geometry.rs               # window frames: capture, restore, fit to the displays
 │   │       ├── poll.rs                   # deferred startup, event drain, apply_event, settle
 │   │       ├── columns.rs                # Columns view: side listings read off the UI thread
 │   │       ├── theme.rs · i18n.rs
@@ -858,7 +859,9 @@ The single config schema (keys, types, defaults and validation) is normative in 
 
 ### 11.3 Session
 
-`session.toml` (schema-versioned, `SessionSnapshot`) stores one split tree per explorer window with sidebar width/visibility, focused panel and ordered tabs. The first window remains at the root for compatibility with existing single-window snapshots. Additional windows use an optional `windows` array. Closing one window promotes a survivor. Quitting with several still open preserves all of them. It is written debounced (2 s) and atomically. As built, the UI saves default window geometry and there is no preview-panel state to store yet.
+`session.toml` (schema-versioned, `SessionSnapshot`) stores one split tree per explorer window with sidebar width/visibility, focused panel and ordered tabs. The first window remains at the root for compatibility with existing single-window snapshots. Additional windows use an optional `windows` array. Closing one window promotes a survivor. Quitting with several still open preserves all of them. It is written debounced (2 s) and atomically. Each window also stores its geometry: the outer position and content size it has while not maximized, in physical pixels with their scale, plus the maximized flag. `geometry.rs` captures it from Rune's placement events (`App::on_window_geometry` on Wayland, which hides positions). There is no preview-panel state to store yet.
+
+The first window needs its geometry before it opens, so `main` reads only that part of the file (`SessionStore::load_geometry`); the rest of the session still loads after the first frame. Rune drops a position that no display shows, and `sanitize_geometry` brings back a window that no longer fits the displays.
 
 Restore policy (`general.session_restore`):
 - `last` (default): restore the previous session; a missing path falls back to its nearest existing ancestor with a toast naming the original path; a corrupt session file falls back to Home with a notice.
