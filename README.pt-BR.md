@@ -269,18 +269,7 @@ O Cajonera é escrito em Rust sobre o [Rune](https://github.com/anomalyco/rune),
 
 O índice de busca carrega sob demanda e libera seus segmentos 10 s após fechar o `Ctrl+P`, miniaturas fora da tela são limitadas a 16 MiB durante a rolagem e liberadas em repouso, e processos de pré-visualização só iniciam quando necessários.
 
-**Operações em massa e pastas grandes** · Windows 11 x64 · Microsoft Defender · cache aquecido
-
-| Operação | Cajonera | Arke | Explorador de Arquivos |
-| :--- | ---: | ---: | ---: |
-| Copiar 20.011 arquivos (154 MB) para outra pasta | **3,79 s** | 7,1 s | 41,6 s |
-| Enviar uma pasta com 20.011 arquivos para a Lixeira | **0,24 s** | 0,1 s | 1,5 s |
-| Excluir permanentemente 20.011 arquivos (`Shift+Del`) | **0,96 s** | 1,1 s | 9,1 s |
-| Mover 20.000 arquivos vazios no mesmo disco | **4,17 s** | 7,0 s | 19,9 s |
-| Extrair 10.019 arquivos de um ZIP | **5,45 s** | 20,8 s | 27,7 s |
-| Listar e ordenar 100.000 arquivos (mesmo PC e pasta) | **69,9 ms** | 150,8 ms | — |
-
-A listagem e ordenação de 100.000 arquivos foi medida lado a lado neste mesmo PC (`65,4 ms` + `4,5 ms` contra `68,9 ms` + `81,9 ms`); os demais valores de referência de Arke e Explorador de Arquivos vêm da tabela publicada pelo Arke no Windows 11 com Microsoft Defender. O notebook de referência (HP Pavilion 15) ainda não foi medido. [Método e detalhes](docs/performance.md).
+O notebook de referência (HP Pavilion 15) ainda não foi medido. [Método e detalhes](docs/performance.md).
 
 ## My PC, My Software
 
