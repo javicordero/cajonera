@@ -281,21 +281,33 @@ fn follow(state: &mut AppState, pane: PaneId, complete: bool, now: Instant, tx: 
         return false;
     };
     target.until.get_or_insert(now + FOLLOW);
-    if target.shown == Some(version) {
+    let moved = target.shown != Some(version);
+    let menu = target.menu;
+    if !moved && menu.is_none() {
         return false;
     }
     target.shown = Some(version);
     let path = target.path.clone();
-    let menu = target.menu.take();
-    tx.scroll_into_view_in("files/list", row_key(&path));
+    if moved {
+        tx.scroll_into_view_in("files/list", row_key(&path));
+    }
+    // The rows can arrive after the listing completes: the menu waits for its entry.
     if let Some(point) = menu
         && state
             .selected_entry()
             .is_some_and(|entry| entry.path == path)
     {
+        if let Some(target) = state
+            .files
+            .get_mut(&pane)
+            .and_then(|files| files.files_mut().columns.follow.as_mut())
+        {
+            target.menu = None;
+        }
         state.entry_context_menu(&path, point, tx);
+        return true;
     }
-    true
+    moved
 }
 
 /// Width of the file details the active pane shows in its last column, if it does.
