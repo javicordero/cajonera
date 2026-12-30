@@ -65,7 +65,6 @@
 
 Cajonera는 [Rune](https://github.com/anomalyco/rune)을 기반으로 Rust로 작성되었으며 내장 브라우저가 없습니다. 큰 폴더는 순차적으로 불러오고 보이는 부분만 그리며, 캐시와 보조 프로세스는 유휴 상태가 되면 즉시 메모리를 해제합니다.
 
-<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Windows 11 x64 성능 벤치마크: Cajonera vs Arke 0.15.2 vs Windows 파일 탐색기"></p>
 
 **파일 작업 및 목록 표시** · 동일 PC, 동일 파일, 유휴 CPU (1–9%) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
 

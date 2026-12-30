@@ -65,7 +65,6 @@
 
 Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with no embedded browser. Large folders stream in, views only draw what is visible, and caches and background workers release memory as soon as they go idle.
 
-<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Cajonera vs Arke 0.15.2 vs Windows File Explorer performance benchmark on Windows 11 x64"></p>
 
 **File operations and listing** · Same PC, same files, idle CPU (1–9%) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
 

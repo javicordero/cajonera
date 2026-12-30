@@ -65,7 +65,6 @@
 
 Cajonera 以 Rust 撰寫，採用 [Rune](https://github.com/anomalyco/rune)，沒有內嵌瀏覽器。大型資料夾以串流方式載入，檢視只繪製可見內容，快取與背景行程也會在閒置時立即釋放記憶體。
 
-<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Windows 11 x64 效能基準測試：Cajonera 對比 Arke 0.15.2 與 Windows 檔案總管"></p>
 
 **檔案操作與目錄列表** · 同一部電腦、相同檔案、CPU 閒置（1–9%）· Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 開啟 Microsoft Defender
 

@@ -65,7 +65,6 @@
 
 Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) geschrieben, ohne eingebetteten Browser. Große Ordner werden fortlaufend geladen, die Ansichten zeichnen nur das Sichtbare, und Caches sowie Hilfsprozesse geben Speicher im Leerlauf frei.
 
-<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Leistungsvergleich: Cajonera vs. Arke 0.15.2 vs. Windows-Explorer unter Windows 11 x64"></p>
 
 **Dateioperationen und Auflisten** · Gleicher PC, gleiche Dateien, CPU im Leerlauf (1–9 %) · Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
 

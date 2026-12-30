@@ -65,7 +65,6 @@
 
 Cajonera は [Rune](https://github.com/anomalyco/rune) を使って Rust で書かれており、ブラウザーを内蔵していません。大きなフォルダーは順次読み込まれ、見えている部分だけが描画され、キャッシュや補助プロセスは待機状態になるとメモリを解放します。
 
-<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Windows 11 x64 でのパフォーマンス比較：Cajonera vs Arke 0.15.2 vs Windows エクスプローラー"></p>
 
 **ファイル操作と一覧表示** · 同一PC・同一ファイル・アイドル CPU（1–9%）· Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 有効
 

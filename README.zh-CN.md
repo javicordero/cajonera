@@ -65,7 +65,6 @@
 
 Cajonera 使用 Rust 编写，基于 [Rune](https://github.com/anomalyco/rune)，没有内嵌浏览器。大型文件夹以流式方式加载，视图只绘制可见内容，缓存和后台进程会在空闲时立即释放内存。
 
-<p align="center"><img src="docs/assets/benchmark.png" width="100%" alt="Windows 11 x64 上的性能基准测试：Cajonera 对比 Arke 0.15.2 与 Windows 文件资源管理器"></p>
 
 **文件操作与目录列表** · 同一台电脑、相同文件、CPU 空闲（1–9%）· Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
 
