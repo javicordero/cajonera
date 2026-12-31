@@ -270,6 +270,15 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     MenuCmd::NewFile,
                 ),
                 MenuItemView::separator(),
+                menu_entry(
+                    "copy-path",
+                    t("ops.copy_path"),
+                    Some(&sc(SA::CopyPath)),
+                    true,
+                    false,
+                    false,
+                    MenuCmd::CopyPath,
+                ),
                 super::copy_as::entry(),
                 menu_entry(
                     "terminal",
@@ -929,15 +938,8 @@ pub(super) fn run_menu_cmd_on(
             s.duplicate_selection();
         }
         MenuCmd::CopyPath => {
-            let paths = s.selection_in_order();
-            if !paths.is_empty() {
-                tx.copy(
-                    paths
-                        .iter()
-                        .map(|p| p.to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                );
+            if let Some(text) = super::copy_as::plain(s) {
+                tx.copy(text);
             }
         }
         MenuCmd::CopyPathMenu => {

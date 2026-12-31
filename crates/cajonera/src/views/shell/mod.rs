@@ -3502,6 +3502,7 @@ mod tests {
                     "new-folder",
                     "new-file",
                     "",
+                    "copy-path",
                     "copy-path-as",
                     "terminal",
                     "find-duplicates",

@@ -222,6 +222,8 @@ enum When {
     /// The folder is not empty.
     Entries,
     Selection,
+    /// Acts on the open folder when nothing is selected.
+    SelectionOrFolder,
     /// The path can be written this way.
     CopyAs(PathFormat),
     /// A selection that takes tags.
@@ -458,6 +460,7 @@ impl Action {
             When::Folder => true,
             When::Entries => context.entries > 0,
             When::Selection => selection,
+            When::SelectionOrFolder => selection || context.place == Place::Folder,
             When::CopyAs(format) => return context.copy_as.has(format),
             When::Taggable => context.taggable,
             When::SingleFile => context.single_file,
@@ -672,7 +675,7 @@ pub(super) static COPY_PATH: Action = Action::new(
     "copy-path",
     &icons::COPY_PATH,
     MenuCmd::CopyPath,
-    When::Selection,
+    When::SelectionOrFolder,
 )
 .shortcut(primary_shortcut!("Shift+C"));
 static COPY_AS_NAME: Action = copy_as("ops.copy_as.name", "copy-as-name", PathFormat::Name);
@@ -1221,7 +1224,7 @@ mod tests {
             (&PROPERTIES, [true, true, true, true]),
             (&SELECT_ALL, [true, true, true, true]),
             (&COPY, [false, true, true, true]),
-            (&COPY_PATH, [false, true, true, true]),
+            (&COPY_PATH, [true, true, true, true]),
             (&RENAME, [false, true, true, true]),
             (&OPEN_WITH, [false, true, false, false]),
             (&OPEN_NEW_TAB, [false, false, true, false]),
@@ -1231,6 +1234,11 @@ mod tests {
             assert_eq!(got, expected, "{}", action.id);
         }
         assert!(!SELECT_ALL.enabled(&Context::default()), "empty folder");
+        let archive = |count| Context {
+            place: Place::Archive,
+            ..folder(count)
+        };
+        assert!(!COPY_PATH.enabled(&archive(0)) && COPY_PATH.enabled(&archive(1)));
         assert_eq!(SHARE.enabled(&many), cfg!(windows));
         assert!(SEND_KDE_CONNECT.enabled(&Context {
             kde_connect: true,

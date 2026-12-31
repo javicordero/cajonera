@@ -99,6 +99,15 @@ pub(super) fn text(
     surroundings(s, &sources).write_all(format, &sources)
 }
 
+/// The paths as they are, for "Copy Path".
+pub(super) fn plain(s: &AppState) -> Option<String> {
+    let paths: Vec<String> = sources(s, None, None)
+        .iter()
+        .map(|source| source.path.to_string_lossy().into_owned())
+        .collect();
+    (!paths.is_empty()).then(|| paths.join("\n"))
+}
+
 fn name(format: PathFormat, base: Option<&Path>) -> String {
     match (format, base) {
         (PathFormat::Relative, Some(base)) => t_args(

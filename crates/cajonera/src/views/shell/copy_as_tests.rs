@@ -274,3 +274,63 @@ fn every_name_is_whole_next_to_its_example() {
         .join()
         .unwrap();
 }
+
+/// The clipboard after the shortcut of "Copy Path" with these names selected.
+fn after_the_shortcut(selected: &'static [&'static str]) -> Option<String> {
+    let run = move || {
+        let mut rt = rune::Runtime::new(
+            state(selected),
+            crate::app::view,
+            (1180.0, 760.0),
+            rune::Env::new(true, 1.0),
+        );
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let _ = rt.frame(0.0);
+        let primary = if cfg!(target_os = "macos") {
+            rune::Mods::CMD
+        } else {
+            rune::Mods::CTRL
+        };
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command('c'),
+            mods: primary | rune::Mods::SHIFT,
+        });
+        let _ = rt.frame(1.0);
+        clipboard.text().map(|text| text.to_string())
+    };
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn the_copy_path_shortcut_takes_the_selection_or_the_open_folder() {
+    let folder = root().join("Projects");
+    let path = |path: PathBuf| path.to_string_lossy().into_owned();
+    assert_eq!(after_the_shortcut(&[]), Some(path(folder.clone())));
+    let two = [folder.join("notes 1.txt"), folder.join("plan.md")].map(path);
+    assert_eq!(
+        after_the_shortcut(&["notes 1.txt", "plan.md"]),
+        Some(two.join("\n"))
+    );
+}
+
+#[test]
+fn copy_path_takes_nothing_where_there_is_no_folder() {
+    use cajonera_core::nav::Location;
+    let mut s = state(&[]);
+    s.trash.open = true;
+    assert_eq!(plain(&s), None);
+    s.trash.open = false;
+    let generation = s.generations.next();
+    let archive = Location::in_archive(root().join("site.zip"), "");
+    s.workspace.navigate_active_pane(archive, generation);
+    assert_eq!(plain(&s), None, "nothing selected inside an archive");
+    let generation = s.generations.next();
+    s.workspace.navigate_active_pane(Location::Home, generation);
+    assert_eq!(plain(&s), None);
+}

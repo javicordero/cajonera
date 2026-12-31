@@ -290,6 +290,7 @@ fn what_can_run_follows_the_selection_and_the_place() {
     let folder = opened(&["docs"]);
     for (id, expected) in [
         ("ops.copy", [false, true, true]),
+        ("ops.copy_path", [true, true, true]),
         ("ops.delete", [false, true, true]),
         ("ops.open_with", [false, true, false]),
         ("ops.open_new_tab", [false, false, true]),
