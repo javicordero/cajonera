@@ -1016,6 +1016,7 @@ pub(crate) use keys::{
 pub use keys::{close_breadcrumb_overflow, close_overflow, picker_escape};
 pub(crate) use layout::pane_drag_source;
 pub use layout::view;
+pub(crate) use menu_search::base_letters;
 
 #[cfg(test)]
 mod tests {
