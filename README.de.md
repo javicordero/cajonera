@@ -103,6 +103,9 @@ Die Diagramme zeigen eine Auswahl der Tests. [Methode und Details](docs/performa
     <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="Ein Satz wird in der Vorschau einer Notiz markiert und kopiert, danach wird ein Foto vergrößert und mit der Maus verschoben"><br><b>Text kopieren, Fotos vergrößern und verschieben, ohne etwas zu öffnen</b><br>Drücken Sie die <code>Leertaste</code>, markieren Sie, was Sie brauchen, und kopieren Sie es. Fotos vergrößern Sie mit <code>Ctrl</code> + Mausrad und verschieben sie durch Ziehen.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-code.webp" width="100%" alt="Schnellvorschau mit farbigem Rust-Code und Zeilennummern, einer CSV-Tabelle mit fixierter Kopfzeile und Klartext-Umschalter, einem klappbaren JSON-Baum und einer Fehleranzeige bei ungültigem JSON"><br><b>Code, CSV-Tabellen, JSON-Bäume sowie Audio und Video direkt in der Vorschau</b><br>Code mit Syntaxfarben und Zeilennummern lesen, CSV und TSV als Tabelle durchblättern, JSON als Baum mit Fehlerhinweis erkunden und Audio oder Video in der Schnellvorschau abspielen.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="Die Fotoansicht mit Panorama-, Hochformat- und quadratischen Bildern beim Scrollen durch die Monate"><br><b>Fotoansicht</b><br>Jedes Bild unbeschnitten, mit einer Zeitleiste für den Sprung zu jedem Monat.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="Symbole werden größer und zeigen das Deckblatt eines PDFs, eine Tabelle, ein Foto, ein Videobild und ein Buchcover"><br><b>Jede Datei auf einen Blick erkennen</b><br>Die Seite, das Cover oder das Einzelbild darin, oder ein Symbol für den Typ. <code>Ctrl</code> + Mausrad ändert die Größe.</td>
   </tr>

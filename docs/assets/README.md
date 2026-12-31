@@ -45,8 +45,8 @@ python ../mypc-platform/banner-readme.py docs/assets/mypc-suite.webp
 
 Animations for the feature tables of the READMEs: `<name>.webp` in English (used
 by every README except the Spanish one) and `<name>-es.webp` in Spanish. 20 fps;
-960 × 540 px for the seven full-width ones (`drawer`, `tabs`, `cascade`,
-`search`, `palette`, `archives`, `quick-look-copy`) and 720 × 405 px for the rest.
+960 × 540 px for the eight full-width ones (`drawer`, `tabs`, `cascade`,
+`search`, `palette`, `archives`, `quick-look-copy`, `quick-look-code`) and 720 × 405 px for the rest.
 
 They show the real app: recordings of Cajonera 0.7.3 (the tab, home and cascade
 scenes, with the tab bars released in 0.8.0) with sample files, in a fixed frame
@@ -56,7 +56,9 @@ only and no pointer. `archives` was recorded offscreen from 0.8.2: the main wind
 and the one that chooses the folder are two takes of the same script, put together
 where the app opens that window. `archives-extract` and `archives-compress` were
 recorded the same way, in one take each. `quick-look-copy` was recorded offscreen
-from the development version after 0.8.3, in one take. `themes` is a sequence of screenshots. The cats in the sample files are original illustrations
+from the development version after 0.8.3, in one take. `quick-look-code` was
+recorded offscreen from the development version after 0.11.0, in one take, with
+sample Rust, CSV and JSON files. `themes` is a sequence of screenshots. The cats in the sample files are original illustrations
 made for these videos.
 
 `Cajonera-004.mp4` and `Cajonera-004-es.mp4` in the repository root are the video
