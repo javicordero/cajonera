@@ -14,7 +14,7 @@
 ; No Authenticode certificate: SmartScreen may warn about the unsigned setup.
 
 #define AppName "Cajonera"
-#define AppVersion "0.12.0"
+#define AppVersion "0.13.0"
 #define AppPublisher "Javier Cordero"
 #define AppExeName "cajonera.exe"
 
