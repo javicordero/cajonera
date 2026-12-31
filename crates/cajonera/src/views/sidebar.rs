@@ -1333,6 +1333,7 @@ fn row_view(
                 super::shell::tags::exit(s);
                 super::shell::trash::exit(s);
                 s.navigate(raw.to_owned());
+                super::shell::focus_listing_after_click(s, tx);
                 return;
             }
             if let Some(device_id) =
@@ -1349,6 +1350,7 @@ fn row_view(
                 super::shell::tags::exit(s);
                 super::shell::trash::exit(s);
                 s.navigate(id.clone());
+                super::shell::focus_listing_after_click(s, tx);
             }
         });
 

@@ -298,12 +298,13 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
         .on_press({
             let path = s.path.clone();
             let location = s.location.clone();
-            move |st: &mut AppState, _: &mut Tx| {
+            move |st: &mut AppState, tx: &mut Tx| {
                 if let Some(loc) = location.clone() {
                     st.open_active_location(loc);
                 } else {
                     st.navigate(path.clone());
                 }
+                super::shell::focus_listing_after_click(st, tx);
             }
         })
         .on_secondary_press({

@@ -1011,7 +1011,8 @@ pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
 
 use self::path::{folder_label, path_segments};
 pub(crate) use keys::{
-    activate_pane, focus_file_view, focus_new_tab, open_context_menu, open_folder_view_menu,
+    activate_pane, focus_file_view, focus_listing_after_click, focus_new_tab, open_context_menu,
+    open_folder_view_menu,
 };
 pub use keys::{close_breadcrumb_overflow, close_overflow, picker_escape};
 pub(crate) use layout::pane_drag_source;
@@ -4577,6 +4578,48 @@ mod tests {
                 || destination.is_file() && !source.exists(),
             );
             assert_eq!(std::fs::read(&destination).unwrap(), b"hello");
+        });
+    }
+
+    #[test]
+    fn typing_after_a_click_in_the_sidebar_selects_in_the_opened_folder() {
+        on_big_stack(|| {
+            let tree = TempTree::new("sidebar-type-ahead");
+            let root = tree.path();
+            let favorite = root.join("Pinned");
+            std::fs::create_dir_all(&favorite).unwrap();
+            for name in ["agua.txt", "boca.txt"] {
+                std::fs::write(favorite.join(name), b"x").unwrap();
+            }
+            let row = format!("sidebar/row/custom:favorites/{}", favorite.display());
+            let start = || {
+                let mut state = drag_state(root, vec![entry(0, favorite.clone())]);
+                state.shell.sidebar = discover_sidebar();
+                state.shell.sidebar.sections[0].rows =
+                    sidebar_sections::folder_rows(std::slice::from_ref(&favorite));
+                runtime_with(state)
+            };
+            let loaded = |rt: &Runtime<AppState>| {
+                location(rt) == favorite
+                    && rt
+                        .state
+                        .files_pane()
+                        .is_some_and(|f| f.entries().len() == 2)
+            };
+
+            let mut rt = start();
+            click_with(&mut rt, &row, rune::Mods::NONE);
+            columns_until(&mut rt, "the clicked folder", loaded);
+            press(&mut rt, Key::Text("b".into()), rune::Mods::NONE);
+            assert_eq!(rt.state.selection_in_order(), [favorite.join("boca.txt")]);
+
+            // With the keyboard, the sidebar keeps the focus.
+            let mut rt = start();
+            rt.update(|_, tx| tx.focus(row.clone(), true));
+            let _ = rt.frame(0.0);
+            press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
+            columns_until(&mut rt, "the folder opened with the keyboard", loaded);
+            assert_eq!(rt.presented_focus_key(), Some(row.as_str()));
         });
     }
 
