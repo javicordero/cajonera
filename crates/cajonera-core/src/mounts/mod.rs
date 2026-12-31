@@ -40,6 +40,7 @@ pub struct DiskSpace {
     pub total: u64,
     pub available: u64,
     pub removable: bool,
+    pub fs_type: Option<String>,
 }
 
 /// Whether `path` resides on a local filesystem safe for speculative scanning
@@ -226,17 +227,23 @@ where
 pub fn volumes_from_disks(disks: &[DiskSpace]) -> Vec<Volume> {
     disks
         .iter()
-        .map(|disk| Volume {
-            id: disk.mount_point.to_string_lossy().into_owned(),
-            label: disk.mount_point.to_string_lossy().into_owned(),
-            mount_point: disk.mount_point.clone(),
-            fs_type: None,
-            total_bytes: Some(disk.total),
-            free_bytes: Some(disk.available),
-            removable: disk.removable,
-            uuid: None,
-            source: None,
-            health: None,
+        .map(|disk| {
+            let is_net = disk
+                .fs_type
+                .as_deref()
+                .is_some_and(network::is_network_type);
+            Volume {
+                id: disk.mount_point.to_string_lossy().into_owned(),
+                label: disk.mount_point.to_string_lossy().into_owned(),
+                mount_point: disk.mount_point.clone(),
+                fs_type: disk.fs_type.clone(),
+                total_bytes: (!is_net).then_some(disk.total),
+                free_bytes: (!is_net).then_some(disk.available),
+                removable: !is_net && disk.removable,
+                uuid: None,
+                source: None,
+                health: None,
+            }
         })
         .collect()
 }
@@ -268,11 +275,15 @@ fn disk_spaces() -> Vec<DiskSpace> {
     };
     disks
         .iter()
-        .map(|disk| DiskSpace {
-            mount_point: disk.mount_point().to_path_buf(),
-            total: disk.total_space(),
-            available: disk.available_space(),
-            removable: disk.is_removable(),
+        .map(|disk| {
+            let fs = disk.file_system().to_string_lossy().into_owned();
+            DiskSpace {
+                mount_point: disk.mount_point().to_path_buf(),
+                total: disk.total_space(),
+                available: disk.available_space(),
+                removable: disk.is_removable(),
+                fs_type: (!fs.is_empty()).then_some(fs),
+            }
         })
         .collect()
 }
@@ -483,12 +494,14 @@ mod tests {
                 total: 500,
                 available: 100,
                 removable: false,
+                fs_type: None,
             },
             DiskSpace {
                 mount_point: "/run/media/me/USB".into(),
                 total: 64,
                 available: 32,
                 removable: true,
+                fs_type: None,
             },
         ];
         let volumes = volumes_from_mounts(
@@ -560,6 +573,36 @@ mod tests {
     }
 
     #[test]
+    fn mac_sidebar_classifies_network_volumes() {
+        let disks = [
+            DiskSpace {
+                mount_point: "/".into(),
+                total: 500,
+                available: 200,
+                removable: false,
+                fs_type: Some("apfs".into()),
+            },
+            DiskSpace {
+                mount_point: "/Volumes/Shared".into(),
+                total: 1000,
+                available: 500,
+                removable: true,
+                fs_type: Some("smbfs".into()),
+            },
+        ];
+        let volumes = mac_volumes(&disks);
+        assert_eq!(volumes.len(), 2);
+        assert!(!network::is_network(&volumes[0]));
+        assert!(network::is_network(&volumes[1]));
+        assert_eq!(volumes[1].label, "Shared");
+        assert_eq!(
+            (volumes[1].total_bytes, volumes[1].free_bytes),
+            (None, None)
+        );
+        assert!(!volumes[1].removable);
+    }
+
+    #[test]
     fn windows_style_drive_list_from_disks() {
         let disks = vec![
             DiskSpace {
@@ -567,12 +610,14 @@ mod tests {
                 total: 1000,
                 available: 400,
                 removable: false,
+                fs_type: None,
             },
             DiskSpace {
                 mount_point: "D:\\".into(),
                 total: 2000,
                 available: 1500,
                 removable: true,
+                fs_type: None,
             },
         ];
         let volumes = volumes_from_disks(&disks);

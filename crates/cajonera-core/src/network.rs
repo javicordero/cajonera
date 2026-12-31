@@ -1036,11 +1036,19 @@ mod platform {
         fn disconnect(
             &self,
             _target: &NetworkTarget,
-            _mount_path: &Path,
+            mount_path: &Path,
         ) -> Result<(), NetworkError> {
-            Err(NetworkError::BackendUnavailable(
-                "unsupported platform".to_owned(),
-            ))
+            #[cfg(target_os = "macos")]
+            {
+                return unmount_macos(mount_path);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = mount_path;
+                Err(NetworkError::BackendUnavailable(
+                    "unsupported platform".to_owned(),
+                ))
+            }
         }
 
         fn load_credentials(
@@ -1072,6 +1080,75 @@ mod platform {
                 "unsupported platform".to_owned(),
             ))
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn unmount_macos(mount_path: &Path) -> Result<(), NetworkError> {
+    let status = std::process::Command::new("/usr/sbin/diskutil")
+        .arg("unmount")
+        .arg(mount_path)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| NetworkError::Io(e.to_string()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(NetworkError::Io("diskutil unmount failed".to_owned()))
+    }
+}
+
+/// Disconnect a mounted network location by its local mount path, using `target`
+/// when available (e.g. from Cajonera's saved/owned connections) or falling back
+/// to the platform's native unmount for the mount path itself.
+pub fn disconnect_mount(
+    mount_path: &Path,
+    target: Option<&NetworkTarget>,
+) -> Result<(), NetworkError> {
+    if let Some(target) = target {
+        return NativeNetworkBackend.disconnect(target, mount_path);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::process::Command::new("gio")
+            .args(["mount", "-u"])
+            .arg(mount_path)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    NetworkError::BackendUnavailable(
+                        "gio (GVfs) is not installed; cannot unmount network share".to_owned(),
+                    )
+                } else {
+                    NetworkError::Io(e.to_string())
+                }
+            })?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(NetworkError::Io("gio mount -u failed".to_owned()))
+        }
+    }
+    #[cfg(windows)]
+    {
+        let raw = mount_path.to_string_lossy();
+        let trimmed = raw.trim_end_matches(['\\', '/']);
+        if trimmed.is_empty() {
+            return Err(NetworkError::InvalidAddress);
+        }
+        cajonera_winshare::network::disconnect_smb(trimmed).map_err(platform::map_err)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unmount_macos(mount_path)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = mount_path;
+        Err(NetworkError::BackendUnavailable(
+            "unsupported platform".to_owned(),
+        ))
     }
 }
 

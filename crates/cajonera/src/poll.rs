@@ -1601,6 +1601,13 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             } else {
                 None
             };
+            let disconnectable = network
+                && (cajonera_core::mounts::network::is_disconnectable(volume)
+                    || state
+                        .network_runtime
+                        .owned_connections
+                        .values()
+                        .any(|path| path == &volume.mount_point));
             Some((
                 network,
                 SidebarRowView {
@@ -1617,7 +1624,11 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
                     } else {
                         SidebarGlyph::Drive
                     },
-                    ejectable: !network && volume.removable,
+                    ejectable: if network {
+                        disconnectable
+                    } else {
+                        volume.removable
+                    },
                     disabled: volume.fs_type.as_deref()
                         == Some(cajonera_core::mounts::network::PENDING),
                     detail: if volume.fs_type.as_deref()
@@ -2785,7 +2796,32 @@ mod tests {
             .unwrap()
             .rows[0];
         assert!(row.disabled);
+        assert!(!row.ejectable);
         assert_eq!(row.detail, Some(i18n::t("nav.network.inactive")));
+        let gvfs = cajonera_core::Volume {
+            id: "/run/user/1000/gvfs/smb-share:server=nas,share=media".into(),
+            label: "media — nas".into(),
+            mount_point: "/run/user/1000/gvfs/smb-share:server=nas,share=media".into(),
+            fs_type: Some(cajonera_core::mounts::network::GVFS_NETWORK.into()),
+            total_bytes: None,
+            free_bytes: None,
+            removable: false,
+            uuid: None,
+            source: None,
+            health: None,
+        };
+        apply_volumes(&mut state, &[local.clone(), gvfs]);
+        let gvfs_row = &state
+            .shell
+            .sidebar
+            .sections
+            .iter()
+            .find(|s| s.id == "network")
+            .unwrap()
+            .rows[0];
+        assert!(gvfs_row.ejectable);
+        assert!(!gvfs_row.disabled);
+        assert_eq!(gvfs_row.glyph, SidebarGlyph::Network);
         assert!(
             state
                 .shell

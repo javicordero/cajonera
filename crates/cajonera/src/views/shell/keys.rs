@@ -1272,6 +1272,11 @@ pub(super) fn run_menu_cmd_on(
                 super::devices::request_unmount(s, mount.to_path_buf());
             }
         }
+        MenuCmd::DisconnectNetwork => {
+            if let Some(mount) = target {
+                super::network_connect::disconnect_mount(s, mount.to_path_buf());
+            }
+        }
         MenuCmd::EjectDevice => {
             if let (Some(mount), Some(source)) = (target, arg) {
                 super::devices::request_eject(s, mount, PathBuf::from(source));

@@ -1466,17 +1466,25 @@ fn row_view(
             let eject_id = r.id.clone();
             let eject_mount = PathBuf::from(&r.id);
             let eject_source = r.device_source.clone();
+            let is_network_row = section_id == "network";
+            let action_label = if is_network_row {
+                t("network.connect.disconnect")
+            } else {
+                t("nav.device.eject")
+            };
             line = line.child(
                 row()
                     .size(16.0, 16.0)
                     .center()
                     .radius(theme::RADIUS_XS)
                     .role("button")
-                    .label(t("nav.device.eject"))
-                    .help(t("nav.device.eject"))
+                    .label(action_label.clone())
+                    .help(action_label)
                     .hover_fill(p.surface_active.ink())
                     .on_press(move |s: &mut AppState, _: &mut Tx| {
-                        if let Some(device_id) =
+                        if is_network_row {
+                            super::shell::network_connect::disconnect_mount(s, eject_mount.clone());
+                        } else if let Some(device_id) =
                             eject_id.strip_prefix(super::shell::kdeconnect::ROW_KDECONNECT_PREFIX)
                         {
                             super::shell::kdeconnect::unmount_device(s, device_id);

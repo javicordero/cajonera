@@ -60,6 +60,13 @@ pub(crate) fn open_device_menu(
         );
     }
     items.push(MenuItemView::separator());
+    if data.network && data.mounted && data.removable {
+        items.push(
+            MenuItemView::new("disconnect", t("network.connect.disconnect"))
+                .action(MenuCmd::DisconnectNetwork)
+                .target(mount.clone()),
+        );
+    }
     if !data.network && !data.mounted {
         items.push(
             MenuItemView::new("mount", t("nav.device.mount"))
@@ -300,6 +307,27 @@ mod tests {
         let keys: Vec<_> = menu.items.iter().map(|item| item.key.as_str()).collect();
         assert!(keys.contains(&"open"));
         assert!(keys.contains(&"change-icon"));
+        for forbidden in ["mount", "unmount", "eject", "properties", "disconnect"] {
+            assert!(!keys.contains(&forbidden));
+        }
+
+        open_device_menu(
+            &mut state,
+            DeviceMenuData {
+                mount_point: "/run/user/1000/gvfs/smb-share:server=nas,share=media".into(),
+                source: None,
+                icon_key: "mount:/run/user/1000/gvfs/smb-share:server=nas,share=media".into(),
+                removable: true,
+                mounted: true,
+                network: true,
+            },
+            (0.0, 0.0),
+            "test".into(),
+            &mut tx,
+        );
+        let menu = state.shell.overlays.menu.as_ref().unwrap();
+        let keys: Vec<_> = menu.items.iter().map(|item| item.key.as_str()).collect();
+        assert!(keys.contains(&"disconnect"));
         for forbidden in ["mount", "unmount", "eject", "properties"] {
             assert!(!keys.contains(&forbidden));
         }
