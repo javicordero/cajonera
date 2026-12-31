@@ -131,6 +131,7 @@ fn named(name: &str) -> Entry {
         path: 0,
         icon: None,
         shortcut: None,
+        preview: None,
         enabled: true,
         checked: false,
         danger: false,
@@ -318,13 +319,39 @@ fn what_can_run_follows_the_selection_and_the_place() {
 }
 
 #[test]
+fn the_formats_of_a_path_show_what_they_copy() {
+    let s = opened(&["a.txt"]);
+    let name = entry(&s, "ops.copy_as.name");
+    assert_eq!(name.preview.as_deref(), Some("a.txt"));
+    assert!(name.enabled && name.name.ends_with(&t("ops.copy_as.name")));
+    assert!(name.path > 0 && !name.name.contains('…'), "{}", name.name);
+    assert_eq!(found(&s, &t("ops.copy_as.uri"))[0], "ops.copy_as.uri");
+    // Only the ones that apply, for the folder when nothing is selected.
+    let listed = |s: &AppState, id: &str| entries(s).iter().any(|entry| entry.id == id);
+    assert!(listed(&s, "ops.copy_as.stem") && !listed(&s, "ops.copy_as.network"));
+    let none = opened(&[]);
+    assert!(!listed(&none, "ops.copy_as.stem"));
+    assert_eq!(
+        entry(&none, "ops.copy_as.name").preview.as_deref(),
+        Some("cajonera-palette-tests")
+    );
+    let mut trash = state(&["a.txt"]);
+    trash.trash.open = true;
+    open(&mut trash, &mut Tx::default());
+    assert!(!listed(&trash, "ops.copy_as.name"));
+}
+
+#[test]
 fn what_cannot_run_is_skipped_by_the_arrows_and_does_nothing() {
     let mut s = opened(&[]);
-    s.palette.query = rune::TextEdit::new("copy");
+    s.palette.query = rune::TextEdit::new("rename");
     select_best(&mut s);
-    assert!(found(&s, "copy").contains(&"ops.copy".to_owned()), "listed");
+    assert!(
+        found(&s, "rename").contains(&"ops.rename".to_owned()),
+        "listed"
+    );
     assert_eq!(s.palette.selected, None);
-    run(&mut s, "ops.copy", &mut Tx::default());
+    run(&mut s, "ops.rename", &mut Tx::default());
     assert!(s.palette.open && s.clipboard.is_empty());
     assert!(s.palette.recent.ids().is_empty());
 

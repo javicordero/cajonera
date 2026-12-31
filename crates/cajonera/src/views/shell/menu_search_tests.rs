@@ -190,6 +190,68 @@ fn applications_are_found_with_their_menu_in_front() {
     assert!(!shown(&menu, &search).contains(&"openwith-x".to_owned()));
 }
 
+#[test]
+fn formats_of_a_path_are_found_with_their_menu_in_front() {
+    let menu = sample();
+    let formats = vec![
+        item("copy-as-name", "Solo el nombre"),
+        item("copy-as-uri", "URI de archivo"),
+    ];
+    let mut search = MenuSearch::new(&menu, Some(Vec::new()), true).with_formats(formats);
+    let mut look = |query: &str| {
+        search.query = rune::TextEdit::new(query);
+        search.query_changed(&menu);
+        (shown(&menu, &search), selected(&menu, &search))
+    };
+    assert_eq!(
+        look("uri"),
+        (
+            vec!["copy-as-uri".to_owned()],
+            "menu/copy-as-uri".to_owned()
+        )
+    );
+    assert!(!look("").0.contains(&"copy-as-uri".to_owned()));
+    // The applications arrive later and take the places after them.
+    look("nombre");
+    let index = search.selected.unwrap();
+    let label = search.label(&menu, index).0;
+    assert!(label.ends_with(" › Solo el nombre"), "{label}");
+    assert!(!label.contains('…') && !search.can_pin(&menu, index));
+    search.set_apps(&menu, vec![item("openwith-x", "Nombre")]);
+    assert_eq!(shown(&menu, &search), ["openwith-x", "copy-as-name"]);
+    assert_eq!(selected(&menu, &search), "menu/copy-as-name");
+    assert_eq!(search.label(&menu, index).0, label);
+}
+
+/// From the file menu to the clipboard text, with the list and with the search.
+#[test]
+fn the_file_menu_opens_and_searches_the_formats() {
+    on_big_stack(|| {
+        let mut s = AppState::default();
+        let folder = std::env::temp_dir().join("cajonera-formats");
+        s.workspace
+            .open_tab(folder.clone(), cajonera_core::ViewMode::Details);
+        let tx = &mut Tx::default();
+        super::super::keys::open_context_menu(&mut s, None, tx);
+        let overlays = &s.shell.overlays;
+        let (menu, search) = (
+            overlays.menu.as_ref().unwrap(),
+            overlays.menu_search.as_ref().unwrap(),
+        );
+        assert!(search.formats.iter().any(|item| item.key == "copy-as-uri"));
+        let at = menu
+            .items
+            .iter()
+            .position(|item| item.key == "copy-path-as")
+            .expect("the entry of the open folder");
+        let formats = search.formats.len();
+        run(&mut s, at, tx);
+        let overlays = &s.shell.overlays;
+        assert_eq!(overlays.menu.as_ref().unwrap().items.len(), formats);
+        assert!(overlays.menu_search.is_none());
+    });
+}
+
 // ---- pinned -----------------------------------------------------------------------
 
 #[test]

@@ -1275,6 +1275,7 @@ fn path_menu(s: &AppState, items: &mut Vec<MenuItemView>, item: &Item, path: &Pa
     }
     items.push(MenuItemView::separator());
     items.push(entry("copy-path", "ops.copy_path", MenuCmd::CopyTargetPath));
+    items.push(super::copy_as::entry_for(path, folder));
     items.push(entry("properties", "ops.properties", MenuCmd::Properties));
 }
 

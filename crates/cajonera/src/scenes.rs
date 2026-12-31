@@ -48,6 +48,9 @@
 //! - `context-menu` (and `-light`) the file menu with its search field and two
 //!   pinned entries; `context-menu-search` (and `-light`) after typing "co", and
 //!   `context-menu-empty` when nothing matches;
+//! - `copy-path-as` (and `-light`) the formats of "Copy Path As…" for a file, with another
+//!   folder in the second pane; `-network` the same on a mapped drive, `-search` and
+//!   `-palette` how the menu search and the command palette find them;
 //! - `archive` (and `-light`) inside an archive, `archive-menu` with the menu of a file and
 //!   `archive-compress` (and `-light`) the custom compression dialog;
 //!   `folder-picker` (and `-light`) a window opened to choose a folder; `image-picker` the
@@ -210,6 +213,26 @@ pub const ALL: &[Scene] = &[
     }),
     ("context-menu-empty", |s| {
         context_menu(s, Appearance::Dark, "zzz")
+    }),
+    ("copy-path-as", |s| {
+        copy_path_as(s, Appearance::Dark, false);
+        crate::views::shell::copy_as::scene(s);
+    }),
+    ("copy-path-as-light", |s| {
+        copy_path_as(s, Appearance::Light, false);
+        crate::views::shell::copy_as::scene(s);
+    }),
+    ("copy-path-as-network", |s| {
+        copy_path_as(s, Appearance::Dark, true);
+        crate::views::shell::copy_as::scene(s);
+    }),
+    ("copy-path-as-search", |s| {
+        copy_path_as(s, Appearance::Light, false);
+        crate::views::shell::menu_search::scene(s, &[], &crate::i18n::t("ops.copy_path"));
+    }),
+    ("copy-path-as-palette", |s| {
+        copy_path_as(s, Appearance::Dark, false);
+        crate::views::shell::command_palette::scene(s, &[], &crate::i18n::t("ops.copy_path"));
     }),
     ("quick-look-markdown", |s| {
         quick_look_markdown(s, Appearance::Dark)
@@ -1451,6 +1474,60 @@ fn context_menu(state: &mut AppState, appearance: Appearance, query: &str) {
     let files = state.files_pane_mut();
     files.files_mut().selection.select_only(&file);
     crate::views::shell::menu_search::scene(state, &["copy-path", "rename"], query);
+}
+
+/// Two panes on made-up folders, on the disk or on a mapped drive, with a file selected.
+fn copy_path_as(state: &mut AppState, appearance: Appearance, network: bool) {
+    let root = PathBuf::from(match (cfg!(windows), network) {
+        (true, false) => r"C:\Demo",
+        (true, true) => r"N:\",
+        (false, _) => "/srv/demo",
+    });
+    let folder = root.join("Projects");
+    reset(state, &folder, appearance);
+    // The address bar shows the path of both panes.
+    state.home = None;
+    state.volumes = cajonera_core::mounts::network::windows_locations(
+        Vec::new(),
+        vec![(Some("N:".to_owned()), r"\\nas\Shared".to_owned())],
+    );
+    let mut disk = state.volumes[0].clone();
+    disk.mount_point = PathBuf::from(r"C:\");
+    (disk.fs_type, disk.source) = (None, None);
+    state.volumes.push(disk);
+    let list = |folder: &Path, names: &[&str]| {
+        names
+            .iter()
+            .zip(0..)
+            .map(|(name, id)| {
+                let (kind, size) = if name.contains('.') {
+                    (EntryKind::File, Some(4_096))
+                } else {
+                    (EntryKind::Dir, None)
+                };
+                entry(id, folder.join(name), kind, size)
+            })
+            .collect::<Vec<_>>()
+    };
+    let files = list(&folder, &["website", "logo.svg", "Ana's budget 100%.xlsx"]);
+    mount(state, files, ListingState::Complete, None);
+    let first = state.active_pane_id();
+    let photos = root.join("Photos");
+    let _ = state.workspace.split_active(
+        cajonera_core::SplitAxis::Vertical,
+        0.5,
+        &photos,
+        ViewMode::Details,
+    );
+    let pictures = list(&photos, &["Summer", "beach.jpg"]);
+    mount(state, pictures, ListingState::Complete, None);
+    if let Some(first) = first {
+        state.workspace.focus_pane_id(first);
+    }
+    state.sync_shell();
+    let file = folder.join("Ana's budget 100%.xlsx");
+    let files = state.files_pane_mut();
+    files.files_mut().selection.select_only(&file);
 }
 
 /// The root of an archive. Nothing is read: the entries are made up.

@@ -270,6 +270,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     MenuCmd::NewFile,
                 ),
                 MenuItemView::separator(),
+                super::copy_as::entry(),
                 menu_entry(
                     "terminal",
                     t("ops.open_terminal"),
@@ -380,6 +381,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
                     false,
                     MenuCmd::CopyPath,
                 ),
+                super::copy_as::entry(),
             ],
         };
     }
@@ -459,6 +461,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
             false,
             MenuCmd::CopyPath,
         ),
+        super::copy_as::entry(),
         menu_entry(
             "drawer-add",
             t("drawer.add"),
@@ -935,6 +938,21 @@ pub(super) fn run_menu_cmd_on(
                         .collect::<Vec<_>>()
                         .join("\n"),
                 );
+            }
+        }
+        MenuCmd::CopyPathMenu => {
+            let menu = super::copy_as::menu(s, target, arg);
+            if !menu.items.is_empty() {
+                let overlays = &s.shell.overlays;
+                let point = overlays.menu_point;
+                let trigger = overlays.menu_trigger.clone();
+                let trigger = trigger.unwrap_or_else(|| file_view_key(s));
+                open_command_menu(s, menu, point, trigger, tx);
+            }
+        }
+        MenuCmd::CopyAs(format) => {
+            if let Some(text) = super::copy_as::text(s, format, target, arg) {
+                tx.copy(text);
             }
         }
         MenuCmd::AddToDrawer => crate::drawer::add_selection(s, tx),

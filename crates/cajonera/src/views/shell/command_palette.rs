@@ -9,7 +9,8 @@ use cajonera_core::config::{RecentActions, ShortcutAction, ShortcutGroup};
 use cajonera_core::nav::Location;
 use rune::Span;
 
-use super::actions::{self, Context, PATH_SEPARATOR, Place};
+use super::actions::{self, Context, Formats, PATH_SEPARATOR, Place};
+use super::copy_as::{self, Offer};
 use super::keys::{chord_from_event, file_view_key, run_menu_cmd_on};
 use super::menu_search::{match_label, words};
 use super::quick_open::{card_size, keycap, shortcut_hint};
@@ -37,6 +38,9 @@ pub struct Palette {
     /// Custom actions for the selection. Finding them checks which programs are
     /// installed, so it happens once, not on every frame.
     custom: Vec<Entry>,
+    /// Formats of "Copy Path As…" for the selection, found once for the same reason: it
+    /// can be very large.
+    copy_as: Vec<Offer>,
     /// Changes with the query, so the results start scrolled to the top.
     list: u64,
 }
@@ -131,6 +135,8 @@ struct Entry {
     path: usize,
     icon: Option<&'static rune::Icon>,
     shortcut: Option<String>,
+    /// Example of what it does.
+    preview: Option<String>,
     enabled: bool,
     checked: bool,
     danger: bool,
@@ -164,6 +170,7 @@ fn context(s: &AppState) -> Context {
         // The files of a tag cover the folder: nothing may act on what is behind.
         context.place = Place::Home;
     }
+    context.copy_as = Formats::of(&s.palette.copy_as);
     context
 }
 
@@ -175,7 +182,14 @@ fn entries(s: &AppState) -> Vec<Entry> {
         if !action.listed(&context) || list.iter().any(|entry| entry.id == action.id) {
             continue;
         }
-        let (name, path) = action.full_name(&context);
+        let offer = match action.command {
+            MenuCmd::CopyAs(format) => s.palette.copy_as.iter().find(|o| o.format == format),
+            _ => None,
+        };
+        let (name, path) = match offer {
+            Some(offer) => action.in_family(offer.name.clone()),
+            None => action.full_name(&context),
+        };
         let command = match action.binding() {
             // Opened from here, it goes where its shortcut opens it.
             Some(ShortcutAction::FilterMenu) => MenuCmd::Shortcut(ShortcutAction::FilterMenu),
@@ -188,6 +202,7 @@ fn entries(s: &AppState) -> Vec<Entry> {
             path,
             icon: Some(action.icon),
             shortcut: action.chord(&s.keymap),
+            preview: offer.map(|offer| offer.preview.clone()),
             enabled: action.enabled(&context),
             checked: action.checked(&context),
             danger: action.is_danger(),
@@ -215,6 +230,7 @@ fn custom_entries(s: &AppState) -> Vec<Entry> {
             name: format!("{path}{}", item.label),
             icon: super::overlays::item_icon(&item),
             shortcut: None,
+            preview: None,
             enabled: true,
             checked: false,
             danger: false,
@@ -338,6 +354,7 @@ pub(crate) fn open(s: &mut AppState, tx: &mut Tx) {
     super::tag_panel::close(s);
     s.palette.origin = Origin::of(s);
     s.palette.custom = custom_entries(s);
+    s.palette.copy_as = copy_as::offers(s);
     s.palette.query = rune::TextEdit::default();
     s.palette.open = true;
     select_best(s);
@@ -362,6 +379,7 @@ fn run(s: &mut AppState, id: &str, tx: &mut Tx) {
     close(s);
     let same_place = origin.restore(s);
     s.palette.custom = custom_entries(s);
+    s.palette.copy_as = copy_as::offers(s);
     let entry = entries(s)
         .into_iter()
         .find(|entry| runs(entry) && (same_place || !entry.needs_pane));
@@ -675,6 +693,14 @@ fn entry_row(
         };
         line = line.child(mono(shortcut.clone(), TYPE_SMALL, ink.ink()));
     }
+    if let Some(preview) = &entry.preview {
+        line = line.child(
+            mono(preview.clone(), TYPE_SMALL, p.text_muted.ink())
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        );
+    }
     if !entry.enabled {
         return line.disabled(true).help(t("command_palette.unavailable"));
     }
@@ -713,6 +739,7 @@ pub(crate) fn scene(s: &mut AppState, recent: &[&str], query: &str) {
     for id in recent.iter().rev() {
         s.palette.recent.record(id);
     }
+    s.palette.copy_as = copy_as::offers(s);
     s.palette.query = rune::TextEdit::new(query);
     s.palette.open = true;
     select_best(s);

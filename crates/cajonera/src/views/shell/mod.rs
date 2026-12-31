@@ -96,6 +96,10 @@ pub enum MenuCmd {
     /// Copy the selection into the clipboard.
     Copy,
     CopyPath,
+    /// Open the menu with the other ways to write the path.
+    CopyPathMenu,
+    /// Copy the path of the selection, or of the open folder, in one of them.
+    CopyAs(cajonera_core::path_format::PathFormat),
     /// Remember the selection in the drawer.
     AddToDrawer,
     Duplicate,
@@ -325,6 +329,8 @@ pub struct MenuItemView {
     pub label: String,
     /// Right-aligned shortcut hint.
     pub shortcut: Option<String>,
+    /// Right-aligned example of what it does. The first thing cut when there is no room.
+    pub preview: Option<String>,
     /// Destructive action.
     pub danger: bool,
     /// Enabled.
@@ -981,6 +987,7 @@ pub(crate) mod cascade;
 pub mod clean;
 mod command_bar;
 pub(crate) mod command_palette;
+pub(crate) mod copy_as;
 pub(crate) mod custom_actions;
 mod data_preview;
 pub(crate) mod devices;
@@ -3495,6 +3502,7 @@ mod tests {
                     "new-folder",
                     "new-file",
                     "",
+                    "copy-path-as",
                     "terminal",
                     "find-duplicates",
                     "disk-usage-map",
