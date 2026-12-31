@@ -661,6 +661,7 @@ System packages install `packaging/linux/org.cajonera.fileops.policy` under `/us
 - The progress panel appears for jobs longer than 400 ms or with more than one item; the status bar always shows a compact indicator.
 - Shows: operation, current file, items done/total, bytes done/total when known, speed, ETA (when stable), Cancel button. Copies, moves, extractions and compressions advance by bytes, so one large file moves the bar too; the rest, by items.
 - **Speed and time left** appear in the status bar and the Task Center while something is copied, moved between drives, extracted or compressed: `120 MiB/s · 2 min left`. A move within one drive copies nothing and shows neither.
+  - Permanent deletion, sending items to Trash and batch restoration show files per second and the same stable time estimate. Deletion counts nested entries. Trash and restore count selected items, including folders, once each. A single native restore has no intermediate progress to measure.
   - The time left waits a few seconds until the estimate holds still, is rounded (to 5 or 10 s, then to minutes) and is hidden while the speed is changing for good, when the total is unknown and when nothing is left.
   - It counts what each file costs besides its bytes, so thousands of small files do not distort it. Skipped and failed items are not waited for.
   - Reading back to verify is timed apart and is part of the time left. The speed is the copy's, and is hidden during a long verification.
