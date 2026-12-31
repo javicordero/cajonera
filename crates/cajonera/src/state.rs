@@ -709,6 +709,8 @@ pub struct AppState {
     pub created_image_paths: HashMap<u64, PathBuf>,
     /// Newly created file to select once a pane finishes sorting its next listing.
     pub pending_select: HashMap<PaneId, PathBuf>,
+    /// Files other programs asked to see ("Show in folder").
+    pub show: crate::show::Show,
     /// Running operations that started with more than one source path.
     pub op_multi: HashSet<u64>,
     /// Conflict the running operation waits on, shown as a modal dialog.

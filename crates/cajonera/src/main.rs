@@ -25,6 +25,7 @@ mod preview_worker;
 mod read_ahead;
 mod scenes;
 mod search_results;
+mod show;
 mod startup;
 mod state;
 mod theme;
@@ -37,6 +38,10 @@ fn main() {
     cajonera_core::platform::configure_process_heap();
     #[cfg(target_os = "linux")]
     if let Some(code) = admin_helper_entry() {
+        std::process::exit(code);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(code) = cajonera_core::desktop::show_in_folder::service_entry() {
         std::process::exit(code);
     }
     if let Some(code) = preview_worker::entry() {
@@ -68,12 +73,17 @@ fn main() {
         }
         picker_app(request).run();
     } else {
+        let show = show::Show::from_command_line();
+        if !show::keep_launch(&show) {
+            return;
+        }
         // Start loading config, session and sidebar on a background thread while
         // Rune creates the window and paints the first frame.
         startup::prefetch(std::env::args_os());
         let window = geometry::saved_for_first_window();
         let mut app = explorer_app(true).with_state(state::AppState {
             window_memory: geometry::WindowMemory::restored(window),
+            show,
             ..state::AppState::default()
         });
         if let Some(placement) = geometry::placement(window) {
@@ -202,7 +212,9 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
         .titlebar(rune_settings::integrated_titlebar(
             views::metrics::TAB_STRIP,
         ));
-    let app = app.on_placement(geometry::on_placement);
+    let app = app
+        .on_placement(geometry::on_placement)
+        .on_open_args(show::on_launch);
     // It asks for the size on every idle turn, so only where `on_placement` cannot run.
     #[cfg(target_os = "linux")]
     let app = if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty()) {
@@ -236,6 +248,7 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
         .on_focus(|state, focused, _| {
             state.floating_menu.parent_focus_changed(focused);
             if focused {
+                state.windows.note_focus();
                 windows::focus_picker(state, false);
             }
         })

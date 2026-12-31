@@ -3,10 +3,12 @@ use crate::state::{AppState, Startup, home_dir, restore_mode};
 use cajonera_core::{
     CoreHandle,
     config::{ConfigFile, General, Issue, Paths, Renderer, SessionRestore, SessionStore, Severity},
+    desktop::show_in_folder::{path_from_file_uri, take_option},
     fsops::{Journal, JournalRecovery},
     nav::Location,
     session::{self, RestoreOutcome, SessionRestoreMode},
 };
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -88,7 +90,7 @@ fn renderer_to_cpu_first(renderer: Renderer) -> rune::CpuFirst {
     }
 }
 
-fn renderer_from_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<Renderer> {
+fn renderer_from_args(args: impl IntoIterator<Item = OsString>) -> Option<Renderer> {
     let mut found = None;
     let mut iter = args.into_iter().skip(1);
     while let Some(arg) = iter.next() {
@@ -117,10 +119,34 @@ fn renderer_from_config() -> Option<Renderer> {
     Some(file.config().appearance.renderer)
 }
 
+/// The folder a command line asks for.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Requested {
+    pub folder: PathBuf,
+    /// Go to a tab of the restored session that already shows it.
+    pub reuse_tab: bool,
+}
+
+impl Requested {
+    fn from_args(args: impl IntoIterator<Item = OsString>) -> Option<Self> {
+        let args: Vec<OsString> = args.into_iter().collect();
+        if let Some(folder) = crate::show::first_folder(&args) {
+            return Some(Self {
+                folder,
+                reuse_tab: true,
+            });
+        }
+        requested_folder_from_args(args).map(|folder| Self {
+            folder,
+            reuse_tab: false,
+        })
+    }
+}
+
 /// Starts loading config, session, stores and sidebar on a background thread
 /// before Rune initializes the window, so `on_ready` receives a ready launch.
-pub fn prefetch(args: impl IntoIterator<Item = std::ffi::OsString>) {
-    let requested = requested_folder_from_args(args);
+pub fn prefetch(args: impl IntoIterator<Item = OsString>) {
+    let requested = Requested::from_args(args);
     let slot = PREFETCH.get_or_init(|| Mutex::new(None));
     if let Ok(handle) = std::thread::Builder::new()
         .name("cajonera-prefetch".into())
@@ -143,7 +169,7 @@ fn load(
     home: Option<PathBuf>,
     paths: Option<Paths>,
     wake: Option<rune::Waker>,
-    requested: Option<PathBuf>,
+    requested: Option<Requested>,
     initial: Option<SessionStart>,
     picker: Option<crate::picker::PickerRequest>,
 ) -> Result<Launch, String> {
@@ -183,7 +209,7 @@ fn load(
 fn load_prefetched(
     home: Option<PathBuf>,
     paths: Option<Paths>,
-    requested: Option<PathBuf>,
+    requested: Option<Requested>,
     initial: Option<SessionStart>,
     picker: Option<crate::picker::PickerRequest>,
 ) -> Prefetched {
@@ -285,7 +311,9 @@ fn load_prefetched(
     // command line.
     let start_page = initial.is_none()
         && picker.is_none()
-        && !requested.as_ref().is_some_and(|path| path.is_absolute());
+        && !requested
+            .as_ref()
+            .is_some_and(|requested| requested.folder.is_absolute());
     match initial {
         Some(SessionStart::Restore(window)) => {
             mode = SessionRestoreMode::Last;
@@ -322,10 +350,13 @@ fn load_prefetched(
         start_page && general.is_some_and(|general| open_start_page(&mut outcome, general, &home));
     if picker.is_none() {
         // A command-line path is an explicit request to open the location.
-        if let Some(path) = requested.as_ref().filter(|path| path.is_absolute()) {
+        if let Some(Requested { folder, .. }) = requested
+            .as_ref()
+            .filter(|requested| requested.folder.is_absolute())
+        {
             outcome.report.retain(|issue| {
                 !matches!(issue,
-                session::RestoreIssue::DeferredNetwork { original, .. } if original == path)
+                session::RestoreIssue::DeferredNetwork { original, .. } if original == folder)
             });
         }
         open_requested_folder(&mut outcome.workspace, restored, requested);
@@ -380,7 +411,7 @@ pub fn start(s: &mut AppState) {
             paths,
             wake,
             if initial.is_none() && picker.is_none() {
-                requested_folder_from_args(std::env::args_os())
+                Requested::from_args(std::env::args_os())
             } else {
                 None
             },
@@ -426,8 +457,8 @@ pub fn load_fixture(s: &AppState) -> Launch {
 
 // %f / %1 supplies one absolute local path (or a file:// URI). Skip macOS
 // LaunchServices -psn_* arguments and known value-taking flags like `--renderer`.
-fn requested_folder_from_args(
-    args: impl IntoIterator<Item = std::ffi::OsString>,
+pub(crate) fn requested_folder_from_args(
+    args: impl IntoIterator<Item = OsString>,
 ) -> Option<PathBuf> {
     let mut iter = args.into_iter().skip(1);
     while let Some(arg) = iter.next() {
@@ -440,17 +471,20 @@ fn requested_folder_from_args(
                 continue;
             }
         }
+        if take_option(&arg, &mut iter).is_some() {
+            continue;
+        }
         return parse_requested_folder(arg);
     }
     None
 }
 
-fn parse_requested_folder(arg: std::ffi::OsString) -> Option<PathBuf> {
+fn parse_requested_folder(arg: OsString) -> Option<PathBuf> {
     let path = if let Some(raw) = arg.to_str() {
         if raw.starts_with('-') {
             return None;
         }
-        if let Some(uri_path) = parse_file_uri(raw) {
+        if let Some(uri_path) = path_from_file_uri(raw) {
             uri_path
         } else {
             normalize_shell_path(raw)
@@ -487,68 +521,6 @@ fn normalize_shell_path(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
-fn parse_file_uri(raw: &str) -> Option<PathBuf> {
-    let rest = raw
-        .get(..7)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
-        .map(|_| &raw[7..])?;
-    let path_part = if let Some(after_localhost) = rest
-        .get(..9)
-        .filter(|host| host.eq_ignore_ascii_case("localhost"))
-        .map(|_| &rest[9..])
-        .filter(|tail| tail.starts_with('/'))
-    {
-        after_localhost
-    } else if rest.starts_with('/') {
-        rest
-    } else {
-        return None;
-    };
-    let decoded = percent_decode(path_part)?;
-    #[cfg(windows)]
-    {
-        let trimmed = decoded.strip_prefix('/').unwrap_or(&decoded);
-        let bytes = trimmed.as_bytes();
-        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-            let mut win = trimmed.replace('/', "\\");
-            if win.len() == 2 {
-                win.push('\\');
-            }
-            return Some(PathBuf::from(win));
-        }
-    }
-    Some(PathBuf::from(decoded))
-}
-
-fn percent_decode(input: &str) -> Option<String> {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hi = hex_val(bytes[i + 1]);
-            let lo = hex_val(bytes[i + 2]);
-            if let (Some(h), Some(l)) = (hi, lo) {
-                out.push((h << 4) | l);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).ok()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Open what `general.session_restore` says when it is not the previous session or the
 /// home folder, which are already there. Returns whether it is the devices.
 fn open_start_page(
@@ -571,15 +543,25 @@ fn open_start_page(
 fn open_requested_folder(
     workspace: &mut session::Workspace,
     restored: bool,
-    requested: Option<PathBuf>,
+    requested: Option<Requested>,
 ) {
-    let Some(path) = requested.filter(|path| path.is_absolute()) else {
+    let Some(Requested { folder, reuse_tab }) =
+        requested.filter(|requested| requested.folder.is_absolute())
+    else {
         return;
     };
+    let path = folder;
     if workspace
         .active_pane()
         .is_some_and(|pane| pane.nav.current == path)
     {
+        return;
+    }
+    if restored
+        && reuse_tab
+        && let Some(tab) = crate::show::tab_showing(workspace, &path)
+    {
+        workspace.activate_tab_id(tab);
         return;
     }
     if !restored {
@@ -591,7 +573,56 @@ fn open_requested_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
+    use std::path::Path;
+
+    fn asked(folder: &Path, reuse_tab: bool) -> Requested {
+        Requested {
+            folder: folder.to_path_buf(),
+            reuse_tab,
+        }
+    }
+
+    #[test]
+    fn a_selected_file_asks_for_its_folder_and_goes_to_the_tab_that_shows_it() {
+        let dir = std::env::temp_dir();
+        let args = |args: &[&str]| -> Vec<OsString> {
+            std::iter::once("cajonera")
+                .chain(args.iter().copied())
+                .map(OsString::from)
+                .collect()
+        };
+        let file = dir.join("a file.txt");
+        let folder = cajonera_core::nav::normalize_path(&dir);
+        assert_eq!(
+            Requested::from_args(args(&["--select", file.to_str().unwrap()])),
+            Some(asked(&folder, true))
+        );
+        assert_eq!(
+            requested_folder_from_args(args(&["--select", file.to_str().unwrap()])),
+            None,
+            "it is not the folder to open"
+        );
+        assert_eq!(Requested::from_args(args(&["--select"])), None);
+
+        let other = folder.join("other");
+        let mut workspace = session::Workspace::new();
+        workspace.open_tab(&folder, cajonera_core::ViewMode::Details);
+        workspace.open_tab(&other, cajonera_core::ViewMode::Details);
+        let shown = |workspace: &session::Workspace| {
+            (
+                workspace.active_pane().unwrap().nav.current.clone(),
+                workspace.tabs().len(),
+            )
+        };
+        open_requested_folder(&mut workspace, true, Some(asked(&folder, true)));
+        assert_eq!(shown(&workspace), (Location::Folder(folder.clone()), 2));
+        open_requested_folder(&mut workspace, true, Some(asked(&other, false)));
+        assert_eq!(
+            shown(&workspace),
+            (Location::Folder(other), 3),
+            "a plain folder opens its own tab"
+        );
+    }
 
     #[test]
     fn keys_from_another_version_never_become_toasts() {
@@ -632,7 +663,7 @@ mod tests {
                 Some(home.clone()),
                 Some(paths.clone()),
                 None,
-                requested.cloned(),
+                requested.map(|folder| asked(folder, false)),
                 start,
                 None,
             )
@@ -726,7 +757,7 @@ mod tests {
         for restored in [false, true] {
             let mut workspace = session::Workspace::new();
             workspace.open_tab("/home", cajonera_core::ViewMode::Details);
-            for arg in [None, Some(PathBuf::from("--scene"))] {
+            for arg in [None, Some(asked(Path::new("--scene"), false))] {
                 open_requested_folder(&mut workspace, restored, arg);
                 assert_eq!(
                     workspace.active_pane().unwrap().nav.current,
@@ -735,7 +766,7 @@ mod tests {
             }
             let target = PathBuf::from("/tmp/Música #100%");
             for _ in 0..2 {
-                open_requested_folder(&mut workspace, restored, Some(target.clone()));
+                open_requested_folder(&mut workspace, restored, Some(asked(&target, false)));
                 assert_eq!(workspace.active_pane().unwrap().nav.current, target);
                 assert_eq!(workspace.tabs().len(), if restored { 2 } else { 1 });
             }
@@ -745,7 +776,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn requested_folder_decodes_file_uri_and_skips_macos_psn() {
-        use std::ffi::OsString;
         assert_eq!(
             requested_folder_from_args([
                 OsString::from("cajonera"),
@@ -773,7 +803,6 @@ mod tests {
 
     #[test]
     fn renderer_flag_parses_and_does_not_shadow_folder_arg() {
-        use std::ffi::OsString;
         assert_eq!(
             renderer_from_args([
                 OsString::from("cajonera"),

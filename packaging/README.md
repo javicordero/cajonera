@@ -298,6 +298,15 @@ present. KDE Plasma may still use its own component chooser; check **System
 Settings > Applications > Default Applications** instead of overriding it. No
 system-wide defaults are touched.
 
+No package installs a D-Bus service file for `org.freedesktop.FileManager1`
+("Show in folder" from other programs): every file manager shares that name and
+two packages cannot both own it. Neither does `install.sh`. Settings > General >
+System integration writes one for the user who chooses it, and removes it when
+the previous file manager is restored. Restore it before uninstalling;
+otherwise delete
+`~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service`, which
+would keep pointing to a program that is gone.
+
 ### Windows
 
 The Inno Setup installer offers an optional task (unchecked by default) to set

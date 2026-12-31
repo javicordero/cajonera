@@ -378,6 +378,16 @@ pub(crate) fn return_to(files: &mut FilesPane, pane: u32, place: Place, tx: &mut
     tx.scroll_to_y(viewport_key(pane), y);
 }
 
+/// Scrolls the wall of `pane` to picture `index`, just below its top edge.
+pub(crate) fn reveal(files: &mut FilesPane, pane: u32, index: usize, tx: &mut Tx) {
+    let place = Place {
+        index,
+        into: -BAND_H,
+        tile_h: 1.0,
+    };
+    return_to(files, pane, place, tx);
+}
+
 /// Records the bands on screen and the pictures to ask thumbnails for.
 fn show_bands(files: &mut FilesState, wall: &Wall, bands: std::ops::Range<usize>) {
     let top = bands.start as f32 * BAND_H;
