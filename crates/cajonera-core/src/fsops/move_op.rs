@@ -298,7 +298,7 @@ impl Job<'_> {
         };
         self.changes.leave();
         self.keep_owner = false;
-        self.step_pinned = false;
+        self.step_pinned = pinned;
         let installed = copied.and_then(|()| {
             #[cfg(test)]
             if self.fail_verify {
