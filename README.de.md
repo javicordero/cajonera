@@ -309,7 +309,7 @@ Ich begann mit einer nackten Arch-Linux-Installation und entwickelte nach und na
 
 ## Dokumentation und Datenschutz
 
-Cajonera kennt keine Konten und keine Telemetrie. Einstellungen, Sitzung und Miniaturansichten bleiben auf Ihrem Computer, und gelöschte Dateien kommen in den Papierkorb des Systems. `Ctrl+P` führt lokal einen Index der Datei- und Ordnernamen, nie ihrer Inhalte.
+Cajonera kennt keine Konten und keine Telemetrie. Einstellungen, Sitzung und Miniaturansichten bleiben auf Ihrem Computer, und gelöschte Dateien kommen in den Papierkorb des Systems. `Ctrl+P` führt lokal einen Index der Datei- und Ordnernamen, nie ihrer Inhalte. Dort merkt es sich auch, was Sie am häufigsten öffnen, um es zuerst zu zeigen; das lässt sich in den Einstellungen abschalten oder löschen.
 
 [Installation](docs/install.md) · [Kompilieren](docs/build.md) · [Funktionen](docs/features.md) · [Architektur](docs/architecture.md) · [Gestaltung](docs/design.md) · [Leistung](docs/performance.md) · [MIT-Lizenz](LICENSE)
 

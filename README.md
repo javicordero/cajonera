@@ -308,7 +308,7 @@ I started with a bare Arch Linux install and began building every app I needed.
 
 ## Documentation and privacy
 
-Cajonera has no accounts and no telemetry. Settings, session and thumbnails stay on your computer, and deleted files go to the system Trash. `Ctrl+P` keeps a local index of file and folder names, never of their contents.
+Cajonera has no accounts and no telemetry. Settings, session and thumbnails stay on your computer, and deleted files go to the system Trash. `Ctrl+P` keeps a local index of file and folder names, never of their contents. It also remembers there what you open most, to show it first; you can turn that off or clear it in Settings.
 
 [Install](docs/install.md) · [Build](docs/build.md) · [Features](docs/features.md) · [Architecture](docs/architecture.md) · [Design](docs/design.md) · [Performance](docs/performance.md) · [MIT License](LICENSE)
 

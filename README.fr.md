@@ -308,7 +308,7 @@ Je suis parti d’une installation nue d’Arch Linux et j’ai commencé à cr�
 
 ## Documentation et confidentialité
 
-Cajonera n’a ni comptes ni télémétrie. Les paramètres, la session et les miniatures restent sur votre ordinateur, et les fichiers supprimés vont dans la corbeille du système. `Ctrl+P` conserve un index local des noms de fichiers et de dossiers, jamais de leur contenu.
+Cajonera n’a ni comptes ni télémétrie. Les paramètres, la session et les miniatures restent sur votre ordinateur, et les fichiers supprimés vont dans la corbeille du système. `Ctrl+P` conserve un index local des noms de fichiers et de dossiers, jamais de leur contenu. Il y retient aussi ce que vous ouvrez le plus, pour l’afficher en premier ; vous pouvez le désactiver ou l’effacer dans les paramètres.
 
 [Installation](docs/install.md) · [Compilation](docs/build.md) · [Fonctionnalités](docs/features.md) · [Architecture](docs/architecture.md) · [Conception](docs/design.md) · [Performances](docs/performance.md) · [Licence MIT](LICENSE)
 

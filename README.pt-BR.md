@@ -308,7 +308,7 @@ Comecei com uma instalação limpa do Arch Linux e passei a criar cada aplicativ
 
 ## Documentação e privacidade
 
-O Cajonera não tem contas nem telemetria. Configurações, sessão e miniaturas ficam no seu computador, e os arquivos excluídos vão para a lixeira do sistema. `Ctrl+P` mantém localmente um índice dos nomes de arquivos e pastas, nunca do conteúdo.
+O Cajonera não tem contas nem telemetria. Configurações, sessão e miniaturas ficam no seu computador, e os arquivos excluídos vão para a lixeira do sistema. `Ctrl+P` mantém localmente um índice dos nomes de arquivos e pastas, nunca do conteúdo. Também guarda ali o que você mais abre, para mostrar primeiro; é possível desativar ou limpar isso nas configurações.
 
 [Instalação](docs/install.md) · [Compilação](docs/build.md) · [Recursos](docs/features.md) · [Arquitetura](docs/architecture.md) · [Design](docs/design.md) · [Desempenho](docs/performance.md) · [Licença MIT](LICENSE)
 
