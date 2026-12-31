@@ -516,6 +516,8 @@ pub struct GridState {
     pub marquee: Marquee,
     /// Viewport size in points.
     pub viewport: (f32, f32),
+    /// Height of the open rename field, 0 until it is laid out.
+    pub(crate) rename_height: f32,
     /// View-only virtual grouping of loose files by MIME/kind (off by default).
     pub group_by_kind: bool,
     /// Active drilled-in virtual category when `group_by_kind` is enabled.
@@ -544,6 +546,7 @@ impl GridState {
             hovered_audio: None,
             marquee: Marquee::default(),
             viewport: (0.0, 0.0),
+            rename_height: 0.0,
             group_by_kind: false,
             active_kind: None,
             folded: Default::default(),
@@ -924,6 +927,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
         .key("files/grid/content")
         .w_full()
         .min_h(s.files().grid.viewport.1.max(0.0))
+        .pb(s.rename_overflow())
         .frame_motion(rune::Anim::INSTANT)
         .on_drag(move |s: &mut S, d, _tx| {
             let groups = Rc::clone(&groups_drag);
@@ -1423,6 +1427,7 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         listing_icon(s, entry, icon_size).a11y_hidden()
     };
     let editor = s.rename_editor(&entry.path());
+    let renaming = editor.is_some();
     let mut tile = col()
         .key(format!("grid/{}", entry.path().display()))
         .role("option")
@@ -1444,7 +1449,18 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         .items_center()
         .child(icon)
         .child(if let Some(editor) = editor {
-            editor.w(label_w)
+            // Opening or growing brings the whole field into view; scrolling away does not.
+            editor
+                .w(label_w)
+                .on_layout_tx(|s: &mut S, [_, _, _, height], tx: &mut Tx| {
+                    let grid = &mut s.files_mut().grid;
+                    if grid.rename_height == height {
+                        tx.live_only();
+                    } else {
+                        grid.rename_height = height;
+                        tx.scroll_into_view_in("files/grid/viewport", "rename-inline");
+                    }
+                })
         } else {
             text(entry.display_name())
                 .opacity(1.0 - s.throw_fold(&entry.path()).unwrap_or_default())
@@ -1492,6 +1508,10 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
         }
         // A directory swap must never crossfade old tiles over new names.
         tile = tile.frame_motion(rune::Anim::INSTANT);
+    }
+    if renaming {
+        // A long name grows past the cell, over the tiles that follow.
+        tile = tile.raise();
     }
     let press_path = entry.path();
     let open_path = entry.path();

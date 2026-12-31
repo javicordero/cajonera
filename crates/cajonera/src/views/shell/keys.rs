@@ -1656,6 +1656,7 @@ pub(super) fn rename_path(s: &mut AppState, path: PathBuf, folder: bool, tx: &mu
         .is_some_and(|p| p.mode() == cajonera_core::ViewMode::Grid)
     {
         edit.set_selection(end, 0);
+        s.files_mut().grid.rename_height = 0.;
     } else {
         edit.set_selection(0, end);
     }
