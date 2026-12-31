@@ -10,11 +10,11 @@
 <p align="center">Linux、Windows、macOS 向けのネイティブファイルマネージャー · プレアルファ · <em>My PC, My Software</em> のプロジェクト #004</p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.1"><img alt="Linux · 0.13.1" src="https://img.shields.io/badge/Linux-0.13.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.1"><img alt="Windows x64 · 0.13.1" src="https://img.shields.io/badge/Windows_x64-0.13.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.1"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.2"><img alt="Linux · 0.13.2" src="https://img.shields.io/badge/Linux-0.13.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.2"><img alt="Windows x64 · 0.13.2" src="https://img.shields.io/badge/Windows_x64-0.13.2-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.2"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.13.1.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.13.2.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -39,7 +39,7 @@
 
 <p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4"><b>▶ 音声付きの動画を見る</b></a> · 2:06 · 1080p60 · 30 MB</p>
 
-**状況**： v0.13.1 はプレアルファ版です。アイコン表示の名前変更欄が長い名前を表示できるよう広がり、コード署名とプライバシーの方針および各クレートのライセンスも更新されました。[issue を作成](https://github.com/javicordero/cajonera/issues/new)するか、[X](https://x.com/javicordero_dev) でご連絡ください。
+**状況**： v0.13.2 はプレアルファ版です。このメンテナンス版では、アプリの機能を変更せずにリリース手順を改善しました。[issue を作成](https://github.com/javicordero/cajonera/issues/new)するか、[X](https://x.com/javicordero_dev) でご連絡ください。
 
 ## 機能
 
@@ -170,24 +170,24 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 有効
 
 ## ダウンロード
 
-**Cajonera 0.13.1**
+**Cajonera 0.13.2**
 
 Linux では glibc 2.35 以降（Ubuntu 22.04 以降）が必要です。Windows のインストーラーはユーザー単位で、署名がないため SmartScreen の警告が表示されることがあります。SignPath Foundation による無料の署名を申請中です：[Code signing policy](docs/code-signing-policy.md)（英語）。
 
 | プラットフォーム | 直接ダウンロード |
 | --- | --- |
-| Windows x64 | [インストーラー (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-x64-setup.exe) |
-| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-x64-portable.zip) |
-| Debian / Ubuntu amd64 | [パッケージ (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/cajonera_0.13.1-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [パッケージ (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/cajonera-0.13.1-1.x86_64.rpm) |
-| Linux x86_64 | [ユーザー単位のインストール (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-x86_64.AppImage) |
-| macOS · Apple Silicon (試験的) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-macos-arm64.zip) |
-| macOS · Intel (試験的) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-macos-x86_64.zip) |
+| Windows x64 | [インストーラー (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.13.2/Cajonera-0.13.2-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.13.2/Cajonera-0.13.2-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [パッケージ (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.13.2/cajonera_0.13.2-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [パッケージ (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.13.2/cajonera-0.13.2-1.x86_64.rpm) |
+| Linux x86_64 | [ユーザー単位のインストール (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.13.2/Cajonera-0.13.2-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.13.2/Cajonera-0.13.2-x86_64.AppImage) |
+| macOS · Apple Silicon (試験的) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.13.2/Cajonera-0.13.2-macos-arm64.zip) |
+| macOS · Intel (試験的) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.13.2/Cajonera-0.13.2-macos-x86_64.zip) |
 
 Windows 用のポータブル ZIP は、書き込み可能なフォルダーに展開して使います。`portable.txt` を実行ファイルの隣に置いておくと、設定、状態、キャッシュが `data/` に保存されます。削除すると `%APPDATA%` と `%LOCALAPPDATA%` に戻りますが、データは移行されません。更新するときは新しい ZIP をダウンロードし、`data/` を残してください。
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.13.1/SHA256SUMS) · [リリースノート](docs/release-notes-0.13.1.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.13.2/SHA256SUMS) · [リリースノート](docs/release-notes-0.13.2.md)
 
 実際の KDE Plasma デスクトップと、より多くの Windows パソコンでのテストがまだ必要です。どんな報告でも助かります。
 
@@ -196,9 +196,9 @@ Windows 用のポータブル ZIP は、書き込み可能なフォルダーに�
 Windows ではインストーラーを開きます。Linux では、ダウンロードしたパッケージがある場所で、お使いのディストリビューションのコマンドを実行します（`.rpm` は署名されていません）：
 
 ```sh
-sudo apt install ./cajonera_0.13.1-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.13.1-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.13.1-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.13.2-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.13.2-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.13.2-1.x86_64.rpm      # openSUSE
 ```
 
 <details>
@@ -218,7 +218,7 @@ bash packaging/macos/build.sh target/release/cajonera
 現在のユーザー用に `~/Applications` へインストールします。インストーラーは、デフォルトのファイルマネージャーを変更する前に確認します（`[y/N]`、既定は「いいえ」）。自動でバックアップを作成し、Finder をきれいに元に戻せます：
 
 ```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.13.1-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.13.2-macos-$(uname -m).zip"
 bash packaging/macos/install.sh --restore-default-file-manager
 ```
 
@@ -249,7 +249,7 @@ Linux でソースからインストールするには、ターミナルを使�
 
 ```text
 次の公開リポジトリから、私の Linux ユーザーに Cajonera をインストールしてください：
-https://github.com/javicordero/cajonera (v0.13.1).
+https://github.com/javicordero/cajonera (v0.13.2).
 docs/install.md の要件を確認してください。rustup は rust-toolchain.toml から
 Rust 1.100.1 を選択します。Linux では libxkbcommon、wayland、動作する
 Vulkan ドライバーが必要です。クリーンなコピーを使い、sudo は使わないでください。
