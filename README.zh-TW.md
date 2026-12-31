@@ -69,17 +69,17 @@ Cajonera 以 Rust 撰寫，採用 [Rune](https://github.com/anomalyco/rune)，�
 
 <p align="center"><img src="docs/assets/performance/window-zh-TW.webp" width="100%" alt="視窗出現所需時間。空資料夾：Cajonera 40 ms，RustyFiles 53 ms，Arke 165 ms，檔案總管 357 ms。1,000 個檔案：Cajonera 44 ms，RustyFiles 59 ms，Arke 167 ms，檔案總管 375 ms。10,000 個檔案：Cajonera 44 ms，RustyFiles 57 ms，Arke 168 ms，檔案總管 398 ms。100,000 個檔案：Cajonera 46 ms，RustyFiles 54 ms，Arke 171 ms，檔案總管 615 ms。1,000,000 個檔案：Cajonera 42 ms，RustyFiles 61 ms，Arke 173 ms，檔案總管 2,692 ms。2,000 張照片：Cajonera 40 ms，RustyFiles 62 ms，Arke 167 ms，檔案總管 428 ms"></p>
 
-**移動、刪除和複製所需時間**。移動 20,000 個檔案只需 4.02 s，檔案總管需要 70.06 s。在刪除和移到資源回收筒時，Cajonera 也排名第一。
+**移動、刪除和複製所需時間**。移動 20,000 個檔案只需 4.02 s，檔案總管需要 70.06 s。在刪除和移到資源回收筒時，Cajonera 也排名第一。使用尚未發布的開發中引擎，複製 10,001 個和 20,011 個小檔案時也排名第一（初步結果）。
 
-<p align="center"><img src="docs/assets/performance/file-operations-zh-TW.webp" width="100%" alt="移動、刪除和複製所需時間。移動 20,000 個空檔案：Cajonera 4.02 s，RustyFiles 8.95 s，Arke 14.63 s，檔案總管 70.06 s。永久刪除 20,011 個檔案：Cajonera 0.66 s，Arke 0.77 s，RustyFiles 0.88 s，檔案總管 7.46 s。將 20,011 個檔案移到資源回收筒：Cajonera 0.24 s，RustyFiles 0.25 s，Arke 0.35 s，檔案總管 3.02 s。複製一個 2 GB 檔案：檔案總管 0.45 s，RustyFiles 0.46 s，Cajonera 0.50 s，Arke 無法比較。複製 10,001 個小檔案：RustyFiles 1.41 s，Cajonera 1.69 s，檔案總管 18.98 s，Arke 無法比較。複製 20,011 個小檔案：RustyFiles 3.15 s，Cajonera 3.52 s，Arke 3.57 s，檔案總管 43.69 s"></p>
+<p align="center"><img src="docs/assets/performance/file-operations-zh-TW.webp" width="100%" alt="移動、刪除和複製所需時間。移動 20,000 個空檔案：Cajonera 4.02 s，RustyFiles 8.95 s，Arke 14.63 s，檔案總管 70.06 s。永久刪除 20,011 個檔案：Cajonera 0.66 s，Arke 0.77 s，RustyFiles 0.88 s，檔案總管 7.46 s。將 20,011 個檔案移到資源回收筒：Cajonera 0.24 s，RustyFiles 0.25 s，Arke 0.35 s，檔案總管 3.02 s。複製一個 2 GB 檔案*：RustyFiles 0.43 s，Cajonera 0.45 s，檔案總管 0.48 s，Arke 無法比較。複製 10,001 個小檔案*：Cajonera 1.29 s，RustyFiles 1.43 s，檔案總管 18.98 s，Arke 無法比較。複製 20,011 個小檔案*：Cajonera 2.72 s，RustyFiles 3.10 s，Arke 3.57 s，檔案總管 43.69 s"></p>
 
-**解壓縮和列出檔案所需時間**。解壓縮含 10,019 個檔案的 ZIP 只需 1.28 s，檔案總管需要 28.62 s。解壓縮 7z 時 Cajonera 也排名第一，列出一百萬個檔案只需半秒。
+**解壓縮和列出檔案所需時間**。解壓縮含 10,019 個檔案的 ZIP 只需 1.28 s，檔案總管需要 28.62 s。解壓縮 7z 時 Cajonera 也排名第一，列出一百萬個檔案只需半秒。使用開發中的引擎，列出並排序 100,000 個檔案需要 29.1 ms，同樣領先（初步結果）。
 
-<p align="center"><img src="docs/assets/performance/archives-zh-TW.webp" width="100%" alt="解壓縮和列出檔案所需時間。解壓縮含 10,019 個檔案的 ZIP：Cajonera 1.28 s，RustyFiles 1.62 s，Arke 7.11 s，檔案總管 28.62 s。解壓縮含 10,000 個檔案的 7z：Cajonera 2.03 s，RustyFiles 2.24 s。列出並排序 100,000 個檔案：RustyFiles 44.8 ms，Cajonera 49.2 ms，Arke 51.7 ms。列出並排序 1,000,000 個檔案：Cajonera 521 ms，RustyFiles 532 ms"></p>
+<p align="center"><img src="docs/assets/performance/archives-zh-TW.webp" width="100%" alt="解壓縮和列出檔案所需時間。解壓縮含 10,019 個檔案的 ZIP：Cajonera 1.28 s，RustyFiles 1.62 s，Arke 7.11 s，檔案總管 28.62 s。解壓縮含 10,000 個檔案的 7z：Cajonera 2.03 s，RustyFiles 2.24 s。列出並排序 100,000 個檔案*：Cajonera 29.1 ms，RustyFiles 34.1 ms，Arke 51.7 ms。列出並排序 1,000,000 個檔案：Cajonera 521 ms，RustyFiles 532 ms"></p>
 
 Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 開啟 Microsoft Defender
 
-圖表為部分測試。[方法和詳細資料](docs/performance.md)。
+圖表為部分測試。[方法和詳細資料](docs/performance.md)。 \* [引擎的變化和限制](docs/performance.md#windows-engine-in-development-2026-12-31-preliminary)。
 
 ### 更多功能
 

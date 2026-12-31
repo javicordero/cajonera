@@ -69,17 +69,17 @@ Cajonera ist in Rust auf Basis von [Rune](https://github.com/anomalyco/rune) ges
 
 <p align="center"><img src="docs/assets/performance/window-de.webp" width="100%" alt="Zeit, bis das Fenster erscheint. Leerer Ordner: Cajonera 40 ms, RustyFiles 53 ms, Arke 165 ms, Explorer 357 ms. 1.000 Dateien: Cajonera 44 ms, RustyFiles 59 ms, Arke 167 ms, Explorer 375 ms. 10.000 Dateien: Cajonera 44 ms, RustyFiles 57 ms, Arke 168 ms, Explorer 398 ms. 100.000 Dateien: Cajonera 46 ms, RustyFiles 54 ms, Arke 171 ms, Explorer 615 ms. 1.000.000 Dateien: Cajonera 42 ms, RustyFiles 61 ms, Arke 173 ms, Explorer 2.692 ms. 2.000 Fotos: Cajonera 40 ms, RustyFiles 62 ms, Arke 167 ms, Explorer 428 ms"></p>
 
-**Dauer von Dateioperationen.** 20.000 Dateien in 4,02 s verschoben. Der Explorer braucht 70,06 s. Auch beim Löschen und beim Verschieben in den Papierkorb liegt Cajonera vorn.
+**Dauer von Dateioperationen.** 20.000 Dateien in 4,02 s verschoben. Der Explorer braucht 70,06 s. Auch beim Löschen und beim Verschieben in den Papierkorb liegt Cajonera vorn. Mit der Engine in Entwicklung, noch nicht veröffentlicht, liegt Cajonera auch beim Kopieren von 10.001 und 20.011 kleinen Dateien vorn (vorläufig).
 
-<p align="center"><img src="docs/assets/performance/file-operations-de.webp" width="100%" alt="Dauer von Dateioperationen. 20.000 leere Dateien verschieben: Cajonera 4,02 s, RustyFiles 8,95 s, Arke 14,63 s, Explorer 70,06 s. 20.011 Dateien endgültig löschen: Cajonera 0,66 s, Arke 0,77 s, RustyFiles 0,88 s, Explorer 7,46 s. 20.011 Dateien in den Papierkorb: Cajonera 0,24 s, RustyFiles 0,25 s, Arke 0,35 s, Explorer 3,02 s. Eine 2-GB-Datei kopieren: Explorer 0,45 s, RustyFiles 0,46 s, Cajonera 0,50 s, Arke nicht vergleichbar. 10.001 kleine Dateien kopieren: RustyFiles 1,41 s, Cajonera 1,69 s, Explorer 18,98 s, Arke nicht vergleichbar. 20.011 kleine Dateien kopieren: RustyFiles 3,15 s, Cajonera 3,52 s, Arke 3,57 s, Explorer 43,69 s"></p>
+<p align="center"><img src="docs/assets/performance/file-operations-de.webp" width="100%" alt="Dauer von Dateioperationen. 20.000 leere Dateien verschieben: Cajonera 4,02 s, RustyFiles 8,95 s, Arke 14,63 s, Explorer 70,06 s. 20.011 Dateien endgültig löschen: Cajonera 0,66 s, Arke 0,77 s, RustyFiles 0,88 s, Explorer 7,46 s. 20.011 Dateien in den Papierkorb: Cajonera 0,24 s, RustyFiles 0,25 s, Arke 0,35 s, Explorer 3,02 s. Eine 2-GB-Datei kopieren*: RustyFiles 0,43 s, Cajonera 0,45 s, Explorer 0,48 s, Arke nicht vergleichbar. 10.001 kleine Dateien kopieren*: Cajonera 1,29 s, RustyFiles 1,43 s, Explorer 18,98 s, Arke nicht vergleichbar. 20.011 kleine Dateien kopieren*: Cajonera 2,72 s, RustyFiles 3,10 s, Arke 3,57 s, Explorer 43,69 s"></p>
 
-**Dauer beim Entpacken und Auflisten.** Ein ZIP mit 10.019 Dateien in 1,28 s. Der Explorer braucht 28,62 s. Auch bei 7z liegt Cajonera vorn und listet eine Million Dateien in einer halben Sekunde auf.
+**Dauer beim Entpacken und Auflisten.** Ein ZIP mit 10.019 Dateien in 1,28 s. Der Explorer braucht 28,62 s. Auch bei 7z liegt Cajonera vorn und listet eine Million Dateien in einer halben Sekunde auf. Mit der Engine in Entwicklung listet und sortiert Cajonera 100.000 Dateien in 29,1 ms, ebenfalls vorn (vorläufig).
 
-<p align="center"><img src="docs/assets/performance/archives-de.webp" width="100%" alt="Dauer beim Entpacken und Auflisten. ZIP mit 10.019 Dateien entpacken: Cajonera 1,28 s, RustyFiles 1,62 s, Arke 7,11 s, Explorer 28,62 s. 7z mit 10.000 Dateien entpacken: Cajonera 2,03 s, RustyFiles 2,24 s. 100.000 Dateien auflisten und sortieren: RustyFiles 44,8 ms, Cajonera 49,2 ms, Arke 51,7 ms. 1.000.000 Dateien auflisten und sortieren: Cajonera 521 ms, RustyFiles 532 ms"></p>
+<p align="center"><img src="docs/assets/performance/archives-de.webp" width="100%" alt="Dauer beim Entpacken und Auflisten. ZIP mit 10.019 Dateien entpacken: Cajonera 1,28 s, RustyFiles 1,62 s, Arke 7,11 s, Explorer 28,62 s. 7z mit 10.000 Dateien entpacken: Cajonera 2,03 s, RustyFiles 2,24 s. 100.000 Dateien auflisten und sortieren*: Cajonera 29,1 ms, RustyFiles 34,1 ms, Arke 51,7 ms. 1.000.000 Dateien auflisten und sortieren: Cajonera 521 ms, RustyFiles 532 ms"></p>
 
 Windows 11 x64 · Ryzen 7 7800X3D · NVMe-SSD · Microsoft Defender aktiv
 
-Die Diagramme zeigen eine Auswahl der Tests. [Methode und Details](docs/performance.md).
+Die Diagramme zeigen eine Auswahl der Tests. [Methode und Details](docs/performance.md). \* [Was sich an der Engine ändert und ihre Grenzen](docs/performance.md#windows-engine-in-development-2026-12-31-preliminary).
 
 ### Weitere Funktionen
 

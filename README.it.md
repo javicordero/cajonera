@@ -69,17 +69,17 @@ Cajonera è scritto in Rust su [Rune](https://github.com/anomalyco/rune), senza 
 
 <p align="center"><img src="docs/assets/performance/window-it.webp" width="100%" alt="Tempo fino alla comparsa della finestra. Cartella vuota: Cajonera 40 ms, RustyFiles 53 ms, Arke 165 ms, Esplora file 357 ms. 1.000 file: Cajonera 44 ms, RustyFiles 59 ms, Arke 167 ms, Esplora file 375 ms. 10.000 file: Cajonera 44 ms, RustyFiles 57 ms, Arke 168 ms, Esplora file 398 ms. 100.000 file: Cajonera 46 ms, RustyFiles 54 ms, Arke 171 ms, Esplora file 615 ms. 1.000.000 di file: Cajonera 42 ms, RustyFiles 61 ms, Arke 173 ms, Esplora file 2.692 ms. 2.000 foto: Cajonera 40 ms, RustyFiles 62 ms, Arke 167 ms, Esplora file 428 ms"></p>
 
-**Durata delle operazioni sui file.** 20.000 file spostati in 4,02 s. Esplora file impiega 70,06 s. Cajonera arriva prima anche nell’eliminare e nello spostare nel cestino.
+**Durata delle operazioni sui file.** 20.000 file spostati in 4,02 s. Esplora file impiega 70,06 s. Cajonera arriva prima anche nell’eliminare e nello spostare nel cestino. Con il motore in sviluppo, non ancora pubblicato, arriva prima anche nel copiare 10.001 e 20.011 file piccoli (preliminare).
 
-<p align="center"><img src="docs/assets/performance/file-operations-it.webp" width="100%" alt="Durata delle operazioni sui file. Spostare 20.000 file vuoti: Cajonera 4,02 s, RustyFiles 8,95 s, Arke 14,63 s, Esplora file 70,06 s. Eliminare 20.011 file senza cestino: Cajonera 0,66 s, Arke 0,77 s, RustyFiles 0,88 s, Esplora file 7,46 s. Spostare 20.011 file nel cestino: Cajonera 0,24 s, RustyFiles 0,25 s, Arke 0,35 s, Esplora file 3,02 s. Copiare un file da 2 GB: Esplora file 0,45 s, RustyFiles 0,46 s, Cajonera 0,50 s, Arke non confrontabile. Copiare 10.001 file piccoli: RustyFiles 1,41 s, Cajonera 1,69 s, Esplora file 18,98 s, Arke non confrontabile. Copiare 20.011 file piccoli: RustyFiles 3,15 s, Cajonera 3,52 s, Arke 3,57 s, Esplora file 43,69 s"></p>
+<p align="center"><img src="docs/assets/performance/file-operations-it.webp" width="100%" alt="Durata delle operazioni sui file. Spostare 20.000 file vuoti: Cajonera 4,02 s, RustyFiles 8,95 s, Arke 14,63 s, Esplora file 70,06 s. Eliminare 20.011 file senza cestino: Cajonera 0,66 s, Arke 0,77 s, RustyFiles 0,88 s, Esplora file 7,46 s. Spostare 20.011 file nel cestino: Cajonera 0,24 s, RustyFiles 0,25 s, Arke 0,35 s, Esplora file 3,02 s. Copiare un file da 2 GB*: RustyFiles 0,43 s, Cajonera 0,45 s, Esplora file 0,48 s, Arke non confrontabile. Copiare 10.001 file piccoli*: Cajonera 1,29 s, RustyFiles 1,43 s, Esplora file 18,98 s, Arke non confrontabile. Copiare 20.011 file piccoli*: Cajonera 2,72 s, RustyFiles 3,10 s, Arke 3,57 s, Esplora file 43,69 s"></p>
 
-**Tempo per estrarre ed elencare.** Uno ZIP con 10.019 file in 1,28 s. Esplora file impiega 28,62 s. Cajonera arriva prima anche con 7z ed elenca un milione di file in mezzo secondo.
+**Tempo per estrarre ed elencare.** Uno ZIP con 10.019 file in 1,28 s. Esplora file impiega 28,62 s. Cajonera arriva prima anche con 7z ed elenca un milione di file in mezzo secondo. Con il motore in sviluppo elenca e ordina 100.000 file in 29,1 ms, anche qui prima (preliminare).
 
-<p align="center"><img src="docs/assets/performance/archives-it.webp" width="100%" alt="Tempo per estrarre ed elencare. Estrarre uno ZIP con 10.019 file: Cajonera 1,28 s, RustyFiles 1,62 s, Arke 7,11 s, Esplora file 28,62 s. Estrarre un 7z con 10.000 file: Cajonera 2,03 s, RustyFiles 2,24 s. Elencare e ordinare 100.000 file: RustyFiles 44,8 ms, Cajonera 49,2 ms, Arke 51,7 ms. Elencare e ordinare 1.000.000 di file: Cajonera 521 ms, RustyFiles 532 ms"></p>
+<p align="center"><img src="docs/assets/performance/archives-it.webp" width="100%" alt="Tempo per estrarre ed elencare. Estrarre uno ZIP con 10.019 file: Cajonera 1,28 s, RustyFiles 1,62 s, Arke 7,11 s, Esplora file 28,62 s. Estrarre un 7z con 10.000 file: Cajonera 2,03 s, RustyFiles 2,24 s. Elencare e ordinare 100.000 file*: Cajonera 29,1 ms, RustyFiles 34,1 ms, Arke 51,7 ms. Elencare e ordinare 1.000.000 di file: Cajonera 521 ms, RustyFiles 532 ms"></p>
 
 Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender attivo
 
-I grafici sono una selezione dei test. [Metodo e dettagli](docs/performance.md).
+I grafici sono una selezione dei test. [Metodo e dettagli](docs/performance.md). \* [Cosa cambia nel motore e i suoi limiti](docs/performance.md#windows-engine-in-development-2026-12-31-preliminary).
 
 ### Altre funzioni
 
