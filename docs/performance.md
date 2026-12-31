@@ -14,7 +14,9 @@ Scope: a reproducible baseline, not a target-machine validation.
 Cajonera 0.11.0 (default settings), RustyFiles 1.3.5, Arke 0.15.2 and Windows
 File Explorer on Windows 11 x64, Ryzen 7 7800X3D, RTX 4080 SUPER, NVMe SSD,
 Microsoft Defender on. The READMEs show a selection of the tests, not a full
-ranking: memory use, for example, is not in the charts.
+ranking: memory use, for example, is not in the charts. The chart rows with an
+asterisk do not show the 0.11.0 figures below but those of the
+[engine in development](#windows-engine-in-development-2026-12-31-preliminary).
 
 ### Time until the window appears (3-run median)
 
@@ -66,6 +68,66 @@ from the CPU to the GPU.
   other writes just before it, Cajonera took between 0.40 s and 7.9 s.
 - Arke sets the final size of the 2 GB copy before it finishes writing, so its
   time cannot be compared. Its 10,001-file copy has no reliable measurement.
+
+## Windows engine in development (2026-12-31, preliminary)
+
+Not in any release. These are the rows with an asterisk in the README charts.
+They come from the optimized file engine on top of `aed17916`, on the same
+Windows computer as the section above. The copy series are short (three runs
+each), so they can still change.
+
+In those rows, the Arke figures and the File Explorer times for small files are
+still the ones from the 0.11.0 session above. The two sessions are different, so
+do not subtract one from the other.
+
+Both programs were timed through their file engines, without a window, with a
+warm file cache, new destinations on the same drive and default options. The
+RustyFiles engine is a local build whose exact version was not recorded.
+
+| operation | Cajonera | RustyFiles | runs |
+|---|---|---|---|
+| list and sort 100,000 files | 29.10 ms | 34.105 ms | 12 rounds, Cajonera first in all 12 |
+| copy 10,001 small files | 1.292 s | 1.433 s | 3 pairs, Cajonera first in all 3 |
+| copy 20,011 small files | 2.724 s | 3.097 s | 3 pairs, Cajonera first in all 3 |
+| copy one 2 GiB file | 453.57 ms | 430.54 ms | 3 rounds; File Explorer 483.56 ms |
+
+The 2 GiB copy has no stable winner between Cajonera and RustyFiles. The chart
+uses the series where the three programs were timed together. Adding the next
+series (six runs per engine), the medians were 427.87 ms and 429.14 ms, and
+earlier runs had peaks above one second in both engines, still unexplained.
+
+### Disk writes when copying a 2 GiB file
+
+A separate series of three pairs, not in the README charts, where Cajonera took
+422.73 ms and RustyFiles 412.57 ms. Medians of the bytes written according to
+the Windows counter of the physical disk.
+
+| engine | during the copy | in the 5 seconds after it |
+|---|---|---|
+| Cajonera | 2,048.1 MiB | 0.3 MiB |
+| RustyFiles | 382.8 MiB | 407.2 MiB |
+
+- Cajonera copies large files without the Windows file cache, which fits with the
+  whole size being counted before the copy returns. With the cache, a copy can
+  return while Windows still has writes to do.
+- The counter covers the whole disk: it does not say which program wrote. The
+  copy window also includes starting the test program and reading the counter.
+- It is not a durability test. It does not show that the drive has emptied its
+  own cache or that the data would survive a power cut.
+
+### What changes in the engine
+
+- **Listing:** one thread reads the next block of the folder while the previous
+  one is turned into entries, and the entry numbers are only corrected when a
+  hidden file was skipped.
+- **Small files:** local files up to 64 KiB are copied without reserving their
+  space first. If Windows rejects the option, the previous path is used.
+- **Undo:** the check that later detects edited copies still reads every copied
+  file's metadata, now in parallel.
+- **Large files:** a single file is copied in blocks of 8 MiB.
+
+The 30,013 copied files matched their originals by SHA-256, and a secondary NTFS
+stream was preserved.
 
 ## Arch Linux target-machine check (2026-12-30)
 

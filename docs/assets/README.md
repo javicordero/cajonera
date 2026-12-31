@@ -67,53 +67,53 @@ illustrations, not recordings.
 
 ## `performance/`
 
-Charts for the performance section of the READMEs: `window.webp` and
-`file-operations.webp` (2400 × 2576 px) and `archives.webp` (2400 × 1864 px) in
-English, with a `-<tag>` suffix for each of the other nine languages. Lossless
+Charts for the performance section of the READMEs: `window.webp`
+(2400 × 2576 px), `file-operations.webp` (2400 × 2632 px) and `archives.webp`
+(2400 × 1920 px) in English, with a `-<tag>` suffix for each of the other nine languages. Lossless
 WebP with transparent corners, rendered from HTML with the app's colors and
 Inter; Chinese, Japanese and Korean use the Windows interface fonts. The figures
 and their limits are in [`docs/performance.md`](../performance.md). SHA-256:
 
 - `archives-de.webp`:
-  `775197f3ff021139f23e28ff18a75d283ced73ba85da1625a1c97e91d6d7d092`
+  `548d98addc0ed56c0e396ba6893f5c7e8f3aba3df898ee2b0984acc9f30ee590`
 - `archives-es.webp`:
-  `e7317fe6f16b1fba63030aaab61646198495d72ab7578c88c8180264d1673b10`
+  `937466c201728b750c15a9bca33544e4538ab8428134e57e19334f0cc5890513`
 - `archives-fr.webp`:
-  `5bfbdba5ffbfcd96c1104cad8e0a3e60ac20b7bcd01f95a6c208b4ba4740eb75`
+  `6bc435cd7d9c1c13373e88ce37deb1a18bff5e85dce3402dc26818784f8770f1`
 - `archives-it.webp`:
-  `ed01045e831ddc0df77fca21b28b17ae852a110e74e3c10d1b80eece6e21fc44`
+  `010cd6c383a77bc72f74c5feb01e5294317bcd7a06f498b056fef75512aab750`
 - `archives-ja.webp`:
-  `9af834f8f8860cbbee2ea066d5ccdeeffa9cf0823326d8f7265931f073068e06`
+  `855c4c91da6737766e4af8013389e4715df6758b3e08ceb2bf18d1261c5d2f9c`
 - `archives-ko.webp`:
-  `ba513efeffb82c2df93237fdb2821f782916f38780fd93f62fa561a7d8b1e403`
+  `d728d27cc727c48c8923cc07a9cc424ae8ca6f81700094abbcec802bf432920c`
 - `archives-pt-BR.webp`:
-  `694895c385e489f00aa2428bf4412b453b32021d6a4eeb04d0f16d6e96f2498c`
+  `a6e9cab8209cb89ee48fdb349932085b74281ccfe1a0a2f739411f0f2b062b89`
 - `archives-zh-CN.webp`:
-  `ef8bb471d822a01cb05ae0aa5384a9d6761eb6f7bb0256e03b82cee12b38bab8`
+  `20ea1fb97c3354e84698005d5263b9bc3dc3e0bcf384648ab4fc7c665567aa08`
 - `archives-zh-TW.webp`:
-  `9565236f582cbf2e64ad995bb23f1313e6905e7a2d39d70b2f52d86d7c214dbe`
+  `94d606e2fd77a49207d86acbad650a61f5d8db3965e355a42ae5b2423819e16e`
 - `archives.webp`:
-  `a8d3cec5cc244ab158470f58a24adbb9e3c7dc14f2492dff60a2db9cab6851d5`
+  `4d03ca6045e4a828692f96c005fd9292f1f3d3909a3ba16c18a6cc392d00e5c9`
 - `file-operations-de.webp`:
-  `c6dce13d8a5ed0a521bb5984e26afd4413644bc07e8a41b3fc8329e26a2a54ba`
+  `db8773fe7fff529e94983ef75f5fdd5eacdf675692094fc7fb2873a393edc722`
 - `file-operations-es.webp`:
-  `eda29b460fa2972343c0571702699d421967e332e326f7169eae70b076652f4a`
+  `09a909aaf5e095b750286b13134231097b97b6cdd6f56d7b028a9ef93b8795be`
 - `file-operations-fr.webp`:
-  `a8d2be86473be3ccced9d15e5892bdf726f2d152ecca5d6f4a4733ecd92a0262`
+  `6bfbf4f8e8dbee26f876cf582e46fc964fbb05d2d3275d5b202b58126b5f48f6`
 - `file-operations-it.webp`:
-  `f675a1cbf142537deccf02b3bdfd34562a31714546b65eb17a9cfeda53d7640b`
+  `8a2c3239c24026da6d74a4d48a44ade45974d99f66ebc960d01517f851cfd14b`
 - `file-operations-ja.webp`:
-  `993d8f59d45da9c28d8f548e786791bd76c2f4dad9a804112bc684a7118d9ce7`
+  `b1641d55b56ee8c0f768ccfa554e4d4f965114257df1875121a5f7f8c5b6b628`
 - `file-operations-ko.webp`:
-  `2f1125e2c74b6fb4edf2173f2d48d7933bb7d446dc63a120bcbb739532fcd442`
+  `82b5cdf114234bb994163dae52c3434abe7d3ece2d90ccf7c2a0ae1d5962cfa0`
 - `file-operations-pt-BR.webp`:
-  `7f35a15ab60e14ce9fd7377480906fbf3dd86a4b79338b120e898b574aaf026d`
+  `c8696d1ce8222753b0717f12392e3e194120b85fff21959ff25b29339e048dd4`
 - `file-operations-zh-CN.webp`:
-  `99b73e943025f45853b44c7172db02d8f83a8108f175993ff8197d1db5decf18`
+  `a6085924f75ed15601ae5b9ff2f234526a6206ee485d4fa31621212caa334180`
 - `file-operations-zh-TW.webp`:
-  `6060286df8a9ee018dd55d9a8488ebc3593c6ff354da2ad8f562d777c0b5cd7c`
+  `e4f5fe16afc5c664fbde8b588d154f492be3a69c6c138b21ec69f2e3ecb7e9fa`
 - `file-operations.webp`:
-  `3c4aedacb0734081e06d2a8613997f59a39cf9fc880e1db8c735f7854fd93deb`
+  `5dd27d4c64d4d0d87673c929985f1ae513e3187afd76406a8f3bfde11f20c611`
 - `window-de.webp`:
   `f689adabdd397e55a1f309b933c5c4cef6dc2f8e943c7b3d4fd077553d712020`
 - `window-es.webp`:
