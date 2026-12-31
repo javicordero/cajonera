@@ -18,9 +18,7 @@ use rune_kit::ScrollBar as _;
 use super::{MenuCmd, MenuItemView, MenuView, settings_look};
 use crate::i18n::{t, t_args};
 use crate::state::AppState;
-use crate::theme::{
-    self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL, TYPE_SMALL_MEDIUM,
-};
+use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL};
 use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
 use crate::views::{Ink, glyph, icons, txt};
 
@@ -605,38 +603,9 @@ fn settings_button(
     primary: bool,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let p = appearance.palette();
-    let (bg, border, fg, hover) = if primary {
-        (
-            p.accent.ink(),
-            p.accent.ink(),
-            p.text_on_accent.ink(),
-            p.accent_hover.ink(),
-        )
-    } else {
-        (
-            p.surface_overlay.ink(),
-            p.border.ink(),
-            p.text_primary.ink(),
-            p.surface_hover.ink(),
-        )
-    };
-    row()
-        .h(30.0)
-        .min_w(64.0)
-        .px(11.0)
-        .center()
-        .radius(7.0)
-        .fill(bg)
-        .border(1.0, border)
-        .focusable(true)
-        .role("button")
-        .label(label.clone())
-        .hover_fill(hover)
-        .press_fill(p.surface_active.ink())
-        .focus_ring(1.5, 1.0, p.focus_ring.ink())
+    super::tags::settings_look(appearance)
+        .button(&label, primary)
         .on_press(on_press)
-        .child(txt(label, TYPE_SMALL_MEDIUM, fg))
 }
 
 /// Vertically centred single-line input box (same optical centering as `toolbar::search_field`).

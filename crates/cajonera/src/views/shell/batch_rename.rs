@@ -843,21 +843,17 @@ pub(super) fn view(s: &AppState, dialog: &BatchRenameDialog, appearance: theme::
             commit,
         )
     } else {
-        row()
+        rune_settings::button_surface()
             .key("batch-rename/apply")
-            .h(32.0)
-            .px(16.0)
-            .center()
-            .radius(6.0)
             .fill(p.surface_active.ink())
             .border(1.0, p.border_subtle.ink())
             .role("button")
             .label(t("batch_rename.apply"))
-            .child(txt(
-                t("batch_rename.apply"),
-                TYPE_BODY_MEDIUM,
-                p.text_disabled.ink(),
-            ))
+            .child(
+                rune::text(t("batch_rename.apply"))
+                    .font(rune::tok::TextStyle::new(13.0, 600.0).family(look.family))
+                    .color(p.text_disabled.ink()),
+            )
     };
 
     let footer = row()

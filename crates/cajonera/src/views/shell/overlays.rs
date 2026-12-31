@@ -749,7 +749,7 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
     } else {
         cancel
     };
-    let confirm = text_button(dialog.confirm.clone(), appearance, true, |s, tx| {
+    let on_confirm = |s: &mut AppState, tx: &mut Tx| {
         if let Some(dialog) = s.shell.overlays.confirm.take() {
             match dialog.action {
                 ConfirmCmd::TrashSelection => {
@@ -787,12 +787,15 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
             }
         }
         focus_file_view(s, tx);
-    })
-    .key("confirm/ok");
+    };
     let confirm = if danger {
-        super::layout::danger_style(confirm, appearance)
+        super::layout::danger_text_button(dialog.confirm.clone(), appearance, on_confirm)
+            .key("confirm/ok")
     } else {
-        confirm.autofocus().default_button()
+        text_button(dialog.confirm.clone(), appearance, true, on_confirm)
+            .key("confirm/ok")
+            .autofocus()
+            .default_button()
     };
 
     el().key("overlay/confirm")
@@ -918,7 +921,7 @@ pub(super) fn op_error_summary_overlay(
                     "ops.progress.retry_failed"
                 }),
                 appearance,
-                false,
+                true,
                 |s, tx| {
                     if let Some(summary) = s.shell.overlays.op_error_summary.take() {
                         for request in summary.retry_requests {
@@ -934,8 +937,10 @@ pub(super) fn op_error_summary_overlay(
 
     if let Some(plan) = &summary.admin_plan {
         if plan.requires_permanent_delete_confirm {
-            let delete_btn =
-                text_button(t("ops.admin.delete_as_admin"), appearance, true, |s, tx| {
+            let delete_btn = super::layout::danger_text_button(
+                t("ops.admin.delete_as_admin"),
+                appearance,
+                |s, tx| {
                     if let Some(summary) = s.shell.overlays.op_error_summary.take()
                         && let Some(plan) = summary.admin_plan
                     {
@@ -961,9 +966,10 @@ pub(super) fn op_error_summary_overlay(
                         });
                         tx.focus_when_shown("confirm/cancel", true);
                     }
-                })
-                .key("op-error-summary/delete-admin");
-            actions = actions.child(super::layout::danger_style(delete_btn, appearance));
+                },
+            )
+            .key("op-error-summary/delete-admin");
+            actions = actions.child(delete_btn);
         } else {
             actions = actions.child(
                 text_button(t("ops.admin.retry_as_admin"), appearance, true, |s, tx| {
@@ -2056,18 +2062,24 @@ pub(super) fn dialog_overlay(dialog: &DialogView, appearance: theme::Appearance)
             cancel
         });
     }
-    let confirm = text_button(
-        dialog.confirm.clone(),
-        appearance,
-        true,
-        |s: &mut AppState, _| {
-            s.shell.overlays.dialog = None;
-        },
-    );
     buttons = buttons.child(if dialog.danger {
-        super::layout::danger_style(confirm, appearance)
+        super::layout::danger_text_button(
+            dialog.confirm.clone(),
+            appearance,
+            |s: &mut AppState, _| {
+                s.shell.overlays.dialog = None;
+            },
+        )
     } else {
-        confirm.default_button()
+        text_button(
+            dialog.confirm.clone(),
+            appearance,
+            true,
+            |s: &mut AppState, _| {
+                s.shell.overlays.dialog = None;
+            },
+        )
+        .default_button()
     });
 
     el().key("overlay/dialog")
@@ -2298,49 +2310,13 @@ pub(super) fn conflict_batch_overlay(s: &AppState, appearance: theme::Appearance
                      desc: String,
                      decision: cajonera_core::ConflictBatchDecision,
                      primary: bool| {
-        let btn = row()
+        let look = super::tags::settings_look(appearance);
+        look.button(&label, primary)
             .key(format!("conflict-batch/{key}"))
-            .h(30.0)
-            .px(12.0)
-            .center_y()
-            .radius(theme::RADIUS_MD)
-            .fill(if primary {
-                p.accent.ink()
-            } else {
-                p.surface.ink()
-            })
-            .focusable(true)
-            .role("button")
-            .label(label.clone())
             .help(desc)
-            .hover_fill(if primary {
-                p.accent_hover.ink()
-            } else {
-                p.surface_hover.ink()
-            })
-            .press_fill(if primary {
-                p.accent_active.ink()
-            } else {
-                p.surface_active.ink()
-            })
-            .focus_ring(2.0, 1.0, p.focus_ring.ink())
             .on_press(move |s: &mut AppState, _: &mut Tx| {
                 s.resolve_conflict_batch(decision);
             })
-            .child(txt(
-                label,
-                TYPE_SMALL_MEDIUM,
-                if primary {
-                    p.text_on_accent.ink()
-                } else {
-                    p.text_primary.ink()
-                },
-            ));
-        if primary {
-            btn
-        } else {
-            btn.border(1.0, p.border_subtle.ink())
-        }
     };
 
     let mut actions_row_1 = row()
@@ -2407,26 +2383,15 @@ pub(super) fn conflict_batch_overlay(s: &AppState, appearance: theme::Appearance
         false,
     );
 
-    let cancel = row()
-        .key("conflict-batch/cancel")
-        .h(30.0)
-        .px(12.0)
-        .center_y()
-        .radius(theme::RADIUS_MD)
-        .focusable(true)
-        .role("button")
-        .label(t("common.cancel"))
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(|s: &mut AppState, _: &mut Tx| {
+    let cancel = text_button(
+        t("common.cancel"),
+        appearance,
+        false,
+        |s: &mut AppState, _: &mut Tx| {
             s.cancel_conflict_batch();
-        })
-        .child(txt(
-            t("common.cancel"),
-            TYPE_BODY_MEDIUM,
-            p.text_secondary.ink(),
-        ));
+        },
+    )
+    .key("conflict-batch/cancel");
 
     let mut dialog = col()
         .key("conflict-batch-dialog")
@@ -2550,25 +2515,16 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
     };
 
     let secondary = |key: &'static str, label: String, desc: String, decision: ConflictDecision| {
-        row()
-            .key(format!("conflict/{key}"))
-            .h(30.0)
-            .px(12.0)
-            .center_y()
-            .radius(theme::RADIUS_MD)
-            .fill(p.surface.ink())
-            .border(1.0, p.border_subtle.ink())
-            .focusable(true)
-            .role("button")
-            .label(label.clone())
-            .help(desc)
-            .hover_fill(p.surface_hover.ink())
-            .press_fill(p.surface_active.ink())
-            .focus_ring(2.0, 1.0, p.focus_ring.ink())
-            .on_press(move |s: &mut AppState, _: &mut Tx| {
+        text_button(
+            label,
+            appearance,
+            false,
+            move |s: &mut AppState, _: &mut Tx| {
                 s.resolve_conflict(decision);
-            })
-            .child(txt(label, TYPE_SMALL_MEDIUM, p.text_primary.ink()))
+            },
+        )
+        .key(format!("conflict/{key}"))
+        .help(desc)
     };
 
     let choices_row_1 = row()
@@ -2621,51 +2577,28 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
         ));
     }
 
-    let cancel = row()
-        .key("conflict/cancel")
-        .h(30.0)
-        .px(12.0)
-        .center_y()
-        .radius(theme::RADIUS_MD)
-        .focusable(true)
-        .role("button")
-        .label(t("common.cancel"))
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(|s: &mut AppState, _: &mut Tx| {
+    let cancel = text_button(
+        t("common.cancel"),
+        appearance,
+        false,
+        |s: &mut AppState, _: &mut Tx| {
             s.resolve_conflict(ConflictDecision::Cancel);
-        })
-        .child(txt(
-            t("common.cancel"),
-            TYPE_BODY_MEDIUM,
-            p.text_secondary.ink(),
-        ));
+        },
+    )
+    .key("conflict/cancel");
 
     let replace = can_replace.then(|| {
-        row()
-            .key("conflict/replace")
-            .h(30.0)
-            .px(14.0)
-            .center_y()
-            .radius(theme::RADIUS_MD)
-            .fill(p.accent.ink())
-            .focusable(true)
-            .role("button")
-            .label(t("common.replace"))
-            .help(t("conflict.replace_desc"))
-            .hover_fill(p.accent_hover.ink())
-            .press_fill(p.accent_active.ink())
-            .focus_ring(2.0, 1.0, p.focus_ring.ink())
-            .default_button()
-            .on_press(|s: &mut AppState, _: &mut Tx| {
+        text_button(
+            t("common.replace"),
+            appearance,
+            true,
+            |s: &mut AppState, _: &mut Tx| {
                 s.resolve_conflict(ConflictDecision::Overwrite);
-            })
-            .child(txt(
-                t("common.replace"),
-                TYPE_BODY_MEDIUM,
-                p.text_on_accent.ink(),
-            ))
+            },
+        )
+        .key("conflict/replace")
+        .help(t("conflict.replace_desc"))
+        .default_button()
     });
 
     let mut paths_card = col()

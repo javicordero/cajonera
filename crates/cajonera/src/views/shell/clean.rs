@@ -727,12 +727,9 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .default_button(),
                     )
                     .child(
-                        super::layout::danger_style(
-                            text_button(t("clean.confirm.action"), a, true, |s, _| {
-                                confirm_clean(s)
-                            }),
-                            a,
-                        )
+                        super::layout::danger_text_button(t("clean.confirm.action"), a, |s, _| {
+                            confirm_clean(s)
+                        })
                         .key("clean/confirm-accept"),
                     ),
             );
@@ -955,25 +952,13 @@ fn tab_button(
 
 fn ghost_button(
     label: String,
-    fg: theme::Color,
+    _fg: theme::Color,
     a: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let p = a.palette();
-    row()
-        .h(28.0)
-        .px(10.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .role("button")
-        .cursor(rune::Cursor::Pointer)
-        .label(label.clone())
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+    super::tags::settings_look(a)
+        .button(&label, false)
         .on_press(on_press)
-        .child(txt(label, TYPE_BODY_MEDIUM, fg.ink()))
 }
 
 fn outline_icon_button(
@@ -982,24 +967,21 @@ fn outline_icon_button(
     a: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let p = a.palette();
-    row()
-        .h(28.0)
-        .px(10.0)
-        .gap(6.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .focusable(true)
+    let look = super::tags::settings_look(a);
+    rune_settings::button_face(look.surface, look.text, false)
         .role("button")
-        .cursor(rune::Cursor::Pointer)
         .label(label.clone())
-        .border(1.0, p.border.ink())
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, look.accent)
+        .cursor(rune::Cursor::Pointer)
         .on_press(on_press)
-        .child(glyph(icon_glyph, 13.0, p.text_secondary.ink()))
-        .child(txt(label, TYPE_BODY_MEDIUM, p.text_primary.ink()))
+        .child(glyph(icon_glyph, 13.0, look.muted))
+        .child(
+            rune::text(label)
+                .font(rune::tok::TextStyle::new(13.0, 500.0).family(look.family))
+                .color(look.text),
+        )
 }
 
 fn danger_button(
@@ -1008,22 +990,24 @@ fn danger_button(
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
     let p = a.palette();
-    row()
-        .h(28.0)
-        .px(12.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .focusable(true)
+    let look = super::tags::settings_look(a);
+    rune_settings::button_surface()
         .role("button")
-        .cursor(rune::Cursor::Pointer)
         .label(label.clone())
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, p.danger.ink())
+        .cursor(rune::Cursor::Pointer)
         .fill(p.danger_muted.ink())
         .border(1.0, p.danger.ink())
         .hover_fill(p.surface_hover.ink())
         .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(on_press)
-        .child(txt(label, TYPE_BODY_MEDIUM, p.danger.ink()))
+        .child(
+            rune::text(label)
+                .font(rune::tok::TextStyle::new(13.0, 600.0).family(look.family))
+                .color(p.danger.ink()),
+        )
 }
 
 fn render_caches_body(card: El, clean: &CleanUi, a: theme::Appearance, height: f32) -> El {
