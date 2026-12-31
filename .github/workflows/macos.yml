@@ -21,6 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  CARGO_NET_RETRY: "8"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
 
@@ -28,10 +29,12 @@ jobs:
   quick:
     name: macOS core and keyboard tests
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.head_ref, 'macos'))
-    runs-on: macos-15
+    # Hosted ARM64 capacity can expire before a single step runs.
+    # Run native tests on Intel and keep native Apple Silicon smoke tests on demand.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
-      CARGO_BUILD_TARGET: aarch64-apple-darwin
+      CARGO_BUILD_TARGET: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,12 +42,16 @@ jobs:
       - name: Verify native toolchain
         run: |
           rustup toolchain install
-          rustc -vV | grep -Fx 'host: aarch64-apple-darwin'
+          rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
+          rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: macos-ci-native-aarch64-apple-darwin
+          shared-key: macos-ci-native-${{ env.CARGO_BUILD_TARGET }}
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Check Apple Silicon core and keyboard test code
+        run: cargo check --locked --target aarch64-apple-darwin -p cajonera-core -p rune-updater -p cajonera --tests
       - name: Test core and updater
+        if: success() || failure()
         run: cargo test --locked -p cajonera-core -p rune-updater -- --quiet
       - name: Test macOS keyboard handling
         if: success() || failure()
@@ -75,7 +82,6 @@ jobs:
           rustc -vV | grep -Fx "host: $CARGO_BUILD_TARGET"
           xcrun --show-sdk-version
       - uses: Swatinem/rust-cache@v2
-        if: matrix.target == 'aarch64-apple-darwin'
         with:
           shared-key: macos-ci-native-${{ matrix.target }}
           save-if: 'false'

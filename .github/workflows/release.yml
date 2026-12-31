@@ -20,6 +20,7 @@ permissions:
   contents: read
 
 env:
+  CARGO_NET_RETRY: "8"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_INCREMENTAL: "0"
   APP: cajonera
