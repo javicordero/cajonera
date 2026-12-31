@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use cajonera_core::FileEntry;
 use rune::{Key, KeyEvent, Mods};
 
+use crate::views::shell::base_letters;
+
 /// What the shared keyboard handler did with one key event.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NavOutcome {
@@ -340,11 +342,23 @@ impl SelectionModel {
             .filter(|(last, _)| now.duration_since(*last) < Duration::from_secs(1))
             .map(|(_, prefix)| prefix)
             .unwrap_or_default();
+        let fresh = prefix.is_empty();
         prefix.extend(text.chars().flat_map(char::to_lowercase));
-        let found = entries.iter().position(|entry| {
-            let name = entry.display_name();
-            let mut chars = name.chars().flat_map(char::to_lowercase);
-            prefix.chars().all(|c| chars.next() == Some(c))
+        let at = self.cursor_index(entries);
+        let find = |prefix: &str, from: usize| {
+            (from..entries.len())
+                .chain(0..from)
+                .find(|&i| starts_with_typed(&entries[i].display_name(), prefix))
+        };
+        // A new prefix leaves the selected entry; more letters may keep it.
+        let leave = fresh && at.is_some_and(|i| self.is_selected(&entries[i].path()));
+        let found = find(&prefix, at.map_or(0, |i| i + usize::from(leave))).or_else(|| {
+            // The same letter again goes through its matches, unless a name repeats it too.
+            let letter = prefix.chars().next()?;
+            if fresh || prefix.chars().any(|c| c != letter) {
+                return None;
+            }
+            find(letter.encode_utf8(&mut [0; 4]), at.map_or(0, |i| i + 1))
         });
         if let Some(index) = found {
             self.move_to(index, entries, false, false);
@@ -459,6 +473,43 @@ impl SelectionModel {
     }
 }
 
+/// Whether `name` starts with `typed`, which is already in lower case.
+///
+/// A plain letter also finds its accented forms, but an accented one only finds itself:
+/// "a" finds "Álbum" and "ñ" does not find "Nota".
+fn starts_with_typed(name: &str, typed: &str) -> bool {
+    let is_mark = |c: &char| ('\u{300}'..='\u{36f}').contains(c);
+    let mut name = name.chars().flat_map(char::to_lowercase).peekable();
+    let mut typed = typed.chars().peekable();
+    while let Some(want) = typed.next() {
+        // macOS may store the accent apart, after its letter.
+        if !is_mark(&want) {
+            while name.next_if(is_mark).is_some() {}
+        }
+        let Some(ch) = name.next() else {
+            return false;
+        };
+        if ch == want {
+            continue;
+        }
+        let (first, second) = base_letters(ch);
+        if first == want {
+            // "ß" and "œ" stand for two letters; the second may not be typed yet.
+            if let Some(second) = second
+                && typed.next_if_eq(&second).is_none()
+                && typed.peek().is_some()
+            {
+                return false;
+            }
+            continue;
+        }
+        if base_letters(want) != (ch, None) || name.next_if(is_mark).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +569,90 @@ mod tests {
         assert_eq!(sel.cursor_index(&es), Some(2));
         assert_eq!(sel.selected_len(), 1);
         assert_eq!(sel.anchor(), sel.cursor());
+    }
+
+    fn named(names: &[&str]) -> Vec<FileEntry> {
+        let mut es = entries(names.len() as u32);
+        for (e, name) in es.iter_mut().zip(names) {
+            e.name = std::ffi::OsStr::new(name).into();
+        }
+        es
+    }
+
+    #[test]
+    fn type_ahead_cycles_when_the_same_letter_repeats() {
+        let es = named(&["Libro", "Agua", "Boca", "Álbum", "arte"]);
+        let mut sel = SelectionModel::new();
+        let start = Instant::now();
+        // Fast or slow, each press moves on and the last match wraps to the first.
+        for gap in [200, 1500] {
+            sel.clear();
+            for (i, row) in [1, 3, 4, 1].into_iter().enumerate() {
+                let now = start + Duration::from_millis(gap * i as u64);
+                sel.select_prefix(&es, "a", now);
+                assert_eq!(sel.cursor_index(&es), Some(row), "{gap} ms, press {i}");
+                assert_eq!(sel.selected_len(), 1);
+            }
+        }
+        // A single match stays selected.
+        sel.clear();
+        for i in 0..3 {
+            sel.select_prefix(&es, "b", start + Duration::from_millis(200 * i));
+            assert_eq!(sel.cursor_index(&es), Some(2));
+        }
+    }
+
+    #[test]
+    fn type_ahead_prefers_a_name_that_repeats_the_letter() {
+        let es = named(&["10.txt", "11.txt", "12.txt"]);
+        let mut sel = SelectionModel::new();
+        let start = Instant::now();
+        sel.select_prefix(&es, "1", start);
+        sel.select_prefix(&es, "1", start + Duration::from_millis(100));
+        assert_eq!(sel.cursor_index(&es), Some(1));
+        sel.select_prefix(&es, ".", start + Duration::from_millis(200));
+        assert_eq!(
+            sel.cursor_index(&es),
+            Some(1),
+            "more letters keep the match"
+        );
+    }
+
+    #[test]
+    fn type_ahead_selects_the_focused_entry_before_leaving_it() {
+        let es = named(&["alfa", "arte"]);
+        let mut sel = SelectionModel::new();
+        sel.move_to(0, &es, false, true);
+        assert_eq!(sel.selected_len(), 0);
+        sel.select_prefix(&es, "a", Instant::now());
+        assert_eq!(sel.cursor_index(&es), Some(0));
+        assert_eq!(sel.selected_len(), 1);
+    }
+
+    #[test]
+    fn typed_letters_find_accented_names() {
+        for (name, typed) in [
+            ("Álbum", "al"),
+            ("Álbum", "ál"),
+            ("A\u{301}lbum", "al"),
+            ("A\u{301}lbum", "ál"),
+            ("A\u{301}lbum", "a\u{301}l"),
+            ("Ñandú", "nandu"),
+            ("Œuvre", "o"),
+            ("Œuvre", "oeu"),
+            ("İstanbul", "is"),
+        ] {
+            assert!(starts_with_typed(name, typed), "{typed} finds {name}");
+        }
+        for (name, typed) in [
+            ("Nota", "ñ"),
+            ("Album", "á"),
+            ("Œuvre", "ou"),
+            ("a", "ab"),
+            ("Libro", "a"),
+        ] {
+            assert!(!starts_with_typed(name, typed), "{typed} skips {name}");
+        }
     }
 
     #[test]

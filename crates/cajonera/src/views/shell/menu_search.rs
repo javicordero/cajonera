@@ -419,7 +419,7 @@ pub(super) fn words(query: &str) -> Vec<Vec<char>> {
 }
 
 /// The unaccented form of a lowercase Latin letter; two letters for a ligature.
-fn base_letters(ch: char) -> (char, Option<char>) {
+pub(crate) fn base_letters(ch: char) -> (char, Option<char>) {
     let base = match ch {
         'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' => 'a',
         'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
