@@ -41,6 +41,8 @@
 //!   of the status bar open; `tag-panel-create` after typing the name of a new tag;
 //!   `tag-names`, `tag-names-list` and `tag-names-icons` with the names of the tags shown
 //!   on the files, and `preferences-tags` the Tags page of Settings;
+//! - `sidebar-devices` the `files` scene with five disks in the sidebar, one of them
+//!   with an eject button;
 //! - `toolbar-editor` (and `-light`) the editor of that bar, inside the main window;
 //! - `command-palette` (and `-light`) the `files` scene with the command palette open and
 //!   three recent actions; `command-palette-search` after typing "sort";
@@ -138,6 +140,7 @@ pub const ALL: &[Scene] = &[
     ("bookmarks-list", bookmarks_list),
     ("bookmarks-dialog", bookmarks_dialog),
     ("custom-sidebar", custom_sidebar),
+    ("sidebar-devices", sidebar_devices),
     ("custom-sidebar-dialog", custom_sidebar_dialog),
     ("custom-sidebar-dialog-light", custom_sidebar_dialog_light),
     ("folder-highlights", folder_highlights),
@@ -2013,6 +2016,36 @@ fn custom_sidebar_with(state: &mut AppState, appearance: Appearance, open_dialog
             color: None,
         });
     }
+}
+
+/// Disks with sizes of different widths, one of them with an eject button.
+fn sidebar_devices(state: &mut AppState) {
+    use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
+
+    files_with(state, Appearance::Dark);
+    let disk = |label: &str, free: u64, used: f32, ejectable: bool| SidebarRowView {
+        id: format!("/media/{label}"),
+        label: label.into(),
+        glyph: SidebarGlyph::Drive,
+        detail: Some(crate::i18n::size(free)),
+        capacity_ratio: Some(used),
+        ejectable,
+        ..SidebarRowView::default()
+    };
+    let sections = &mut state.shell.sidebar.sections;
+    sections.retain(|section| section.id != "devices");
+    sections.push(SidebarSectionView {
+        id: "devices".into(),
+        title: crate::i18n::t("nav.sidebar.devices"),
+        rows: vec![
+            disk("System", 46_064_000_000, 0.7, false),
+            disk("Boot", 800_902_000, 0.25, false),
+            disk("Home", 14_496_000_000, 0.92, false),
+            disk("Games", 168 << 30, 0.7, false),
+            disk("Backup", 1_539_316_000_000, 0.22, true),
+        ],
+        ..SidebarSectionView::default()
+    });
 }
 
 fn custom_sidebar(state: &mut AppState) {

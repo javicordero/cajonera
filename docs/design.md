@@ -366,7 +366,7 @@ From bottom to top: window content → sidebar peek overlay → menus and popove
 - Container: width from the table, padding 8px, background `color.surface`, right border 1px `color.border.subtle`.
 - Section header: 24px, padding 0 8px, margin-top 8px, uppercase 11/14 600, letter-spacing 0.4px, `text.muted`; chevron 10px on hover; sections collapsible (state persisted).
 - Row: height 28px (density), padding 0 8px, radius 6px, gap 8px, icon 16px, label 13/18.
-- Row trailing slot: 16px (eject button for devices on hover, no counts).
+- Row trailing slot: 16px eject button in the right padding of the row, so it never moves the capacity bar or the size. Sizes are right-aligned in a column as wide as the widest one in the section.
 - Row gap: 1px; section gap: 8px.
 - Bookmark drag-over: row shows `color.accent.muted` background + 1px `color.accent` inner border.
 - Favorites is the first section and is always present, even when empty (a muted hint row keeps it discoverable as a drop target; its highlight on file-drag hover is the same accent-muted fill). Favorite rows show the full path as a tooltip and a context menu (Open, Change/Reset icon, Remove from Favorites, Properties). Network rows appear in a separate section when available, offer visibility and icon overrides, and never offer block-device actions. Device rows carry the same icon entries plus Unmount/Eject (with confirmation) and Properties; the eject glyph asks for the same confirmation. A custom icon replaces the row's 16px glyph with its raster image (fitted, same slot); the tinted glyph remains the fallback. There is no fixed Places section: Home/Desktop/etc. appear only when pinned.

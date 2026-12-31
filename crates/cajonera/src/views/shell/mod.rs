@@ -4860,6 +4860,58 @@ mod tests {
     }
 
     #[test]
+    fn device_bars_and_sizes_line_up_whatever_the_size_and_the_eject_button() {
+        use sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
+        on_big_stack(|| {
+            let tree = TempTree::new("sidebar-device-columns");
+            let mut state = drag_state(tree.path(), Vec::new());
+            let sizes = ["42.9 GiB", "763.8 MiB", "168 GiB", "1.4 TiB"];
+            state.shell.sidebar = discover_sidebar();
+            state.shell.sidebar.sections = vec![SidebarSectionView {
+                id: "devices".into(),
+                title: "Devices".into(),
+                rows: sizes
+                    .iter()
+                    .map(|size| SidebarRowView {
+                        id: (*size).into(),
+                        label: "disk".into(),
+                        glyph: SidebarGlyph::Drive,
+                        detail: Some((*size).into()),
+                        capacity_ratio: Some(0.5),
+                        ejectable: *size == "1.4 TiB",
+                        ..SidebarRowView::default()
+                    })
+                    .collect(),
+                ..SidebarSectionView::default()
+            }];
+            let rt = runtime_with(state);
+            let elements = rt.elements();
+            let rect = |key: String| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key.as_str()))
+                    .unwrap_or_else(|| panic!("{key} is mounted"))
+                    .target
+            };
+            let columns = |size: &str| {
+                let bar = rect(format!("sidebar/row/{size}/bar"));
+                let detail = rect(format!("sidebar/row/{size}/detail"));
+                (bar[0], bar[2], detail[0], detail[2])
+            };
+            let first = columns(sizes[0]);
+            for size in sizes {
+                assert_eq!(columns(size), first, "{size}");
+            }
+            let detail = rect("sidebar/row/1.4 TiB/detail".into());
+            let eject = rect("sidebar/row/1.4 TiB/eject".into());
+            assert!(
+                detail[0] + detail[2] <= eject[0],
+                "the size {detail:?} runs under the eject button {eject:?}"
+            );
+        });
+    }
+
+    #[test]
     fn multipane_presets_alt_shortcuts_and_saved_layouts_popover() {
         on_big_stack(|| {
             let tree = TempTree::new("multipane-ui");

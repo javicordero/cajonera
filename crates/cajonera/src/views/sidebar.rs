@@ -521,6 +521,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                         density,
                         m.show_device_bars,
                         row_h,
+                        TrailingColumns::default(),
                     )
                     .on_drag_payload(|_: &AppState| {
                         Some(rune::DragPayload::new(sidebar_sections::SectionDrag(
@@ -560,6 +561,7 @@ pub fn sidebar(s: &AppState, m: &SidebarView, appearance: theme::Appearance) -> 
                         density,
                         m.show_device_bars,
                         row_h,
+                        TrailingColumns::default(),
                     )
                     .on_drag_payload(|_: &AppState| {
                         Some(rune::DragPayload::new(sidebar_sections::SectionDrag(
@@ -1167,6 +1169,7 @@ fn section(
     }
 
     if !sec.collapsed {
+        let trailing = TrailingColumns::of(&sec.rows, row_h);
         let render = |r: &SidebarRowView| {
             row_view(
                 s,
@@ -1177,6 +1180,7 @@ fn section(
                 density,
                 show_device_bars,
                 row_h,
+                trailing,
             )
         };
         group = group.children(sec.rows.iter().map(render));
@@ -1227,6 +1231,34 @@ fn section(
     group
 }
 
+/// Side of the eject button, and its distance from the right edge of the row.
+const EJECT_SIZE: f32 = 16.0;
+const EJECT_INSET: f32 = 2.0;
+
+/// Measures shared by the rows of a section, so their bars and sizes form columns.
+#[derive(Clone, Copy, Default)]
+struct TrailingColumns {
+    /// Width of the widest size next to a capacity bar.
+    detail_w: f32,
+    /// Some row has an eject button, which sits in the right padding of the row.
+    eject: bool,
+}
+
+impl TrailingColumns {
+    fn of(rows: &[SidebarRowView], row_h: f32) -> Self {
+        let style = TYPE_MICRO.fit(row_h).rune();
+        Self {
+            detail_w: rows
+                .iter()
+                .filter(|r| r.capacity_ratio.is_some())
+                .filter_map(|r| r.detail.as_deref())
+                .map(|detail| rune::text::measure(detail, &[], style, None).0.ceil())
+                .fold(0.0, f32::max),
+            eject: rows.iter().any(|r| r.ejectable),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn row_view(
     s: &AppState,
@@ -1237,6 +1269,7 @@ fn row_view(
     density: SidebarDensity,
     show_device_bars: bool,
     row_h: f32,
+    trailing: TrailingColumns,
 ) -> El {
     let icon_px = super::sizing::px(super::sizing::SideIcon, 16.).min(row_h);
     let icons_only = density == SidebarDensity::IconsOnly;
@@ -1285,11 +1318,18 @@ fn row_view(
         metrics::SIDEBAR_PADDING + 8.0
     };
     let inset = super::sizing::px(super::sizing::Side, 32.) / 32. * inset;
+    let inset = inset.min(22.);
+    let inset_right = if trailing.eject && !icons_only {
+        inset.max(EJECT_SIZE + EJECT_INSET * 2.0)
+    } else {
+        inset
+    };
     let mut line = row()
         .key(row_key.clone())
         .instant_changes()
         .h(row_h)
-        .px(inset.min(22.))
+        .pl(inset)
+        .pr(inset_right)
         .gap(if icons_only {
             0.0
         } else {
@@ -1467,6 +1507,7 @@ fn row_view(
             };
             line = line.child(
                 row()
+                    .key(format!("{row_key}/bar"))
                     .w(40.0)
                     .h(4.0)
                     .radius(2.0)
@@ -1481,11 +1522,16 @@ fn row_view(
             );
         }
         if let Some(detail) = &r.detail {
-            line = line.child(txt(
-                detail.clone(),
-                TYPE_MICRO.fit(row_h),
-                p.text_muted.ink(),
-            ));
+            let detail = txt(detail.clone(), TYPE_MICRO.fit(row_h), p.text_muted.ink());
+            line = line.child(if r.capacity_ratio.is_some() {
+                row()
+                    .key(format!("{row_key}/detail"))
+                    .w(trailing.detail_w)
+                    .justify_end()
+                    .child(detail)
+            } else {
+                detail
+            });
         }
         if r.ejectable {
             let eject_id = r.id.clone();
@@ -1499,7 +1545,14 @@ fn row_view(
             };
             line = line.child(
                 row()
-                    .size(16.0, 16.0)
+                    .key(format!("{row_key}/eject"))
+                    .pin(
+                        None,
+                        Some((row_h - EJECT_SIZE) / 2.0),
+                        Some(EJECT_INSET),
+                        None,
+                    )
+                    .size(EJECT_SIZE, EJECT_SIZE)
                     .center()
                     .radius(theme::RADIUS_XS)
                     .role("button")
