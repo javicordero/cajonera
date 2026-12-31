@@ -1173,7 +1173,7 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 | Settings | Ctrl+, |
 | Close overlay / clear | Esc |
 
-Type-ahead: typing letters selects the next entry starting with the prefix (1 s buffer); repeating the same prefix cycles matches. Type-ahead never opens files.
+Type-ahead: typing letters selects the next entry starting with the prefix (1 s buffer); repeating the same letter cycles its matches, unless a name starts with that letter repeated ("11" finds `11.txt`). A plain letter also finds its accented forms; an accented letter finds only itself. Type-ahead never opens files.
 
 ## 7.3 Focus
 
@@ -1181,6 +1181,7 @@ Type-ahead: typing letters selects the next entry starting with the prefix (1 s 
 - A region shows its focus ring only for keyboard input. The file area keeps a "focused row" (1px inset ring) even when the window loses focus, drawn in `selection.inactive` tones.
 - Dialogs trap focus and return it to the trigger on close.
 - Hover never steals focus.
+- Clicking a folder in the sidebar or the path bar moves focus to its listing, so typing and the arrows act there. Opening it with the keyboard leaves focus where it was.
 
 ## 7.4 Opening and renaming
 

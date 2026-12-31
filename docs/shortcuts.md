@@ -143,7 +143,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Move focus without selecting | `Ctrl+↑/↓/←/→` | — | — | fixed | Focus outline moves; selection is unchanged. |
 | Page up / down | `PageUp` / `PageDown` | — | `Ctrl+U` / `Ctrl+D` | fixed | The Vim preset will resolve conflicts with v1 globals when it is specified. |
 | First / last item | `Home` / `End` | `Ctrl+Home` / `Ctrl+End` | `gg` / `G` | fixed | |
-| Type-ahead jump | any printable key | — | — | fixed | Selects the next item starting with the typed prefix (1 s window). |
+| Type-ahead jump | any printable key | — | — | fixed | Selects the next item starting with the typed prefix (1 s window). Repeating a letter goes through its matches; a plain letter also finds accented names. |
 | Larger icons or photos | `Ctrl+=` | `Ctrl++`, `Ctrl+wheel ↑` | `+` | v1 | Icons and Photos views. |
 | Smaller icons or photos | `Ctrl+-` | `Ctrl+wheel ↓` | `-` | v1 | Icons and Photos views. |
 | Zoom Quick Look | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | `Ctrl+wheel` | — | v1 | While Quick Look is open, instead of the icons. |
