@@ -265,6 +265,7 @@ Paste, new file, new folder and terminal need a folder: on the home page their s
 | Middle click | file | Open with the default app. |
 | Middle click | tab | Close the tab. |
 | Middle click | sidebar place / favorite / device | Open in a new tab. |
+| Middle click | path bar segment, also in its `…` menu | Open in a new tab of the same panel. |
 | `Ctrl`+click | sidebar place / favorite / device | Open in a new tab. |
 | Right click | entry | Context menu (selects the item first if not selected). |
 | Right click | empty area | Background context menu (New folder/file, Paste, Select all, Open terminal…, Properties of folder, Set default view). |
