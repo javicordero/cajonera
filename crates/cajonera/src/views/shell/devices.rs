@@ -197,7 +197,8 @@ pub(crate) fn poll_blocking_job(s: &mut AppState) -> bool {
 pub(crate) fn run_unmounts(s: &mut AppState, targets: Vec<PathBuf>) {
     start_blocking_job(s, BlockingKind::MountAction, move || {
         for mount in &targets {
-            cajonera_core::mounts::unmount(mount).map_err(|e| e.to_string())?;
+            cajonera_core::mounts::unmount(mount)
+                .map_err(|error| super::in_use::disk_error(Some(mount), &error))?;
         }
         Ok(())
     });
@@ -272,10 +273,17 @@ pub(super) fn open_with_entry(
 /// Eject targets on a worker. Confirm dispatch and the row button call this
 /// through [`request_eject`] confirmation first.
 pub(crate) fn run_ejects(s: &mut AppState, targets: Vec<PathBuf>) {
+    let mounted: Vec<(PathBuf, PathBuf)> = s
+        .volumes
+        .iter()
+        .filter_map(|volume| Some((volume.source.clone()?, volume.mount_point.clone())))
+        .collect();
     start_blocking_job(s, BlockingKind::MountAction, move || {
         for source in &targets {
-            cajonera_core::mounts::eject(&source.display().to_string())
-                .map_err(|e| e.to_string())?;
+            cajonera_core::mounts::eject(&source.display().to_string()).map_err(|error| {
+                let mount = mounted.iter().find(|(device, _)| device == source);
+                super::in_use::disk_error(mount.map(|(_, mount)| mount.as_path()), &error)
+            })?;
         }
         Ok(())
     });

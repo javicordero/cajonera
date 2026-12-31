@@ -19,7 +19,7 @@ use crate::state::{
     AppState, SAVER_DEBOUNCE, SessionSaver, Startup, ThumbCacheUi, sort_from_config,
 };
 use crate::views::files::{FilesAction, FilesHost};
-use crate::views::shell::PaneLoadState;
+use crate::views::shell::{PaneLoadState, in_use};
 use crate::views::sidebar::{CapacityHint, SidebarGlyph, SidebarRowView, SidebarSectionView};
 use crate::views::status::OpProgressView;
 
@@ -77,6 +77,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(std::time::Duration::from_millis(120));
     }
     changed |= crate::views::shell::devices::poll_blocking_job(state);
+    changed |= in_use::poll(state);
     changed |= crate::views::shell::devices::poll_open_with(state, tx);
     changed |= crate::views::shell::menu_search::poll_apps(state);
     changed |= crate::views::shell::kdeconnect::poll(state, tx);
@@ -898,10 +899,8 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             {
                 state.conflict_batch = None;
             }
-            let label = state
-                .ops
-                .get(&outcome.id.0)
-                .copied()
+            let op_kind = state.ops.get(&outcome.id.0).copied();
+            let label = op_kind
                 .map(AppState::op_label)
                 .unwrap_or_else(|| i18n::t("app.name"));
             let original_request = state.op_requests.remove(&outcome.id.0);
@@ -938,20 +937,15 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 } else {
                     None
                 };
-                let errors = outcome
-                    .errors
-                    .iter()
-                    .map(|error| crate::views::shell::OpErrorEntry {
-                        path: error.path.clone(),
-                        message: error.error.to_string(),
-                    })
-                    .collect();
+                let mut errors = in_use::entries(&outcome.errors);
+                let lookup = in_use::look_up(state, op_kind, &outcome.errors, &mut errors);
                 state.shell.overlays.op_error_summary = Some(crate::views::shell::OpErrorSummary {
                     operation: label.clone(),
                     completed: outcome.files_done,
                     errors,
                     retry_requests,
                     admin_plan,
+                    lookup,
                 });
             }
             if !quiet {
@@ -991,7 +985,10 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     let (name, detail) = outcome
                         .errors
                         .first()
-                        .map(|error| (error.path.display().to_string(), error.error.to_string()))
+                        .map(|error| {
+                            let name = error.path.display().to_string();
+                            (name, in_use::error_text(&error.error))
+                        })
                         .unwrap_or_else(|| (String::new(), i18n::t("ops.error.unknown")));
                     format!(
                         "{}: {detail}",
@@ -1054,14 +1051,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                                 ],
                             ),
                         );
-                        let errors = outcome
-                            .errors
-                            .iter()
-                            .map(|error| crate::views::shell::OpErrorEntry {
-                                path: error.path.clone(),
-                                message: error.error.to_string(),
-                            })
-                            .collect();
+                        let errors = in_use::entries(&outcome.errors);
                         state.shell.overlays.op_error_summary =
                             Some(crate::views::shell::OpErrorSummary {
                                 operation: label,
@@ -1069,6 +1059,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                                 errors,
                                 retry_requests: Vec::new(),
                                 admin_plan: None,
+                                lookup: None,
                             });
                     }
                 }
@@ -3157,5 +3148,109 @@ mod tests {
         assert_eq!(summary.retry_requests.len(), 1);
         #[cfg(not(target_os = "linux"))]
         assert!(summary.admin_plan.is_none());
+    }
+
+    #[cfg(windows)]
+    const HOLD: &str = "CAJONERA_UI_TEST_HOLD";
+
+    /// Not a test of its own: the next one starts this program again to be the other process.
+    #[cfg(windows)]
+    #[test]
+    fn hold_a_file_for_the_summary_test() {
+        use std::io::Read;
+        use std::os::windows::fs::OpenOptionsExt;
+        let Some(path) = std::env::var_os(HOLD) else {
+            return;
+        };
+        let _file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap();
+        println!("\nholding");
+        let _ = std::io::stdin().read(&mut [0]);
+    }
+
+    /// A real move against a file that another process has open: the summary names the
+    /// program, and what its Retry button runs finishes the move.
+    #[cfg(windows)]
+    #[test]
+    fn the_summary_names_the_program_and_retry_moves_what_is_left() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (locked, free) = (dir.path().join("locked.txt"), dir.path().join("free.txt"));
+        let there = dir.path().join("there");
+        std::fs::write(&locked, "locked").unwrap();
+        std::fs::write(&free, "free").unwrap();
+        std::fs::create_dir(&there).unwrap();
+        let mut other = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("poll::tests::hold_a_file_for_the_summary_test")
+            .env(HOLD, &locked)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(other.stdout.take().unwrap()).lines();
+        let ready = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .any(|line| line == "holding");
+        assert!(ready);
+
+        let perform = |request: cajonera_core::FsOpRequest| {
+            let mut resolver = cajonera_core::fsops::ScriptedResolver::new([]);
+            let mut progress = |_: cajonera_core::OpProgress| {};
+            let mut ctx = cajonera_core::fsops::OpContext::new(
+                cajonera_core::OpId(80),
+                Default::default(),
+                &mut resolver,
+                &mut progress,
+            );
+            cajonera_core::fsops::run(request, &mut ctx)
+        };
+        let request = cajonera_core::FsOpRequest {
+            sources: vec![locked.clone(), free.clone()],
+            destination: cajonera_core::Destination::IntoDir(there.clone()),
+            kind: cajonera_core::OpKind::Move,
+            options: Default::default(),
+        };
+        let mut state = AppState::default();
+        state.ops.insert(80, request.kind);
+        state.op_requests.insert(80, request.clone());
+        let outcome = perform(request);
+        assert!(there.join("free.txt").exists());
+        apply_event(&mut state, UiEvent::OpFinished(outcome));
+
+        let entry = |state: &AppState| {
+            let summary = state.shell.overlays.op_error_summary.as_ref().unwrap();
+            assert_eq!(summary.errors.len(), 1);
+            summary.errors[0].clone()
+        };
+        let waiting = entry(&state);
+        assert_eq!(waiting.message, i18n::t("ops.error.locked"));
+        assert_eq!(waiting.note, Some(i18n::t("ops.in_use.searching")));
+        let started = std::time::Instant::now();
+        while !in_use::poll(&mut state) {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let answered = entry(&state);
+        assert_eq!(answered.path, locked);
+        assert!(answered.message.starts_with("cajonera"), "{answered:?}");
+        assert!(answered.message.ends_with(" is using it"), "{answered:?}");
+        assert_eq!(answered.note, None);
+
+        drop(other.stdin.take());
+        other.wait().unwrap();
+        let summary = state.shell.overlays.op_error_summary.take().unwrap();
+        assert_eq!(summary.retry_requests.len(), 1);
+        for request in summary.retry_requests {
+            assert_eq!(request.sources, std::slice::from_ref(&locked));
+            assert!(perform(request).errors.is_empty());
+        }
+        assert!(!locked.exists() && there.join("locked.txt").exists());
     }
 }

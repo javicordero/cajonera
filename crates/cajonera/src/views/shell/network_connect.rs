@@ -918,6 +918,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         }
     }
 
+    let look = super::tags::settings_look(appearance);
     let submit = move |st: &mut AppState| {
         if connecting {
             cancel_connect(st);
@@ -925,54 +926,22 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             start_connect(st);
         }
     };
-    let primary_btn = row()
+    let primary_label = if connecting {
+        t("network.connect.cancel")
+    } else if !is_webdav && SmbServer::parse(&dialog.address.text).is_some() {
+        t("network.connect.browse")
+    } else {
+        t("network.connect.connect")
+    };
+    let primary_btn = look
+        .button(&primary_label, !connecting)
         .key("net-connect/submit")
-        .focusable(true)
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .h(30.0)
-        .px(14.0)
-        .center()
-        .radius(theme::RADIUS_SM)
-        .fill(if connecting {
-            p.surface_hover.ink()
-        } else {
-            p.accent.ink()
-        })
-        .on_press(submit)
-        .on_key(move |st: &mut AppState, ev: &rune::KeyEvent, _: &mut Tx| {
-            if ev.key == rune::Key::Enter {
-                submit(st);
-                true
-            } else {
-                false
-            }
-        })
-        .child(txt(
-            if connecting {
-                t("network.connect.cancel")
-            } else if !is_webdav && SmbServer::parse(&dialog.address.text).is_some() {
-                t("network.connect.browse")
-            } else {
-                t("network.connect.connect")
-            },
-            TYPE_BODY_MEDIUM,
-            p.text_primary.ink(),
-        ));
+        .on_press(submit);
 
-    let close_btn = row()
+    let close_btn = look
+        .button(&t("network.connect.close"), false)
         .key("net-connect/close")
-        .h(30.0)
-        .px(14.0)
-        .center()
-        .radius(theme::RADIUS_SM)
-        .fill(p.surface.ink())
-        .border(1.0, p.border.ink())
-        .on_press(|st: &mut AppState| close(st))
-        .child(txt(
-            t("network.connect.close"),
-            TYPE_BODY,
-            p.text_primary.ink(),
-        ));
+        .on_press(|st: &mut AppState| close(st));
 
     card = card.child(
         row()
@@ -987,30 +956,21 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         card = card.child(hairline(p.border.ink()).key("net-connect/discovery-sep"));
 
         let discovering = dialog.discovering;
-        let discover_btn = row()
+        let discover_label = if discovering {
+            t("network.connect.cancel")
+        } else {
+            t("network.connect.discover")
+        };
+        let discover_btn = look
+            .button(&discover_label, false)
             .key("net-connect/discover")
-            .h(24.0)
-            .px(10.0)
-            .center()
-            .radius(theme::RADIUS_SM)
-            .fill(p.surface.ink())
-            .border(1.0, p.border.ink())
             .on_press(move |st: &mut AppState| {
                 if discovering {
                     cancel_discovery(st);
                 } else {
                     start_discovery(st);
                 }
-            })
-            .child(txt(
-                if discovering {
-                    t("network.connect.cancel")
-                } else {
-                    t("network.connect.discover")
-                },
-                TYPE_CAPTION,
-                p.text_primary.ink(),
-            ));
+            });
 
         let mut disc_col = col().key("net-connect/discovery").w_full().gap(6.0).child(
             row()

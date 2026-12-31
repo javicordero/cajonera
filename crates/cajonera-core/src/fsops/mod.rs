@@ -326,6 +326,8 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     let mut skip_execution = false;
     if matches!(kind, OpKind::Copy | OpKind::Move)
         && plan.options.conflict == ConflictPolicy::Ask
+        // Its copies are at the target on purpose.
+        && !plan.options.finish_move
         && !job.cancel.is_cancelled()
     {
         let batch = prescan_conflicts(id, kind, &plan.pairs, &job.cancel);
@@ -852,11 +854,11 @@ pub(crate) fn map_io(path: &Path, error: io::Error) -> FsError {
                     path: path.to_path_buf(),
                 };
             } // ERROR_FILENAME_EXCED_RANGE
-            Some(32) | Some(33) => {
+            Some(32) | Some(33) | Some(1224) => {
                 return FsError::Busy {
                     path: path.to_path_buf(),
                 };
-            } // sharing/lock violation
+            } // sharing/lock violation, ERROR_USER_MAPPED_FILE
             _ => {}
         }
     }
@@ -867,6 +869,19 @@ pub(crate) fn map_io(path: &Path, error: io::Error) -> FsError {
     }
 }
 
+/// The system error behind a failure of the Windows shell, for those about access.
+#[cfg(windows)]
+fn shell_code(code: i32) -> Option<io::Error> {
+    let code = match code as u32 {
+        // COPYENGINE_E_ACCESS_DENIED_SRC, ERROR_ACCESS_DENIED
+        0x8027_0021 | 0x8007_0005 => 5,
+        // COPYENGINE_E_SHARING_VIOLATION_SRC, ERROR_SHARING_VIOLATION
+        0x8027_0027 | 0x8007_0020 => 32,
+        _ => return None,
+    };
+    Some(io::Error::from_raw_os_error(code))
+}
+
 pub(crate) fn trash_error_to_fs(path: PathBuf, error: ::trash::Error) -> FsError {
     match &error {
         ::trash::Error::CouldNotAccess { .. } => FsError::PermissionDenied { path },
@@ -874,6 +889,11 @@ pub(crate) fn trash_error_to_fs(path: PathBuf, error: ::trash::Error) -> FsError
         ::trash::Error::FileSystem { source, .. } => {
             map_io(&path, io::Error::new(source.kind(), source.to_string()))
         }
+        #[cfg(windows)]
+        ::trash::Error::Os { code, .. } if shell_code(*code).is_some() => map_io(
+            &path,
+            shell_code(*code).unwrap_or_else(|| io::ErrorKind::Other.into()),
+        ),
         _ => FsError::Io {
             path,
             source: io::Error::other(format!("trash is not available: {error}")),

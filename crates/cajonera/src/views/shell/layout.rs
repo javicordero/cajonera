@@ -1823,13 +1823,29 @@ pub(super) fn error_state(pane: &PaneView, appearance: theme::Appearance) -> El 
         )
 }
 
-pub(super) fn danger_style(button: El, appearance: theme::Appearance) -> El {
+pub(super) fn danger_text_button(
+    label: String,
+    appearance: theme::Appearance,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
     let p = appearance.palette();
-    button
+    let look = super::tags::settings_look(appearance);
+    rune_settings::button_surface()
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, p.danger.ink())
+        .cursor(rune::Cursor::Pointer)
         .fill(p.danger.ink())
         .hover_fill(p.danger.mix(p.text_primary, 0.10).ink())
         .press_fill(p.danger.mix(p.text_primary, 0.16).ink())
-        .focus_ring(2.0, 1.0, p.danger.ink())
+        .on_press(on_press)
+        .child(
+            rune::text(label)
+                .font(rune::tok::TextStyle::new(13.0, 600.0).family(look.family))
+                .color(p.text_on_accent.ink()),
+        )
 }
 
 pub(super) fn text_button(
@@ -1838,41 +1854,9 @@ pub(super) fn text_button(
     accent: bool,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let p = appearance.palette();
-    let (bg, fg) = if accent {
-        (p.accent, p.text_on_accent)
-    } else {
-        (p.surface_active, p.text_primary)
-    };
-    row()
-        .h(28.0)
-        .px(12.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .role("button")
-        .cursor(rune::Cursor::Pointer)
-        .label(label.clone())
-        .fill(bg.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .hover_fill(
-            if accent {
-                p.accent_hover
-            } else {
-                p.surface_hover
-            }
-            .ink(),
-        )
-        .press_fill(
-            if accent {
-                p.accent_active
-            } else {
-                p.surface_active
-            }
-            .ink(),
-        )
+    super::tags::settings_look(appearance)
+        .button(&label, accent)
         .on_press(on_press)
-        .child(txt(label, TYPE_BODY_MEDIUM, fg.ink()))
 }
 
 pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearance) -> El {

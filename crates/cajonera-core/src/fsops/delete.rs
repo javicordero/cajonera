@@ -1,6 +1,7 @@
 //! Permanent delete: recursive, cancellable, never follows symlinks.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use super::{FlowError, Job, PlanPair, map_io};
@@ -61,8 +62,13 @@ impl Job<'_> {
                         self.set_current(path);
                         self.emit(false);
                     }
-                    for (err_path, err) in res.errors {
-                        self.record(map_io(&err_path, err));
+                    // Files first: they explain why their folders are left.
+                    let (folders, files): (Vec<_>, Vec<_>) =
+                        res.errors.into_iter().partition(|(_, err)| not_empty(err));
+                    for (err_path, err) in files.into_iter().chain(folders) {
+                        if !(not_empty(&err) && self.failed_inside(&err_path)) {
+                            self.record(map_io(&err_path, err));
+                        }
                     }
                     if res.cancelled {
                         return Err(FlowError::Cancel);
@@ -91,7 +97,10 @@ impl Job<'_> {
                 }
             }
             clear_readonly(path);
-            fs::remove_dir(path).map_err(|error| FlowError::Io(map_io(path, error)))?;
+            match fs::remove_dir(path) {
+                Err(error) if not_empty(&error) && self.failed_inside(path) => return Ok(()),
+                removed => removed.map_err(|error| FlowError::Io(map_io(path, error)))?,
+            }
         } else {
             super::remove_file_force(path).map_err(|error| FlowError::Io(map_io(path, error)))?;
         }
@@ -108,6 +117,17 @@ impl Job<'_> {
         self.emit(false);
         Ok(())
     }
+
+    /// Whether something inside `folder` already has an error of its own.
+    fn failed_inside(&self, folder: &Path) -> bool {
+        self.errors
+            .iter()
+            .any(|error| error.path != folder && error.path.starts_with(folder))
+    }
+}
+
+fn not_empty(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::DirectoryNotEmpty
 }
 
 /// Read-only attributes block deletion on Windows; clear them best effort.

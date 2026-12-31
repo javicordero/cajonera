@@ -58,6 +58,7 @@ cajonera/                                  # repo root (workspace)
 │   │       ├── fs/                        # cancel, entry, listing, metadata, sort, stats
 │   │       ├── archive/                   # list, extract, compress, decode, rar, zip_write, chunks, pool, safety, time, bsdtar, tests
 │   │       ├── fsops/                     # copy, move_op, trash, delete, rename, create, conflict, progress, pace, journal, validate, tests
+│   │       ├── in_use/                    # windows, linux (which programs keep an entry open)
 │   │       ├── nav/                       # history, path
 │   │       ├── session/                   # workspace, snapshot, restore, store
 │   │       ├── search/                    # filter, matcher, walk (+ tests)
@@ -111,7 +112,7 @@ cajonera/                                  # repo root (workspace)
 
 - **`cajonera-core` has no Rune, GPU or window dependency.** Its tests (`cargo test -p cajonera-core`) run on any machine, including this Windows host and WSL2, which is where the filesystem, conflict, cancellation, search, config and thumbnail bugs live.
 - **`cajonera` is the Rune shell.** It owns `AppState`, views, theme and key handling, and links `rune` (plus the vendored `vendor/rune-settings` and `vendor/rune-updater` crates). UI behavior is tested with Rune's headless runtime (`Runtime::new`, `rt.frame`, `rt.pointer_down/up`, `rt.find`, `rt.accessibility_json`).
-- **`cajonera-winshare` isolates Windows shell bridges.** Windows-only COM/WinRT integrations (Share UI, shell thumbnails) live in this separate workspace crate so they stay out of `cajonera-core` and Linux builds. General OS-specific platform helpers still live in `cajonera-core/src/platform/` behind `cfg` modules.
+- **`cajonera-winshare` isolates Windows shell bridges.** Windows-only COM/WinRT integrations (Share UI, shell thumbnails) and the calls that tell which processes have a file open live in this separate workspace crate so they stay out of `cajonera-core` and Linux builds. General OS-specific platform helpers still live in `cajonera-core/src/platform/` behind `cfg` modules.
 - **`cajonera-mmap` isolates memory maps.** The core forbids `unsafe`, and mapping a file is only sound while nobody changes it. This crate opens files that writers cannot open (Windows share mode) or that nobody has permission to write (Unix), and refuses the rest.
 - **Dependency direction is one-way:** `cajonera` → `cajonera-core` → `cajonera-mmap` (and on Windows, `cajonera` → `cajonera-winshare`). Core never imports Rune, and UI code never performs raw filesystem IO (except reading assets it owns).
 
@@ -174,6 +175,7 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `core` | `CoreHandle`, `Wake` trait, startup/shutdown, command dispatcher, worker registry | Thread lifecycle, channels, per-pane cancellation registry | No UI types |
 | `fs` | Directory listing, metadata fill, sort, hidden/filter rules, directory stats | Streaming `read_dir`, parallel `stat`, pure sort functions | No copy/move |
 | `fsops` | Copy, move, duplicate, trash, restore, permanent delete, rename, create, conflict policy, progress, cancellation, journal | All destructive and long-running file semantics | No UI; asks the UI through conflict events |
+| `in_use` | Which programs keep a failed entry open: Restart Manager and file queries through `cajonera-winshare` on Windows, `/proc` on Linux | The search, its limits and its cancellation | Never closes a program; not asked unless an operation failed |
 | `archive` | Archive listing, extraction, single-file cache extraction, compression, path safety checks, the ordered worker pool that both directions share, optional `bsdtar` for `.iso` | Everything read from or written to an archive | Never changes an existing archive; conflicts and progress go through `fsops::OpContext` |
 | `nav` | Back/forward/up history semantics, path normalization, breadcrumb segments | Navigation state transitions | No listing |
 | `session` | Tab/pane tree operations, session snapshot (de)serialization, restore validation | Tabs, splits, active pane, window/sidebar geometry | No live directory data |
@@ -617,6 +619,7 @@ Thumbnail host      decode pool 1–3 thr    lazy start; decode/resize/cache; re
 Folder sizes        1 lazy thread/window   one extra scoped thread for later NVMe passes
 Watcher service     notify + debouncer     one service for the visible panes' paths
 Folder views        1 std thread/window    writes `folder-views.json`; joined on quit
+In-use search       short-lived threads  only after a failure: a worker and the search it can abandon
 Volumes             short-lived thread    one per RefreshVolumes (blocking mount snapshot)
 udisks2 listener    dedicated zbus thread (Linux) hotplug signals; mount/unmount/eject calls
 ```

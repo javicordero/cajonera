@@ -3,7 +3,7 @@
 use rune::{El, LiveRegion, Tx, col, el, row, text};
 
 use super::{FilesHost, ListingUi, tr};
-use crate::theme::{Palette, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_HEADING, TYPE_MONO, TYPE_SMALL};
+use crate::theme::{Palette, TYPE_BODY, TYPE_HEADING, TYPE_MONO, TYPE_SMALL};
 use crate::views::{glyph, icons};
 
 /// Which empty message to show.
@@ -310,42 +310,25 @@ fn mono_style() -> rune::tok::TextStyle {
 }
 
 fn button(label: String, primary: bool, p: &Palette) -> El {
-    let (fill, ink, border, hover, press) = if primary {
-        (
-            p.accent,
-            p.text_on_accent,
-            p.accent,
-            p.accent_hover,
-            p.accent_active,
-        )
-    } else {
-        (
-            p.surface,
-            p.text_primary,
-            p.border,
-            p.surface_hover,
-            p.surface_active,
-        )
-    };
-    row()
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .h(30.0)
-        .px(12.0)
-        .radius(crate::theme::RADIUS_MD)
-        .cursor(rune::Cursor::Pointer)
-        .focus_ring(2.0, 1.0, p.focus_ring.to_rune())
-        .center_y()
-        .fill(fill.to_rune())
-        .border(1.0, border.to_rune())
-        .hover_fill(hover.to_rune())
-        .press_fill(press.to_rune())
-        .child(
-            text(label)
-                .font(TYPE_BODY_MEDIUM.rune())
-                .color(ink.to_rune()),
-        )
+    rune_settings::button_face(
+        p.surface_overlay.to_rune(),
+        p.text_primary.to_rune(),
+        primary,
+    )
+    .role("button")
+    .label(label.clone())
+    .focusable(true)
+    .press_on_return()
+    .cursor(rune::Cursor::Pointer)
+    .focus_ring(2.0, 2.0, p.accent.to_rune())
+    .child(
+        text(label)
+            .font(
+                rune::tok::TextStyle::new(13.0, if primary { 600.0 } else { 500.0 })
+                    .family(rune::Family::Sans),
+            )
+            .color(p.text_primary.to_rune()),
+    )
 }
 
 #[cfg(test)]
