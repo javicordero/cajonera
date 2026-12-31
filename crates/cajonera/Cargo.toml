@@ -39,6 +39,9 @@ cajonera-core.workspace = true
 # Containers used by views::files::details (Table + TableState). Same Rune repo and rev.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "36b98c2d02782d209774e35ad6b7cc9a9741c94d", default-features = false, features = ["table"] }
 
+# preview: colours of code
+rune-highlights.workspace = true
+
 # i18n
 rust-i18n.workspace = true
 sys-locale.workspace = true

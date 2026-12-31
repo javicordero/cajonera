@@ -413,6 +413,31 @@ impl Palette {
         self.accent.with_alpha(alpha)
     }
 
+    /// The colour of a run of code, legible on every surface a preview is drawn on.
+    pub fn code(&self, ink: crate::highlight::Ink) -> Color {
+        use crate::highlight::Ink;
+        let color = match ink {
+            Ink::Comment => self.text_muted,
+            Ink::Keyword => self.accent,
+            Ink::Text => self.success,
+            Ink::Number => self.warning,
+            Ink::Name => self.info,
+            Ink::Type => self.info.mix(self.success, 0.5),
+            Ink::Bad => self.danger,
+        };
+        let grounds = [self.surface, self.surface_overlay, self.surface_inset];
+        let selected = self
+            .surface_overlay
+            .mix(self.accent, f32::from(self.text_selection().a) / 255.0);
+        (0..=10)
+            .map(|step| color.mix(self.text_primary, step as f32 / 10.0))
+            .find(|color| {
+                grounds.iter().all(|on| color.contrast_ratio(*on) >= 4.5)
+                    && color.contrast_ratio(selected) >= 3.0
+            })
+            .unwrap_or(self.text_primary)
+    }
+
     /// Large decorative marks can use a brighter tint than small text on light surfaces.
     pub fn icon_accent(&self) -> Color {
         let (h, s, l) = rgb_to_hsl(self.accent);
@@ -934,6 +959,58 @@ mod tests {
                         ratio >= floor,
                         "{name}, accent {accent:?}: {what} is {ratio:.2}, needs {floor}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn code_is_legible_and_its_colours_differ() {
+        use crate::highlight::Ink;
+        const INKS: [Ink; 7] = [
+            Ink::Comment,
+            Ink::Keyword,
+            Ink::Text,
+            Ink::Number,
+            Ink::Name,
+            Ink::Type,
+            Ink::Bad,
+        ];
+        let accents = std::iter::once(None).chain(
+            (0..360)
+                .step_by(15)
+                .map(|hue| Some(hsl_to_rgb(hue as f32, 1.0, 0.5))),
+        );
+        for accent in accents {
+            for (name, base, is_dark) in [
+                ("dark", DARK, true),
+                ("dark_gray", DARK_GRAY, true),
+                ("light", LIGHT, false),
+                ("light_rose", LIGHT_ROSE, false),
+            ] {
+                let custom = ThemeCustom {
+                    accent,
+                    ..ThemeCustom::default()
+                };
+                let p = base.with_custom(custom, is_dark);
+                for ink in INKS {
+                    let color = p.code(ink);
+                    for on in [p.surface, p.surface_overlay, p.surface_inset] {
+                        let ratio = color.contrast_ratio(on);
+                        assert!(ratio >= 4.5, "{name}, {accent:?}: {ink:?} is {ratio:.2}");
+                    }
+                    let selected = p
+                        .surface_overlay
+                        .mix(p.accent, f32::from(p.text_selection().a) / 255.0);
+                    let ratio = color.contrast_ratio(selected);
+                    assert!(
+                        ratio >= 3.0,
+                        "{name}, {accent:?}: selected {ink:?} is {ratio:.2}"
+                    );
+                }
+                if accent.is_none() {
+                    let colors: BTreeSet<_> = INKS.map(|ink| p.code(ink).to_string()).into();
+                    assert_eq!(colors.len(), INKS.len(), "{name}");
                 }
             }
         }

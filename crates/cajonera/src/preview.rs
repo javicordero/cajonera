@@ -1,5 +1,6 @@
 //! One bounded preview read at a time; a new selection cancels and supersedes the previous job.
 use crate::{
+    highlight::{Language, Mark},
     i18n::{t, t_args},
     state::AppState,
     views::files::format_size,
@@ -7,16 +8,22 @@ use crate::{
 use cajonera_core::{
     CancelToken, EntryKind, FileEntry, Generation, ThumbClass,
     preview::{
-        ArchiveListing, FontSampleColors, FontSampleSize, FontSpecimen, MarkdownDoc, PreviewError,
-        RichPreview, RichPreviewKind, RichPreviewOptions, load_rich_preview,
+        ArchiveListing, FontSampleColors, FontSampleSize, FontSpecimen, JsonError, JsonNode,
+        JsonTree, MarkdownDoc, PreviewError, RichPreview, RichPreviewKind, RichPreviewOptions,
+        SourceText, Table, load_rich_preview,
     },
 };
 use std::{
-    io::Read,
+    ops::Range,
     path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
 };
 
-const LIMIT: usize = 8192;
+/// Most text the Columns view shows: it lays it all out at once.
+const COLUMN_TEXT: usize = 8192;
+/// Places a tab takes in the text views.
+pub const TAB: &str = "    ";
 
 /// One rasterized specimen line converted to GPU-ready `rune::Pixels`.
 #[derive(Clone)]
@@ -62,19 +69,326 @@ impl From<FontSpecimen> for RenderedFontSpecimen {
     }
 }
 
+/// Part of a [`TextDoc`] that draws as one line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextRow {
+    pub range: Range<usize>,
+    /// The line of the file, from 1, on the first row of each.
+    pub line: Option<u32>,
+}
+
+/// Text ready to be shown, with its colours.
+#[derive(Default)]
+pub struct TextDoc {
+    source: Option<SourceText>,
+    /// Whether the file goes on past what is shown.
+    pub truncated: bool,
+    /// Code, configuration, logs and the text of data files have line numbers.
+    pub numbered: bool,
+    pub lines: usize,
+    pub marks: Vec<Mark>,
+    /// Where a JSON file fails.
+    pub error: Option<JsonError>,
+    /// The rows for the last width asked for, in characters.
+    rows: parking_lot::Mutex<Option<(usize, Arc<[TextRow]>)>>,
+}
+
+impl TextDoc {
+    pub fn new(source: SourceText, numbered: bool, marks: Vec<Mark>) -> Self {
+        let (shown, truncated) = source.shown();
+        Self {
+            truncated,
+            numbered,
+            lines: shown.lines().count(),
+            marks,
+            source: Some(source),
+            ..Self::default()
+        }
+    }
+
+    /// Text without colours or line numbers.
+    pub fn plain(text: &str) -> Self {
+        let source = SourceText {
+            text: text.into(),
+            truncated: false,
+        };
+        Self::new(source, false, Vec::new())
+    }
+
+    /// Colours the text of `path`. Not for the UI thread.
+    pub fn of_file(path: &Path, source: SourceText, cancel: &CancelToken) -> Self {
+        let shown = source.shown().0;
+        let language = Language::of(path, shown);
+        let marks = language.map(|language| language.marks(shown, cancel));
+        let data = matches!(
+            RichPreviewKind::of(path),
+            Some(RichPreviewKind::Table | RichPreviewKind::Json)
+        );
+        Self::new(
+            source,
+            language.is_some() || data,
+            marks.unwrap_or_default(),
+        )
+    }
+
+    /// What is shown of the file.
+    pub fn text(&self) -> &str {
+        self.source.as_ref().map_or("", |source| source.shown().0)
+    }
+
+    /// The text cut in rows of at most `columns` characters.
+    pub fn rows(&self, columns: usize) -> Arc<[TextRow]> {
+        let mut cached = self.rows.lock();
+        if let Some((width, rows)) = &*cached
+            && *width == columns
+        {
+            return rows.clone();
+        }
+        let rows: Arc<[TextRow]> = wrap(self.text(), columns).into();
+        *cached = Some((columns, rows.clone()));
+        rows
+    }
+
+    /// The colours inside `range`.
+    pub fn marks_in(&self, range: &Range<usize>) -> &[Mark] {
+        let first = self
+            .marks
+            .partition_point(|mark| mark.end as usize <= range.start);
+        let count = self.marks[first..].partition_point(|mark| (mark.start as usize) < range.end);
+        &self.marks[first..first + count]
+    }
+}
+
+/// Parts of `text` that each draw as one line, which keeps every paint operation short even
+/// for minified HTML and long URLs.
+fn wrap(text: &str, columns: usize) -> Vec<TextRow> {
+    let mut rows = Vec::new();
+    let mut next = 0;
+    for (full, number) in text.split_inclusive('\n').zip(1..) {
+        let mut start = next;
+        next += full.len();
+        let line = full.strip_suffix('\n').unwrap_or(full);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let from = start;
+        let mut used = 0;
+        let mut first = Some(number);
+        for (at, ch) in line.char_indices() {
+            let cells = match ch {
+                '\t' => TAB.len(),
+                ch if ch as u32 >= 0x2e80 => 2,
+                _ => 1,
+            };
+            if used + cells > columns && from + at > start {
+                rows.push(TextRow {
+                    range: start..from + at,
+                    line: first.take(),
+                });
+                start = from + at;
+                used = 0;
+            }
+            used += cells;
+        }
+        rows.push(TextRow {
+            range: start..from + line.len(),
+            line: first,
+        });
+    }
+    rows
+}
+
+/// Which values of a JSON tree are open, and the one the keys act on.
+#[derive(Default)]
+pub struct TreeView {
+    nodes: Arc<[JsonNode]>,
+    open: Vec<bool>,
+    /// The values in sight, from top to bottom.
+    rows: Rc<[u32]>,
+    /// A place in `rows`.
+    cursor: Option<usize>,
+}
+
+impl TreeView {
+    fn new(nodes: Arc<[JsonNode]>) -> Self {
+        /// Levels open by themselves as long as the tree stays around this long.
+        const ROWS: usize = 200;
+        let mut levels: Vec<usize> = Vec::new();
+        for node in &*nodes {
+            let depth = usize::from(node.depth);
+            if levels.len() <= depth {
+                levels.resize(depth + 1, 0);
+            }
+            levels[depth] += 1;
+        }
+        let mut rows = 0;
+        let fitting = levels
+            .iter()
+            .take_while(|count| {
+                rows += **count;
+                rows <= ROWS
+            })
+            .count();
+        // The values of the root always show.
+        let depth = fitting.max(2) - 1;
+        let open = nodes
+            .iter()
+            .map(|node| usize::from(node.depth) < depth)
+            .collect();
+        let mut tree = Self {
+            nodes,
+            open,
+            ..Self::default()
+        };
+        tree.lay_out();
+        tree
+    }
+
+    fn lay_out(&mut self) {
+        let mut rows = Vec::new();
+        let mut at = 0;
+        while let Some(node) = self.nodes.get(at) {
+            rows.push(at as u32);
+            at = if self.open[at] {
+                at + 1
+            } else {
+                node.next as usize
+            };
+        }
+        self.rows = rows.into();
+    }
+
+    pub fn rows(&self) -> &Rc<[u32]> {
+        &self.rows
+    }
+
+    pub fn cursor(&self) -> Option<usize> {
+        self.cursor
+    }
+
+    /// Whether the value in a row shows what it holds; `None` when it holds nothing.
+    pub fn is_open(&self, row: usize) -> Option<bool> {
+        let at = *self.rows.get(row)? as usize;
+        (self.nodes[at].children > 0).then_some(self.open[at])
+    }
+
+    /// Opens or closes the value in a row, which becomes the current one.
+    pub fn toggle(&mut self, row: usize) {
+        if row >= self.rows.len() {
+            return;
+        }
+        self.cursor = Some(row);
+        if let Some(open) = self.is_open(row) {
+            self.open[self.rows[row] as usize] = !open;
+            self.lay_out();
+        }
+    }
+
+    /// Moves the current row; false for a key the tree does not use.
+    pub fn key(&mut self, key: &rune::Key) -> bool {
+        use rune::Key;
+        const PAGE: usize = 12;
+        let last = self.rows.len().saturating_sub(1);
+        // The first key shows where the tree is.
+        let at = self.cursor.unwrap_or(0).min(last);
+        let next = match key {
+            Key::Up if self.cursor.is_some() => at.saturating_sub(1),
+            Key::Down if self.cursor.is_some() => at + 1,
+            Key::Up | Key::Down | Key::Home => 0,
+            Key::End => last,
+            Key::PageUp => at.saturating_sub(PAGE),
+            Key::PageDown => at + PAGE,
+            Key::Right => match self.is_open(at) {
+                Some(false) => {
+                    self.toggle(at);
+                    at
+                }
+                Some(true) => at + 1,
+                None => at,
+            },
+            Key::Left if self.is_open(at) == Some(true) => {
+                self.toggle(at);
+                at
+            }
+            Key::Left => {
+                let depth = |row: usize| self.nodes[self.rows[row] as usize].depth;
+                (0..at)
+                    .rev()
+                    .find(|row| depth(*row) < depth(at))
+                    .unwrap_or(at)
+            }
+            _ => return false,
+        };
+        self.cursor = Some(next.min(last));
+        true
+    }
+}
+
 /// Loaded preview payload held in UI state.
 #[derive(Clone)]
 pub enum PreviewContent {
-    Text(String),
+    Text(Arc<TextDoc>),
     Markdown(MarkdownDoc),
     Archive(ArchiveListing),
     Font(RenderedFontSpecimen),
+    /// A table and the text it comes from.
+    Table(Arc<Table>, Arc<TextDoc>),
+    /// JSON values and the text they come from.
+    Json(JsonTree, Arc<TextDoc>),
+}
+
+impl PreviewContent {
+    /// The preview of a file with this text, for scenes and tests.
+    pub(crate) fn of_text(path: &Path, text: &str) -> Option<Self> {
+        let cancel = CancelToken::default();
+        let source = SourceText {
+            text: text.into(),
+            truncated: false,
+        };
+        let outcome = if RichPreviewKind::of(path).is_some() {
+            let rich = cajonera_core::preview::preview_data(path, source, &cancel).ok()?;
+            WorkerOutcome::of(rich, path, &cancel)
+        } else {
+            WorkerOutcome::Text(Some(TextDoc::of_file(path, source, &cancel)))
+        };
+        match PreviewOutcome::from_worker(Ok(outcome)) {
+            PreviewOutcome::Ready(content) => Some(content),
+            _ => None,
+        }
+    }
+
+    /// Whether it can be shown both ways: as it reads and as the text of the file.
+    pub fn has_source(&self) -> bool {
+        matches!(self, Self::Markdown(_) | Self::Table(..) | Self::Json(..))
+    }
 }
 
 /// Worker result before GPU pixel wrapping.
 enum WorkerOutcome {
-    Text(Option<String>),
+    Text(Option<TextDoc>),
     Rich(Option<RichPreview>),
+    Table(Table, TextDoc),
+    Json(JsonTree, TextDoc),
+}
+
+impl WorkerOutcome {
+    /// Adds the text of the files that can be shown as text.
+    fn of(rich: RichPreview, path: &Path, cancel: &CancelToken) -> Self {
+        let doc = |source: &SourceText| TextDoc::of_file(path, source.clone(), cancel);
+        match rich {
+            RichPreview::Table(table) => {
+                let text = doc(&table.source);
+                Self::Table(table, text)
+            }
+            RichPreview::Json(tree) => {
+                let text = doc(&tree.source);
+                Self::Json(tree, text)
+            }
+            RichPreview::Text(source, error) => Self::Text(Some(TextDoc {
+                error,
+                ..doc(&source)
+            })),
+            other => Self::Rich(Some(other)),
+        }
+    }
 }
 
 type WorkerResult = Result<WorkerOutcome, PreviewError>;
@@ -91,7 +405,13 @@ pub enum PreviewOutcome {
 impl PreviewOutcome {
     fn from_worker(result: WorkerResult) -> Self {
         match result {
-            Ok(WorkerOutcome::Text(Some(text))) => Self::Ready(PreviewContent::Text(text)),
+            Ok(WorkerOutcome::Text(Some(text))) => Self::Ready(PreviewContent::Text(text.into())),
+            Ok(WorkerOutcome::Table(table, text)) => {
+                Self::Ready(PreviewContent::Table(table.into(), text.into()))
+            }
+            Ok(WorkerOutcome::Json(tree, text)) => {
+                Self::Ready(PreviewContent::Json(tree, text.into()))
+            }
             Ok(WorkerOutcome::Text(None)) | Ok(WorkerOutcome::Rich(None)) => Self::Unavailable,
             Ok(WorkerOutcome::Rich(Some(RichPreview::Markdown(doc)))) => {
                 Self::Ready(PreviewContent::Markdown(doc))
@@ -102,6 +422,10 @@ impl PreviewOutcome {
             Ok(WorkerOutcome::Rich(Some(RichPreview::Font(specimen)))) => {
                 Self::Ready(PreviewContent::Font(specimen.into()))
             }
+            // `WorkerOutcome::of` turns these into the outcomes above, with their text.
+            Ok(WorkerOutcome::Rich(Some(
+                RichPreview::Table(_) | RichPreview::Json(_) | RichPreview::Text(..),
+            ))) => Self::Unavailable,
             Err(PreviewError::TooLarge(size)) => Self::TooLarge(size),
             Err(PreviewError::Unavailable | PreviewError::Cancelled) => Self::Unavailable,
             Err(PreviewError::Failed(msg)) => Self::Error(msg),
@@ -186,8 +510,10 @@ pub struct Preview {
     target: Option<TargetKey>,
     pending: Option<rune::task::Reply<WorkerResult>>,
     result: Option<PreviewOutcome>,
-    /// When true, Markdown previews show raw source text instead of formatted blocks.
-    markdown_raw: bool,
+    /// Whether files that can be shown both ways are shown as the text they are.
+    source: bool,
+    /// The rows of a JSON tree.
+    pub tree: TreeView,
     /// Panel-sized rendition requested for the inspector image: the inspector
     /// draws the file-view thumbnail across the panel width, so the rendition
     /// class comes from the panel width and scale (see poll).
@@ -203,52 +529,31 @@ impl Drop for Preview {
     }
 }
 
-pub(crate) fn read_text(path: &Path) -> Result<Option<String>, String> {
-    let read = || -> std::io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        let metadata = std::fs::symlink_metadata(path)?;
-        if metadata.is_file() && !cajonera_core::platform::is_online_only(&metadata) {
-            std::fs::File::open(path)?
-                .take((LIMIT + 1) as u64)
-                .read_to_end(&mut bytes)?;
-        }
-        Ok(bytes)
-    };
-    let mut bytes = read().map_err(|e| e.to_string())?;
-    if bytes.is_empty() || bytes.contains(&0) {
-        return Ok(None);
+/// Reads and lays out a file for its preview. Not for the UI thread.
+fn load(path: &Path, options: &RichPreviewOptions, cancel: &CancelToken) -> WorkerResult {
+    if RichPreviewKind::of(path).is_none() {
+        #[cfg(target_os = "linux")]
+        let source = crate::preview_worker::text(path, cancel).map_err(PreviewError::Failed)?;
+        #[cfg(not(target_os = "linux"))]
+        let source = cajonera_core::preview::load_text(
+            path,
+            cajonera_core::preview::MAX_SHOWN_TEXT_BYTES,
+            cancel,
+        )?;
+        let doc = source.map(|source| TextDoc::of_file(path, source, cancel));
+        return Ok(WorkerOutcome::Text(doc));
     }
-    let truncated = bytes.len() > LIMIT;
-    bytes.truncate(LIMIT);
-    if let Err(e) = std::str::from_utf8(&bytes) {
-        if truncated && e.error_len().is_none() {
-            bytes.truncate(e.valid_up_to());
-        } else {
-            return Ok(None);
-        }
-    }
-    let mut text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    if truncated {
-        text.push_str("\n…");
-    }
-    Ok(Some(text))
+    Ok(match load_rich_preview(path, options, cancel)? {
+        Some(rich) => WorkerOutcome::of(rich, path, cancel),
+        None => WorkerOutcome::Rich(None),
+    })
 }
 
 impl Preview {
     #[cfg(test)]
     pub(crate) fn with_text(path: PathBuf, text: String) -> Self {
-        Self {
-            target: Some(TargetKey {
-                generation: Generation(0),
-                path,
-                font: None,
-            }),
-            result: Some(PreviewOutcome::Ready(PreviewContent::Text(text))),
-            pending: None,
-            markdown_raw: false,
-            image_request: None,
-            cancel: None,
-        }
+        let doc = TextDoc::plain(&text);
+        Self::with_content(path, PreviewContent::Text(doc.into()))
     }
 
     #[cfg(test)]
@@ -262,28 +567,33 @@ impl Preview {
         font: Option<FontLook>,
         content: PreviewContent,
     ) -> Self {
-        Self {
-            target: Some(TargetKey {
-                generation,
-                path,
-                font,
-            }),
-            result: Some(PreviewOutcome::Ready(content)),
-            pending: None,
-            markdown_raw: false,
-            image_request: None,
-            cancel: None,
-        }
+        let mut preview = Self::default();
+        preview.target = Some(TargetKey {
+            generation,
+            path,
+            font,
+        });
+        preview.show(PreviewOutcome::Ready(content));
+        preview
     }
 
-    /// Whether Markdown previews currently show raw plain text instead of formatted blocks.
-    pub fn markdown_raw(&self) -> bool {
-        self.markdown_raw
+    fn show(&mut self, outcome: PreviewOutcome) {
+        self.tree = match &outcome {
+            PreviewOutcome::Ready(PreviewContent::Json(tree, _)) => {
+                TreeView::new(tree.nodes.clone())
+            }
+            _ => TreeView::default(),
+        };
+        self.result = Some(outcome);
     }
 
-    /// Toggles between rendered Markdown and raw plain-text source.
-    pub fn toggle_markdown_raw(&mut self) {
-        self.markdown_raw = !self.markdown_raw;
+    /// Whether Markdown, tables and JSON are shown as the text of the file.
+    pub fn shows_source(&self) -> bool {
+        self.source
+    }
+
+    pub fn toggle_source(&mut self) {
+        self.source = !self.source;
     }
 
     /// Returns the loaded outcome for `entry`, or `None` if it is still loading or for another file.
@@ -305,7 +615,19 @@ impl Preview {
             return None;
         }
         Some(match &self.result {
-            Some(PreviewOutcome::Ready(PreviewContent::Text(text))) => text.clone(),
+            Some(PreviewOutcome::Ready(
+                PreviewContent::Text(doc)
+                | PreviewContent::Table(_, doc)
+                | PreviewContent::Json(_, doc),
+            )) => {
+                let text = doc.text();
+                let end = text.floor_char_boundary(COLUMN_TEXT);
+                if doc.truncated || end < text.len() {
+                    format!("{}\n…", &text[..end])
+                } else {
+                    text.to_owned()
+                }
+            }
             Some(PreviewOutcome::Ready(PreviewContent::Markdown(doc))) => doc.raw.clone(),
             Some(PreviewOutcome::Ready(_)) => return None,
             Some(PreviewOutcome::TooLarge(size)) => {
@@ -337,6 +659,7 @@ impl Preview {
         self.target = None;
         self.pending = None;
         self.result = None;
+        self.tree = TreeView::default();
     }
 }
 
@@ -401,7 +724,7 @@ pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
                 Ok(worker_result) => PreviewOutcome::from_worker(worker_result),
                 Err(error) => PreviewOutcome::Error(error.to_string()),
             };
-            state.preview.result = Some(outcome);
+            state.preview.show(outcome);
             return true;
         }
     } else if same {
@@ -414,7 +737,6 @@ pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
     };
 
     let path = target.path.clone();
-    let rich_kind = RichPreviewKind::of(&path);
     let options = look.options();
 
     // The same file at another size keeps showing what it has until the new one is ready.
@@ -430,20 +752,87 @@ pub fn poll(state: &mut AppState, visible: bool, scale: f32) -> bool {
     state.preview.cancel = Some(cancel.clone());
 
     match rune::task::spawn_reply("file-preview", state.wake.clone(), move || {
-        if rich_kind.is_some() {
-            load_rich_preview(&path, &options, &cancel).map(WorkerOutcome::Rich)
-        } else {
-            #[cfg(target_os = "linux")]
-            let text_res = crate::preview_worker::text(&path, &cancel);
-            #[cfg(not(target_os = "linux"))]
-            let text_res = read_text(&path);
-            text_res
-                .map(WorkerOutcome::Text)
-                .map_err(PreviewError::Failed)
-        }
+        load(&path, &options, &cancel)
     }) {
         Ok(task) => state.preview.pending = Some(task),
         Err(error) => state.preview.result = Some(PreviewOutcome::Error(error.to_string())),
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::Key;
+
+    #[test]
+    fn long_markup_wraps_and_blank_lines_stay() {
+        let text = "abc\r\n\n<em>café</em>\n";
+        let rows = wrap(text, 4);
+        assert_eq!(rows[1].range, 5..5);
+        let lines: Vec<_> = rows.iter().map(|row| row.line).collect();
+        assert_eq!(lines, [Some(1), Some(2), Some(3), None, None, None]);
+        let drawn: String = rows.iter().map(|row| &text[row.range.clone()]).collect();
+        assert_eq!(drawn, "abc<em>café</em>");
+    }
+
+    #[test]
+    fn a_row_gets_the_colours_that_reach_into_it() {
+        let mark = |start, end| Mark {
+            start,
+            end,
+            ink: crate::highlight::Ink::Text,
+        };
+        let mut doc = TextDoc::plain("0123456789");
+        doc.marks = vec![mark(0, 2), mark(3, 7), mark(8, 9)];
+        assert_eq!(doc.marks_in(&(2..5)), [mark(3, 7)]);
+        assert_eq!(doc.marks_in(&(5..10)), [mark(3, 7), mark(8, 9)]);
+        assert_eq!(doc.marks_in(&(7..8)), []);
+    }
+
+    fn tree(text: &str) -> TreeView {
+        let source = SourceText {
+            text: text.into(),
+            truncated: false,
+        };
+        match cajonera_core::preview::parse_json(&source, &CancelToken::default()) {
+            Ok(cajonera_core::preview::JsonOutcome::Tree(tree)) => TreeView::new(tree.nodes),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_keys_walk_and_fold_the_tree() {
+        // Rows: root, a, a.0, a.1, b.
+        let mut tree = tree(r#"{"a": [1, 2], "b": 3}"#);
+        let mut press = |key: Key| {
+            assert!(tree.key(&key), "{key:?}");
+            (tree.cursor().unwrap(), tree.rows().len())
+        };
+        assert_eq!(press(Key::Down), (0, 5), "the first key shows the cursor");
+        assert_eq!(press(Key::Down), (1, 5));
+        assert_eq!(press(Key::Right), (2, 5), "into an open value");
+        assert_eq!(press(Key::Left), (1, 5), "back to what holds it");
+        assert_eq!(press(Key::Left), (1, 3), "closed");
+        assert_eq!(press(Key::Down), (2, 3));
+        assert_eq!(press(Key::Down), (2, 3), "the end");
+        assert_eq!(press(Key::Up), (1, 3));
+        assert_eq!(press(Key::Right), (1, 5), "open again");
+        assert_eq!(press(Key::End), (4, 5));
+        assert_eq!(press(Key::PageUp), (0, 5));
+        assert!(!tree.key(&Key::Enter));
+        assert!(!tree.key(&Key::Escape));
+    }
+
+    #[test]
+    fn a_large_tree_starts_with_its_first_level() {
+        let row = format!("[{}0]", "0,".repeat(99));
+        let large = tree(&format!("[{}]", [row.as_str(); 10].join(",")));
+        assert_eq!(large.rows().len(), 11);
+        assert_eq!(large.is_open(0), Some(true));
+        assert_eq!(large.is_open(1), Some(false));
+        let wide = tree(&format!("[{}0]", "0,".repeat(999)));
+        assert_eq!(wide.rows().len(), 1001, "the root is always open");
+        assert_eq!(tree("3").rows().len(), 1);
+    }
 }

@@ -35,6 +35,8 @@
 //!   narrow windows show what goes to the More menu;
 //! - `filter` (and `-light`) the `files` scene filtered by two tags and an extension;
 //!   `filter-menu` and `filter-tags-light` with the menu and its Type or Tags submenu open;
+//! - `quick-look-code`, `-csv` and `-json` (and `-light`), `-log` and `-json-invalid` a sample
+//!   file in Quick Look; `preview-code`, `preview-csv` and `preview-json-light` in the panel;
 //! - `tag-panel` (and `-light`) the `files` scene with two files selected and the tag panel
 //!   of the status bar open; `tag-panel-create` after typing the name of a new tag;
 //!   `tag-names`, `tag-names-list` and `tag-names-icons` with the names of the tags shown
@@ -217,6 +219,39 @@ pub const ALL: &[Scene] = &[
     }),
     ("quick-look-archive", quick_look_archive),
     ("quick-look-font", quick_look_font),
+    ("quick-look-code", |s| {
+        preview_of(s, Appearance::Dark, "report.rs", true)
+    }),
+    ("quick-look-code-light", |s| {
+        preview_of(s, Appearance::Light, "report.rs", true)
+    }),
+    ("quick-look-log", |s| {
+        preview_of(s, Appearance::Dark, "server.log", true)
+    }),
+    ("quick-look-csv", |s| {
+        preview_of(s, Appearance::Dark, "orders.csv", true)
+    }),
+    ("quick-look-csv-light", |s| {
+        preview_of(s, Appearance::Light, "orders.csv", true)
+    }),
+    ("quick-look-json", |s| {
+        preview_of(s, Appearance::Dark, "trip.json", true)
+    }),
+    ("quick-look-json-light", |s| {
+        preview_of(s, Appearance::Light, "trip.json", true)
+    }),
+    ("quick-look-json-invalid", |s| {
+        preview_of(s, Appearance::Dark, "broken.json", true)
+    }),
+    ("preview-code", |s| {
+        preview_of(s, Appearance::Dark, "report.rs", false)
+    }),
+    ("preview-csv", |s| {
+        preview_of(s, Appearance::Dark, "orders.csv", false)
+    }),
+    ("preview-json-light", |s| {
+        preview_of(s, Appearance::Light, "trip.json", false)
+    }),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -2502,6 +2537,133 @@ fn quick_look_font(state: &mut AppState) {
             Some(look),
             crate::preview::PreviewContent::Font(spec.into()),
         );
+    }
+}
+
+/// Sample files for the previews of code and data.
+fn sample_text(name: &str) -> String {
+    match name {
+        "report.rs" => r#"//! Monthly report of the orders.
+use std::collections::BTreeMap;
+
+/// Orders over this amount need a review.
+const REVIEW_OVER: f64 = 1_500.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Order {
+    pub city: String,
+    pub total: f64,
+    pub paid: bool,
+}
+
+pub fn by_city(orders: &[Order]) -> BTreeMap<&str, f64> {
+    let mut totals = BTreeMap::new();
+    for order in orders.iter().filter(|order| order.paid) {
+        *totals.entry(order.city.as_str()).or_insert(0.0) += order.total;
+    }
+    totals
+}
+
+fn main() {
+    let orders = [
+        Order { city: "Málaga".into(), total: 1_820.5, paid: true },
+        Order { city: "Oporto".into(), total: 312.0, paid: false },
+    ];
+    // Only what has been paid counts.
+    for (city, total) in by_city(&orders) {
+        let mark = if total > REVIEW_OVER { '!' } else { ' ' };
+        println!("{mark} {city:<12} {total:>10.2} €");
+    }
+}
+"#
+        .to_owned(),
+        "server.log" => (0..40)
+            .map(|i| {
+                let (level, message) = [
+                    ("INFO", "listening on 127.0.0.1:8080"),
+                    ("DEBUG", "cache: 128 entries, 4 evicted"),
+                    ("INFO", "GET /orders 200 in 12 ms"),
+                    ("WARN", "slow query: 840 ms"),
+                    ("ERROR", "could not reach the mail server, retrying in 30 s"),
+                ][i % 5];
+                format!("2026-12-31T09:{:02}:{:02}Z {level:<5} {message}\n", i / 6, i * 10 % 60)
+            })
+            .collect(),
+        "orders.csv" => {
+            let mut text = "Order;Date;Customer;City;Product;Units;Total;Paid;Notes\n".to_owned();
+            for i in 0..240 {
+                let city = ["Málaga", "Oporto", "Lyon", "Turín", "Gante"][i % 5];
+                let customer = ["Ana Díaz", "João Reis", "Chloé Martin", "Luca Conti"][i % 4];
+                let product = ["Desk lamp", "Oak shelf", "Drawer unit"][i % 3];
+                let notes = ["", "\"Fragile; call first\"", "Gift"][i % 3];
+                text += &format!(
+                    "A-{:04};2026-{:02}-{:02};{customer};{city};{product};{};{},{:02};{};{notes}\n",
+                    1001 + i,
+                    1 + i / 20,
+                    1 + i % 28,
+                    1 + i % 7,
+                    24 + i * 37 % 1900,
+                    i * 13 % 100,
+                    if i % 6 == 4 { "no" } else { "yes" },
+                );
+            }
+            text
+        }
+        "trip.json" => r#"{
+  "name": "Ruta de otoño",
+  "days": 4,
+  "budget": 1250.75,
+  "confirmed": true,
+  "guide": null,
+  "travellers": ["Ana", "Luca", "Chloé"],
+  "stops": [
+    { "city": "Málaga", "nights": 2, "position": { "lat": 36.7213, "lon": -4.4214 } },
+    { "city": "Ronda", "nights": 1, "position": { "lat": 36.7462, "lon": -5.1612 } }
+  ],
+  "tags": []
+}
+"#
+        .to_owned(),
+        _ => "{\n  \"name\": \"Ruta de otoño\",\n  \"days\": 4,\n  \"stops\": [\n    \"Málaga\",\n                  \"Ronda\",\n  ],\n  \"confirmed\": true\n}\n"
+            .to_owned(),
+    }
+}
+
+/// A sample file in Quick Look or in the docked panel.
+fn preview_of(state: &mut AppState, appearance: Appearance, name: &str, quick: bool) {
+    let root = fixture("preview-samples");
+    reset(state, &root, appearance);
+    let names = [
+        "broken.json",
+        "orders.csv",
+        "report.rs",
+        "server.log",
+        "trip.json",
+    ];
+    let entries = names.iter().zip(1..).map(|(name, i)| {
+        let size = sample_text(name).len() as u64;
+        entry(i, root.join(name), EntryKind::File, Some(size))
+    });
+    mount(state, entries.collect(), ListingState::Complete, None);
+    let path = root.join(name);
+    state
+        .files_pane_mut()
+        .files_mut()
+        .selection
+        .select_only(&path);
+    let generation = state
+        .workspace
+        .active_pane()
+        .map(|p| p.dir.generation)
+        .unwrap_or(cajonera_core::Generation(0));
+    if quick {
+        state.quick_preview = Some(path.clone());
+    } else {
+        state.shell.inspector_open = true;
+        state.shell.inspector_width = 420.0;
+    }
+    if let Some(content) = crate::preview::PreviewContent::of_text(&path, &sample_text(name)) {
+        state.preview = crate::preview::Preview::seed_rich(generation, path, None, content);
     }
 }
 
