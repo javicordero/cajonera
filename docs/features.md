@@ -95,7 +95,7 @@ Rules that hold everywhere:
 - A pinned folder that no longer exists stays in the list; activating it shows a listing error instead of crashing, and it can be removed from its context menu.
 - Dropping folders onto Favorites pins them (once each, in drop order); dropping a file pins nothing.
 - Favorites persist in `config.toml` across restarts; a missing or malformed config starts with an empty list.
-- Unmounting a busy device fails with a message and leaves the device mounted.
+- Unmounting a busy device fails with a message that names the programs using it, when they can be found (§4.12), and leaves the device mounted.
 - Sidebar visibility and width survive a restart.
 
 ### 1.2 Path bar and breadcrumbs
@@ -630,7 +630,7 @@ Every per-entry error is recorded with: operation, source path, destination path
 | Condition | Detection | Behavior | User choices | Default |
 |---|---|---|---|---|
 | **Permission denied** | `EACCES`/`EPERM` | Per-item error; continue | Retry, Retry as Administrator (Linux with `pkexec`), Skip, Cancel | Skip |
-| **Locked / in use** (Windows sharing violation; Linux `EBUSY`/`ETXTBSY`) | OS error | Per-item error with "The file is in use by another program" | Retry, Skip, Cancel | Skip |
+| **Locked / in use** (Windows sharing violation; Linux `EBUSY`/`ETXTBSY`) | OS error; on Windows also `ERROR_ACCESS_DENIED` when a program explains it | Per-item error that names the program (see below) | Retry, Skip, Cancel | Skip |
 | **Disk full** | `ENOSPC` | Job pauses with a dialog; partial file removed | Retry, Cancel job | Cancel |
 | **I/O error** | `EIO` and other OS errors | Per-item error; continue | Retry, Skip, Cancel | Skip |
 | **Read-only destination** | `EROFS` | Whole job refused before starting | Cancel | Cancel |
@@ -645,6 +645,16 @@ Every per-entry error is recorded with: operation, source path, destination path
 | **Cancellation** | User action | Stops after the current item; partial file removed | View summary, Retry failed | — |
 
 Error surfacing: a toast for single-item errors, a summary dialog for jobs with any failure (`X completed, Y failed, Z skipped`) with an expandable list and **Retry failed items**.
+
+**Which program is in the way.** When an entry cannot be moved, renamed, deleted or replaced because it is in use, the summary opens at once and then says which program has it open ("Word is using it") and offers **Retry**, which goes on with what is left:
+
+- The search starts only after a failure, runs off the UI thread for at most 6 seconds and stops when the summary closes. It covers the first 50 failures.
+- Several programs are listed, up to four by name. A folder names the entry inside that is open; on Windows it looks at up to 20,000 entries and stops at the first one. A service or a program without a window is marked as such.
+- When there is no answer it says why: nothing has it open any more, it belongs to the system or to another user, it is on a network drive, or there was too much to check. A permission error stays a permission error unless a program explains it.
+- Cajonera never closes a program.
+- When a move to another disk copied an entry but could not remove the original, Retry removes the original if it still matches the copy. What changed in the meantime is moved, with the usual conflict dialog.
+- On Linux, a disk that cannot be unmounted or ejected because it is busy names the programs too.
+- Windows and Linux only. macOS keeps the general message.
 
 On Linux, when `pkexec` is available on `PATH` and one or more items failed with `EACCES` or `EPERM`, the error summary (and the Properties permission editor) also offers **Retry as Administrator**:
 
