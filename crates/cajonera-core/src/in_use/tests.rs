@@ -147,6 +147,22 @@ fn assert_other_program(answer: &Option<InUse>, file: &Path) {
     };
     assert_eq!(path, file);
     assert_eq!(holders.len(), 1, "{holders:?}");
+    // On CI runners that execute jobs inside a systemd system service, the child inherits
+    // that unit and Linux reports the service rather than the executable name.
+    #[cfg(target_os = "linux")]
+    if let Some(service) = fs::read_to_string("/proc/self/cgroup")
+        .ok()
+        .and_then(|cg| linux::service_name(&cg))
+    {
+        assert_eq!(
+            holders[0],
+            Holder {
+                name: service,
+                kind: HolderKind::Service,
+            }
+        );
+        return;
+    }
     // The other process is this same program, whose name Linux cuts at 15 characters.
     assert!(holders[0].name.starts_with("cajonera_core"), "{holders:?}");
 }

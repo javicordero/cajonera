@@ -214,7 +214,7 @@ fn describe(dir: &Path, apps: &mut Option<Vec<(String, String)>>) -> Holder {
 }
 
 /// The unit of a system service, from the control group of the process.
-fn service_name(cgroup: &str) -> Option<String> {
+pub(super) fn service_name(cgroup: &str) -> Option<String> {
     let path = cgroup.lines().find_map(|line| {
         let path = line.splitn(3, ':').nth(2)?;
         path.starts_with("/system.slice/").then_some(path)
