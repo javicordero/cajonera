@@ -5702,6 +5702,103 @@ mod tests {
         });
     }
 
+    /// The folders above stay mounted while the "Files" header is pinned, in the pane with the
+    /// keyboard and in the one without it.
+    #[test]
+    fn tiles_do_not_show_through_the_pinned_section_header() {
+        on_big_stack(|| {
+            use crate::views::files::grid::SECTION_HEADER_H;
+            use cajonera_core::ViewMode;
+            let tree = TempTree::new("pinned-header");
+            let dir = tree.path().join("files");
+            let listing = (0..6)
+                .map(|i| dir_entry(i, dir.join(format!("d{i}"))))
+                .chain((6..200).map(|i| entry(i, dir.join(format!("f{i:03}.txt")))))
+                .collect::<Vec<_>>();
+            let mut state = drag_state(&dir, listing.clone());
+            let first = state.active_pane_id().unwrap();
+            state
+                .files
+                .get_mut(&first)
+                .unwrap()
+                .set_mode(ViewMode::Grid);
+            state.pane_mut(first).unwrap().view = ViewMode::Grid;
+            let second = state
+                .workspace
+                .split_active(
+                    cajonera_core::SplitAxis::Horizontal,
+                    0.5,
+                    &dir,
+                    ViewMode::Grid,
+                )
+                .expect("second pane");
+            let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+            files.change_directory(dir.clone(), listing);
+            files.set_mode(ViewMode::Grid);
+            state.files.insert(second, files);
+            state.pane_mut(second).unwrap().dir.state = cajonera_core::ListingState::Complete;
+            keys::activate_pane(&mut state, first.0);
+            state.sync_shell();
+            let mut rt = runtime_with(state);
+            for i in 1..4 {
+                let _ = rt.frame(0.1 * f64::from(i));
+            }
+
+            for (viewport, header, folder) in [
+                (
+                    "files/grid/viewport".to_owned(),
+                    "grid-header/1".to_owned(),
+                    crate::views::files::row_key(&dir.join("d0")).into_owned(),
+                ),
+                (
+                    format!("pane/{}/files/grid/viewport", second.0),
+                    format!("p{}-h1", second.0),
+                    format!("p{}:{}", second.0, dir.join("d0").to_string_lossy()),
+                ),
+            ] {
+                let view = rt.presented(&viewport).expect("viewport").0;
+                let start = rt.presented(&header).expect("files header").0;
+                // The icons of the first row of files end up across the bottom of its header.
+                let y = start[1] - view[1] + 26.0;
+                let key = viewport.clone();
+                rt.update(move |_, tx| tx.scroll_to_instant(&key, 0.0, y));
+                for i in 0..3 {
+                    let _ = rt.frame(1.0 + 0.1 * f64::from(i));
+                }
+                let pinned = rt.presented(&header).expect("pinned header").0;
+                assert!((pinned[1] - view[1]).abs() < 1.0, "{viewport}: {pinned:?}");
+                assert!(rt.find(&folder).is_some(), "{viewport}: folders mounted");
+
+                let bottom = view[1] + SECTION_HEADER_H;
+                let masked = |inst: &rune::render::Instance| {
+                    rune::render::unpack_fade(inst.fade).0[1] != 0.0
+                };
+                let painted: Vec<_> = rt
+                    .instances()
+                    .iter()
+                    .filter(|inst| {
+                        let r = inst.rect;
+                        // Layer contents have no clip: the layer is masked when composited.
+                        inst.clip[1] >= view[1]
+                            && r[0] >= view[0]
+                            && r[0] + r[2] <= view[0] + view[2]
+                            && r[1] > view[1]
+                            && r[1] < bottom
+                    })
+                    .collect();
+                let (crossing, inside): (Vec<_>, Vec<_>) = painted
+                    .into_iter()
+                    .partition(|inst| inst.rect[1] + inst.rect[3] > bottom);
+                assert!(!crossing.is_empty(), "{viewport}: tiles under the header");
+                assert!(crossing.into_iter().all(&masked), "{viewport}");
+                assert!(
+                    inside.iter().any(|inst| !masked(inst)),
+                    "{viewport}: the header itself is not masked"
+                );
+            }
+        });
+    }
+
     /// A pane of `mode` filled past the window's bottom, so no row area is empty.
     fn full_rows(tree: &TempTree, mode: cajonera_core::ViewMode) -> (Runtime<AppState>, PathBuf) {
         let dir = tree.path().join("files");
