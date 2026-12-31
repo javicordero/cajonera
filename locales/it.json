@@ -1395,5 +1395,11 @@
   "settings.renderer": "Renderer (riavvia)",
   "settings.renderer.auto": "Automatico",
   "settings.renderer.gpu": "GPU",
-  "settings.renderer.cpu": "CPU (poca RAM)"
+  "settings.renderer.cpu": "CPU (poca RAM)",
+  "preview.media.play": "Riproduci",
+  "preview.media.pause": "Pausa",
+  "preview.media.mute": "Disattiva audio",
+  "preview.media.unmute": "Attiva audio",
+  "preview.media.seek": "Posizione",
+  "preview.media.unavailable": "Riproduzione non disponibile per questo formato"
 }

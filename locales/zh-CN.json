@@ -1395,5 +1395,11 @@
   "settings.renderer": "渲染器（重启生效）",
   "settings.renderer.auto": "自动",
   "settings.renderer.gpu": "GPU",
-  "settings.renderer.cpu": "CPU（低内存）"
+  "settings.renderer.cpu": "CPU（低内存）",
+  "preview.media.play": "播放",
+  "preview.media.pause": "暂停",
+  "preview.media.mute": "静音",
+  "preview.media.unmute": "取消静音",
+  "preview.media.seek": "进度",
+  "preview.media.unavailable": "无法播放此格式"
 }

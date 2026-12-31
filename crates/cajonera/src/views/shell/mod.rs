@@ -999,6 +999,7 @@ pub mod network_connect;
 mod overlays;
 pub(crate) use overlays::hit_entry;
 pub(crate) use overlays::rename_editor;
+pub(crate) mod media_preview;
 mod path;
 pub mod preferences;
 pub(crate) mod properties;

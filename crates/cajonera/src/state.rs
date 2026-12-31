@@ -546,6 +546,7 @@ pub struct AppState {
     pub picker: Option<crate::picker::PickerState>,
     pub preview: crate::preview::Preview,
     pub quick_preview: Option<PathBuf>,
+    pub quick_media: Option<crate::views::shell::media_preview::QuickMedia>,
     /// Zoom of Quick Look, back to normal each time it opens.
     pub preview_zoom: crate::preview::Zoom,
     /// Where Quick Look reports how far a zoomed picture is scrolled.

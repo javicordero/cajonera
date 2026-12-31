@@ -230,6 +230,26 @@ pub mod icons {
         r#"<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5" cy="6" r="1.35" fill="currentColor"/><path d="M2 12l4-3 2 1.5 3-4 3 4" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#
     );
     icon!(
+        PLAY,
+        "media-play",
+        r#"<path d="M4.5 3.2L13 8l-8.5 4.8Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>"#
+    );
+    icon!(
+        PAUSE,
+        "media-pause",
+        r#"<rect x="3.8" y="3.2" width="3" height="9.6" rx=".7" fill="currentColor"/><rect x="9.2" y="3.2" width="3" height="9.6" rx=".7" fill="currentColor"/>"#
+    );
+    icon!(
+        VOLUME_ON,
+        "media-volume-on",
+        r#"<path d="M2.5 6h2.6l3.4-2.8v9.6L5.1 10H2.5Z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><path d="M10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.6 3.8a5.8 5.8 0 0 1 0 8.4" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>"#
+    );
+    icon!(
+        VOLUME_OFF,
+        "media-volume-off",
+        r#"<path d="M2.5 6h2.6l3.4-2.8v9.6L5.1 10H2.5Z" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"/><path d="M10.8 5.8l3.4 4.4m0-4.4-3.4 4.4" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/>"#
+    );
+    icon!(
         ARCHIVE,
         "cajonera-archive",
         r#"<path d="M2 2.5h12v3H2zM3 5.5v8h10v-8M6.5 8h3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" fill="none" stroke-linejoin="round"/>"#

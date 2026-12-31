@@ -1395,5 +1395,11 @@
   "settings.renderer": "Moteur de rendu (redémarrer)",
   "settings.renderer.auto": "Automatique",
   "settings.renderer.gpu": "GPU",
-  "settings.renderer.cpu": "CPU (faible mémoire)"
+  "settings.renderer.cpu": "CPU (faible mémoire)",
+  "preview.media.play": "Lire",
+  "preview.media.pause": "Pause",
+  "preview.media.mute": "Couper le son",
+  "preview.media.unmute": "Réactiver le son",
+  "preview.media.seek": "Position",
+  "preview.media.unavailable": "La lecture n’est pas disponible pour ce format"
 }

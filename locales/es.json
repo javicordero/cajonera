@@ -1395,5 +1395,11 @@
   "settings.renderer": "Renderizador (reiniciar)",
   "settings.renderer.auto": "Automático",
   "settings.renderer.gpu": "GPU",
-  "settings.renderer.cpu": "CPU (bajo consumo)"
+  "settings.renderer.cpu": "CPU (bajo consumo)",
+  "preview.media.play": "Reproducir",
+  "preview.media.pause": "Pausar",
+  "preview.media.mute": "Silenciar",
+  "preview.media.unmute": "Activar sonido",
+  "preview.media.seek": "Posición",
+  "preview.media.unavailable": "La reproducción no está disponible para este formato"
 }

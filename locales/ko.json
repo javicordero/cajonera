@@ -1395,5 +1395,11 @@
   "settings.renderer": "렌더러(재시작 필요)",
   "settings.renderer.auto": "자동",
   "settings.renderer.gpu": "GPU",
-  "settings.renderer.cpu": "CPU(저메모리)"
+  "settings.renderer.cpu": "CPU(저메모리)",
+  "preview.media.play": "재생",
+  "preview.media.pause": "일시정지",
+  "preview.media.mute": "음소거",
+  "preview.media.unmute": "음소거 해제",
+  "preview.media.seek": "탐색",
+  "preview.media.unavailable": "이 형식은 재생할 수 없습니다"
 }
