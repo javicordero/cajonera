@@ -280,6 +280,8 @@ pub struct OpWaiting {
     pub id: OpId,
     /// Name of the disk or share.
     pub device: String,
+    /// Drive root, share root or mount point it had.
+    pub root: PathBuf,
     /// Something else is mounted in its place.
     pub another: bool,
 }

@@ -1434,5 +1434,7 @@
   "window.close_ops.confirm": "キャンセルして閉じる",
   "window.close_ops.keep": "閉じない",
   "ops.waiting.hint": "再接続されると自動的に再開します。",
-  "ops.waiting.another_hint": "別のドライブには何も書き込まれません。"
+  "ops.waiting.another_hint": "別のドライブには何も書き込まれません。",
+  "view.error.missing": "このフォルダーはもう存在しないか、ディスクが接続されていません",
+  "view.away.hint": "再接続されると、このフォルダーは自動的に更新されます。"
 }

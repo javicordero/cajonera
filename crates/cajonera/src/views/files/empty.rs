@@ -158,6 +158,8 @@ enum NoticeKind {
     Skeletons,
     ErrorPanel,
     ErrorBanner,
+    AwayPanel,
+    AwayBanner,
     Empty,
     NoResults,
 }
@@ -167,6 +169,8 @@ fn notice_kind(empty: bool, listing: &ListingUi, filter: Option<&str>) -> Notice
         ListingUi::Loading if empty => NoticeKind::Skeletons,
         ListingUi::Failed { .. } if empty => NoticeKind::ErrorPanel,
         ListingUi::Failed { .. } => NoticeKind::ErrorBanner,
+        ListingUi::Away { .. } if empty => NoticeKind::AwayPanel,
+        ListingUi::Away { .. } => NoticeKind::AwayBanner,
         ListingUi::Ready if empty => match filter {
             Some(query) if !query.is_empty() => NoticeKind::NoResults,
             _ => NoticeKind::Empty,
@@ -190,6 +194,8 @@ pub fn render<S: FilesHost>(s: &S) -> Option<El> {
         NoticeKind::Skeletons => Some(loading_skeletons(&s.palette(), 8)),
         NoticeKind::ErrorPanel => Some(error_panel(s)),
         NoticeKind::ErrorBanner => Some(error_banner(s)),
+        NoticeKind::AwayPanel => Some(away_panel(&s.palette(), away_device(&s.files().listing))),
+        NoticeKind::AwayBanner => Some(away_banner(&s.palette(), away_device(&s.files().listing))),
         NoticeKind::Empty => {
             if s.files().mode == cajonera_core::ViewMode::Grid
                 && s.files().grid.active_kind().is_some()
@@ -214,6 +220,89 @@ fn error_parts<S: FilesHost>(s: &S) -> Option<(String, String)> {
         ListingUi::Failed { path, reason } => Some((path.display().to_string(), reason.clone())),
         _ => None,
     }
+}
+
+/// Why a folder could not be listed, in the user's language when the reason is known.
+pub(crate) fn listing_error(error: &cajonera_core::FsError) -> String {
+    use cajonera_core::FsError;
+    match error {
+        FsError::NotFound { .. } => crate::i18n::t("view.error.missing"),
+        FsError::PermissionDenied { .. } => crate::i18n::t("ops.error.permission"),
+        other => other.to_string(),
+    }
+}
+
+fn away_device(listing: &ListingUi) -> &str {
+    match listing {
+        ListingUi::Away { device } => device,
+        _ => "",
+    }
+}
+
+fn away_title(device: &str) -> String {
+    crate::i18n::t_args("ops.error.disconnected", &[("device", device.to_owned())])
+}
+
+/// Instead of the files of a disconnected disk that an operation waits for. It is no error
+/// and there is nothing to press: the folder comes back with the disk.
+pub(crate) fn away_panel(p: &Palette, device: &str) -> El {
+    col()
+        .key("files/away")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .center()
+        .gap(8.0)
+        .padding(32.0)
+        .role("status")
+        .child(glyph(&icons::WARNING, 48.0, p.warning.to_rune()).a11y_hidden())
+        .child(
+            text(away_title(device))
+                .max_w(440.0)
+                .align(rune::Align::Center)
+                .wrap_anywhere()
+                .max_lines(3)
+                .font(TYPE_HEADING.rune())
+                .color(p.text_primary.to_rune()),
+        )
+        .child(
+            text(crate::i18n::t("view.away.hint"))
+                .max_w(440.0)
+                .align(rune::Align::Center)
+                .max_lines(3)
+                .font(TYPE_BODY.rune())
+                .color(p.text_secondary.to_rune()),
+        )
+}
+
+/// The same as a slim strip over the rows known before the disk left.
+pub(crate) fn away_banner(p: &Palette, device: &str) -> El {
+    row()
+        .key("files/away-banner")
+        .w_full()
+        .h(36.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .fill(p.warning.to_rune().alpha(0.10))
+        .border(1.0, p.warning.to_rune().alpha(0.28))
+        .role("status")
+        .child(glyph(&icons::WARNING, 14.0, p.warning.to_rune()).a11y_hidden())
+        .child(
+            text(away_title(device))
+                .font(TYPE_SMALL.rune())
+                .color(p.text_primary.to_rune())
+                .max_lines(1)
+                .shrink(),
+        )
+        .child(
+            text(crate::i18n::t("view.away.hint"))
+                .font(TYPE_SMALL.rune())
+                .color(p.text_secondary.to_rune())
+                .max_lines(1)
+                .grow(1.0)
+                .shrink(),
+        )
 }
 
 /// Full-pane error panel with Retry and Open parent (design §5.18).
@@ -343,6 +432,11 @@ mod tests {
         };
         assert_eq!(notice_kind(true, &failed, None), NoticeKind::ErrorPanel);
         assert_eq!(notice_kind(false, &failed, None), NoticeKind::ErrorBanner);
+        let away = ListingUi::Away {
+            device: "USB".into(),
+        };
+        assert_eq!(notice_kind(true, &away, None), NoticeKind::AwayPanel);
+        assert_eq!(notice_kind(false, &away, None), NoticeKind::AwayBanner);
         assert_eq!(
             notice_kind(true, &ListingUi::Ready, None),
             NoticeKind::Empty

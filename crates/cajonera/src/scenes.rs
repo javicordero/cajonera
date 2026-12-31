@@ -295,6 +295,7 @@ pub const ALL: &[Scene] = &[
         preview_of(s, Appearance::Light, "trip.json", false)
     }),
     ("op-waiting", op_waiting),
+    ("op-waiting-pane", op_waiting_pane),
     ("op-resumed", op_resumed),
 ];
 
@@ -1440,6 +1441,7 @@ fn op_waiting(state: &mut AppState) {
         cancellable: true,
         waiting: Some(crate::views::status::OpWaitingView {
             device: device.into(),
+            root: PathBuf::from("/media/usb"),
             another: false,
         }),
         ..Default::default()
@@ -1450,6 +1452,27 @@ fn op_waiting(state: &mut AppState) {
     state.shell.status.tasks = 1;
     state.shell.status.waiting_tasks = 1;
     state.shell.overlays.task_center = true;
+}
+
+/// The pane shows a folder of the disk that the copy waits for.
+fn op_waiting_pane(state: &mut AppState) {
+    op_waiting(state);
+    state.shell.overlays.task_center = false;
+    let Some(pane) = state.active_pane_id() else {
+        return;
+    };
+    let root = fixture("files");
+    if let Some(waiting) = state
+        .waiting_ops
+        .get_mut(&1)
+        .and_then(|op| op.waiting.as_mut())
+    {
+        waiting.root = root;
+    }
+    if let Some(pane) = state.pane_mut(pane) {
+        pane.dir.state = ListingState::Failed;
+    }
+    state.refresh_pane_content(pane);
 }
 
 fn op_resumed(state: &mut AppState) {

@@ -1434,5 +1434,7 @@
   "window.close_ops.confirm": "關閉並取消",
   "window.close_ops.keep": "不關閉",
   "ops.waiting.hint": "重新連線後將自動繼續。",
-  "ops.waiting.another_hint": "不會向另一個磁碟寫入任何內容。"
+  "ops.waiting.another_hint": "不會向另一個磁碟寫入任何內容。",
+  "view.error.missing": "此資料夾已不存在，或其磁碟未連線",
+  "view.away.hint": "重新連線後，此資料夾將自動重新整理。"
 }

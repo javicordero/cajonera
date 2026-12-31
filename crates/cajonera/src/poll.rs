@@ -699,14 +699,14 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             }
             if let Some(pane_state) = state.pane_mut(pane) {
                 pane_state.dir.state = ListingState::Failed;
-                pane_state.dir.error = Some(error.clone());
+                pane_state.dir.error = Some(error);
             }
             if let Some(files) = state.files.get_mut(&pane) {
                 files.cancel_refresh();
                 files.finish_stream();
             }
+            // The pane itself says why; a toast would only repeat it.
             state.refresh_pane_content(pane);
-            state.push_toast(ToastLevel::Error, error.to_string());
             true
         }
         UiEvent::DirChanged { pane, path, event } => {
@@ -812,6 +812,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             }
             let wait_view = crate::views::status::OpWaitingView {
                 device: waiting.device,
+                root: waiting.root.clone(),
                 another: waiting.another,
             };
             let mut view = state
@@ -857,11 +858,15 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 state.shell.status.operation = Some(view);
             }
             state.shell.status.tasks = state.visible_tasks();
+            state.device_left(&waiting.root);
             true
         }
         UiEvent::OpResumed(id) => {
             let removed = state.waiting_ops.remove(&id.0);
             state.shell.status.waiting_tasks = state.waiting_ops.len() as u32;
+            if let Some(waiting) = removed.as_ref().and_then(|op| op.waiting.as_ref()) {
+                state.device_answered(&waiting.root);
+            }
             if let Some(op) = state.shell.status.operation.as_mut()
                 && op.id == id.0
             {
@@ -3353,6 +3358,67 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_on_an_awaited_disk_waits_with_the_operation() {
+        use crate::views::files::ListingUi;
+        let (root, folder) = if cfg!(windows) {
+            (PathBuf::from("E:\\"), PathBuf::from("E:\\Backup"))
+        } else {
+            (
+                PathBuf::from("/media/usb"),
+                PathBuf::from("/media/usb/Backup"),
+            )
+        };
+        let mut state = state_with_pane();
+        let pane = state.active_pane_id().unwrap();
+        state.pane_mut(pane).unwrap().nav.current = folder.clone().into();
+        let listing = |state: &AppState| state.files[&pane].files().listing.clone();
+        let fail = |state: &mut AppState| {
+            apply_event(
+                state,
+                UiEvent::ListingFailed {
+                    pane,
+                    generation: Generation(1),
+                    error: cajonera_core::FsError::NotFound {
+                        path: folder.clone(),
+                    },
+                },
+            );
+        };
+        let id = cajonera_core::OpId(92);
+        state.ops.insert(id.0, cajonera_core::OpKind::Copy);
+        let wait = UiEvent::OpWaiting(cajonera_core::OpWaiting {
+            id,
+            device: "USB".into(),
+            root,
+            another: false,
+        });
+
+        // The folder can fail before the operation notices that the disk left.
+        fail(&mut state);
+        assert!(matches!(listing(&state), ListingUi::Failed { reason, .. }
+            if reason == i18n::t("view.error.missing")));
+        assert!(state.shell.overlays.toasts.is_empty());
+        apply_event(&mut state, wait);
+        let away = ListingUi::Away {
+            device: "USB".into(),
+        };
+        assert_eq!(listing(&state), away);
+        // Or fail again while it waits.
+        fail(&mut state);
+        assert_eq!(listing(&state), away);
+
+        // The disk is back: the folder is listed and lost thumbnails are asked for again.
+        let photo = folder.join("a.jpg");
+        let files = state.files.get_mut(&pane).unwrap().files_mut();
+        assert_eq!(files.plan_thumb_paths([photo.as_path()], 8).len(), 1);
+        assert!(files.plan_thumb_paths([photo.as_path()], 8).is_empty());
+        apply_event(&mut state, UiEvent::OpResumed(id));
+        assert!(state.dirty_panes.contains(&pane));
+        let files = state.files.get_mut(&pane).unwrap().files_mut();
+        assert_eq!(files.plan_thumb_paths([photo.as_path()], 8).len(), 1);
+    }
+
+    #[test]
     fn waiting_and_resuming_events_update_status_and_retry_summary() {
         let mut state = state_with_pane();
         let id = cajonera_core::OpId(91);
@@ -3381,6 +3447,7 @@ mod tests {
             UiEvent::OpWaiting(cajonera_core::OpWaiting {
                 id,
                 device: "Disco USB".into(),
+                root: if cfg!(windows) { "E:\\" } else { "/media/usb" }.into(),
                 another: false,
             }),
         ));

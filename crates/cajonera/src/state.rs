@@ -1427,8 +1427,14 @@ impl AppState {
             // folder with a saved view opens already sorted.
             matches!(p.view, ViewMode::Grid | ViewMode::Photos) || p.folder_view.applied.is_some()
         });
+        let failed = self
+            .pane(pane)
+            .is_some_and(|pane| pane.dir.state == ListingState::Failed);
         let files = self.mount_files_pane(pane);
         files.set_appearance(appearance);
+        if failed {
+            files.files_mut().retry_thumbs();
+        }
         if switched {
             files.change_directory(path.to_path_buf(), Vec::new());
             if let Some(look) = look {
@@ -2059,7 +2065,11 @@ impl AppState {
             },
             content: PaneContent {
                 state: content_state(&pane.dir.state, has_rows),
-                error: pane.dir.error.as_ref().map(ToString::to_string),
+                error: pane
+                    .dir
+                    .error
+                    .as_ref()
+                    .map(crate::views::files::empty::listing_error),
             },
         }
     }
@@ -2074,11 +2084,23 @@ impl AppState {
         let error = if self.deferred_network_panes.contains(&pane) {
             Some(crate::i18n::t("nav.network.deferred"))
         } else {
-            state.dir.error.as_ref().map(ToString::to_string)
+            state
+                .dir
+                .error
+                .as_ref()
+                .map(crate::views::files::empty::listing_error)
         };
+        let away = state
+            .nav
+            .current
+            .folder()
+            .and_then(|folder| self.device_awaited(folder));
         let listing = match state.dir.state {
             ListingState::Loading => ListingUi::Loading,
             ListingState::Streaming | ListingState::Complete => ListingUi::Ready,
+            ListingState::Failed if away.is_some() => ListingUi::Away {
+                device: away.unwrap_or_default().to_owned(),
+            },
             ListingState::Failed => ListingUi::Failed {
                 path: state
                     .nav
@@ -2109,6 +2131,50 @@ impl AppState {
         }
         if focused {
             self.shell.status.items = items as u64;
+        }
+    }
+
+    /// The disconnected disk or share that holds `path`, when an operation waits for it.
+    fn device_awaited(&self, path: &Path) -> Option<&str> {
+        self.waiting_ops
+            .values()
+            .filter_map(|op| op.waiting.as_ref())
+            .find(|waiting| cajonera_core::mounts::volume_holds(&waiting.root, path))
+            .map(|waiting| waiting.device.as_str())
+    }
+
+    /// The visible panes that show a folder of the volume mounted at `root`.
+    fn panes_on(&self, root: &Path) -> Vec<PaneId> {
+        let mut panes = self.visible_panes();
+        panes.retain(|pane| {
+            self.pane(*pane)
+                .and_then(|pane| pane.nav.current.folder())
+                .is_some_and(|folder| cajonera_core::mounts::volume_holds(root, folder))
+        });
+        panes
+    }
+
+    /// An operation began to wait for the volume at `root`: a pane that already failed to
+    /// read it says so instead of showing an error.
+    pub(crate) fn device_left(&mut self, root: &Path) {
+        for pane in self.panes_on(root) {
+            self.refresh_pane_content(pane);
+        }
+    }
+
+    /// Nothing waits for the volume at `root` any more: list again the panes that could not
+    /// read it, and ask again for the thumbnails it did not deliver.
+    pub(crate) fn device_answered(&mut self, root: &Path) {
+        for pane in self.panes_on(root) {
+            if self
+                .pane(pane)
+                .is_some_and(|pane| pane.dir.state == ListingState::Failed)
+            {
+                self.dirty_panes.insert(pane);
+            }
+            if let Some(files) = self.files.get_mut(&pane) {
+                files.files_mut().retry_thumbs();
+            }
         }
     }
 
@@ -2631,8 +2697,11 @@ impl AppState {
     /// Forget one finished operation and refresh the tab busy marks.
     pub fn finish_op(&mut self, id: u64) {
         self.ops.remove(&id);
-        self.waiting_ops.remove(&id);
+        let waiting = self.waiting_ops.remove(&id).and_then(|op| op.waiting);
         self.shell.status.waiting_tasks = self.waiting_ops.len() as u32;
+        if let Some(waiting) = waiting {
+            self.device_answered(&waiting.root);
+        }
         self.op_requests.remove(&id);
         self.refresh_busy();
         self.op_multi.remove(&id);

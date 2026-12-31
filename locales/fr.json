@@ -1434,5 +1434,7 @@
   "window.close_ops.confirm": "Fermer et annuler",
   "window.close_ops.keep": "Ne pas fermer",
   "ops.waiting.hint": "Elle reprendra automatiquement dès la reconnexion.",
-  "ops.waiting.another_hint": "Rien ne sera écrit sur l’autre disque."
+  "ops.waiting.another_hint": "Rien ne sera écrit sur l’autre disque.",
+  "view.error.missing": "Ce dossier n’existe plus ou son disque n’est pas connecté",
+  "view.away.hint": "Ce dossier s’actualisera automatiquement à la reconnexion."
 }

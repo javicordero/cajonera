@@ -12,6 +12,8 @@ use rune::{El, Tx, el, row};
 pub struct OpWaitingView {
     /// Volume or share name.
     pub device: String,
+    /// Where it was mounted.
+    pub root: std::path::PathBuf,
     /// Another volume is mounted in its place.
     pub another: bool,
 }

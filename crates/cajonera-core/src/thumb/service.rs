@@ -442,10 +442,9 @@ fn process_fast_request(request: &ThumbRequest, queue: &ThumbQueue, workers: &Wo
             let Some(key) = request.key else {
                 return FastStep::Done(None);
             };
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-            ) {
+            // A missing file is not remembered: its disk may be unplugged, and it comes
+            // back with the same key.
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
                 workers.negative.insert(key);
             }
             return FastStep::Done(Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed))));
@@ -590,7 +589,7 @@ fn render_and_finish(
                 Some((key, ThumbOutcome::Fallback(ThumbFallback::OnlineOnly)))
             }
             ThumbError::Unsupported => {
-                workers.negative.insert(key);
+                remember_failure(request, key, workers);
                 Some((key, ThumbOutcome::Fallback(ThumbFallback::Unsupported)))
             }
             ThumbError::DimensionsTooLarge | ThumbError::SourceTooLarge => {
@@ -598,7 +597,7 @@ fn render_and_finish(
                 Some((key, ThumbOutcome::Fallback(ThumbFallback::TooLarge)))
             }
             other => {
-                workers.negative.insert(key);
+                remember_failure(request, key, workers);
                 tracing::debug!(
                     path = %request.source.display(),
                     error = %other,
@@ -607,6 +606,16 @@ fn render_and_finish(
                 Some((key, ThumbOutcome::Fallback(ThumbFallback::Failed)))
             }
         },
+    }
+}
+
+/// Remember that a file has no thumbnail, unless it went away while it was read: an
+/// unplugged disk fails like a damaged file, and its files come back with the same key.
+fn remember_failure(request: &ThumbRequest, key: ThumbKey, workers: &Workers) {
+    if fs::metadata(&request.source)
+        .is_ok_and(|metadata| ThumbKey::of(&request.source, &metadata, request.class) == key)
+    {
+        workers.negative.insert(key);
     }
 }
 
@@ -995,12 +1004,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_source_falls_back_and_is_remembered() {
+    fn missing_source_falls_back_and_works_when_it_returns() {
         let dir = tempdir().unwrap();
         let source = dir.path().join("gone.png");
         write_png(&source, 8, 8);
         let request = request_for(&source, 1);
-        std::fs::remove_file(&source).unwrap();
+        let away = dir.path().join("unplugged.png");
+        std::fs::rename(&source, &away).unwrap();
 
         let (tx, rx) = crossbeam_channel::bounded(8);
         let mut service = ThumbService::start(
@@ -1019,7 +1029,47 @@ mod tests {
             result.outcome,
             ThumbOutcome::Fallback(ThumbFallback::Failed)
         ));
-        assert!(service.negative().contains(request.key.unwrap()));
+
+        std::fs::rename(&away, &source).unwrap();
+        assert_eq!(service.request(request), PushOutcome::Queued);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(result.outcome, ThumbOutcome::Ready { .. }));
+        service.shutdown();
+    }
+
+    #[test]
+    fn a_disk_that_leaves_while_reading_is_not_a_damaged_file() {
+        fn unplugged(
+            source: &Path,
+            _: ThumbClass,
+            _: &DecodeLimits,
+            _: &dyn Fn() -> bool,
+        ) -> Result<super::super::RenderedThumb, ThumbError> {
+            std::fs::rename(source, source.with_extension("away")).unwrap();
+            Err(ThumbError::Decode("unexpected end of file".into()))
+        }
+        let dir = tempdir().unwrap();
+        let source = dir.path().join("photo.png");
+        write_png(&source, 8, 8);
+        let request = request_for(&source, 1);
+        let (tx, rx) = crossbeam_channel::bounded(8);
+        let mut service = ThumbService::start(
+            dir.path().join("cache"),
+            ThumbServiceConfig {
+                workers: 1,
+                renderer: unplugged,
+                ..ThumbServiceConfig::default()
+            },
+            tx,
+        )
+        .unwrap();
+        service.request(request);
+        let result = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(
+            result.outcome,
+            ThumbOutcome::Fallback(ThumbFallback::Failed)
+        ));
+        assert!(service.negative().is_empty());
         service.shutdown();
     }
 }

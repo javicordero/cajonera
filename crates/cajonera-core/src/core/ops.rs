@@ -1061,6 +1061,7 @@ impl UiDevices<'_> {
         self.line.queue.shared.send(UiEvent::OpWaiting(OpWaiting {
             id: self.id,
             device: place.label.clone(),
+            root: place.root.clone(),
             another: presence == Presence::Another,
         }));
     }
