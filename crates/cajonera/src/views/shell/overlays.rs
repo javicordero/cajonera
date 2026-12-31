@@ -55,6 +55,28 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
                     .child(el().h_full().grow((1.0 - ratio) * 100.0)),
             );
         }
+        let files = op
+            .total
+            .filter(|_| op.bytes.is_some() || op.pace.files_per_second.is_some())
+            .map(|total| {
+                crate::i18n::t_args(
+                    &crate::i18n::plural_key("ops.progress.files", total),
+                    &[("done", op.done.to_string()), ("total", total.to_string())],
+                )
+            });
+        for (key, text) in [
+            ("tasks/files", files),
+            ("tasks/bytes", op.bytes_text()),
+            ("tasks/pace", op.pace_text()),
+        ] {
+            if let Some(text) = text {
+                body = body.child(
+                    txt(text, TYPE_SMALL, p.text_secondary.ink())
+                        .key(key)
+                        .truncate(),
+                );
+            }
+        }
         if op.cancellable {
             let id = op.id;
             body = body.child(text_button(

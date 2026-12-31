@@ -1192,6 +1192,24 @@ fn keep_both_works_on_a_type_mismatch() {
 }
 
 #[test]
+fn deleting_a_large_directory_counts_every_entry_exactly_once() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("tree");
+    for index in 0..100 {
+        write(&tree.join(index.to_string()), "abc");
+    }
+    let run = run_default(request(
+        OpKind::Delete,
+        vec![tree],
+        Destination::IntoDir(root.path().to_path_buf()),
+        ConflictPolicy::Ask,
+    ));
+    assert_eq!(run.outcome.status, OpStatus::Completed);
+    assert_eq!(run.outcome.files_done, 101);
+    assert_eq!(run.outcome.bytes_done, 300);
+}
+
+#[test]
 fn delete_reports_the_bytes_it_removes() {
     let root = tempfile::tempdir().unwrap();
     let tree = root.path().join("tree");
@@ -1446,6 +1464,45 @@ fn rename_existing_relocates_existing_file_and_directory_and_places_incoming_at_
     assert_eq!(read(&dst_dir.join("report (3).txt")), "existing-report");
     assert_eq!(read(&dst_dir.join("docs.v1/a.txt")), "incoming-dir");
     assert_eq!(read(&dst_dir.join("docs.v1 (2)/old.txt")), "existing-dir");
+}
+
+/// Large files and whole folders go through the system's own copy: it has to say how far it
+/// is, never more than there is nor going back, and end with the exact figures.
+#[test]
+fn a_large_copy_reports_its_bytes_on_the_way() {
+    const LARGE: u64 = 40 * 1024 * 1024;
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("src");
+    write(&source.join("sub/small.txt"), "small");
+    fs::File::create(source.join("large.bin"))
+        .unwrap()
+        .set_len(LARGE)
+        .unwrap();
+
+    for (sources, files, bytes) in [
+        (vec![source.join("large.bin")], 1, LARGE),
+        (vec![source.clone()], 4, LARGE + 5),
+    ] {
+        for verify in [false, true] {
+            let destination = tempfile::tempdir_in(root.path()).unwrap();
+            let mut request = request(
+                OpKind::Copy,
+                sources.clone(),
+                Destination::IntoDir(destination.path().to_path_buf()),
+                ConflictPolicy::Ask,
+            );
+            request.options.verify_after_copy = verify;
+            let run = run_default(request);
+            assert_eq!(run.outcome.status, OpStatus::Completed);
+            assert_eq!(
+                (run.outcome.files_done, run.outcome.bytes_done),
+                (files, bytes)
+            );
+            assert!(run.events.windows(2).all(
+                |pair| pair[0].bytes_done <= pair[1].bytes_done && pair[1].bytes_done <= bytes
+            ));
+        }
+    }
 }
 
 #[test]

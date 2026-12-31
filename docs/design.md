@@ -850,7 +850,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 
 - 26px, padding 0 10, background `surface`, top border 1px `border.subtle`, 12/16 `text.secondary`; items separated by 12px gaps and `·` separators.
 - Left: `12 items` or `3 of 12 selected · 1.2 MiB`.
-- Center: active operation with a 48px mini progress bar (4px, accent) and `Copying 2 of 5 · 48%`; clicking opens the task center.
+- Center: active operation with a 48px mini progress bar (4px, accent) and `Copying 2 of 5 · 48%`, then `12 MiB/s · 2 min left` in 12/16 `text.secondary` once known; clicking opens the task center.
 - Right: free space, read-only badge (when the mount is read-only), clipboard count, view icon, zoom `100%`, task center button with count badge.
 - Folder view sign, first on the right side: folder icon 12 in `text.muted` and `Own view`, `View of "Photos"` or `Normal view kept here`, plus `· not saved` while the view on screen is another one. Only shown when a saved view applies. It is a button: it opens the folder view menu. Narrow windows keep the icon; its name says the rest.
 - Tag button, last on the right side: 24x20, tag icon 14 in `text.secondary`, `accent` over `surface.active` while its panel is open, `text.disabled` when it can do nothing. It keeps its place in every state, also in narrow windows.
@@ -952,7 +952,8 @@ Status-bar button: activity icon 12 + count badge (16px pill, `accent.muted` bg,
 │ Copying 24 items                 48%  ✕  │
 │ Documents → Backup                       │
 │ ▮▮▮▮▮▮▮▮▮▮▯▯▯▯▯▯▯▯▯▯                    │
-│ 12.4 MiB/s · 8 s left                    │
+│ 1.2 GiB of 2.5 GiB                       │
+│ 12 MiB/s · 2 min left                    │
 │ ──────────────────────────────────────── │
 │ ✓ Moved 3 items to Trash                 │
 │ ! Couldn't delete report.pdf    Retry    │

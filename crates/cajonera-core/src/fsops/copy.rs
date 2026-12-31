@@ -22,6 +22,7 @@ impl Job<'_> {
             if self.check_cancel().is_err() {
                 return;
             }
+            let mark = self.progress.accounted();
             match self.copy_one(&pair.source, &pair.target, false) {
                 Ok(()) => {}
                 Err(flow) => {
@@ -30,6 +31,7 @@ impl Job<'_> {
                     }
                 }
             }
+            self.progress.settle(mark, pair.entries, pair.bytes);
         }
     }
 
@@ -38,6 +40,7 @@ impl Job<'_> {
             if self.check_cancel().is_err() {
                 return;
             }
+            let mark = self.progress.accounted();
             match self.copy_one(&pair.source, &pair.target, true) {
                 Ok(()) => {}
                 Err(flow) => {
@@ -46,6 +49,7 @@ impl Job<'_> {
                     }
                 }
             }
+            self.progress.settle(mark, pair.entries, pair.bytes);
         }
     }
 
@@ -76,7 +80,13 @@ impl Job<'_> {
         self.begin_decided_step(source, &action);
 
         match action {
-            TargetAction::Skip => Ok(()),
+            TargetAction::Skip => {
+                // The size of a skipped folder is settled with the item that holds it.
+                if source_kind != EntryKind::Dir {
+                    self.progress.leave_out(1, source_meta.len());
+                }
+                Ok(())
+            }
             TargetAction::Merge(target) => self.copy_merge(source, &target),
             TargetAction::Create(target) => {
                 self.copy_into(source, &source_meta, source_kind, &target, false)
@@ -134,11 +144,13 @@ impl Job<'_> {
             let base_bytes = self.progress.bytes_done;
             let preserve = self.options.preserve_metadata;
             let cancel = self.cancel.clone();
+            let interval = self.progress.interval();
             let result = super::unix_fast::copy_dir_new_fast(
                 source,
                 target,
                 preserve,
                 &cancel,
+                interval,
                 |files, bytes| {
                     self.progress.files_done = base_files + files;
                     self.progress.bytes_done = base_bytes + bytes;
@@ -162,6 +174,8 @@ impl Job<'_> {
                 }
                 return Ok(());
             }
+            self.progress.files_done = base_files;
+            self.progress.bytes_done = base_bytes;
         }
         #[cfg(windows)]
         if !self.options.verify_after_copy && !self.options.follow_symlinks {
@@ -169,11 +183,13 @@ impl Job<'_> {
             let base_bytes = self.progress.bytes_done;
             let preserve = self.options.preserve_metadata;
             let cancel = self.cancel.clone();
+            let interval = self.progress.interval();
             let result = super::win_fast::copy_dir_new_fast(
                 source,
                 target,
                 preserve,
                 &cancel,
+                interval,
                 |files, bytes| {
                     self.progress.files_done = base_files + files;
                     self.progress.bytes_done = base_bytes + bytes;
@@ -197,6 +213,8 @@ impl Job<'_> {
                 }
                 return Ok(());
             }
+            self.progress.files_done = base_files;
+            self.progress.bytes_done = base_bytes;
         }
         fs::create_dir(target).map_err(|error| FlowError::Io(map_io(target, error)))?;
         self.changes.folder_created(target);
@@ -319,6 +337,22 @@ impl Job<'_> {
         overwrite: bool,
         meta: &fs::Metadata,
     ) -> Result<(), FlowError> {
+        let mark = self.progress.accounted();
+        self.progress.begin_file();
+        let copied = self.copy_file_contents(source, target, overwrite, meta);
+        if copied.is_err() {
+            self.progress.settle(mark, 1, meta.len());
+        }
+        copied
+    }
+
+    fn copy_file_contents(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        overwrite: bool,
+        meta: &fs::Metadata,
+    ) -> Result<(), FlowError> {
         if !meta.is_file() {
             return Err(FlowError::Io(special_file_error(source)));
         }
@@ -338,20 +372,36 @@ impl Job<'_> {
         {
             let size = meta.len();
             let preserve = self.options.preserve_metadata;
-            match super::unix_fast::copy_file_fast(source, target, size, preserve, &self.cancel) {
+            let base_bytes = self.progress.bytes_done;
+            let cancel = self.cancel.clone();
+            let copied = super::unix_fast::copy_file_fast(
+                source,
+                target,
+                size,
+                preserve,
+                &cancel,
+                |copied| {
+                    self.progress.bytes_done = base_bytes.saturating_add(copied);
+                    self.emit(false);
+                },
+            );
+            match copied {
                 Ok(copied) => {
                     self.record_copied(target, false);
                     self.progress.files_done += 1;
-                    self.progress.bytes_done = self.progress.bytes_done.saturating_add(copied);
+                    self.progress.bytes_done = base_bytes.saturating_add(copied);
                     self.emit(false);
                     return Ok(());
                 }
                 Err(_) if self.cancel.is_cancelled() => {
+                    // The partial file is gone.
+                    self.progress.bytes_done = base_bytes;
                     self.stop(Stop::Cancelled);
                     return Err(FlowError::Cancel);
                 }
                 Err(_) => {
                     // Fall through to the portable tempfile+stream path on any error.
+                    self.progress.bytes_done = base_bytes;
                 }
             }
         }
@@ -362,26 +412,43 @@ impl Job<'_> {
             let dst_is_network = target.to_string_lossy().starts_with(r"\\")
                 && !target.to_string_lossy().starts_with(r"\\?\");
             let cancel_flag = self.cancel.flag();
-            match cajonera_winshare::fast_fs::copy_file2(
-                source,
-                target,
-                size,
-                dst_is_network,
-                &cancel_flag,
-            ) {
+            let base_bytes = self.progress.bytes_done;
+            let copied = std::sync::atomic::AtomicU64::new(0);
+            let result = super::ticks::with_ticks(
+                self.progress.interval(),
+                || {
+                    cajonera_winshare::fast_fs::copy_file2(
+                        source,
+                        target,
+                        size,
+                        dst_is_network,
+                        &cancel_flag,
+                        &copied,
+                    )
+                },
+                || {
+                    let copied = copied.load(std::sync::atomic::Ordering::Relaxed);
+                    self.progress.bytes_done = base_bytes.saturating_add(copied);
+                    self.emit(false);
+                },
+            );
+            match result {
                 Ok(()) => {
                     self.record_copied(target, false);
                     self.progress.files_done += 1;
-                    self.progress.bytes_done = self.progress.bytes_done.saturating_add(size);
+                    self.progress.bytes_done = base_bytes.saturating_add(size);
                     self.emit(false);
                     return Ok(());
                 }
                 Err(_) if self.cancel.is_cancelled() => {
+                    // The partial file is gone.
+                    self.progress.bytes_done = base_bytes;
                     self.stop(Stop::Cancelled);
                     return Err(FlowError::Cancel);
                 }
                 Err(_) => {
                     // Fall through to the portable tempfile+stream path on any CopyFile2 error.
+                    self.progress.bytes_done = base_bytes;
                 }
             }
         }
@@ -431,7 +498,9 @@ impl Job<'_> {
 
         if let Some(hasher) = source_hasher {
             let expected = hasher.finalize();
+            self.progress.begin_verify();
             let verified = self.verify_written_hash(temp.path(), target, &expected, &mut buffer);
+            self.progress.end_verify();
             if let Err(flow) = verified {
                 self.buffer = buffer;
                 drop(temp);
@@ -542,6 +611,8 @@ impl Job<'_> {
                 break;
             }
             hasher.update(&buffer[..read]);
+            self.progress.add_verified(read as u64);
+            self.emit(false);
         }
         let actual = hasher.finalize();
         if actual.as_slice() != expected {

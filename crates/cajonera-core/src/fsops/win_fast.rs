@@ -3,6 +3,8 @@
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use cajonera_winshare::fast_fs;
 
@@ -49,6 +51,7 @@ pub(crate) fn copy_dir_new_fast(
     target: &Path,
     preserve_metadata: bool,
     cancel: &CancelToken,
+    interval: Duration,
     mut on_progress: impl FnMut(u64, u64),
 ) -> Option<FastCopyResult> {
     if cancel.is_cancelled() {
@@ -66,13 +69,26 @@ pub(crate) fn copy_dir_new_fast(
     }
 
     let cancel_flag = cancel.flag();
-    let res = fast_fs::copy_tree_parallel(
-        source,
-        target,
-        root_meta.last_write_time(),
-        preserve_metadata,
-        is_unc_path(target),
-        &cancel_flag,
+    let copied = fast_fs::Copied::default();
+    let res = super::ticks::with_ticks(
+        interval,
+        || {
+            fast_fs::copy_tree_parallel(
+                source,
+                target,
+                root_meta.last_write_time(),
+                preserve_metadata,
+                is_unc_path(target),
+                &cancel_flag,
+                &copied,
+            )
+        },
+        || {
+            on_progress(
+                copied.files.load(Ordering::Relaxed),
+                copied.bytes.load(Ordering::Relaxed),
+            );
+        },
     )?;
 
     on_progress(res.files_done, res.bytes_done);
@@ -116,6 +132,7 @@ pub(crate) struct FastDeleteResult {
 pub(crate) fn delete_dir_fast(
     root: &Path,
     cancel: &CancelToken,
+    interval: Option<Duration>,
     mut on_progress: impl FnMut(u64, u64),
 ) -> Option<FastDeleteResult> {
     if cancel.is_cancelled() {
@@ -132,9 +149,24 @@ pub(crate) fn delete_dir_fast(
     }
 
     let cancel_flag = cancel.flag();
-    let (files_done, bytes_done, errors) =
-        fast_fs::delete_tree_parallel(root, root_meta.permissions().readonly(), &cancel_flag);
-    on_progress(files_done, bytes_done);
+    let files = std::sync::atomic::AtomicU64::new(0);
+    let bytes = std::sync::atomic::AtomicU64::new(0);
+    let remove = || {
+        fast_fs::delete_tree_parallel(
+            root,
+            root_meta.permissions().readonly(),
+            &cancel_flag,
+            &files,
+            &bytes,
+        )
+    };
+    let (files_done, bytes_done, errors) = if let Some(interval) = interval {
+        super::ticks::with_ticks(interval, remove, || {
+            on_progress(files.load(Ordering::Relaxed), bytes.load(Ordering::Relaxed));
+        })
+    } else {
+        remove()
+    };
 
     Some(FastDeleteResult {
         files_done,
@@ -148,8 +180,6 @@ pub(crate) fn delete_dir_fast(
 pub(crate) struct FastMoveResult {
     pub moved: Vec<(PathBuf, PathBuf, Option<crate::undo::Stamp>)>,
     pub fallback_indices: Vec<usize>,
-    pub files_done: u64,
-    pub bytes_done: u64,
     pub cancelled: bool,
 }
 
@@ -277,8 +307,6 @@ pub(crate) fn move_same_volume_fast(
     Some(FastMoveResult {
         moved,
         fallback_indices,
-        files_done,
-        bytes_done,
         cancelled: cancel.is_cancelled(),
     })
 }

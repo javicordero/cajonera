@@ -14,7 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
 
@@ -36,6 +36,7 @@ pub(crate) struct FastCopyResult {
 /// Copy one regular file directly to `target` (which must not exist yet) using
 /// `FICLONE` reflink -> `copy_file_range` -> buffered read/write fallback.
 ///
+/// `on_bytes` gets the bytes copied so far after each chunk.
 /// Removes the partial destination file if cancelled or if an error occurs mid-copy.
 pub(crate) fn copy_file_fast(
     source: &Path,
@@ -43,6 +44,7 @@ pub(crate) fn copy_file_fast(
     expected_size: u64,
     preserve_metadata: bool,
     cancel: &CancelToken,
+    on_bytes: impl FnMut(u64),
 ) -> io::Result<u64> {
     if cancel.is_cancelled() {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
@@ -51,7 +53,7 @@ pub(crate) fn copy_file_fast(
     let meta = src.metadata()?;
     let mut dst = File::options().write(true).create_new(true).open(target)?;
 
-    let copied = match copy_fd_contents(&mut src, &mut dst, expected_size, cancel) {
+    let copied = match copy_fd_contents(&mut src, &mut dst, expected_size, cancel, on_bytes) {
         Ok(n) => n,
         Err(err) => {
             drop(dst);
@@ -76,6 +78,7 @@ fn copy_fd_contents(
     dst: &mut File,
     expected_size: u64,
     cancel: &CancelToken,
+    mut on_bytes: impl FnMut(u64),
 ) -> io::Result<u64> {
     if expected_size == 0 {
         return Ok(0);
@@ -94,7 +97,10 @@ fn copy_fd_contents(
         }
         match rustix::fs::copy_file_range(&*src, None, &*dst, None, CFR_CHUNK) {
             Ok(0) => return Ok(total),
-            Ok(n) => total = total.saturating_add(n as u64),
+            Ok(n) => {
+                total = total.saturating_add(n as u64);
+                on_bytes(total);
+            }
             Err(
                 rustix::io::Errno::XDEV
                 | rustix::io::Errno::NOSYS
@@ -118,6 +124,7 @@ fn copy_fd_contents(
         }
         dst.write_all(&buf[..n])?;
         total = total.saturating_add(n as u64);
+        on_bytes(total);
     }
 }
 
@@ -143,6 +150,7 @@ pub(crate) fn copy_dir_new_fast(
     target: &Path,
     preserve_metadata: bool,
     cancel: &CancelToken,
+    interval: Duration,
     mut on_progress: impl FnMut(u64, u64),
 ) -> Option<FastCopyResult> {
     if cancel.is_cancelled() {
@@ -239,24 +247,51 @@ pub(crate) fn copy_dir_new_fast(
         if cancel.is_cancelled() {
             return;
         }
-        match copy_file_fast(&file.src, &file.dst, file.size, preserve_metadata, cancel) {
+        let mut counted = 0;
+        let copied = copy_file_fast(
+            &file.src,
+            &file.dst,
+            file.size,
+            preserve_metadata,
+            cancel,
+            |copied| {
+                bytes_done.fetch_add(copied - counted, Ordering::Relaxed);
+                counted = copied;
+            },
+        );
+        match copied {
             Ok(n) => {
                 files_done.fetch_add(1, Ordering::Relaxed);
-                bytes_done.fetch_add(n, Ordering::Relaxed);
+                // A reflink copies everything without a single chunk.
+                bytes_done.fetch_add(n - counted, Ordering::Relaxed);
             }
-            Err(_) if cancel.is_cancelled() => {}
+            Err(_) if cancel.is_cancelled() => {
+                bytes_done.fetch_sub(counted, Ordering::Relaxed);
+            }
             Err(err) => {
+                bytes_done.fetch_sub(counted, Ordering::Relaxed);
                 if let Ok(mut errs) = errors.lock() {
                     errs.push((file.src.clone(), err));
                 }
             }
         }
     };
-    if let Some(pool) = crate::batch::pool() {
-        pool.install(|| files.par_iter().for_each(copy_one));
-    } else {
-        files.iter().for_each(copy_one);
-    }
+    super::ticks::with_ticks(
+        interval,
+        || {
+            if let Some(pool) = crate::batch::pool() {
+                pool.install(|| files.par_iter().for_each(copy_one));
+            } else {
+                files.iter().for_each(copy_one);
+            }
+        },
+        || {
+            on_progress(
+                files_done.load(Ordering::Relaxed),
+                bytes_done.load(Ordering::Relaxed),
+            );
+        },
+    );
 
     // Apply directory metadata bottom-up so child writes don't clobber parent mtime or fail on 0o555 dirs.
     if preserve_metadata && !cancel.is_cancelled() {

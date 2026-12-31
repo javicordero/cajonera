@@ -27,10 +27,13 @@ mod create;
 mod delete;
 mod journal;
 mod move_op;
+mod pace;
 mod progress;
 pub(crate) mod rename;
 #[cfg(test)]
 mod tests;
+#[cfg(any(windows, target_os = "linux"))]
+mod ticks;
 mod trash;
 #[cfg(target_os = "linux")]
 mod unix_fast;
@@ -47,7 +50,7 @@ use std::time::{Duration, Instant};
 use crate::events::{
     ConflictBatchDecision, ConflictDecision, ConflictMetadata, ConflictPolicy, Destination,
     FailedStep, FsError, FsOpRequest, OpConflict, OpError, OpKind, OpOptions, OpOutcome, OpPhase,
-    OpProgress, OpStatus, StepAction,
+    OpProgress, OpStatus, Pace, StepAction,
 };
 use crate::ids::{CancelToken, OpId};
 use crate::model::EntryKind;
@@ -307,6 +310,11 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
         },
     );
 
+    if matches!(kind, OpKind::Copy | OpKind::Duplicate | OpKind::Move) {
+        job.progress = job.progress.measuring(plan.options.verify_after_copy);
+    } else if matches!(kind, OpKind::Delete | OpKind::Trash | OpKind::RestoreTrash) {
+        job.progress = job.progress.measuring_entries();
+    }
     job.progress.files_total = Some(plan.pairs.iter().map(|p| p.entries).sum());
     job.progress.bytes_total = Some(plan.pairs.iter().map(|p| p.bytes).sum());
     job.progress.phase = OpPhase::Planning;
@@ -325,7 +333,10 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
             job.stop(Stop::Cancelled);
             skip_execution = true;
         } else if !batch.conflicts.is_empty() {
-            match job.resolver.decide_batch(&batch, &job.cancel) {
+            job.progress.begin_wait(id, job.sink);
+            let answer = job.resolver.decide_batch(&batch, &job.cancel);
+            job.progress.end_wait();
+            match answer {
                 ConflictBatchDecision::Cancel
                 | ConflictBatchDecision::ApplyAll(ConflictDecision::Cancel) => {
                     job.stop(Stop::Cancelled);
@@ -340,6 +351,9 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     }
 
     job.progress.phase = OpPhase::Running;
+    if matches!(kind, OpKind::Delete | OpKind::Trash | OpKind::RestoreTrash) {
+        job.emit(true);
+    }
 
     let files_total = job.progress.files_total;
     let bytes_total = job.progress.bytes_total;
@@ -630,7 +644,9 @@ impl Job<'_> {
                 Some(decision) => decision,
                 None => {
                     let conflict = self.build_conflict(source, target);
+                    self.progress.begin_wait(self.id, self.sink);
                     let answer = self.resolver.decide(&conflict, &self.cancel);
+                    self.progress.end_wait();
                     if answer.apply_to_all {
                         self.apply_to_all = Some(answer.decision);
                     }
@@ -1012,6 +1028,7 @@ fn failed_outcome(
         bytes_total: None,
         current: path.clone(),
         errors: 1,
+        pace: Pace::default(),
     });
     OpOutcome {
         id,

@@ -196,7 +196,7 @@ pub fn extract(request: ExtractRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
             .filter_map(|path| sanitize_archive_path(&path.to_string_lossy()).ok())
             .collect()
     });
-    let progress = ProgressReporter::new(ctx.progress_interval);
+    let progress = ProgressReporter::new(ctx.progress_interval).measuring(false);
     let writing = Writing {
         archive: request.archive.clone(),
         cancel: ctx.cancel.clone(),
@@ -655,6 +655,13 @@ impl Extractor<'_, '_> {
         result
     }
 
+    /// An entry that keeps what is already there is no longer to be waited for.
+    fn leave_out(&mut self, kind: EntryKind, meta: Meta) {
+        if kind == EntryKind::File {
+            self.progress.leave_out(1, meta.size.unwrap_or(0));
+        }
+    }
+
     /// The path to write, after asking about anything already there. `None` skips the entry.
     fn resolve(
         &mut self,
@@ -702,6 +709,9 @@ impl Extractor<'_, '_> {
                 } else {
                     EntryKind::File
                 };
+                self.progress.bytes_done = self.writing.bytes.load(Ordering::Relaxed);
+                self.progress
+                    .begin_wait(self.ctx.id, &mut *self.ctx.progress);
                 let answer = self.ctx.resolver.decide(
                     &OpConflict {
                         id: self.ctx.id,
@@ -719,6 +729,9 @@ impl Extractor<'_, '_> {
                     },
                     &self.ctx.cancel,
                 );
+                // Files handed over earlier were written meanwhile.
+                self.progress.bytes_done = self.writing.bytes.load(Ordering::Relaxed);
+                self.progress.end_wait();
                 if answer.apply_to_all {
                     self.apply_all = Some(answer.decision);
                 }
@@ -736,7 +749,10 @@ impl Extractor<'_, '_> {
         };
         match decision {
             ConflictDecision::Cancel => Err(ArchiveError::Cancelled),
-            ConflictDecision::Skip => Ok(None),
+            ConflictDecision::Skip => {
+                self.leave_out(kind, meta);
+                Ok(None)
+            }
             ConflictDecision::Rename => renamed(NameStyle::Numbered),
             ConflictDecision::KeepBoth => renamed(NameStyle::Copy),
             ConflictDecision::RenameExisting => {
@@ -758,6 +774,7 @@ impl Extractor<'_, '_> {
                     .zip(existing.modified().ok())
                     .is_some_and(|(src, dst)| src <= dst) =>
             {
+                self.leave_out(kind, meta);
                 Ok(None)
             }
             // A whole folder is never deleted to make room for one file.

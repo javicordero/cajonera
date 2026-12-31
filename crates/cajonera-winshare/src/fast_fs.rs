@@ -18,13 +18,13 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_NO_BUFFERING, COPY_FILE_REQUEST_COMPRESSED_TRAFFIC,
-    COPYFILE_FLAGS, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_EXTENDED_PARAMETERS_V2,
-    COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION, COPYFILE2_PROGRESS_CANCEL,
-    COPYFILE2_PROGRESS_CONTINUE, CopyFile2, CreateDirectoryW, CreateFileW, DeleteFileW,
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_WRITE_ATTRIBUTES, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic,
+    COPYFILE_FLAGS, COPYFILE2_CALLBACK_CHUNK_FINISHED, COPYFILE2_EXTENDED_PARAMETERS,
+    COPYFILE2_EXTENDED_PARAMETERS_V2, COPYFILE2_MESSAGE, COPYFILE2_MESSAGE_ACTION,
+    COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, CreateDirectoryW,
+    CreateFileW, DeleteFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic,
     FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, MOVE_FILE_FLAGS, MoveFileExW,
     OPEN_EXISTING, RemoveDirectoryW, SetFileAttributesW, SetFileTime, WIN32_FIND_DATAW,
 };
@@ -392,15 +392,89 @@ pub fn create_dir(path: &Path) -> io::Result<()> {
     unsafe { CreateDirectoryW(PCWSTR(wide.as_ptr()), None) }.map_err(|_| io::Error::last_os_error())
 }
 
+/// Files and bytes copied so far, to read from another thread.
+#[derive(Default)]
+pub struct Copied {
+    pub files: AtomicU64,
+    pub bytes: AtomicU64,
+}
+
+/// One `CopyFile2` call under way: whether to stop it and where to add up its bytes.
+struct Watch<'a> {
+    cancel: &'a AtomicBool,
+    copied: &'a AtomicU64,
+    /// Bytes of this file already in `copied`.
+    counted: AtomicU64,
+    size: u64,
+}
+
+impl<'a> Watch<'a> {
+    fn new(cancel: &'a AtomicBool, copied: &'a AtomicU64, size: u64) -> Self {
+        Self {
+            cancel,
+            copied,
+            counted: AtomicU64::new(0),
+            size,
+        }
+    }
+
+    fn context(&self) -> *mut c_void {
+        std::ptr::from_ref(self).cast_mut().cast()
+    }
+
+    /// `bytes` of the file are in place. Alternate streams never count beyond its size.
+    fn reached(&self, bytes: u64) {
+        let bytes = bytes.min(self.size);
+        let before = self.counted.fetch_max(bytes, Ordering::Relaxed);
+        self.copied
+            .fetch_add(bytes.saturating_sub(before), Ordering::Relaxed);
+    }
+
+    /// Settle the count with how the attempt ended: a failed one left nothing behind.
+    fn ended<T, E>(&self, result: Result<T, E>) -> Result<T, E> {
+        if result.is_ok() {
+            self.reached(self.size);
+        } else {
+            let counted = self.counted.swap(0, Ordering::Relaxed);
+            self.copied.fetch_sub(counted, Ordering::Relaxed);
+        }
+        result
+    }
+}
+
+unsafe extern "system" fn watch_copy(
+    message: *const COPYFILE2_MESSAGE,
+    context: *const c_void,
+) -> COPYFILE2_MESSAGE_ACTION {
+    if !context.is_null() {
+        // SAFETY: `context` points to the caller's `Watch` for the duration of CopyFile2.
+        let watch = unsafe { &*(context as *const Watch<'_>) };
+        if watch.cancel.load(Ordering::Relaxed) {
+            return COPYFILE2_PROGRESS_CANCEL;
+        }
+        // SAFETY: CopyFile2 passes a valid message, and its type says which part of the
+        // union is set.
+        if let Some(message) = unsafe { message.as_ref() }
+            && message.Type == COPYFILE2_CALLBACK_CHUNK_FINISHED
+        {
+            watch.reached(unsafe { message.Info.ChunkFinished.uliTotalBytesTransferred });
+        }
+    }
+    COPYFILE2_PROGRESS_CONTINUE
+}
+
 /// Copy one file with `CopyFile2` (`COPY_FILE_FAIL_IF_EXISTS`), supporting cancellation
 /// via `cancel`, `COPY_FILE_NO_BUFFERING` for large files, and SMB compression on shares.
+/// `copied` grows with the bytes in place, so another thread can report them.
 pub fn copy_file2(
     source: &Path,
     target: &Path,
     size: u64,
     dst_is_network: bool,
     cancel: &AtomicBool,
+    copied: &AtomicU64,
 ) -> io::Result<()> {
+    let watch = Watch::new(cancel, copied, size);
     let src_w = to_wide(source);
     let dst_w = to_wide(target);
 
@@ -412,40 +486,27 @@ pub fn copy_file2(
         flags |= COPY_FILE_REQUEST_COMPRESSED_TRAFFIC;
     }
 
-    unsafe extern "system" fn progress_cb(
-        _message: *const COPYFILE2_MESSAGE,
-        context: *const c_void,
-    ) -> COPYFILE2_MESSAGE_ACTION {
-        if !context.is_null() {
-            // SAFETY: `context` points to the caller's `AtomicBool` for the duration of CopyFile2.
-            let cancel = unsafe { &*(context as *const AtomicBool) };
-            if cancel.load(Ordering::Relaxed) {
-                return COPYFILE2_PROGRESS_CANCEL;
-            }
-        }
-        COPYFILE2_PROGRESS_CONTINUE
-    }
-
     let run_copy = |copy_flags: COPYFILE_FLAGS| -> Result<(), windows::core::Error> {
         let params = COPYFILE2_EXTENDED_PARAMETERS {
             dwSize: std::mem::size_of::<COPYFILE2_EXTENDED_PARAMETERS>() as u32,
             dwCopyFlags: copy_flags,
             pfCancel: std::ptr::null_mut(),
             pProgressRoutine: if size >= BIG_FILE_MIN {
-                Some(progress_cb)
+                Some(watch_copy)
             } else {
                 None
             },
-            pvCallbackContext: cancel as *const AtomicBool as *mut c_void,
+            pvCallbackContext: watch.context(),
         };
-        // SAFETY: `src_w` and `dst_w` are NUL-terminated UTF-16; `params` and `cancel` live for the call.
-        unsafe {
+        // SAFETY: `src_w` and `dst_w` are NUL-terminated UTF-16; `params` and `watch` live for the call.
+        let result = unsafe {
             CopyFile2(
                 PCWSTR(src_w.as_ptr()),
                 PCWSTR(dst_w.as_ptr()),
                 Some(&params),
             )
-        }
+        };
+        watch.ended(result)
     };
 
     let optional = COPY_FILE_NO_BUFFERING | COPY_FILE_REQUEST_COMPRESSED_TRAFFIC;
@@ -1017,13 +1078,13 @@ pub fn delete_tree_parallel(
     root: &Path,
     root_readonly: bool,
     cancel: &AtomicBool,
+    deleted: &AtomicU64,
+    deleted_bytes: &AtomicU64,
 ) -> (u64, u64, Vec<(PathBuf, io::Error)>) {
     let root_prefix = dir_wide_prefix(root);
     let queue: DirQueue<(Vec<u16>, bool, Option<usize>)> =
         DirQueue::new((root_prefix, root_readonly, None));
     let pending_dirs: Mutex<Vec<std::sync::Arc<PendingDir>>> = Mutex::new(Vec::new());
-    let deleted = AtomicU64::new(0);
-    let deleted_bytes = AtomicU64::new(0);
     let errors: Mutex<Vec<(PathBuf, io::Error)>> = Mutex::new(Vec::new());
 
     // Cap at 8 threads: past 8, NTFS journal and real-time antivirus contention slows deletions.
@@ -1156,6 +1217,17 @@ pub fn delete_tree_parallel(
                                 if !is_dir {
                                     local_bytes = local_bytes.saturating_add(size);
                                 }
+                                // Publish in batches even inside a single large directory.
+                                if local_deleted >= 32 {
+                                    deleted.fetch_add(
+                                        std::mem::take(&mut local_deleted),
+                                        Ordering::Relaxed,
+                                    );
+                                    deleted_bytes.fetch_add(
+                                        std::mem::take(&mut local_bytes),
+                                        Ordering::Relaxed,
+                                    );
+                                }
                             }
                             Err(e) => {
                                 errors
@@ -1173,7 +1245,7 @@ pub fn delete_tree_parallel(
                     }
 
                     if let Some(my_idx) = my_pending_idx {
-                        finish_dir(Some(my_idx), &pending_dirs, &deleted, &errors);
+                        finish_dir(Some(my_idx), &pending_dirs, deleted, &errors);
                     } else {
                         // Leaf directory: remove immediately while hot in MFT cache.
                         match remove_dir_wide_nul(&dir_nul, readonly) {
@@ -1185,7 +1257,7 @@ pub fn delete_tree_parallel(
                                     .push((wide_nul_to_pathbuf(&dir_nul), e));
                             }
                         }
-                        finish_dir(parent_idx, &pending_dirs, &deleted, &errors);
+                        finish_dir(parent_idx, &pending_dirs, deleted, &errors);
                     }
                     push_items.clear();
                     queue.finish_and_push(&mut push_items);
@@ -1216,7 +1288,9 @@ fn copy_file2_wide_nul(
     dst_is_network: bool,
     compressed_ext: bool,
     cancel_flag: &AtomicBool,
+    copied: &AtomicU64,
 ) -> io::Result<()> {
+    let watch = Watch::new(cancel_flag, copied, size);
     let mut flags = COPY_FILE_FAIL_IF_EXISTS;
     if size >= NO_BUFFERING_MIN {
         flags |= COPY_FILE_NO_BUFFERING;
@@ -1225,31 +1299,17 @@ fn copy_file2_wide_nul(
         flags |= COPY_FILE_REQUEST_COMPRESSED_TRAFFIC;
     }
 
-    unsafe extern "system" fn progress_cb(
-        _message: *const COPYFILE2_MESSAGE,
-        context: *const c_void,
-    ) -> COPYFILE2_MESSAGE_ACTION {
-        if !context.is_null() {
-            // SAFETY: `context` points to the caller's `AtomicBool` for the duration of CopyFile2.
-            let cancel = unsafe { &*(context as *const AtomicBool) };
-            if cancel.load(Ordering::Relaxed) {
-                return COPYFILE2_PROGRESS_CANCEL;
-            }
-        }
-        COPYFILE2_PROGRESS_CONTINUE
-    }
-
     const BIG_BLOCK_MIN: u64 = 64 * 1024 * 1024;
     const BIG_BLOCK_SIZE: u32 = 16 * 1024 * 1024;
 
     let try_copy = |f: COPYFILE_FLAGS| -> windows::core::Result<()> {
         let progress = if size >= BIG_FILE_MIN {
-            Some(progress_cb as _)
+            Some(watch_copy as _)
         } else {
             None
         };
         let ctx = if size >= BIG_FILE_MIN {
-            cancel_flag as *const AtomicBool as *mut c_void
+            watch.context()
         } else {
             std::ptr::null_mut()
         };
@@ -1275,7 +1335,7 @@ fn copy_file2_wide_nul(
                 )
             };
             if !r.as_ref().is_err_and(|e| e.code() == E_INVALIDARG) {
-                return r;
+                return watch.ended(r);
             }
         }
         let params = COPYFILE2_EXTENDED_PARAMETERS {
@@ -1286,13 +1346,14 @@ fn copy_file2_wide_nul(
             pvCallbackContext: ctx,
         };
         // SAFETY: `src_wide` and `dst_wide` are NUL-terminated UTF-16 and `params` is valid.
-        unsafe {
+        let result = unsafe {
             CopyFile2(
                 PCWSTR(src_wide.as_ptr()),
                 PCWSTR(dst_wide.as_ptr()),
                 Some(&params),
             )
-        }
+        };
+        watch.ended(result)
     };
 
     match try_copy(flags) {
@@ -1320,7 +1381,8 @@ pub struct FastTreeCopy {
 /// `$I30` contention), and reusable UTF-16 buffers with `CopyFile2`.
 ///
 /// Returns `None` if any entry is a reparse point/symlink or if the tree cannot be walked cleanly,
-/// signaling the caller to fall back to the sequential copier.
+/// signaling the caller to fall back to the sequential copier. `copied` grows as files are
+/// copied, so another thread can report them.
 pub fn copy_tree_parallel(
     source: &Path,
     target: &Path,
@@ -1328,6 +1390,7 @@ pub fn copy_tree_parallel(
     preserve_metadata: bool,
     dst_is_network: bool,
     cancel: &AtomicBool,
+    copied: &Copied,
 ) -> Option<FastTreeCopy> {
     if cancel.load(Ordering::Relaxed) {
         return Some(FastTreeCopy {
@@ -1542,8 +1605,7 @@ pub fn copy_tree_parallel(
     }
 
     let next_job = AtomicUsize::new(0);
-    let files_done = AtomicU64::new(dirs_created);
-    let bytes_done = AtomicU64::new(0);
+    copied.files.store(dirs_created, Ordering::Relaxed);
     let errors: Mutex<Vec<(PathBuf, io::Error)>> = Mutex::new(Vec::new());
 
     std::thread::scope(|s| {
@@ -1552,8 +1614,6 @@ pub fn copy_tree_parallel(
             s.spawn(|| {
                 let mut src_wide = Vec::with_capacity(512);
                 let mut dst_wide = Vec::with_capacity(512);
-                let mut local_files: u64 = 0;
-                let mut local_bytes: u64 = 0;
 
                 while !cancel.load(Ordering::Relaxed) {
                     let ji = next_job.fetch_add(1, Ordering::Relaxed);
@@ -1574,10 +1634,10 @@ pub fn copy_tree_parallel(
                         dst_is_network,
                         compressed,
                         cancel,
+                        &copied.bytes,
                     ) {
                         Ok(()) => {
-                            local_files += 1;
-                            local_bytes = local_bytes.saturating_add(size);
+                            copied.files.fetch_add(1, Ordering::Relaxed);
                         }
                         Err(e) => {
                             errors
@@ -1586,13 +1646,6 @@ pub fn copy_tree_parallel(
                                 .push((wide_nul_to_pathbuf(&src_wide), e));
                         }
                     }
-                }
-
-                if local_files > 0 {
-                    files_done.fetch_add(local_files, Ordering::Relaxed);
-                }
-                if local_bytes > 0 {
-                    bytes_done.fetch_add(local_bytes, Ordering::Relaxed);
                 }
             });
         }
@@ -1627,8 +1680,8 @@ pub fn copy_tree_parallel(
     }
 
     Some(FastTreeCopy {
-        files_done: files_done.load(Ordering::Relaxed),
-        bytes_done: bytes_done.load(Ordering::Relaxed),
+        files_done: copied.files.load(Ordering::Relaxed),
+        bytes_done: copied.bytes.load(Ordering::Relaxed),
         errors: errors.into_inner().unwrap(),
     })
 }
@@ -1981,6 +2034,46 @@ pub fn trim_process_heap() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_adds_up_the_bytes_left_in_place() {
+        const SIZE: u64 = 20 * 1024 * 1024;
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        let file = source.join("large.bin");
+        std::fs::File::create(&file).unwrap().set_len(SIZE).unwrap();
+        let (go, copied) = (AtomicBool::new(false), AtomicU64::new(0));
+
+        let target = root.path().join("copy.bin");
+        copy_file2(&file, &target, SIZE, false, &go, &copied).unwrap();
+        assert_eq!(copied.load(Ordering::Relaxed), SIZE);
+
+        // The target exists now: nothing is copied and nothing is counted.
+        assert!(copy_file2(&file, &target, SIZE, false, &go, &copied).is_err());
+        assert_eq!(copied.load(Ordering::Relaxed), SIZE);
+
+        let tree = Copied::default();
+        let copy = root.path().join("tree");
+        let done = copy_tree_parallel(&source, &copy, 0, true, false, &go, &tree).unwrap();
+        assert_eq!((done.files_done, done.bytes_done), (2, SIZE));
+        assert_eq!(tree.bytes.load(Ordering::Relaxed), SIZE);
+    }
+
+    #[test]
+    fn a_failed_attempt_gives_its_bytes_back() {
+        let (go, copied) = (AtomicBool::new(false), AtomicU64::new(7));
+        let watch = Watch::new(&go, &copied, 100);
+        watch.reached(40);
+        watch.reached(30);
+        assert_eq!(copied.load(Ordering::Relaxed), 47);
+        assert!(watch.ended::<(), ()>(Err(())).is_err());
+        assert_eq!(copied.load(Ordering::Relaxed), 7);
+        // Alternate streams make the system count more than the size of the file.
+        watch.reached(120);
+        assert!(watch.ended::<(), ()>(Ok(())).is_ok());
+        assert_eq!(copied.load(Ordering::Relaxed), 107);
+    }
 
     #[test]
     fn trim_nt_name_strips_trailing_nuls_and_filters_dots() {

@@ -448,6 +448,7 @@ name = "cajonera-winshare"
 version = "0.11.0"
 dependencies = [
  "dunce",
+ "tempfile",
  "windows",
  "windows-collections",
 ]
