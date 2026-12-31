@@ -65,13 +65,21 @@
 
 Cajonera は [Rune](https://github.com/anomalyco/rune) を使って Rust で書かれており、ブラウザーを内蔵していません。大きなフォルダーは順次読み込まれ、見えている部分だけが描画され、キャッシュや補助プロセスは待機状態になるとメモリを解放します。
 
-<p align="center"><img src="docs/assets/performance/open-folder-ja.webp" width="100%" alt="フォルダーを開く時間。空のフォルダー：Cajonera 66 ms、Arke 202 ms、RustyFiles 235 ms、エクスプローラー 670 ms。100,000 ファイルのフォルダー：Cajonera 64 ms、Arke 230 ms、RustyFiles 232 ms、エクスプローラー 15 s 超"></p>
+**ウィンドウが表示されるまでの時間**。空のフォルダーでも 100 万ファイルのフォルダーでも 50 ms 未満です。
 
-<p align="center"><img src="docs/assets/performance/file-operations-ja.webp" width="100%" alt="移動・解凍・削除・コピーの時間。空ファイル 20,000 件の移動：Cajonera 3.97 s、RustyFiles 12.52 s、Arke 14.63 s、エクスプローラー 68.03 s。10,019 ファイルの ZIP の解凍：Cajonera 1.29 s、RustyFiles 1.69 s、Arke 7.11 s、エクスプローラー 29.27 s。20,011 ファイルの完全削除：Cajonera 0.64 s、Arke 0.77 s、RustyFiles 0.92 s、エクスプローラー 7.55 s。2 GB のファイル 1 個のコピー：Cajonera 0.41 s、エクスプローラー 0.46 s、RustyFiles 0.61 s、Arke 比較不可"></p>
+<p align="center"><img src="docs/assets/performance/window-ja.webp" width="100%" alt="ウィンドウが表示されるまでの時間。空のフォルダー：Cajonera 40 ms、RustyFiles 53 ms、Arke 165 ms、エクスプローラー 357 ms。1,000 ファイル：Cajonera 44 ms、RustyFiles 59 ms、Arke 167 ms、エクスプローラー 375 ms。10,000 ファイル：Cajonera 44 ms、RustyFiles 57 ms、Arke 168 ms、エクスプローラー 398 ms。100,000 ファイル：Cajonera 46 ms、RustyFiles 54 ms、Arke 171 ms、エクスプローラー 615 ms。1,000,000 ファイル：Cajonera 42 ms、RustyFiles 61 ms、Arke 173 ms、エクスプローラー 2,692 ms。写真 2,000 枚：Cajonera 40 ms、RustyFiles 62 ms、Arke 167 ms、エクスプローラー 428 ms"></p>
+
+**移動・削除・コピーの時間**。20,000 ファイルの移動は 4.02 s、エクスプローラーは 70.06 s です。削除とごみ箱への移動でも Cajonera が最速でした。
+
+<p align="center"><img src="docs/assets/performance/file-operations-ja.webp" width="100%" alt="移動・削除・コピーの時間。空ファイル 20,000 件の移動：Cajonera 4.02 s、RustyFiles 8.95 s、Arke 14.63 s、エクスプローラー 70.06 s。20,011 ファイルの完全削除：Cajonera 0.66 s、Arke 0.77 s、RustyFiles 0.88 s、エクスプローラー 7.46 s。20,011 ファイルをごみ箱へ移動：Cajonera 0.24 s、RustyFiles 0.25 s、Arke 0.35 s、エクスプローラー 3.02 s。2 GB のファイル 1 個のコピー：エクスプローラー 0.45 s、RustyFiles 0.46 s、Cajonera 0.50 s、Arke 比較不可。小さなファイル 10,001 件のコピー：RustyFiles 1.41 s、Cajonera 1.69 s、エクスプローラー 18.98 s、Arke 比較不可。小さなファイル 20,011 件のコピー：RustyFiles 3.15 s、Cajonera 3.52 s、Arke 3.57 s、エクスプローラー 43.69 s"></p>
+
+**解凍と一覧表示の時間**。10,019 ファイルの ZIP の解凍は 1.28 s、エクスプローラーは 28.62 s です。7z でも Cajonera が最速で、100 万ファイルの一覧は約 0.5 秒です。
+
+<p align="center"><img src="docs/assets/performance/archives-ja.webp" width="100%" alt="解凍と一覧表示の時間。10,019 ファイルの ZIP の解凍：Cajonera 1.28 s、RustyFiles 1.62 s、Arke 7.11 s、エクスプローラー 28.62 s。10,000 ファイルの 7z の解凍：Cajonera 2.03 s、RustyFiles 2.24 s。100,000 ファイルの一覧と並べ替え：RustyFiles 44.8 ms、Cajonera 49.2 ms、Arke 51.7 ms。1,000,000 ファイルの一覧と並べ替え：Cajonera 521 ms、RustyFiles 532 ms"></p>
 
 Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 有効
 
-以上は Cajonera が最速だったテストです。[測定方法と詳細](docs/performance.md)。
+グラフは一部のテストです。[測定方法と詳細](docs/performance.md)。
 
 ### その他の機能
 

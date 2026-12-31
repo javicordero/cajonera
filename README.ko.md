@@ -65,13 +65,21 @@
 
 Cajonera는 [Rune](https://github.com/anomalyco/rune)을 기반으로 Rust로 작성되었으며 내장 브라우저가 없습니다. 큰 폴더는 순차적으로 불러오고 보이는 부분만 그리며, 캐시와 보조 프로세스는 유휴 상태가 되면 즉시 메모리를 해제합니다.
 
-<p align="center"><img src="docs/assets/performance/open-folder-ko.webp" width="100%" alt="폴더를 여는 시간. 빈 폴더: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, 파일 탐색기 670 ms. 파일 100,000개 폴더: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, 파일 탐색기 15 s 초과"></p>
+**창이 나타날 때까지의 시간.** 빈 폴더든 파일이 100만 개인 폴더든 50 ms 미만입니다.
 
-<p align="center"><img src="docs/assets/performance/file-operations-ko.webp" width="100%" alt="이동, 압축 해제, 삭제, 복사 시간. 빈 파일 20,000개 이동: Cajonera 3.97 s, RustyFiles 12.52 s, Arke 14.63 s, 파일 탐색기 68.03 s. 파일 10,019개 ZIP 압축 해제: Cajonera 1.29 s, RustyFiles 1.69 s, Arke 7.11 s, 파일 탐색기 29.27 s. 파일 20,011개 영구 삭제: Cajonera 0.64 s, Arke 0.77 s, RustyFiles 0.92 s, 파일 탐색기 7.55 s. 2 GB 파일 1개 복사: Cajonera 0.41 s, 파일 탐색기 0.46 s, RustyFiles 0.61 s, Arke 비교 불가"></p>
+<p align="center"><img src="docs/assets/performance/window-ko.webp" width="100%" alt="창이 나타날 때까지의 시간. 빈 폴더: Cajonera 40 ms, RustyFiles 53 ms, Arke 165 ms, 파일 탐색기 357 ms. 파일 1,000개: Cajonera 44 ms, RustyFiles 59 ms, Arke 167 ms, 파일 탐색기 375 ms. 파일 10,000개: Cajonera 44 ms, RustyFiles 57 ms, Arke 168 ms, 파일 탐색기 398 ms. 파일 100,000개: Cajonera 46 ms, RustyFiles 54 ms, Arke 171 ms, 파일 탐색기 615 ms. 파일 1,000,000개: Cajonera 42 ms, RustyFiles 61 ms, Arke 173 ms, 파일 탐색기 2,692 ms. 사진 2,000장: Cajonera 40 ms, RustyFiles 62 ms, Arke 167 ms, 파일 탐색기 428 ms"></p>
+
+**이동, 삭제, 복사 시간.** 파일 20,000개 이동에 4.02 s, 파일 탐색기는 70.06 s가 걸립니다. 삭제와 휴지통으로 이동에서도 Cajonera가 가장 빨랐습니다.
+
+<p align="center"><img src="docs/assets/performance/file-operations-ko.webp" width="100%" alt="이동, 삭제, 복사 시간. 빈 파일 20,000개 이동: Cajonera 4.02 s, RustyFiles 8.95 s, Arke 14.63 s, 파일 탐색기 70.06 s. 파일 20,011개 영구 삭제: Cajonera 0.66 s, Arke 0.77 s, RustyFiles 0.88 s, 파일 탐색기 7.46 s. 파일 20,011개를 휴지통으로 이동: Cajonera 0.24 s, RustyFiles 0.25 s, Arke 0.35 s, 파일 탐색기 3.02 s. 2 GB 파일 1개 복사: 파일 탐색기 0.45 s, RustyFiles 0.46 s, Cajonera 0.50 s, Arke 비교 불가. 작은 파일 10,001개 복사: RustyFiles 1.41 s, Cajonera 1.69 s, 파일 탐색기 18.98 s, Arke 비교 불가. 작은 파일 20,011개 복사: RustyFiles 3.15 s, Cajonera 3.52 s, Arke 3.57 s, 파일 탐색기 43.69 s"></p>
+
+**압축 해제와 목록 표시 시간.** 파일 10,019개가 든 ZIP을 푸는 데 1.28 s, 파일 탐색기는 28.62 s가 걸립니다. 7z에서도 Cajonera가 가장 빨랐고, 파일 100만 개의 목록을 약 0.5초에 표시합니다.
+
+<p align="center"><img src="docs/assets/performance/archives-ko.webp" width="100%" alt="압축 해제와 목록 표시 시간. 파일 10,019개 ZIP 압축 해제: Cajonera 1.28 s, RustyFiles 1.62 s, Arke 7.11 s, 파일 탐색기 28.62 s. 파일 10,000개 7z 압축 해제: Cajonera 2.03 s, RustyFiles 2.24 s. 파일 100,000개 목록 표시와 정렬: RustyFiles 44.8 ms, Cajonera 49.2 ms, Arke 51.7 ms. 파일 1,000,000개 목록 표시와 정렬: Cajonera 521 ms, RustyFiles 532 ms"></p>
 
 Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
 
-위 항목은 Cajonera가 가장 빨랐던 테스트입니다. [방법 및 세부 정보](docs/performance.md).
+그래프는 일부 테스트입니다. [방법 및 세부 정보](docs/performance.md).
 
 ### 더 많은 기능
 

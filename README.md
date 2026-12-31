@@ -65,13 +65,21 @@
 
 Cajonera is written in Rust on [Rune](https://github.com/anomalyco/rune), with no embedded browser. Large folders stream in, views only draw what is visible, and caches and background workers release memory as soon as they go idle.
 
-<p align="center"><img src="docs/assets/performance/open-folder.webp" width="100%" alt="Time to open a folder. Empty folder: Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, File Explorer 670 ms. Folder with 100,000 files: Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, File Explorer over 15 s"></p>
+**Time until the window appears.** Under 50 ms, whether the folder is empty or holds a million files.
 
-<p align="center"><img src="docs/assets/performance/file-operations.webp" width="100%" alt="Time to move, extract, delete and copy. Move 20,000 empty files: Cajonera 3.97 s, RustyFiles 12.52 s, Arke 14.63 s, File Explorer 68.03 s. Extract a ZIP with 10,019 files: Cajonera 1.29 s, RustyFiles 1.69 s, Arke 7.11 s, File Explorer 29.27 s. Permanently delete 20,011 files: Cajonera 0.64 s, Arke 0.77 s, RustyFiles 0.92 s, File Explorer 7.55 s. Copy one 2 GB file: Cajonera 0.41 s, File Explorer 0.46 s, RustyFiles 0.61 s, Arke not comparable"></p>
+<p align="center"><img src="docs/assets/performance/window.webp" width="100%" alt="Time until the window appears. Empty folder: Cajonera 40 ms, RustyFiles 53 ms, Arke 165 ms, File Explorer 357 ms. 1,000 files: Cajonera 44 ms, RustyFiles 59 ms, Arke 167 ms, File Explorer 375 ms. 10,000 files: Cajonera 44 ms, RustyFiles 57 ms, Arke 168 ms, File Explorer 398 ms. 100,000 files: Cajonera 46 ms, RustyFiles 54 ms, Arke 171 ms, File Explorer 615 ms. 1,000,000 files: Cajonera 42 ms, RustyFiles 61 ms, Arke 173 ms, File Explorer 2,692 ms. 2,000 photos: Cajonera 40 ms, RustyFiles 62 ms, Arke 167 ms, File Explorer 428 ms"></p>
+
+**Time to move, delete and copy.** 20,000 files moved in 4.02 s. File Explorer takes 70.06 s. Cajonera also comes first at deleting and sending to the Recycle Bin.
+
+<p align="center"><img src="docs/assets/performance/file-operations.webp" width="100%" alt="Time to move, delete and copy. Move 20,000 empty files: Cajonera 4.02 s, RustyFiles 8.95 s, Arke 14.63 s, File Explorer 70.06 s. Permanently delete 20,011 files: Cajonera 0.66 s, Arke 0.77 s, RustyFiles 0.88 s, File Explorer 7.46 s. Send 20,011 files to the Recycle Bin: Cajonera 0.24 s, RustyFiles 0.25 s, Arke 0.35 s, File Explorer 3.02 s. Copy one 2 GB file: File Explorer 0.45 s, RustyFiles 0.46 s, Cajonera 0.50 s, Arke not comparable. Copy 10,001 small files: RustyFiles 1.41 s, Cajonera 1.69 s, File Explorer 18.98 s, Arke not comparable. Copy 20,011 small files: RustyFiles 3.15 s, Cajonera 3.52 s, Arke 3.57 s, File Explorer 43.69 s"></p>
+
+**Time to extract and list.** A ZIP of 10,019 files in 1.28 s. File Explorer takes 28.62 s. Cajonera also comes first with 7z, and lists a million files in half a second.
+
+<p align="center"><img src="docs/assets/performance/archives.webp" width="100%" alt="Time to extract and list. Extract a ZIP with 10,019 files: Cajonera 1.28 s, RustyFiles 1.62 s, Arke 7.11 s, File Explorer 28.62 s. Extract a 7z with 10,000 files: Cajonera 2.03 s, RustyFiles 2.24 s. List and sort 100,000 files: RustyFiles 44.8 ms, Cajonera 49.2 ms, Arke 51.7 ms. List and sort 1,000,000 files: Cajonera 521 ms, RustyFiles 532 ms"></p>
 
 Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender on
 
-These are the tests where Cajonera comes first. [Method and detail](docs/performance.md).
+The charts are a selection of the tests. [Method and detail](docs/performance.md).
 
 ### More features
 
