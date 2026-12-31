@@ -172,7 +172,7 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
 
 **Cajonera 0.13.0**
 
-Linux에는 glibc 2.35 이상(Ubuntu 22.04 이상)이 필요합니다. Windows 설치 프로그램은 사용자별로 설치되며 서명되지 않아 SmartScreen 경고가 표시될 수 있습니다.
+Linux에는 glibc 2.35 이상(Ubuntu 22.04 이상)이 필요합니다. Windows 설치 프로그램은 사용자별로 설치되며 서명되지 않아 SmartScreen 경고가 표시될 수 있습니다. SignPath Foundation의 무료 서명을 신청하고 있습니다: [Code signing policy](docs/code-signing-policy.md)(영어).
 
 | 플랫폼 | 직접 다운로드 |
 | --- | --- |
@@ -310,7 +310,7 @@ Cajonera는 **My PC, My Software**의 프로젝트 **#004**입니다.
 
 Cajonera에는 계정도 원격 분석도 없습니다. 설정, 세션, 축소판은 사용자의 컴퓨터에 남고, 삭제한 파일은 시스템 휴지통으로 이동합니다. `Ctrl+P`는 파일과 폴더 이름의 색인을 컴퓨터에 보관하며, 내용은 절대 담지 않습니다. 자주 여는 항목도 컴퓨터에 기억해 먼저 보여 주며, 설정에서 끄거나 지울 수 있습니다.
 
-[설치](docs/install.md) · [빌드](docs/build.md) · [기능](docs/features.md) · [아키텍처](docs/architecture.md) · [디자인](docs/design.md) · [성능](docs/performance.md) · [MIT 라이선스](LICENSE)
+[설치](docs/install.md) · [빌드](docs/build.md) · [기능](docs/features.md) · [아키텍처](docs/architecture.md) · [디자인](docs/design.md) · [성능](docs/performance.md) · [Code signing policy](docs/code-signing-policy.md) · [MIT 라이선스](LICENSE)
 
 ---
 

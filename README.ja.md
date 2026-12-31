@@ -172,7 +172,7 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 有効
 
 **Cajonera 0.13.0**
 
-Linux では glibc 2.35 以降（Ubuntu 22.04 以降）が必要です。Windows のインストーラーはユーザー単位で、署名がないため SmartScreen の警告が表示されることがあります。
+Linux では glibc 2.35 以降（Ubuntu 22.04 以降）が必要です。Windows のインストーラーはユーザー単位で、署名がないため SmartScreen の警告が表示されることがあります。SignPath Foundation による無料の署名を申請中です：[Code signing policy](docs/code-signing-policy.md)（英語）。
 
 | プラットフォーム | 直接ダウンロード |
 | --- | --- |
@@ -310,7 +310,7 @@ Cajonera は **My PC, My Software** のプロジェクト **#004** です。
 
 Cajonera にはアカウントもテレメトリもありません。設定、セッション、サムネイルはお使いのコンピューターに保存され、削除したファイルはシステムのごみ箱に入ります。`Ctrl+P` はファイル名とフォルダー名のインデックスをローカルに保持しますが、中身は保存しません。よく開く項目もローカルに記録して先に表示します。設定でオフにしたり消去したりできます。
 
-[インストール](docs/install.md) · [ビルド](docs/build.md) · [機能](docs/features.md) · [アーキテクチャ](docs/architecture.md) · [デザイン](docs/design.md) · [パフォーマンス](docs/performance.md) · [MIT ライセンス](LICENSE)
+[インストール](docs/install.md) · [ビルド](docs/build.md) · [機能](docs/features.md) · [アーキテクチャ](docs/architecture.md) · [デザイン](docs/design.md) · [パフォーマンス](docs/performance.md) · [Code signing policy](docs/code-signing-policy.md) · [MIT ライセンス](LICENSE)
 
 ---
 

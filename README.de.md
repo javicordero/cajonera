@@ -172,7 +172,7 @@ Die Diagramme zeigen eine Auswahl der Tests. [Methode und Details](docs/performa
 
 **Cajonera 0.13.0**
 
-Linux benötigt glibc 2.35 oder neuer (Ubuntu 22.04 oder neuer). Das Windows-Installationsprogramm gilt pro Benutzer und ist nicht signiert, daher kann SmartScreen warnen.
+Linux benötigt glibc 2.35 oder neuer (Ubuntu 22.04 oder neuer). Das Windows-Installationsprogramm gilt pro Benutzer und ist nicht signiert, daher kann SmartScreen warnen. Eine kostenlose Signatur über die SignPath Foundation wird beantragt: [Code signing policy](docs/code-signing-policy.md) (auf Englisch).
 
 | Plattform | Direkter Download |
 | --- | --- |
@@ -311,7 +311,7 @@ Ich begann mit einer nackten Arch-Linux-Installation und entwickelte nach und na
 
 Cajonera kennt keine Konten und keine Telemetrie. Einstellungen, Sitzung und Miniaturansichten bleiben auf Ihrem Computer, und gelöschte Dateien kommen in den Papierkorb des Systems. `Ctrl+P` führt lokal einen Index der Datei- und Ordnernamen, nie ihrer Inhalte. Dort merkt es sich auch, was Sie am häufigsten öffnen, um es zuerst zu zeigen; das lässt sich in den Einstellungen abschalten oder löschen.
 
-[Installation](docs/install.md) · [Kompilieren](docs/build.md) · [Funktionen](docs/features.md) · [Architektur](docs/architecture.md) · [Gestaltung](docs/design.md) · [Leistung](docs/performance.md) · [MIT-Lizenz](LICENSE)
+[Installation](docs/install.md) · [Kompilieren](docs/build.md) · [Funktionen](docs/features.md) · [Architektur](docs/architecture.md) · [Gestaltung](docs/design.md) · [Leistung](docs/performance.md) · [Code signing policy](docs/code-signing-policy.md) · [MIT-Lizenz](LICENSE)
 
 ---
 

@@ -135,7 +135,8 @@ expected by `vendor/rune-updater` for the app string `cajonera`. Start menu
 shortcuts are created; the desktop shortcut and setting Cajonera as the default
 file manager are optional tasks (both unchecked by default). No PATH entries
 are changed. The installer is unsigned (no Authenticode certificate), so
-SmartScreen may warn.
+SmartScreen may warn. The plan to sign it is in the
+[code signing policy](../docs/code-signing-policy.md).
 
 It asks for one of the ten languages of the app and preselects the Windows
 display language, or English when it is not among them. The Chinese setup

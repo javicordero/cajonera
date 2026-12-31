@@ -172,7 +172,7 @@ I grafici sono una selezione dei test. [Metodo e dettagli](docs/performance.md).
 
 **Cajonera 0.13.0**
 
-Linux richiede glibc 2.35 o successiva (Ubuntu 22.04 o più recente). Il programma di installazione per Windows è per singolo utente e non è firmato, quindi SmartScreen potrebbe mostrare un avviso.
+Linux richiede glibc 2.35 o successiva (Ubuntu 22.04 o più recente). Il programma di installazione per Windows è per singolo utente e non è firmato, quindi SmartScreen potrebbe mostrare un avviso. È in corso la richiesta della firma gratuita di SignPath Foundation: [Code signing policy](docs/code-signing-policy.md) (in inglese).
 
 | Piattaforma | Download diretto |
 | --- | --- |
@@ -310,7 +310,7 @@ Sono partito da un’installazione essenziale di Arch Linux e ho iniziato a crea
 
 Cajonera non ha account né telemetria. Impostazioni, sessione e miniature restano sul tuo computer e i file eliminati vanno nel Cestino di sistema. `Ctrl+P` conserva in locale un indice dei nomi di file e cartelle, mai del loro contenuto. Ricorda lì anche ciò che apri di più, per mostrarlo prima; puoi disattivarlo o cancellarlo nelle impostazioni.
 
-[Installazione](docs/install.md) · [Compilazione](docs/build.md) · [Funzioni](docs/features.md) · [Architettura](docs/architecture.md) · [Design](docs/design.md) · [Prestazioni](docs/performance.md) · [Licenza MIT](LICENSE)
+[Installazione](docs/install.md) · [Compilazione](docs/build.md) · [Funzioni](docs/features.md) · [Architettura](docs/architecture.md) · [Design](docs/design.md) · [Prestazioni](docs/performance.md) · [Code signing policy](docs/code-signing-policy.md) · [Licenza MIT](LICENSE)
 
 ---
 

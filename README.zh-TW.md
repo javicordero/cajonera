@@ -172,7 +172,7 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 開啟 Microsoft Defender
 
 **Cajonera 0.13.0**
 
-Linux 需要 glibc 2.35 或更新版本（Ubuntu 22.04 或更新版本）。Windows 安裝程式僅為目前的使用者安裝且未經簽署，因此 SmartScreen 可能會發出警告。
+Linux 需要 glibc 2.35 或更新版本（Ubuntu 22.04 或更新版本）。Windows 安裝程式僅為目前的使用者安裝且未經簽署，因此 SmartScreen 可能會發出警告。正在申請 SignPath Foundation 的免費簽章：[Code signing policy](docs/code-signing-policy.md)（英文）。
 
 | 平台 | 直接下載 |
 | --- | --- |
@@ -310,7 +310,7 @@ Cajonera 是 **My PC, My Software** 的第 **004** 號專案。
 
 Cajonera 沒有帳戶，也沒有遙測。設定、工作階段和縮圖都保留在您的電腦上，刪除的檔案會移到系統的資源回收筒。`Ctrl+P` 會在本機保存檔案和資料夾名稱的索引，絕不包含檔案內容。它也會在本機記住您最常開啟的項目，以便優先顯示；您可以在設定中關閉或清除。
 
-[安裝](docs/install.md) · [建置](docs/build.md) · [功能](docs/features.md) · [架構](docs/architecture.md) · [設計](docs/design.md) · [效能](docs/performance.md) · [MIT 授權條款](LICENSE)
+[安裝](docs/install.md) · [建置](docs/build.md) · [功能](docs/features.md) · [架構](docs/architecture.md) · [設計](docs/design.md) · [效能](docs/performance.md) · [Code signing policy](docs/code-signing-policy.md) · [MIT 授權條款](LICENSE)
 
 ---
 
