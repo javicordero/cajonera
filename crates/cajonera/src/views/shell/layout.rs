@@ -983,7 +983,19 @@ pub(super) fn inactive_files_view(
     appearance: theme::Appearance,
     narrow: bool,
 ) -> El {
-    let listing = inactive_listing(s, pane, appearance, narrow);
+    let mut listing = inactive_listing(s, pane, appearance, narrow);
+    if let Some(files) = s.files.get(&cajonera_core::PaneId(pane.id))
+        && let files::ListingUi::Away { device } = &files.files().listing
+        && !files.entries().is_empty()
+    {
+        let banner = files::empty::away_banner(&appearance.palette(), device);
+        listing = col()
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(banner)
+            .child(col().w_full().grow(1.0).min_h(0.0).child(listing));
+    }
     match s.files.get(&cajonera_core::PaneId(pane.id)) {
         Some(files) if files.mode() == cajonera_core::ViewMode::Columns => {
             files::columns::render(s, files.files(), files.entries(), pane.id, listing)
@@ -1005,6 +1017,9 @@ fn inactive_listing(
     };
     match &files.files().listing {
         files::ListingUi::Failed { .. } => return error_state(pane, appearance),
+        files::ListingUi::Away { device } if files.entries().is_empty() => {
+            return files::empty::away_panel(&p, device);
+        }
         files::ListingUi::Loading if files.entries().is_empty() => {
             return loading_state(appearance);
         }

@@ -128,7 +128,7 @@ impl Density {
 }
 
 /// What a listing is doing right now, rendered by [`empty`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum ListingUi {
     /// Entries (if any) are final.
     #[default]
@@ -141,6 +141,12 @@ pub enum ListingUi {
         path: PathBuf,
         /// OS or core error, already human readable.
         reason: String,
+    },
+    /// Its disk is disconnected and an operation waits for it; the folder is listed again
+    /// when it returns. The entries known until then stay visible.
+    Away {
+        /// Name of the disk or share.
+        device: String,
     },
 }
 
@@ -517,6 +523,15 @@ impl FilesState {
         let removed_key = self.thumb_keys.remove(path).is_some();
         let removed_req = self.thumb_requested.remove(path);
         if removed_key || removed_req {
+            self.visible_dirty = true;
+        }
+    }
+
+    /// Asks again for the thumbnails that never arrived, such as those of a disk that was
+    /// unplugged meanwhile.
+    pub(crate) fn retry_thumbs(&mut self) {
+        if !self.thumb_requested.is_empty() {
+            self.thumb_requested.clear();
             self.visible_dirty = true;
         }
     }

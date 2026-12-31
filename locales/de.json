@@ -1434,5 +1434,7 @@
   "window.close_ops.confirm": "Schließen und abbrechen",
   "window.close_ops.keep": "Nicht schließen",
   "ops.waiting.hint": "Wird automatisch fortgesetzt, sobald es wieder verbunden ist.",
-  "ops.waiting.another_hint": "Auf das andere Laufwerk wird nichts geschrieben."
+  "ops.waiting.another_hint": "Auf das andere Laufwerk wird nichts geschrieben.",
+  "view.error.missing": "Dieser Ordner existiert nicht mehr oder sein Laufwerk ist nicht verbunden",
+  "view.away.hint": "Dieser Ordner wird nach dem Verbinden automatisch aktualisiert."
 }

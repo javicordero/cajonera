@@ -1434,5 +1434,7 @@
   "window.close_ops.confirm": "취소하고 닫기",
   "window.close_ops.keep": "닫지 않기",
   "ops.waiting.hint": "다시 연결되면 자동으로 재개됩니다.",
-  "ops.waiting.another_hint": "다른 드라이브에는 아무것도 기록되지 않습니다."
+  "ops.waiting.another_hint": "다른 드라이브에는 아무것도 기록되지 않습니다.",
+  "view.error.missing": "이 폴더가 더 이상 없거나 디스크가 연결되어 있지 않습니다",
+  "view.away.hint": "다시 연결되면 이 폴더가 자동으로 새로 고쳐집니다."
 }

@@ -22,7 +22,7 @@ use crate::events::Volume;
 use mountinfo::{MountRecord, USER_MEDIA_DIRS};
 #[cfg(test)]
 pub(crate) use place::simulated;
-pub use place::{Place, Presence};
+pub use place::{Place, Presence, volume_holds};
 
 /// Errors from mount/volume actions.
 #[derive(Debug, thiserror::Error)]

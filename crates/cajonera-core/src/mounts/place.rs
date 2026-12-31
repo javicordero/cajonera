@@ -72,17 +72,22 @@ impl Place {
 
     /// Whether `path` is on this volume, judging by its name alone.
     pub fn holds(&self, path: &Path) -> bool {
-        #[cfg(windows)]
-        {
-            super::network::windows_path_within(
-                &dunce::simplified(&self.root).to_string_lossy(),
-                &dunce::simplified(path).to_string_lossy(),
-            )
-        }
-        #[cfg(not(windows))]
-        {
-            path.starts_with(&self.root)
-        }
+        volume_holds(&self.root, path)
+    }
+}
+
+/// Whether `path` is on the volume mounted at `root`, judging by its name alone.
+pub fn volume_holds(root: &Path, path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        super::network::windows_path_within(
+            &dunce::simplified(root).to_string_lossy(),
+            &dunce::simplified(path).to_string_lossy(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(root)
     }
 }
 

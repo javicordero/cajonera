@@ -1434,5 +1434,7 @@
   "window.close_ops.confirm": "Chiudi e annulla",
   "window.close_ops.keep": "Non chiudere",
   "ops.waiting.hint": "Riprenderà automaticamente non appena verrà ricollegato.",
-  "ops.waiting.another_hint": "Non verrà scritto nulla sull’altro disco."
+  "ops.waiting.another_hint": "Non verrà scritto nulla sull’altro disco.",
+  "view.error.missing": "Questa cartella non esiste più o il suo disco non è collegato",
+  "view.away.hint": "Questa cartella si aggiornerà automaticamente quando verrà ricollegato."
 }

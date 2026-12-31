@@ -1434,5 +1434,7 @@
   "window.close_ops.confirm": "Cerrar y cancelar",
   "window.close_ops.keep": "No cerrar",
   "ops.waiting.hint": "Seguirá sola cuando vuelva a conectarse.",
-  "ops.waiting.another_hint": "No se escribirá nada en el otro disco."
+  "ops.waiting.another_hint": "No se escribirá nada en el otro disco.",
+  "view.error.missing": "La carpeta ya no existe o su disco no está conectado",
+  "view.away.hint": "La carpeta se actualizará sola cuando vuelva."
 }

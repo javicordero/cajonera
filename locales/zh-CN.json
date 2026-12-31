@@ -1434,5 +1434,7 @@
   "window.close_ops.confirm": "关闭并取消",
   "window.close_ops.keep": "不关闭",
   "ops.waiting.hint": "重新连接后将自动继续。",
-  "ops.waiting.another_hint": "不会向另一个驱动器写入任何内容。"
+  "ops.waiting.another_hint": "不会向另一个驱动器写入任何内容。",
+  "view.error.missing": "此文件夹已不存在，或其磁盘未连接",
+  "view.away.hint": "重新连接后，此文件夹将自动刷新。"
 }
