@@ -1383,6 +1383,11 @@ fn transfer(state: &mut AppState, appearance: Appearance, deleting: bool) {
 
 fn op_waiting(state: &mut AppState) {
     files_with(state, Appearance::Dark);
+    let device = if std::env::var("CAJONERA_LANG").as_deref() == Ok("es") {
+        "Disco USB"
+    } else {
+        "USB Drive"
+    };
     let view = crate::views::status::OpProgressView {
         id: 1,
         operation: crate::i18n::t("ops.copy"),
@@ -1392,7 +1397,7 @@ fn op_waiting(state: &mut AppState) {
         current: Some("IMG_0412.jpg".into()),
         cancellable: true,
         waiting: Some(crate::views::status::OpWaitingView {
-            device: "Disco USB".into(),
+            device: device.into(),
             another: false,
         }),
         ..Default::default()
