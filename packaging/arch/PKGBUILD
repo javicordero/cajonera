@@ -28,6 +28,10 @@ url="https://github.com/javicordero/cajonera"
 license=('MIT')
 depends=('libxkbcommon' 'wayland' 'xdg-utils')
 optdepends=('ffmpeg: video thumbnails'
+            'gst-plugins-base: audio and video playback in Quick Look (Ogg, Vorbis, Opus)'
+            'gst-plugins-good: audio and video playback in Quick Look (MP4, MKV, WebM, MP3, FLAC)'
+            'gst-plugins-bad: audio and video playback in Quick Look (stream parsers)'
+            'gst-libav: audio and video playback in Quick Look (H.264, H.265, AAC)'
             'smbclient: list SMB shares on a server'
             'gvfs-smb: mount SMB shares using GIO'
             'polkit: retry a denied file operation as administrator')

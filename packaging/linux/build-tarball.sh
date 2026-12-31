@@ -241,7 +241,8 @@ chmod 755 "$ROOT/install.sh"
     printf 'libxcb and libfontconfig at run time. The product target is\n'
     printf 'Arch Linux + KDE Plasma 6 + Wayland.\n'
     printf 'Optional: ffprobe (FFmpeg) and pdfinfo (Poppler) enable additional\n'
-    printf 'media and PDF details in the Properties panel.\n'
+    printf 'media and PDF details in the Properties panel. The GStreamer 1.0 base,\n'
+    printf 'good, bad and libav plugins enable audio and video playback in Quick Look.\n'
     printf '\n'
     printf 'Source: %s\n' "$(project_url)"
     printf 'License: MIT (see the LICENSE file at the archive root).\n'

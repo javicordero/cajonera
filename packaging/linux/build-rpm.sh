@@ -139,6 +139,10 @@ SPEC
 Recommends: mesa-vulkan-drivers
 Recommends: fontconfig
 Recommends: /usr/bin/ffmpeg
+Recommends: (gstreamer1-plugins-base or gstreamer-plugins-base)
+Recommends: (gstreamer1-plugins-good or gstreamer-plugins-good)
+Recommends: (gstreamer1-plugins-bad-free or gstreamer-plugins-bad)
+Recommends: (gstreamer1-plugin-libav or gstreamer-plugins-libav)
 Recommends: /usr/bin/pkexec
 Recommends: hicolor-icon-theme
 
