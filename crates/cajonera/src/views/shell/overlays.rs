@@ -1923,6 +1923,8 @@ pub(super) const MENU_ITEM_PAD: f32 = 10.0;
 /// Item padding at the end edge: wider than the 10pt scroll bar strip, so the bar
 /// never covers a shortcut.
 pub(super) const MENU_ITEM_PAD_END: f32 = 12.0;
+/// Room between the name of an entry and its example.
+const MENU_PREVIEW_GAP: f32 = 28.0;
 /// Mark of an entry with a submenu.
 const MENU_CHEVRON_W: f32 = 11.0;
 /// Leading slot for the check mark, only in menus with a checked item.
@@ -1944,7 +1946,7 @@ pub(super) fn menu_icon(key: &str) -> Option<&'static rune::Icon> {
         "new-folder" => &icons::FOLDER,
         "new-file" => &icons::DOCUMENT,
         "cut" => &icons::CUT,
-        "copy" | "copy-path" => &icons::COPY,
+        "copy" | "copy-path" | "copy-path-as" => &icons::COPY,
         "paste" => &icons::PASTE,
         "rename" | "rename-alias" | "section-rename" => &icons::RENAME,
         "share" => &icons::SHARE,
@@ -2048,6 +2050,10 @@ fn surface(
         .fill(p.surface_overlay.ink())
         .border(1.0, p.border.ink())
         .role("menu");
+    if menu.items.iter().any(|item| item.preview.is_some()) {
+        // Names and examples give way to each other: neither decides the width alone.
+        m = m.w(menu_size(menu).0);
+    }
     if let Some(title) = &menu.title {
         m = m.child(
             txt(title.clone(), TYPE_MICRO, p.text_muted.ink())
@@ -2104,6 +2110,9 @@ pub(super) fn menu_size(menu: &MenuView) -> (f32, f32) {
             + MENU_ITEM_PAD_END;
         if let Some(shortcut) = &item.shortcut {
             row += MENU_ITEM_PAD + width_of(shortcut, TYPE_SMALL.rune().mono());
+        }
+        if let Some(preview) = &item.preview {
+            row += MENU_PREVIEW_GAP + width_of(preview, TYPE_SMALL.rune().mono());
         }
         if item.submenu.is_some() {
             row += MENU_ITEM_PAD + MENU_CHEVRON_W;
@@ -2198,10 +2207,32 @@ pub(super) fn menu_row(
                 .a11y_hidden(),
         );
     }
+    if let Some(preview) = &item.preview {
+        row = row.help(preview.clone());
+    }
+    // A found entry has its menu in front of the name, which leaves no room for the example.
+    let example = item.preview.as_ref().filter(|_| label.is_none());
     let label = label.unwrap_or_else(|| txt(item.label.clone(), TYPE_BODY, fg.ink()));
-    row = row.child(label.grow(1.0).shrink().truncate());
+    // Next to an example the name keeps its width, and the example takes what is left.
+    row = row.child(if example.is_some() {
+        label.shrink().truncate()
+    } else {
+        label.grow(1.0).shrink().truncate()
+    });
     if let Some(shortcut) = &item.shortcut {
         row = row.child(mono(shortcut.clone(), TYPE_SMALL, p.text_muted.ink()));
+    }
+    if let Some(example) = example {
+        let example = mono(example.clone(), TYPE_SMALL, p.text_muted.ink());
+        row = row.child(
+            super::row()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .pl(MENU_PREVIEW_GAP - MENU_ITEM_PAD)
+                .justify_end()
+                .child(example.shrink().min_w(0.0).truncate()),
+        );
     }
     if item.submenu.is_some() {
         row = row.child(super::glyph(

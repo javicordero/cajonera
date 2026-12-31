@@ -304,7 +304,7 @@ pub(super) fn menu_entries(s: &AppState) -> Vec<MenuItemView> {
     // Preserve display order while grouping actions that share a `Group=` name into
     // a single submenu anchored at the position of the group's first action.
     enum Slot {
-        Single(MenuItemView),
+        Single(Box<MenuItemView>),
         Group {
             name: String,
             items: Vec<MenuItemView>,
@@ -344,7 +344,7 @@ pub(super) fn menu_entries(s: &AppState) -> Vec<MenuItemView> {
                 });
             }
         } else {
-            slots.push(Slot::Single(item));
+            slots.push(Slot::Single(Box::new(item)));
         }
     }
 
@@ -352,7 +352,7 @@ pub(super) fn menu_entries(s: &AppState) -> Vec<MenuItemView> {
         .into_iter()
         .enumerate()
         .map(|(idx, slot)| match slot {
-            Slot::Single(item) => item,
+            Slot::Single(item) => *item,
             Slot::Group { name, items } => MenuItemView {
                 submenu: Some(Box::new(MenuView { title: None, items })),
                 ..MenuItemView::new(&format!("custom-action-group/{idx}"), name)

@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::{Color, LiveRegion, Span};
 
-use super::actions::PATH_SEPARATOR;
+use super::actions::submenu_path;
 use super::keys::run_menu_cmd_on;
 use super::overlays::{
     MENU_GAP, MENU_ITEM_PAD, MENU_ITEM_PAD_END, MENU_PAD, MENU_SEPARATOR_H, menu_row, menu_size,
@@ -85,7 +85,9 @@ pub struct MenuSearch {
     selected: Option<usize>,
     /// Pinned ids in the user's order; None in a menu whose entries cannot be pinned.
     pins: Option<Vec<String>>,
-    /// Entries of the "Open with" list, shown only while searching.
+    /// Entries of the "Copy Path As…" list, shown only while searching.
+    formats: Vec<MenuItemView>,
+    /// The same of the "Open with" list.
     apps: Vec<MenuItemView>,
     apps_state: Apps,
     /// Changes with the query, so the results start scrolled to the top.
@@ -107,6 +109,7 @@ impl MenuSearch {
             query: rune::TextEdit::default(),
             selected: None,
             pins,
+            formats: Vec::new(),
             apps: Vec::new(),
             apps_state: Apps::NotAsked,
             list: 0,
@@ -114,6 +117,12 @@ impl MenuSearch {
         };
         search.selected = search.best(menu).filter(|_| select);
         search
+    }
+
+    /// The same, also finding the entries of the "Copy Path As…" list.
+    pub(super) fn with_formats(mut self, formats: Vec<MenuItemView>) -> Self {
+        self.formats = formats;
+        self
     }
 
     pub(super) fn stamp(&self) -> u64 {
@@ -127,11 +136,14 @@ impl MenuSearch {
         self.query.focused = focused;
     }
 
-    /// The entry at `index`: the menu's own first, then the applications.
+    /// The entry at `index`: the menu's own first, then the formats and the applications,
+    /// which arrive last.
     pub(super) fn item<'a>(&'a self, menu: &'a MenuView, index: usize) -> Option<&'a MenuItemView> {
         menu.items
-            .get(index)
-            .or_else(|| self.apps.get(index.checked_sub(menu.items.len())?))
+            .iter()
+            .chain(&self.formats)
+            .chain(&self.apps)
+            .nth(index)
     }
 
     /// The label as shown, and how many of its bytes are the submenu's name.
@@ -142,9 +154,11 @@ impl MenuSearch {
         if index < menu.items.len() {
             return (item.label.clone(), 0);
         }
-        let parent = t("ops.open_with");
-        let parent = parent.trim_end_matches(['…', '.', ' ']);
-        let path = format!("{parent}{PATH_SEPARATOR}");
+        let path = submenu_path(&t(if index < menu.items.len() + self.formats.len() {
+            "ops.copy_path_as"
+        } else {
+            "ops.open_with"
+        }));
         (format!("{path}{}", item.label), path.len())
     }
 
@@ -179,7 +193,7 @@ impl MenuSearch {
         if words.is_empty() {
             return self.browse(menu);
         }
-        let count = menu.items.len() + self.apps.len();
+        let count = menu.items.len() + self.formats.len() + self.apps.len();
         let mut found: Vec<_> = (0..count)
             .filter_map(|index| {
                 let item = self.item(menu, index).filter(|item| !item.separator)?;
@@ -800,12 +814,26 @@ fn bind_window_field(field: El) -> El {
 /// pinned: only the file menu's ids mean the same every time.
 pub(super) fn attach(s: &mut AppState, pins: bool, tx: &mut Tx) {
     let pins = pins.then(|| pinned_ids(s));
+    let formats = formats(s);
     let overlays = &mut s.shell.overlays;
     let Some(menu) = &overlays.menu else {
         return;
     };
-    overlays.menu_search = Some(MenuSearch::new(menu, pins, overlays.menu_point.is_none()));
+    let search = MenuSearch::new(menu, pins, overlays.menu_point.is_none());
+    overlays.menu_search = Some(search.with_formats(formats));
     tx.focus_when_shown(FIELD, true);
+}
+
+/// The entries of "Copy Path As…", when the open menu has it.
+fn formats(s: &AppState) -> Vec<MenuItemView> {
+    let menu = s.shell.overlays.menu.as_ref();
+    menu.and_then(|menu| {
+        menu.items
+            .iter()
+            .find(|item| item.action == MenuCmd::CopyPathMenu)
+    })
+    .map(|item| super::copy_as::menu(s, item.target.as_deref(), item.arg.as_deref()).items)
+    .unwrap_or_default()
 }
 
 /// The context menu as it looks after typing `query`, for the headless scenes.
@@ -813,13 +841,14 @@ pub(crate) fn scene(s: &mut AppState, pins: &[&str], query: &str) {
     let menu = super::keys::context_menu_model(s);
     let overlays = &mut s.shell.overlays;
     overlays.open_menu(menu.clone(), Some((430.0, 150.0)), None);
+    let formats = formats(s);
     let pins = pins.iter().map(|id| (*id).to_owned()).collect();
-    let mut search = MenuSearch::new(&menu, Some(pins), false);
+    let mut search = MenuSearch::new(&menu, Some(pins), false).with_formats(formats);
     if !query.is_empty() {
         search.query = rune::TextEdit::new(query);
         search.query_changed(&menu);
     }
-    overlays.menu_search = Some(search);
+    s.shell.overlays.menu_search = Some(search);
 }
 
 fn pinned_ids(s: &AppState) -> Vec<String> {

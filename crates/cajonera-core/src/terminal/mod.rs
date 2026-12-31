@@ -429,6 +429,11 @@ pub fn shell_quote(value: &str) -> String {
     {
         return value.to_owned();
     }
+    posix_quote(value)
+}
+
+/// `value` between single quotes, whatever it holds, for POSIX `sh`.
+pub(crate) fn posix_quote(value: &str) -> String {
     let mut quoted = String::with_capacity(value.len() + 2);
     quoted.push('\'');
     for c in value.chars() {

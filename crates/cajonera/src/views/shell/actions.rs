@@ -7,16 +7,24 @@
 //! stored in `config.toml`: never rename or reuse one.
 
 use super::command_bar::CommandMenu;
+use super::copy_as::Offer;
 use super::keys::menu_entry;
 use super::{MenuCmd, MenuItemView, icons};
 use crate::i18n::t;
 use crate::state::AppState;
 use cajonera_core::config::{ResolvedKeymap, ShortcutAction, ShortcutGroup};
+use cajonera_core::path_format::PathFormat;
 use cajonera_core::session::{LayoutPreset, MAX_PANES_PER_TAB};
 use cajonera_core::{EntryKind, PaneId, SortBy, SortSpec, ViewMode};
 
 /// Between the name of a menu and the one of its entry.
 pub(super) const PATH_SEPARATOR: &str = " › ";
+
+/// What goes before the name of an entry shown away from the menu called `title`.
+pub(super) fn submenu_path(title: &str) -> String {
+    let title = title.trim_end_matches(['…', '.', ' ']);
+    format!("{title}{PATH_SEPARATOR}")
+}
 
 /// What the pane shows, which decides the actions that make sense in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +41,20 @@ impl Place {
     /// Whether it shows files, on disk or inside an archive.
     pub(super) fn lists_files(self) -> bool {
         matches!(self, Self::Folder | Self::Archive)
+    }
+}
+
+/// The formats of "Copy Path As…" that can be used now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Formats([bool; PathFormat::ALL.len()]);
+
+impl Formats {
+    pub(super) fn of(offers: &[Offer]) -> Self {
+        Self(PathFormat::ALL.map(|format| offers.iter().any(|offer| offer.format == format)))
+    }
+
+    fn has(self, format: PathFormat) -> bool {
+        self.0[format as usize]
     }
 }
 
@@ -61,6 +83,8 @@ pub(super) struct Context {
     pub(super) trash_loading: bool,
     /// The tag panel can open on the selection.
     pub(super) taggable: bool,
+    /// Finding them out takes the whole selection, so only what lists them fills it in.
+    pub(super) copy_as: Formats,
     /// The window and its panes, for the actions that do not need a folder.
     pub(super) window: Window,
 }
@@ -198,6 +222,10 @@ enum When {
     /// The folder is not empty.
     Entries,
     Selection,
+    /// Acts on the open folder when nothing is selected.
+    SelectionOrFolder,
+    /// The path can be written this way.
+    CopyAs(PathFormat),
     /// A selection that takes tags.
     Taggable,
     SingleFile,
@@ -305,6 +333,7 @@ impl Action {
                 | SA::PresetQuad,
             ) => "layouts.title",
             MenuCmd::Shortcut(SA::SearchRecursive) => "search.open",
+            MenuCmd::CopyAs(_) => "ops.copy_path_as",
             _ => return None,
         })
     }
@@ -312,10 +341,14 @@ impl Action {
     /// Its name away from its menu ("Sort By › Size"), and how many of its bytes come
     /// before its own.
     pub(super) fn full_name(&self, context: &Context) -> (String, usize) {
-        let name = self.name(context);
+        self.in_family(self.name(context))
+    }
+
+    /// `name` after the menu of this action, and how many of its bytes come before it.
+    pub(super) fn in_family(&self, name: String) -> (String, usize) {
         match self.family() {
             Some(family) => {
-                let path = format!("{}{PATH_SEPARATOR}", t(family));
+                let path = submenu_path(&t(family));
                 (format!("{path}{name}"), path.len())
             }
             None => (name, 0),
@@ -372,6 +405,7 @@ impl Action {
                 context.place == Place::Trash
             }
             When::Bookmarks => context.place == Place::Bookmarks,
+            When::CopyAs(format) => context.copy_as.has(format),
             _ => !matches!(
                 self.command,
                 MenuCmd::CommandMenu(CommandMenu::New | CommandMenu::Sort)
@@ -426,6 +460,8 @@ impl Action {
             When::Folder => true,
             When::Entries => context.entries > 0,
             When::Selection => selection,
+            When::SelectionOrFolder => selection || context.place == Place::Folder,
+            When::CopyAs(format) => return context.copy_as.has(format),
             When::Taggable => context.taggable,
             When::SingleFile => context.single_file,
             When::SingleFolder => context.single_folder,
@@ -639,9 +675,24 @@ pub(super) static COPY_PATH: Action = Action::new(
     "copy-path",
     &icons::COPY_PATH,
     MenuCmd::CopyPath,
-    When::Selection,
+    When::SelectionOrFolder,
 )
 .shortcut(primary_shortcut!("Shift+C"));
+static COPY_AS_NAME: Action = copy_as("ops.copy_as.name", "copy-as-name", PathFormat::Name);
+static COPY_AS_STEM: Action = copy_as("ops.copy_as.stem", "copy-as-stem", PathFormat::Stem);
+static COPY_AS_QUOTED: Action = copy_as("ops.copy_as.quoted", "copy-as-quoted", PathFormat::Quoted);
+static COPY_AS_RELATIVE: Action = copy_as(
+    "ops.copy_as.relative",
+    "copy-as-relative",
+    PathFormat::Relative,
+);
+static COPY_AS_URI: Action = copy_as("ops.copy_as.uri", "copy-as-uri", PathFormat::Uri);
+static COPY_AS_NETWORK: Action = copy_as(
+    "ops.copy_as.network",
+    "copy-as-network",
+    PathFormat::Network,
+);
+static COPY_AS_WSL: Action = copy_as("ops.copy_as.wsl", "copy-as-wsl", PathFormat::Wsl);
 pub(super) static DUPLICATE: Action = Action::new(
     "ops.duplicate",
     "duplicate",
@@ -809,6 +860,17 @@ const fn sort_by(id: &'static str, key: &'static str, by: SortBy) -> Action {
     Action::new(id, key, &icons::SORT, MenuCmd::SortBy(by), When::Sortable).fixed()
 }
 
+const fn copy_as(id: &'static str, key: &'static str, format: PathFormat) -> Action {
+    Action::new(
+        id,
+        key,
+        &icons::COPY_PATH,
+        MenuCmd::CopyAs(format),
+        When::CopyAs(format),
+    )
+    .fixed()
+}
+
 const fn sort_reverse(id: &'static str, key: &'static str, reverse: bool) -> Action {
     Action::new(
         id,
@@ -900,6 +962,13 @@ pub(super) static CATALOG: &[&Action] = &[
     &COPY,
     &PASTE,
     &COPY_PATH,
+    &COPY_AS_NAME,
+    &COPY_AS_STEM,
+    &COPY_AS_QUOTED,
+    &COPY_AS_RELATIVE,
+    &COPY_AS_URI,
+    &COPY_AS_NETWORK,
+    &COPY_AS_WSL,
     &DUPLICATE,
     &RENAME,
     &SHARE,
@@ -1155,7 +1224,7 @@ mod tests {
             (&PROPERTIES, [true, true, true, true]),
             (&SELECT_ALL, [true, true, true, true]),
             (&COPY, [false, true, true, true]),
-            (&COPY_PATH, [false, true, true, true]),
+            (&COPY_PATH, [true, true, true, true]),
             (&RENAME, [false, true, true, true]),
             (&OPEN_WITH, [false, true, false, false]),
             (&OPEN_NEW_TAB, [false, false, true, false]),
@@ -1165,6 +1234,11 @@ mod tests {
             assert_eq!(got, expected, "{}", action.id);
         }
         assert!(!SELECT_ALL.enabled(&Context::default()), "empty folder");
+        let archive = |count| Context {
+            place: Place::Archive,
+            ..folder(count)
+        };
+        assert!(!COPY_PATH.enabled(&archive(0)) && COPY_PATH.enabled(&archive(1)));
         assert_eq!(SHARE.enabled(&many), cfg!(windows));
         assert!(SEND_KDE_CONNECT.enabled(&Context {
             kde_connect: true,

@@ -54,6 +54,18 @@ pub fn display_path(path: &Path) -> PathBuf {
     dunce::simplified(path).to_path_buf()
 }
 
+/// Whether the user has a WSL distribution. Asked once: it is part of drawing a menu.
+pub fn has_wsl() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // Each distribution is a key named with a GUID.
+        windows_registry::CURRENT_USER
+            .open(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
+            .and_then(|lxss| Ok(lxss.keys()?.any(|name| name.starts_with('{'))))
+            .unwrap_or(false)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

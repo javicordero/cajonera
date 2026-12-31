@@ -343,13 +343,14 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
             let path = std::path::PathBuf::from(&s.path);
             let trigger = format!("crumb/{}/{}", index, s.id);
             move |st: &mut AppState, press, tx| {
-                use crate::views::shell::{MenuCmd, MenuItemView, MenuView};
+                use crate::views::shell::{MenuCmd, MenuItemView, MenuView, copy_as};
                 let menu = MenuView {
                     title: None,
                     items: vec![
                         MenuItemView::new("copy-path", t("dialog.properties.copy_path"))
                             .action(MenuCmd::CopyTargetPath)
                             .target(path.clone()),
+                        copy_as::entry_for(&path, true),
                         MenuItemView::new("open-new-tab", t("ops.open_new_tab"))
                             .action(MenuCmd::OpenTargetInNewTab)
                             .target(path.clone()),

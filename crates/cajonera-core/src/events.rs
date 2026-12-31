@@ -421,7 +421,8 @@ pub struct Volume {
     pub removable: bool,
     /// Filesystem UUID when the platform reports one (Linux `/dev/disk/by-uuid`).
     pub uuid: Option<String>,
-    /// Backing device path (`/dev/...`) when the mount comes from one.
+    /// Backing device path (`/dev/...`) when the mount comes from one, or the share
+    /// (`\\server\share`) a Windows drive letter is mapped to.
     pub source: Option<PathBuf>,
     /// Optional disk SMART health and temperature (Linux via udisks2).
     pub health: Option<crate::mounts::smart::DiskHealth>,

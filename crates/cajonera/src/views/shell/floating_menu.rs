@@ -1238,6 +1238,7 @@ mod tests {
                 key: key.into(),
                 label: label.into(),
                 shortcut: None,
+                preview: None,
                 action: MenuCmd::None,
                 target: None,
                 arg: None,

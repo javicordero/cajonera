@@ -908,7 +908,7 @@ mod tests {
             &[],
         );
         let empty_item = |k: &str| empty_more.items.iter().find(|i| i.key == k).unwrap();
-        assert!(!empty_item("copy-path").enabled);
+        assert!(empty_item("copy-path").enabled, "the open folder");
         assert!(!empty_item("duplicate").enabled);
         assert!(!empty_item("delete").enabled);
         assert!(!empty_item("open-with").enabled);

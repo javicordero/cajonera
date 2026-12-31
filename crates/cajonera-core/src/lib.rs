@@ -30,6 +30,7 @@ pub mod model;
 pub mod mounts;
 pub mod nav;
 pub mod network;
+pub mod path_format;
 pub mod picker;
 pub mod platform;
 pub mod preview;
