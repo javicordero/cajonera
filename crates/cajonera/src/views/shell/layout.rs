@@ -1697,56 +1697,85 @@ pub(super) fn inactive_row(
         .modified
         .map(|m| files::format_modified(Some(m)))
         .unwrap_or_default();
-    let press_path = entry.path();
     let menu_path = entry.path();
+    let name_only = s.name_clicks() && files.mode() != cajonera_core::ViewMode::Columns;
+
+    let armed = files::FilesHost::background_double_click(s);
+    let empty_ends = !name_only && files::has_empty_row_ends(armed, files.mode());
+
+    // The part that stands for the entry: the whole row, or only its icon and name.
+    let entry_label = name.clone();
+    let entry_part = move |part: El, press_path: PathBuf| {
+        let part = part
+            .focusable(true)
+            .role("button")
+            .label(entry_label)
+            .hover_fill(p.surface_hover.ink())
+            .focus_fill(p.surface_active.ink())
+            .focus_ring(2.0, 1.0, p.focus_ring.ink())
+            .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                press_inactive_entry(s, pane, &press_path, tx);
+            })
+            .on_secondary_press(move |s: &mut AppState, press, tx| {
+                activate_in_place(s, pane, tx);
+                if let Some(files) = s.files.get_mut(&pane)
+                    && let (state, entries) = files.split_mut()
+                    && entries.iter().any(|entry| entry.path() == menu_path)
+                    && !state.selection.is_selected(&menu_path)
+                {
+                    state.selection.select_only(&menu_path);
+                }
+                open_context_menu(s, Some((press.x, press.y)), tx);
+            });
+        let part = if empty_ends {
+            // A pressed row would flash under a press on its ends.
+            part.children(files::empty_row_ends())
+        } else {
+            part.press_fill(p.surface_active.ink())
+        };
+        match (selected, focused) {
+            (true, true) => part.fill(p.selection.ink()),
+            (true, false) => part.fill(p.selection_inactive.ink()),
+            _ => part,
+        }
+    };
 
     let mut line = row()
         .key(format!("pane/{}/files/row/{index}", pane.0))
         .h(row_h)
         .px(10.0)
         .gap(8.0)
-        .center_y()
-        .focusable(true)
-        .role("button")
-        .label(name.clone())
-        .hover_fill(p.surface_hover.ink())
-        .focus_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            press_inactive_row(s, pane, &press_path, tx);
-        })
-        .on_secondary_press(move |s: &mut AppState, press, tx| {
-            activate_in_place(s, pane, tx);
-            if let Some(files) = s.files.get_mut(&pane)
-                && let (state, entries) = files.split_mut()
-                && entries.iter().any(|entry| entry.path() == menu_path)
-                && !state.selection.is_selected(&menu_path)
-            {
-                state.selection.select_only(&menu_path);
-            }
-            open_context_menu(s, Some((press.x, press.y)), tx);
+        .center_y();
+    let mut handle = row()
+        .key(format!("pane/{}/files/handle/{index}", pane.0))
+        .h_full()
+        .shrink()
+        .gap(8.0)
+        .center_y();
+    if name_only {
+        handle = entry_part(
+            handle.px(files::NAME_PAD).radius(theme::RADIUS_MD),
+            entry.path(),
+        );
+        line = line.on_background_press(move |s: &mut AppState, tx: &mut Tx| {
+            press_inactive_space(s, pane, tx);
         });
+    } else {
+        let row_path = entry.path();
+        line = entry_part(line, entry.path()).on_press(move |s: &mut AppState, tx: &mut Tx| {
+            press_inactive_row(s, pane, &row_path, tx);
+        });
+        let handle_path = entry.path();
+        handle = handle.on_press(move |s: &mut AppState, tx: &mut Tx| {
+            press_inactive_entry(s, pane, &handle_path, tx);
+        });
+    }
     let is_drop_target =
         entry.kind.is_dir() && s.drag.target.as_deref() == Some(entry.path().as_path());
-    if selected {
-        let fill = if focused {
-            p.selection
-        } else {
-            p.selection_inactive
-        };
-        line = line.fill(fill.ink());
-    }
-    let armed = files::FilesHost::background_double_click(s);
-    line = if files::has_empty_row_ends(armed, files.mode()) {
-        // A pressed row would flash under a press on its ends.
-        line.children(files::empty_row_ends())
-    } else {
-        line.press_fill(p.surface_active.ink())
-    };
     // As in the active pane: a selected row carries the selection, the icon and name carry
     // their entry, and the rest of an unselected row starts a rubber band.
     let slot = if details { &DETAILS_BAND } else { &LIST_BAND };
-    line = if selected && !(slot.marquee)(files.files()).is_active() {
+    line = if selected && !name_only && !(slot.marquee)(files.files()).is_active() {
         pane_drag_source(line, pane, &entry.path())
     } else {
         let top = index as f32 * row_h;
@@ -1797,16 +1826,7 @@ pub(super) fn inactive_row(
     if cut {
         line = line.opacity(theme::OPACITY_MUTED);
     }
-    let handle_path = entry.path();
-    let handle = row()
-        .key(format!("pane/{}/files/handle/{index}", pane.0))
-        .h_full()
-        .shrink()
-        .gap(8.0)
-        .center_y()
-        .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            press_inactive_entry(s, pane, &handle_path, tx);
-        })
+    let handle = handle
         .child(inactive_entry_icon(s, files, entry, 16.0).a11y_hidden())
         .child(txt(name, TYPE_BODY, p.text_primary.ink()).truncate());
     line = line

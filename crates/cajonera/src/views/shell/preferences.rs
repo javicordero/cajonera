@@ -8,8 +8,9 @@ use super::folder_picker::Wanted;
 use super::*;
 use crate::windows::Ask;
 use cajonera_core::config::{
-    Appearance as AppearanceConfig, BackgroundDoubleClick, ClickMode, Config, DefaultView,
-    Language, NewTab, OPACITY_MAX, OPACITY_MIN, SessionRestore, SortDirection, SortKey, Theme,
+    Appearance as AppearanceConfig, BackgroundDoubleClick, ClickArea, ClickMode, Config,
+    DefaultView, Language, NewTab, OPACITY_MAX, OPACITY_MIN, SessionRestore, SortDirection,
+    SortKey, Theme,
 };
 use cajonera_core::desktop::show_in_folder::{self, ShowInFolder};
 use rune::{Phase, Pixels, SurfaceFit};
@@ -2788,6 +2789,27 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             }
                         },
                     );
+                    let click_area_title = t("settings.click_area");
+                    let click_area = form.select(
+                        "settings-click-area",
+                        &click_area_title,
+                        &[
+                            &t("settings.click_area.row"),
+                            &t("settings.click_area.name"),
+                        ],
+                        ClickArea::ALL
+                            .iter()
+                            .position(|area| *area == c.navigation.click_area)
+                            .unwrap_or_default(),
+                        |s, i| {
+                            if let Some(Panel::Settings { config: d, .. }) =
+                                &mut s.shell.overlays.preferences
+                                && let Some(&area) = ClickArea::ALL.get(i)
+                            {
+                                d.navigation.click_area = area;
+                            }
+                        },
+                    );
                     let bg_double_click_title = t("settings.background_double_click");
                     let bg_double_click = form.select(
                         "settings-background-double-click",
@@ -2870,6 +2892,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .key("preferences/files/behavior")
                         .py(4.)
                         .child(look.row(&click_mode_title, click_mode))
+                        .child(rune_settings::divider(look.border))
+                        .child(look.row(&click_area_title, click_area))
                         .child(rune_settings::divider(look.border))
                         .child(look.row(&bg_double_click_title, bg_double_click))
                         .child(rune_settings::divider(look.border))
@@ -3347,6 +3371,8 @@ mod tests {
             "settings-default-sort-direction-value",
             "settings.folders_first",
             "settings-click-mode-value",
+            "settings-click-area-value",
+            "settings-background-double-click-value",
             "settings.terminal",
             "settings.terminal.detect",
             "settings.confirm_trash",

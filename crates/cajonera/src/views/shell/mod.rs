@@ -6064,6 +6064,91 @@ mod tests {
     }
 
     #[test]
+    fn name_clicks_leave_the_rest_of_the_row_as_empty_space() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for mode in [ViewMode::List, ViewMode::Details] {
+                for active in [true, false] {
+                    let case = format!("{mode:?} active={active}");
+                    let tree = TempTree::new("name-clicks");
+                    let dir = tree.path().join("files");
+                    let path = |i: u32| dir.join(format!("f{i:03}.txt"));
+                    let (mut rt, pane) = if active {
+                        (full_rows_in(&dir, mode), None)
+                    } else {
+                        let (rt, pane) = full_rows_beside(tree.path(), &dir, mode);
+                        (rt, Some(pane))
+                    };
+                    rt.update(|s, _| {
+                        arm_background_double_click(s, "name-clicks");
+                        let file = s.config.as_mut().expect("config");
+                        let mut config = file.config().clone();
+                        config.navigation.click_area = cajonera_core::config::ClickArea::Name;
+                        file.set(config);
+                    });
+                    let _ = rt.frame(0.9);
+                    let handle = |rt: &Runtime<AppState>, i: u32| {
+                        let keys = [
+                            format!("handle/{}", path(i).display()),
+                            format!("pane/{}/files/handle/{i}", pane.map_or(0, |pane| pane.0)),
+                        ];
+                        rt.elements()
+                            .into_iter()
+                            .find(|el| el.key.as_ref().is_some_and(|key| keys.contains(key)))
+                            .expect("handle")
+                            .target
+                    };
+                    let spots = |rt: &Runtime<AppState>, i: u32| {
+                        let h = handle(rt, i);
+                        let y = h[1] + h[3] * 0.5;
+                        ((h[0] + h[2] * 0.5, y), (h[0] + h[2] + 20.0, y))
+                    };
+
+                    // Beside the name: nothing is selected, and the second press runs the action.
+                    let (_, space) = spots(&rt, 2);
+                    shaky_click(&mut rt, space, 1.0);
+                    assert!(rt.state.selection_in_order().is_empty(), "{case}");
+                    assert!(rt.state.bg_click.is_some(), "{case}: first press");
+                    keep_first_press_fresh(&mut rt);
+                    shaky_click(&mut rt, space, 1.2);
+                    assert!(rt.state.bg_click.is_none(), "{case}: the action ran");
+
+                    // On the name: the entry is selected, and a press beside it lets go of it.
+                    let (name, space) = spots(&rt, 3);
+                    shaky_click(&mut rt, name, 2.0);
+                    assert_eq!(rt.state.selection_in_order(), [path(3)], "{case}");
+                    let _ = rt.frame(2.5);
+                    // A selected row still starts a band from its empty part.
+                    let below = spots(&rt, 5).1;
+                    rt.pointer_move(space.0, space.1);
+                    rt.pointer_down(space.0, space.1);
+                    let _ = rt.frame(2.6);
+                    rt.pointer_move(below.0 + 10.0, below.1);
+                    let _ = rt.frame(2.7);
+                    assert!(!rt.is_app_dragging(), "{case}: a band, not a move");
+                    rt.pointer_up(below.0 + 10.0, below.1);
+                    let _ = rt.frame(2.8);
+                    assert_eq!(rt.state.selection_in_order(), [3, 4, 5].map(path), "{case}");
+                    shaky_click(&mut rt, space, 3.0);
+                    assert!(rt.state.selection_in_order().is_empty(), "{case}");
+
+                    // The right button: the entry's menu on the name, the folder's beside it.
+                    for (at, picked) in [(name, vec![path(3)]), (space, Vec::new())] {
+                        rt.pointer_move(at.0, at.1);
+                        rt.secondary_down(at.0, at.1);
+                        rt.secondary_up(at.0, at.1);
+                        let _ = rt.frame(3.5);
+                        assert!(rt.state.shell.overlays.menu.is_some(), "{case}");
+                        assert_eq!(rt.state.selection_in_order(), picked, "{case}");
+                        rt.update(|s, _| s.shell.overlays.menu = None);
+                        let _ = rt.frame(3.6);
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
     fn a_row_band_survives_scrolling_its_first_row_away() {
         on_big_stack(|| {
             let tree = TempTree::new("row-marquee-scroll");

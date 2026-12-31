@@ -10,7 +10,7 @@ use rune_kit::ScrollBar as _;
 use super::grid::{Marquee, row_marquee_hits};
 use super::{
     FilesHost, empty, format_size, listing_icon, name_color, nav_key, page_rows, row_flags,
-    style_list_row, symlink_badge, tr,
+    symlink_badge, tr,
 };
 use crate::theme::{TYPE_BODY, TYPE_MONO};
 
@@ -217,6 +217,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
                 s.note_cascade_anchor(&layout_key, r);
             });
     }
+    let name_only = super::name_only_rows(s);
     let mut r = row()
         .key(format!("list/{}", entry.path().display()))
         .role("option")
@@ -232,6 +233,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
             entry.kind.is_dir(),
             listing_icon(s, entry, row_h.min(20.)).a11y_hidden(),
             label,
+            name_only.then_some((&p, flags)),
         ))
         .child(el().grow(1.0));
     r = r.children(super::tag_marks(&s.entry_tags(&entry.path()), row_h, &p));
@@ -253,22 +255,12 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
     } else if entry.kind.is_dir() {
         r = r.child(super::columns::chevron(&p));
     }
-    r = style_list_row(r, &p, flags);
-    let press_path = entry.path();
-    r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_row(s, &press_path, tx));
-    let open_path = entry.path();
-    let menu_path = entry.path();
     let is_dir = entry.kind.is_dir();
-    if is_dir {
-        let tab_path = entry.path();
-        r = r.on_middle_press(move |s: &mut S, tx: &mut Tx| {
-            s.open_folder_in_new_tab(&tab_path, tx);
-        });
-    }
+    r = super::row_presses(s, r, &entry.path(), is_dir, &p, flags);
     r = super::attach_row_drag::<S>(
         r,
         &entry.path(),
-        flags.selected,
+        flags.selected && !name_only,
         (i, row_h),
         |files| &mut files.list.marquee,
         s.files().list.marquee.is_active(),
@@ -281,20 +273,7 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
             None,
         );
     }
-    r.on_double_press(move |s: &mut S, tx: &mut Tx| super::open_row(s, &open_path, tx))
-        .on_secondary_press(move |s: &mut S, press, tx| {
-            let exists = {
-                let (files, entries) = s.split_mut();
-                let exists = entries.iter().any(|e| e.path() == menu_path);
-                if exists && !files.selection.is_selected(&menu_path) {
-                    files.selection.select_only(&menu_path);
-                }
-                exists
-            };
-            if exists {
-                s.entry_context_menu(&menu_path, (press.x, press.y), tx);
-            }
-        })
+    r
 }
 
 #[cfg(test)]

@@ -73,7 +73,12 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("search", &["recursive_default"]),
     (
         "navigation",
-        &["terminal", "click_mode", "background_double_click"],
+        &[
+            "terminal",
+            "click_mode",
+            "click_area",
+            "background_double_click",
+        ],
     ),
     (
         "operations",
@@ -412,6 +417,11 @@ setting_enum! {
 }
 
 setting_enum! {
+    /// The part of a List or Details row that stands for its entry.
+    ClickArea { Row => "row", Name => "name" } default Row
+}
+
+setting_enum! {
     /// Action triggered by double-clicking empty background space inside a file pane.
     BackgroundDoubleClick { None => "none", OpenTerminal => "open_terminal" } default None
 }
@@ -422,6 +432,7 @@ setting_enum! {
 pub struct Navigation {
     pub terminal: String,
     pub click_mode: ClickMode,
+    pub click_area: ClickArea,
     pub background_double_click: BackgroundDoubleClick,
 }
 
@@ -430,6 +441,7 @@ impl Default for Navigation {
         Self {
             terminal: TERMINAL_AUTO.to_owned(),
             click_mode: ClickMode::default(),
+            click_area: ClickArea::default(),
             background_double_click: BackgroundDoubleClick::default(),
         }
     }
@@ -648,6 +660,12 @@ impl Config {
             navigation,
             "click_mode",
             "navigation.click_mode",
+            &mut issues,
+        );
+        config.navigation.click_area = take_setting(
+            navigation,
+            "click_area",
+            "navigation.click_area",
             &mut issues,
         );
         config.navigation.background_double_click = take_setting(
@@ -2101,6 +2119,25 @@ confirm_trash = "yes"
         assert_eq!(bad.navigation.click_mode, ClickMode::Double);
         assert!(!bad.operations.confirm_trash);
         assert_eq!(issues.len(), 2, "issues: {issues:?}");
+    }
+
+    #[test]
+    fn click_area_roundtrips_and_rejects_unknown_values() {
+        let (defaults, issues) = parse("");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(defaults.navigation.click_area, ClickArea::Row);
+
+        let (config, issues) = parse("[navigation]\nclick_area = \"name\"\n");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(config.navigation.click_area, ClickArea::Name);
+        let document = config.to_document().expect("serializes");
+        let (parsed, issues) = parse(&toml::to_string_pretty(&document).expect("toml"));
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(parsed.navigation.click_area, ClickArea::Name);
+
+        let (bad, issues) = parse("[navigation]\nclick_area = \"icon\"\n");
+        assert_eq!(bad.navigation.click_area, ClickArea::Row);
+        assert_eq!(issues.len(), 1, "{issues:?}");
     }
 
     #[test]
