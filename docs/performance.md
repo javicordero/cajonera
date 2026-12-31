@@ -9,42 +9,63 @@ Scope: a reproducible baseline, not a target-machine validation.
 > validate the target. They exist to catch regressions and to show where time
 > goes before the target machine can be measured.
 
-## Windows figures shown in the READMEs (2026-12-30)
+## Windows figures shown in the READMEs (2026-12-31)
 
-Cajonera `f47e8ef` (release, x64, default settings), Arke 0.15.2, RustyFiles
-1.3.5 and Windows File Explorer on Windows 11 x64, Ryzen 7 7800X3D, RTX 4080
-SUPER, NVMe SSD, Microsoft Defender on. The READMEs show only the tests where
-Cajonera comes first, so they are not a full ranking.
+Cajonera 0.11.0 (default settings), RustyFiles 1.3.5, Arke 0.15.2 and Windows
+File Explorer on Windows 11 x64, Ryzen 7 7800X3D, RTX 4080 SUPER, NVMe SSD,
+Microsoft Defender on. The READMEs show a selection of the tests, not a full
+ranking: memory use, for example, is not in the charts.
 
-### Time to open a folder (3-run median)
+### Time until the window appears (3-run median)
 
-From starting the process until the last change seen in the window with
-`PrintWindow`, followed by 500 ms without changes.
+From starting the process until its main window is visible, with the folder
+already in the file cache. One run with 1,000,000 files.
 
-| scenario | Cajonera | Arke | RustyFiles | File Explorer |
+| folder | Cajonera | RustyFiles | Arke | File Explorer |
 |---|---|---|---|---|
-| empty folder | 66 ms | 202 ms | 235 ms | 670 ms |
-| 100,000 files | 64 ms | 230 ms | 232 ms | over 15 s |
+| empty | 40 ms | 53 ms | 165 ms | 357 ms |
+| 1,000 files | 44 ms | 59 ms | 167 ms | 375 ms |
+| 10,000 files | 44 ms | 57 ms | 168 ms | 398 ms |
+| 100,000 files | 46 ms | 54 ms | 171 ms | 615 ms |
+| 1,000,000 files | 42 ms | 61 ms | 173 ms | 2,692 ms |
+| 2,000 photos | 40 ms | 62 ms | 167 ms | 428 ms |
 
-- The empty-folder value for Cajonera comes from a later session than the rest,
-  sampled every 15 ms and filtered to the main window. The first session gave a
-  314 ms median (52 ms in one run). In the later one the window matched, pixel
-  for pixel, before and after the GPU handover in 15 of 16 runs. The four
-  programs still have to be measured again in one session.
-- The measuring script stops watching at 15 s and File Explorer reached that
-  limit (15,012 ms), so its value is a lower bound.
+This is not the time until the folder is complete on screen. An earlier version
+of this section gave 66 ms and 64 ms for that; the new session did not reproduce
+them. Cajonera's window keeps changing until about 290 ms, when drawing passes
+from the CPU to the GPU.
 
 ### File operations
 
-| operation | Cajonera | Arke | RustyFiles | File Explorer |
+| operation | Cajonera | RustyFiles | Arke | File Explorer |
 |---|---|---|---|---|
-| move 20,000 empty files (same drive) | 3.97 s | 14.63 s | 12.52 s | 68.03 s |
-| extract ZIP (10,019 files, 25 MB to 128 MB) | 1.29 s | 7.11 s | 1.69 s | 29.27 s |
-| copy one 2 GB file | 0.41 s | not comparable | 0.61 s | 0.46 s |
-| permanent delete (20,011 files) | 0.643 s | 0.774 s | 0.921 s | 7.55 s |
+| move 20,000 empty files (same drive) | 4.02 s | 8.95 s | 14.63 s | 70.06 s |
+| permanent delete (20,011 files) | 0.66 s | 0.88 s | 0.77 s | 7.46 s |
+| Recycle Bin (folder of 20,011 files) | 0.24 s | 0.25 s | 0.35 s | 3.02 s |
+| copy one 2 GB file | 0.50 s | 0.46 s | not comparable | 0.45 s |
+| copy 10,001 small files (40 MB) | 1.69 s | 1.41 s | not comparable | 18.98 s |
+| copy 20,011 small files (154 MB) | 3.52 s | 3.15 s | 3.57 s | 43.69 s |
 
-Arke sets the final size of the 2 GB copy before it finishes writing, so its
-time cannot be compared.
+### Archives and listing
+
+| operation | Cajonera | RustyFiles | Arke | File Explorer |
+|---|---|---|---|---|
+| extract ZIP (10,019 files, 25 MB to 128 MB) | 1.28 s | 1.62 s | 7.11 s | 28.62 s |
+| extract 7z (10,000 files) | 2.03 s | 2.24 s | not measured | not measured |
+| list and sort 100,000 files | 49.2 ms | 44.8 ms | 51.7 ms | not measured |
+| list and sort 1,000,000 files | 521 ms | 532 ms | not measured | not measured |
+
+- Cajonera and RustyFiles were timed through their file engines, without a
+  window; File Explorer through the Windows shell; Arke through its own window.
+- The Cajonera and RustyFiles operations are medians of 3 to 7 runs with a warm
+  file cache. RustyFiles alternated the order with Cajonera, so neither always
+  went first. Single runs: the RustyFiles move, the list of 1,000,000 files, and
+  everything from Arke and File Explorer except the 2 GB copy (7 runs).
+- The two listing rows for Cajonera come from a build made shortly before 0.11.0.
+- The 2 GB copy depends on the state of the SSD's write cache. In sessions with
+  other writes just before it, Cajonera took between 0.40 s and 7.9 s.
+- Arke sets the final size of the 2 GB copy before it finishes writing, so its
+  time cannot be compared. Its 10,001-file copy has no reliable measurement.
 
 ## Arch Linux target-machine check (2026-12-30)
 

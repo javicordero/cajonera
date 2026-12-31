@@ -65,13 +65,21 @@
 
 Cajonera est écrit en Rust avec [Rune](https://github.com/anomalyco/rune), sans navigateur embarqué. Les grands dossiers se chargent au fil de l’eau, les vues ne dessinent que ce qui est visible et les caches ainsi que les processus auxiliaires libèrent la mémoire dès qu’ils sont inactifs.
 
-<p align="center"><img src="docs/assets/performance/open-folder-fr.webp" width="100%" alt="Temps d’ouverture d’un dossier. Dossier vide : Cajonera 66 ms, Arke 202 ms, RustyFiles 235 ms, Explorateur 670 ms. Dossier de 100 000 fichiers : Cajonera 64 ms, Arke 230 ms, RustyFiles 232 ms, Explorateur plus de 15 s"></p>
+**Temps d’apparition de la fenêtre.** Moins de 50 ms, que le dossier soit vide ou contienne un million de fichiers.
 
-<p align="center"><img src="docs/assets/performance/file-operations-fr.webp" width="100%" alt="Durée des opérations sur les fichiers. Déplacer 20 000 fichiers vides : Cajonera 3,97 s, RustyFiles 12,52 s, Arke 14,63 s, Explorateur 68,03 s. Extraire un ZIP de 10 019 fichiers : Cajonera 1,29 s, RustyFiles 1,69 s, Arke 7,11 s, Explorateur 29,27 s. Effacer 20 011 fichiers sans corbeille : Cajonera 0,64 s, Arke 0,77 s, RustyFiles 0,92 s, Explorateur 7,55 s. Copier un fichier de 2 Go : Cajonera 0,41 s, Explorateur 0,46 s, RustyFiles 0,61 s, Arke non comparable"></p>
+<p align="center"><img src="docs/assets/performance/window-fr.webp" width="100%" alt="Temps d’apparition de la fenêtre. Dossier vide : Cajonera 40 ms, RustyFiles 53 ms, Arke 165 ms, Explorateur 357 ms. 1 000 fichiers : Cajonera 44 ms, RustyFiles 59 ms, Arke 167 ms, Explorateur 375 ms. 10 000 fichiers : Cajonera 44 ms, RustyFiles 57 ms, Arke 168 ms, Explorateur 398 ms. 100 000 fichiers : Cajonera 46 ms, RustyFiles 54 ms, Arke 171 ms, Explorateur 615 ms. 1 000 000 de fichiers : Cajonera 42 ms, RustyFiles 61 ms, Arke 173 ms, Explorateur 2 692 ms. 2 000 photos : Cajonera 40 ms, RustyFiles 62 ms, Arke 167 ms, Explorateur 428 ms"></p>
+
+**Durée des opérations sur les fichiers.** 20 000 fichiers déplacés en 4,02 s. L’Explorateur met 70,06 s. Cajonera arrive aussi en tête pour effacer et mettre à la corbeille.
+
+<p align="center"><img src="docs/assets/performance/file-operations-fr.webp" width="100%" alt="Durée des opérations sur les fichiers. Déplacer 20 000 fichiers vides : Cajonera 4,02 s, RustyFiles 8,95 s, Arke 14,63 s, Explorateur 70,06 s. Effacer 20 011 fichiers sans corbeille : Cajonera 0,66 s, Arke 0,77 s, RustyFiles 0,88 s, Explorateur 7,46 s. Mettre 20 011 fichiers à la corbeille : Cajonera 0,24 s, RustyFiles 0,25 s, Arke 0,35 s, Explorateur 3,02 s. Copier un fichier de 2 Go : Explorateur 0,45 s, RustyFiles 0,46 s, Cajonera 0,50 s, Arke non comparable. Copier 10 001 petits fichiers : RustyFiles 1,41 s, Cajonera 1,69 s, Explorateur 18,98 s, Arke non comparable. Copier 20 011 petits fichiers : RustyFiles 3,15 s, Cajonera 3,52 s, Arke 3,57 s, Explorateur 43,69 s"></p>
+
+**Temps d’extraction et de listage.** Un ZIP de 10 019 fichiers en 1,28 s. L’Explorateur met 28,62 s. Cajonera arrive aussi en tête avec 7z et liste un million de fichiers en une demi-seconde.
+
+<p align="center"><img src="docs/assets/performance/archives-fr.webp" width="100%" alt="Temps d’extraction et de listage. Extraire un ZIP de 10 019 fichiers : Cajonera 1,28 s, RustyFiles 1,62 s, Arke 7,11 s, Explorateur 28,62 s. Extraire un 7z de 10 000 fichiers : Cajonera 2,03 s, RustyFiles 2,24 s. Lister et trier 100 000 fichiers : RustyFiles 44,8 ms, Cajonera 49,2 ms, Arke 51,7 ms. Lister et trier 1 000 000 de fichiers : Cajonera 521 ms, RustyFiles 532 ms"></p>
 
 Windows 11 x64 · Ryzen 7 7800X3D · SSD NVMe · Microsoft Defender actif
 
-Ce sont les tests où Cajonera arrive en tête. [Méthode et détails](docs/performance.md).
+Les graphiques sont une sélection des tests. [Méthode et détails](docs/performance.md).
 
 ### Plus de fonctionnalités
 

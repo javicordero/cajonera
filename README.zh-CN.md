@@ -65,13 +65,21 @@
 
 Cajonera 使用 Rust 编写，基于 [Rune](https://github.com/anomalyco/rune)，没有内嵌浏览器。大型文件夹以流式方式加载，视图只绘制可见内容，缓存和后台进程会在空闲时立即释放内存。
 
-<p align="center"><img src="docs/assets/performance/open-folder-zh-CN.webp" width="100%" alt="打开文件夹所需时间。空文件夹：Cajonera 66 ms，Arke 202 ms，RustyFiles 235 ms，文件资源管理器 670 ms。含 100,000 个文件的文件夹：Cajonera 64 ms，Arke 230 ms，RustyFiles 232 ms，文件资源管理器超过 15 s"></p>
+**窗口出现所需时间**。不到 50 ms，无论文件夹是空的还是有一百万个文件。
 
-<p align="center"><img src="docs/assets/performance/file-operations-zh-CN.webp" width="100%" alt="移动、解压、删除和复制所需时间。移动 20,000 个空文件：Cajonera 3.97 s，RustyFiles 12.52 s，Arke 14.63 s，文件资源管理器 68.03 s。解压含 10,019 个文件的 ZIP：Cajonera 1.29 s，RustyFiles 1.69 s，Arke 7.11 s，文件资源管理器 29.27 s。永久删除 20,011 个文件：Cajonera 0.64 s，Arke 0.77 s，RustyFiles 0.92 s，文件资源管理器 7.55 s。复制一个 2 GB 文件：Cajonera 0.41 s，文件资源管理器 0.46 s，RustyFiles 0.61 s，Arke 无法比较"></p>
+<p align="center"><img src="docs/assets/performance/window-zh-CN.webp" width="100%" alt="窗口出现所需时间。空文件夹：Cajonera 40 ms，RustyFiles 53 ms，Arke 165 ms，文件资源管理器 357 ms。1,000 个文件：Cajonera 44 ms，RustyFiles 59 ms，Arke 167 ms，文件资源管理器 375 ms。10,000 个文件：Cajonera 44 ms，RustyFiles 57 ms，Arke 168 ms，文件资源管理器 398 ms。100,000 个文件：Cajonera 46 ms，RustyFiles 54 ms，Arke 171 ms，文件资源管理器 615 ms。1,000,000 个文件：Cajonera 42 ms，RustyFiles 61 ms，Arke 173 ms，文件资源管理器 2,692 ms。2,000 张照片：Cajonera 40 ms，RustyFiles 62 ms，Arke 167 ms，文件资源管理器 428 ms"></p>
+
+**移动、删除和复制所需时间**。移动 20,000 个文件只需 4.02 s，文件资源管理器需要 70.06 s。在删除和移到回收站时，Cajonera 也排名第一。
+
+<p align="center"><img src="docs/assets/performance/file-operations-zh-CN.webp" width="100%" alt="移动、删除和复制所需时间。移动 20,000 个空文件：Cajonera 4.02 s，RustyFiles 8.95 s，Arke 14.63 s，文件资源管理器 70.06 s。永久删除 20,011 个文件：Cajonera 0.66 s，Arke 0.77 s，RustyFiles 0.88 s，文件资源管理器 7.46 s。将 20,011 个文件移到回收站：Cajonera 0.24 s，RustyFiles 0.25 s，Arke 0.35 s，文件资源管理器 3.02 s。复制一个 2 GB 文件：文件资源管理器 0.45 s，RustyFiles 0.46 s，Cajonera 0.50 s，Arke 无法比较。复制 10,001 个小文件：RustyFiles 1.41 s，Cajonera 1.69 s，文件资源管理器 18.98 s，Arke 无法比较。复制 20,011 个小文件：RustyFiles 3.15 s，Cajonera 3.52 s，Arke 3.57 s，文件资源管理器 43.69 s"></p>
+
+**解压和列出文件所需时间**。解压含 10,019 个文件的 ZIP 只需 1.28 s，文件资源管理器需要 28.62 s。解压 7z 时 Cajonera 也排名第一，列出一百万个文件只需半秒。
+
+<p align="center"><img src="docs/assets/performance/archives-zh-CN.webp" width="100%" alt="解压和列出文件所需时间。解压含 10,019 个文件的 ZIP：Cajonera 1.28 s，RustyFiles 1.62 s，Arke 7.11 s，文件资源管理器 28.62 s。解压含 10,000 个文件的 7z：Cajonera 2.03 s，RustyFiles 2.24 s。列出并排序 100,000 个文件：RustyFiles 44.8 ms，Cajonera 49.2 ms，Arke 51.7 ms。列出并排序 1,000,000 个文件：Cajonera 521 ms，RustyFiles 532 ms"></p>
 
 Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
 
-以上是 Cajonera 排名第一的测试。[方法和详情](docs/performance.md)。
+图表为部分测试。[方法和详情](docs/performance.md)。
 
 ### 更多功能
 
