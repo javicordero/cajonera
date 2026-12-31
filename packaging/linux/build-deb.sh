@@ -126,7 +126,7 @@ mkdir -p "$STAGE/DEBIAN"
     printf 'Maintainer: %s\n' "$MAINTAINER"
     printf 'Installed-Size: %s\n' "$SIZE"
     printf 'Depends: %s\n' "$DEPENDS"
-    printf 'Recommends: mesa-vulkan-drivers, fontconfig, hicolor-icon-theme, dbus-user-session, ffmpeg, pkexec | policykit-1\n'
+    printf 'Recommends: mesa-vulkan-drivers, fontconfig, hicolor-icon-theme, dbus-user-session, ffmpeg, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, pkexec | policykit-1\n'
     printf 'Section: utils\n'
     printf 'Priority: optional\n'
     if [ -n "$HOME_URL" ]; then printf 'Homepage: %s\n' "$HOME_URL"; fi

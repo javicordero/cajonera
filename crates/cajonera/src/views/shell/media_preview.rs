@@ -26,6 +26,31 @@ const SEEK_STEP_SECS: f64 = 5.0;
 /// Polling interval while actively playing so the scrubber and elapsed time stay current.
 const PROGRESS_TICK: Duration = Duration::from_millis(120);
 
+/// Package family that Rune names in a [`PlayerState::Failed`] message when GStreamer itself or one
+/// of its plugins is not installed.
+const GSTREAMER_PLUGINS_HINT: &str = "gst-plugins-";
+
+/// Why a clip cannot be played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unavailable {
+    /// Linux without the GStreamer plugins for this file: installing them fixes it.
+    MissingCodecs,
+    /// Unsupported or damaged file.
+    Format,
+}
+
+impl Unavailable {
+    fn of(state: &PlayerState) -> Option<Self> {
+        match state {
+            PlayerState::Failed(error) if error.contains(GSTREAMER_PLUGINS_HINT) => {
+                Some(Self::MissingCodecs)
+            }
+            PlayerState::Failed(_) => Some(Self::Format),
+            _ => None,
+        }
+    }
+}
+
 /// Playable media category for Quick Look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
@@ -230,11 +255,10 @@ pub(super) fn view(s: &AppState, entry: &FileEntry, appearance: theme::Appearanc
         return None;
     }
     let p = appearance.palette();
-    let state = media.player.state();
-    let failed = matches!(state, PlayerState::Failed(_));
+    let unavailable = Unavailable::of(&media.player.state());
 
-    let stage = if failed {
-        fallback_stage(s, entry, media.kind, appearance, true)
+    let stage = if unavailable.is_some() {
+        fallback_stage(s, entry, media.kind, appearance, unavailable)
     } else {
         match media.kind {
             MediaKind::Video => el()
@@ -251,12 +275,12 @@ pub(super) fn view(s: &AppState, entry: &FileEntry, appearance: theme::Appearanc
                     }
                 })
                 .video(&media.player, SurfaceFit::Fit),
-            MediaKind::Audio => fallback_stage(s, entry, MediaKind::Audio, appearance, false),
+            MediaKind::Audio => fallback_stage(s, entry, MediaKind::Audio, appearance, None),
         }
     };
 
     let mut body = col().grow(1.0).min_h(0.0).w_full().gap(10.0).child(stage);
-    if !failed {
+    if unavailable.is_none() {
         body = body.child(transport_bar(media, appearance));
     }
     Some(body)
@@ -267,7 +291,7 @@ fn fallback_stage(
     entry: &FileEntry,
     kind: MediaKind,
     appearance: theme::Appearance,
-    show_unavailable: bool,
+    unavailable: Option<Unavailable>,
 ) -> El {
     let p = appearance.palette();
     let visual = if let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
@@ -295,23 +319,42 @@ fn fallback_stage(
         .center()
         .gap(12.0)
         .child(visual);
-    if show_unavailable {
-        stage = stage.child(
-            row()
-                .key("quick-preview/media-unavailable")
-                .px(10.0)
-                .py(5.0)
-                .radius(theme::RADIUS_SM)
-                .fill(p.surface_inset.ink())
-                .border(1.0, p.border_subtle.ink())
-                .child(txt(
-                    t("preview.media.unavailable"),
-                    TYPE_SMALL,
-                    p.text_secondary.ink(),
-                )),
-        );
+    if let Some(reason) = unavailable {
+        stage = stage.child(unavailable_notice(reason, appearance));
     }
     stage
+}
+
+fn unavailable_notice(reason: Unavailable, appearance: theme::Appearance) -> El {
+    let p = appearance.palette();
+    let (key, hint) = match reason {
+        Unavailable::MissingCodecs => (
+            "preview.media.codecs_missing",
+            Some("preview.media.codecs_hint"),
+        ),
+        Unavailable::Format => ("preview.media.unavailable", None),
+    };
+    let line = |message, ink| {
+        txt(message, TYPE_SMALL, ink)
+            .align(rune::Align::Center)
+            .wrap()
+    };
+    let mut notice = col()
+        .key("quick-preview/media-unavailable")
+        .max_w(440.0)
+        .center()
+        .gap(4.0)
+        .px(10.0)
+        .py(5.0)
+        .radius(theme::RADIUS_SM)
+        .fill(p.surface_inset.ink())
+        .border(1.0, p.border_subtle.ink())
+        .child(line(t(key), p.text_secondary.ink()));
+    if let Some(hint) = hint {
+        notice =
+            notice.child(line(t(hint), p.text_muted.ink()).key("quick-preview/media-codecs-hint"));
+    }
+    notice
 }
 
 fn transport_bar(media: &QuickMedia, appearance: theme::Appearance) -> El {
@@ -600,6 +643,49 @@ mod tests {
         assert_eq!(seek_fraction(300.0, 200.0), 1.0);
         assert_eq!(seek_fraction(10.0, 0.0), 0.0);
         assert_eq!(seek_fraction(f32::NAN, 200.0), 0.0);
+    }
+
+    #[test]
+    fn tells_missing_codecs_from_unsupported_formats() {
+        let failed = |error: &str| Unavailable::of(&PlayerState::Failed(error.into()));
+        let hint = "install GStreamer 1.0 runtime libraries (libgstreamer-1.0) and plugins \
+                    (gst-plugins-base, gst-plugins-good, gst-plugins-bad, gst-libav)";
+        for error in [
+            format!("No streams to output (missing GStreamer plugin: H.264 decoder; {hint})"),
+            format!("GStreamer element 'playbin' is not installed; {hint}"),
+            format!("GStreamer runtime library libgstreamer-1.0.so.0 is unavailable ({hint})"),
+        ] {
+            assert_eq!(failed(&error), Some(Unavailable::MissingCodecs), "{error}");
+        }
+        assert_eq!(
+            failed("Could not determine type of stream."),
+            Some(Unavailable::Format)
+        );
+        assert_eq!(Unavailable::of(&PlayerState::Loading), None);
+        assert_eq!(Unavailable::of(&PlayerState::Ready), None);
+    }
+
+    #[test]
+    fn only_missing_codecs_explain_what_to_install() {
+        on_big_stack(|| {
+            for (reason, explained) in [
+                (Unavailable::MissingCodecs, true),
+                (Unavailable::Format, false),
+            ] {
+                let mut rt = Runtime::new(
+                    reason,
+                    |reason: &Unavailable, _| unavailable_notice(*reason, theme::Appearance::Dark),
+                    (600.0, 400.0),
+                    Env::new(true, 1.0),
+                );
+                let _ = rt.frame(0.0);
+                assert!(rt.find("quick-preview/media-unavailable").is_some());
+                assert_eq!(
+                    rt.find("quick-preview/media-codecs-hint").is_some(),
+                    explained
+                );
+            }
+        });
     }
 
     #[test]

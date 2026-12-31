@@ -1426,6 +1426,8 @@
   "preview.media.unmute": "ミュート解除",
   "preview.media.seek": "シーク",
   "preview.media.unavailable": "この形式は再生できません",
+  "preview.media.codecs_missing": "このファイルの再生に必要な GStreamer コーデックがありません",
+  "preview.media.codecs_hint": "GStreamer の base、good、bad、libav プラグインをインストールして、Cajonera を再起動してください",
   "ops.waiting.device": "「{{device}}」の再接続を待っています…",
   "ops.waiting.another": "「{{device}}」の場所に別のドライブがあります。待機中…",
   "ops.waiting.skip_finish": "スキップして終了",

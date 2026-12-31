@@ -9,6 +9,19 @@
 - **Linux:** `libxkbcommon` and `wayland` (the two `depends` declared by the Arch package, verified by real library load), plus a working Vulkan graphics driver.
 - **Windows x64:** MSVC toolchain and Windows SDK to build; Inno Setup 6 to make the installer. Native Windows validation is done (see [build.md](build.md)).
 
+## Audio and video playback on Linux
+
+Quick Look (`Space`) plays audio and video through the GStreamer 1.0 installed on the system, loaded at run time. Without its plugins everything else works, but media files show "Missing GStreamer codecs to play this file". Install the plugins and restart Cajonera:
+
+| Distribution | Command |
+|---|---|
+| Arch Linux | `sudo pacman -S --needed gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav` |
+| Debian, Ubuntu | `sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav` |
+| Fedora | `sudo dnf install gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-libav` |
+| openSUSE | `sudo zypper install gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-bad gstreamer-plugins-libav` |
+
+MP4 files usually need `good` (container) and `libav` (H.264 and AAC). Fedora and openSUSE leave some patented codecs out of their own repositories, so those files may also need the FFmpeg libraries from a third-party one. The `.deb` and the `.rpm` recommend these packages and the Arch package lists them as optional; the tarball and the AppImage use whatever the system has.
+
 ## What is verified today
 
 - Building and running from source (below).

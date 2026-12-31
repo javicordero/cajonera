@@ -1426,6 +1426,8 @@
   "preview.media.unmute": "取消靜音",
   "preview.media.seek": "進度",
   "preview.media.unavailable": "無法播放此格式",
+  "preview.media.codecs_missing": "缺少播放此檔案所需的 GStreamer 編解碼器",
+  "preview.media.codecs_hint": "請安裝 GStreamer 的 base、good、bad 和 libav 外掛程式，然後重新啟動 Cajonera",
   "ops.waiting.device": "正在等待「{{device}}」重新連線…",
   "ops.waiting.another": "「{{device}}」的位置上連接了另一個磁碟。正在等待…",
   "ops.waiting.skip_finish": "略過並完成",

@@ -1426,6 +1426,8 @@
   "preview.media.unmute": "Attiva audio",
   "preview.media.seek": "Posizione",
   "preview.media.unavailable": "Riproduzione non disponibile per questo formato",
+  "preview.media.codecs_missing": "Mancano i codec GStreamer per riprodurre questo file",
+  "preview.media.codecs_hint": "Installa i plugin base, good, bad e libav di GStreamer e riavvia Cajonera",
   "ops.waiting.device": "In attesa del ritorno di “{{device}}”…",
   "ops.waiting.another": "Un altro disco occupa il posto di “{{device}}”. In attesa…",
   "ops.waiting.skip_finish": "Salta e termina",

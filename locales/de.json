@@ -1426,6 +1426,8 @@
   "preview.media.unmute": "Ton einschalten",
   "preview.media.seek": "Position",
   "preview.media.unavailable": "Wiedergabe ist für dieses Format nicht verfügbar",
+  "preview.media.codecs_missing": "Zum Abspielen dieser Datei fehlen GStreamer-Codecs",
+  "preview.media.codecs_hint": "Installieren Sie die GStreamer-Plugins base, good, bad und libav und starten Sie Cajonera neu",
   "ops.waiting.device": "Warten auf die Rückkehr von „{{device}}“…",
   "ops.waiting.another": "Anstelle von „{{device}}“ ist ein anderes Laufwerk verbunden. Warten…",
   "ops.waiting.skip_finish": "Überspringen und beenden",

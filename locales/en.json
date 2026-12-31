@@ -1426,6 +1426,8 @@
   "preview.media.unmute": "Unmute",
   "preview.media.seek": "Seek",
   "preview.media.unavailable": "Playback is not available for this format",
+  "preview.media.codecs_missing": "Missing GStreamer codecs to play this file",
+  "preview.media.codecs_hint": "Install the GStreamer base, good, bad and libav plugins, then restart Cajonera",
   "ops.waiting.device": "Waiting for “{{device}}” to return…",
   "ops.waiting.another": "Another drive is in place of “{{device}}”. Waiting…",
   "ops.waiting.skip_finish": "Skip and finish",

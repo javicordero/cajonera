@@ -10,6 +10,14 @@ pkgbase = cajonera
 	depends = libxkbcommon
 	depends = wayland
 	depends = xdg-utils
+	optdepends = ffmpeg: video thumbnails
+	optdepends = gst-plugins-base: audio and video playback in Quick Look (Ogg, Vorbis, Opus)
+	optdepends = gst-plugins-good: audio and video playback in Quick Look (MP4, MKV, WebM, MP3, FLAC)
+	optdepends = gst-plugins-bad: audio and video playback in Quick Look (stream parsers)
+	optdepends = gst-libav: audio and video playback in Quick Look (H.264, H.265, AAC)
+	optdepends = smbclient: list SMB shares on a server
+	optdepends = gvfs-smb: mount SMB shares using GIO
+	optdepends = polkit: retry a denied file operation as administrator
 	source = cajonera-0.2.0.tar.gz
 	sha256sums = SKIP
 
