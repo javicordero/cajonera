@@ -94,6 +94,8 @@ xdg-mime default cajonera.desktop inode/directory
 
 The command alone does not back up your settings. Check the result with `xdg-mime query default inode/directory`. KDE settings can take precedence.
 
+Setting it in Settings also makes "Show in folder" in other programs open Cajonera, through a D-Bus service file in your own `~/.local/share/dbus-1/services/`. The installers and the command above do not. A file manager that is already answering keeps doing so until it closes. Restore the previous file manager before uninstalling Cajonera, so that file goes too.
+
 On **Windows**, the Inno Setup installer includes an optional task (unchecked by default) to set Cajonera as the default file manager for folders and drives for the current user (`HKCU\Software\Classes\Directory\shell` and `Drive\shell`, without UAC and without intercepting virtual shell folders like Control Panel or Recycle Bin). Any previous default verb is backed up and restored when Cajonera is uninstalled. In **Settings → General → System integration**, an installed copy can also set Cajonera or restore the previous defaults after confirmation.
 
 On macOS (experimental), `packaging/macos/install.sh` installs `Cajonera.app` into `~/Applications` and asks interactively (default: No) whether to set Cajonera as the user's default file manager (`NSFileViewer` and `public.folder` in LaunchServices; non-interactive flags: `--default-file-manager` / `--no-default-file-manager`). It backs up the previous setting under `~/Library/Application Support/cajonera/default-file-manager-backup.json` and restores Finder cleanly with:
