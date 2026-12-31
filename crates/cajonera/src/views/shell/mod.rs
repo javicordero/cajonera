@@ -998,7 +998,7 @@ pub(crate) mod menu_search;
 pub mod network_connect;
 mod overlays;
 pub(crate) use overlays::hit_entry;
-pub(crate) use overlays::rename_editor;
+pub(crate) use overlays::{rename_editor, rename_overflow};
 pub(crate) mod media_preview;
 mod path;
 pub mod preferences;
@@ -2863,8 +2863,15 @@ mod tests {
                 for _ in 0..3 {
                     let _ = rt.frame(0.016);
                 }
-                assert_eq!(rt.presented("rename-inline").unwrap().0, before, "{name}");
-                assert_eq!(text_rect(&rt, name), before);
+                let field = rt.presented("rename-inline").unwrap().0;
+                assert_eq!(field[..3], before[..3], "{name}");
+                // Names the label shows whole keep its height; the rest grow.
+                if name.len() < 20 {
+                    assert_eq!(field[3], before[3], "{name}");
+                } else {
+                    assert!(field[3] >= before[3], "{name}");
+                }
+                assert_eq!(text_rect(&rt, name), field);
                 let initial = CARET.get().unwrap();
                 assert_eq!(initial[1], before[1]);
                 press(&mut rt, Key::Right, rune::Mods::NONE);
@@ -2883,7 +2890,7 @@ mod tests {
                         .focus,
                     name.len()
                 );
-                assert!(caret[1] >= before[1] && caret[1] + caret[3] <= before[1] + before[3]);
+                assert!(caret[1] >= field[1] && caret[1] + caret[3] <= field[1] + field[3]);
                 press(&mut rt, Key::Escape, rune::Mods::NONE);
                 assert_eq!(text_rect(&rt, name), before);
             }
@@ -2917,6 +2924,89 @@ mod tests {
                     .text,
                 "x.txt"
             );
+        });
+    }
+
+    /// The icon grid with 200 long names, renaming the one at `index`.
+    fn grid_renaming_long_name(index: usize) -> (Runtime<AppState>, String) {
+        let (mut state, pane, root) = state_with_files();
+        let names: Vec<String> = (0..200)
+            .map(|i| {
+                format!("{i:03}-a-very-long-file-name-that-needs-many-more-lines-than-two.txt")
+            })
+            .collect();
+        let path = root.join(&names[index]);
+        let entries = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| entry(i as u32, root.join(name)))
+            .collect();
+        let files = state.files.get_mut(&pane).unwrap();
+        files.change_directory(root, entries);
+        files.files_mut().selection.select_only(&path);
+        state.set_view_mode(toolbar::ViewMode::Icons);
+        let mut rt = runtime_with(state);
+        if index == names.len() - 1 {
+            rt.update(|_, tx| tx.scroll_to_bottom_instant("files/grid/viewport"));
+        }
+        for _ in 0..60 {
+            let _ = rt.frame(0.016);
+        }
+        press(&mut rt, Key::Function(2), rune::Mods::NONE);
+        for _ in 0..60 {
+            let _ = rt.frame(0.016);
+        }
+        (rt, names[index].clone())
+    }
+
+    #[test]
+    fn grid_rename_shows_every_line_of_a_long_name() {
+        on_big_stack(|| {
+            for index in [0, 199] {
+                let (mut rt, name) = grid_renaming_long_name(index);
+                let field = rt.presented("rename-inline").unwrap().0;
+                let text = text_rect(&rt, &name);
+                let viewport = rt.presented("files/grid/viewport").unwrap().0;
+                assert!(field[3] >= 4. * 16., "{index}: {field:?}");
+                assert_eq!(field[3], text[3], "{index}: nothing left to scroll");
+                assert!(
+                    field[1] >= viewport[1] && field[1] + field[3] <= viewport[1] + viewport[3],
+                    "{index}: {field:?} inside {viewport:?}"
+                );
+                // The lines below the cell belong to the field, not to the next tile.
+                let (x, y) = (field[0] + field[2] / 2., field[1] + field[3] - 4.);
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                let _ = rt.frame(0.);
+                let dialog = rt.state.shell.overlays.name_dialog.as_ref();
+                assert!(
+                    dialog.is_some_and(|d| d.text.focus > name.len() / 2),
+                    "{index}"
+                );
+                // It keeps growing in view while the name does.
+                press(&mut rt, Key::Text("y".repeat(40)), rune::Mods::NONE);
+                for _ in 0..60 {
+                    let _ = rt.frame(0.016);
+                }
+                let grown = rt.presented("rename-inline").unwrap().0;
+                assert!(grown[3] > field[3], "{index}: {grown:?}");
+                assert!(
+                    grown[1] + grown[3] <= viewport[1] + viewport[3],
+                    "{index}: {grown:?} inside {viewport:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn grid_rename_scrolls_past_the_line_cap() {
+        on_big_stack(|| {
+            let (mut rt, _) = grid_renaming_long_name(0);
+            press(&mut rt, Key::Text("x".repeat(240)), rune::Mods::NONE);
+            for _ in 0..10 {
+                let _ = rt.frame(0.016);
+            }
+            assert_eq!(rt.presented("rename-inline").unwrap().0[3], 8. * 16.);
         });
     }
 

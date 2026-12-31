@@ -4547,6 +4547,10 @@ impl FilesHost for AppState {
         crate::views::shell::rename_editor(self, path)
     }
 
+    fn rename_overflow(&self) -> f32 {
+        crate::views::shell::rename_overflow(self)
+    }
+
     fn entry_tags(&self, path: &Path) -> Vec<crate::views::files::EntryTag> {
         let named = self.tag_names();
         self.tags

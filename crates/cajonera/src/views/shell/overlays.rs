@@ -582,6 +582,20 @@ pub(super) fn inline_rename(s: &AppState, dialog: &NameDialog) -> bool {
     supported && s.search.is_none() && pane.entries().iter().any(|e| e.path() == *path)
 }
 
+/// Lines the icon grid's rename field shows before it scrolls.
+const GRID_RENAME_MAX_LINES: f32 = 8.;
+
+/// Room the listing leaves below its last row, so a long name there can scroll into view.
+pub(crate) fn rename_overflow(s: &AppState) -> f32 {
+    match &s.shell.overlays.name_dialog {
+        Some(NameDialog {
+            kind: NameKind::Rename(_),
+            ..
+        }) => (GRID_RENAME_MAX_LINES - 2.) * TYPE_SMALL_MEDIUM.line_height,
+        _ => 0.,
+    }
+}
+
 pub(crate) fn rename_editor(s: &AppState, path: &std::path::Path) -> Option<El> {
     let dialog = s.shell.overlays.name_dialog.as_ref()?;
     if !matches!(&dialog.kind, NameKind::Rename(target) if target == path)
@@ -616,7 +630,7 @@ pub(crate) fn rename_editor(s: &AppState, path: &std::path::Path) -> Option<El> 
         .motion(rune::Spring::NONE)
         .frame_motion(rune::Anim::INSTANT);
     let (container, field) = if grid {
-        let mut field = field
+        let field = field
             .w_full()
             .align(rune::Align::Center)
             .wrap_anywhere()
@@ -627,43 +641,15 @@ pub(crate) fn rename_editor(s: &AppState, path: &std::path::Path) -> Option<El> 
                 commit_name_dialog(s, tx);
                 true
             });
-        let mut container = container
-            .max_h(2. * TYPE_SMALL_MEDIUM.line_height)
+        // The cell has room for two lines: a longer name grows over the tiles
+        // below instead of shrinking to fit, and scrolls past the cap.
+        let container = container
+            .shrink_by(0.)
+            .max_h(GRID_RENAME_MAX_LINES * TYPE_SMALL_MEDIUM.line_height)
             .radius(3.)
             .outline(1., 1., look.accent)
             .fill(look.background)
             .scroll(rune::ScrollSpec::default());
-        // Rune ignores max_lines on editable text. Keep the original label's
-        // ellipsis while the stem is selected, with the input handling hits.
-        if dialog.text.focus == 0
-            && dialog.text.anchor > 0
-            && path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy() == dialog.text.text)
-            && (dialog.text.anchor == dialog.text.text.len()
-                || path
-                    .file_stem()
-                    .is_some_and(|stem| stem.to_string_lossy().len() == dialog.text.anchor))
-        {
-            container = container.child(
-                rune::text(dialog.text.text.clone())
-                    .font(TYPE_SMALL_MEDIUM.rune())
-                    .color(look.text)
-                    .align(rune::Align::Center)
-                    .max_lines(2)
-                    .wrap_anywhere()
-                    .text_highlight(rune::text::TextHighlight::new(
-                        0..dialog.text.anchor,
-                        look.accent.alpha(0.18),
-                    ))
-                    .pin(Some(0.), Some(0.), Some(0.), None)
-                    .a11y_hidden(),
-            );
-            field = field
-                .color(look.text.alpha(0.))
-                .selection_color(look.text.alpha(0.))
-                .motion(rune::Spring::NONE);
-        }
         (container, field)
     } else {
         (

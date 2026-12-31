@@ -599,6 +599,11 @@ pub trait FilesHost: 'static {
         None
     }
 
+    /// How far below its cell the icon grid's rename field may reach, 0 with none open.
+    fn rename_overflow(&self) -> f32 {
+        0.0
+    }
+
     /// The pane's file-view state.
     fn files(&self) -> &FilesState;
     /// The pane's file-view state, mutably.
