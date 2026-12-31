@@ -318,6 +318,13 @@ Control Panel and Recycle Bin on Explorer), backs up any previous default verb
 under `HKCU\Software\Cajonera\Installer`, and restores it on uninstall. No UAC
 elevation or system-wide registry writes are performed.
 
+A second optional task (also unchecked) opens Cajonera with `Win+E`. The
+installer does not write those keys itself: it runs
+`cajonera.exe --win-e enable`, and `--win-e disable` on uninstall. On Windows
+versions that need the background listener, an upgrade runs `--win-e stop`
+before it replaces the program and `--win-e resume` afterwards; the updater
+does the same.
+
 ## Validation performed
 
 On WSL2 Arch Linux (x86_64), using the files in this repo:
