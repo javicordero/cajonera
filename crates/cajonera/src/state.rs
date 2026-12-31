@@ -549,6 +549,8 @@ pub struct AppState {
     pub preview: crate::preview::Preview,
     pub quick_preview: Option<PathBuf>,
     pub quick_media: Option<crate::views::shell::media_preview::QuickMedia>,
+    /// Sound muted by the user in the open Quick Look; the next files stay muted until it closes.
+    pub quick_media_muted: bool,
     /// Zoom of Quick Look, back to normal each time it opens.
     pub preview_zoom: crate::preview::Zoom,
     /// Where Quick Look reports how far a zoomed picture is scrolled.

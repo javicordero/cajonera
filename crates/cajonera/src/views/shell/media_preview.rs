@@ -58,24 +58,30 @@ pub struct QuickMedia {
 }
 
 impl QuickMedia {
-    /// Opens a native player for `path`, refusing non-files and online-only cloud placeholders.
-    pub fn open(path: &Path, kind: MediaKind, waker: Option<rune::Waker>) -> Option<Self> {
+    /// Opens a native player for `path` and starts playing it, refusing non-files and online-only
+    /// cloud placeholders.
+    pub fn open(
+        path: &Path,
+        kind: MediaKind,
+        muted: bool,
+        waker: Option<rune::Waker>,
+    ) -> Option<Self> {
         let meta = std::fs::symlink_metadata(path).ok()?;
         if !meta.is_file() || cajonera_core::platform::is_online_only(&meta) {
             return None;
         }
         let player = match kind {
-            MediaKind::Video => {
-                let player = Player::file(path);
-                player.set_muted(false);
-                player.preload();
-                player
-            }
+            MediaKind::Video => Player::file(path),
             MediaKind::Audio => Player::audio(path),
         };
+        player.set_muted(muted);
         if let Some(waker) = waker {
             player.set_waker(waker);
         }
+        if kind == MediaKind::Video {
+            player.preload();
+        }
+        player.play();
         let last_state = player.state();
         Some(Self {
             path: path.to_path_buf(),
@@ -94,14 +100,6 @@ impl QuickMedia {
         } else {
             self.player.play();
         }
-    }
-
-    /// Toggles mute when the clip has an audio track.
-    pub fn toggle_mute(&self) {
-        if self.player.has_sound() == Some(false) {
-            return;
-        }
-        self.player.set_muted(!self.player.muted());
     }
 
     /// Seeks relative to the current playback position, clamped to `[0, duration]`.
@@ -139,9 +137,22 @@ impl QuickMedia {
     }
 }
 
+/// Toggles mute when the clip has an audio track. The files opened next keep the choice.
+fn toggle_mute(state: &mut AppState) {
+    let Some(media) = state.quick_media.as_ref() else {
+        return;
+    };
+    if media.player.has_sound() == Some(false) {
+        return;
+    }
+    state.quick_media_muted = !media.player.muted();
+    media.player.set_muted(state.quick_media_muted);
+}
+
 /// Synchronizes `state.quick_media` with `state.quick_preview` and drives progress updates.
 pub(crate) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
     let Some(target) = state.quick_preview.clone() else {
+        state.quick_media_muted = false;
         return state.quick_media.take().is_some();
     };
     let mut changed = false;
@@ -154,7 +165,8 @@ pub(crate) fn poll(state: &mut AppState, tx: &mut Tx) -> bool {
             changed = true;
         }
         if let Some(kind) = MediaKind::of(&target) {
-            state.quick_media = QuickMedia::open(&target, kind, state.wake.clone());
+            state.quick_media =
+                QuickMedia::open(&target, kind, state.quick_media_muted, state.wake.clone());
             if state.quick_media.is_some() {
                 changed = true;
             }
@@ -196,7 +208,7 @@ pub(crate) fn handle_key(state: &mut AppState, ev: &KeyEvent) -> bool {
             true
         }
         Key::Text(ch) if ch.eq_ignore_ascii_case("m") => {
-            media.toggle_mute();
+            toggle_mute(state);
             true
         }
         Key::Text(ch) if ch.eq_ignore_ascii_case("j") => {
@@ -382,10 +394,8 @@ fn transport_bar(media: &QuickMedia, appearance: theme::Appearance) -> El {
             .focus_ring(2.0, 1.0, p.focus_ring.ink())
             .cursor(Cursor::Pointer)
             .on_press(|s: &mut AppState, tx: &mut Tx| {
-                if let Some(media) = s.quick_media.as_ref() {
-                    media.toggle_mute();
-                    tx.request_poll();
-                }
+                toggle_mute(s);
+                tx.request_poll();
             })
             .child(glyph(
                 if muted {
@@ -595,10 +605,64 @@ mod tests {
     #[test]
     fn refuses_missing_or_directory_paths() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(QuickMedia::open(dir.path(), MediaKind::Audio, None).is_none());
+        assert!(QuickMedia::open(dir.path(), MediaKind::Audio, false, None).is_none());
         assert!(
-            QuickMedia::open(&dir.path().join("missing.wav"), MediaKind::Audio, None).is_none()
+            QuickMedia::open(
+                &dir.path().join("missing.wav"),
+                MediaKind::Audio,
+                false,
+                None
+            )
+            .is_none()
         );
+    }
+
+    #[test]
+    fn files_start_playing_and_stay_muted_until_quick_look_closes() {
+        on_big_stack(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let songs = ["a.wav", "b.wav"].map(|name| dir.path().join(name));
+            for song in &songs {
+                std::fs::write(song, silent_wav_bytes(2)).unwrap();
+            }
+            let photo = dir.path().join("photo.png");
+            std::fs::write(&photo, b"").unwrap();
+            let mut rt = Runtime::new(
+                AppState::default(),
+                |_: &AppState, _| el(),
+                (100.0, 100.0),
+                Env::new(true, 1.0),
+            );
+            let mut show = |path: Option<&Path>, mute: bool| {
+                let mut seen = None;
+                rt.update(|s, tx| {
+                    s.quick_preview = path.map(Path::to_path_buf);
+                    poll(s, tx);
+                    if mute {
+                        toggle_mute(s);
+                    }
+                    seen = s
+                        .quick_media
+                        .as_ref()
+                        .map(|media| (media.player.is_playing(), media.player.muted()));
+                });
+                seen
+            };
+            let Some((playing, muted)) = show(Some(&songs[0]), false) else {
+                panic!("the first song has no player");
+            };
+            assert!(!muted);
+            // Without media codecs (minimal Linux runners) nothing plays.
+            if !playing {
+                return;
+            }
+            assert_eq!(show(Some(&songs[0]), true), Some((true, true)));
+            assert_eq!(show(Some(&songs[1]), false), Some((true, true)));
+            assert_eq!(show(Some(&photo), false), None);
+            assert_eq!(show(Some(&songs[0]), false), Some((true, true)));
+            assert_eq!(show(None, false), None);
+            assert_eq!(show(Some(&songs[0]), false), Some((true, false)));
+        });
     }
 
     #[test]
@@ -638,7 +702,7 @@ mod tests {
             state.files.insert(pane, files);
             state.window_size.set((1180.0, 760.0));
             state.quick_preview = Some(wav.clone());
-            state.quick_media = QuickMedia::open(&wav, MediaKind::Audio, None);
+            state.quick_media = QuickMedia::open(&wav, MediaKind::Audio, false, None);
             assert!(state.quick_media.is_some());
             state.sync_shell();
 
@@ -659,11 +723,16 @@ mod tests {
                 assert!(rt.find("quick-preview/media-seek").is_some());
                 assert!(rt.find("quick-preview/media-mute").is_some());
 
-                // Pressing play toggles playback state without panicking.
+                // It starts playing on its own, and the button pauses and resumes it.
+                assert!(rt.state.quick_media.as_ref().unwrap().player.is_playing());
                 let (px, py) = rt.find("quick-preview/media-play").unwrap();
                 rt.pointer_down(px, py);
                 rt.pointer_up(px, py);
                 let _ = rt.frame(0.1);
+                assert!(!rt.state.quick_media.as_ref().unwrap().player.is_playing());
+                rt.pointer_down(px, py);
+                rt.pointer_up(px, py);
+                let _ = rt.frame(0.15);
                 assert!(rt.state.quick_media.as_ref().unwrap().player.is_playing());
 
                 // Pressing 'm' toggles mute.
@@ -673,6 +742,7 @@ mod tests {
                 });
                 let _ = rt.frame(0.2);
                 assert!(rt.state.quick_media.as_ref().unwrap().player.muted());
+                assert!(rt.state.quick_media_muted);
             }
 
             // Pressing Escape closes Quick Look and drops the player.
