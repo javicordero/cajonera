@@ -60,6 +60,13 @@ enum Reply {
 
 type Response = Result<Reply, NetworkError>;
 
+struct DisconnectJob {
+    label: String,
+    mount_path: PathBuf,
+    owned_id: Option<String>,
+    task: rune::task::Reply<Result<(), String>>,
+}
+
 /// Background worker state and Cajonera-owned active SMB connections.
 #[derive(Default)]
 pub struct NetworkConnectRuntime {
@@ -70,12 +77,7 @@ pub struct NetworkConnectRuntime {
     pending_creds: Option<(NetworkTarget, String, String)>,
     discover_rx: Option<mpsc::Receiver<Result<Vec<DiscoveredDevice>, NetworkError>>>,
     discover_cancel: Option<Arc<AtomicBool>>,
-    disconnect_job: Option<(
-        String,
-        PathBuf,
-        Option<String>,
-        rune::task::Reply<Result<(), String>>,
-    )>,
+    disconnect_job: Option<DisconnectJob>,
     /// Connections created by Cajonera during this session (`target.key() -> mount_path`).
     /// Only these may be disconnected by Cajonera; pre-existing OS connections are respected.
     pub owned_connections: BTreeMap<String, PathBuf>,
@@ -404,7 +406,12 @@ fn spawn_disconnect_worker(
             .map_err(|err| err.to_string())
     }) {
         Ok(task) => {
-            s.network_runtime.disconnect_job = Some((display_label, mount_path, owned_id, task));
+            s.network_runtime.disconnect_job = Some(DisconnectJob {
+                label: display_label,
+                mount_path,
+                owned_id,
+                task,
+            });
         }
         Err(err) => {
             s.push_toast(ToastLevel::Error, err.to_string());
@@ -572,21 +579,21 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
         }
     }
 
-    if let Some((label, mount_path, owned_id, mut task)) = s.network_runtime.disconnect_job.take() {
-        if let Some(result) = task.take() {
+    if let Some(mut job) = s.network_runtime.disconnect_job.take() {
+        if let Some(result) = job.task.take() {
             changed = true;
             match result.unwrap_or_else(|e| Err(e.to_string())) {
                 Ok(()) => {
-                    if let Some(id) = owned_id {
+                    if let Some(id) = job.owned_id {
                         s.network_runtime.owned_connections.remove(&id);
                     }
                     s.network_runtime
                         .owned_connections
-                        .retain(|_, path| path != &mount_path);
+                        .retain(|_, path| path != &job.mount_path);
                     s.send(cajonera_core::Command::RefreshVolumes);
                     s.push_toast(
                         ToastLevel::Info,
-                        t_args("network.connect.disconnected", &[("share", label)]),
+                        t_args("network.connect.disconnected", &[("share", job.label)]),
                     );
                 }
                 Err(err) => {
@@ -594,7 +601,7 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
                 }
             }
         } else {
-            s.network_runtime.disconnect_job = Some((label, mount_path, owned_id, task));
+            s.network_runtime.disconnect_job = Some(job);
         }
     }
 
