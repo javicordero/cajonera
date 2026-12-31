@@ -1153,6 +1153,35 @@ mod tests {
     }
 
     #[test]
+    fn middle_click_in_the_path_opens_a_tab_as_the_plus_button_does() {
+        on_big_stack(|| {
+            let mut w = window(PickerMode::Save);
+            w.type_name("report.pdf");
+            // A picker already has tabs; the path adds no other way out of it.
+            w.rt.click("tabs/new");
+            w.poll();
+            assert_eq!(w.rt.state.workspace.tab_count(), 2);
+            let first = w.rt.state.workspace.tabs()[0].id.0.to_string();
+            w.rt.state.select_tab(first);
+            w.poll();
+
+            let path = &w.rt.state.shell.active_toolbar().unwrap().path;
+            let (_, _, tail) = path.visible_parts(false);
+            let expected = PathBuf::from(&tail[0].path);
+            let key = format!("crumb/1/{}", tail[0].id);
+            let (x, y) = w.rt.find(&key).expect("a visible segment");
+            w.rt.pointer_move(x, y);
+            w.rt.button_down(x, y, rune::PointerButton::Middle);
+            w.rt.button_up(x, y, rune::PointerButton::Middle);
+            w.poll();
+            assert_eq!(w.rt.state.workspace.tab_count(), 3);
+            assert_eq!(w.rt.state.active_folder(), Some(expected.as_path()));
+            assert_eq!(w.picker().save_name.text, "report.pdf");
+            assert!(w.chosen().is_empty(), "nothing is returned");
+        });
+    }
+
+    #[test]
     fn save_follows_a_selected_file_but_not_a_folder() {
         on_big_stack(|| {
             let mut w = window(PickerMode::Save);

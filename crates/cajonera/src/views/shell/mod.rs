@@ -1014,7 +1014,7 @@ pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
 use self::path::{folder_label, path_segments};
 pub(crate) use keys::{
     activate_pane, focus_file_view, focus_listing_after_click, focus_new_tab, open_context_menu,
-    open_folder_view_menu,
+    open_folder_view_menu, open_in_new_tab,
 };
 pub use keys::{close_breadcrumb_overflow, close_overflow, picker_escape};
 pub(crate) use layout::pane_drag_source;
@@ -4622,6 +4622,221 @@ mod tests {
             press(&mut rt, Key::Text(" ".into()), rune::Mods::NONE);
             columns_until(&mut rt, "the folder opened with the keyboard", loaded);
             assert_eq!(rt.presented_focus_key(), Some(row.as_str()));
+        });
+    }
+
+    fn middle_click(rt: &mut Runtime<AppState>, key: &str) {
+        let (x, y) = element_center(rt, key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_move(x, y);
+        rt.button_down(x, y, rune::PointerButton::Middle);
+        rt.button_up(x, y, rune::PointerButton::Middle);
+        let _ = rt.frame(1.0);
+    }
+
+    /// The key of the path-bar segment of `folder` in the active panel.
+    fn crumb_key(rt: &Runtime<AppState>, folder: &Path) -> String {
+        let suffix = format!("/{}", folder.display());
+        rt.elements()
+            .into_iter()
+            .filter_map(|el| el.key)
+            .find(|key| {
+                key.strip_prefix("crumb/")
+                    .and_then(|key| key.split_once('/'))
+                    .is_some_and(|(_, path)| suffix[1..] == *path)
+            })
+            .unwrap_or_else(|| panic!("no segment for {}", folder.display()))
+    }
+
+    fn tab_folders(rt: &Runtime<AppState>) -> Vec<PathBuf> {
+        let tabs = rt.state.workspace.tabs().iter();
+        tabs.filter_map(|tab| tab.pane.nav.current.folder().map(Path::to_path_buf))
+            .collect()
+    }
+
+    #[test]
+    fn middle_click_in_the_path_opens_a_tab_and_keeps_the_current_one() {
+        on_big_stack(|| {
+            let tree = TempTree::new("crumb-middle");
+            let parent = tree.path().join("parent");
+            let here = parent.join("here");
+            std::fs::create_dir_all(&here).unwrap();
+            let mut rt = runtime_with(drag_state(&here, Vec::new()));
+            // Another tab after this one: the new one goes last, like the others.
+            let first = rt.state.workspace.active_tab().unwrap().id;
+            rt.state.new_tab();
+            rt.state.select_tab(first.0.to_string());
+            let _ = rt.frame(0.0);
+
+            let key = crumb_key(&rt, &parent);
+            middle_click(&mut rt, &key);
+            assert_eq!(rt.state.workspace.tab_count(), 3);
+            assert_eq!(rt.state.workspace.active_index(), 2, "last and active");
+            assert_eq!(location(&rt), parent);
+            assert_eq!(tab_folders(&rt), [here.clone(), parent.clone()]);
+            let old = rt.state.workspace.tabs()[0].pane.id;
+            assert!(
+                !rt.state
+                    .histories
+                    .get(&old)
+                    .is_some_and(cajonera_core::nav::History::can_back),
+                "the first tab went nowhere"
+            );
+
+            // The keys go to the listing, as after a click.
+            columns_until(&mut rt, "the parent is listed", |rt| {
+                rt.state
+                    .files_pane()
+                    .is_some_and(|f| f.entries().len() == 1)
+            });
+            press(&mut rt, Key::Text("h".into()), rune::Mods::NONE);
+            assert_eq!(rt.state.selection_in_order(), [here]);
+
+            // The segment of the folder on screen opens it again.
+            let key = crumb_key(&rt, &parent);
+            middle_click(&mut rt, &key);
+            assert_eq!(rt.state.workspace.tab_count(), 4);
+            assert_eq!(location(&rt), parent);
+        });
+    }
+
+    #[test]
+    fn middle_click_in_the_hidden_segments_opens_a_tab_and_closes_the_menu() {
+        on_big_stack(|| {
+            let tree = TempTree::new("crumb-middle-hidden");
+            let deep = tree.path().join("one").join("two").join("three");
+            std::fs::create_dir_all(&deep).unwrap();
+            let mut rt = runtime_with(drag_state(&deep, Vec::new()));
+            click_with(&mut rt, "crumb/overflow", rune::Mods::NONE);
+            let (hidden, folder) = {
+                let path = &rt.state.shell.active_toolbar().unwrap().path;
+                let (_, hidden, _) = path.visible_parts(false);
+                (hidden.len(), PathBuf::from(&hidden.last().unwrap().path))
+            };
+            assert_eq!(folder, tree.path().join("one"));
+
+            middle_click(&mut rt, &format!("crumb/overflow/{}", hidden - 1));
+            assert_eq!(tab_folders(&rt), [deep.clone(), folder]);
+            assert_eq!(rt.state.workspace.active_index(), 1);
+            rt.state
+                .select_tab(rt.state.workspace.tabs()[0].id.0.to_string());
+            let _ = rt.frame(1.0);
+            assert_eq!(location(&rt), deep);
+            assert!(!has_key(&rt, "crumb/overflow-menu"));
+        });
+    }
+
+    #[test]
+    fn middle_click_in_the_path_stays_in_its_panel() {
+        on_big_stack(|| {
+            let tree = TempTree::new("crumb-middle-split");
+            let here = tree.path().join("here");
+            std::fs::create_dir_all(&here).unwrap();
+            let mut state = drag_state(&here, Vec::new());
+            let left = state.workspace.active_group_id().unwrap();
+            let left_pane = state.active_pane_id().unwrap();
+            assert!(state.split_pane(cajonera_core::SplitAxis::Horizontal));
+            let right = state.workspace.active_group_id().unwrap();
+            state.navigate_to(tree.path().to_path_buf());
+            let mut rt = runtime_with(state);
+            let _ = rt.frame(1.0);
+
+            // The left panel is not the active one until the press.
+            let bounds = rt.presented(&format!("pane/{}", left_pane.0)).unwrap().0;
+            let key = crumb_key(&rt, &here);
+            let (x, _) = rt.find(&key).unwrap();
+            assert!(
+                x < bounds[0] + bounds[2],
+                "the segment is in the left panel"
+            );
+            middle_click(&mut rt, &key);
+            let tabs =
+                |rt: &Runtime<AppState>, group| rt.state.workspace.group(group).unwrap().tabs.len();
+            assert_eq!((tabs(&rt, left), tabs(&rt, right)), (2, 1));
+            assert_eq!(rt.state.workspace.active_group_id(), Some(left));
+            assert_eq!(location(&rt), here);
+
+            // Each panel has its own menu of hidden segments.
+            let right_pane = rt.state.workspace.group(right).unwrap().tabs[0].pane.id;
+            let button = format!("pane/{}/crumb/overflow", right_pane.0);
+            click_with(&mut rt, &button, rune::Mods::NONE);
+            middle_click(&mut rt, "crumb/overflow/0");
+            assert_eq!((tabs(&rt, left), tabs(&rt, right)), (2, 2));
+            assert_eq!(rt.state.workspace.active_group_id(), Some(right));
+        });
+    }
+
+    #[test]
+    fn middle_click_on_a_folder_in_the_listing_opens_a_tab_and_ignores_files() {
+        on_big_stack(|| {
+            let tree = TempTree::new("listing-middle");
+            let folder = tree.path().join("alpha");
+            let file = tree.path().join("notes.txt");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(&file, b"hello").unwrap();
+
+            for mode in [
+                cajonera_core::ViewMode::Details,
+                cajonera_core::ViewMode::List,
+                cajonera_core::ViewMode::Grid,
+            ] {
+                let mut state = drag_state(
+                    tree.path(),
+                    vec![dir_entry(0, folder.clone()), entry(1, file.clone())],
+                );
+                let pane = state.active_pane_id().expect("active pane");
+                state.files.get_mut(&pane).unwrap().set_mode(mode);
+                let mut rt = runtime_with(state);
+                let _ = rt.frame(1.0);
+                let first = rt.state.workspace.tabs()[0].id;
+                let (file_key, folder_key) = if mode == cajonera_core::ViewMode::Grid {
+                    (
+                        format!("grid/{}", file.display()),
+                        format!("grid/{}", folder.display()),
+                    )
+                } else {
+                    (
+                        format!("handle/{}", file.display()),
+                        format!("handle/{}", folder.display()),
+                    )
+                };
+
+                // Middle-clicking a regular file does not open a tab.
+                middle_click(&mut rt, &file_key);
+                assert_eq!(rt.state.workspace.tab_count(), 1, "{mode:?} file");
+
+                // Middle-clicking a folder opens it in a new tab and keeps the source tab.
+                middle_click(&mut rt, &folder_key);
+                assert_eq!(rt.state.workspace.tab_count(), 2, "{mode:?} folder");
+                assert_eq!(location(&rt), folder, "{mode:?}");
+                rt.state.select_tab(first.0.to_string());
+                let _ = rt.frame(1.0);
+                assert_eq!(location(&rt), tree.path(), "{mode:?} source tab");
+            }
+        });
+    }
+
+    #[test]
+    fn middle_click_on_a_sidebar_place_opens_a_tab_and_keeps_the_current_one() {
+        on_big_stack(|| {
+            let tree = TempTree::new("sidebar-middle");
+            let here = tree.path().join("here");
+            let pinned = tree.path().join("pinned");
+            std::fs::create_dir_all(&here).unwrap();
+            std::fs::create_dir_all(&pinned).unwrap();
+            let mut state = drag_state(&here, Vec::new());
+            state.shell.sidebar = discover_sidebar();
+            state.shell.sidebar.sections[0].rows =
+                sidebar_sections::folder_rows(std::slice::from_ref(&pinned));
+            let mut rt = runtime_with(state);
+            let _ = rt.frame(0.0);
+
+            let row_key = format!("sidebar/row/custom:favorites/{}", pinned.display());
+            assert!(rt.find(&row_key).is_some(), "missing sidebar row {row_key}");
+            middle_click(&mut rt, &row_key);
+            assert_eq!(rt.state.workspace.tab_count(), 2);
+            assert_eq!(rt.state.workspace.active_index(), 1);
+            assert_eq!(location(&rt), pinned);
+            assert_eq!(tab_folders(&rt), [here.clone(), pinned]);
         });
     }
 

@@ -4632,6 +4632,17 @@ impl FilesHost for AppState {
         self.open_item(pane, path, is_dir);
     }
 
+    fn open_folder_in_new_tab(&mut self, path: &Path, tx: &mut Tx) {
+        let Some(pane) = self.active_pane_id() else {
+            return;
+        };
+        if let Some(place) = self.place_of(pane, path, true) {
+            self.exit_virtual_views();
+            crate::views::shell::open_in_new_tab(self, place);
+            crate::views::shell::focus_listing_after_click(self, tx);
+        }
+    }
+
     fn toggle_grid_section(&mut self, section: usize, dir: bool) {
         self.files_pane_mut().toggle_grid_section(section, dir);
     }

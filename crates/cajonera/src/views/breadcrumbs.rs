@@ -2,12 +2,14 @@
 
 pub(crate) mod completion;
 
-use super::shell::close_breadcrumb_overflow;
+use super::shell::{close_breadcrumb_overflow, focus_listing_after_click, open_in_new_tab};
 use super::{Ink, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM};
+use cajonera_core::nav::Location;
 use rune::{El, Tx, col, row};
+use rune_kit::ScrollBar as _;
 
 /// One path segment in the trail.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,11 +21,20 @@ pub struct Segment {
     /// Absolute path this segment navigates to.
     pub path: String,
     /// Optional explicit location (used for archive segments).
-    pub location: Option<cajonera_core::nav::Location>,
+    pub location: Option<Location>,
     /// Whether this is the current directory.
     pub current: bool,
     /// Whether this is the home segment (draws the home icon).
     pub home: bool,
+}
+
+impl Segment {
+    /// The place this segment stands for: a folder, or a folder inside an archive.
+    fn place(&self) -> Location {
+        self.location
+            .clone()
+            .unwrap_or_else(|| Location::from(self.path.as_str()))
+    }
 }
 
 /// Why the path typed in the field cannot be opened.
@@ -154,8 +165,13 @@ impl BreadcrumbsView {
 }
 
 /// The path bar: breadcrumbs with an overflow menu, or the editable field. `collapsed`
-/// moves every ancestor into the menu.
-pub fn breadcrumbs(m: &BreadcrumbsView, collapsed: bool, appearance: theme::Appearance) -> El {
+/// moves every ancestor into the menu, which the shell draws with [`overflow_menu`].
+pub fn breadcrumbs(
+    m: &BreadcrumbsView,
+    collapsed: bool,
+    split_pane: Option<u32>,
+    appearance: theme::Appearance,
+) -> El {
     let p = appearance.palette();
     if let Some(edit) = &m.editing {
         return path_field(edit, appearance);
@@ -186,7 +202,7 @@ pub fn breadcrumbs(m: &BreadcrumbsView, collapsed: bool, appearance: theme::Appe
         if root.is_some() {
             trail = trail.child(chevron(p.text_muted.ink().alpha(0.65)));
         }
-        trail = trail.child(overflow(hidden, m.overflow_open, appearance));
+        trail = trail.child(overflow(split_pane, appearance));
     }
 
     for (i, s) in tail.iter().enumerate() {
@@ -272,6 +288,32 @@ fn virtual_kind_segment(label: &str, active_pane: bool, appearance: theme::Appea
     seg
 }
 
+/// A click on a segment: the active tab goes there.
+fn open_here(segment: &Segment) -> impl Fn(&mut AppState, &mut Tx) + 'static {
+    let path = segment.path.clone();
+    let location = segment.location.clone();
+    move |s, tx| {
+        close_breadcrumb_overflow(s);
+        match &location {
+            Some(location) => s.open_active_location(location.clone()),
+            None => s.navigate(path.clone()),
+        }
+        focus_listing_after_click(s, tx);
+    }
+}
+
+/// A middle click on a segment: its folder opens in a new tab of the same panel, and the tab
+/// the click came from stays where it is. The press has already activated that panel.
+fn open_beside(segment: &Segment) -> impl Fn(&mut AppState, &mut Tx) + 'static {
+    let place = segment.place();
+    move |s, tx| {
+        close_breadcrumb_overflow(s);
+        s.exit_virtual_views();
+        open_in_new_tab(s, place.clone());
+        focus_listing_after_click(s, tx);
+    }
+}
+
 fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let color = if s.current {
@@ -295,18 +337,8 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
         .press_fill(p.surface_active.ink())
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press({
-            let path = s.path.clone();
-            let location = s.location.clone();
-            move |st: &mut AppState, tx: &mut Tx| {
-                if let Some(loc) = location.clone() {
-                    st.open_active_location(loc);
-                } else {
-                    st.navigate(path.clone());
-                }
-                super::shell::focus_listing_after_click(st, tx);
-            }
-        })
+        .on_press(open_here(s))
+        .on_middle_press(open_beside(s))
         .on_secondary_press({
             let path = std::path::PathBuf::from(&s.path);
             let trigger = format!("crumb/{}/{}", index, s.id);
@@ -354,10 +386,18 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
     seg
 }
 
-fn overflow(hidden: Vec<&Segment>, open: bool, appearance: theme::Appearance) -> El {
+/// The key of the `…` button. Split panels each have their own.
+fn overflow_key(split_pane: Option<u32>) -> String {
+    match split_pane {
+        None => "crumb/overflow".to_owned(),
+        Some(pane) => format!("pane/{pane}/crumb/overflow"),
+    }
+}
+
+fn overflow(split_pane: Option<u32>, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
-    let mut button = row()
-        .key("crumb/overflow")
+    row()
+        .key(overflow_key(split_pane))
         .h(metrics::SEGMENT)
         .px(6.0)
         .center()
@@ -379,55 +419,78 @@ fn overflow(hidden: Vec<&Segment>, open: bool, appearance: theme::Appearance) ->
                 tx.focus_when_shown("crumb/overflow/0", true);
             }
         })
-        .child(txt("...", TYPE_BODY, p.text_muted.ink()));
-    if open {
-        button = button.child(overflow_menu(hidden, appearance));
-    }
-    button
+        .child(txt("...", TYPE_BODY, p.text_muted.ink()))
 }
 
-fn overflow_menu(hidden: Vec<&Segment>, appearance: theme::Appearance) -> El {
+/// The open menu of hidden ancestors, over everything below the path bar: the shell adds it
+/// to its overlays, because inside the toolbar the file list would cover it.
+pub(crate) fn overflow_menu(
+    m: &BreadcrumbsView,
+    collapsed: bool,
+    split_pane: Option<u32>,
+    appearance: theme::Appearance,
+) -> Option<El> {
+    let (_, hidden, _) = m.visible_parts(collapsed);
+    if !m.overflow_open || m.editing.is_some() || hidden.is_empty() {
+        return None;
+    }
     let p = appearance.palette();
-    col()
+    let button = overflow_key(split_pane);
+    let rows = col()
+        .key("crumb/overflow-items")
+        .w_full()
+        .gap(1.0)
+        .shrink()
+        .min_h(0.0)
+        .children(
+            hidden
+                .into_iter()
+                .enumerate()
+                .map(|(i, s)| hidden_row(i, s, &p)),
+        )
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_bar_styled(p.scroll_bar_style());
+    let menu = col()
         .key("crumb/overflow-menu")
-        .absolute(0.0, metrics::SEGMENT)
         .w(240.0)
         .padding(4.0)
-        .gap(1.0)
         .radius(theme::RADIUS_LG)
         .fill(p.surface_overlay.ink())
         .border(1.0, p.border.ink())
         .role("menu")
-        .focus_return("crumb/overflow")
-        .on_escape(|s: &mut AppState, _| close_breadcrumb_overflow(s))
-        .children(hidden.into_iter().enumerate().map(|(i, s)| {
-            row()
-                .key(format!("crumb/overflow/{i}"))
-                .h(metrics::MENU_ROW)
-                .px(8.0)
-                .gap(8.0)
-                .center_y()
-                .radius(theme::RADIUS_SM)
-                .focusable(true)
-                .hover_fill(p.surface_hover.ink())
-                .press_fill(p.surface_active.ink())
-                .focus_fill(p.surface_active.ink())
-                .focus_ring(2.0, 1.0, p.focus_ring.ink())
-                .role("menuitem")
-                .label(s.label.clone())
-                .on_press({
-                    let path = s.path.clone();
-                    move |st: &mut AppState, _: &mut Tx| {
-                        st.navigate(path.clone());
-                    }
-                })
-                .child(super::glyph(&icons::FOLDER, 14.0, p.text_muted.ink()))
-                .child(
-                    txt(s.label.clone(), TYPE_BODY, p.text_primary.ink())
-                        .shrink()
-                        .truncate(),
-                )
-        }))
+        .label(t("nav.path.hidden"))
+        .focus_return(button.clone())
+        .modal(true, |s: &mut AppState| close_breadcrumb_overflow(s))
+        .anchored_fit(button, rune::Side::Bottom, rune::Align::Start, 4.0)
+        .child(rows);
+    Some(menu)
+}
+
+fn hidden_row(i: usize, s: &Segment, p: &theme::Palette) -> El {
+    row()
+        .key(format!("crumb/overflow/{i}"))
+        .h(metrics::MENU_ROW)
+        .px(8.0)
+        .gap(8.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .focusable(true)
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .role("menuitem")
+        .label(s.label.clone())
+        .on_press(open_here(s))
+        .on_middle_press(open_beside(s))
+        .child(super::glyph(&icons::FOLDER, 14.0, p.text_muted.ink()))
+        .child(
+            txt(s.label.clone(), TYPE_BODY, p.text_primary.ink())
+                .shrink()
+                .truncate(),
+        )
 }
 
 fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {

@@ -103,7 +103,7 @@ Rules that hold everywhere:
 Each pane has its own path bar.
 
 **States:**
-- **Breadcrumb (default):** one segment per path component, starting at `/` (Linux) or the drive (Windows). Clicking a segment navigates there. Clicking the empty area after the last segment, or Ctrl+L, switches to edit mode. Segments that do not fit collapse from the left into a `…` menu listing the hidden ancestors.
+- **Breadcrumb (default):** one segment per path component, starting at `/` (Linux) or the drive (Windows). Clicking a segment navigates there; middle-clicking it, in the trail or in the `…` menu, opens it in a new tab (§1.6). Clicking the empty area after the last segment, or Ctrl+L, switches to edit mode. Segments that do not fit collapse from the left into a `…` menu listing the hidden ancestors.
 - **Editing:** a single-line text field pre-filled with the current path, text fully selected. Accepts absolute paths, `~`, and relative paths (resolved against the current directory). Up to seven matching folders appear as you type. Up and Down highlight an option. Click or press Right at the end to complete it. Enter navigates. Escape or focus loss restores the breadcrumbs.
 - **Invalid path:** the field stays open with an inline error (`This location does not exist: <path>` or `This is not a folder: <path>`) and the text is not lost.
 - **Completion popup:** open/closed; keyboard navigable; closes on Escape or focus loss.
@@ -116,6 +116,7 @@ Each pane has its own path bar.
 - Entering a path to a regular file opens the parent folder with the file selected.
 - Entering a nonexistent path shows an inline error and keeps the text.
 - Collapsed breadcrumbs expose every hidden ancestor in the `…` menu.
+- Middle-clicking a segment opens that folder in a new tab of the same panel, also inside an archive, and leaves the current tab where it is.
 
 ### 1.3 Back, forward, up, history
 
@@ -172,7 +173,7 @@ Each pane has its own path bar.
 
 ### 1.6 Open folder in new tab
 
-Available from: folder context menu, `Ctrl+Enter` on a folder, middle-click on a folder, middle-click on sidebar places, and drop target tabs. The new tab opens adjacent to the source tab and is activated. "Open in new window" is later.
+Available from: folder context menu, `Ctrl+Enter` on a folder, middle-click on a folder, middle-click on sidebar places, middle-click on a path bar segment (§1.2), and drop target tabs. The new tab opens adjacent to the source tab and is activated. "Open in new window" is later.
 
 ### 1.7 Home page
 

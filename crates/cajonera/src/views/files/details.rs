@@ -520,6 +520,12 @@ fn row_el<S: FilesHost>(
     });
     let menu_path = entry.path();
     let is_dir = entry.kind.is_dir();
+    if is_dir {
+        let tab_path = entry.path();
+        r = r.on_middle_press(move |s: &mut S, tx: &mut Tx| {
+            s.open_folder_in_new_tab(&tab_path, tx);
+        });
+    }
     r = super::attach_row_drag::<S>(
         r,
         &entry.path(),
@@ -590,6 +596,7 @@ fn cell_el<S: FilesHost>(
                 .h_full()
                 .child(super::row_handle::<S>(
                     &entry.path(),
+                    entry.kind.is_dir(),
                     listing_icon(s, entry, row_h.min(20.)).a11y_hidden(),
                     label,
                 ))

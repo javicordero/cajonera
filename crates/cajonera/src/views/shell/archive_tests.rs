@@ -187,6 +187,58 @@ fn enter_walks_through_an_archive_like_a_folder() {
 }
 
 #[test]
+fn middle_click_in_the_path_opens_another_tab_inside_the_archive() {
+    let middle_click = |rt: &mut Window, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_move(x, y);
+        rt.button_down(x, y, rune::PointerButton::Middle);
+        rt.button_up(x, y, rune::PointerButton::Middle);
+        let _ = rt.frame(0.016);
+        listed(rt);
+    };
+    in_window(move |rt, work| {
+        let zip = work.join("work.zip");
+        let css = Location::in_archive(&zip, "site/css");
+        let target = css.clone();
+        rt.update(move |s, _| s.open_active_location(target));
+        listed(rt);
+        let first = rt.state.workspace.active_tab().unwrap().id;
+
+        // A visible segment, then the archive itself, which the menu hides.
+        let key = format!("crumb/1/{}", zip.join("site").display());
+        middle_click(rt, &key);
+        assert_eq!(place(rt), Location::in_archive(&zip, "site"));
+        assert_eq!(names(rt), ["css", "index.html"]);
+
+        rt.update(move |s, _| s.select_tab(first.0.to_string()));
+        listed(rt);
+        assert_eq!(place(rt), css, "the first tab stays where it is");
+        rt.click("crumb/overflow");
+        let _ = rt.frame(0.016);
+        let hidden = {
+            let path = &rt.state.shell.active_toolbar().unwrap().path;
+            path.visible_parts(false).1.len()
+        };
+        middle_click(rt, &format!("crumb/overflow/{}", hidden - 1));
+        assert_eq!(place(rt), Location::in_archive(&zip, ""));
+        assert_eq!(names(rt), ["notes.txt", "site"]);
+        assert_eq!(rt.state.workspace.tab_count(), 3);
+        assert_eq!(rt.state.workspace.active_index(), 2);
+
+        // A plain click on a hidden segment stays in the archive as well.
+        rt.update(move |s, _| s.select_tab(first.0.to_string()));
+        listed(rt);
+        rt.click("crumb/overflow");
+        let _ = rt.frame(0.016);
+        rt.click(&format!("crumb/overflow/{}", hidden - 1));
+        let _ = rt.frame(0.016);
+        listed(rt);
+        assert_eq!(place(rt), Location::in_archive(&zip, ""));
+        assert_eq!(rt.state.workspace.tab_count(), 3);
+    });
+}
+
+#[test]
 fn nothing_can_be_written_inside_an_archive() {
     in_window(|rt, work| {
         let zip = work.join("work.zip");
