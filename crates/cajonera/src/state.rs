@@ -692,6 +692,10 @@ pub struct AppState {
     pub batch_rename_names: Option<rune::task::Reply<cajonera_core::fsops::SiblingNames>>,
     /// Running operations by id, with the kind that labels progress.
     pub ops: HashMap<u64, OpKind>,
+    /// Operations currently paused while waiting for a disconnected disk or share.
+    pub waiting_ops: std::collections::BTreeMap<u64, crate::views::status::OpProgressView>,
+    /// Set once the user confirms closing the window with active or waiting operations.
+    pub force_close: bool,
     /// Original filesystem operation request by id, retained until completion so
     /// failed items can be retried normally or via `pkexec` on Linux.
     pub op_requests: HashMap<u64, FsOpRequest>,
@@ -2617,6 +2621,8 @@ impl AppState {
     /// Forget one finished operation and refresh the tab busy marks.
     pub fn finish_op(&mut self, id: u64) {
         self.ops.remove(&id);
+        self.waiting_ops.remove(&id);
+        self.shell.status.waiting_tasks = self.waiting_ops.len() as u32;
         self.op_requests.remove(&id);
         self.refresh_busy();
         self.op_multi.remove(&id);
@@ -4392,6 +4398,12 @@ impl AppState {
 
     pub fn cancel_operation(&mut self, id: u64) {
         self.send(Command::CancelOp {
+            id: cajonera_core::OpId(id),
+        });
+    }
+
+    pub fn finish_waiting_operation(&mut self, id: u64) {
+        self.send(Command::FinishWaitingOp {
             id: cajonera_core::OpId(id),
         });
     }

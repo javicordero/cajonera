@@ -113,6 +113,9 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="“释放空间”找到同一张照片的两个副本并选中其中一个"><br><b>释放空间</b><br>清除安全缓存，检查占用最大的文件，查找重复文件。始终保留一份。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="一张草图揉成纸团，碰到篮筐后落进回收站"><br><b>投进回收站</b><br>把文件揉成一团，投篮命中。荒唐又痛快。</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="USB Drive 断开时复制暂停，在任务中心和状态栏等待，重新连接后自动继续并完成"><br><b>会等待的复制</b><br>复制途中磁盘或网络共享断开时，任务会暂停而不会逐个文件报错，同一磁盘重新连接后自动继续。</td>
+  </tr>
 </table>
 
 ## 个性化

@@ -4,23 +4,31 @@
 //! The engine in [`crate::fsops`] is synchronous. This module owns its thread, the
 //! per-operation control block (cancel token + conflict answer channel) and the
 //! progress sink that coalesces events into the UI channel.
+//!
+//! An operation that waits for an unplugged disk steps aside: it gives its turn back and a
+//! new thread serves the queue, so the operations behind it go on. When the disk returns it
+//! asks for a turn again, before anything queued later, so there is never more than one
+//! operation at work. Those that need the same disk wait as well instead of failing.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
-use parking_lot::Mutex;
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, after, bounded, never, select};
+use parking_lot::{Condvar, Mutex};
 
 use crate::clean::CleanMode;
 use crate::events::{
     ConflictBatchDecision, ConflictDecision, Destination, FsOpRequest, OpConflict, OpConflictBatch,
-    OpKind, OpOutcome, OpProgress, OpStatus, UiEvent,
+    OpKind, OpOutcome, OpProgress, OpStatus, OpWaiting, UiEvent,
 };
-use crate::fsops::{ConflictAnswer, ConflictResolver, Journal, OpContext, ProgressSink, run};
+use crate::fsops::{
+    ConflictAnswer, ConflictResolver, Devices, Journal, OpContext, ProgressSink, WaitEnd, run,
+};
 use crate::ids::{CancelToken, OpId, PaneId};
+use crate::mounts::{Place, Presence};
 use crate::undo::{
     ChangeLog, SystemTrash, UndoDirection, UndoOutcome, UndoStack, UndoStepId, replay,
 };
@@ -31,11 +39,28 @@ use super::{Config, CoreError, Shared};
 const QUEUE_POLL: Duration = Duration::from_millis(50);
 /// How often a waiting conflict re-checks cancellation.
 const CONFLICT_POLL: Duration = Duration::from_millis(50);
+/// How often a waiting operation asks whether its disk is back, and its share.
+const DISK_CHECK: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 2000 });
+const SHARE_CHECK: Duration = Duration::from_secs(5);
+/// How long a volume has to answer before it counts as away.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long closing waits for the operations it cancelled. One stuck inside the system, on
+/// a share that does not answer, cannot be interrupted and must not hold the application.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct OpControl {
     cancel: CancelToken,
     decisions: Sender<ConflictAnswer>,
     batch_decisions: Sender<ConflictBatchDecision>,
+    /// Ends a wait for a device. Never `Back`.
+    wait_ends: Sender<WaitEnd>,
+}
+
+impl OpControl {
+    fn cancel(&self) {
+        self.cancel.cancel();
+        let _ = self.wait_ends.try_send(WaitEnd::Cancel);
+    }
 }
 
 /// The control blocks of the running (and queued) operations. Shared with the
@@ -43,19 +68,42 @@ struct OpControl {
 #[derive(Clone, Default)]
 pub(crate) struct OpRegistry {
     controls: Arc<Mutex<HashMap<OpId, OpControl>>>,
+    /// The operations waiting for a volume, and which one.
+    away: Arc<Mutex<HashMap<OpId, Place>>>,
 }
 
 impl OpRegistry {
     /// Cancel one operation; returns whether it was known.
     pub(crate) fn cancel(&self, id: OpId) -> bool {
-        let token = self.controls.lock().get(&id).map(|op| op.cancel.clone());
-        match token {
-            Some(token) => {
-                token.cancel();
+        match self.controls.lock().get(&id) {
+            Some(op) => {
+                op.cancel();
                 true
             }
             None => false,
         }
+    }
+
+    /// Finish an operation that waits for a device, leaving the rest pending; returns
+    /// whether it was waiting.
+    pub(crate) fn finish_waiting(&self, id: OpId) -> bool {
+        self.away.lock().contains_key(&id)
+            && self
+                .controls
+                .lock()
+                .get(&id)
+                .is_some_and(|op| op.wait_ends.try_send(WaitEnd::Skip).is_ok())
+    }
+
+    /// A volume this request needs and that another operation is waiting for.
+    fn away_for(&self, request: &FsOpRequest) -> Option<Place> {
+        if !crate::fsops::waits(request.kind) {
+            return None;
+        }
+        let away = self.away.lock();
+        away.values()
+            .find(|place| crate::fsops::uses(request, place))
+            .cloned()
     }
 
     /// Answer one pending conflict; returns whether the operation is waiting.
@@ -87,15 +135,7 @@ impl OpRegistry {
 
     /// Cancel every operation (shutdown).
     pub(crate) fn cancel_all(&self) {
-        let tokens: Vec<CancelToken> = self
-            .controls
-            .lock()
-            .values()
-            .map(|op| op.cancel.clone())
-            .collect();
-        for token in tokens {
-            token.cancel();
-        }
+        self.controls.lock().values().for_each(OpControl::cancel);
     }
 }
 
@@ -135,25 +175,38 @@ enum OpsJob {
 pub(crate) struct OpsWorker {
     queue: Sender<OpsJob>,
     registry: OpRegistry,
+    lines: Lines,
 }
 
 impl OpsWorker {
-    pub(crate) fn start(
-        config: &Config,
-        shared: Arc<Shared>,
-    ) -> Result<(Self, JoinHandle<()>), CoreError> {
+    pub(crate) fn start(config: &Config, shared: Arc<Shared>) -> Result<Self, CoreError> {
         let (queue, jobs) = bounded::<OpsJob>(16);
         let registry = OpRegistry::default();
-        let worker_registry = registry.clone();
-        let state_dir = config.state_dir.clone();
-        let handle = std::thread::Builder::new()
-            .name("cajonera-ops".to_owned())
-            .spawn(move || ops_worker(jobs, shared, worker_registry, state_dir))?;
-        Ok((Self { queue, registry }, handle))
+        let lines = Lines::default();
+        spawn_line(Arc::new(Queue {
+            jobs,
+            shared,
+            registry: registry.clone(),
+            state_dir: config.state_dir.clone(),
+            history: Mutex::default(),
+            bin: Mutex::default(),
+            turn: Turn::default(),
+            lines: lines.clone(),
+        }))?;
+        Ok(Self {
+            queue,
+            registry,
+            lines,
+        })
     }
 
     pub(crate) fn registry(&self) -> OpRegistry {
         self.registry.clone()
+    }
+
+    /// The threads of the operations, to wait for them when closing.
+    pub(crate) fn lines(&self) -> Lines {
+        self.lines.clone()
     }
 
     /// Queue one operation. A full queue applies backpressure to the dispatcher, not
@@ -458,44 +511,192 @@ fn open_failed(shared: &Shared, name: &str, error: &std::io::Error) {
     }));
 }
 
-/// The undo history and the Trash it restores from. They live as long as the worker.
-#[derive(Default)]
-struct UndoState {
-    stack: UndoStack,
-    bin: SystemTrash,
-}
+/// The threads that run operations. More than one exists only while an operation waits for
+/// its disk.
+#[derive(Clone, Default)]
+pub(crate) struct Lines(Arc<(Mutex<usize>, Condvar)>);
 
-impl UndoState {
-    /// Remember what an operation changed, before its OpFinished is sent.
-    fn record(&mut self, shared: &Shared, kind: OpKind, outcome: &OpOutcome, changes: ChangeLog) {
-        if self
-            .stack
-            .record(outcome.id, kind, changes, outcome.files_done > 0)
-        {
-            shared.send(UiEvent::UndoHistory(self.stack.view()));
+impl Lines {
+    /// Wait until every thread is over, or give up on the ones stuck inside the system.
+    pub(crate) fn join(&self) {
+        let (count, ended) = &*self.0;
+        let deadline = Instant::now() + CLOSE_TIMEOUT;
+        let mut running = count.lock();
+        while *running > 0 {
+            if ended.wait_until(&mut running, deadline).timed_out() {
+                tracing::warn!(
+                    running = *running,
+                    "an operation does not answer; closing without waiting for it"
+                );
+                return;
+            }
         }
+    }
+
+    fn enter(&self) -> LineGuard {
+        *self.0.0.lock() += 1;
+        LineGuard(self.clone())
     }
 }
 
-fn ops_worker(
+struct LineGuard(Lines);
+
+impl Drop for LineGuard {
+    fn drop(&mut self) {
+        let (count, ended) = &*self.0.0;
+        *count.lock() -= 1;
+        ended.notify_all();
+    }
+}
+
+/// The right to work on the disk. One operation has it at a time, and among those asking
+/// for it the oldest is first.
+#[derive(Default)]
+struct Turn {
+    state: Mutex<TurnState>,
+    free: Condvar,
+}
+
+#[derive(Default)]
+struct TurnState {
+    taken: bool,
+    asking: BTreeSet<u64>,
+}
+
+impl Turn {
+    /// Returns whether the turn was given before `give_up` said so.
+    fn take(&self, id: OpId, give_up: impl Fn() -> bool) -> bool {
+        let mut state = self.state.lock();
+        state.asking.insert(id.0);
+        loop {
+            let given = !state.taken && state.asking.first() == Some(&id.0);
+            if given || give_up() {
+                state.asking.remove(&id.0);
+                state.taken |= given;
+                self.free.notify_all();
+                return given;
+            }
+            self.free.wait_for(&mut state, CONFLICT_POLL);
+        }
+    }
+
+    fn give_back(&self) {
+        self.state.lock().taken = false;
+        self.free.notify_all();
+    }
+}
+
+/// What the threads of the operations share.
+struct Queue {
     jobs: Receiver<OpsJob>,
     shared: Arc<Shared>,
     registry: OpRegistry,
     state_dir: Option<PathBuf>,
-) {
-    let mut undo = UndoState::default();
-    let state_dir = state_dir.as_deref();
-    while let Ok(job) = jobs.recv() {
-        if shared.cancelled() {
-            break;
+    /// The undo history and the Trash it restores from live as long as the queue.
+    history: Mutex<UndoStack>,
+    bin: Mutex<SystemTrash>,
+    turn: Turn,
+    lines: Lines,
+}
+
+impl Queue {
+    /// Remember what an operation changed, before its OpFinished is sent.
+    fn record(&self, kind: OpKind, outcome: &OpOutcome, changes: ChangeLog) {
+        let mut history = self.history.lock();
+        if history.record(outcome.id, kind, changes, outcome.files_done > 0) {
+            self.shared.send(UiEvent::UndoHistory(history.view()));
         }
+    }
+}
+
+fn spawn_line(queue: Arc<Queue>) -> std::io::Result<()> {
+    let guard = queue.lines.enter();
+    std::thread::Builder::new()
+        .name("cajonera-ops".to_owned())
+        .spawn(move || {
+            let _guard = guard;
+            #[cfg(windows)]
+            cajonera_winshare::volumes::quiet_device_errors();
+            Line {
+                queue,
+                replaced: Cell::new(false),
+                holds_turn: Cell::new(false),
+            }
+            .serve();
+        })
+        .map(|_| ())
+}
+
+/// One thread serving the queue.
+struct Line {
+    queue: Arc<Queue>,
+    /// Another thread serves the queue since the operation of this one had to wait.
+    replaced: Cell<bool>,
+    holds_turn: Cell<bool>,
+}
+
+impl Line {
+    fn serve(&self) {
+        while !self.replaced.get()
+            && let Ok(job) = self.queue.jobs.recv()
+        {
+            let id = match &job {
+                OpsJob::Run { id, .. }
+                | OpsJob::SaveClipboardImage { id, .. }
+                | OpsJob::ExtractArchive { id, .. }
+                | OpsJob::CompressArchive { id, .. }
+                | OpsJob::Clean { id, .. }
+                | OpsJob::Undo { id, .. } => *id,
+                OpsJob::ForgetUndo(step) => {
+                    let mut history = self.queue.history.lock();
+                    if history.forget(*step) {
+                        self.queue.shared.send(UiEvent::UndoHistory(history.view()));
+                    }
+                    continue;
+                }
+            };
+            if !self.take_turn(id, || false) || self.queue.shared.cancelled() {
+                break;
+            }
+            self.serve_one(job);
+            self.give_turn();
+        }
+        self.give_turn();
+    }
+
+    fn take_turn(&self, id: OpId, give_up: impl Fn() -> bool) -> bool {
+        let shared = &self.queue.shared;
+        let given = self.queue.turn.take(id, || shared.cancelled() || give_up());
+        self.holds_turn.set(given);
+        given
+    }
+
+    fn give_turn(&self) {
+        if self.holds_turn.replace(false) {
+            self.queue.turn.give_back();
+        }
+    }
+
+    /// Let the operations behind this one go on while it waits.
+    fn step_aside(&self) {
+        if !self.replaced.get() {
+            match spawn_line(Arc::clone(&self.queue)) {
+                Ok(()) => self.replaced.set(true),
+                Err(error) => {
+                    tracing::warn!(%error, "the queue waits for the device as well");
+                }
+            }
+        }
+        self.give_turn();
+    }
+
+    fn serve_one(&self, job: OpsJob) {
+        let shared = &self.queue.shared;
         match job {
             OpsJob::Run { id, request } => {
                 let kind = request.kind;
                 let paths = requested_paths(&request);
-                run_op(&shared, &registry, state_dir, &mut undo, id, kind, |ctx| {
-                    run(request, ctx)
-                });
+                self.run_op(id, kind, |ctx| self.run_when_ready(request, ctx));
                 shared.entries_changed(paths.iter().map(PathBuf::as_path));
             }
             OpsJob::SaveClipboardImage {
@@ -504,14 +705,12 @@ fn ops_worker(
                 stem,
                 png,
             } => {
-                let bin = &mut undo.bin;
-                let (outcome, saved, changes) =
-                    with_context(&shared, &registry, state_dir, id, bin, |ctx| {
-                        let (outcome, saved) =
-                            crate::fsops::save_clipboard_image(&directory, &stem, &png, ctx);
-                        (outcome, saved, std::mem::take(&mut ctx.changes))
-                    });
-                undo.record(&shared, OpKind::CreateFile, &outcome, changes);
+                let (outcome, saved, changes) = self.with_context(id, None, |ctx| {
+                    let (outcome, saved) =
+                        crate::fsops::save_clipboard_image(&directory, &stem, &png, ctx);
+                    (outcome, saved, std::mem::take(&mut ctx.changes))
+                });
+                self.queue.record(OpKind::CreateFile, &outcome, changes);
                 if let Some(path) = saved {
                     shared.entries_changed([path.as_path()]);
                     shared.send(UiEvent::ClipboardImageSaved { id, path });
@@ -520,16 +719,12 @@ fn ops_worker(
             }
             OpsJob::ExtractArchive { id, request } => {
                 let outcome =
-                    with_context(&shared, &registry, state_dir, id, &mut undo.bin, |ctx| {
-                        crate::archive::extract(request, ctx)
-                    });
+                    self.with_context(id, None, |ctx| crate::archive::extract(request, ctx));
                 shared.send(UiEvent::OpFinished(outcome));
             }
             OpsJob::CompressArchive { id, request } => {
                 let outcome =
-                    with_context(&shared, &registry, state_dir, id, &mut undo.bin, |ctx| {
-                        crate::archive::compress(request, ctx)
-                    });
+                    self.with_context(id, None, |ctx| crate::archive::compress(request, ctx));
                 shared.send(UiEvent::OpFinished(outcome));
             }
             OpsJob::Clean { id, targets, mode } => {
@@ -537,47 +732,172 @@ fn ops_worker(
                     CleanMode::MoveToTrash => OpKind::Trash,
                     CleanMode::PermanentDelete => OpKind::Delete,
                 };
-                run_op(&shared, &registry, state_dir, &mut undo, id, kind, |ctx| {
-                    run_clean(&targets, mode, ctx)
-                });
+                self.run_op(id, kind, |ctx| run_clean(&targets, mode, ctx));
                 shared.entries_changed(targets.iter().map(PathBuf::as_path));
             }
             OpsJob::Undo {
                 id,
                 direction,
                 step,
-            } => run_undo(
-                &shared, &registry, state_dir, &mut undo, id, direction, step,
-            ),
-            OpsJob::ForgetUndo(step) => {
-                if undo.stack.forget(step) {
-                    shared.send(UiEvent::UndoHistory(undo.stack.view()));
-                }
-            }
+            } => self.run_undo(id, direction, step),
+            OpsJob::ForgetUndo(_) => {}
         }
     }
-}
 
-/// Run one operation and remember it for undo. Every operation goes through here, so no
-/// sender has to do anything for its work to be undoable.
-fn run_op(
-    shared: &Arc<Shared>,
-    registry: &OpRegistry,
-    state_dir: Option<&Path>,
-    undo: &mut UndoState,
-    id: OpId,
-    kind: OpKind,
-    work: impl FnOnce(&mut OpContext<'_>) -> OpOutcome,
-) {
-    let bin = &mut undo.bin;
-    let (outcome, changes) = with_context(shared, registry, state_dir, id, bin, |ctx| {
-        let outcome = work(ctx);
-        (outcome, std::mem::take(&mut ctx.changes))
-    });
-    items_moved(shared, &changes.items, false);
-    items_changed(shared, &changes.items);
-    undo.record(shared, kind, &outcome, changes);
-    shared.send(UiEvent::OpFinished(outcome));
+    /// Run a request, first waiting for a device that an earlier operation is waiting for:
+    /// without it, this one would fail before starting.
+    fn run_when_ready(&self, request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
+        while let Some(place) = self.queue.registry.away_for(&request) {
+            let Some(devices) = ctx.devices.as_deref_mut() else {
+                break;
+            };
+            let end = match devices.presence(&place) {
+                Presence::Here => break,
+                presence => devices.wait(&place, presence, &ctx.cancel),
+            };
+            let (status, errors) = match end {
+                WaitEnd::Back => continue,
+                WaitEnd::Skip => (
+                    OpStatus::Completed,
+                    crate::fsops::untouched(&request, &place),
+                ),
+                WaitEnd::Cancel => (OpStatus::Cancelled, Vec::new()),
+            };
+            return OpOutcome {
+                id: ctx.id,
+                status,
+                files_done: 0,
+                bytes_done: 0,
+                errors,
+                elapsed: Duration::ZERO,
+            };
+        }
+        run(request, ctx)
+    }
+
+    /// Run one operation and remember it for undo. Every operation goes through here, so no
+    /// sender has to do anything for its work to be undoable.
+    fn run_op(&self, id: OpId, kind: OpKind, work: impl FnOnce(&mut OpContext<'_>) -> OpOutcome) {
+        let shared = &self.queue.shared;
+        // A copy may wait for hours, and it does not use the Trash.
+        let mut bin = (!crate::fsops::waits(kind)).then(|| self.queue.bin.lock());
+        let (outcome, changes) = self.with_context(id, bin.as_deref_mut(), |ctx| {
+            let outcome = work(ctx);
+            (outcome, std::mem::take(&mut ctx.changes))
+        });
+        drop(bin);
+        items_moved(shared, &changes.items, false);
+        items_changed(shared, &changes.items);
+        self.queue.record(kind, &outcome, changes);
+        shared.send(UiEvent::OpFinished(outcome));
+    }
+
+    fn run_undo(&self, id: OpId, direction: UndoDirection, step: UndoStepId) {
+        let shared = &self.queue.shared;
+        let taken = self.queue.history.lock().take(direction, step);
+        let Some(step) = taken else {
+            shared.send(UiEvent::UndoFinished(UndoOutcome {
+                id,
+                direction,
+                step: None,
+                status: OpStatus::Failed,
+                done: 0,
+                refused: 0,
+                problems: Vec::new(),
+            }));
+            return;
+        };
+        let replayed = {
+            let mut bin = self.queue.bin.lock();
+            self.with_context(id, Some(&mut bin), |ctx| replay(step, direction, ctx))
+        };
+        let outcome = replayed.outcome.clone();
+        if let Some(done) = &replayed.done {
+            items_moved(shared, &done.items, direction == UndoDirection::Undo);
+            items_changed(shared, &done.items);
+        }
+        let mut history = self.queue.history.lock();
+        history.settle(direction, replayed);
+        shared.send(UiEvent::UndoHistory(history.view()));
+        drop(history);
+        shared.send(UiEvent::UndoFinished(outcome));
+    }
+
+    /// Give `work` the control block, journal, conflict bridge, progress and devices of one
+    /// operation.
+    fn with_context<T>(
+        &self,
+        id: OpId,
+        bin: Option<&mut SystemTrash>,
+        work: impl FnOnce(&mut OpContext<'_>) -> T,
+    ) -> T {
+        let Queue {
+            shared, registry, ..
+        } = &*self.queue;
+        let cancel = CancelToken::default();
+        let (decisions_tx, decisions_rx) = bounded(4);
+        let (batch_decisions_tx, batch_decisions_rx) = bounded(2);
+        let (wait_ends_tx, wait_ends_rx) = bounded(4);
+        registry.controls.lock().insert(
+            id,
+            OpControl {
+                cancel: cancel.clone(),
+                decisions: decisions_tx,
+                batch_decisions: batch_decisions_tx,
+                wait_ends: wait_ends_tx,
+            },
+        );
+
+        let mut resolver = UiResolver {
+            shared,
+            decisions: decisions_rx,
+            batch_decisions: batch_decisions_rx,
+        };
+        let mut progress = UiProgress { shared };
+        let mut devices = UiDevices {
+            line: self,
+            id,
+            ends: wait_ends_rx,
+            unanswered: None,
+        };
+        // Journaling is best effort: an unwritable state directory must never block the
+        // operation the user asked for.
+        let mut journal = self.queue.state_dir.as_deref().and_then(|dir| {
+            match Journal::open(dir, id) {
+                Ok(journal) => Some(journal),
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        state_dir = %dir.display(),
+                        "could not open the operation journal; the operation continues without one"
+                    );
+                    None
+                }
+            }
+        });
+
+        let result = {
+            let mut ctx =
+                OpContext::new(id, cancel, &mut resolver, &mut progress).with_devices(&mut devices);
+            if let Some(bin) = bin {
+                ctx = ctx.with_bin(bin);
+            }
+            if let Some(journal) = journal.as_mut() {
+                ctx = ctx.with_journal(journal);
+            }
+            work(&mut ctx)
+        };
+
+        registry.controls.lock().remove(&id);
+        // A finished operation with nothing left to recover should not leave a journal
+        // behind; an interrupted one (or one whose temps survived) keeps it for recovery.
+        if let Some(journal) = journal
+            && let Err(error) = journal.discard_if_settled()
+        {
+            tracing::debug!(%error, "could not prune the operation journal");
+        }
+        result
+    }
 }
 
 /// The entries a request names, as sources and as targets. The change log holds what
@@ -631,100 +951,6 @@ fn run_clean(targets: &[PathBuf], mode: CleanMode, ctx: &mut OpContext<'_>) -> O
         errors: Vec::new(),
         elapsed: Duration::ZERO,
     })
-}
-
-fn run_undo(
-    shared: &Arc<Shared>,
-    registry: &OpRegistry,
-    state_dir: Option<&Path>,
-    undo: &mut UndoState,
-    id: OpId,
-    direction: UndoDirection,
-    step: UndoStepId,
-) {
-    let Some(step) = undo.stack.take(direction, step) else {
-        shared.send(UiEvent::UndoFinished(UndoOutcome {
-            id,
-            direction,
-            step: None,
-            status: OpStatus::Failed,
-            done: 0,
-            refused: 0,
-            problems: Vec::new(),
-        }));
-        return;
-    };
-    let replayed = with_context(shared, registry, state_dir, id, &mut undo.bin, |ctx| {
-        replay(step, direction, ctx)
-    });
-    let outcome = replayed.outcome.clone();
-    if let Some(done) = &replayed.done {
-        items_moved(shared, &done.items, direction == UndoDirection::Undo);
-        items_changed(shared, &done.items);
-    }
-    undo.stack.settle(direction, replayed);
-    shared.send(UiEvent::UndoHistory(undo.stack.view()));
-    shared.send(UiEvent::UndoFinished(outcome));
-}
-
-/// Give `work` the control block, journal, conflict bridge and progress of one operation.
-fn with_context<T>(
-    shared: &Arc<Shared>,
-    registry: &OpRegistry,
-    state_dir: Option<&Path>,
-    id: OpId,
-    bin: &mut SystemTrash,
-    work: impl FnOnce(&mut OpContext<'_>) -> T,
-) -> T {
-    let cancel = CancelToken::default();
-    let (decisions_tx, decisions_rx) = bounded(4);
-    let (batch_decisions_tx, batch_decisions_rx) = bounded(2);
-    registry.controls.lock().insert(
-        id,
-        OpControl {
-            cancel: cancel.clone(),
-            decisions: decisions_tx,
-            batch_decisions: batch_decisions_tx,
-        },
-    );
-
-    let mut resolver = UiResolver {
-        shared,
-        decisions: decisions_rx,
-        batch_decisions: batch_decisions_rx,
-    };
-    let mut progress = UiProgress { shared };
-    // Journaling is best effort: an unwritable state directory must never block the
-    // operation the user asked for.
-    let mut journal = state_dir.and_then(|dir| match Journal::open(dir, id) {
-        Ok(journal) => Some(journal),
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                state_dir = %dir.display(),
-                "could not open the operation journal; the operation continues without one"
-            );
-            None
-        }
-    });
-
-    let result = {
-        let mut ctx = OpContext::new(id, cancel, &mut resolver, &mut progress).with_bin(bin);
-        if let Some(journal) = journal.as_mut() {
-            ctx = ctx.with_journal(journal);
-        }
-        work(&mut ctx)
-    };
-
-    registry.controls.lock().remove(&id);
-    // A finished operation with nothing left to recover should not leave a journal
-    // behind; an interrupted one (or one whose temps survived) keeps it for recovery.
-    if let Some(journal) = journal
-        && let Err(error) = journal.discard_if_settled()
-    {
-        tracing::debug!(%error, "could not prune the operation journal");
-    }
-    result
 }
 
 /// Shows the conflict dialog and waits for the answer, cancellably.
@@ -792,5 +1018,117 @@ struct UiProgress<'a> {
 impl ProgressSink for UiProgress<'_> {
     fn progress(&mut self, progress: OpProgress) {
         self.shared.try_send(UiEvent::OpProgress(progress));
+    }
+}
+
+/// Asks about the volumes of one operation and waits for the one that left.
+struct UiDevices<'a> {
+    line: &'a Line,
+    id: OpId,
+    ends: Receiver<WaitEnd>,
+    /// A question the system has not answered yet. Asking the same volume again would only
+    /// add another stuck thread.
+    unanswered: Option<(PathBuf, Receiver<Presence>)>,
+}
+
+impl UiDevices<'_> {
+    /// Ask on a thread of its own: a share that does not answer can take minutes, and
+    /// nothing can interrupt it.
+    fn ask(&mut self, place: &Place) -> Receiver<Presence> {
+        if let Some((root, answer)) = &self.unanswered
+            && *root == place.root
+        {
+            return answer.clone();
+        }
+        let (tx, answer) = bounded(1);
+        let asked = place.clone();
+        let spawned = std::thread::Builder::new()
+            .name("cajonera-device".to_owned())
+            .spawn(move || {
+                #[cfg(windows)]
+                cajonera_winshare::volumes::quiet_device_errors();
+                let _ = tx.send(asked.presence());
+            });
+        if let Err(error) = spawned {
+            // Its channel is closed, which counts as away.
+            tracing::warn!(%error, "could not ask for a device");
+        }
+        self.unanswered = Some((place.root.clone(), answer.clone()));
+        answer
+    }
+
+    fn tell(&self, place: &Place, presence: Presence) {
+        self.line.queue.shared.send(UiEvent::OpWaiting(OpWaiting {
+            id: self.id,
+            device: place.label.clone(),
+            another: presence == Presence::Another,
+        }));
+    }
+
+    /// Sleeps between questions; an answer of the user wakes it up at once.
+    fn wait_for(&mut self, place: &Place, mut presence: Presence, cancel: &CancelToken) -> WaitEnd {
+        let pause = match place.remote {
+            true => SHARE_CHECK,
+            false => DISK_CHECK,
+        };
+        let ends = self.ends.clone();
+        let mut question = after(pause);
+        let mut answer = never();
+        loop {
+            if cancel.is_cancelled() || self.line.queue.shared.cancelled() {
+                return WaitEnd::Cancel;
+            }
+            select! {
+                recv(ends) -> end => return end.unwrap_or(WaitEnd::Cancel),
+                recv(question) -> _ => {
+                    question = never();
+                    answer = self.ask(place);
+                }
+                recv(answer) -> now => {
+                    self.unanswered = None;
+                    let now = now.unwrap_or(Presence::Away);
+                    if now == Presence::Here {
+                        return WaitEnd::Back;
+                    }
+                    if std::mem::replace(&mut presence, now) != now {
+                        self.tell(place, now);
+                    }
+                    answer = never();
+                    question = after(pause);
+                }
+            }
+        }
+    }
+}
+
+impl Devices for UiDevices<'_> {
+    fn presence(&mut self, place: &Place) -> Presence {
+        match self.ask(place).recv_timeout(ANSWER_TIMEOUT) {
+            Err(RecvTimeoutError::Timeout) => Presence::Away,
+            answered => {
+                self.unanswered = None;
+                answered.unwrap_or(Presence::Away)
+            }
+        }
+    }
+
+    fn wait(&mut self, place: &Place, presence: Presence, cancel: &CancelToken) -> WaitEnd {
+        // An answer to an earlier wait is not one to this.
+        while self.ends.try_recv().is_ok() {}
+        let queue = &self.line.queue;
+        queue.registry.away.lock().insert(self.id, place.clone());
+        self.tell(place, presence);
+        self.line.step_aside();
+        let mut end = self.wait_for(place, presence, cancel);
+        let queue = &self.line.queue;
+        queue.registry.away.lock().remove(&self.id);
+        // Finishing does not need the turn: only going on does.
+        if end == WaitEnd::Back && !self.line.take_turn(self.id, || cancel.is_cancelled()) {
+            end = WaitEnd::Cancel;
+        }
+        if end == WaitEnd::Back {
+            queue.shared.send(UiEvent::OpResumed(self.id));
+        }
+        end
     }
 }

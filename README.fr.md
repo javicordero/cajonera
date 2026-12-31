@@ -113,6 +113,9 @@ Les graphiques sont une sélection des tests. [Méthode et détails](docs/perfor
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="Libérer de l’espace trouve deux copies de la même photo et en sélectionne une"><br><b>Libérer de l’espace</b><br>Effacez les caches sûrs, examinez les fichiers les plus lourds et trouvez les doublons. Une copie reste toujours.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="Un croquis froissé en boule de papier qui touche l’arceau et tombe dans la corbeille"><br><b>Lancer dans la corbeille</b><br>Froissez le fichier et marquez le panier. Une glorieuse bêtise.</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="Une copie se met en pause lorsque USB Drive est déconnecté, attend dans le Centre de tâches et la barre d’état, puis reprend automatiquement"><br><b>Des copies qui attendent</b><br>Si un disque ou un partage réseau se déconnecte en cours de copie, l’opération se met en pause sans échouer fichier par fichier et reprend toute seule dès que le même disque revient.</td>
+  </tr>
 </table>
 
 ## Personnalisation

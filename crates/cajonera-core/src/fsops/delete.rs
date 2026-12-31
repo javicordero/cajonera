@@ -65,6 +65,19 @@ impl Job<'_> {
                     // Files first: they explain why their folders are left.
                     let (folders, files): (Vec<_>, Vec<_>) =
                         res.errors.into_iter().partition(|(_, err)| not_empty(err));
+                    let mapped: Vec<_> = files
+                        .iter()
+                        .chain(folders.iter())
+                        .map(|(err_path, err)| map_io(err_path, std::io::Error::from(err.kind())))
+                        .collect();
+                    // Without its device every file would fail one by one.
+                    if !res.cancelled && self.lost_device(&mapped) {
+                        return Err(FlowError::Io(mapped.into_iter().next().unwrap_or(
+                            crate::events::FsError::NotFound {
+                                path: path.to_path_buf(),
+                            },
+                        )));
+                    }
                     for (err_path, err) in files.into_iter().chain(folders) {
                         if !(not_empty(&err) && self.failed_inside(&err_path)) {
                             self.record(map_io(&err_path, err));
@@ -82,13 +95,20 @@ impl Job<'_> {
                 let entry = match entry {
                     Ok(entry) => entry,
                     Err(error) => {
-                        self.record(map_io(path, error));
+                        let error = map_io(path, error);
+                        if self.lost_device(std::slice::from_ref(&error)) {
+                            return Err(FlowError::Io(error));
+                        }
+                        self.record(error);
                         continue;
                     }
                 };
                 match self.remove_path_counting(&entry.path(), count, 0) {
                     Ok(()) => {}
                     Err(FlowError::Cancel) => return Err(FlowError::Cancel),
+                    Err(FlowError::Io(error)) if self.lost_device(std::slice::from_ref(&error)) => {
+                        return Err(FlowError::Io(error));
+                    }
                     Err(flow) => {
                         if !self.handle(flow) {
                             return Err(FlowError::Cancel);

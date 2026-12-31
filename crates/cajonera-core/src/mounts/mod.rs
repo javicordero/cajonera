@@ -10,6 +10,7 @@
 
 pub mod mountinfo;
 pub mod network;
+mod place;
 pub mod smart;
 
 #[cfg(target_os = "linux")]
@@ -19,6 +20,9 @@ use std::path::{Path, PathBuf};
 
 use crate::events::Volume;
 use mountinfo::{MountRecord, USER_MEDIA_DIRS};
+#[cfg(test)]
+pub(crate) use place::simulated;
+pub use place::{Place, Presence};
 
 /// Errors from mount/volume actions.
 #[derive(Debug, thiserror::Error)]
@@ -379,15 +383,34 @@ fn is_removable_device(device: &str) -> bool {
     if !device.bytes().all(|b| b.is_ascii_digit() || b == b':') {
         return false;
     }
-    let Ok(path) = std::fs::canonicalize(Path::new("/sys/dev/block").join(device)) else {
-        return false;
-    };
-    path.ancestors()
+    std::fs::canonicalize(Path::new("/sys/dev/block").join(device))
+        .is_ok_and(|path| sysfs_says(&path, "removable", "1"))
+}
+
+/// Whether a disk or anything it hangs from has this value in its sysfs file `name`.
+#[cfg(target_os = "linux")]
+fn sysfs_says(device: &Path, name: &str, wanted: &str) -> bool {
+    device
+        .ancestors()
         .take_while(|ancestor| ancestor.starts_with("/sys/devices"))
         .any(|ancestor| {
-            std::fs::read_to_string(ancestor.join("removable"))
-                .is_ok_and(|value| value.trim() == "1")
+            std::fs::read_to_string(ancestor.join(name)).is_ok_and(|value| value.trim() == wanted)
         })
+}
+
+/// Whether the disk behind a sysfs entry can be unplugged: removable media, a memory card, or
+/// a USB or FireWire disk, which does not call itself removable.
+#[cfg(target_os = "linux")]
+fn is_external_device(device: &Path) -> bool {
+    std::fs::canonicalize(device).is_ok_and(|path| {
+        sysfs_says(&path, "removable", "1")
+            // An eMMC chip is soldered; a card says SD.
+            || sysfs_says(&path, "type", "SD")
+            || path.components().any(|part| {
+                let part = part.as_os_str().to_string_lossy();
+                part.starts_with("usb") || part.starts_with("fw")
+            })
+    })
 }
 
 #[cfg(target_os = "linux")]

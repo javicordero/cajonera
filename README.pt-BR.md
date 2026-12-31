@@ -113,6 +113,9 @@ Os gráficos são uma seleção dos testes. [Método e detalhes](docs/performanc
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="Liberar espaço encontra duas cópias da mesma foto e seleciona uma delas"><br><b>Liberar espaço</b><br>Limpe caches seguros, revise os arquivos mais pesados e encontre duplicados. Uma cópia sempre fica.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="Um desenho amassado em uma bola de papel que bate no aro e cai na lixeira"><br><b>Arremessar na lixeira</b><br>Amasse o arquivo e acerte a cesta. Uma gloriosa bobagem.</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="Uma cópia pausa quando USB Drive é desconectado, aguarda na Central de tarefas e na barra de status e depois retoma sozinha até concluir"><br><b>Cópias que esperam</b><br>Se um disco ou compartilhamento de rede desconectar no meio da cópia, a operação pausa sem falhar arquivo por arquivo e continua sozinha assim que o mesmo disco voltar.</td>
+  </tr>
 </table>
 
 ## Do seu jeito

@@ -1401,5 +1401,14 @@
   "preview.media.mute": "Mute",
   "preview.media.unmute": "Unmute",
   "preview.media.seek": "Seek",
-  "preview.media.unavailable": "Playback is not available for this format"
+  "preview.media.unavailable": "Playback is not available for this format",
+  "ops.waiting.device": "Waiting for “{{device}}” to return…",
+  "ops.waiting.another": "Another drive is in place of “{{device}}”. Waiting…",
+  "ops.waiting.skip_finish": "Skip and finish",
+  "ops.error.disconnected": "“{{device}}” is not connected",
+  "window.close_ops.title": "Close Cajonera?",
+  "window.close_ops.message": "Operations are in progress or waiting. Closing now will cancel them without leaving incomplete files.",
+  "window.close_ops.confirm": "Close and cancel",
+  "ops.waiting.hint": "It will resume automatically once reconnected.",
+  "ops.waiting.another_hint": "Nothing will be written to the other drive."
 }

@@ -1,16 +1,18 @@
 //! Copy and duplicate: recursive, conflict-aware, cancellable, atomic per file.
 
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
 use crate::events::{FsError, StepAction};
 use crate::model::EntryKind;
 
+use super::wait::Seen;
 use super::{
-    FlowError, Job, NameStyle, PlanPair, Stop, TargetAction, kind_of, map_io, unique_name,
+    FlowError, Job, NameStyle, PlanPair, Stop, TargetAction, Touch, kind_of, map_io, unique_name,
 };
 
 /// Copy chunk size mandated by the architecture.
@@ -18,7 +20,7 @@ pub(crate) const CHUNK: usize = 64 * 1024;
 
 impl Job<'_> {
     pub(crate) fn copy_pairs(&mut self, pairs: &[PlanPair]) {
-        for pair in pairs {
+        for (index, pair) in pairs.iter().enumerate() {
             if self.check_cancel().is_err() {
                 return;
             }
@@ -26,7 +28,7 @@ impl Job<'_> {
             match self.copy_one(&pair.source, &pair.target, false) {
                 Ok(()) => {}
                 Err(flow) => {
-                    if !self.handle(flow) {
+                    if !self.handle_with_rest(flow, untouched(&pairs[index + 1..])) {
                         return;
                     }
                 }
@@ -36,7 +38,7 @@ impl Job<'_> {
     }
 
     pub(crate) fn duplicate_pairs(&mut self, pairs: &[PlanPair]) {
-        for pair in pairs {
+        for (index, pair) in pairs.iter().enumerate() {
             if self.check_cancel().is_err() {
                 return;
             }
@@ -44,7 +46,7 @@ impl Job<'_> {
             match self.copy_one(&pair.source, &pair.target, true) {
                 Ok(()) => {}
                 Err(flow) => {
-                    if !self.handle(flow) {
+                    if !self.handle_with_rest(flow, untouched(&pairs[index + 1..])) {
                         return;
                     }
                 }
@@ -57,13 +59,12 @@ impl Job<'_> {
     /// `name (copy)` variant (Duplicate).
     fn copy_one(&mut self, source: &Path, target: &Path, auto_name: bool) -> Result<(), FlowError> {
         self.begin_step(source, target, StepAction::Create);
-        let source_meta =
-            fs::symlink_metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let source_meta = self.patiently(Touch::Look, source, || fs::symlink_metadata(source))?;
         let source_kind = kind_of(&source_meta);
 
         // Pasting a copy into the same directory (same inode) auto-suffixes instead of
         // showing a conflict dialog; Duplicate always auto-names.
-        let target_exists = fs::symlink_metadata(target).is_ok();
+        let target_exists = self.look(target)?.is_some();
         let same_inode = target_exists && same_file::is_same_file(source, target).unwrap_or(false);
         let action = if target_exists && (auto_name || same_inode) {
             let parent = target.parent().unwrap_or_else(|| Path::new("."));
@@ -114,11 +115,11 @@ impl Job<'_> {
                 }
             }
             EntryKind::Symlink if !self.options.follow_symlinks => {
-                self.copy_symlink(source, target, overwrite)
+                self.copy_symlink(source, target, overwrite, source_meta)
             }
             EntryKind::Symlink => {
                 // Follow the link: copy what it points at.
-                match fs::metadata(source) {
+                match self.patiently(Touch::Look, source, || fs::metadata(source)) {
                     Ok(meta) if meta.is_dir() => {
                         if overwrite && fs::symlink_metadata(target).is_ok() {
                             self.copy_dir_replacing(source, target)
@@ -127,7 +128,7 @@ impl Job<'_> {
                         }
                     }
                     Ok(meta) => self.copy_file_with_meta(source, target, overwrite, &meta),
-                    Err(error) => Err(FlowError::Io(map_io(source, error))),
+                    Err(flow) => Err(flow),
                 }
             }
             EntryKind::File => self.copy_file_with_meta(source, target, overwrite, source_meta),
@@ -138,100 +139,218 @@ impl Job<'_> {
     /// Copy a directory that does not exist yet at the destination.
     pub(crate) fn copy_dir_new(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
         self.check_cancel()?;
-        #[cfg(target_os = "linux")]
-        if !self.options.verify_after_copy && !self.options.follow_symlinks && !self.keep_owner {
-            let base_files = self.progress.files_done;
-            let base_bytes = self.progress.bytes_done;
-            let preserve = self.options.preserve_metadata;
-            let cancel = self.cancel.clone();
-            let interval = self.progress.interval();
-            let result = super::unix_fast::copy_dir_new_fast(
-                source,
-                target,
-                preserve,
-                &cancel,
-                interval,
-                |files, bytes| {
-                    self.progress.files_done = base_files + files;
-                    self.progress.bytes_done = base_bytes + bytes;
-                    self.set_current(target);
-                    self.emit(false);
-                },
-            );
-            if let Some(res) = result {
-                self.changes.folder_created(target);
-                self.changes.folder_filled(target);
-                self.progress.files_done = base_files + res.files_done;
-                self.progress.bytes_done = base_bytes + res.bytes_done;
-                self.set_current(target);
-                self.emit(false);
-                for (path, err) in res.errors {
-                    self.record(map_io(&path, err));
+        self.guard_target()?;
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            #[cfg(target_os = "linux")]
+            let allowed = !self.keep_owner;
+            #[cfg(windows)]
+            let allowed = true;
+            if allowed && !self.options.verify_after_copy && !self.options.follow_symlinks {
+                let mut created = false;
+                let copied = self.copy_dir_in_parallel(source, target, &mut created);
+                let copied = match copied {
+                    // The walk gave up after making some of the folders.
+                    Ok(false) if created || self.look(target)?.is_some() => {
+                        if !created {
+                            self.changes.folder_created(target);
+                            created = true;
+                        }
+                        self.fill_dir(source, target, true).map(|()| true)
+                    }
+                    copied => copied,
+                };
+                if created {
+                    self.changes.folder_filled(target);
                 }
-                if res.cancelled {
-                    self.stop(Stop::Cancelled);
-                    return Err(FlowError::Cancel);
+                if copied? {
+                    return Ok(());
                 }
-                return Ok(());
             }
-            self.progress.files_done = base_files;
-            self.progress.bytes_done = base_bytes;
         }
-        #[cfg(windows)]
-        if !self.options.verify_after_copy && !self.options.follow_symlinks {
-            let base_files = self.progress.files_done;
-            let base_bytes = self.progress.bytes_done;
-            let preserve = self.options.preserve_metadata;
-            let cancel = self.cancel.clone();
-            let interval = self.progress.interval();
-            let result = super::win_fast::copy_dir_new_fast(
-                source,
-                target,
-                preserve,
-                &cancel,
-                interval,
-                |files, bytes| {
-                    self.progress.files_done = base_files + files;
-                    self.progress.bytes_done = base_bytes + bytes;
-                    self.set_current(target);
-                    self.emit(false);
-                },
-            );
-            if let Some(res) = result {
-                self.changes.folder_created(target);
-                self.changes.folder_filled(target);
-                self.progress.files_done = base_files + res.files_done;
-                self.progress.bytes_done = base_bytes + res.bytes_done;
-                self.set_current(target);
-                self.emit(false);
-                for (path, err) in res.errors {
-                    self.record(map_io(&path, err));
-                }
-                if res.cancelled {
-                    self.stop(Stop::Cancelled);
-                    return Err(FlowError::Cancel);
-                }
-                return Ok(());
-            }
-            self.progress.files_done = base_files;
-            self.progress.bytes_done = base_bytes;
-        }
-        fs::create_dir(target).map_err(|error| FlowError::Io(map_io(target, error)))?;
+        self.create_dir(target)?;
         self.changes.folder_created(target);
-        let filled = self.fill_dir(source, target);
+        let filled = self.fill_dir(source, target, false);
         self.changes.folder_filled(target);
         filled
     }
 
-    /// Copy the children of `source` into the directory just created for them.
-    fn fill_dir(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+    /// Create a folder that was free. When its device went away in between, an empty one
+    /// is the folder this same call made.
+    fn create_dir(&mut self, target: &Path) -> Result<(), FlowError> {
+        let mut tried = false;
+        self.patiently(Touch::CreateDir, target, || {
+            let created = fs::create_dir(target);
+            let repeated = std::mem::replace(&mut tried, true);
+            match created {
+                Err(error)
+                    if repeated
+                        && error.kind() == io::ErrorKind::AlreadyExists
+                        && fs::read_dir(target).is_ok_and(|mut dir| dir.next().is_none()) =>
+                {
+                    Ok(())
+                }
+                created => created,
+            }
+        })
+    }
+
+    /// Copy a new folder with the parallel copier of the platform, going on where it was
+    /// each time its device comes back. `Ok(false)` leaves the folder to the sequential
+    /// copier: it holds something only that one handles.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn copy_dir_in_parallel(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        created: &mut bool,
+    ) -> Result<bool, FlowError> {
+        #[cfg(target_os = "linux")]
+        use super::unix_fast as fast;
+        #[cfg(windows)]
+        use super::win_fast as fast;
+
+        let (base_files, base_bytes) = (self.progress.files_done, self.progress.bytes_done);
+        let cancel = self.cancel.clone();
+        let publish = self.publish();
+        let interval = self.progress.interval();
+        let mut pass = 0u32;
+        loop {
+            let options = fast::DirCopy {
+                preserve_metadata: self.options.preserve_metadata,
+                publish,
+                temp_prefix: &format!(".cajonera-{}-{pass}-", self.id.0),
+                resume: pass > 0,
+                cancel: &cancel,
+                interval,
+            };
+            let result = fast::copy_dir_new_fast(source, target, &options, |files, bytes| {
+                self.progress.files_done = base_files + files;
+                self.progress.bytes_done = base_bytes + bytes;
+                self.set_current(target);
+                self.emit(false);
+            });
+            let Some(res) = result else {
+                return Ok(false);
+            };
+            if !std::mem::replace(created, true) {
+                self.changes.folder_created(target);
+            }
+            self.progress.files_done = base_files + res.files_done;
+            self.progress.bytes_done = base_bytes + res.bytes_done;
+            self.set_current(target);
+            self.emit(false);
+            for temp in res.leftovers {
+                if let Some(journal) = self.journal.as_deref_mut() {
+                    journal.temp_file(&temp);
+                }
+                self.left_behind(temp);
+            }
+            let cancelled = self.cancel.is_cancelled();
+            if let Some((path, error)) = res.interrupted
+                && !cancelled
+            {
+                // Its other errors are left for the next pass, which tries those files too.
+                self.begin_step(source, target, StepAction::Fill);
+                let error = map_io(&path, error);
+                if !self.wait_out(&error)? {
+                    // It answers and still fails: go on one entry at a time.
+                    (self.progress.files_done, self.progress.bytes_done) = (base_files, base_bytes);
+                    return Ok(false);
+                }
+                pass += 1;
+                continue;
+            }
+            for (path, error) in res.errors {
+                self.record(map_io(&path, error));
+            }
+            if cancelled {
+                self.stop(Stop::Cancelled);
+                return Err(FlowError::Cancel);
+            }
+            self.fill_entries(source, target, res.differing, true)?;
+            return Ok(true);
+        }
+    }
+
+    /// How finished files take their name at the destination of this job.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn publish(&self) -> super::Publish {
+        match &self.wait.target {
+            Some(place) if place.system => super::Publish::Direct,
+            Some(place) if place.detachable => super::Publish::Durable,
+            Some(_) => super::Publish::Rename,
+            None => super::Publish::Direct,
+        }
+    }
+
+    /// A folder this job is filling has an entry that is not the copy of its source: one of
+    /// the two changed while the job waited. In a staging folder it can only be the source.
+    fn copy_differing(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+        self.begin_step(source, target, StepAction::Create);
+        let meta = self.patiently(Touch::Look, source, || fs::symlink_metadata(source))?;
+        let action = if self.in_staging() && !meta.is_dir() {
+            TargetAction::Overwrite(target.to_path_buf())
+        } else {
+            self.decide_again(source, target)?
+        };
+        match action {
+            TargetAction::Skip => Ok(()),
+            TargetAction::Merge(target) => self.copy_merge(source, &target),
+            TargetAction::Create(target) => {
+                self.copy_into(source, &meta, kind_of(&meta), &target, false)
+            }
+            TargetAction::Overwrite(target) => {
+                self.copy_into(source, &meta, kind_of(&meta), &target, true)
+            }
+        }
+    }
+
+    /// The names inside a folder, waiting for its device as often as it goes away. An entry
+    /// that cannot be read is recorded and left out.
+    pub(super) fn list(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        action: StepAction,
+    ) -> Result<Vec<OsString>, FlowError> {
+        'again: loop {
+            let (names, errors) = self.patiently(Touch::Look, source, || {
+                let (mut names, mut errors) = (Vec::new(), Vec::new());
+                for entry in fs::read_dir(source)? {
+                    match entry {
+                        Ok(entry) => names.push(entry.file_name()),
+                        Err(error) => errors.push(error),
+                    }
+                }
+                Ok((names, errors))
+            })?;
+            let mut failed = Vec::with_capacity(errors.len());
+            for error in errors {
+                let error = map_io(source, error);
+                if self.wait_out(&error)? {
+                    continue 'again;
+                }
+                failed.push(error);
+            }
+            for error in failed {
+                self.begin_step(source, target, action);
+                self.record(error);
+            }
+            return Ok(names);
+        }
+    }
+
+    /// Copy the children of `source` into the directory just created for them. With
+    /// `resume`, part of them may already be there from an interrupted copy.
+    fn fill_dir(&mut self, source: &Path, target: &Path, resume: bool) -> Result<(), FlowError> {
         self.progress.files_done += 1;
         self.set_current(target);
         self.emit(false);
         // The folder exists from here on: repeating this step has to fill it.
         self.begin_step(source, target, StepAction::Fill);
 
-        let entries = fs::read_dir(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let names = self.list(source, target, StepAction::Fill)?;
 
         // Track only the current traversal path (insert/remove) so a loop is broken
         // without skipping a directory legitimately copied twice.
@@ -242,79 +361,116 @@ impl Job<'_> {
             return Ok(()); // already on this path: a loop, stop here
         }
 
-        for entry in entries {
+        let children = names
+            .iter()
+            .map(|name| (source.join(name), target.join(name)));
+        let filled = self.fill_entries(source, target, children, resume);
+        if let Some(id) = visited_id {
+            self.visited.remove(&id);
+        }
+        filled?;
+        self.apply_dir_metadata(source, target);
+        Ok(())
+    }
+
+    /// Copy entries from anywhere below `source`, whose folder `target` this job made.
+    fn fill_entries(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        entries: impl IntoIterator<Item = (PathBuf, PathBuf)>,
+        resume: bool,
+    ) -> Result<(), FlowError> {
+        for (child_source, child_target) in entries {
             self.check_cancel()?;
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    self.begin_step(source, target, StepAction::Fill);
-                    self.record(map_io(source, error));
-                    continue;
-                }
+            let copied = match resume {
+                true => self.copy_missing(&child_source, &child_target),
+                false => self.copy_one(&child_source, &child_target, false),
             };
-            let child_source = entry.path();
-            let child_target = target.join(entry.file_name());
-            match self.copy_one(&child_source, &child_target, false) {
+            match copied {
                 Ok(()) => {}
+                Err(flow @ FlowError::Skip(_)) => {
+                    // This job made the folder, so filling it covers all that is pending.
+                    self.begin_step(source, target, StepAction::Fill);
+                    return Err(flow);
+                }
                 Err(flow) => {
                     if !self.handle(flow) {
-                        if let Some(id) = visited_id {
-                            self.visited.remove(&id);
-                        }
                         return Err(FlowError::Cancel);
                     }
                 }
             }
         }
-
-        if let Some(id) = visited_id {
-            self.visited.remove(&id);
-        }
-        self.apply_dir_metadata(source, target);
         Ok(())
+    }
+
+    /// Copy one entry of a folder whose copy was interrupted, unless it is already there.
+    fn copy_missing(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+        let Some(found) = self.look(target)? else {
+            return self.copy_one(source, target, false);
+        };
+        self.begin_step(source, target, StepAction::Create);
+        let follow = self.options.follow_symlinks;
+        let meta = self.patiently(Touch::Look, source, || match follow {
+            true => fs::metadata(source),
+            false => fs::symlink_metadata(source),
+        })?;
+        if meta.is_dir() && found.is_dir() {
+            return self.fill_dir(source, target, true);
+        }
+        if self.is_copied(source, &meta, target, &found)? {
+            self.progress.files_done += 1;
+            self.progress.bytes_done += meta.len();
+            self.emit(false);
+            return Ok(());
+        }
+        self.copy_differing(source, target)
     }
 
     /// Merge the contents of `source` into the existing directory `target`.
     fn copy_merge(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
         self.check_cancel()?;
-        let meta =
-            fs::symlink_metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let meta = self.patiently(Touch::Look, source, || fs::symlink_metadata(source))?;
         if !meta.is_dir() {
             return Ok(());
         }
-        let entries = fs::read_dir(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let names = self.list(source, target, StepAction::Merge)?;
         let visited_id = file_id::get_file_id(source).ok();
         if let Some(id) = visited_id
             && !self.visited.insert(id)
         {
             return Ok(());
         }
-        for entry in entries {
+        let merged = self.merge_children(source, target, &names);
+        if let Some(id) = visited_id {
+            self.visited.remove(&id);
+        }
+        merged
+    }
+
+    fn merge_children(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        names: &[OsString],
+    ) -> Result<(), FlowError> {
+        for (index, name) in names.iter().enumerate() {
             self.check_cancel()?;
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    self.begin_step(source, target, StepAction::Merge);
-                    self.record(map_io(source, error));
-                    continue;
-                }
-            };
-            let child_source = entry.path();
-            let child_target = target.join(entry.file_name());
-            match self.copy_one(&child_source, &child_target, false) {
+            match self.copy_one(&source.join(name), &target.join(name), false) {
                 Ok(()) => {}
+                Err(FlowError::Skip(error)) => {
+                    let rest = names[index + 1..]
+                        .iter()
+                        .map(|name| (source.join(name), target.join(name)));
+                    self.report_pending(error.clone(), rest);
+                    return Err(FlowError::Skip(error));
+                }
                 Err(flow) => {
                     if !self.handle(flow) {
-                        if let Some(id) = visited_id {
-                            self.visited.remove(&id);
-                        }
                         return Err(FlowError::Cancel);
                     }
                 }
             }
-        }
-        if let Some(id) = visited_id {
-            self.visited.remove(&id);
         }
         Ok(())
     }
@@ -326,7 +482,7 @@ impl Job<'_> {
         target: &Path,
         overwrite: bool,
     ) -> Result<(), FlowError> {
-        let meta = fs::metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let meta = self.patiently(Touch::Look, source, || fs::metadata(source))?;
         self.copy_file_with_meta(source, target, overwrite, &meta)
     }
 
@@ -339,14 +495,14 @@ impl Job<'_> {
     ) -> Result<(), FlowError> {
         let mark = self.progress.accounted();
         self.progress.begin_file();
-        let copied = self.copy_file_contents(source, target, overwrite, meta);
+        let copied = self.copy_leaf(source, target, overwrite, meta, Self::copy_file_once);
         if copied.is_err() {
             self.progress.settle(mark, 1, meta.len());
         }
         copied
     }
 
-    fn copy_file_contents(
+    fn copy_file_once(
         &mut self,
         source: &Path,
         target: &Path,
@@ -364,92 +520,21 @@ impl Job<'_> {
         })?;
         self.set_current(source);
 
-        #[cfg(target_os = "linux")]
-        if !overwrite
-            && !self.options.verify_after_copy
-            && !self.keep_owner
-            && meta.len() >= 8 * 1024 * 1024
+        self.touch(Touch::Open, target)
+            .map_err(|error| FlowError::Io(map_io(target, error)))?;
+        #[cfg(any(windows, target_os = "linux"))]
         {
-            let size = meta.len();
-            let preserve = self.options.preserve_metadata;
-            let base_bytes = self.progress.bytes_done;
-            let cancel = self.cancel.clone();
-            let copied = super::unix_fast::copy_file_fast(
-                source,
-                target,
-                size,
-                preserve,
-                &cancel,
-                |copied| {
-                    self.progress.bytes_done = base_bytes.saturating_add(copied);
-                    self.emit(false);
-                },
-            );
-            match copied {
-                Ok(copied) => {
-                    self.record_copied(target, false);
-                    self.progress.files_done += 1;
-                    self.progress.bytes_done = base_bytes.saturating_add(copied);
-                    self.emit(false);
-                    return Ok(());
-                }
-                Err(_) if self.cancel.is_cancelled() => {
-                    // The partial file is gone.
-                    self.progress.bytes_done = base_bytes;
-                    self.stop(Stop::Cancelled);
-                    return Err(FlowError::Cancel);
-                }
-                Err(_) => {
-                    // Fall through to the portable tempfile+stream path on any error.
-                    self.progress.bytes_done = base_bytes;
-                }
-            }
-        }
-
-        #[cfg(windows)]
-        if !overwrite && !self.options.verify_after_copy && meta.len() >= 8 * 1024 * 1024 {
-            let size = meta.len();
-            let dst_is_network = target.to_string_lossy().starts_with(r"\\")
-                && !target.to_string_lossy().starts_with(r"\\?\");
-            let cancel_flag = self.cancel.flag();
-            let base_bytes = self.progress.bytes_done;
-            let copied = std::sync::atomic::AtomicU64::new(0);
-            let result = super::ticks::with_ticks(
-                self.progress.interval(),
-                || {
-                    cajonera_winshare::fast_fs::copy_file2(
-                        source,
-                        target,
-                        size,
-                        dst_is_network,
-                        &cancel_flag,
-                        &copied,
-                    )
-                },
-                || {
-                    let copied = copied.load(std::sync::atomic::Ordering::Relaxed);
-                    self.progress.bytes_done = base_bytes.saturating_add(copied);
-                    self.emit(false);
-                },
-            );
-            match result {
-                Ok(()) => {
-                    self.record_copied(target, false);
-                    self.progress.files_done += 1;
-                    self.progress.bytes_done = base_bytes.saturating_add(size);
-                    self.emit(false);
-                    return Ok(());
-                }
-                Err(_) if self.cancel.is_cancelled() => {
-                    // The partial file is gone.
-                    self.progress.bytes_done = base_bytes;
-                    self.stop(Stop::Cancelled);
-                    return Err(FlowError::Cancel);
-                }
-                Err(_) => {
-                    // Fall through to the portable tempfile+stream path on any CopyFile2 error.
-                    self.progress.bytes_done = base_bytes;
-                }
+            #[cfg(target_os = "linux")]
+            let allowed = !self.keep_owner;
+            #[cfg(windows)]
+            let allowed = true;
+            if allowed
+                && !overwrite
+                && !self.options.verify_after_copy
+                && meta.len() >= 8 * 1024 * 1024
+                && self.copy_big_file(source, target, parent, meta.len())?
+            {
+                return Ok(());
             }
         }
 
@@ -463,8 +548,13 @@ impl Job<'_> {
             journal.temp_file(&temp_path_recorded);
         }
 
-        let mut reader =
-            File::open(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        let mut reader = match File::open(source) {
+            Ok(reader) => reader,
+            Err(error) => {
+                self.drop_temp(temp);
+                return Err(FlowError::Io(map_io(source, error)));
+            }
+        };
         // Reuse the job buffer: a job with 100k small files should not allocate 64 KiB
         // per file. It is put back even when the stream fails.
         let mut buffer = std::mem::take(&mut self.buffer);
@@ -485,14 +575,12 @@ impl Job<'_> {
         };
         if let Err(flow) = streamed {
             self.buffer = buffer;
-            drop(temp);
-            self.journal_temp_removed(&temp_path_recorded);
+            self.drop_temp(temp);
             return Err(flow);
         }
         if let Err(error) = temp.as_file().sync_all() {
             self.buffer = buffer;
-            drop(temp);
-            self.journal_temp_removed(&temp_path_recorded);
+            self.drop_temp(temp);
             return Err(fatal_io(target, error));
         }
 
@@ -503,8 +591,7 @@ impl Job<'_> {
             self.progress.end_verify();
             if let Err(flow) = verified {
                 self.buffer = buffer;
-                drop(temp);
-                self.journal_temp_removed(&temp_path_recorded);
+                self.drop_temp(temp);
                 return Err(flow);
             }
         }
@@ -523,6 +610,10 @@ impl Job<'_> {
             copy_xattrs(source, temp.path(), trusted);
         }
 
+        if let Err(error) = self.touch(Touch::Publish, target) {
+            self.drop_temp(temp);
+            return Err(fatal_io(target, error));
+        }
         let temp_path = temp.into_temp_path();
         let renamed = if overwrite {
             super::atomic_replace_file(&temp_path, target)
@@ -545,6 +636,101 @@ impl Job<'_> {
                 Err(fatal_io(target, error))
             }
         }
+    }
+
+    /// Copy a big file with the copier of the platform, under a temporary name until it is
+    /// complete. `Ok(false)` leaves it to the portable copier.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn copy_big_file(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        parent: &Path,
+        size: u64,
+    ) -> Result<bool, FlowError> {
+        let prefix = format!(".cajonera-{}-", self.id.0);
+        let Ok(temp) = super::reserved_temp_path(parent, &prefix, ".tmp") else {
+            return Ok(false);
+        };
+        if let Some(journal) = self.journal.as_deref_mut() {
+            journal.temp_file(&temp);
+        }
+        let durable = self.detachable_target();
+        let base_bytes = self.progress.bytes_done;
+        #[cfg(target_os = "linux")]
+        let copied = {
+            let preserve = self.options.preserve_metadata;
+            let cancel = self.cancel.clone();
+            super::unix_fast::copy_file_fast(source, &temp, size, preserve, &cancel, |copied| {
+                self.progress.bytes_done = base_bytes.saturating_add(copied);
+                self.emit(false);
+            })
+        };
+        #[cfg(target_os = "linux")]
+        let copied = copied
+            .and_then(|copied| self.touch(Touch::Publish, target).map(|()| copied))
+            .and_then(|copied| {
+                if durable {
+                    File::open(&temp)?.sync_all()?;
+                }
+                fs::rename(&temp, target)?;
+                Ok(copied)
+            });
+        #[cfg(windows)]
+        let copied = {
+            use cajonera_winshare::fast_fs;
+            let how = match durable {
+                true => fast_fs::Publish::Durable,
+                false => fast_fs::Publish::Rename,
+            };
+            let network = super::win_fast::is_unc_path(target);
+            let cancel_flag = self.cancel.flag();
+            let copied_bytes = std::sync::atomic::AtomicU64::new(0);
+            super::ticks::with_ticks(
+                self.progress.interval(),
+                || fast_fs::copy_file2(source, &temp, size, network, &cancel_flag, &copied_bytes),
+                || {
+                    let copied = copied_bytes.load(std::sync::atomic::Ordering::Relaxed);
+                    self.progress.bytes_done = base_bytes.saturating_add(copied);
+                    self.emit(false);
+                },
+            )
+            .and_then(|()| self.touch(Touch::Publish, target))
+            .and_then(|()| fast_fs::publish_file(&temp, target, how))
+            .map(|()| size)
+        };
+        if copied.is_err() {
+            self.progress.bytes_done = base_bytes;
+            super::remove_path_best_effort(&temp);
+        }
+        self.journal_temp_removed(&temp);
+        match copied {
+            Ok(copied) => {
+                self.record_copied(target, false);
+                self.progress.files_done += 1;
+                self.progress.bytes_done = base_bytes.saturating_add(copied);
+                self.emit(false);
+                Ok(true)
+            }
+            Err(_) if self.cancel.is_cancelled() => {
+                self.stop(Stop::Cancelled);
+                Err(FlowError::Cancel)
+            }
+            Err(error) if super::wait::device_gone(&error) => Err(fatal_io(source, error)),
+            // Any other error: the portable copier tries, and says what is wrong.
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// Delete a temporary file, or leave it for later when its device went away.
+    fn drop_temp(&mut self, temp: tempfile::NamedTempFile) {
+        let path = temp.path().to_path_buf();
+        if self.touch(Touch::Discard, &path).is_ok() {
+            drop(temp);
+        } else {
+            let _ = temp.keep();
+        }
+        self.journal_temp_removed(&path);
     }
 
     /// Stream one file into `writer` in cancel-checked chunks, reporting progress.
@@ -571,8 +757,8 @@ impl Job<'_> {
             if let Some(hasher) = hasher.as_deref_mut() {
                 hasher.update(&buffer[..read]);
             }
-            writer
-                .write_all(&buffer[..read])
+            self.touch(Touch::Block, target)
+                .and_then(|()| writer.write_all(&buffer[..read]))
                 .map_err(|error| fatal_io(target, error))?;
             self.progress.bytes_done += read as u64;
             self.emit(false);
@@ -630,6 +816,17 @@ impl Job<'_> {
         source: &Path,
         target: &Path,
         overwrite: bool,
+        meta: &fs::Metadata,
+    ) -> Result<(), FlowError> {
+        self.copy_leaf(source, target, overwrite, meta, Self::copy_symlink_once)
+    }
+
+    fn copy_symlink_once(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        overwrite: bool,
+        _meta: &fs::Metadata,
     ) -> Result<(), FlowError> {
         let link_target =
             fs::read_link(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
@@ -689,8 +886,11 @@ impl Job<'_> {
     fn copy_dir_replacing(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
         let parent = target.parent().unwrap_or_else(|| Path::new("."));
         let prefix = format!(".cajonera-{}-", self.id.0);
-        let staging = super::reserved_temp_path(parent, &prefix, ".tmp")
-            .map_err(|error| FlowError::Io(map_io(parent, error)))?;
+        let replaced = self.look(target)?.as_ref().map(Seen::of);
+        let waits = self.waits();
+        let staging = self.patiently(Touch::CreateDir, parent, || {
+            super::reserved_temp_path(parent, &prefix, ".tmp")
+        })?;
         if let Some(journal) = self.journal.as_deref_mut() {
             journal.temp_file(&staging);
         }
@@ -705,25 +905,29 @@ impl Job<'_> {
             self.journal_temp_removed(&staging);
             return Err(flow);
         }
-        match super::swap_into_place(&staging, target, &prefix, self.journal.as_deref_mut()) {
+        // What the user accepted to replace may have changed while the job waited.
+        if self.waits() != waits && self.look(target)?.as_ref().map(Seen::of) != replaced {
+            super::remove_path_best_effort(&staging);
+            self.journal_temp_removed(&staging);
+            return self.copy_differing(source, target);
+        }
+        match self.swap_patiently(&staging, target, &prefix) {
             Ok(backup) => {
-                if let Some(backup) = backup {
-                    super::remove_path_best_effort(&backup);
-                    self.journal_temp_removed(&backup);
-                }
+                super::remove_path_best_effort(&backup);
+                self.journal_temp_removed(&backup);
                 self.journal_temp_removed(&staging);
                 self.changes.replaced_by_copy(target);
                 Ok(())
             }
-            Err(error) => {
+            Err(flow) => {
                 super::remove_path_best_effort(&staging);
                 self.journal_temp_removed(&staging);
-                Err(FlowError::Io(map_io(target, error)))
+                Err(flow)
             }
         }
     }
 
-    fn record_copied(&mut self, target: &Path, overwrote: bool) {
+    pub(super) fn record_copied(&mut self, target: &Path, overwrote: bool) {
         if overwrote {
             self.changes.replaced_by_copy(target);
         } else {
@@ -770,7 +974,7 @@ pub(super) fn copy_dir_metadata(source: &Path, target: &Path, meta: &fs::Metadat
 /// An IO failure while writing the destination: disk full, a vanished destination or a
 /// disconnected device aborts the job; everything else is a per-file error.
 fn fatal_io(path: &Path, error: io::Error) -> FlowError {
-    let device_gone = is_device_gone(&error);
+    let device_gone = super::wait::device_gone(&error);
     let mapped = map_io(path, error);
     match mapped {
         FsError::NoSpace | FsError::NotFound { .. } => FlowError::Fatal(mapped),
@@ -779,23 +983,11 @@ fn fatal_io(path: &Path, error: io::Error) -> FlowError {
     }
 }
 
-/// The destination volume disappeared (USB unplugged, network share lost): abort instead
-/// of reporting one error per remaining file.
-fn is_device_gone(error: &io::Error) -> bool {
-    #[cfg(unix)]
-    {
-        matches!(error.raw_os_error(), Some(6) | Some(19)) // ENXIO, ENODEV
-    }
-    #[cfg(windows)]
-    {
-        // ERROR_NOT_READY, ERROR_BAD_NETPATH, ERROR_DEVICE_NOT_CONNECTED.
-        matches!(error.raw_os_error(), Some(21) | Some(53) | Some(1167))
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = error;
-        false
-    }
+/// The entries of a list that a job had not started, as `(source, target)`.
+pub(super) fn untouched(pairs: &[PlanPair]) -> impl Iterator<Item = (PathBuf, PathBuf)> + '_ {
+    pairs
+        .iter()
+        .map(|pair| (pair.source.clone(), pair.target.clone()))
 }
 
 fn special_file_error(path: &Path) -> FsError {

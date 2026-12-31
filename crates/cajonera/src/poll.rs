@@ -778,7 +778,11 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 _ => None,
             };
             if !state.is_quiet_op(progress.id.0) {
-                state.shell.status.operation = Some(OpProgressView {
+                let waiting = state
+                    .waiting_ops
+                    .get(&progress.id.0)
+                    .and_then(|op| op.waiting.clone());
+                let view = OpProgressView {
                     id: progress.id.0,
                     operation: label,
                     done: progress.files_done,
@@ -788,8 +792,79 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     pace: progress.pace,
                     current: Some(progress.current.display().to_string()),
                     cancellable: true,
-                });
+                    waiting,
+                };
+                if state.waiting_ops.contains_key(&progress.id.0) {
+                    state.waiting_ops.insert(progress.id.0, view.clone());
+                }
+                state.shell.status.operation = Some(view);
                 state.shell.status.tasks = state.visible_tasks();
+            }
+            true
+        }
+        UiEvent::OpWaiting(waiting) => {
+            if state.is_quiet_op(waiting.id.0) {
+                return false;
+            }
+            let wait_view = crate::views::status::OpWaitingView {
+                device: waiting.device,
+                another: waiting.another,
+            };
+            let mut view = state
+                .waiting_ops
+                .get(&waiting.id.0)
+                .cloned()
+                .or_else(|| {
+                    state
+                        .shell
+                        .status
+                        .operation
+                        .as_ref()
+                        .filter(|op| op.id == waiting.id.0)
+                        .cloned()
+                })
+                .unwrap_or_else(|| {
+                    let label = crate::views::shell::undo::running_label(state, waiting.id.0)
+                        .or_else(|| {
+                            state
+                                .ops
+                                .get(&waiting.id.0)
+                                .copied()
+                                .map(AppState::op_label)
+                        })
+                        .unwrap_or_else(|| i18n::t("app.name"));
+                    OpProgressView {
+                        id: waiting.id.0,
+                        operation: label,
+                        cancellable: true,
+                        ..Default::default()
+                    }
+                });
+            view.waiting = Some(wait_view);
+            state.waiting_ops.insert(waiting.id.0, view.clone());
+            state.shell.status.waiting_tasks = state.waiting_ops.len() as u32;
+            let show = state
+                .shell
+                .status
+                .operation
+                .as_ref()
+                .is_none_or(|op| op.id == waiting.id.0 || op.waiting.is_some());
+            if show {
+                state.shell.status.operation = Some(view);
+            }
+            state.shell.status.tasks = state.visible_tasks();
+            true
+        }
+        UiEvent::OpResumed(id) => {
+            let removed = state.waiting_ops.remove(&id.0);
+            state.shell.status.waiting_tasks = state.waiting_ops.len() as u32;
+            if let Some(op) = state.shell.status.operation.as_mut()
+                && op.id == id.0
+            {
+                op.waiting = None;
+            } else if let Some(mut view) = removed {
+                view.waiting = None;
+                state.shell.status.operation = Some(view);
             }
             true
         }
@@ -939,6 +1014,12 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     None
                 };
                 let mut errors = in_use::entries(&outcome.errors);
+                for (entry, raw) in errors.iter_mut().zip(&outcome.errors) {
+                    if let cajonera_core::FsError::Disconnected { device, .. } = &raw.error {
+                        entry.message =
+                            i18n::t_args("ops.error.disconnected", &[("device", device.clone())]);
+                    }
+                }
                 let lookup = in_use::look_up(state, op_kind, &outcome.errors, &mut errors);
                 state.shell.overlays.op_error_summary = Some(crate::views::shell::OpErrorSummary {
                     operation: label.clone(),
@@ -950,7 +1031,15 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 });
             }
             if !quiet {
-                state.shell.status.operation = None;
+                if state
+                    .shell
+                    .status
+                    .operation
+                    .as_ref()
+                    .is_some_and(|op| op.id == outcome.id.0)
+                {
+                    state.shell.status.operation = state.waiting_ops.values().next().cloned();
+                }
                 state.shell.status.tasks = state.visible_tasks();
             }
             let level = match outcome.status {
@@ -3253,5 +3342,105 @@ mod tests {
             assert!(perform(request).errors.is_empty());
         }
         assert!(!locked.exists() && there.join("locked.txt").exists());
+    }
+
+    #[test]
+    fn waiting_and_resuming_events_update_status_and_retry_summary() {
+        let mut state = state_with_pane();
+        let id = cajonera_core::OpId(91);
+        let src = if cfg!(windows) {
+            PathBuf::from(r"C:\src\trip.jpg")
+        } else {
+            PathBuf::from("/src/trip.jpg")
+        };
+        let dst = if cfg!(windows) {
+            PathBuf::from(r"E:\Backup")
+        } else {
+            PathBuf::from("/media/usb/Backup")
+        };
+        state.ops.insert(id.0, cajonera_core::OpKind::Copy);
+        state.op_requests.insert(
+            id.0,
+            cajonera_core::FsOpRequest {
+                sources: vec![src.clone()],
+                destination: cajonera_core::Destination::IntoDir(dst),
+                kind: cajonera_core::OpKind::Copy,
+                options: cajonera_core::OpOptions::default(),
+            },
+        );
+        assert!(apply_event(
+            &mut state,
+            UiEvent::OpWaiting(cajonera_core::OpWaiting {
+                id,
+                device: "Disco USB".into(),
+                another: false,
+            }),
+        ));
+        assert_eq!(state.waiting_ops.len(), 1);
+        assert_eq!(state.shell.status.waiting_tasks, 1);
+        let waiting = state
+            .shell
+            .status
+            .operation
+            .as_ref()
+            .and_then(|op| op.waiting.as_ref())
+            .expect("waiting status shown");
+        assert_eq!(waiting.device, "Disco USB");
+        assert!(!waiting.another);
+
+        // Requesting close while waiting shows a confirmation dialog instead of blocking forever.
+        let mut tx = rune::Tx::default();
+        assert!(matches!(
+            crate::windows::request_close(&mut state, &mut tx),
+            rune::CloseResponse::Defer
+        ));
+        let confirm = state
+            .shell
+            .overlays
+            .confirm
+            .as_ref()
+            .expect("close confirmation dialog");
+        assert_eq!(confirm.action, crate::views::shell::ConfirmCmd::CloseWindow);
+
+        // Resuming clears the waiting state.
+        assert!(apply_event(&mut state, UiEvent::OpResumed(id)));
+        assert!(state.waiting_ops.is_empty());
+        assert_eq!(state.shell.status.waiting_tasks, 0);
+        assert!(
+            state
+                .shell
+                .status
+                .operation
+                .as_ref()
+                .is_some_and(|op| op.waiting.is_none())
+        );
+
+        // Finishing early with a Disconnected error builds a retry summary.
+        apply_event(
+            &mut state,
+            UiEvent::OpFinished(cajonera_core::OpOutcome {
+                id,
+                status: OpStatus::Completed,
+                files_done: 2,
+                bytes_done: 1024,
+                errors: vec![cajonera_core::OpError::new(
+                    src.clone(),
+                    cajonera_core::FsError::Disconnected {
+                        path: src.clone(),
+                        device: "Disco USB".into(),
+                    },
+                )],
+                elapsed: Duration::from_millis(5),
+            }),
+        );
+        let summary = state
+            .shell
+            .overlays
+            .op_error_summary
+            .as_ref()
+            .expect("pending summary dialog");
+        assert_eq!(summary.errors.len(), 1);
+        assert!(summary.errors[0].message.contains("Disco USB"));
+        assert_eq!(summary.retry_requests.len(), 1);
     }
 }

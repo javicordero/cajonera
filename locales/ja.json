@@ -1401,5 +1401,14 @@
   "preview.media.mute": "ミュート",
   "preview.media.unmute": "ミュート解除",
   "preview.media.seek": "シーク",
-  "preview.media.unavailable": "この形式は再生できません"
+  "preview.media.unavailable": "この形式は再生できません",
+  "ops.waiting.device": "「{{device}}」の再接続を待っています…",
+  "ops.waiting.another": "「{{device}}」の場所に別のドライブがあります。待機中…",
+  "ops.waiting.skip_finish": "スキップして終了",
+  "ops.error.disconnected": "「{{device}}」は接続されていません",
+  "window.close_ops.title": "Cajonera を閉じますか？",
+  "window.close_ops.message": "実行中または待機中の操作があります。今閉じると、不完全なファイルを残さずにキャンセルされます。",
+  "window.close_ops.confirm": "キャンセルして閉じる",
+  "ops.waiting.hint": "再接続されると自動的に再開します。",
+  "ops.waiting.another_hint": "別のドライブには何も書き込まれません。"
 }

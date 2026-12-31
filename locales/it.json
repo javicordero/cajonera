@@ -1401,5 +1401,14 @@
   "preview.media.mute": "Disattiva audio",
   "preview.media.unmute": "Attiva audio",
   "preview.media.seek": "Posizione",
-  "preview.media.unavailable": "Riproduzione non disponibile per questo formato"
+  "preview.media.unavailable": "Riproduzione non disponibile per questo formato",
+  "ops.waiting.device": "In attesa del ritorno di “{{device}}”…",
+  "ops.waiting.another": "Un altro disco occupa il posto di “{{device}}”. In attesa…",
+  "ops.waiting.skip_finish": "Salta e termina",
+  "ops.error.disconnected": "“{{device}}” non è connesso",
+  "window.close_ops.title": "Chiudere Cajonera?",
+  "window.close_ops.message": "Ci sono operazioni in corso o in attesa. Chiudendo ora verranno annullate senza lasciare file incompleti.",
+  "window.close_ops.confirm": "Chiudi e annulla",
+  "ops.waiting.hint": "Riprenderà automaticamente non appena verrà ricollegato.",
+  "ops.waiting.another_hint": "Non verrà scritto nulla sull’altro disco."
 }

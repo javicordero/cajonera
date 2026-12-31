@@ -1,13 +1,19 @@
 //! Win32 drive and existing connection enumeration. Never opens a share.
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf, Prefix};
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, HANDLE};
 use windows::Win32::NetworkManagement::WNet::{
     NET_RESOURCE_SCOPE, NETRESOURCEW, RESOURCE_CONNECTED, RESOURCE_REMEMBERED, RESOURCETYPE_DISK,
     RESOURCEUSAGE_NONE, WNetCloseEnum, WNetEnumResourceW, WNetOpenEnumW,
 };
 use windows::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW,
+    GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW, GetVolumePathNameW, OPEN_EXISTING,
 };
+use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::{IOCTL_STORAGE_GET_HOTPLUG_INFO, STORAGE_HOTPLUG_INFO};
 use windows::Win32::System::SystemServices::FILE_READ_ONLY_VOLUME;
 use windows::core::PCWSTR;
 
@@ -141,6 +147,163 @@ pub fn local_volume_details(path: &Path) -> Option<(String, bool)> {
     ))
 }
 
+/// What tells one volume apart from another that takes its letter or mount folder.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VolumeStamp {
+    /// Serial number the filesystem was formatted with.
+    pub serial: u32,
+    pub filesystem: String,
+    /// The share behind a UNC path or a mapped letter.
+    pub remote: Option<String>,
+}
+
+/// The volume that holds a path, as it was when it was read.
+#[derive(Clone, Debug)]
+pub struct VolumeInfo {
+    /// Drive root, mount folder or share root, always ending in a separator.
+    pub root: PathBuf,
+    pub label: String,
+    pub stamp: VolumeStamp,
+    /// It can go away while the computer runs: hot-pluggable, removable or remote.
+    pub detachable: bool,
+}
+
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+fn from_wide(text: &[u16]) -> String {
+    let len = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..len])
+}
+
+/// Root of the volume that holds `path`. It resolves names only, so it works for a share
+/// that does not answer.
+pub fn volume_root(path: &Path) -> Option<PathBuf> {
+    let path = wide(path);
+    let mut root = vec![0u16; path.len().max(260) + 1];
+    // SAFETY: `path` is NUL-terminated and `root` is writable for its whole length.
+    unsafe { GetVolumePathNameW(PCWSTR(path.as_ptr()), &mut root) }.ok()?;
+    let root = from_wide(&root);
+    (!root.is_empty()).then(|| PathBuf::from(root))
+}
+
+/// The share behind `root`, when it is a UNC path or a mapped letter.
+fn remote_name(root: &Path) -> Option<String> {
+    let text = root.to_string_lossy();
+    let text = text.trim_end_matches('\\');
+    if text.starts_with(r"\\") && !text.starts_with(r"\\?\") && !text.starts_with(r"\\.\") {
+        return Some(text.to_lowercase());
+    }
+    active_connections().into_iter().find_map(|connection| {
+        connection
+            .local
+            .is_some_and(|local| local.eq_ignore_ascii_case(text))
+            .then(|| connection.remote.to_lowercase())
+    })
+}
+
+/// Read the volume mounted at `root`. It opens the volume, so it fails when it is gone and
+/// can take long on a share that does not answer: call it from a worker thread.
+pub fn volume_info(root: &Path) -> Option<VolumeInfo> {
+    let root_w = wide(root);
+    let (mut serial, mut label, mut filesystem) = (0u32, [0u16; 261], [0u16; 261]);
+    // SAFETY: the root is NUL-terminated; every output is writable.
+    unsafe {
+        GetVolumeInformationW(
+            PCWSTR(root_w.as_ptr()),
+            Some(&mut label),
+            Some(&mut serial),
+            None,
+            None,
+            Some(&mut filesystem),
+        )
+    }
+    .ok()?;
+    // SAFETY: the root is NUL-terminated.
+    let kind = unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) };
+    let remote = if kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE {
+        None
+    } else {
+        remote_name(root)
+    };
+    Some(VolumeInfo {
+        root: root.to_path_buf(),
+        label: from_wide(&label),
+        detachable: kind != DRIVE_FIXED || remote.is_some() || is_hotplug(root),
+        stamp: VolumeStamp {
+            serial,
+            filesystem: from_wide(&filesystem),
+            remote,
+        },
+    })
+}
+
+/// Whether the disk behind a drive letter can be unplugged while it runs. External disks
+/// report themselves as fixed drives, so their type is not enough.
+fn is_hotplug(root: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = root.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    let device = wide(Path::new(&format!(r"\\.\{}:", letter as char)));
+    // SAFETY: the name is NUL-terminated. No access is requested, only the device handle.
+    let Ok(handle) = (unsafe {
+        CreateFileW(
+            PCWSTR(device.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+    }) else {
+        return false;
+    };
+    let mut info = STORAGE_HOTPLUG_INFO::default();
+    let mut read = 0u32;
+    // SAFETY: `info` is writable for the size given and `handle` was just opened.
+    let asked = unsafe {
+        let asked = DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_GET_HOTPLUG_INFO,
+            None,
+            0,
+            Some((&raw mut info).cast()),
+            size_of::<STORAGE_HOTPLUG_INFO>() as u32,
+            Some(&mut read),
+            None,
+        );
+        let _ = CloseHandle(handle);
+        asked
+    };
+    asked.is_ok() && (info.MediaRemovable || info.MediaHotplug || info.DeviceHotplug)
+}
+
+/// Volume that holds Windows itself: it cannot go away while Cajonera runs.
+pub fn is_system_volume(root: &Path) -> bool {
+    let strip = |path: &Path| {
+        let text = path.to_string_lossy();
+        text.strip_prefix(r"\\?\")
+            .unwrap_or(&text)
+            .to_ascii_lowercase()
+    };
+    std::env::var_os("SystemRoot")
+        .and_then(|windows| volume_root(Path::new(&windows)))
+        .is_some_and(|system| strip(&system) == strip(root))
+}
+
+/// Answer an absent disk with an error instead of a system dialog, on this thread.
+pub fn quiet_device_errors() {
+    // SAFETY: it only changes the error mode of the calling thread.
+    unsafe {
+        let _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None);
+    }
+}
+
 struct Enumeration(HANDLE);
 impl Drop for Enumeration {
     fn drop(&mut self) {
@@ -238,6 +401,23 @@ pub fn connections() -> Vec<Connection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_volume_is_identified_and_cannot_be_unplugged() {
+        let folder = std::env::temp_dir();
+        let root = volume_root(&folder).expect("volume root");
+        let info = volume_info(&root).expect("volume information");
+        assert_eq!(volume_info(&root).unwrap().stamp, info.stamp);
+        assert!(!info.stamp.filesystem.is_empty());
+        let system = std::env::var_os("SystemRoot").unwrap();
+        assert!(is_system_volume(&volume_root(Path::new(&system)).unwrap()));
+        assert!(
+            volume_info(Path::new(
+                r"\\?\Volume{00000000-0000-0000-0000-000000000000}\"
+            ))
+            .is_none()
+        );
+    }
 
     #[test]
     fn native_drive_enumeration_keeps_local_system_drive_and_skips_remote_space() {

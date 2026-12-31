@@ -7,6 +7,15 @@ use crate::state::AppState;
 use crate::theme::{self, TYPE_MICRO, TYPE_MONO_SMALL, TYPE_SMALL};
 use rune::{El, Tx, el, row};
 
+/// An operation waiting for a disk or share to return.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub struct OpWaitingView {
+    /// Volume or share name.
+    pub device: String,
+    /// Another volume is mounted in its place.
+    pub another: bool,
+}
+
 /// A running operation, compacted for the status bar.
 #[derive(Clone, Debug, Default, Hash)]
 pub struct OpProgressView {
@@ -28,6 +37,8 @@ pub struct OpProgressView {
     pub current: Option<String>,
     /// Whether the operation can be cancelled.
     pub cancellable: bool,
+    /// Set while the operation waits for a disconnected volume or share.
+    pub waiting: Option<OpWaitingView>,
 }
 
 impl OpProgressView {
@@ -102,6 +113,8 @@ pub struct StatusView {
     pub zoom_percent: Option<u32>,
     /// Running and queued tasks.
     pub tasks: u32,
+    /// Operations currently waiting for a disconnected disk or share.
+    pub waiting_tasks: u32,
     /// Interrupted operations recovered from a previous run.
     pub recovered_tasks: u32,
     /// Items in the trash, while the trash is shown.
@@ -139,6 +152,7 @@ impl StatusView {
                 pace: Default::default(),
                 current: None,
                 cancellable: true,
+                waiting: None,
             }),
             queued: 0,
             clipboard: 2,
@@ -146,6 +160,7 @@ impl StatusView {
             read_only: false,
             zoom_percent: Some(100),
             tasks: 3,
+            waiting_tasks: 0,
             recovered_tasks: 0,
             trash_count: None,
             message: None,
@@ -296,13 +311,15 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
                 s.shell.overlays.task_center = !s.shell.overlays.task_center;
             })
             .child(super::glyph(
-                if has_recovered && m.tasks == 0 {
+                if (has_recovered && m.tasks == 0) || m.waiting_tasks > 0 {
                     &icons::WARNING
                 } else {
                     &icons::TASK
                 },
                 12.0,
-                if m.tasks > 0 {
+                if m.waiting_tasks > 0 {
+                    p.warning.ink()
+                } else if m.tasks > 0 {
                     p.accent.ink()
                 } else if has_recovered {
                     p.warning.ink()
@@ -313,7 +330,7 @@ pub fn status_bar(m: &StatusView, appearance: theme::Appearance) -> El {
             .child(txt(
                 total_tasks.to_string(),
                 TYPE_MICRO,
-                if has_recovered && m.tasks == 0 {
+                if (has_recovered && m.tasks == 0) || m.waiting_tasks > 0 {
                     p.warning.ink()
                 } else {
                     p.text_secondary.ink()
@@ -394,6 +411,70 @@ fn operation_slot(m: &StatusView, appearance: theme::Appearance) -> El {
         }
         return el().grow(1.0);
     };
+    if let Some(waiting) = &op.waiting {
+        let key = if waiting.another {
+            "ops.waiting.another"
+        } else {
+            "ops.waiting.device"
+        };
+        let label = t_args(key, &[("device", waiting.device.clone())]);
+        let id = op.id;
+        let mut slot = row()
+            .key("status/operation")
+            .grow(1.0)
+            .min_w(0.0)
+            .justify_center()
+            .gap(8.0)
+            .center_y()
+            .child(super::glyph(&icons::WARNING, 12.0, p.warning.ink()))
+            .child(
+                txt(label.clone(), TYPE_SMALL, p.text_primary.ink())
+                    .shrink()
+                    .truncate()
+                    .help(label),
+            )
+            .child(
+                row()
+                    .key("status/operation/skip-finish")
+                    .h(20.0)
+                    .px(8.0)
+                    .center()
+                    .radius(theme::RADIUS_SM)
+                    .focusable(true)
+                    .role("button")
+                    .cursor(rune::Cursor::Pointer)
+                    .label(t("ops.waiting.skip_finish"))
+                    .fill(p.surface_hover.ink())
+                    .border(1.0, p.border_subtle.ink())
+                    .hover_fill(p.surface_active.ink())
+                    .press_fill(p.surface_active.ink())
+                    .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                    .on_press(move |s: &mut AppState, _: &mut Tx| s.finish_waiting_operation(id))
+                    .child(txt(
+                        t("ops.waiting.skip_finish"),
+                        TYPE_MICRO,
+                        p.text_primary.ink(),
+                    )),
+            );
+        if op.cancellable {
+            slot = slot.child(
+                row()
+                    .key("status/operation/cancel")
+                    .size(16.0, 16.0)
+                    .center()
+                    .radius(theme::RADIUS_XS)
+                    .focusable(true)
+                    .role("button")
+                    .label(t("ops.progress.cancel"))
+                    .hover_fill(p.surface_active.ink())
+                    .press_fill(p.surface_hover.ink())
+                    .focus_ring(2.0, 1.0, p.focus_ring.ink())
+                    .on_press(move |s: &mut AppState, _: &mut Tx| s.cancel_operation(id))
+                    .child(super::glyph(&icons::CLOSE, 10.0, p.text_muted.ink())),
+            );
+        }
+        return slot;
+    }
     let mut name = txt(op.operation.clone(), TYPE_SMALL, p.text_primary.ink()).truncate();
     if let Some(current) = &op.current {
         name = name.help(t_args("ops.progress.current", &[("name", current.clone())]));

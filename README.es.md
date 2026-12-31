@@ -113,6 +113,9 @@ Los gráficos son una selección de las pruebas. [Método y detalle](docs/perfor
     <td width="50%" valign="top"><img src="docs/assets/features/space-es.webp" width="100%" alt="Liberar espacio encuentra dos copias de la misma foto y elige una"><br><b>Liberar espacio</b><br>Limpia cachés seguras, revisa lo que más pesa y encuentra duplicados. Siempre queda una copia.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw-es.webp" width="100%" alt="Un boceto arrugado en una bola de papel que toca el aro y entra en la papelera"><br><b>Lanzar a la papelera</b><br>Arruga el archivo y encesta. Una gran pamplina.</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait-es.webp" width="100%" alt="Una copia se detiene cuando se desconecta Disco USB, espera en el Centro de tareas y la barra de estado, y sigue sola hasta terminar cuando vuelve"><br><b>Copias que esperan</b><br>Si un disco o recurso de red se desconecta a media copia, la operación se detiene sin fallar archivo tras archivo y sigue sola en cuanto vuelve el mismo disco.</td>
+  </tr>
 </table>
 
 ## A tu gusto

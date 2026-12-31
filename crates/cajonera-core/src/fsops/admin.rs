@@ -327,6 +327,7 @@ impl AdminErrorKind {
             FsError::NoSpace => Self::NoSpace,
             FsError::Busy { .. } => Self::Busy,
             FsError::NameTooLong { .. } => Self::NameTooLong,
+            FsError::Disconnected { .. } => Self::Other,
             FsError::Io { source, .. } => Self::from_io_error(source),
         }
     }
@@ -672,7 +673,7 @@ fn failed_steps(
     outcome: &OpOutcome,
     wanted: impl Fn(&FsError) -> bool,
 ) -> Vec<FailedStep> {
-    let mut steps = Vec::new();
+    let mut steps: Vec<FailedStep> = Vec::new();
     let mut seen = HashSet::new();
     for error in outcome.errors.iter().filter(|error| wanted(&error.error)) {
         let Some(step) = &error.step else {
@@ -767,6 +768,11 @@ pub fn build_normal_retry(original: &FsOpRequest, outcome: &OpOutcome) -> Vec<Fs
             }
             let mut requests: Vec<FsOpRequest> = Vec::new();
             for step in failed_steps(original, outcome, |_| true) {
+                // What a duplicate made is already named: filling it is a plain copy.
+                let kind = match (original.kind, step.action) {
+                    (OpKind::Duplicate, StepAction::Fill) => OpKind::Copy,
+                    (kind, _) => kind,
+                };
                 let conflict = match step.action {
                     StepAction::Create | StepAction::RemoveSource => original.options.conflict,
                     StepAction::Replace => ConflictPolicy::Overwrite,
@@ -783,7 +789,8 @@ pub fn build_normal_retry(original: &FsOpRequest, outcome: &OpOutcome) -> Vec<Fs
                     .map(Path::to_path_buf);
                 if let Some(folder) = &folder
                     && let Some(request) = requests.iter_mut().find(|request| {
-                        request.options.conflict == conflict
+                        request.kind == kind
+                            && request.options.conflict == conflict
                             && request.options.finish_move == finish_move
                             && matches!(&request.destination, Destination::IntoDir(dir) if dir == folder)
                     })
@@ -800,7 +807,7 @@ pub fn build_normal_retry(original: &FsOpRequest, outcome: &OpOutcome) -> Vec<Fs
                         Some(folder) => Destination::IntoDir(folder),
                         None => Destination::Replace(step.target),
                     },
-                    kind: original.kind,
+                    kind,
                     options: OpOptions {
                         conflict,
                         finish_move,

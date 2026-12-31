@@ -113,6 +113,9 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="공간 확보가 같은 사진의 사본 두 개를 찾아 하나를 선택하는 모습"><br><b>공간 확보</b><br>안전한 캐시를 지우고, 가장 큰 파일을 검토하고, 중복 파일을 찾으세요. 사본 하나는 항상 남습니다.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="구겨서 종이 공이 된 스케치가 링을 맞고 휴지통에 들어가는 모습"><br><b>휴지통에 던지기</b><br>파일을 구겨서 골인시키세요. 쓸데없지만 멋집니다.</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="USB Drive 연결이 끊기면 복사가 일시 중지되고 작업 센터와 상태 표시줄에서 대기하다가 다시 연결되면 자동으로 재개되어 완료되는 모습"><br><b>기다려 주는 복사</b><br>복사 중 드라이브나 네트워크 공유가 끊어져도 파일마다 실패하지 않고 멈추었다가 같은 드라이브가 돌아오면 자동으로 이어서 진행합니다.</td>
+  </tr>
 </table>
 
 ## 사용자 지정
