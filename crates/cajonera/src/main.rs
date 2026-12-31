@@ -36,6 +36,11 @@ mod views;
 mod windows;
 
 fn main() {
+    // First: the listener for Win+E stays for the whole session and needs nothing else.
+    #[cfg(windows)]
+    if let Some(code) = cajonera_core::desktop::win_e::entry() {
+        std::process::exit(code);
+    }
     cajonera_core::platform::configure_process_heap();
     #[cfg(target_os = "linux")]
     if let Some(code) = admin_helper_entry() {
@@ -48,6 +53,16 @@ fn main() {
     if let Some(code) = preview_worker::entry() {
         std::process::exit(code);
     }
+    // Windows cannot replace the program while the listener runs from it.
+    #[cfg(windows)]
+    rune_updater::on_replace(
+        || {
+            let _ = cajonera_core::desktop::win_e::stop();
+        },
+        || {
+            let _ = cajonera_core::desktop::win_e::resume();
+        },
+    );
     if rune_updater::entry("cajonera", env!("CARGO_PKG_VERSION")) {
         return;
     }
@@ -284,6 +299,12 @@ fn explorer_app(primary: bool) -> rune::App<state::AppState> {
         if primary {
             let updates = updates.clone();
             rune_updater::start(move || updates.update(|_, _| {}));
+            #[cfg(windows)]
+            let _ = std::thread::Builder::new().name("win-e".into()).spawn(|| {
+                if let Err(error) = cajonera_core::desktop::win_e::refresh() {
+                    tracing::warn!("Win+E does not open Cajonera: {error}");
+                }
+            });
         }
         let app_for_throw = handle.clone();
         handle.update(move |state, tx| {

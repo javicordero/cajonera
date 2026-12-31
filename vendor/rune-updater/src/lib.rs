@@ -145,6 +145,16 @@ fn configuration(app: &'static str, version: &str) -> Option<Config> {
     None
 }
 
+type Resident = (fn(), fn());
+static ON_REPLACE: OnceLock<Resident> = OnceLock::new();
+
+/// For an application that keeps a process running from its own program file: `pause` closes it
+/// before the file is replaced and `resume` starts it again, also when the update fails.
+/// Call before [`entry`].
+pub fn on_replace(pause: fn(), resume: fn()) {
+    let _ = ON_REPLACE.set((pause, resume));
+}
+
 /// Call before parsing application arguments. Returns true for helper/CLI runs.
 pub fn entry(app: &'static str, version: &str) -> bool {
     let arg = env::args_os().nth(1);

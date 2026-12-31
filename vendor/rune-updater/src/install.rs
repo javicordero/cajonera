@@ -41,10 +41,13 @@ pub(crate) fn apply(c: &Config, restart: bool) -> Result<()> {
             .write(true)
             .open(&previous)?
             .sync_all()?;
+        let mut paused = Paused::new();
         fs::rename(next, &c.exe)?;
         instances.unlock()?;
         if restart && let Err(error) = boot(c) {
+            paused = paused.again();
             fs::rename(&previous, &c.exe)?;
+            drop(paused);
             let _ = fs::remove_file(c.file("manifest"));
             Command::new(&c.exe).spawn()?;
             return Err(error);
@@ -55,6 +58,33 @@ pub(crate) fn apply(c: &Config, restart: bool) -> Result<()> {
     let _ = fs::remove_file(c.file("manifest"));
     Ok(())
 }
+/// Keeps the resident process of the application closed until it goes.
+#[cfg(not(target_os = "macos"))]
+struct Paused;
+
+#[cfg(not(target_os = "macos"))]
+impl Paused {
+    fn new() -> Self {
+        Self.again()
+    }
+    /// The new version may have started it.
+    fn again(self) -> Self {
+        if let Some((pause, _)) = crate::ON_REPLACE.get() {
+            pause();
+        }
+        self
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Drop for Paused {
+    fn drop(&mut self) {
+        if let Some((_, resume)) = crate::ON_REPLACE.get() {
+            resume();
+        }
+    }
+}
+
 pub(crate) fn boot(c: &Config) -> Result<()> {
     let marker = c.file("booted");
     let _ = fs::remove_file(&marker);
