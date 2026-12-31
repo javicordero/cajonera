@@ -103,6 +103,9 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 開啟 Microsoft Defender
     <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="在預覽中選取並複製筆記裡的一句話，然後放大一張相片並拖曳瀏覽"><br><b>不必開啟檔案，就能複製文字、放大相片並拖曳瀏覽</b><br>按 <code>空白鍵</code>，選取需要的內容並複製。看相片時，用 <code>Ctrl</code> + 滾輪放大，拖曳即可移動。</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-code.webp" width="100%" alt="快速預覽依序顯示帶語法著色與行號的 Rust 程式碼、固定表頭並可切換純文字的 CSV 表格、可摺疊的 JSON 樹狀結構與無效 JSON 的錯誤提示"><br><b>在預覽中直接查看程式碼、CSV 表格、JSON 樹並播放影音</b><br>程式碼附帶語法著色與行號，CSV 與 TSV 以表格瀏覽，JSON 以可摺疊樹狀呈現並標示錯誤，亦可在快速預覽中播放音訊與視訊。</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="相片檢視中的全景、直式和正方形圖片，依月份捲動瀏覽"><br><b>相片檢視</b><br>每張圖片完整顯示、不裁切，還能用時間軸跳到任何月份。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="圖示放大，顯示 PDF 封面、試算表、相片、影片畫面和書籍封面"><br><b>一眼認出每個檔案</b><br>直接看到裡面的頁面、封面或畫面，或顯示類型圖示。<code>Ctrl</code> + 滾輪調整大小。</td>
   </tr>

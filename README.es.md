@@ -103,6 +103,9 @@ Los gráficos son una selección de las pruebas. [Método y detalle](docs/perfor
     <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy-es.webp" width="100%" alt="Una frase de una nota seleccionada y copiada en la vista rápida, y después una foto que se amplía y se arrastra para recorrerla"><br><b>Copia texto, haz zoom y muévete por las fotos, sin abrir nada</b><br>Pulsa <code>Espacio</code>, selecciona lo que necesites y cópialo. En las fotos, acércate con <code>Ctrl</code> + rueda y arrastra para moverte.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-code-es.webp" width="100%" alt="Vista rápida mostrando código Rust con colores y números de línea, una tabla CSV con cabecera fija y cambio a texto plano, un árbol JSON plegable y un aviso de error en un JSON inválido"><br><b>Código, tablas CSV, árboles JSON y audio o vídeo en la vista previa</b><br>Lee código con colores y números de línea, recorre CSV y TSV como tabla, explora JSON en árbol con aviso de errores y reproduce audio o vídeo en la vista rápida.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos-es.webp" width="100%" alt="La vista Fotos con imágenes panorámicas, verticales y cuadradas, bajando por los meses"><br><b>Vista Fotos</b><br>Cada foto entera, sin recortar, con una línea de tiempo para saltar a cualquier mes.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews-es.webp" width="100%" alt="Iconos que crecen y enseñan la portada de un PDF, una hoja de cálculo, una foto, un vídeo y un libro"><br><b>Reconoce cada archivo de un vistazo</b><br>La página, la portada o el fotograma que guarda, o un icono de su tipo. <code>Ctrl</code> + rueda cambia el tamaño.</td>
   </tr>

@@ -103,6 +103,9 @@ I grafici sono una selezione dei test. [Metodo e dettagli](docs/performance.md).
     <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="Una frase selezionata e copiata da una nota nell’anteprima, poi una foto ingrandita e trascinata per esplorarla"><br><b>Copia testo, ingrandisci le foto e spostati al loro interno, senza aprire nulla</b><br>Premi <code>Spazio</code>, seleziona ciò che ti serve e copialo. Nelle foto, ingrandisci con <code>Ctrl</code> + rotellina e trascina per spostarti.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-code.webp" width="100%" alt="Anteprima rapida con codice Rust colorato e numeri di riga, una tabella CSV con intestazione fissa e passaggio al testo semplice, un albero JSON comprimibile e un avviso di errore per un JSON non valido"><br><b>Codice, tabelle CSV, alberi JSON e audio o video direttamente nell’anteprima</b><br>Leggi il codice con colori di sintassi e numeri di riga, sfoglia CSV e TSV come tabelle, esplora il JSON ad albero con segnalazione degli errori e riproduci audio o video nell’anteprima rapida.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="La vista Foto con immagini panoramiche, verticali e quadrate, scorrendo tra i mesi"><br><b>Vista Foto</b><br>Ogni immagine intera, senza ritagli, con una cronologia per saltare a qualsiasi mese.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="Icone che si ingrandiscono e mostrano la copertina di un PDF, un foglio di calcolo, una foto, un fotogramma di un video e la copertina di un libro"><br><b>Riconosci ogni file a colpo d’occhio</b><br>La pagina, la copertina o il fotogramma che contiene, oppure un’icona per il suo tipo. <code>Ctrl</code> + rotella cambia la dimensione.</td>
   </tr>

@@ -103,6 +103,9 @@ The charts are a selection of the tests. [Method and detail](docs/performance.md
     <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="A phrase selected and copied from a note in the preview, then a photo enlarged and dragged to move around it"><br><b>Copy text, zoom in and move around photos, without opening anything</b><br>Press <code>Space</code>, select what you need and copy it. In photos, zoom in with <code>Ctrl</code> + wheel and drag to move around.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-code.webp" width="100%" alt="Quick preview showing Rust code with syntax colors and line numbers, a CSV table with sticky header and plain-text toggle, a collapsible JSON tree and an invalid JSON error banner"><br><b>Code, CSV tables, JSON trees and media right in the preview</b><br>Preview code with syntax colors and line numbers, browse CSV and TSV as tables, explore JSON as a tree with error markers and play audio or video in Quick Look.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="The Photos view with panoramic, vertical and square pictures, scrolling through the months"><br><b>Photos view</b><br>Every picture uncropped, with a timeline to jump to any month.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="Icons growing to show the cover of a PDF, a spreadsheet, a photo, a video frame and a book cover"><br><b>Know each file at a glance</b><br>The page, cover or frame it holds, or an icon for its type. <code>Ctrl</code> + wheel changes the size.</td>
   </tr>

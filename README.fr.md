@@ -103,6 +103,9 @@ Les graphiques sont une sélection des tests. [Méthode et détails](docs/perfor
     <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="Une phrase sélectionnée et copiée depuis une note dans l’aperçu, puis une photo agrandie que l’on fait glisser pour s’y déplacer"><br><b>Copiez du texte, zoomez et déplacez-vous dans les photos, sans rien ouvrir</b><br>Appuyez sur <code>Espace</code>, sélectionnez ce qu’il vous faut et copiez-le. Dans les photos, zoomez avec <code>Ctrl</code> + molette et faites glisser pour vous déplacer.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-code.webp" width="100%" alt="Aperçu rapide affichant du code Rust coloré avec numéros de ligne, un tableau CSV avec en-tête fixe et bascule texte brut, un arbre JSON repliable et un bandeau d’erreur sur un JSON invalide"><br><b>Code, tableaux CSV, arbres JSON et audio ou vidéo dans l’aperçu</b><br>Lisez le code avec coloration et numéros de ligne, parcourez les CSV et TSV en tableau, explorez le JSON en arbre avec repérage des erreurs et lisez l’audio ou la vidéo dans l’aperçu rapide.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="La vue Photos avec des images panoramiques, verticales et carrées, en faisant défiler les mois"><br><b>Vue Photos</b><br>Chaque image en entier, sans recadrage, avec une chronologie pour aller à n’importe quel mois.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="Des icônes qui grandissent pour montrer la couverture d’un PDF, une feuille de calcul, une photo, une image de vidéo et une couverture de livre"><br><b>Reconnaissez chaque fichier d’un coup d’œil</b><br>La page, la couverture ou l’image qu’il contient, ou une icône de son type. <code>Ctrl</code> + molette change la taille.</td>
   </tr>

@@ -103,6 +103,9 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 활성
     <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-copy.webp" width="100%" alt="미리 보기에서 메모의 한 구절을 선택해 복사한 다음, 사진을 확대하고 끌어서 둘러보는 모습"><br><b>파일을 열지 않고 텍스트 복사, 사진 확대와 이동까지</b><br><code>스페이스</code> 키를 누르고 필요한 부분을 선택해 복사하세요. 사진은 <code>Ctrl</code> + 휠로 확대하고 끌어서 이동합니다.</td>
   </tr>
   <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/quick-look-code.webp" width="100%" alt="구문 강조와 줄 번호가 있는 Rust 코드, 고정 헤더와 일반 텍스트 전환이 있는 CSV 표, 접고 펼칠 수 있는 JSON 트리, 잘못된 JSON 오류 배너를 빠른 미리 보기로 보여 주는 모습"><br><b>코드, CSV 표, JSON 트리와 오디오·비디오까지 미리 보기에서 바로</b><br>구문 강조와 줄 번호로 코드를 읽고, CSV·TSV를 표로 탐색하며, JSON을 오류 위치와 함께 트리로 보고 빠른 미리 보기에서 오디오와 비디오를 재생할 수 있습니다.</td>
+  </tr>
+  <tr>
     <td width="50%" valign="top"><img src="docs/assets/features/photos.webp" width="100%" alt="파노라마, 세로, 정사각형 이미지가 있는 사진 보기를 월별로 스크롤하는 모습"><br><b>사진 보기</b><br>모든 이미지를 자르지 않고 보여 주며, 타임라인으로 원하는 달로 이동합니다.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/previews.webp" width="100%" alt="아이콘이 커지며 PDF 표지, 스프레드시트, 사진, 동영상 프레임, 책 표지를 보여 주는 모습"><br><b>한눈에 알아보는 파일</b><br>파일에 담긴 페이지, 표지, 프레임 또는 유형 아이콘을 보여 줍니다. <code>Ctrl</code> + 휠로 크기를 바꿉니다.</td>
   </tr>
