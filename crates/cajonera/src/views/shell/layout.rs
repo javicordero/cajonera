@@ -241,9 +241,13 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
                         .shadow(8.0, 24.0, p.shadow.ink().alpha(0.2))
                         .role("dialog")
                         .label(t("preview.title"))
-                        .modal(true, |s: &mut AppState| s.quick_preview = None)
+                        .modal(true, |s: &mut AppState| {
+                            s.quick_preview = None;
+                            s.quick_media = None;
+                        })
                         .on_escape(|s: &mut AppState, tx: &mut Tx| {
                             s.quick_preview = None;
+                            s.quick_media = None;
                             super::keys::focus_file_view(s, tx);
                         })
                         .on_key(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
@@ -2043,18 +2047,21 @@ fn handle_quick_preview_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> boo
     }
     if matches!(&ev.key, Key::Text(text) if text == " ") && !ev.mods.shift {
         s.quick_preview = None;
+        s.quick_media = None;
         super::keys::focus_file_view(s, tx);
         return true;
     }
     match ev.key {
         Key::Escape => {
             s.quick_preview = None;
+            s.quick_media = None;
             super::keys::focus_file_view(s, tx);
             true
         }
         Key::Enter => {
             if let Some(path) = s.selected_entry().map(|e| e.path()) {
                 s.quick_preview = None;
+                s.quick_media = None;
                 FilesHost::open_path(s, &path, tx);
                 return true;
             }
@@ -2062,7 +2069,7 @@ fn handle_quick_preview_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> boo
         }
         Key::Left | Key::Up => step_quick_preview(s, -1, tx),
         Key::Right | Key::Down => step_quick_preview(s, 1, tx),
-        _ => false,
+        _ => super::media_preview::handle_key(s, ev),
     }
 }
 
@@ -2163,6 +2170,7 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
             .on_press(move |s: &mut AppState, tx: &mut Tx| {
                 if quick {
                     s.quick_preview = None;
+                    s.quick_media = None;
                     super::keys::focus_file_view(s, tx);
                 } else {
                     s.shell.inspector_open = false;
@@ -2213,7 +2221,9 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
             ))
     };
     let is_rich = cajonera_core::preview::RichPreviewKind::of(&entry.path()).is_some();
-    if !is_rich && let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
+    if quick && let Some(media_el) = super::media_preview::view(s, entry, appearance) {
+        panel = panel.child(media_el);
+    } else if !is_rich && let Some(files::Thumbnail(pixels)) = s.thumbnail(entry) {
         let image = el().pixels_fit(&pixels, rune::SurfaceFit::Fit);
         let look = quick.then(|| QuickLook::of(s));
         panel = panel.child(

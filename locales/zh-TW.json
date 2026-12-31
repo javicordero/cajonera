@@ -1395,5 +1395,11 @@
   "settings.renderer": "算繪器（重啟生效）",
   "settings.renderer.auto": "自動",
   "settings.renderer.gpu": "GPU",
-  "settings.renderer.cpu": "CPU（低記憶體）"
+  "settings.renderer.cpu": "CPU（低記憶體）",
+  "preview.media.play": "播放",
+  "preview.media.pause": "暫停",
+  "preview.media.mute": "靜音",
+  "preview.media.unmute": "取消靜音",
+  "preview.media.seek": "進度",
+  "preview.media.unavailable": "無法播放此格式"
 }

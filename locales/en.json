@@ -1395,5 +1395,11 @@
   "settings.renderer": "Renderer (restart)",
   "settings.renderer.auto": "Automatic",
   "settings.renderer.gpu": "GPU",
-  "settings.renderer.cpu": "CPU (low memory)"
+  "settings.renderer.cpu": "CPU (low memory)",
+  "preview.media.play": "Play",
+  "preview.media.pause": "Pause",
+  "preview.media.mute": "Mute",
+  "preview.media.unmute": "Unmute",
+  "preview.media.seek": "Seek",
+  "preview.media.unavailable": "Playback is not available for this format"
 }

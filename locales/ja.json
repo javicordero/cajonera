@@ -1395,5 +1395,11 @@
   "settings.renderer": "レンダラー（再起動で反映）",
   "settings.renderer.auto": "自動",
   "settings.renderer.gpu": "GPU",
-  "settings.renderer.cpu": "CPU（省メモリ）"
+  "settings.renderer.cpu": "CPU（省メモリ）",
+  "preview.media.play": "再生",
+  "preview.media.pause": "一時停止",
+  "preview.media.mute": "ミュート",
+  "preview.media.unmute": "ミュート解除",
+  "preview.media.seek": "シーク",
+  "preview.media.unavailable": "この形式は再生できません"
 }
