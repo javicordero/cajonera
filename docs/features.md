@@ -737,7 +737,22 @@ System packages install `packaging/linux/org.cajonera.fileops.policy` under `/us
 ### 4.17 Copy paths
 
 - `Ctrl+Shift+C`: absolute paths of the selection, one per line; if nothing is selected, the current directory path. Paths are copied as plain text, not URIs.
-- Context menu variant "Copy as file URI" is later.
+- **Copy Path As…**, next to Copy Path in the context menu, opens a list of other formats. It acts on the selection, or on the current folder when nothing is selected, one item per line. It is also in the menu of a Home item and of a breadcrumb. Each row shows what it copies for the first item, and how many more follow. The same rows are found by the search of the context menu (§4.21) and by the command palette (§1.9), as "Copy Path As › File URI".
+
+| Format | Result |
+|---|---|
+| Name Only | `my notes.txt` |
+| Name Without Extension | `my notes`. Only the last extension goes, and folders keep their dots. |
+| Quoted for the Terminal | One argument for the shell. Linux and macOS: single quotes (`'it'\''s'`). Windows: double quotes, which PowerShell and the Command Prompt both take; a path with `$`, a backtick or typographic double quotes gets single quotes, which only PowerShell takes. |
+| Relative to "folder" | `../Projects/plan.md`, with `\` on Windows. The row names the folder. |
+| File URI | `file:///home/ana/my%20notes.txt`, percent-encoded. A share is `file://server/share/…`. |
+| Network Path (UNC) | Windows, on a drive letter mapped to a share: `\\server\share\…`. |
+| WSL Path | Windows: `C:\Users` is `/mnt/c/Users`, and `\\wsl.localhost\Distro\home` is `/home`. |
+
+- **What a relative path starts from:** the folder of another pane on screen, the next one after the active pane first. With no other pane, or when that would only repeat the name or it is on another drive, it starts from the home folder, for what is in a folder inside it. Otherwise the format is not offered. The path is worked out from the text: symbolic links are not followed.
+- **Only the formats that apply to every item are listed.** Inside an archive those are the names. A name that is not valid text (Linux) only has a URI. The WSL path of a drive needs a distribution installed and a fixed local disk, because WSL does not mount the others by itself; it assumes the default `/mnt`.
+- Nothing is read from disk or asked to a server: the share behind a drive letter is the one the volume list already found in its own worker.
+- The Command Prompt has no way to protect `%NAME%` in a path when that variable exists.
 
 ### 4.18 Throw to Trash (desktop overlay)
 
@@ -814,6 +829,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - The best match is selected and `Enter` runs it. Disabled matches are listed after the ones that can run and are never selected. **Delete Permanently** is always the last match, is selected only when nothing else can run, and still asks for confirmation.
 - With no match the menu says so. `Escape` clears the text; with no text it closes the menu.
 - **Open With applications** (Linux) are searched too and shown as "Open With › Application", after an entry of the menu that matches as well. They never take the selection when they arrive. The list starts loading with the first letter typed, so opening the menu never waits for it. On Windows the system shows its own dialog, so there is no list to search. KDE Connect devices are not searched.
+- **Copy Path As…** formats (§4.17) are searched too, as "Copy Path As › Format". What one copies is in its tooltip: next to the name there is no room for it.
 - **Pinned entries:** the star at the end of a row, or `Ctrl+P` on the selected one, pins it to the top of the menu or unpins it. `Alt+↑/↓` moves it among the pinned ones. An entry is pinned only where it applies: when the selection does not allow it, it stays in its usual place, disabled. No entry appears twice. The order is saved in `context-menu.pinned` (§10).
 - The menu keeps its place and width while the list changes. When it opens above the pointer, short lists leave the space next to the pointer empty.
 - A menu opened with the pointer selects nothing until a key moves; one opened with the keyboard selects its first entry.

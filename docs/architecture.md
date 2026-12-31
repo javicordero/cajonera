@@ -60,6 +60,7 @@ cajonera/                                  # repo root (workspace)
 │   │       ├── fsops/                     # copy, move_op, trash, delete, rename, create, conflict, progress, pace, journal, validate, tests
 │   │       ├── in_use/                    # windows, linux (which programs keep an entry open)
 │   │       ├── nav/                       # history, path
+│   │       ├── path_format.rs             # a path as a name, quoted, relative, URI, UNC or WSL path
 │   │       ├── session/                   # workspace, snapshot, restore, store
 │   │       ├── search/                    # filter, matcher, walk (+ tests)
 │   │       ├── thumb/                     # queue, decode, key, cache, service

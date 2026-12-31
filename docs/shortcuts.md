@@ -152,6 +152,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Redo | `Ctrl+Shift+Z` | — | `Ctrl+R` | v1 | |
 | Undo History | `Ctrl+Alt+Z` | toolbar overflow menu | — | v1 | Lists what undo and redo would do. |
 | Copy paths | `Ctrl+Shift+C` | context menu | `Y` | v1 | Newline-separated absolute paths; current folder when empty. |
+| Copy path as… | — | context menu, command palette | — | v1 | Name, quoted, relative, URI, network or WSL path (`docs/features.md` §4.17). |
 | View: Details | `Ctrl+Shift+1` | toolbar | — | v1 | |
 | View: List | `Ctrl+Shift+2` | toolbar | — | v1 | |
 | View: Icons | `Ctrl+Shift+3` | toolbar | — | v1 | |
