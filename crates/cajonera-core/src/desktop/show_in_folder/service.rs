@@ -74,7 +74,7 @@ async fn serve(
         .at(OBJECT, FileManager { program, calls })
         .await?;
     match connection
-        .request_name_with_flags(NAME, zbus::fdo::RequestNameFlags::DO_NOT_QUEUE.into())
+        .request_name_with_flags(NAME, zbus::fdo::RequestNameFlags::DO_NOT_QUEUE)
         .await
     {
         Err(zbus::Error::NameTaken) => return Ok(()),
@@ -483,10 +483,7 @@ mod tests {
             let other = bus.connect().await;
             // Even an owner that would let itself be replaced.
             other
-                .request_name_with_flags(
-                    NAME,
-                    zbus::fdo::RequestNameFlags::ALLOW_REPLACEMENT.into(),
-                )
+                .request_name_with_flags(NAME, zbus::fdo::RequestNameFlags::ALLOW_REPLACEMENT)
                 .await
                 .unwrap();
             let connection = bus.connect().await;
