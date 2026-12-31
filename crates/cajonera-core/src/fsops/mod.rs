@@ -16,6 +16,8 @@
 //! - symlinks are leaves unless `follow_symlinks` is set; directories keep a visited
 //!   `(dev, ino)` set to break loops;
 //! - per-file errors are aggregated, fatal errors (`ENOSPC`, destination vanished) abort;
+//! - a copy or a move whose disk or share goes away waits for that same one, when the
+//!   context supplies [`Devices`], and repeats only the step that failed (see [`wait`]);
 //! - cancellation is cooperative: between entries and inside every 64 KiB copy chunk.
 
 pub mod admin;
@@ -38,6 +40,9 @@ mod trash;
 #[cfg(target_os = "linux")]
 mod unix_fast;
 mod validate;
+mod wait;
+#[cfg(test)]
+mod wait_tests;
 #[cfg(windows)]
 mod win_fast;
 
@@ -69,6 +74,24 @@ pub use journal::{Journal, JournalRecord, JournalRecovery, PendingRename, Recove
 pub use progress::{ProgressReporter, ProgressSink};
 pub use trash::TrashError;
 pub use validate::{canonicalize_lenient, validate};
+pub use wait::{Devices, Touch, WaitEnd};
+pub(crate) use wait::{untouched, uses, waits};
+
+#[cfg(windows)]
+pub(crate) use cajonera_winshare::fast_fs::Publish;
+
+/// How a finished copy takes its final name.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Publish {
+    /// Write under the final name from the start: only for a disk that cannot go away.
+    Direct,
+    /// Write under a temporary name and rename the complete file.
+    Rename,
+    /// The same, with the contents on the disk before the rename, so a final name always
+    /// means a whole file even when the disk is unplugged.
+    Durable,
+}
 
 /// Typed errors raised while validating or starting an operation.
 #[derive(Debug, thiserror::Error)]
@@ -164,6 +187,9 @@ pub struct OpContext<'a> {
     pub journal: Option<&'a mut Journal>,
     /// Where trashed entries go. `None` uses the desktop's Trash.
     pub bin: Option<&'a mut dyn TrashBin>,
+    /// How a copy or a move waits for a disk that goes away. Without it, a lost device is
+    /// one more error.
+    pub devices: Option<&'a mut dyn Devices>,
     /// What the operation really changed; filled by [`run`] for the undo history.
     pub changes: ChangeLog,
     /// Running as root on behalf of a user: a copy never gives root the special mode bits
@@ -180,7 +206,14 @@ pub struct OpContext<'a> {
     /// Test-only: simulate a post-copy SHA-256 hash mismatch.
     #[cfg(test)]
     pub fail_hash_verify: bool,
+    /// Test-only: called at every step that touches a device, to take it away there.
+    #[cfg(test)]
+    pub fault: Option<&'a mut Fault<'a>>,
 }
+
+/// Decides whether a step of a test finds its device.
+#[cfg(test)]
+pub type Fault<'a> = dyn FnMut(Touch, &Path) -> io::Result<()> + 'a;
 
 impl<'a> OpContext<'a> {
     pub fn new(
@@ -196,6 +229,7 @@ impl<'a> OpContext<'a> {
             progress,
             journal: None,
             bin: None,
+            devices: None,
             changes: ChangeLog::default(),
             privileged: false,
             progress_interval: Duration::from_millis(100),
@@ -205,6 +239,8 @@ impl<'a> OpContext<'a> {
             fail_verify: false,
             #[cfg(test)]
             fail_hash_verify: false,
+            #[cfg(test)]
+            fault: None,
         }
     }
 
@@ -215,6 +251,11 @@ impl<'a> OpContext<'a> {
 
     pub fn with_bin(mut self, bin: &'a mut dyn TrashBin) -> Self {
         self.bin = Some(bin);
+        self
+    }
+
+    pub fn with_devices(mut self, devices: &'a mut dyn Devices) -> Self {
+        self.devices = Some(devices);
         self
     }
 }
@@ -301,6 +342,7 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
 
     let mut system = SystemTrash::default();
     let mut bin = ctx.bin.take();
+    let mut devices = ctx.devices.take().filter(|_| waits(kind));
     let mut job = Job::new(
         ctx,
         plan.options,
@@ -309,6 +351,11 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
             None => &mut system,
         },
     );
+    job.devices = match &mut devices {
+        Some(devices) => Some(&mut **devices),
+        None => None,
+    };
+    job.note_places(&plan);
 
     if matches!(kind, OpKind::Copy | OpKind::Duplicate | OpKind::Move) {
         job.progress = job.progress.measuring(plan.options.verify_after_copy);
@@ -373,6 +420,7 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
         match kind {
             OpKind::Copy => job.copy_pairs(&plan.pairs),
             OpKind::Duplicate => job.duplicate_pairs(&plan.pairs),
+            OpKind::Move if plan.options.finish_move => job.finish_moves(&plan.pairs),
             OpKind::Move => job.move_pairs(&plan.pairs),
             OpKind::Trash => job.trash_pairs(&plan.pairs),
             OpKind::Delete => job.delete_pairs(&plan.pairs),
@@ -383,6 +431,7 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
         }
     }
 
+    job.discard_leftovers();
     job.progress.phase = OpPhase::Finalizing;
     job.emit(true);
     job.progress.phase = OpPhase::Done;
@@ -391,6 +440,8 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     let status = match job.stopped {
         Some(Stop::Cancelled) => OpStatus::Cancelled,
         Some(Stop::Failed) => OpStatus::Failed,
+        // The rest is reported as pending, which is how a retry finds it.
+        Some(Stop::Skipped) => OpStatus::Completed,
         None if job.cancel.is_cancelled() => OpStatus::Cancelled,
         None => OpStatus::Completed,
     };
@@ -421,6 +472,8 @@ const MAX_RECORDED_ERRORS: usize = 10_000;
 pub(crate) enum Stop {
     Cancelled,
     Failed,
+    /// The user chose to finish instead of waiting for a device.
+    Skipped,
 }
 
 /// Internal control flow: recoverable IO error, cancellation, or a fatal IO error.
@@ -428,6 +481,8 @@ pub(crate) enum FlowError {
     Io(FsError),
     Cancel,
     Fatal(FsError),
+    /// The user chose to finish instead of waiting for the device of this step.
+    Skip(FsError),
 }
 
 /// What the conflict step decided for one destination path.
@@ -465,6 +520,10 @@ pub(crate) struct Job<'a> {
     /// Copy chunk buffer reused across files so a many-small-files job does not allocate
     /// 64 KiB per file.
     pub buffer: Vec<u8>,
+    pub devices: Option<&'a mut dyn Devices>,
+    pub wait: wait::WaitState,
+    #[cfg(test)]
+    pub fault: Option<&'a mut Fault<'a>>,
     #[cfg(test)]
     pub force_cross_device: bool,
     #[cfg(test)]
@@ -499,6 +558,13 @@ impl<'a> Job<'a> {
             privileged: ctx.privileged,
             keep_owner: false,
             buffer: Vec::new(),
+            devices: None,
+            wait: wait::WaitState::default(),
+            #[cfg(test)]
+            fault: match &mut ctx.fault {
+                Some(fault) => Some(&mut **fault),
+                None => None,
+            },
             #[cfg(test)]
             force_cross_device: ctx.force_cross_device,
             #[cfg(test)]
@@ -519,9 +585,19 @@ impl Job<'_> {
     }
 
     /// Journal that a temporary path is gone, but only if it really is: a leftover that
-    /// could not be deleted must stay visible to recovery.
+    /// could not be deleted must stay visible to recovery. Without its folder nothing can be
+    /// said about it: the device went away and may bring it back.
     pub(crate) fn journal_temp_removed(&mut self, path: &Path) {
-        if fs::symlink_metadata(path).is_ok() {
+        let known = self.touch(Touch::Discard, path).is_ok()
+            && match fs::symlink_metadata(path) {
+                Ok(_) => false,
+                Err(error) => {
+                    error.kind() == io::ErrorKind::NotFound
+                        && path.parent().is_none_or(|dir| fs::metadata(dir).is_ok())
+                }
+            };
+        if !known {
+            self.left_behind(path.to_path_buf());
             return;
         }
         if let Some(journal) = self.journal.as_deref_mut() {
@@ -610,6 +686,26 @@ impl Job<'_> {
                 self.stop(Stop::Cancelled);
                 false
             }
+            FlowError::Skip(error) => {
+                self.report_pending(error, []);
+                false
+            }
+        }
+    }
+
+    /// The same for one entry of a list. When the user chose to finish, `rest` is what the
+    /// list still had to do, as `(source, target)`.
+    pub(crate) fn handle_with_rest(
+        &mut self,
+        flow: FlowError,
+        rest: impl IntoIterator<Item = (PathBuf, PathBuf)>,
+    ) -> bool {
+        match flow {
+            FlowError::Skip(error) => {
+                self.report_pending(error, rest);
+                false
+            }
+            flow => self.handle(flow),
         }
     }
 
@@ -625,7 +721,7 @@ impl Job<'_> {
         source: &Path,
         target: &Path,
     ) -> Result<TargetAction, FlowError> {
-        if fs::symlink_metadata(target).is_err() {
+        if self.look(target)?.is_none() {
             return Ok(TargetAction::Create(target.to_path_buf()));
         }
 
@@ -692,8 +788,7 @@ impl Job<'_> {
                     NameStyle::Numbered,
                     destination_kind == EntryKind::Dir,
                 );
-                fs::rename(target, &relocated)
-                    .map_err(|error| FlowError::Io(map_io(target, error)))?;
+                self.patiently(Touch::Look, target, || fs::rename(target, &relocated))?;
                 self.changes.moved(target, &relocated, false);
                 Ok(TargetAction::Create(target.to_path_buf()))
             }
@@ -794,6 +889,7 @@ fn error_path(error: &FsError) -> Option<PathBuf> {
         | FsError::ReadOnly { path }
         | FsError::Busy { path }
         | FsError::NameTooLong { path }
+        | FsError::Disconnected { path, .. }
         | FsError::Io { path, .. } => Some(path.clone()),
         FsError::NoSpace => None,
     }

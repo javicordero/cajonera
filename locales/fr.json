@@ -1401,5 +1401,12 @@
   "preview.media.mute": "Couper le son",
   "preview.media.unmute": "Réactiver le son",
   "preview.media.seek": "Position",
-  "preview.media.unavailable": "La lecture n’est pas disponible pour ce format"
+  "preview.media.unavailable": "La lecture n’est pas disponible pour ce format",
+  "ops.waiting.device": "En attente du retour de « {{device}} »…",
+  "ops.waiting.another": "Un autre disque occupe la place de « {{device}} ». En attente…",
+  "ops.waiting.skip_finish": "Ignorer et terminer",
+  "ops.error.disconnected": "« {{device}} » n’est pas connecté",
+  "window.close_ops.title": "Fermer Cajonera ?",
+  "window.close_ops.message": "Des opérations sont en cours ou en attente. Fermer maintenant les annulera sans laisser de fichiers incomplets.",
+  "window.close_ops.confirm": "Fermer et annuler"
 }

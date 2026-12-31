@@ -1401,5 +1401,12 @@
   "preview.media.mute": "靜音",
   "preview.media.unmute": "取消靜音",
   "preview.media.seek": "進度",
-  "preview.media.unavailable": "無法播放此格式"
+  "preview.media.unavailable": "無法播放此格式",
+  "ops.waiting.device": "正在等待「{{device}}」重新連線…",
+  "ops.waiting.another": "「{{device}}」的位置上連接了另一個磁碟。正在等待…",
+  "ops.waiting.skip_finish": "略過並完成",
+  "ops.error.disconnected": "「{{device}}」未連線",
+  "window.close_ops.title": "關閉 Cajonera？",
+  "window.close_ops.message": "有操作正在進行或等待。現在關閉將取消這些操作，且不會留下不完整的檔案。",
+  "window.close_ops.confirm": "關閉並取消"
 }

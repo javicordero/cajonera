@@ -71,12 +71,14 @@ fn run_configured(
             progress: &mut sink,
             journal: None,
             bin: None,
+            devices: None,
             changes: Default::default(),
             privileged: false,
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
             fail_hash_verify: false,
+            fault: None,
         };
         configure(&mut ctx);
         outcome = run(request, &mut ctx);
@@ -442,12 +444,14 @@ fn cancel_mid_copy_leaves_no_partial_final_file() {
             progress: &mut sink,
             journal: None,
             bin: None,
+            devices: None,
             changes: Default::default(),
             privileged: false,
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
             fail_hash_verify: false,
+            fault: None,
         };
         run(
             request(
@@ -863,6 +867,7 @@ fn journal_records_start_temps_and_end() {
             resolver: &mut resolver,
             progress: &mut sink,
             bin: None,
+            devices: None,
             changes: Default::default(),
             journal: Some(&mut journal),
             privileged: false,
@@ -870,6 +875,7 @@ fn journal_records_start_temps_and_end() {
             force_cross_device: false,
             fail_verify: false,
             fail_hash_verify: false,
+            fault: None,
         };
         outcome = run(
             request(
@@ -1079,12 +1085,14 @@ fn cancelled_overwrite_copy_keeps_the_old_directory() {
             progress: &mut sink,
             journal: None,
             bin: None,
+            devices: None,
             changes: Default::default(),
             privileged: false,
             progress_interval: Duration::ZERO,
             force_cross_device: false,
             fail_verify: false,
             fail_hash_verify: false,
+            fault: None,
         };
         run(
             request(

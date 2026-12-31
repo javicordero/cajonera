@@ -24,9 +24,11 @@ use windows::Win32::Storage::FileSystem::{
     CreateFileW, DeleteFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
     FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FIND_FIRST_EX_LARGE_FETCH, FindClose, FindExInfoBasic,
-    FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, MOVE_FILE_FLAGS, MoveFileExW,
-    OPEN_EXISTING, RemoveDirectoryW, SetFileAttributesW, SetFileTime, WIN32_FIND_DATAW,
+    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FIND_FIRST_EX_LARGE_FETCH, FindClose,
+    FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, FlushFileBuffers,
+    GetFileAttributesW, INVALID_FILE_ATTRIBUTES, MOVE_FILE_FLAGS, MOVEFILE_WRITE_THROUGH,
+    MoveFileExW, OPEN_EXISTING, RemoveDirectoryW, SetFileAttributesW, SetFileTime,
+    WIN32_FIND_DATAW,
 };
 use windows::core::PCWSTR;
 
@@ -510,13 +512,134 @@ pub fn copy_file2(
     };
 
     let optional = COPY_FILE_NO_BUFFERING | COPY_FILE_REQUEST_COMPRESSED_TRAFFIC;
-    match run_copy(flags) {
-        Ok(()) => Ok(()),
-        Err(_) if (flags & optional) != COPYFILE_FLAGS(0) => {
+    match run_copy(flags).map_err(win_err_to_io) {
+        // Without the device a second try would only hide the reason of the first.
+        Err(err) if (flags & optional) != COPYFILE_FLAGS(0) && !device_gone(&err) => {
             run_copy(COPY_FILE_FAIL_IF_EXISTS).map_err(win_err_to_io)
         }
-        Err(err) => Err(win_err_to_io(err)),
+        result => result,
     }
+}
+
+/// Whether an error can only mean that the disk or the share went away. A missing path is
+/// not here: it is also what a deleted file answers.
+pub fn device_gone(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(
+            15 // ERROR_INVALID_DRIVE
+            | 21 // ERROR_NOT_READY
+            | 51 // ERROR_REM_NOT_LIST
+            | 53 // ERROR_BAD_NETPATH
+            | 55 // ERROR_DEV_NOT_EXIST
+            | 59 // ERROR_UNEXP_NET_ERR
+            | 64 // ERROR_NETNAME_DELETED
+            | 67 // ERROR_BAD_NET_NAME
+            | 121 // ERROR_SEM_TIMEOUT
+            | 433 // ERROR_NO_SUCH_DEVICE
+            | 1006 // ERROR_FILE_INVALID: the volume was replaced under an open file
+            | 1110 // ERROR_MEDIA_CHANGED
+            | 1112 // ERROR_NO_MEDIA_IN_DRIVE
+            | 1167 // ERROR_DEVICE_NOT_CONNECTED
+            | 1203 // ERROR_NO_NET_OR_BAD_PATH
+            | 1222 // ERROR_NO_NETWORK
+            | 1225 // ERROR_CONNECTION_REFUSED
+            | 1231 // ERROR_NETWORK_UNREACHABLE
+            | 1232 // ERROR_HOST_UNREACHABLE
+            | 1236 // ERROR_CONNECTION_ABORTED
+            | 1617 // ERROR_DEVICE_REMOVED
+            | 2250 // ERROR_NOT_CONNECTED
+        )
+    )
+}
+
+/// The same, with the errors that a damaged disk answers too. They stop a parallel copy, so
+/// its caller can tell one from the other.
+fn may_be_gone(error: &io::Error) -> bool {
+    // ERROR_GEN_FAILURE, ERROR_IO_DEVICE.
+    device_gone(error) || matches!(error.raw_os_error(), Some(31 | 1117))
+}
+
+/// How a finished copy takes its final name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Publish {
+    /// Write under the final name from the start: only for a volume that cannot go away.
+    Direct,
+    /// Write under a temporary name and rename the complete file.
+    Rename,
+    /// The same, with the contents on the device before the rename, so a final name always
+    /// means a whole file even when the device is unplugged.
+    Durable,
+}
+
+/// Give a complete temporary file its final name, never replacing an existing one.
+pub fn publish_file(temp: &Path, target: &Path, how: Publish) -> io::Result<()> {
+    publish_wide_nul(&to_wide(temp), &to_wide(target), how)
+}
+
+fn publish_wide_nul(temp: &[u16], target: &[u16], how: Publish) -> io::Result<()> {
+    if how == Publish::Durable {
+        flush_wide_nul(temp)?;
+    }
+    let flags = if how == Publish::Durable {
+        MOVEFILE_WRITE_THROUGH
+    } else {
+        MOVE_FILE_FLAGS(0)
+    };
+    // SAFETY: both names are NUL-terminated UTF-16.
+    unsafe { MoveFileExW(PCWSTR(temp.as_ptr()), PCWSTR(target.as_ptr()), flags) }
+        .map_err(win_err_to_io)
+}
+
+/// Rename an entry of the same volume and return once the change is on the disk.
+pub fn move_durable(source: &Path, target: &Path) -> io::Result<()> {
+    let (source, target) = (to_wide(source), to_wide(target));
+    // SAFETY: both names are NUL-terminated UTF-16.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(source.as_ptr()),
+            PCWSTR(target.as_ptr()),
+            MOVEFILE_WRITE_THROUGH,
+        )
+    }
+    .map_err(win_err_to_io)
+}
+
+/// Write what the system still holds of a file to its device. A read-only file only lets
+/// itself be flushed without that attribute, so it is taken off meanwhile.
+fn flush_wide_nul(path: &[u16]) -> io::Result<()> {
+    // SAFETY: `path` is NUL-terminated UTF-16.
+    let attributes = unsafe { GetFileAttributesW(PCWSTR(path.as_ptr())) };
+    let readonly =
+        attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_READONLY.0 != 0;
+    if readonly {
+        // SAFETY: as above.
+        unsafe { SetFileAttributesW(PCWSTR(path.as_ptr()), FILE_ATTRIBUTE_NORMAL) }
+            .map_err(win_err_to_io)?;
+    }
+    // SAFETY: as above; the handle is closed before leaving.
+    let flushed = unsafe {
+        CreateFileW(
+            PCWSTR(path.as_ptr()),
+            FILE_WRITE_DATA.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+        .and_then(|handle| {
+            let flushed = FlushFileBuffers(handle);
+            let _ = CloseHandle(handle);
+            flushed
+        })
+    };
+    if readonly {
+        // SAFETY: as above.
+        unsafe { SetFileAttributesW(PCWSTR(path.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attributes)) }
+            .map_err(win_err_to_io)?;
+    }
+    flushed.map_err(win_err_to_io)
 }
 
 /// Delete a file (clearing `FILE_ATTRIBUTE_READONLY` first if `readonly` is set).
@@ -1356,24 +1479,69 @@ fn copy_file2_wide_nul(
         watch.ended(result)
     };
 
-    match try_copy(flags) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            if (flags.0 & (COPY_FILE_NO_BUFFERING.0 | COPY_FILE_REQUEST_COMPRESSED_TRAFFIC.0)) != 0
-            {
-                try_copy(COPY_FILE_FAIL_IF_EXISTS).map_err(win_err_to_io)
-            } else {
-                Err(win_err_to_io(err))
-            }
+    let optional = COPY_FILE_NO_BUFFERING.0 | COPY_FILE_REQUEST_COMPRESSED_TRAFFIC.0;
+    match try_copy(flags).map_err(win_err_to_io) {
+        Err(err) if flags.0 & optional != 0 && !device_gone(&err) => {
+            try_copy(COPY_FILE_FAIL_IF_EXISTS).map_err(win_err_to_io)
         }
+        result => result,
     }
 }
 
 /// Outcome of a fast zero-allocation parallel directory copy.
+#[derive(Default)]
 pub struct FastTreeCopy {
     pub files_done: u64,
     pub bytes_done: u64,
     pub errors: Vec<(PathBuf, io::Error)>,
+    /// The error that stopped the copy because a device went away. Nothing after it was
+    /// tried; the same call with `resume` goes on.
+    pub interrupted: Option<(PathBuf, io::Error)>,
+    /// Temporary files that could not be deleted because their device went away.
+    pub leftovers: Vec<PathBuf>,
+    /// While resuming: entries whose target is neither missing nor the same file, as
+    /// `(source, target)`. They were left alone.
+    pub differing: Vec<(PathBuf, PathBuf)>,
+}
+
+/// What a parallel directory copy needs to know besides its two folders.
+pub struct TreeCopy<'a> {
+    pub root_mtime_100ns: u64,
+    pub preserve_metadata: bool,
+    pub dst_is_network: bool,
+    pub publish: Publish,
+    /// Start of the temporary names, unique to this call.
+    pub temp_prefix: &'a str,
+    /// The folder is a copy that was interrupted: complete what is missing in it.
+    pub resume: bool,
+    /// Whether both folders still answer, asked when an entry fails for a reason that could
+    /// also be a device that left.
+    pub still_here: &'a (dyn Fn() -> bool + Sync),
+    pub cancel: &'a AtomicBool,
+}
+
+/// Largest difference between two modification times that are the same: FAT keeps them in
+/// steps of two seconds.
+const MTIME_TOLERANCE_100NS: u64 = 2 * 10_000_000;
+
+/// Whether `target` is already the complete copy of a file with this size and time. `None`
+/// when there is nothing there.
+fn already_copied(target: &[u16], size: u64, mtime_100ns: u64) -> Option<bool> {
+    use std::os::windows::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(wide_nul_to_pathbuf(target)).ok()?;
+    Some(
+        meta.is_file()
+            && meta.file_size() == size
+            && meta.last_write_time().abs_diff(mtime_100ns) <= MTIME_TOLERANCE_100NS,
+    )
+}
+
+/// Create a folder of the copy; one that a resumed copy already made counts as created.
+fn create_tree_dir(dst: &[u16], resume: bool) -> bool {
+    // SAFETY: `dst` is NUL-terminated UTF-16.
+    unsafe { CreateDirectoryW(PCWSTR(dst.as_ptr()), None) }.is_ok()
+        || (resume
+            && std::fs::symlink_metadata(wide_nul_to_pathbuf(dst)).is_ok_and(|meta| meta.is_dir()))
 }
 
 /// Copy a brand-new directory tree `source` into `target` (which must not exist yet) using
@@ -1386,18 +1554,20 @@ pub struct FastTreeCopy {
 pub fn copy_tree_parallel(
     source: &Path,
     target: &Path,
-    root_mtime_100ns: u64,
-    preserve_metadata: bool,
-    dst_is_network: bool,
-    cancel: &AtomicBool,
+    options: &TreeCopy<'_>,
     copied: &Copied,
 ) -> Option<FastTreeCopy> {
+    let &TreeCopy {
+        root_mtime_100ns,
+        preserve_metadata,
+        dst_is_network,
+        publish,
+        resume,
+        cancel,
+        ..
+    } = options;
     if cancel.load(Ordering::Relaxed) {
-        return Some(FastTreeCopy {
-            files_done: 0,
-            bytes_done: 0,
-            errors: Vec::new(),
-        });
+        return Some(FastTreeCopy::default());
     }
 
     // 1. Parallel zero-alloc walk to verify no reparse points and collect directories + per-dir files.
@@ -1495,11 +1665,7 @@ pub fn copy_tree_parallel(
 
     if aborted.load(Ordering::Relaxed) {
         if cancel.load(Ordering::Relaxed) {
-            return Some(FastTreeCopy {
-                files_done: 0,
-                bytes_done: 0,
-                errors: Vec::new(),
-            });
+            return Some(FastTreeCopy::default());
         }
         return None;
     }
@@ -1528,15 +1694,12 @@ pub fn copy_tree_parallel(
         if cancel.load(Ordering::Relaxed) {
             return Some(FastTreeCopy {
                 files_done: dirs_created,
-                bytes_done: 0,
-                errors: Vec::new(),
+                ..Default::default()
             });
         }
         if level.len() <= 16 {
             for &bi in level {
-                let dst = &buckets[bi].dst_dir_nul;
-                // SAFETY: `dst` is NUL-terminated UTF-16.
-                if unsafe { CreateDirectoryW(PCWSTR(dst.as_ptr()), None) }.is_err() {
+                if !create_tree_dir(&buckets[bi].dst_dir_nul, resume) {
                     return None;
                 }
                 dirs_created += 1;
@@ -1554,8 +1717,7 @@ pub fn copy_tree_parallel(
                                 break;
                             }
                             let dst = &buckets[level[i]].dst_dir_nul;
-                            // SAFETY: `dst` is NUL-terminated UTF-16.
-                            if unsafe { CreateDirectoryW(PCWSTR(dst.as_ptr()), None) }.is_err() {
+                            if !create_tree_dir(dst, resume) {
                                 failed.store(true, Ordering::Relaxed);
                                 break;
                             }
@@ -1607,6 +1769,10 @@ pub fn copy_tree_parallel(
     let next_job = AtomicUsize::new(0);
     copied.files.store(dirs_created, Ordering::Relaxed);
     let errors: Mutex<Vec<(PathBuf, io::Error)>> = Mutex::new(Vec::new());
+    let interrupted: Mutex<Option<(PathBuf, io::Error)>> = Mutex::new(None);
+    let stop = AtomicBool::new(false);
+    let leftovers: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let differing: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
 
     std::thread::scope(|s| {
         let n = threads.min(jobs.len().max(1));
@@ -1614,36 +1780,91 @@ pub fn copy_tree_parallel(
             s.spawn(|| {
                 let mut src_wide = Vec::with_capacity(512);
                 let mut dst_wide = Vec::with_capacity(512);
+                let mut temp_wide = Vec::with_capacity(512);
 
-                while !cancel.load(Ordering::Relaxed) {
+                while !cancel.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
                     let ji = next_job.fetch_add(1, Ordering::Relaxed);
                     let Some(&(bi, fi)) = jobs.get(ji) else {
                         break;
                     };
                     let b = &buckets[bi as usize];
-                    let &(start, len, size, _attrs, _mtime_100ns) = &b.files[fi as usize];
+                    let &(start, len, size, attrs, mtime_100ns) = &b.files[fi as usize];
                     let name = &b.name_arena[start..start + len];
                     build_child_wide_nul(&b.src_prefix, name, &mut src_wide);
                     build_child_wide_nul(&b.dst_prefix, name, &mut dst_wide);
 
+                    if resume {
+                        match already_copied(&dst_wide, size, mtime_100ns) {
+                            Some(true) => {
+                                copied.files.fetch_add(1, Ordering::Relaxed);
+                                copied.bytes.fetch_add(size, Ordering::Relaxed);
+                                continue;
+                            }
+                            Some(false) => {
+                                differing.lock().unwrap().push((
+                                    wide_nul_to_pathbuf(&src_wide),
+                                    wide_nul_to_pathbuf(&dst_wide),
+                                ));
+                                continue;
+                            }
+                            None => {}
+                        }
+                    }
+
                     let compressed = dst_is_network && is_already_compressed_wide(name);
-                    match copy_file2_wide_nul(
+                    let written = if publish == Publish::Direct {
+                        &dst_wide
+                    } else {
+                        let temp = format!("{}{ji}.tmp", options.temp_prefix);
+                        let temp: Vec<u16> = temp.encode_utf16().collect();
+                        build_child_wide_nul(&b.dst_prefix, &temp, &mut temp_wide);
+                        &temp_wide
+                    };
+                    let res = copy_file2_wide_nul(
                         &src_wide,
-                        &dst_wide,
+                        written,
                         size,
                         dst_is_network,
                         compressed,
                         cancel,
                         &copied.bytes,
-                    ) {
+                    )
+                    .and_then(|()| match publish {
+                        Publish::Direct => Ok(()),
+                        how => publish_wide_nul(written, &dst_wide, how),
+                    });
+                    match res {
                         Ok(()) => {
                             copied.files.fetch_add(1, Ordering::Relaxed);
                         }
                         Err(e) => {
-                            errors
-                                .lock()
-                                .unwrap()
-                                .push((wide_nul_to_pathbuf(&src_wide), e));
+                            // CopyFile2 deletes what it leaves half written; this covers a
+                            // rename that failed and a device that did not let it.
+                            if publish != Publish::Direct && attrs & FILE_ATTRIBUTE_READONLY.0 != 0
+                            {
+                                // SAFETY: `written` is NUL-terminated UTF-16.
+                                let _ = unsafe {
+                                    SetFileAttributesW(
+                                        PCWSTR(written.as_ptr()),
+                                        FILE_ATTRIBUTE_NORMAL,
+                                    )
+                                };
+                            }
+                            // SAFETY: as above.
+                            if publish != Publish::Direct
+                                && let Err(kept) = unsafe { DeleteFileW(PCWSTR(written.as_ptr())) }
+                                && kept.code() != ERROR_FILE_NOT_FOUND.to_hresult()
+                            {
+                                leftovers.lock().unwrap().push(wide_nul_to_pathbuf(written));
+                            }
+                            let failed = (wide_nul_to_pathbuf(&src_wide), e);
+                            let cancelled = cancel.load(Ordering::Relaxed);
+                            if !cancelled && (may_be_gone(&failed.1) || !(options.still_here)()) {
+                                stop.store(true, Ordering::Relaxed);
+                                interrupted.lock().unwrap().get_or_insert(failed);
+                            } else {
+                                errors.lock().unwrap().push(failed);
+                            }
                         }
                     }
                 }
@@ -1652,7 +1873,8 @@ pub fn copy_tree_parallel(
     });
 
     // 4. Restore directory modified times bottom-up in parallel.
-    if preserve_metadata && !cancel.load(Ordering::Relaxed) {
+    let interrupted = interrupted.into_inner().unwrap();
+    if preserve_metadata && interrupted.is_none() && !cancel.load(Ordering::Relaxed) {
         for level in by_depth.iter().rev() {
             if level.len() <= 16 {
                 for &bi in level {
@@ -1683,6 +1905,9 @@ pub fn copy_tree_parallel(
         files_done: copied.files.load(Ordering::Relaxed),
         bytes_done: copied.bytes.load(Ordering::Relaxed),
         errors: errors.into_inner().unwrap(),
+        interrupted,
+        leftovers: leftovers.into_inner().unwrap(),
+        differing: differing.into_inner().unwrap(),
     })
 }
 
@@ -2055,7 +2280,22 @@ mod tests {
 
         let tree = Copied::default();
         let copy = root.path().join("tree");
-        let done = copy_tree_parallel(&source, &copy, 0, true, false, &go, &tree).unwrap();
+        let done = copy_tree_parallel(
+            &source,
+            &copy,
+            &TreeCopy {
+                root_mtime_100ns: 0,
+                preserve_metadata: true,
+                dst_is_network: false,
+                publish: Publish::Direct,
+                temp_prefix: ".cajonera-test-",
+                resume: false,
+                still_here: &|| true,
+                cancel: &go,
+            },
+            &tree,
+        )
+        .unwrap();
         assert_eq!((done.files_done, done.bytes_done), (2, SIZE));
         assert_eq!(tree.bytes.load(Ordering::Relaxed), SIZE);
     }

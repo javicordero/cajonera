@@ -1401,5 +1401,12 @@
   "preview.media.mute": "음소거",
   "preview.media.unmute": "음소거 해제",
   "preview.media.seek": "탐색",
-  "preview.media.unavailable": "이 형식은 재생할 수 없습니다"
+  "preview.media.unavailable": "이 형식은 재생할 수 없습니다",
+  "ops.waiting.device": "“{{device}}”의 재연결을 기다리는 중…",
+  "ops.waiting.another": "“{{device}}” 자리에 다른 드라이브가 연결되어 있습니다. 대기 중…",
+  "ops.waiting.skip_finish": "건너뛰고 마치기",
+  "ops.error.disconnected": "“{{device}}”가 연결되어 있지 않습니다",
+  "window.close_ops.title": "Cajonera를 닫을까요?",
+  "window.close_ops.message": "진행 중이거나 대기 중인 작업이 있습니다. 지금 닫으면 불완전한 파일을 남기지 않고 취소됩니다.",
+  "window.close_ops.confirm": "취소하고 닫기"
 }

@@ -112,21 +112,32 @@ pub fn validate(request: &FsOpRequest) -> Result<Plan, FsOpsError> {
                 let cached = parent_cache.as_ref().and_then(|map| map.get(name).copied());
                 #[cfg(not(windows))]
                 let cached: Option<(bool, u64)> = None;
-                let (is_dir, byte_len) = if let Some(pair) = cached {
-                    pair
-                } else {
-                    let meta = fs::symlink_metadata(source).map_err(|source_err| {
-                        FsOpsError::SourceMissing {
-                            path: source.clone(),
-                            source: source_err,
-                        }
-                    })?;
-                    (meta.is_dir(), meta.len())
-                };
                 let target = match &request.destination {
                     Destination::IntoDir(dir) => dir.join(name),
                     Destination::Replace(target) => target.clone(),
                     Destination::Targets(_) => unreachable!(),
+                };
+                let (is_dir, byte_len) = if let Some(pair) = cached {
+                    pair
+                } else {
+                    match fs::symlink_metadata(source) {
+                        Ok(meta) => (meta.is_dir(), meta.len()),
+                        Err(source_err)
+                            if kind == OpKind::Move
+                                && request.options.finish_move
+                                && source_err.kind() == std::io::ErrorKind::NotFound
+                                && fs::symlink_metadata(&target).is_ok() =>
+                        {
+                            // The source was already removed right before the device left.
+                            (false, 0)
+                        }
+                        Err(source_err) => {
+                            return Err(FsOpsError::SourceMissing {
+                                path: source.clone(),
+                                source: source_err,
+                            });
+                        }
+                    }
                 };
                 if is_dir {
                     let source_canonical = canonicalize_lenient(source);

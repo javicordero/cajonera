@@ -155,6 +155,7 @@ pub struct CoreHandle {
     pub events: Receiver<UiEvent>,
     shared: Arc<Shared>,
     ops: ops::OpRegistry,
+    op_lines: ops::Lines,
     search: Arc<search::SearchGate>,
     global_search: Arc<GlobalSearchGate>,
     clean: Arc<clean::CleanGate>,
@@ -175,10 +176,10 @@ impl CoreHandle {
             index_changes: Mutex::default(),
         });
 
-        let (listing, mut workers) = ListingPool::start(&config, Arc::clone(&shared))?;
-        let (ops, ops_worker) = OpsWorker::start(&config, Arc::clone(&shared))?;
-        workers.push(ops_worker);
+        let (listing, workers) = ListingPool::start(&config, Arc::clone(&shared))?;
+        let ops = OpsWorker::start(&config, Arc::clone(&shared))?;
         let ops_registry = ops.registry();
+        let op_lines = ops.lines();
         let search = SearchController::new(Arc::clone(&shared));
         let search_gate = search.gate();
         let global_search = GlobalSearchController::new(Arc::clone(&shared), &config);
@@ -228,6 +229,7 @@ impl CoreHandle {
             events,
             shared,
             ops: ops_registry,
+            op_lines,
             search: search_gate,
             global_search: global_search_gate,
             clean: clean_gate,
@@ -240,7 +242,9 @@ impl CoreHandle {
     ///
     /// Joins are unbounded on purpose: every worker checks the shutdown token between
     /// chunks and entries, so they return quickly; a slow filesystem call is the only
-    /// thing that can delay the join, and killing a thread would leak its resources.
+    /// thing that can delay the join, and killing a thread would leak its resources. The
+    /// operations are the exception: one of them may be stuck on a share that will never
+    /// answer, so waiting for them has a limit.
     pub fn shutdown(&mut self) {
         if self.dispatcher.is_none() && self.workers.is_empty() {
             return;
@@ -266,6 +270,7 @@ impl CoreHandle {
         for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
+        self.op_lines.join();
     }
 }
 
@@ -569,6 +574,9 @@ impl Dispatcher {
             }
             Command::CancelOp { id } => {
                 self.ops.registry().cancel(id);
+            }
+            Command::FinishWaitingOp { id } => {
+                self.ops.registry().finish_waiting(id);
             }
             Command::Search {
                 id,

@@ -561,7 +561,10 @@ fn read_sessions(path: &Path) -> io::Result<Vec<RecoveredOp>> {
     for (index, op) in ops.iter_mut().enumerate() {
         op.leftover_temps = std::mem::take(&mut temps[index])
             .into_iter()
-            .filter(|path| fs::symlink_metadata(path).is_ok())
+            .filter(|path| {
+                fs::symlink_metadata(path).is_ok()
+                    || path.parent().is_some_and(|dir| fs::metadata(dir).is_err())
+            })
             .collect();
         op.pending_renames = std::mem::take(&mut renames[index])
             .into_iter()

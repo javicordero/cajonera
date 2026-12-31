@@ -214,11 +214,12 @@ impl ChangeLog {
         );
     }
 
-    /// A move across disks whose source could not be removed afterwards.
-    pub(crate) fn source_left(&mut self, source: &Path, target: &Path, overwrote: bool) {
+    /// A move across disks whose source could not be removed afterwards. The caller says
+    /// whether it was a folder: its disk may be gone.
+    pub(crate) fn source_left(&mut self, folder: bool, target: &Path, overwrote: bool) {
         if overwrote {
             self.replaced_by_copy(target);
-        } else if fs::symlink_metadata(source).is_ok_and(|meta| meta.is_dir()) {
+        } else if folder {
             // Part of the folder may exist only at the target now.
             if self.nested == 0 && !self.too_large {
                 self.fixed.push(Fixed::SourceLeft(target.to_path_buf()));

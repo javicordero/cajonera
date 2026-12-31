@@ -1401,5 +1401,12 @@
   "preview.media.mute": "Stummschalten",
   "preview.media.unmute": "Ton einschalten",
   "preview.media.seek": "Position",
-  "preview.media.unavailable": "Wiedergabe ist für dieses Format nicht verfügbar"
+  "preview.media.unavailable": "Wiedergabe ist für dieses Format nicht verfügbar",
+  "ops.waiting.device": "Warten auf die Rückkehr von „{{device}}“…",
+  "ops.waiting.another": "Anstelle von „{{device}}“ ist ein anderes Laufwerk verbunden. Warten…",
+  "ops.waiting.skip_finish": "Überspringen und beenden",
+  "ops.error.disconnected": "„{{device}}“ ist nicht verbunden",
+  "window.close_ops.title": "Cajonera schließen?",
+  "window.close_ops.message": "Vorgänge laufen oder warten noch. Beim Schließen werden sie abgebrochen, ohne unvollständige Dateien zu hinterlassen.",
+  "window.close_ops.confirm": "Schließen und abbrechen"
 }

@@ -1440,9 +1440,11 @@ pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
     false
 }
 
-pub(crate) fn request_close(s: &mut AppState, _: &mut Tx) -> CloseResponse {
-    if !s.ops.is_empty()
-        || !s.admin_ops.is_empty()
+pub(crate) fn request_close(s: &mut AppState, tx: &mut Tx) -> CloseResponse {
+    if s.force_close {
+        return CloseResponse::Close;
+    }
+    if !s.admin_ops.is_empty()
         || s.windows.outgoing.is_some()
         || s.windows
             .incoming
@@ -1450,6 +1452,18 @@ pub(crate) fn request_close(s: &mut AppState, _: &mut Tx) -> CloseResponse {
             .is_some_and(|t| matches!(t.borrow().stage, Stage::Delivered(_)))
     {
         s.push_toast(ToastLevel::Warning, t("undo.busy"));
+        CloseResponse::Defer
+    } else if !s.ops.is_empty() {
+        s.shell.overlays.confirm = Some(crate::views::shell::ConfirmDialog {
+            title: t("window.close_ops.title"),
+            message: t("window.close_ops.message"),
+            confirm: t("window.close_ops.confirm"),
+            action: crate::views::shell::ConfirmCmd::CloseWindow,
+            targets: Vec::new(),
+            arg: None,
+            admin_request: None,
+        });
+        tx.focus_when_shown("confirm/cancel", true);
         CloseResponse::Defer
     } else {
         CloseResponse::Close

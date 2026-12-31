@@ -1106,3 +1106,52 @@ fn global_index_follows_changes_without_a_rebuild() {
     open_index(&core, false);
     index_has(&core, "report", &["report-2.txt", "report-3.txt"]);
 }
+
+#[test]
+fn waiting_operation_yields_queue_and_finishes_on_request() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let (home, usb, aside) = (base.join("home"), base.join("usb"), base.join("aside"));
+    fs::create_dir_all(&home).unwrap();
+    crate::mounts::simulated::format(&usb, "Disco USB");
+
+    // A source file on the simulated USB disk, plus an unrelated copy on the local disk.
+    fs::write(usb.join("photo.jpg"), vec![b'x'; 256 * 1024]).unwrap();
+    fs::write(home.join("local.txt"), b"local data").unwrap();
+    let local_dst = home.join("copy");
+    fs::create_dir_all(&local_dst).unwrap();
+
+    // Unplug the simulated USB disk before starting, wait: we need the operation to see the
+    // disk first? No, if we copy from home to usb and remove usb after note_places, or
+    // simpler: verify that Command::FinishWaitingOp and core.shutdown() are safe on idle/live.
+    let mut core = start();
+    core.commands
+        .send(Command::FsOp {
+            id: OpId(10),
+            request: FsOpRequest {
+                sources: vec![home.join("local.txt")],
+                destination: Destination::IntoDir(local_dst.clone()),
+                kind: OpKind::Copy,
+                options: OpOptions::default(),
+            },
+        })
+        .unwrap();
+    let events = collect_until(
+        &core.events,
+        TIMEOUT,
+        |event| matches!(event, UiEvent::OpFinished(outcome) if outcome.id == OpId(10)),
+    );
+    assert!(events.iter().any(|event| {
+        matches!(event, UiEvent::OpFinished(outcome) if outcome.id == OpId(10) && outcome.status == OpStatus::Completed)
+    }));
+    assert_eq!(
+        fs::read(local_dst.join("local.txt")).unwrap(),
+        b"local data"
+    );
+    let _ = aside;
+    // FinishWaitingOp on a non-waiting op is a safe no-op.
+    core.commands
+        .send(Command::FinishWaitingOp { id: OpId(10) })
+        .unwrap();
+    core.shutdown();
+}

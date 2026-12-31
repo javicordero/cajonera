@@ -252,6 +252,8 @@ pub const ALL: &[Scene] = &[
     ("preview-json-light", |s| {
         preview_of(s, Appearance::Light, "trip.json", false)
     }),
+    ("op-waiting", op_waiting),
+    ("op-resumed", op_resumed),
 ];
 
 /// A fresh, deterministic single-pane shell rooted at `root`.
@@ -1376,6 +1378,50 @@ fn transfer(state: &mut AppState, appearance: Appearance, deleting: bool) {
             },
         }),
     );
+    state.shell.overlays.task_center = true;
+}
+
+fn op_waiting(state: &mut AppState) {
+    files_with(state, Appearance::Dark);
+    let view = crate::views::status::OpProgressView {
+        id: 1,
+        operation: crate::i18n::t("ops.copy"),
+        done: 3,
+        total: Some(8),
+        percent: Some(37),
+        current: Some("IMG_0412.jpg".into()),
+        cancellable: true,
+        waiting: Some(crate::views::status::OpWaitingView {
+            device: "Disco USB".into(),
+            another: false,
+        }),
+        ..Default::default()
+    };
+    state.ops.insert(1, cajonera_core::OpKind::Copy);
+    state.waiting_ops.insert(1, view.clone());
+    state.shell.status.operation = Some(view);
+    state.shell.status.tasks = 1;
+    state.shell.status.waiting_tasks = 1;
+    state.shell.overlays.task_center = true;
+}
+
+fn op_resumed(state: &mut AppState) {
+    files_with(state, Appearance::Dark);
+    let view = crate::views::status::OpProgressView {
+        id: 1,
+        operation: crate::i18n::t("ops.copy"),
+        done: 6,
+        total: Some(8),
+        percent: Some(75),
+        current: Some("IMG_0415.jpg".into()),
+        cancellable: true,
+        waiting: None,
+        ..Default::default()
+    };
+    state.ops.insert(1, cajonera_core::OpKind::Copy);
+    state.shell.status.operation = Some(view);
+    state.shell.status.tasks = 1;
+    state.shell.status.waiting_tasks = 0;
     state.shell.overlays.task_center = true;
 }
 

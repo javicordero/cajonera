@@ -34,33 +34,33 @@ pub(crate) fn count_tree_fast(path: &Path, cancel: &CancelToken) -> TreeCounts {
 }
 
 /// Outcome of a fast parallel directory copy.
-pub(crate) struct FastCopyResult {
-    pub files_done: u64,
-    pub bytes_done: u64,
-    pub cancelled: bool,
-    pub errors: Vec<(PathBuf, io::Error)>,
+pub(crate) use fast_fs::FastTreeCopy as FastCopyResult;
+
+/// How to copy a directory tree in parallel.
+pub(crate) struct DirCopy<'a> {
+    pub preserve_metadata: bool,
+    pub publish: super::Publish,
+    /// Start of the temporary names, unique to this call.
+    pub temp_prefix: &'a str,
+    /// The target is a copy that was interrupted: complete what is missing in it.
+    pub resume: bool,
+    pub cancel: &'a CancelToken,
+    pub interval: Duration,
 }
 
-/// Attempt to copy a brand-new directory tree `source` into `target` (which must not exist yet)
-/// in parallel using `CopyFile2` and reusable UTF-16 path buffers.
+/// Attempt to copy a brand-new directory tree `source` into `target` (which must not exist
+/// yet, unless resuming) in parallel using `CopyFile2` and reusable UTF-16 path buffers.
 ///
 /// Returns `None` if the tree contains any reparse points/symlinks or cannot be walked cleanly,
 /// signaling the caller to fall back to the sequential copier.
 pub(crate) fn copy_dir_new_fast(
     source: &Path,
     target: &Path,
-    preserve_metadata: bool,
-    cancel: &CancelToken,
-    interval: Duration,
+    options: &DirCopy<'_>,
     mut on_progress: impl FnMut(u64, u64),
 ) -> Option<FastCopyResult> {
-    if cancel.is_cancelled() {
-        return Some(FastCopyResult {
-            files_done: 0,
-            bytes_done: 0,
-            cancelled: true,
-            errors: Vec::new(),
-        });
+    if options.cancel.is_cancelled() {
+        return Some(FastCopyResult::default());
     }
 
     let root_meta = std::fs::symlink_metadata(source).ok()?;
@@ -68,18 +68,26 @@ pub(crate) fn copy_dir_new_fast(
         return None;
     }
 
-    let cancel_flag = cancel.flag();
+    let cancel_flag = options.cancel.flag();
     let copied = fast_fs::Copied::default();
     let res = super::ticks::with_ticks(
-        interval,
+        options.interval,
         || {
             fast_fs::copy_tree_parallel(
                 source,
                 target,
-                root_meta.last_write_time(),
-                preserve_metadata,
-                is_unc_path(target),
-                &cancel_flag,
+                &fast_fs::TreeCopy {
+                    root_mtime_100ns: root_meta.last_write_time(),
+                    preserve_metadata: options.preserve_metadata,
+                    dst_is_network: is_unc_path(target),
+                    publish: options.publish,
+                    temp_prefix: options.temp_prefix,
+                    resume: options.resume,
+                    still_here: &|| {
+                        std::fs::metadata(source).is_ok() && std::fs::metadata(target).is_ok()
+                    },
+                    cancel: &cancel_flag,
+                },
                 &copied,
             )
         },
@@ -90,18 +98,11 @@ pub(crate) fn copy_dir_new_fast(
             );
         },
     )?;
-
     on_progress(res.files_done, res.bytes_done);
-
-    Some(FastCopyResult {
-        files_done: res.files_done,
-        bytes_done: res.bytes_done,
-        cancelled: cancel.is_cancelled(),
-        errors: res.errors,
-    })
+    Some(res)
 }
 
-fn is_unc_path(path: &Path) -> bool {
+pub(crate) fn is_unc_path(path: &Path) -> bool {
     let s = path.as_os_str().to_string_lossy();
     s.starts_with(r"\\") && !s.starts_with(r"\\?\") && !s.starts_with(r"\\.\")
         || s.starts_with(r"\\?\UNC\")

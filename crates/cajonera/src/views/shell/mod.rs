@@ -544,6 +544,8 @@ pub enum ConfirmCmd {
     PickerOverwrite,
     /// Permanently delete system files as administrator via `pkexec` after Trash failed.
     AdminPermanentDelete,
+    /// Cancel active or waiting operations and close the window.
+    CloseWindow,
 }
 
 /// A modal confirmation with a real consequence behind its primary button.

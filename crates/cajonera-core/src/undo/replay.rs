@@ -137,7 +137,8 @@ impl Job<'_> {
                     self.stop(Stop::Failed);
                     break;
                 }
-                Err(Stopped::Flow(FlowError::Cancel)) => break,
+                // An undo does not wait for devices, so there is nothing to finish early.
+                Err(Stopped::Flow(FlowError::Cancel | FlowError::Skip(_))) => break,
             }
         }
 
@@ -187,7 +188,7 @@ impl Job<'_> {
 
         let status = match self.stopped {
             Some(Stop::Cancelled) => OpStatus::Cancelled,
-            Some(Stop::Failed) => OpStatus::Failed,
+            Some(Stop::Failed | Stop::Skipped) => OpStatus::Failed,
             None if done_count == 0 && problems.count > 0 => OpStatus::Failed,
             None => OpStatus::Completed,
         };
@@ -255,7 +256,7 @@ impl Job<'_> {
                 FlowError::Io(error) | FlowError::Fatal(error) => {
                     problems.add(&moves[failure.index].0, UndoRefusal::Failed(error));
                 }
-                FlowError::Cancel => {}
+                FlowError::Cancel | FlowError::Skip(_) => {}
             }
             // What could not go back to its place is reported with the reason.
             for error in std::mem::take(&mut self.errors) {

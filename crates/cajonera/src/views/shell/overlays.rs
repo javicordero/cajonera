@@ -11,9 +11,15 @@ use rune_kit::ScrollBar as _;
 pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
     let m = &s.shell;
     let p = appearance.palette();
-    let operation = m.status.operation.as_ref();
+    let operation = m
+        .status
+        .operation
+        .as_ref()
+        .filter(|op| op.waiting.is_none());
     let mut body = col().key("tasks/body").w_full().gap(8.0);
+    let mut any_shown = false;
     if let Some(op) = operation {
+        any_shown = true;
         let mut line = row().w_full().gap(8.0).center_y().child(
             txt(op.operation.clone(), TYPE_BODY_MEDIUM, p.text_primary.ink())
                 .grow(1.0)
@@ -88,7 +94,68 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
                 },
             ));
         }
-    } else {
+    }
+    for op in s.waiting_ops.values() {
+        let Some(waiting) = &op.waiting else {
+            continue;
+        };
+        if any_shown {
+            body = body.child(super::hairline(p.border_subtle.ink()));
+        }
+        any_shown = true;
+        let id = op.id;
+        let key = if waiting.another {
+            "ops.waiting.another"
+        } else {
+            "ops.waiting.device"
+        };
+        let message = t_args(key, &[("device", waiting.device.clone())]);
+        let mut header = row().w_full().gap(8.0).center_y().child(
+            txt(op.operation.clone(), TYPE_BODY_MEDIUM, p.text_primary.ink())
+                .grow(1.0)
+                .shrink()
+                .truncate(),
+        );
+        if let Some(total) = op.total {
+            header = header.child(mono(
+                format!("{}/{}", op.done, total),
+                TYPE_MONO,
+                p.text_secondary.ink(),
+            ));
+        }
+        let actions = row()
+            .w_full()
+            .gap(8.0)
+            .child(
+                text_button(
+                    t("ops.waiting.skip_finish"),
+                    appearance,
+                    false,
+                    move |s, _| {
+                        s.finish_waiting_operation(id);
+                    },
+                )
+                .key(format!("tasks/waiting/{id}/skip")),
+            )
+            .child(
+                text_button(t("ops.progress.cancel"), appearance, false, move |s, _| {
+                    s.cancel_operation(id);
+                })
+                .key(format!("tasks/waiting/{id}/cancel")),
+            );
+        body = body
+            .child(header)
+            .child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .center_y()
+                    .child(super::glyph(&icons::WARNING, 12.0, p.warning.ink()))
+                    .child(txt(message, TYPE_SMALL, p.warning.ink()).grow(1.0).wrap()),
+            )
+            .child(actions);
+    }
+    if !any_shown {
         body = body.child(txt(t("tasks.empty"), TYPE_BODY, p.text_muted.ink()));
     }
     if m.status.queued > 0 {
@@ -726,6 +793,7 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
             | ConfirmCmd::DeleteSidebarSection
             | ConfirmCmd::PickerOverwrite
             | ConfirmCmd::AdminPermanentDelete
+            | ConfirmCmd::CloseWindow
     );
     let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
         let was_picker = s
@@ -782,6 +850,15 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
                     if let Some(request) = dialog.admin_request {
                         s.run_admin_op(t("ops.delete"), request);
                     }
+                }
+                ConfirmCmd::CloseWindow => {
+                    let ids: Vec<u64> = s.ops.keys().copied().collect();
+                    for id in ids {
+                        s.cancel_operation(id);
+                    }
+                    s.force_close = true;
+                    tx.close_window();
+                    return;
                 }
                 ConfirmCmd::None => {}
             }

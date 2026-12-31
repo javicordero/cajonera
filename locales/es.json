@@ -1401,5 +1401,12 @@
   "preview.media.mute": "Silenciar",
   "preview.media.unmute": "Activar sonido",
   "preview.media.seek": "Posición",
-  "preview.media.unavailable": "La reproducción no está disponible para este formato"
+  "preview.media.unavailable": "La reproducción no está disponible para este formato",
+  "ops.waiting.device": "Esperando a que vuelva “{{device}}”…",
+  "ops.waiting.another": "Hay otro disco en el lugar de “{{device}}”. Esperando…",
+  "ops.waiting.skip_finish": "Saltar y terminar",
+  "ops.error.disconnected": "“{{device}}” no está conectado",
+  "window.close_ops.title": "¿Cerrar Cajonera?",
+  "window.close_ops.message": "Hay operaciones en curso o en espera. Si cierras ahora, se cancelarán sin dejar archivos incompletos.",
+  "window.close_ops.confirm": "Cerrar y cancelar"
 }

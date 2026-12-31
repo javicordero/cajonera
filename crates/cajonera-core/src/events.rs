@@ -33,6 +33,9 @@ pub enum FsError {
     Busy { path: PathBuf },
     #[error("name too long: {path}")]
     NameTooLong { path: PathBuf },
+    /// The user finished the operation while it waited for this device.
+    #[error("{device} is not connected: {path}")]
+    Disconnected { path: PathBuf, device: String },
     #[error("{}", format_io_error(path, source))]
     Io {
         path: PathBuf,
@@ -59,6 +62,10 @@ impl Clone for FsError {
             FsError::NoSpace => FsError::NoSpace,
             FsError::Busy { path } => FsError::Busy { path: path.clone() },
             FsError::NameTooLong { path } => FsError::NameTooLong { path: path.clone() },
+            FsError::Disconnected { path, device } => FsError::Disconnected {
+                path: path.clone(),
+                device: device.clone(),
+            },
             FsError::Io { path, source } => FsError::Io {
                 path: path.clone(),
                 source: std::io::Error::new(source.kind(), source.to_string()),
@@ -264,6 +271,17 @@ pub struct OpConflict {
     pub destination: PathBuf,
     pub kind: EntryKind,
     pub metadata: ConflictMetadata,
+}
+
+/// An operation stopped because a disk or a share went away. It goes on by itself when the
+/// same one is back; meanwhile the operations behind it run.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OpWaiting {
+    pub id: OpId,
+    /// Name of the disk or share.
+    pub device: String,
+    /// Something else is mounted in its place.
+    pub another: bool,
 }
 
 /// Conflicts discovered during pre-scan before starting a copy or move.
@@ -539,6 +557,11 @@ pub enum Command {
     CancelOp {
         id: OpId,
     },
+    /// Finish an operation that waits for a device instead of waiting any longer. What is
+    /// pending is reported as failed, so it can be retried.
+    FinishWaitingOp {
+        id: OpId,
+    },
     Search {
         id: SearchId,
         root: PathBuf,
@@ -681,6 +704,10 @@ pub enum UiEvent {
     OpProgress(OpProgress),
     OpConflict(OpConflict),
     OpConflictBatch(OpConflictBatch),
+    /// An operation waits for a device, or what is in its place changed.
+    OpWaiting(OpWaiting),
+    /// It stopped waiting and goes on.
+    OpResumed(OpId),
     OpFinished(OpOutcome),
     /// A clipboard image (or similar generated file) was saved at `path` by operation `id`.
     /// Sent immediately before [`Self::OpFinished`].
