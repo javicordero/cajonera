@@ -318,7 +318,7 @@ fn general(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                     .grow(1.),
                 )
                 .child(
-                    text_button(t("common.cancel"), a, false, |s, _| {
+                    super::super::layout::quiet_button(t("common.cancel"), a, |s, _| {
                         s.properties_job = None;
                         if let Some(v) = &mut s.shell.overlays.properties {
                             stop_scan(v);
@@ -573,12 +573,14 @@ fn integrity(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
                 p.text_secondary.ink(),
             ))
             .child(
-                text_button(t("common.cancel"), a, false, |s, _| s.property_task = None)
-                    .key("properties/cancel-hash"),
+                super::super::layout::quiet_button(t("common.cancel"), a, |s, _| {
+                    s.property_task = None
+                })
+                .key("properties/cancel-hash"),
             );
     } else {
         line = line.child(
-            text_button(label("calculate"), a, true, |s, tx| {
+            text_button(label("calculate"), a, false, |s, tx| {
                 start_hash(s);
                 tx.request_poll();
             })
@@ -817,7 +819,7 @@ pub(crate) fn view(s: &AppState, v: &PropertiesView, a: Appearance) -> El {
             );
         });
     let close_button = look
-        .button(&t("common.close"), true)
+        .button(&t("common.close"), false)
         .on_press(|s: &mut AppState, _: &mut Tx| close(s))
         .key("properties/close")
         .disabled(busy);

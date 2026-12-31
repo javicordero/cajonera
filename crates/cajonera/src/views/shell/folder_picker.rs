@@ -160,7 +160,10 @@ pub fn bar(s: &AppState, picker: &FolderPicker, appearance: theme::Appearance) -
             .opacity(if can_create { 1.0 } else { 0.5 })
             .disabled(!can_create)
         }))
-        .child(button("cancel", t("common.cancel"), false, cancel))
+        .child(
+            super::layout::quiet_button(t("common.cancel"), appearance, cancel)
+                .key("picker/cancel"),
+        )
         .child(
             button("accept", picker.button.clone(), true, accept)
                 .opacity(if chosen.is_some() { 1.0 } else { 0.5 })

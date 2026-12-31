@@ -831,29 +831,20 @@ pub(super) fn view(s: &AppState, dialog: &BatchRenameDialog, appearance: theme::
         },
     );
     let cancel_btn = rune_settings::press(
-        look.button(&t("common.cancel"), false)
+        look.toned(&t("common.cancel"), rune_settings::Tone::Quiet)
             .key("batch-rename/cancel"),
         close,
     );
+    let apply_btn = look
+        .button(&t("batch_rename.apply"), true)
+        .key("batch-rename/apply");
     let apply_btn = if can_apply {
-        rune_settings::press(
-            look.button(&t("batch_rename.apply"), true)
-                .key("batch-rename/apply")
-                .default_button(),
-            commit,
-        )
+        rune_settings::press(apply_btn.default_button(), commit)
     } else {
-        rune_settings::button_surface()
-            .key("batch-rename/apply")
-            .fill(p.surface_active.ink())
-            .border(1.0, p.border_subtle.ink())
-            .role("button")
-            .label(t("batch_rename.apply"))
-            .child(
-                rune::text(t("batch_rename.apply"))
-                    .font(rune::tok::TextStyle::new(13.0, 600.0).family(look.family))
-                    .color(p.text_disabled.ink()),
-            )
+        apply_btn
+            .disabled(true)
+            .focusable(false)
+            .opacity(theme::OPACITY_MUTED)
     };
 
     let footer = row()

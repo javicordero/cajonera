@@ -1902,29 +1902,26 @@ pub(super) fn error_state(pane: &PaneView, appearance: theme::Appearance) -> El 
         )
 }
 
+/// The last step of something that cannot be undone.
 pub(super) fn danger_text_button(
     label: String,
     appearance: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let p = appearance.palette();
-    let look = super::tags::settings_look(appearance);
-    rune_settings::button_surface()
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(2.0, 2.0, p.danger.ink())
-        .cursor(rune::Cursor::Pointer)
-        .fill(p.danger.ink())
-        .hover_fill(p.danger.mix(p.text_primary, 0.10).ink())
-        .press_fill(p.danger.mix(p.text_primary, 0.16).ink())
+    super::tags::settings_look(appearance)
+        .toned(&label, rune_settings::Tone::Destroy)
         .on_press(on_press)
-        .child(
-            rune::text(label)
-                .font(rune::tok::TextStyle::new(13.0, 600.0).family(look.family))
-                .color(p.text_on_accent.ink()),
-        )
+}
+
+/// Cancel, Close or Later beside the main action.
+pub(super) fn quiet_button(
+    label: String,
+    appearance: theme::Appearance,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    super::tags::settings_look(appearance)
+        .toned(&label, rune_settings::Tone::Quiet)
+        .on_press(on_press)
 }
 
 pub(super) fn text_button(
@@ -2379,7 +2376,7 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
         );
     }
     panel.child(
-        text_button(t("preview.open"), appearance, true, |s, tx| {
+        text_button(t("preview.open"), appearance, false, |s, tx| {
             if let Some(path) = s.selected_entry().map(|e| e.path()) {
                 FilesHost::open_path(s, &path, tx);
             }

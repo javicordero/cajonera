@@ -377,7 +377,7 @@ fn body(
                 .truncate(),
         )
         .child(
-            look.button(&t("common.close"), true)
+            look.button(&t("common.close"), false)
                 .key("toolbar-editor/close")
                 .default_button()
                 .on_press(close_action),

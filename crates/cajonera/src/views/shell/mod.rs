@@ -357,16 +357,7 @@ pub struct MenuItemView {
 }
 
 pub(super) fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
-    let p = appearance.palette();
-    rune_settings::Look {
-        family: rune::Family::Sans,
-        background: p.surface.ink(),
-        surface: p.surface_overlay.ink(),
-        text: p.text_primary.ink(),
-        muted: p.text_secondary.ink(),
-        accent: p.accent.ink(),
-        border: p.border.ink(),
-    }
+    crate::views::look(&appearance.palette())
 }
 
 impl MenuView {

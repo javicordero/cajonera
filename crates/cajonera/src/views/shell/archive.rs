@@ -327,7 +327,7 @@ fn dialog_card(
     let p = appearance.palette();
     let look = settings_look(appearance);
     let cancel = rune_settings::press(
-        look.button(&t("common.cancel"), false)
+        look.toned(&t("common.cancel"), rune_settings::Tone::Quiet)
             .key(format!("{key}/cancel")),
         move |s: &mut AppState, tx: &mut Tx| {
             close(s);

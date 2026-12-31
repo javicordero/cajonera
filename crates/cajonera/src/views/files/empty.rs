@@ -259,12 +259,12 @@ pub fn error_panel<S: FilesHost>(s: &S) -> El {
                 .gap(8.0)
                 .mt(8.0)
                 .child(
-                    button(tr("common.retry", "Retry"), true, &p)
-                        .on_press(|s: &mut S, tx: &mut Tx| s.retry_listing(tx)),
-                )
-                .child(
                     button(tr("view.open_parent", "Open Parent Folder"), false, &p)
                         .on_press(|s: &mut S, tx: &mut Tx| s.open_parent(tx)),
+                )
+                .child(
+                    button(tr("common.retry", "Retry"), true, &p)
+                        .on_press(|s: &mut S, tx: &mut Tx| s.retry_listing(tx)),
                 ),
         )
 }
@@ -300,7 +300,8 @@ pub fn error_banner<S: FilesHost>(s: &S) -> El {
                 .shrink(),
         )
         .child(
-            button(tr("common.retry", "Retry"), false, &p)
+            crate::views::look(&p)
+                .small(&tr("common.retry", "Retry"), rune_settings::Tone::Soft)
                 .on_press(|s: &mut S, tx: &mut Tx| s.retry_listing(tx)),
         )
 }
@@ -310,25 +311,7 @@ fn mono_style() -> rune::tok::TextStyle {
 }
 
 fn button(label: String, primary: bool, p: &Palette) -> El {
-    rune_settings::button_face(
-        p.surface_overlay.to_rune(),
-        p.text_primary.to_rune(),
-        primary,
-    )
-    .role("button")
-    .label(label.clone())
-    .focusable(true)
-    .press_on_return()
-    .cursor(rune::Cursor::Pointer)
-    .focus_ring(2.0, 2.0, p.accent.to_rune())
-    .child(
-        text(label)
-            .font(
-                rune::tok::TextStyle::new(13.0, if primary { 600.0 } else { 500.0 })
-                    .family(rune::Family::Sans),
-            )
-            .color(p.text_primary.to_rune()),
-    )
+    crate::views::look(p).button(&label, primary)
 }
 
 #[cfg(test)]

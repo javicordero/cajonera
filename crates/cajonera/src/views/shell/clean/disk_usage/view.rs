@@ -10,8 +10,9 @@ use cajonera_core::clean::{
 use rune::{El, Path, Phase, ScrollSpec, Shape, Tx, col, el, row};
 use rune_kit::ScrollBar as _;
 
+use super::super::super::layout::text_button;
 use super::super::super::*;
-use super::super::{close, danger_button, ghost_button, outline_icon_button, running};
+use super::super::{close, icon_button, quiet_button, running};
 use super::{
     BODY_KEY, DiskUsageChartMode, DiskUsageUi, HoverInfo, cancel, drill_into, handle_key,
     navigate_up, pick_folder, press_sunburst, properties_selected, request_trash, reveal_selected,
@@ -393,22 +394,10 @@ fn small_button(
     a: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let p = a.palette();
-    row()
+    crate::views::look(&a.palette())
+        .small(&label, rune_settings::Tone::Soft)
         .key(key)
-        .h(22.0)
-        .px(6.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .role("button")
-        .cursor(rune::Cursor::Pointer)
-        .label(label.clone())
-        .hover_fill(p.accent_muted.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(on_press)
-        .child(txt(label, TYPE_SMALL_MEDIUM, p.accent.ink()))
 }
 
 // ---------------------------------------------------------------------------
@@ -943,7 +932,6 @@ fn summary_strip(tree: &cajonera_core::clean::DiskUsageTree, a: theme::Appearanc
 }
 
 fn footer(s: &AppState, idle: bool, scanning: bool, cleaning: bool, a: theme::Appearance) -> El {
-    let p = a.palette();
     let ui = &s.clean.disk_usage;
     let has_sel = ui.has_selection();
 
@@ -951,9 +939,8 @@ fn footer(s: &AppState, idle: bool, scanning: bool, cleaning: bool, a: theme::Ap
     let mut actions = row().key("du/actions").center_y().gap(8.0);
     if idle && has_sel {
         actions = actions
-            .child(danger_button(t("ops.trash"), a, |s, _| request_trash(s)).key("du/action/trash"))
             .child(
-                outline_icon_button(
+                icon_button(
                     t("clean.disk_usage.show_in_folder"),
                     &icons::FOLDER,
                     a,
@@ -962,7 +949,7 @@ fn footer(s: &AppState, idle: bool, scanning: bool, cleaning: bool, a: theme::Ap
                 .key("du/action/reveal"),
             )
             .child(
-                outline_icon_button(t("ops.properties"), &icons::STATUS_INFO, a, |s, _| {
+                icon_button(t("ops.properties"), &icons::STATUS_INFO, a, |s, _| {
                     properties_selected(s)
                 })
                 .key("du/action/properties"),
@@ -978,22 +965,29 @@ fn footer(s: &AppState, idle: bool, scanning: bool, cleaning: bool, a: theme::Ap
         bar = bar.child(actions);
     }
     bar = bar.child(el().grow(1.0));
+    bar = bar.child(quiet_button(t("common.close"), a, |s, _| close(s)).key("du/close"));
 
     if cleaning && s.clean.active_op.is_some() {
         bar = bar.child(
-            danger_button(t("common.cancel"), a, |s, _| super::super::cancel_clean(s))
-                .key("du/cancel-op"),
+            text_button(t("common.cancel"), a, false, |s, _| {
+                super::super::cancel_clean(s)
+            })
+            .key("du/cancel-op"),
         );
     } else if scanning {
-        bar = bar.child(danger_button(t("common.stop"), a, |s, _| cancel(s)).key("du/cancel-scan"));
+        bar = bar
+            .child(text_button(t("common.stop"), a, false, |s, _| cancel(s)).key("du/cancel-scan"));
     } else {
         bar = bar.child(
-            outline_icon_button(t("clean.rescan"), &icons::RELOAD, a, |s, _| start(s))
-                .key("du/rescan"),
+            icon_button(t("clean.rescan"), &icons::RELOAD, a, |s, _| start(s)).key("du/rescan"),
         );
     }
 
-    footer.child(bar.child(
-        ghost_button(t("common.close"), p.text_secondary, a, |s, _| close(s)).key("du/close"),
-    ))
+    if idle && has_sel {
+        bar = bar.child(
+            text_button(t("ops.trash"), a, true, |s, _| request_trash(s)).key("du/action/trash"),
+        );
+    }
+
+    footer.child(bar)
 }

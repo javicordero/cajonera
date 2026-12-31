@@ -284,6 +284,7 @@ palette! {
     selection_inactive: "color.selection.inactive" = "#353A4E" / "#3A3C42" / "#ECE9EA",
     focus_ring: "color.focus-ring" = "#CCB9FF" / "#CCB9FF" / "#5E48C8",
     danger: "color.danger" = "#FF878F" / "#FF878F" / "#B53249",
+    danger_solid: "color.danger.solid" = "#CF4058" / "#CF4058" / "#B53249",
     danger_muted: "color.danger.muted" = "#482632" / "#4A2A30" / "#FBE3E6",
     warning: "color.warning" = "#F1BE74" / "#F1BE74" / "#885414",
     warning_muted: "color.warning.muted" = "#423221" / "#453624" / "#F9EDD8",
@@ -733,7 +734,7 @@ mod tests {
 
     #[test]
     fn palettes_define_the_same_tokens() {
-        assert_eq!(Palette::TOKEN_COUNT, 37);
+        assert_eq!(Palette::TOKEN_COUNT, 38);
         let dark = DARK.tokens();
         let light = LIGHT.tokens();
         assert_eq!(dark.len(), Palette::TOKEN_COUNT);
@@ -850,6 +851,26 @@ mod tests {
         assert!((black.contrast_ratio(black) - 1.0).abs() < f32::EPSILON);
         // Symmetric.
         assert_eq!(black.contrast_ratio(white), white.contrast_ratio(black));
+    }
+
+    #[test]
+    fn filled_buttons_keep_their_label_legible() {
+        let white = Color::from_hex("#FFFFFF");
+        for (name, palette) in [
+            ("dark", DARK),
+            ("dark_gray", DARK_GRAY),
+            ("dark_legacy", DARK_LEGACY),
+            ("light", LIGHT),
+            ("light_rose", LIGHT_ROSE),
+        ] {
+            for (token, ink, fill) in [
+                ("accent", palette.text_on_accent, palette.accent),
+                ("danger.solid", white, palette.danger_solid),
+            ] {
+                let ratio = ink.contrast_ratio(fill);
+                assert!(ratio >= 4.5, "{name}: label on {token} is {ratio:.2}:1");
+            }
+        }
     }
 
     #[test]
