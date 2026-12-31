@@ -727,7 +727,11 @@ impl SidebarConfig {
     pub fn effective_top_order(&self) -> Vec<String> {
         let bottom = self.effective_bottom_order();
         let mut known = self.effective_order();
-        known.push(CONNECT_SERVER_SECTION_ID.to_owned());
+        if let Some(pos) = known.iter().position(|id| id == NETWORK_SECTION_ID) {
+            known.insert(pos + 1, CONNECT_SERVER_SECTION_ID.to_owned());
+        } else {
+            known.push(CONNECT_SERVER_SECTION_ID.to_owned());
+        }
         known.push(CLEAN_SECTION_ID.to_owned());
         known.push(TRASH_SECTION_ID.to_owned());
 
@@ -1590,7 +1594,7 @@ mod tests {
         assert!(!cfg.reorder_or_move_to_zone("unknown", false, Some(0)));
         assert!(!cfg.reorder_or_move_to_zone("unknown", true, None));
 
-        // Initial top: ["custom:favorites", "bookmarks", "devices", "network", "tags", "recents", "connect_server"]
+        // Initial top: ["custom:favorites", "bookmarks", "devices", "network", "connect_server", "tags", "recents"]
         // Initial bottom: ["clean", "trash"]
         assert_eq!(
             cfg.effective_top_order(),
@@ -1599,9 +1603,9 @@ mod tests {
                 "bookmarks",
                 "devices",
                 "network",
+                "connect_server",
                 "tags",
-                "recents",
-                "connect_server"
+                "recents"
             ]
         );
         assert_eq!(cfg.effective_bottom_order(), ["clean", "trash"]);
@@ -1623,9 +1627,9 @@ mod tests {
                 "custom:favorites",
                 "bookmarks",
                 "network",
+                "connect_server",
                 "tags",
-                "recents",
-                "connect_server"
+                "recents"
             ]
         );
         // Dropping onto same index is a no-op.
@@ -1640,9 +1644,9 @@ mod tests {
                 "bookmarks",
                 "devices",
                 "network",
+                "connect_server",
                 "tags",
-                "recents",
-                "connect_server"
+                "recents"
             ]
         );
 

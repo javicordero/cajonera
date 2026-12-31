@@ -217,6 +217,8 @@ pub enum MenuCmd {
     MountDevice,
     /// Ask to unmount the device mounted at the item target.
     UnmountDevice,
+    /// Disconnect a mounted network location at the item target.
+    DisconnectNetwork,
     /// Ask to eject the device named by the item argument.
     EjectDevice,
     /// Open the Add Bookmark modal (optional `arg` pre-fills collection).

@@ -11,6 +11,8 @@ pub const AUTOMOUNT: &str = "network-automount";
 pub const PENDING: &str = "network-pending";
 /// Marker used by the Windows native network enumeration.
 pub const WINDOWS_NETWORK: &str = "windows-network";
+/// Marker used by Linux GVfs FUSE network mounts (`$XDG_RUNTIME_DIR/gvfs/...`).
+pub const GVFS_NETWORK: &str = "gvfs-network";
 
 /// Stable icon and visibility key, independent of Windows path casing.
 pub fn preference_key(path: &Path) -> String {
@@ -51,8 +53,35 @@ pub fn windows_path_within(root: &str, path: &str) -> bool {
 
 pub fn is_network(volume: &Volume) -> bool {
     volume.fs_type.as_deref().is_some_and(|fs| {
-        fs == PENDING || fs == AUTOMOUNT || fs == WINDOWS_NETWORK || is_network_type(fs)
+        fs == PENDING
+            || fs == AUTOMOUNT
+            || fs == WINDOWS_NETWORK
+            || fs == GVFS_NETWORK
+            || is_network_type(fs)
     })
+}
+
+/// Whether the user can disconnect/unmount this network volume directly from
+/// the sidebar (user GVfs mounts on Linux, WNet shares/drives on Windows, and
+/// mounted network volumes on macOS; never inactive automount placeholders).
+pub fn is_disconnectable(volume: &Volume) -> bool {
+    let Some(fs) = volume.fs_type.as_deref() else {
+        return false;
+    };
+    if fs == PENDING || fs == AUTOMOUNT {
+        return false;
+    }
+    if fs == GVFS_NETWORK || fs == WINDOWS_NETWORK {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        is_network_type(fs)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
 }
 
 pub fn is_network_type(fs: &str) -> bool {
@@ -69,6 +98,8 @@ pub fn is_network_type(fs: &str) -> bool {
             | "davfs2"
             | "fuse.davfs2"
             | "fuse.davfs"
+            | "webdav"
+            | "afpfs"
             | "9p"
             | "afs"
             | "ceph"
@@ -164,6 +195,97 @@ pub fn systemd_network_mount(text: &str) -> Option<PathBuf> {
         || what.is_some_and(|v| v.starts_with("//") || (v.contains(":/") && !v.starts_with('/')));
     let path = PathBuf::from(where_?);
     (network && relevant(&path)).then_some(path)
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Build a network [`Volume`] from a GVfs FUSE mount directory name (e.g.
+/// `smb-share:server=nas,share=media` or `dav:host=cloud.example,ssl=true`).
+///
+/// Non-network GVfs backends (`mtp:`, `gphoto2:`, `trash:`, `admin:`, etc.)
+/// return `None`. Never touches the mount point itself.
+pub fn gvfs_network_volume(gvfs_root: &Path, entry_name: &str) -> Option<Volume> {
+    let (scheme, rest) = entry_name.split_once(':')?;
+    if !matches!(
+        scheme,
+        "smb-share" | "dav" | "davs" | "sftp" | "ftp" | "ftps" | "ftpis" | "nfs" | "afp-volume"
+    ) {
+        return None;
+    }
+    let mut host: Option<String> = None;
+    let mut share: Option<String> = None;
+    let mut prefix: Option<String> = None;
+    for part in rest.split(',') {
+        let Some((key, val)) = part.split_once('=') else {
+            continue;
+        };
+        let decoded = percent_decode(val);
+        if decoded.is_empty() {
+            continue;
+        }
+        match key {
+            "server" | "host" => host = Some(decoded),
+            "share" | "volume" => share = Some(decoded),
+            "prefix" => prefix = Some(decoded),
+            _ => {}
+        }
+    }
+    let label = match (scheme, host.as_deref(), share.as_deref(), prefix.as_deref()) {
+        ("smb-share" | "nfs" | "afp-volume", Some(h), Some(s), _) => format!("{s} — {h}"),
+        ("smb-share" | "nfs" | "afp-volume", None, Some(s), _) => s.to_owned(),
+        ("dav" | "davs", Some(h), _, Some(p)) if p != "/" => {
+            format!("{h}/{}", p.trim_start_matches('/'))
+        }
+        (_, Some(h), _, _) => h.to_owned(),
+        _ => entry_name.to_owned(),
+    };
+    let mount_point = gvfs_root.join(entry_name);
+    let mut item = volume(&mount_point, GVFS_NETWORK);
+    item.label = label;
+    Some(item)
+}
+
+/// Enumerate active network mounts exposed under a `gvfsd-fuse` root without
+/// descending into or statting any remote mount point.
+pub fn gvfs_locations(gvfs_root: &Path) -> Vec<Volume> {
+    let Ok(entries) = std::fs::read_dir(gvfs_root) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Volume> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            gvfs_network_volume(gvfs_root, &name.to_string_lossy())
+        })
+        .collect();
+    out.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+    out
 }
 
 /// Merge mountinfo with configured automounts. The live network mount wins over
@@ -356,7 +478,20 @@ pub fn discover_linux(mounts: &[MountRecord]) -> Vec<Volume> {
         PathBuf::from("/usr/lib/systemd/user"),
     ]);
     configured.extend(systemd_locations(&user_dirs, mounts));
-    linux_locations(mounts, &configured)
+    let mut locations = linux_locations(mounts, &configured);
+    for record in mounts {
+        if record.fs_type == "fuse.gvfsd-fuse" {
+            for vol in gvfs_locations(&record.mount_point) {
+                if !locations
+                    .iter()
+                    .any(|existing| existing.mount_point == vol.mount_point)
+                {
+                    locations.push(vol);
+                }
+            }
+        }
+    }
+    locations
 }
 
 /// Local drive letters take precedence over stale remembered network mappings.
@@ -600,6 +735,60 @@ mod tests {
             [PathBuf::from("/mnt/data")]
         );
     }
+    #[test]
+    fn gvfs_network_volumes_parse_shares_and_skip_non_network_backends() {
+        let root = Path::new("/run/user/1000/gvfs");
+
+        let smb = gvfs_network_volume(root, "smb-share:server=nas.local,share=My%20Files").unwrap();
+        assert!(is_network(&smb));
+        assert_eq!(smb.fs_type.as_deref(), Some(GVFS_NETWORK));
+        assert_eq!(smb.label, "My Files — nas.local");
+        assert_eq!(
+            smb.mount_point,
+            root.join("smb-share:server=nas.local,share=My%20Files")
+        );
+        assert!(!smb.removable);
+        assert_eq!((smb.total_bytes, smb.free_bytes), (None, None));
+
+        let dav = gvfs_network_volume(
+            root,
+            "dav:host=cloud.example.com,ssl=true,prefix=%2Fremote.php%2Fdav",
+        )
+        .unwrap();
+        assert!(is_network(&dav));
+        assert_eq!(dav.label, "cloud.example.com/remote.php/dav");
+
+        let dav_root =
+            gvfs_network_volume(root, "dav:host=cloud.example.com,ssl=true,prefix=%2F").unwrap();
+        assert_eq!(dav_root.label, "cloud.example.com");
+
+        let sftp = gvfs_network_volume(root, "sftp:host=devbox,user=alice").unwrap();
+        assert!(is_network(&sftp));
+        assert_eq!(sftp.label, "devbox");
+
+        for ignored in [
+            "mtp:host=Phone_1234",
+            "gphoto2:host=Camera",
+            "trash:",
+            "admin:",
+            "cdda:host=sr0",
+        ] {
+            assert!(gvfs_network_volume(root, ignored).is_none(), "{ignored}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gvfs_locations_lists_only_network_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("smb-share:server=nas,share=media")).unwrap();
+        std::fs::create_dir(tmp.path().join("mtp:host=pixel")).unwrap();
+        let volumes = gvfs_locations(tmp.path());
+        assert_eq!(volumes.len(), 1);
+        assert_eq!(volumes[0].label, "media — nas");
+        assert!(is_network(&volumes[0]));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn only_relevant_network_systemd_units_are_used() {
