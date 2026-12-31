@@ -1408,5 +1408,7 @@
   "ops.error.disconnected": "「{{device}}」は接続されていません",
   "window.close_ops.title": "Cajonera を閉じますか？",
   "window.close_ops.message": "実行中または待機中の操作があります。今閉じると、不完全なファイルを残さずにキャンセルされます。",
-  "window.close_ops.confirm": "キャンセルして閉じる"
+  "window.close_ops.confirm": "キャンセルして閉じる",
+  "ops.waiting.hint": "再接続されると自動的に再開します。",
+  "ops.waiting.another_hint": "別のドライブには何も書き込まれません。"
 }

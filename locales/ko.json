@@ -1408,5 +1408,7 @@
   "ops.error.disconnected": "“{{device}}”가 연결되어 있지 않습니다",
   "window.close_ops.title": "Cajonera를 닫을까요?",
   "window.close_ops.message": "진행 중이거나 대기 중인 작업이 있습니다. 지금 닫으면 불완전한 파일을 남기지 않고 취소됩니다.",
-  "window.close_ops.confirm": "취소하고 닫기"
+  "window.close_ops.confirm": "취소하고 닫기",
+  "ops.waiting.hint": "다시 연결되면 자동으로 재개됩니다.",
+  "ops.waiting.another_hint": "다른 드라이브에는 아무것도 기록되지 않습니다."
 }

@@ -85,14 +85,19 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
         }
         if op.cancellable {
             let id = op.id;
-            body = body.child(text_button(
-                t("ops.progress.cancel"),
-                appearance,
-                false,
-                move |s, _| {
-                    s.cancel_operation(id);
-                },
-            ));
+            body = body.child(
+                row().w_full().justify_end().child(
+                    compact_action_button(
+                        t("ops.progress.cancel"),
+                        appearance,
+                        false,
+                        move |s, _| {
+                            s.cancel_operation(id);
+                        },
+                    )
+                    .key("tasks/running/cancel"),
+                ),
+            );
         }
     }
     for op in s.waiting_ops.values() {
@@ -104,12 +109,16 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
         }
         any_shown = true;
         let id = op.id;
-        let key = if waiting.another {
-            "ops.waiting.another"
+        let (title_key, hint_key) = if waiting.another {
+            ("ops.waiting.another", "ops.waiting.another_hint")
         } else {
-            "ops.waiting.device"
+            ("ops.waiting.device", "ops.waiting.hint")
         };
-        let message = t_args(key, &[("device", waiting.device.clone())]);
+        let message = t_args(title_key, &[("device", waiting.device.clone())]);
+        let hint = t(hint_key);
+
+        let mut card = col().key(format!("tasks/waiting/{id}")).w_full().gap(8.0);
+
         let mut header = row().w_full().gap(8.0).center_y().child(
             txt(op.operation.clone(), TYPE_BODY_MEDIUM, p.text_primary.ink())
                 .grow(1.0)
@@ -123,37 +132,88 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
                 p.text_secondary.ink(),
             ));
         }
-        let actions = row()
+        card = card.child(header);
+
+        if let Some(percent) = op.resolved_percent() {
+            let ratio = percent.min(100) as f32 / 100.0;
+            card = card.child(
+                row()
+                    .w_full()
+                    .h(4.0)
+                    .radius(2.0)
+                    .fill(p.surface_active.ink())
+                    .child(
+                        el().h_full()
+                            .grow(ratio * 100.0)
+                            .radius(2.0)
+                            .fill(p.warning.ink()),
+                    )
+                    .child(el().h_full().grow((1.0 - ratio) * 100.0)),
+            );
+        }
+
+        if let Some(current) = &op.current {
+            card = card.child(
+                txt(current.clone(), TYPE_MICRO, p.text_muted.ink())
+                    .w_full()
+                    .truncate(),
+            );
+        }
+
+        let callout = row()
+            .key(format!("tasks/waiting/{id}/callout"))
             .w_full()
             .gap(8.0)
+            .px(10.0)
+            .py(8.0)
+            .radius(theme::RADIUS_MD)
+            .fill(p.warning.ink().alpha(0.10))
+            .border(1.0, p.warning.ink().alpha(0.28))
             .child(
-                text_button(
+                el().pt(2.0)
+                    .child(super::glyph(&icons::WARNING, 14.0, p.warning.ink())),
+            )
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        txt(message, TYPE_SMALL_MEDIUM, p.text_primary.ink())
+                            .w_full()
+                            .wrap(),
+                    )
+                    .child(
+                        txt(hint, TYPE_MICRO, p.text_secondary.ink())
+                            .w_full()
+                            .wrap(),
+                    ),
+            );
+        card = card.child(callout);
+
+        let actions = row()
+            .w_full()
+            .justify_end()
+            .gap(6.0)
+            .child(
+                compact_action_button(t("ops.progress.cancel"), appearance, false, move |s, _| {
+                    s.cancel_operation(id);
+                })
+                .key(format!("tasks/waiting/{id}/cancel")),
+            )
+            .child(
+                compact_action_button(
                     t("ops.waiting.skip_finish"),
                     appearance,
-                    false,
+                    true,
                     move |s, _| {
                         s.finish_waiting_operation(id);
                     },
                 )
                 .key(format!("tasks/waiting/{id}/skip")),
-            )
-            .child(
-                text_button(t("ops.progress.cancel"), appearance, false, move |s, _| {
-                    s.cancel_operation(id);
-                })
-                .key(format!("tasks/waiting/{id}/cancel")),
             );
-        body = body
-            .child(header)
-            .child(
-                row()
-                    .w_full()
-                    .gap(6.0)
-                    .center_y()
-                    .child(super::glyph(&icons::WARNING, 12.0, p.warning.ink()))
-                    .child(txt(message, TYPE_SMALL, p.warning.ink()).grow(1.0).wrap()),
-            )
-            .child(actions);
+        card = card.child(actions);
+        body = body.child(card);
     }
     if !any_shown {
         body = body.child(txt(t("tasks.empty"), TYPE_BODY, p.text_muted.ink()));
@@ -182,8 +242,8 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
             Some(8.0),
             None,
         )
-        .w(320.0)
-        .padding(12.0)
+        .w(340.0)
+        .padding(14.0)
         .gap(10.0)
         .radius(theme::RADIUS_LG)
         .fill(p.surface_overlay.ink())
@@ -217,6 +277,42 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
                 ),
         )
         .child(body)
+}
+
+/// Compact button for inline task actions: secondary (emphasized) or quiet ghost.
+fn compact_action_button(
+    label: String,
+    appearance: theme::Appearance,
+    emphasized: bool,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let p = appearance.palette();
+    let mut btn = row()
+        .h(26.0)
+        .px(10.0)
+        .center_y()
+        .radius(theme::RADIUS_SM)
+        .focusable(true)
+        .role("button")
+        .cursor(rune::Cursor::Pointer)
+        .label(label.clone())
+        .hover_fill(p.surface_hover.ink())
+        .press_fill(p.surface_active.ink())
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .on_press(on_press);
+    if emphasized {
+        btn = btn
+            .fill(p.surface_active.ink())
+            .border(1.0, p.border.ink())
+            .child(txt(label, TYPE_SMALL_MEDIUM, p.text_primary.ink()));
+    } else {
+        btn = btn.border(1.0, p.border_subtle.ink()).child(txt(
+            label,
+            TYPE_SMALL,
+            p.text_secondary.ink(),
+        ));
+    }
+    btn
 }
 
 /// Compact toggle inside the Task Center for post-copy SHA-256 verification.

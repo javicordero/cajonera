@@ -1408,5 +1408,7 @@
   "ops.error.disconnected": "« {{device}} » n’est pas connecté",
   "window.close_ops.title": "Fermer Cajonera ?",
   "window.close_ops.message": "Des opérations sont en cours ou en attente. Fermer maintenant les annulera sans laisser de fichiers incomplets.",
-  "window.close_ops.confirm": "Fermer et annuler"
+  "window.close_ops.confirm": "Fermer et annuler",
+  "ops.waiting.hint": "Elle reprendra automatiquement dès la reconnexion.",
+  "ops.waiting.another_hint": "Rien ne sera écrit sur l’autre disque."
 }

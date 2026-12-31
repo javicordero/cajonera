@@ -1408,5 +1408,7 @@
   "ops.error.disconnected": "“{{device}}” non è connesso",
   "window.close_ops.title": "Chiudere Cajonera?",
   "window.close_ops.message": "Ci sono operazioni in corso o in attesa. Chiudendo ora verranno annullate senza lasciare file incompleti.",
-  "window.close_ops.confirm": "Chiudi e annulla"
+  "window.close_ops.confirm": "Chiudi e annulla",
+  "ops.waiting.hint": "Riprenderà automaticamente non appena verrà ricollegato.",
+  "ops.waiting.another_hint": "Non verrà scritto nulla sull’altro disco."
 }

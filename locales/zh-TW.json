@@ -1408,5 +1408,7 @@
   "ops.error.disconnected": "「{{device}}」未連線",
   "window.close_ops.title": "關閉 Cajonera？",
   "window.close_ops.message": "有操作正在進行或等待。現在關閉將取消這些操作，且不會留下不完整的檔案。",
-  "window.close_ops.confirm": "關閉並取消"
+  "window.close_ops.confirm": "關閉並取消",
+  "ops.waiting.hint": "重新連線後將自動繼續。",
+  "ops.waiting.another_hint": "不會向另一個磁碟寫入任何內容。"
 }

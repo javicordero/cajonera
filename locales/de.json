@@ -1408,5 +1408,7 @@
   "ops.error.disconnected": "„{{device}}“ ist nicht verbunden",
   "window.close_ops.title": "Cajonera schließen?",
   "window.close_ops.message": "Vorgänge laufen oder warten noch. Beim Schließen werden sie abgebrochen, ohne unvollständige Dateien zu hinterlassen.",
-  "window.close_ops.confirm": "Schließen und abbrechen"
+  "window.close_ops.confirm": "Schließen und abbrechen",
+  "ops.waiting.hint": "Wird automatisch fortgesetzt, sobald es wieder verbunden ist.",
+  "ops.waiting.another_hint": "Auf das andere Laufwerk wird nichts geschrieben."
 }

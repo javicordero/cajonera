@@ -1408,5 +1408,7 @@
   "ops.error.disconnected": "“{{device}}” is not connected",
   "window.close_ops.title": "Close Cajonera?",
   "window.close_ops.message": "Operations are in progress or waiting. Closing now will cancel them without leaving incomplete files.",
-  "window.close_ops.confirm": "Close and cancel"
+  "window.close_ops.confirm": "Close and cancel",
+  "ops.waiting.hint": "It will resume automatically once reconnected.",
+  "ops.waiting.another_hint": "Nothing will be written to the other drive."
 }
