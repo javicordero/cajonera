@@ -1499,6 +1499,10 @@ fn tile<S: FilesHost>(s: &S, i: usize, cell: f32, label_w: f32, count: usize) ->
             }
         });
     if is_dir {
+        let tab_path = entry.path();
+        tile = tile.on_middle_press(move |s: &mut S, tx: &mut Tx| {
+            s.open_folder_in_new_tab(&tab_path, tx);
+        });
         let layout_key = super::entry_anchor_key(cajonera_core::ViewMode::Grid, &entry.path());
         tile = tile.on_layout(move |s: &mut S, r: [f32; 4]| {
             s.note_cascade_anchor(&layout_key, r);

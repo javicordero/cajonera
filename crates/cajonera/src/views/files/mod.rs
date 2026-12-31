@@ -663,6 +663,8 @@ pub trait FilesHost: 'static {
     fn view_focused(&self) -> bool;
     /// Opens a folder (navigate) or file (default app).
     fn open_path(&mut self, path: &Path, tx: &mut Tx);
+    /// Open a folder (or folder inside an archive) in a new tab of the active panel.
+    fn open_folder_in_new_tab(&mut self, _path: &Path, _tx: &mut Tx) {}
     /// Whether a plain single click opens entries directly instead of requiring a double click.
     fn single_click(&self) -> bool {
         false
@@ -2133,10 +2135,10 @@ pub(crate) fn row_key_entry(entry: &FileEntry) -> Cow<'static, str> {
 
 /// The icon and name of a List or Details row: the part that drags the entry away while
 /// the rest of an unselected row starts a rubber band.
-pub(crate) fn row_handle<S: FilesHost>(path: &Path, icon: El, label: El) -> El {
+pub(crate) fn row_handle<S: FilesHost>(path: &Path, is_dir: bool, icon: El, label: El) -> El {
     let press_path = path.to_path_buf();
     let open_path = path.to_path_buf();
-    let handle = rune::row()
+    let mut handle = rune::row()
         .key(format!("handle/{}", path.display()))
         .h_full()
         .shrink()
@@ -2147,9 +2149,13 @@ pub(crate) fn row_handle<S: FilesHost>(path: &Path, icon: El, label: El) -> El {
             if !s.single_click() {
                 s.open_path(&open_path, tx);
             }
-        })
-        .child(icon)
-        .child(label);
+        });
+    if is_dir {
+        let tab_path = path.to_path_buf();
+        handle = handle
+            .on_middle_press(move |s: &mut S, tx: &mut Tx| s.open_folder_in_new_tab(&tab_path, tx));
+    }
+    let handle = handle.child(icon).child(label);
     attach_drag_source::<S>(handle, path)
 }
 

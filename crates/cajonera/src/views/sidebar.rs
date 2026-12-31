@@ -1273,6 +1273,7 @@ fn row_view(
     let trash = r.glyph == SidebarGlyph::Trash;
     let disabled = r.disabled;
     let id = r.id.clone();
+    let middle_id = r.id.clone();
 
     // Utility rows align with section headers, leaving nested folders indented.
     let utility = matches!(r.glyph, SidebarGlyph::Clean | SidebarGlyph::Trash);
@@ -1352,6 +1353,30 @@ fn row_view(
                 s.navigate(id.clone());
                 super::shell::focus_listing_after_click(s, tx);
             }
+        })
+        .on_middle_press(move |s: &mut AppState, tx: &mut Tx| {
+            if disabled
+                || is_clean
+                || trash
+                || in_bookmarks
+                || in_tags
+                || middle_id.starts_with(super::shell::kdeconnect::ROW_KDECONNECT_PREFIX)
+            {
+                return;
+            }
+            let target = if in_recents {
+                middle_id
+                    .strip_prefix(super::shell::tags::ROW_RECENT_PREFIX)
+                    .unwrap_or(&middle_id)
+            } else {
+                &middle_id
+            };
+            tx.instant();
+            super::shell::bookmarks::exit(s);
+            super::shell::tags::exit(s);
+            super::shell::trash::exit(s);
+            super::shell::open_in_new_tab(s, cajonera_core::nav::Location::from(target));
+            super::shell::focus_listing_after_click(s, tx);
         });
 
     if !active && s.shell.sidebar.pinned_drag_preview.is_none() {

@@ -4624,7 +4624,7 @@ mod tests {
     }
 
     fn middle_click(rt: &mut Runtime<AppState>, key: &str) {
-        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        let (x, y) = element_center(rt, key).unwrap_or_else(|| panic!("missing {key}"));
         rt.pointer_move(x, y);
         rt.button_down(x, y, rune::PointerButton::Middle);
         rt.button_up(x, y, rune::PointerButton::Middle);
@@ -4760,6 +4760,81 @@ mod tests {
             middle_click(&mut rt, "crumb/overflow/0");
             assert_eq!((tabs(&rt, left), tabs(&rt, right)), (2, 2));
             assert_eq!(rt.state.workspace.active_group_id(), Some(right));
+        });
+    }
+
+    #[test]
+    fn middle_click_on_a_folder_in_the_listing_opens_a_tab_and_ignores_files() {
+        on_big_stack(|| {
+            let tree = TempTree::new("listing-middle");
+            let folder = tree.path().join("alpha");
+            let file = tree.path().join("notes.txt");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(&file, b"hello").unwrap();
+
+            for mode in [
+                cajonera_core::ViewMode::Details,
+                cajonera_core::ViewMode::List,
+                cajonera_core::ViewMode::Grid,
+            ] {
+                let mut state = drag_state(
+                    tree.path(),
+                    vec![dir_entry(0, folder.clone()), entry(1, file.clone())],
+                );
+                let pane = state.active_pane_id().expect("active pane");
+                state.files.get_mut(&pane).unwrap().set_mode(mode);
+                let mut rt = runtime_with(state);
+                let _ = rt.frame(1.0);
+                let first = rt.state.workspace.tabs()[0].id;
+                let (file_key, folder_key) = if mode == cajonera_core::ViewMode::Grid {
+                    (
+                        format!("grid/{}", file.display()),
+                        format!("grid/{}", folder.display()),
+                    )
+                } else {
+                    (
+                        format!("handle/{}", file.display()),
+                        format!("handle/{}", folder.display()),
+                    )
+                };
+
+                // Middle-clicking a regular file does not open a tab.
+                middle_click(&mut rt, &file_key);
+                assert_eq!(rt.state.workspace.tab_count(), 1, "{mode:?} file");
+
+                // Middle-clicking a folder opens it in a new tab and keeps the source tab.
+                middle_click(&mut rt, &folder_key);
+                assert_eq!(rt.state.workspace.tab_count(), 2, "{mode:?} folder");
+                assert_eq!(location(&rt), folder, "{mode:?}");
+                rt.state.select_tab(first.0.to_string());
+                let _ = rt.frame(1.0);
+                assert_eq!(location(&rt), tree.path(), "{mode:?} source tab");
+            }
+        });
+    }
+
+    #[test]
+    fn middle_click_on_a_sidebar_place_opens_a_tab_and_keeps_the_current_one() {
+        on_big_stack(|| {
+            let tree = TempTree::new("sidebar-middle");
+            let here = tree.path().join("here");
+            let pinned = tree.path().join("pinned");
+            std::fs::create_dir_all(&here).unwrap();
+            std::fs::create_dir_all(&pinned).unwrap();
+            let mut state = drag_state(&here, Vec::new());
+            state.shell.sidebar = discover_sidebar();
+            state.shell.sidebar.sections[0].rows =
+                sidebar_sections::folder_rows(std::slice::from_ref(&pinned));
+            let mut rt = runtime_with(state);
+            let _ = rt.frame(0.0);
+
+            let row_key = format!("sidebar/row/custom:favorites/{}", pinned.display());
+            assert!(rt.find(&row_key).is_some(), "missing sidebar row {row_key}");
+            middle_click(&mut rt, &row_key);
+            assert_eq!(rt.state.workspace.tab_count(), 2);
+            assert_eq!(rt.state.workspace.active_index(), 1);
+            assert_eq!(location(&rt), pinned);
+            assert_eq!(tab_folders(&rt), [here.clone(), pinned]);
         });
     }
 

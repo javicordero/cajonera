@@ -470,6 +470,10 @@ fn side_row<S: FilesHost>(s: &S, pane: u32, entry: &FileEntry, open: bool, row_h
         });
     line = super::attach_entry_drag::<S>(line, &entry.path());
     if is_dir {
+        let tab_path = entry.path();
+        line = line.on_middle_press(move |s: &mut S, tx: &mut Tx| {
+            s.open_folder_in_new_tab(&tab_path, tx);
+        });
         line = super::attach_folder_drop::<S>(
             line,
             &entry.path(),
