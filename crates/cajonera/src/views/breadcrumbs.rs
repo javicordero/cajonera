@@ -2,7 +2,7 @@
 
 pub(crate) mod completion;
 
-use super::shell::{close_breadcrumb_overflow, focus_listing_after_click};
+use super::shell::{close_breadcrumb_overflow, focus_listing_after_click, open_in_new_tab};
 use super::{Ink, icons, metrics, txt};
 use crate::i18n::{self, t};
 use crate::state::AppState;
@@ -26,6 +26,15 @@ pub struct Segment {
     pub current: bool,
     /// Whether this is the home segment (draws the home icon).
     pub home: bool,
+}
+
+impl Segment {
+    /// The place this segment stands for: a folder, or a folder inside an archive.
+    fn place(&self) -> Location {
+        self.location
+            .clone()
+            .unwrap_or_else(|| Location::from(self.path.as_str()))
+    }
 }
 
 /// Why the path typed in the field cannot be opened.
@@ -293,6 +302,18 @@ fn open_here(segment: &Segment) -> impl Fn(&mut AppState, &mut Tx) + 'static {
     }
 }
 
+/// A middle click on a segment: its folder opens in a new tab of the same panel, and the tab
+/// the click came from stays where it is. The press has already activated that panel.
+fn open_beside(segment: &Segment) -> impl Fn(&mut AppState, &mut Tx) + 'static {
+    let place = segment.place();
+    move |s, tx| {
+        close_breadcrumb_overflow(s);
+        s.exit_virtual_views();
+        open_in_new_tab(s, place.clone());
+        focus_listing_after_click(s, tx);
+    }
+}
+
 fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
     let color = if s.current {
@@ -317,6 +338,7 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(open_here(s))
+        .on_middle_press(open_beside(s))
         .on_secondary_press({
             let path = std::path::PathBuf::from(&s.path);
             let trigger = format!("crumb/{}/{}", index, s.id);
@@ -462,6 +484,7 @@ fn hidden_row(i: usize, s: &Segment, p: &theme::Palette) -> El {
         .role("menuitem")
         .label(s.label.clone())
         .on_press(open_here(s))
+        .on_middle_press(open_beside(s))
         .child(super::glyph(&icons::FOLDER, 14.0, p.text_muted.ink()))
         .child(
             txt(s.label.clone(), TYPE_BODY, p.text_primary.ink())

@@ -1592,7 +1592,7 @@ fn file_uri(path: &Path) -> String {
     uri
 }
 /// Open a folder or an archive in a tab, mirroring AppState::new_tab for a given path.
-pub(super) fn open_in_new_tab(s: &mut AppState, place: impl Into<cajonera_core::nav::Location>) {
+pub(crate) fn open_in_new_tab(s: &mut AppState, place: impl Into<cajonera_core::nav::Location>) {
     let view = s.default_view();
     s.workspace.open_tab(place, view);
     s.mark_session_dirty();
