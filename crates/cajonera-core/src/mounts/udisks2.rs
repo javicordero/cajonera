@@ -27,6 +27,7 @@ const OBJECT_MANAGER_PATH: &str = "/org/freedesktop/UDisks2";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 const BLOCK_IFACE: &str = "org.freedesktop.UDisks2.Block";
 const FILESYSTEM_IFACE: &str = "org.freedesktop.UDisks2.Filesystem";
+const ENCRYPTED_IFACE: &str = "org.freedesktop.UDisks2.Encrypted";
 const DRIVE_IFACE: &str = "org.freedesktop.UDisks2.Drive";
 const DRIVE_ATA_IFACE: &str = "org.freedesktop.UDisks2.Drive.Ata";
 const NVME_CONTROLLER_IFACE: &str = "org.freedesktop.UDisks2.NVMe.Controller";
@@ -170,13 +171,233 @@ pub fn mount(device: &str) -> Result<(), MountError> {
     call(&block, FILESYSTEM_IFACE, "Mount", &HashMap::new())
 }
 
-/// Eject the drive that hosts `device` (e.g. `/dev/sdb1` or `sdb1`).
+/// Safely eject or power off the drive that hosts `device` (e.g. `/dev/sdb1` or `sdb1`).
+///
+/// Unmounts all mounted filesystems belonging to the drive (and locks any
+/// unlocked encrypted containers on it) before calling `Drive.Eject` (when
+/// `Ejectable`) or `Drive.PowerOff` (when `CanPowerOff`). UDisks2 refuses
+/// both `Drive.Eject` and `Drive.PowerOff` with `DeviceBusy` while any
+/// partition on the drive remains mounted, and USB hard drives typically
+/// advertise `CanPowerOff = true` with `Ejectable = false`.
 ///
 /// The UI must have asked the user first; polkit may still prompt.
 pub fn eject(device: &str) -> Result<(), MountError> {
-    let block = block_object_path(device);
-    let drive = drive_object_path(&block)?;
-    call(&drive, DRIVE_IFACE, "Eject", &HashMap::new())
+    let canonical = std::fs::canonicalize(device)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| device.to_owned());
+    let block = block_object_path(&canonical);
+
+    zbus::block_on(async {
+        let connection = zbus::Connection::system().await.map_err(dbus)?;
+        let managed = get_managed_objects(&connection).await?;
+        let (blocks, drives) = parse_managed_objects(managed);
+
+        let drive_path = blocks
+            .iter()
+            .find(|b| b.path == block)
+            .and_then(|b| b.drive.clone())
+            .or(drive_object_path_on(&connection, &block).await)
+            .unwrap_or_else(|| "/".to_owned());
+
+        let drive_caps = drives.get(&drive_path).copied().unwrap_or_default();
+        let steps = plan_eject(&block, &drive_path, &blocks, drive_caps);
+        let empty: HashMap<String, Variant<'static>> = HashMap::new();
+
+        for step in steps {
+            match step {
+                EjectStep::Unmount(path) => {
+                    if let Err(err) =
+                        call_on(&connection, &path, FILESYSTEM_IFACE, "Unmount", &empty).await
+                        && !is_not_mounted_error(&err)
+                    {
+                        return Err(err);
+                    }
+                }
+                EjectStep::Lock(path) => {
+                    call_on(&connection, &path, ENCRYPTED_IFACE, "Lock", &empty).await?;
+                }
+                EjectStep::EjectDrive(path) => {
+                    call_on(&connection, &path, DRIVE_IFACE, "Eject", &empty).await?;
+                }
+                EjectStep::PowerOffDrive(path) => {
+                    call_on(&connection, &path, DRIVE_IFACE, "PowerOff", &empty).await?;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVariant>>>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ManagedBlock {
+    path: String,
+    drive: Option<String>,
+    crypto_backing_device: Option<String>,
+    cleartext_device: Option<String>,
+    has_mounted_filesystem: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DriveCapabilities {
+    ejectable: bool,
+    can_power_off: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EjectStep {
+    Unmount(String),
+    Lock(String),
+    EjectDrive(String),
+    PowerOffDrive(String),
+}
+
+async fn get_managed_objects(connection: &zbus::Connection) -> Result<ManagedObjects, MountError> {
+    let reply = connection
+        .call_method(
+            Some(UDISKS),
+            OBJECT_MANAGER_PATH,
+            Some(OBJECT_MANAGER),
+            "GetManagedObjects",
+            &(),
+        )
+        .await
+        .map_err(dbus)?;
+    reply.body().deserialize::<ManagedObjects>().map_err(dbus)
+}
+
+fn non_root_object_path(value: OwnedVariant) -> Option<String> {
+    OwnedObjectPath::try_from(value)
+        .ok()
+        .map(|p| p.to_string())
+        .filter(|p| p != "/")
+}
+
+fn parse_managed_objects(
+    managed: ManagedObjects,
+) -> (Vec<ManagedBlock>, HashMap<String, DriveCapabilities>) {
+    let mut blocks = Vec::new();
+    let mut drives = HashMap::new();
+
+    for (object_path, mut interfaces) in managed {
+        let path = object_path.to_string();
+
+        if let Some(mut drive_props) = interfaces.remove(DRIVE_IFACE) {
+            let ejectable = drive_props
+                .remove("Ejectable")
+                .and_then(|v| bool::try_from(v).ok())
+                .unwrap_or(false);
+            let can_power_off = drive_props
+                .remove("CanPowerOff")
+                .and_then(|v| bool::try_from(v).ok())
+                .unwrap_or(false);
+            drives.insert(
+                path.clone(),
+                DriveCapabilities {
+                    ejectable,
+                    can_power_off,
+                },
+            );
+        }
+
+        if let Some(mut block_props) = interfaces.remove(BLOCK_IFACE) {
+            let drive = block_props.remove("Drive").and_then(non_root_object_path);
+            let crypto_backing_device = block_props
+                .remove("CryptoBackingDevice")
+                .and_then(non_root_object_path);
+            let cleartext_device = interfaces
+                .remove(ENCRYPTED_IFACE)
+                .and_then(|mut props| props.remove("CleartextDevice"))
+                .and_then(non_root_object_path);
+            let has_mounted_filesystem = interfaces
+                .remove(FILESYSTEM_IFACE)
+                .and_then(|mut props| props.remove("MountPoints"))
+                .and_then(|v| Vec::<Vec<u8>>::try_from(v).ok())
+                .is_some_and(|mounts| !mounts.is_empty());
+
+            blocks.push(ManagedBlock {
+                path,
+                drive,
+                crypto_backing_device,
+                cleartext_device,
+                has_mounted_filesystem,
+            });
+        }
+    }
+
+    (blocks, drives)
+}
+
+fn plan_eject(
+    target_block: &str,
+    drive_path: &str,
+    blocks: &[ManagedBlock],
+    drive_caps: DriveCapabilities,
+) -> Vec<EjectStep> {
+    let mut drive_blocks: Vec<&ManagedBlock> = if drive_path != "/" {
+        blocks
+            .iter()
+            .filter(|b| b.drive.as_deref() == Some(drive_path))
+            .collect()
+    } else {
+        blocks.iter().filter(|b| b.path == target_block).collect()
+    };
+    drive_blocks.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut steps = Vec::new();
+    let mut unmounted = std::collections::HashSet::new();
+
+    // Unmount cleartext filesystems and lock their encrypted backing devices first.
+    for block in &drive_blocks {
+        let mut cleartext_paths: Vec<&str> = Vec::new();
+        if let Some(ct) = block.cleartext_device.as_deref() {
+            cleartext_paths.push(ct);
+        }
+        for other in blocks {
+            if other.crypto_backing_device.as_deref() == Some(block.path.as_str())
+                && !cleartext_paths.contains(&other.path.as_str())
+            {
+                cleartext_paths.push(other.path.as_str());
+            }
+        }
+        if cleartext_paths.is_empty() {
+            continue;
+        }
+        cleartext_paths.sort_unstable();
+        for ct_path in cleartext_paths {
+            if blocks
+                .iter()
+                .any(|b| b.path == ct_path && b.has_mounted_filesystem)
+                && unmounted.insert(ct_path.to_owned())
+            {
+                steps.push(EjectStep::Unmount(ct_path.to_owned()));
+            }
+        }
+        steps.push(EjectStep::Lock(block.path.clone()));
+    }
+
+    // Unmount all mounted filesystems on the drive itself.
+    for block in &drive_blocks {
+        if block.has_mounted_filesystem && unmounted.insert(block.path.clone()) {
+            steps.push(EjectStep::Unmount(block.path.clone()));
+        }
+    }
+
+    // Eject removable media (e.g. optical) or power off USB drives.
+    if drive_path != "/" {
+        if drive_caps.ejectable {
+            steps.push(EjectStep::EjectDrive(drive_path.to_owned()));
+        } else if drive_caps.can_power_off {
+            steps.push(EjectStep::PowerOffDrive(drive_path.to_owned()));
+        }
+    }
+
+    steps
+}
+
+fn is_not_mounted_error(err: &MountError) -> bool {
+    matches!(err, MountError::Dbus(msg) if msg.contains("UDisks2.Error.NotMounted"))
 }
 
 /// Populate `volume.health` for local block-device volumes via udisks2.
@@ -354,6 +575,20 @@ fn parse_nvme_props(mut props: HashMap<String, OwnedVariant>) -> RawNvmeSmart {
     }
 }
 
+async fn call_on(
+    connection: &zbus::Connection,
+    object_path: &str,
+    interface: &str,
+    method: &str,
+    body: &HashMap<String, Variant<'static>>,
+) -> Result<(), MountError> {
+    connection
+        .call_method(Some(UDISKS), object_path, Some(interface), method, body)
+        .await
+        .map(|_| ())
+        .map_err(dbus)
+}
+
 fn call(
     object_path: &str,
     interface: &str,
@@ -362,11 +597,7 @@ fn call(
 ) -> Result<(), MountError> {
     zbus::block_on(async {
         let connection = zbus::Connection::system().await.map_err(dbus)?;
-        connection
-            .call_method(Some(UDISKS), object_path, Some(interface), method, body)
-            .await
-            .map(|_| ())
-            .map_err(dbus)
+        call_on(&connection, object_path, interface, method, body).await
     })
 }
 
@@ -376,25 +607,6 @@ fn block_object_path(device: &str) -> String {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| device.to_owned());
     format!("{OBJECT_MANAGER_PATH}/block_devices/{name}")
-}
-
-fn drive_object_path(block_path: &str) -> Result<String, MountError> {
-    zbus::block_on(async {
-        let connection = zbus::Connection::system().await.map_err(dbus)?;
-        let reply = connection
-            .call_method(
-                Some(UDISKS),
-                block_path,
-                Some(PROPERTIES),
-                "Get",
-                &(BLOCK_IFACE, "Drive"),
-            )
-            .await
-            .map_err(dbus)?;
-        let value: OwnedVariant = reply.body().deserialize().map_err(dbus)?;
-        let path = OwnedObjectPath::try_from(value).map_err(dbus)?;
-        Ok(path.to_string())
-    })
 }
 
 fn block_object_for_mount(mount_point: &Path) -> Result<String, MountError> {
@@ -441,5 +653,173 @@ mod tests {
     fn availability_is_a_bool_without_panicking() {
         // In CI/WSL there is usually no system bus: false is a valid answer.
         let _ = available();
+    }
+
+    #[test]
+    fn plan_eject_unmounts_all_partitions_before_powering_off_usb_hdd() {
+        let drive = "/org/freedesktop/UDisks2/drives/WDC_WD10";
+        let other_drive = "/org/freedesktop/UDisks2/drives/NVME_ROOT";
+        let blocks = vec![
+            ManagedBlock {
+                path: "/org/freedesktop/UDisks2/block_devices/sda".into(),
+                drive: Some(drive.into()),
+                ..Default::default()
+            },
+            ManagedBlock {
+                path: "/org/freedesktop/UDisks2/block_devices/sda2".into(),
+                drive: Some(drive.into()),
+                has_mounted_filesystem: true,
+                ..Default::default()
+            },
+            ManagedBlock {
+                path: "/org/freedesktop/UDisks2/block_devices/sda1".into(),
+                drive: Some(drive.into()),
+                has_mounted_filesystem: true,
+                ..Default::default()
+            },
+            ManagedBlock {
+                path: "/org/freedesktop/UDisks2/block_devices/nvme0n1p1".into(),
+                drive: Some(other_drive.into()),
+                has_mounted_filesystem: true,
+                ..Default::default()
+            },
+        ];
+
+        let steps = plan_eject(
+            "/org/freedesktop/UDisks2/block_devices/sda1",
+            drive,
+            &blocks,
+            DriveCapabilities {
+                ejectable: false,
+                can_power_off: true,
+            },
+        );
+
+        assert_eq!(
+            steps,
+            vec![
+                EjectStep::Unmount("/org/freedesktop/UDisks2/block_devices/sda1".into()),
+                EjectStep::Unmount("/org/freedesktop/UDisks2/block_devices/sda2".into()),
+                EjectStep::PowerOffDrive(drive.into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_eject_uses_drive_eject_when_ejectable() {
+        let drive = "/org/freedesktop/UDisks2/drives/BD_RE_HL_DT_ST";
+        let blocks = vec![ManagedBlock {
+            path: "/org/freedesktop/UDisks2/block_devices/sr0".into(),
+            drive: Some(drive.into()),
+            has_mounted_filesystem: true,
+            ..Default::default()
+        }];
+
+        let steps = plan_eject(
+            "/org/freedesktop/UDisks2/block_devices/sr0",
+            drive,
+            &blocks,
+            DriveCapabilities {
+                ejectable: true,
+                can_power_off: false,
+            },
+        );
+
+        assert_eq!(
+            steps,
+            vec![
+                EjectStep::Unmount("/org/freedesktop/UDisks2/block_devices/sr0".into()),
+                EjectStep::EjectDrive(drive.into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_eject_unmounts_cleartext_and_locks_encrypted_partition_before_power_off() {
+        let drive = "/org/freedesktop/UDisks2/drives/USB_LUKS";
+        let blocks = vec![
+            ManagedBlock {
+                path: "/org/freedesktop/UDisks2/block_devices/sdb1".into(),
+                drive: Some(drive.into()),
+                cleartext_device: Some("/org/freedesktop/UDisks2/block_devices/dm_2d0".into()),
+                ..Default::default()
+            },
+            ManagedBlock {
+                path: "/org/freedesktop/UDisks2/block_devices/dm_2d0".into(),
+                crypto_backing_device: Some("/org/freedesktop/UDisks2/block_devices/sdb1".into()),
+                has_mounted_filesystem: true,
+                ..Default::default()
+            },
+        ];
+
+        let steps = plan_eject(
+            "/org/freedesktop/UDisks2/block_devices/sdb1",
+            drive,
+            &blocks,
+            DriveCapabilities {
+                ejectable: false,
+                can_power_off: true,
+            },
+        );
+
+        assert_eq!(
+            steps,
+            vec![
+                EjectStep::Unmount("/org/freedesktop/UDisks2/block_devices/dm_2d0".into()),
+                EjectStep::Lock("/org/freedesktop/UDisks2/block_devices/sdb1".into()),
+                EjectStep::PowerOffDrive(drive.into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn plan_eject_without_physical_drive_only_unmounts_target_block() {
+        let blocks = vec![ManagedBlock {
+            path: "/org/freedesktop/UDisks2/block_devices/loop0".into(),
+            has_mounted_filesystem: true,
+            ..Default::default()
+        }];
+
+        let steps = plan_eject(
+            "/org/freedesktop/UDisks2/block_devices/loop0",
+            "/",
+            &blocks,
+            DriveCapabilities::default(),
+        );
+
+        assert_eq!(
+            steps,
+            vec![EjectStep::Unmount(
+                "/org/freedesktop/UDisks2/block_devices/loop0".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn plan_eject_succeeds_with_unmount_only_when_drive_neither_ejectable_nor_powerable_off() {
+        let drive = "/org/freedesktop/UDisks2/drives/FIXED_DISK";
+        let blocks = vec![ManagedBlock {
+            path: "/org/freedesktop/UDisks2/block_devices/sdc1".into(),
+            drive: Some(drive.into()),
+            has_mounted_filesystem: true,
+            ..Default::default()
+        }];
+
+        let steps = plan_eject(
+            "/org/freedesktop/UDisks2/block_devices/sdc1",
+            drive,
+            &blocks,
+            DriveCapabilities {
+                ejectable: false,
+                can_power_off: false,
+            },
+        );
+
+        assert_eq!(
+            steps,
+            vec![EjectStep::Unmount(
+                "/org/freedesktop/UDisks2/block_devices/sdc1".into()
+            )]
+        );
     }
 }
