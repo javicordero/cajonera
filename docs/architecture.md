@@ -57,7 +57,7 @@ cajonera/                                  # repo root (workspace)
 │   │       ├── core/                      # mod.rs (dispatcher), event.rs, listing.rs, ops.rs, search.rs, thumb.rs, tests.rs
 │   │       ├── fs/                        # cancel, entry, listing, metadata, sort, stats
 │   │       ├── archive/                   # list, extract, compress, decode, rar, zip_write, chunks, pool, safety, time, bsdtar, tests
-│   │       ├── fsops/                     # copy, move_op, trash, delete, rename, create, conflict, progress, journal, validate, tests
+│   │       ├── fsops/                     # copy, move_op, trash, delete, rename, create, conflict, progress, pace, journal, validate, tests
 │   │       ├── nav/                       # history, path
 │   │       ├── session/                   # workspace, snapshot, restore, store
 │   │       ├── search/                    # filter, matcher, walk (+ tests)
@@ -635,7 +635,7 @@ Fine-grained changes invalidate affected subtrees and their ancestors. F5, opera
 | `UiEvent` (workers → UI) | 2048 | `send_timeout` in a loop that checks cancellation; a full channel slows the worker instead of growing memory |
 | Thumbnail requests | bounded per generation | `try_send`; dropped requests are re-requested when visible |
 | Thumbnail results | shared `UiEvent` | `try_send`; stale or full results are dropped and regenerated on demand |
-| Op progress | coalesced | At most ~10 Hz per operation; progress never blocks the operation |
+| Op progress | coalesced | At most ~10 Hz per operation; progress never blocks the operation. Speed and time left (`fsops::pace`) are worked out only when an event is due, never per block. Copies done by the system (`CopyFile2`, parallel folders) keep counters that the operation's thread reads on that beat, and only while they run |
 | Conflict request/decision | one in-flight per op | Operation waits cancellably for the UI's decision |
 
 Listing batches are 256 entries and 512 metadata updates. Search batches hold up to 256 hits. If fewer hits are available after 2,048 scanned entries, the UI receives a partial first batch as soon as any hit is available. The UI drains at most a 4 ms budget per frame.
