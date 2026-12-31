@@ -3,6 +3,7 @@ name = "cajonera-mmap"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 description = "Read-only maps of immutable files, isolated so the Cajonera core stays free of unsafe code."
 
 [dependencies]
