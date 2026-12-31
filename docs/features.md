@@ -468,7 +468,7 @@ A folder can keep its own view: view mode, sort order, icon size and grouping by
 ### 4.3 Rename
 
 - `F2` or context menu:
-  - **Single selection:** Grid, List and Details edit the name in place, with the extension excluded from the initial selection. Other views and search use the rename dialog.
+  - **Single selection:** Grid, List and Details edit the name in place, with the extension excluded from the initial selection. In the grid the field grows over the tiles below to show a long name, up to eight lines, then scrolls; the listing scrolls when the field would not fit in view. Other views and search use the rename dialog.
   - **Multi-selection (`selection.len() > 1`):** opens the **Batch Rename** modal dialog with:
     - **Template** tokens: `{name}` (stem without extension), `{ext}` (extension; with none, the dot before it goes too), `{orig}` (full original name), `{n}` / `{n:W}` (counter with configurable start, step and zero-padding), `{date}` / `{time}` (modification date/time), and `{parent}` (parent folder name).
     - **Find & Replace** (literal text, case-sensitive or case-insensitive, stem-only or including extension).
