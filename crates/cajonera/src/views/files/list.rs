@@ -151,6 +151,10 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 }
             }
         })
+        .chain_on_background_press(move |s: &mut S, tx: &mut Tx| {
+            let pane = s.pane_id();
+            s.background_press(pane, tx);
+        })
         .child(rows);
     if let Some(rect) = s.files().list.marquee.rect() {
         content = content.child(
@@ -192,7 +196,8 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         return row().h(row_h);
     };
     let p = s.palette();
-    let flags = row_flags(s.files(), entry, s.view_focused());
+    let mut flags = row_flags(s.files(), entry, s.view_focused());
+    flags.empty_ends = super::has_empty_row_ends(s.background_double_click(), s.files().mode);
 
     // The folder name carries the cascade anchor (see Details): natural
     // width, with a flexible spacer keeping the size cell at the row end.
@@ -249,11 +254,8 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
         r = r.child(super::columns::chevron(&p));
     }
     r = style_list_row(r, &p, flags);
-    if !flags.selected && !flags.drag_over {
-        r = r.press_fill(p.surface_active.to_rune());
-    }
     let press_path = entry.path();
-    r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_entry(s, &press_path, tx));
+    r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_row(s, &press_path, tx));
     let open_path = entry.path();
     let menu_path = entry.path();
     let is_dir = entry.kind.is_dir();
@@ -279,24 +281,20 @@ fn row_el<S: FilesHost>(s: &S, i: usize, row_h: f32) -> El {
             None,
         );
     }
-    r.on_double_press(move |s: &mut S, tx: &mut Tx| {
-        if !s.single_click() {
-            s.open_path(&open_path, tx);
-        }
-    })
-    .on_secondary_press(move |s: &mut S, press, tx| {
-        let exists = {
-            let (files, entries) = s.split_mut();
-            let exists = entries.iter().any(|e| e.path() == menu_path);
-            if exists && !files.selection.is_selected(&menu_path) {
-                files.selection.select_only(&menu_path);
+    r.on_double_press(move |s: &mut S, tx: &mut Tx| super::open_row(s, &open_path, tx))
+        .on_secondary_press(move |s: &mut S, press, tx| {
+            let exists = {
+                let (files, entries) = s.split_mut();
+                let exists = entries.iter().any(|e| e.path() == menu_path);
+                if exists && !files.selection.is_selected(&menu_path) {
+                    files.selection.select_only(&menu_path);
+                }
+                exists
+            };
+            if exists {
+                s.entry_context_menu(&menu_path, (press.x, press.y), tx);
             }
-            exists
-        };
-        if exists {
-            s.entry_context_menu(&menu_path, (press.x, press.y), tx);
-        }
-    })
+        })
 }
 
 #[cfg(test)]

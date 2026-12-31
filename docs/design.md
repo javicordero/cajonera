@@ -1130,6 +1130,7 @@ At fractional scale factors (1.25, 1.5, 1.75, 2) SVGs are rasterized at the phys
 
 - **Click** on a row selects it (replacing the selection) and focuses the file area.
 - **Ctrl+Click** toggles; **Shift+Click** extends from the anchor; **Ctrl+Shift+Click** adds a range.
+- **Empty ends of rows**: while the empty-space double click does something, a press before the icon or on the last 60 px of a List or Details row counts as empty space, so a listing that fills the pane still has some. Rows look the same but do not light up under the pointer there, and the icon and name always stand for the entry. Columns keep whole rows.
 - **Click on empty space** clears the selection; **drag on empty space** starts a marquee selection (1px accent border, 8% accent fill, additive with Ctrl).
 - **Double-click** opens (folder navigates, file opens with the default app). Single-click-to-open is a setting; when enabled, hover shows a 24px chevron affordance and selection follows the pointer.
 - **Middle-click** opens a folder in a new tab; on a file it opens the default app.

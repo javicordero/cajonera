@@ -620,6 +620,15 @@ pub trait FilesHost: 'static {
     }
     /// Makes `pane` the active one, so the rest of this host acts on it.
     fn focus_pane(&mut self, _pane: u32, _tx: &mut Tx) {}
+    /// Handles a primary press on empty background space inside `pane`.
+    /// Returns `true` when the press triggers a configured double-click action.
+    fn background_press(&mut self, _pane: u32, _tx: &mut Tx) -> bool {
+        false
+    }
+    /// Whether a double click on empty space does anything.
+    fn background_double_click(&self) -> bool {
+        false
+    }
     /// File-view state of `pane`, active or not.
     fn pane_files_mut(&mut self, _pane: u32) -> Option<&mut FilesState> {
         Some(self.files_mut())
@@ -2069,6 +2078,65 @@ pub(crate) fn press_entry<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
     s.clicked(path, tx);
 }
 
+/// The ends of a List or Details row that count as empty space while a double click there
+/// does something: a listing that fills the pane has no other. Nothing marks them. The left
+/// one stops before the icon.
+const EMPTY_ROW_ENDS: [f32; 2] = [10.0, 60.0];
+
+/// Whether the rows of `mode` have [`EMPTY_ROW_ENDS`]. `armed` tells whether a double click
+/// on empty space does anything. Columns are too narrow to give any width up.
+pub(crate) fn has_empty_row_ends(armed: bool, mode: ViewMode) -> bool {
+    armed && mode != ViewMode::Columns
+}
+
+/// Covers for the [`EMPTY_ROW_ENDS`] of a row, which does not light up under the pointer
+/// there. They take no press: the row tells its ends apart by itself.
+pub(crate) fn empty_row_ends() -> [El; 2] {
+    let [left, right] = EMPTY_ROW_ENDS;
+    let cover = |from_left, from_right, width| {
+        rune::el()
+            .pin(from_left, Some(0.0), from_right, Some(0.0))
+            .w(width)
+            .hover_alone()
+            .a11y_hidden()
+    };
+    [cover(Some(0.0), None, left), cover(None, Some(0.0), right)]
+}
+
+/// Whether a press lands on one of the [`EMPTY_ROW_ENDS`].
+pub(crate) fn on_empty_row_end(armed: bool, mode: ViewMode, tx: &Tx) -> bool {
+    let [left, right] = EMPTY_ROW_ENDS;
+    has_empty_row_ends(armed, mode)
+        && tx
+            .press_point()
+            .is_some_and(|at| at.x < left || at.x > at.w - right)
+}
+
+/// A click on a row outside its [`row_handle`].
+pub(crate) fn press_row<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
+    if on_empty_row_end(s.background_double_click(), s.files().mode, tx) {
+        press_row_space(s, tx);
+    } else {
+        press_entry(s, path, tx);
+    }
+}
+
+/// A double click on a row outside its [`row_handle`].
+pub(crate) fn open_row<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
+    if !s.single_click() && !on_empty_row_end(s.background_double_click(), s.files().mode, tx) {
+        s.open_path(path, tx);
+    }
+}
+
+/// A click on the part of a row that counts as empty space.
+fn press_row_space<S: FilesHost>(s: &mut S, tx: &mut Tx) {
+    if tx.mods() == rune::Mods::NONE {
+        s.files_mut().selection.none();
+    }
+    let pane = s.pane_id();
+    s.background_press(pane, tx);
+}
+
 fn finish_row_key(h1: u64, h2: u64, total_len: usize) -> Cow<'static, str> {
     const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mix = |mut x: u64| -> u64 {
@@ -2454,6 +2522,8 @@ pub struct RowFlags {
     pub hidden: bool,
     /// The pane has focus (selection vs selection.inactive).
     pub pane_focused: bool,
+    /// The row has [`EMPTY_ROW_ENDS`].
+    pub empty_ends: bool,
 }
 
 /// Computes the row states for one entry.
@@ -2466,6 +2536,7 @@ pub fn row_flags(files: &FilesState, entry: &FileEntry, pane_focused: bool) -> R
         symlink: entry.kind == EntryKind::Symlink,
         hidden: entry.hidden,
         pane_focused,
+        empty_ends: false,
     }
 }
 
@@ -2520,9 +2591,14 @@ pub fn style_row(mut el: El, p: &Palette, f: RowFlags) -> El {
         // The row's own hover motion cuts instantly on leave (the app root's
         // hover_motion_within does the same for the rest of the chrome): moving
         // fast across rows must not overlap one row's fade-out with the next.
-        el.hover_fill(p.surface_hover.to_rune())
-            .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-            .press_fill(p.surface_active.to_rune())
+        let el = el
+            .hover_fill(p.surface_hover.to_rune())
+            .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
+        if f.empty_ends {
+            // A pressed row would flash under a press on its ends.
+            return el.children(empty_row_ends());
+        }
+        el.press_fill(p.surface_active.to_rune())
     }
 }
 

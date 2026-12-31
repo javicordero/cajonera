@@ -1801,7 +1801,7 @@ pub(super) fn request_delete(s: &mut AppState) {
 /// Open a terminal in the active pane's directory through the core's real terminal
 /// module (detect + spawn with the directory as cwd). No terminal is faked: when
 /// none is installed a message says so and leads to the setting.
-pub(super) fn open_terminal(s: &mut AppState) {
+pub(crate) fn open_terminal(s: &mut AppState) {
     if s.refuse_in_archive() {
         return;
     }

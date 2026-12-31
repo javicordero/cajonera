@@ -970,6 +970,10 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 }
             }
         })
+        .chain_on_background_press(move |s: &mut S, tx: &mut Tx| {
+            let pane = s.pane_id();
+            s.background_press(pane, tx);
+        })
         .child(grid);
     if let Some(rect) = s.files().grid.marquee.rect() {
         content = content.child(
@@ -1156,54 +1160,59 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
         s.files_mut().set_visible(range);
         false
     });
-    let grid = grid.on_drag(move |s: &mut S, d, _tx| {
-        let folder_groups: Vec<GridGroup> = if has_folders {
-            vec![GridGroup {
-                start: 0,
-                count: folders_drag.len(),
-                dir: true,
-            }]
-        } else {
-            Vec::new()
-        };
-        match d.phase {
-            Phase::Down => {
-                let cols = grid_cols(d.w, cell);
-                let hit = tile_at(d.start_x, d.start_y, cols, (cell, cell), &folder_groups);
-                let mods = d.press_mods();
-                let marquee = &mut s.files_mut().grid.marquee;
-                if hit.is_some() || !has_folders {
-                    marquee.cancel();
-                } else {
-                    marquee.begin(d.start_x, d.start_y, mods.ctrl || mods.cmd);
-                }
-            }
-            Phase::Move => {
-                let active = s.files().grid.marquee.is_active();
-                if active {
-                    s.files_mut().grid.marquee.update(d.x, d.y);
-                }
-            }
-            Phase::Up => {
-                let additive = s.files().grid.marquee.is_additive();
-                let rect = s.files_mut().grid.marquee.finish();
-                if let Some(rect) = rect {
+    let grid = grid
+        .on_drag(move |s: &mut S, d, _tx| {
+            let folder_groups: Vec<GridGroup> = if has_folders {
+                vec![GridGroup {
+                    start: 0,
+                    count: folders_drag.len(),
+                    dir: true,
+                }]
+            } else {
+                Vec::new()
+            };
+            match d.phase {
+                Phase::Down => {
                     let cols = grid_cols(d.w, cell);
-                    let hits = marquee_hits(rect, cols, (cell, cell), &folder_groups);
-                    let paths: Vec<PathBuf> = hits
-                        .iter()
-                        .filter_map(|&local_i| {
-                            folders_drag
-                                .get(local_i)
-                                .and_then(|&entry_i| s.entries().get(entry_i))
-                                .map(|e| e.path())
-                        })
-                        .collect();
-                    s.files_mut().selection.set_paths(paths, additive);
+                    let hit = tile_at(d.start_x, d.start_y, cols, (cell, cell), &folder_groups);
+                    let mods = d.press_mods();
+                    let marquee = &mut s.files_mut().grid.marquee;
+                    if hit.is_some() || !has_folders {
+                        marquee.cancel();
+                    } else {
+                        marquee.begin(d.start_x, d.start_y, mods.ctrl || mods.cmd);
+                    }
+                }
+                Phase::Move => {
+                    let active = s.files().grid.marquee.is_active();
+                    if active {
+                        s.files_mut().grid.marquee.update(d.x, d.y);
+                    }
+                }
+                Phase::Up => {
+                    let additive = s.files().grid.marquee.is_additive();
+                    let rect = s.files_mut().grid.marquee.finish();
+                    if let Some(rect) = rect {
+                        let cols = grid_cols(d.w, cell);
+                        let hits = marquee_hits(rect, cols, (cell, cell), &folder_groups);
+                        let paths: Vec<PathBuf> = hits
+                            .iter()
+                            .filter_map(|&local_i| {
+                                folders_drag
+                                    .get(local_i)
+                                    .and_then(|&entry_i| s.entries().get(entry_i))
+                                    .map(|e| e.path())
+                            })
+                            .collect();
+                        s.files_mut().selection.set_paths(paths, additive);
+                    }
                 }
             }
-        }
-    });
+        })
+        .chain_on_background_press(move |s: &mut S, tx: &mut Tx| {
+            let pane = s.pane_id();
+            s.background_press(pane, tx);
+        });
 
     root.child(
         col()

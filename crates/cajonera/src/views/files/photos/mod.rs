@@ -556,6 +556,9 @@ pub(crate) fn render<S: FilesHost>(
                 select_marquee(s, &wall_drag, rect);
             }
         })
+        .chain_on_background_press(move |s: &mut S, tx: &mut Tx| {
+            s.background_press(pane, tx);
+        })
         .child(bands);
 
     for (i, tile) in wall.between(scroll_top - OVERSCAN_PX, scroll_bottom + OVERSCAN_PX) {
