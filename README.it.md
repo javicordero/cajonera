@@ -113,6 +113,9 @@ I grafici sono una selezione dei test. [Metodo e dettagli](docs/performance.md).
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="Libera spazio trova due copie della stessa foto e ne seleziona una"><br><b>Libera spazio</b><br>Svuota le cache sicure, controlla i file più pesanti e trova i duplicati. Una copia resta sempre.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="Uno schizzo accartocciato in una palla di carta che tocca il ferro ed entra nel cestino"><br><b>Lancia nel Cestino</b><br>Accartoccia il file e fai canestro. Gloriosamente inutile.</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="Una copia si mette in pausa quando USB Drive si scollega, attende nel Centro attività e nella barra di stato, poi riprende da sola fino al termine"><br><b>Copie che aspettano</b><br>Se un disco o una condivisione di rete si scollega durante la copia, l’operazione si ferma senza fallire file dopo file e riprende da sola appena torna lo stesso disco.</td>
+  </tr>
 </table>
 
 ## Personalizzazione

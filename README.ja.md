@@ -113,6 +113,9 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · Microsoft Defender 有効
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="「空き容量を増やす」が同じ写真の 2 つのコピーを見つけ、1 つを選ぶ様子"><br><b>空き容量を増やす</b><br>安全なキャッシュを消去し、容量の大きいファイルを確認し、重複を見つけます。コピーは必ず 1 つ残ります。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="スケッチを丸めた紙の玉がリングに当たり、ごみ箱に入る様子"><br><b>ごみ箱に投げる</b><br>ファイルを丸めてシュート。愛すべき無駄機能です。</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="USB Drive が切断されるとコピーが一時停止し、タスクセンターとステータスバーで待機し、再接続後に自動で再開して完了する様子"><br><b>待てるコピー</b><br>コピー中にドライブやネットワーク共有が切断されても、ファイルごとに失敗せず一時停止し、同じドライブが戻ると自動で再開します。</td>
+  </tr>
 </table>
 
 ## 自分好みに

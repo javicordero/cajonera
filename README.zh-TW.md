@@ -113,6 +113,9 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 開啟 Microsoft Defender
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="「釋放空間」找到同一張相片的兩個複本並選取其中一個"><br><b>釋放空間</b><br>清除安全的快取，檢查最占空間的檔案，找出重複檔案。一定會保留一份。</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="一張草圖揉成紙團，碰到籃框後掉進資源回收筒"><br><b>丟進資源回收筒</b><br>把檔案揉成一團，投籃得分。荒唐又痛快。</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="USB Drive 中斷連線時複製暫停，在工作中心與狀態列等待，重新連線後自動繼續並完成"><br><b>會等待的複製</b><br>複製途中磁碟或網路共用中斷連線時，作業會暫停而不會逐檔失敗，同一磁碟重新連線後自動繼續。</td>
+  </tr>
 </table>
 
 ## 個人化

@@ -113,6 +113,9 @@ The charts are a selection of the tests. [Method and detail](docs/performance.md
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="Free Up Space finding two copies of the same photo and selecting one of them"><br><b>Free Up Space</b><br>Clear safe caches, review the heaviest files and find duplicates. One copy always stays.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="A sketch crumpled into a paper ball that touches the rim and drops into the bin"><br><b>Throw to Trash</b><br>Crumple the file and sink the shot. Glorious nonsense.</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="A copy pauses when USB Drive disconnects, waits in the Task Center and status bar, then resumes automatically and finishes"><br><b>Copies that wait</b><br>If a drive or network share disconnects mid-copy, the job pauses without failing file by file and resumes on its own as soon as the same drive returns.</td>
+  </tr>
 </table>
 
 ## Make it yours

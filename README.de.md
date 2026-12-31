@@ -113,6 +113,9 @@ Die Diagramme zeigen eine Auswahl der Tests. [Methode und Details](docs/performa
     <td width="50%" valign="top"><img src="docs/assets/features/space.webp" width="100%" alt="Speicherplatz freigeben findet zwei Kopien desselben Fotos und wählt eine davon aus"><br><b>Speicherplatz freigeben</b><br>Löschen Sie sichere Caches, prüfen Sie die größten Dateien und finden Sie Duplikate. Eine Kopie bleibt immer erhalten.</td>
     <td width="50%" valign="top"><img src="docs/assets/features/throw.webp" width="100%" alt="Eine zu einer Papierkugel zerknüllte Skizze berührt den Rand und fällt in den Papierkorb"><br><b>In den Papierkorb werfen</b><br>Datei zerknüllen und den Korb treffen. Herrlicher Unsinn.</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="docs/assets/features/copies-wait.webp" width="100%" alt="Ein Kopiervorgang pausiert beim Trennen von USB Drive, wartet im Aufgabenfenster und in der Statusleiste und setzt danach automatisch fort"><br><b>Kopiervorgänge, die warten</b><br>Wird ein Laufwerk oder eine Netzwerkfreigabe mitten im Kopieren getrennt, pausiert der Vorgang ohne Datei für Datei zu scheitern und läuft automatisch weiter, sobald dasselbe Laufwerk zurückkehrt.</td>
+  </tr>
 </table>
 
 ## Anpassung
