@@ -1034,6 +1034,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `search.recursive_default` | bool | false | Start searches recursively. |
 | `navigation.terminal` | string \| `auto` | `auto` | Terminal command (see §11). |
 | `navigation.click_mode` | `double` \| `single` | `double` | Whether a single click or double click opens files and folders. |
+| `navigation.background_double_click` | `none` \| `open_terminal` | `none` | What a double click on the empty space of a file view does. Home and global search results ignore it. |
 | `operations.confirm_trash` | bool | false | Ask for confirmation before moving items to the Trash. |
 | `operations.verify_after_copy` | bool | false | Flush, re-read from disk, and verify SHA-256 integrity after copying each file. |
 | `operations.archive_format` | `zip` \| `tar.gz` \| `tar.xz` \| `tar.zst` \| `7z` \| `rar` | `zip` | Format selected in the compression dialog; the last one used. |
