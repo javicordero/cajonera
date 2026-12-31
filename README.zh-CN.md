@@ -10,11 +10,11 @@
 <p align="center">适用于 Linux、Windows 和 macOS 的原生文件管理器 · 预览阶段 (Pre-alpha) · <em>My PC, My Software</em> 的第 004 号项目</p>
 
 <p align="center">
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.0"><img alt="Linux · 0.13.0" src="https://img.shields.io/badge/Linux-0.13.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.0"><img alt="Windows x64 · 0.13.0" src="https://img.shields.io/badge/Windows_x64-0.13.0-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
-  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.0"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.1"><img alt="Linux · 0.13.1" src="https://img.shields.io/badge/Linux-0.13.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=linux&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.1"><img alt="Windows x64 · 0.13.1" src="https://img.shields.io/badge/Windows_x64-0.13.1-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=windows&amp;logoColor=B9A5FF"></a>
+  <a href="https://github.com/javicordero/cajonera/releases/tag/v0.13.1"><img alt="macOS · experimental" src="https://img.shields.io/badge/macOS-experimental-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=apple&amp;logoColor=B9A5FF"></a>
   <a href="Cargo.toml"><img alt="Rust + Rune" src="https://img.shields.io/badge/Rust-Rune-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=rust&amp;logoColor=B9A5FF"></a>
-  <a href="docs/release-notes-0.13.0.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
+  <a href="docs/release-notes-0.13.1.md"><img alt="Pre-alpha" src="https://img.shields.io/badge/Pre--alpha-5542BA?style=flat-square&amp;labelColor=141724"></a><br>
   <a href="https://x.com/javicordero_dev"><img alt="X: @javicordero_dev" src="https://img.shields.io/badge/-@javicordero__dev-5542BA?style=flat-square&amp;labelColor=141724&amp;logo=x&amp;logoColor=B9A5FF"></a>
 </p>
 
@@ -39,7 +39,7 @@
 
 <p align="center"><a href="https://raw.githubusercontent.com/javicordero/cajonera/main/Cajonera-004.mp4"><b>▶ 观看有声视频</b></a> · 2:06 · 1080p60 · 30 MB</p>
 
-**状态**： v0.13.0 是预览版（pre-alpha）。按钮现已有明确的层级和每屏一个主要操作，快速打开会按使用频率和最近使用排序，你可以用多种格式复制路径、双击空白处打开终端，并在 Windows 上用 Win+E 打开 Cajonera。欢迎[提交 issue](https://github.com/javicordero/cajonera/issues/new)，或在 [X](https://x.com/javicordero_dev) 上联系我。
+**状态**： v0.13.1 是预览版（pre-alpha）。图标视图中的重命名字段现在会扩展以显示长名称，代码签名与隐私政策以及各 crate 的许可证也已更新。欢迎[提交 issue](https://github.com/javicordero/cajonera/issues/new)，或在 [X](https://x.com/javicordero_dev) 上联系我。
 
 ## 功能
 
@@ -170,24 +170,24 @@ Windows 11 x64 · Ryzen 7 7800X3D · NVMe SSD · 开启 Microsoft Defender
 
 ## 下载
 
-**Cajonera 0.13.0**
+**Cajonera 0.13.1**
 
 Linux 需要 glibc 2.35 或更高版本（Ubuntu 22.04 或更新版本）。Windows 安装程序按用户安装且未签名，因此 SmartScreen 可能会发出警告。正在申请 SignPath Foundation 的免费签名：[Code signing policy](docs/code-signing-policy.md)（英文）。
 
 | 平台 | 直接下载 |
 | --- | --- |
-| Windows x64 | [安装程序 (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.13.0/Cajonera-0.13.0-x64-setup.exe) |
-| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.13.0/Cajonera-0.13.0-x64-portable.zip) |
-| Debian / Ubuntu amd64 | [软件包 (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.13.0/cajonera_0.13.0-1_amd64.deb) |
-| Fedora / openSUSE x86_64 | [软件包 (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.13.0/cajonera-0.13.0-1.x86_64.rpm) |
-| Linux x86_64 | [按用户安装 (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.13.0/Cajonera-0.13.0-x86_64.tar.gz) |
-| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.13.0/Cajonera-0.13.0-x86_64.AppImage) |
-| macOS · Apple Silicon (实验性) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.13.0/Cajonera-0.13.0-macos-arm64.zip) |
-| macOS · Intel (实验性) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.13.0/Cajonera-0.13.0-macos-x86_64.zip) |
+| Windows x64 | [安装程序 (.exe)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-x64-setup.exe) |
+| Windows x64 | [Portable ZIP](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-x64-portable.zip) |
+| Debian / Ubuntu amd64 | [软件包 (.deb)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/cajonera_0.13.1-1_amd64.deb) |
+| Fedora / openSUSE x86_64 | [软件包 (.rpm)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/cajonera-0.13.1-1.x86_64.rpm) |
+| Linux x86_64 | [按用户安装 (.tar.gz)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-x86_64.tar.gz) |
+| Linux x86_64 | [AppImage](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-x86_64.AppImage) |
+| macOS · Apple Silicon (实验性) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-macos-arm64.zip) |
+| macOS · Intel (实验性) | [.app (.zip)](https://github.com/javicordero/cajonera/releases/download/v0.13.1/Cajonera-0.13.1-macos-x86_64.zip) |
 
 Windows 便携版 ZIP 可解压到任意可写文件夹。在可执行文件旁保留 `portable.txt`，设置、状态和缓存就会存放在 `data/` 中；删除它则改回使用 `%APPDATA%` 和 `%LOCALAPPDATA%`，数据不会迁移。更新时下载新的 ZIP，并保留 `data/`。
 
-[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.13.0/SHA256SUMS) · [发行说明](docs/release-notes-0.13.0.md)
+[SHA256SUMS](https://github.com/javicordero/cajonera/releases/download/v0.13.1/SHA256SUMS) · [发行说明](docs/release-notes-0.13.1.md)
 
 仍需在真实的 KDE Plasma 桌面和更多 Windows 电脑上测试：任何反馈都有帮助。
 
@@ -196,9 +196,9 @@ Windows 便携版 ZIP 可解压到任意可写文件夹。在可执行文件旁�
 在 Windows 上，打开安装程序即可。在 Linux 上，在下载的软件包所在目录运行适用于您发行版的命令（`.rpm` 未签名）：
 
 ```sh
-sudo apt install ./cajonera_0.13.0-1_amd64.deb                               # Debian / Ubuntu
-sudo dnf install ./cajonera-0.13.0-1.x86_64.rpm                              # Fedora
-sudo zypper install --allow-unsigned-rpm ./cajonera-0.13.0-1.x86_64.rpm      # openSUSE
+sudo apt install ./cajonera_0.13.1-1_amd64.deb                               # Debian / Ubuntu
+sudo dnf install ./cajonera-0.13.1-1.x86_64.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./cajonera-0.13.1-1.x86_64.rpm      # openSUSE
 ```
 
 <details>
@@ -218,7 +218,7 @@ bash packaging/macos/build.sh target/release/cajonera
 为当前用户安装到 `~/Applications`。安装脚本在更改默认文件管理器前会询问，`[y/N]` 默认为“否”；它会自动备份，并可干净地恢复访达：
 
 ```sh
-bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.13.0-macos-$(uname -m).zip"
+bash packaging/macos/install.sh --app "packaging/out/Cajonera-0.13.1-macos-$(uname -m).zip"
 bash packaging/macos/install.sh --restore-default-file-manager
 ```
 
@@ -249,7 +249,7 @@ cargo build --release --locked -p cajonera
 
 ```text
 请从以下公共仓库为我的 Linux 用户安装 Cajonera：
-https://github.com/javicordero/cajonera (v0.13.0).
+https://github.com/javicordero/cajonera (v0.13.1).
 检查 docs/install.md 中的要求：rustup 会根据 rust-toolchain.toml 选择
 Rust 1.100.1，Linux 需要 libxkbcommon、wayland 和可用的 Vulkan 驱动程序。
 请使用干净的副本，不要使用 sudo。
