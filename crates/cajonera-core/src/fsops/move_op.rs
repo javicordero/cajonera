@@ -15,6 +15,10 @@ use super::{
 
 impl Job<'_> {
     pub(crate) fn move_pairs(&mut self, pairs: &[PlanPair]) {
+        if self.options.finish_move {
+            self.finish_moves(pairs);
+            return;
+        }
         #[cfg(windows)]
         {
             #[cfg(test)]
@@ -216,7 +220,7 @@ impl Job<'_> {
         // The staged tree is not at its final name: only the finished move is recorded.
         self.changes.enter();
         // The move is one step: a failure inside the staged tree undoes all of it.
-        self.step_pinned = true;
+        let pinned = std::mem::replace(&mut self.step_pinned, true);
         self.keep_owner = self.privileged;
         let copied = match kind {
             EntryKind::Dir => self.copy_dir_new(source, &staging),
@@ -226,7 +230,7 @@ impl Job<'_> {
         };
         self.changes.leave();
         self.keep_owner = false;
-        self.step_pinned = false;
+        self.step_pinned = pinned;
         let installed = match copied {
             Ok(()) => self.install_staged(source, &staging, target, overwrite, &prefix),
             Err(flow) => Err(flow),
@@ -300,6 +304,68 @@ impl Job<'_> {
                 FlowError::Cancel => self.stop(super::Stop::Cancelled),
             }
         }
+    }
+
+    /// Finish moves whose copies are in place but whose sources could not be removed.
+    fn finish_moves(&mut self, pairs: &[PlanPair]) {
+        for pair in pairs {
+            if self.check_cancel().is_err() {
+                return;
+            }
+            // One step for the whole source: a new retry has to look at all of it again.
+            self.begin_step(&pair.source, &pair.target, StepAction::RemoveSource);
+            let pinned = std::mem::replace(&mut self.step_pinned, true);
+            self.changes.enter();
+            let finished = self.finish_move(&pair.source, &pair.target);
+            self.changes.leave();
+            self.step_pinned = pinned;
+            match fs::symlink_metadata(&pair.source) {
+                Err(_) => self.changes.moved(&pair.source, &pair.target, false),
+                Ok(meta) if meta.is_dir() => {
+                    self.changes.source_left(&pair.source, &pair.target, false);
+                }
+                // The first attempt already recorded the copy.
+                Ok(_) => {}
+            }
+            if let Err(flow) = finished
+                && !self.handle(flow)
+            {
+                return;
+            }
+        }
+    }
+
+    /// Remove what the target already holds. What changed since it was copied, or was not
+    /// there, is moved like anything else, with the usual conflict if the target is taken.
+    fn finish_move(&mut self, source: &Path, target: &Path) -> Result<(), FlowError> {
+        self.check_cancel()?;
+        let meta =
+            fs::symlink_metadata(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+        if meta.is_dir() && fs::symlink_metadata(target).is_ok_and(|meta| meta.is_dir()) {
+            let entries =
+                fs::read_dir(source).map_err(|error| FlowError::Io(map_io(source, error)))?;
+            for entry in entries {
+                let entry = entry.map_err(|error| FlowError::Io(map_io(source, error)))?;
+                if let Err(flow) = self.finish_move(&entry.path(), &target.join(entry.file_name()))
+                    && !self.handle(flow)
+                {
+                    return Err(FlowError::Cancel);
+                }
+            }
+            return match fs::remove_dir(source) {
+                Ok(()) => {
+                    self.progress.files_done += 1;
+                    Ok(())
+                }
+                // Something stayed, and its own error says why.
+                Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+                Err(error) => Err(FlowError::Io(map_io(source, error))),
+            };
+        }
+        if verify_copy(source, target, true).is_ok() {
+            return self.remove_path_counting(source, true, 0);
+        }
+        self.move_one(source, target, None)
     }
 
     /// Merge-move for directories: each child is moved independently so a failure only

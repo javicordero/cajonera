@@ -10,6 +10,8 @@ use std::path::PathBuf;
 pub mod fast_fs;
 #[cfg(windows)]
 pub mod fast_recycle;
+#[cfg(windows)]
+pub mod in_use;
 
 /// Open the native Windows Share sheet for `paths`.
 ///

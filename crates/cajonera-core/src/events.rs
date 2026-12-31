@@ -174,6 +174,9 @@ pub struct OpOptions {
     pub follow_symlinks: bool,
     /// Flush, re-read from disk and compare SHA-256 hashes after copying each file.
     pub verify_after_copy: bool,
+    /// Resume a move across devices whose copies are already at the target: only what is
+    /// left of each source is pending.
+    pub finish_move: bool,
 }
 
 impl Default for OpOptions {
@@ -183,6 +186,7 @@ impl Default for OpOptions {
             preserve_metadata: true,
             follow_symlinks: false,
             verify_after_copy: false,
+            finish_move: false,
         }
     }
 }

@@ -569,6 +569,8 @@ pub struct ConfirmDialog {
 pub struct OpErrorEntry {
     pub path: PathBuf,
     pub message: String,
+    /// What is known, or being found out, about who has the entry open.
+    pub note: Option<String>,
 }
 
 /// Modal summary for an operation that finished with errors, with normal and admin retry.
@@ -580,6 +582,8 @@ pub struct OpErrorSummary {
     /// Ordinary operations that repeat only what failed; empty when there is no retry.
     pub retry_requests: Vec<cajonera_core::FsOpRequest>,
     pub admin_plan: Option<cajonera_core::fsops::admin::AdminRetryPlan>,
+    /// The search for the programs in the way, while there is one.
+    pub lookup: Option<std::sync::Arc<in_use::Lookup>>,
 }
 
 pub use properties::PropertiesView;
@@ -985,6 +989,7 @@ pub mod floating_menu;
 pub mod folder_picker;
 pub(crate) mod home;
 pub(crate) mod icon_overrides;
+pub mod in_use;
 pub(crate) mod kdeconnect;
 pub(crate) mod keys;
 mod layout;
@@ -7764,6 +7769,7 @@ mod tests {
             errors: vec![OpErrorEntry {
                 path: path.clone(),
                 message: "permission denied".to_owned(),
+                note: None,
             }],
             retry_requests: Vec::new(),
             admin_plan: Some(AdminRetryPlan {
@@ -7771,6 +7777,7 @@ mod tests {
                 requires_permanent_delete_confirm: confirm,
                 affected_paths: vec![path.clone()],
             }),
+            lookup: None,
         });
         (runtime_with(state), path)
     }

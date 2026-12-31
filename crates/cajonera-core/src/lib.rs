@@ -23,6 +23,7 @@ pub mod folder_views;
 pub mod fs;
 pub mod fsops;
 pub mod ids;
+pub mod in_use;
 pub mod kdeconnect;
 pub mod mime;
 pub mod model;

@@ -864,6 +864,12 @@ pub(super) fn op_error_summary_overlay(
         });
     for (idx, item) in summary.errors.iter().take(50).enumerate() {
         let path_text = item.path.display().to_string();
+        let note = item.note.as_ref().map(|note| {
+            txt(note.clone(), TYPE_SMALL, p.text_secondary.ink())
+                .key(format!("op-error-summary/note-{idx}"))
+                .w_full()
+                .wrap()
+        });
         list = list.child(
             col()
                 .key(format!("op-error-summary/item-{idx}"))
@@ -882,7 +888,8 @@ pub(super) fn op_error_summary_overlay(
                     txt(item.message.clone(), TYPE_SMALL, p.danger.ink())
                         .w_full()
                         .wrap(),
-                ),
+                )
+                .children(note),
         );
     }
     if summary.errors.len() > 50 {
@@ -905,7 +912,11 @@ pub(super) fn op_error_summary_overlay(
     if !summary.retry_requests.is_empty() {
         actions = actions.child(
             text_button(
-                t("ops.progress.retry_failed"),
+                t(if summary.errors.len() == 1 {
+                    "common.retry"
+                } else {
+                    "ops.progress.retry_failed"
+                }),
                 appearance,
                 false,
                 |s, tx| {

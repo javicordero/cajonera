@@ -584,6 +584,8 @@ pub struct AppState {
         crate::views::shell::BlockingKind,
         rune::task::Reply<Result<(), String>>,
     )>,
+    /// Running search for the programs behind the failures of the error summary.
+    pub in_use_job: Option<crate::views::shell::in_use::Job>,
     /// Running "Open with" candidate load: (path, mime) + worker reply of (id, name).
     pub open_with_job: Option<OpenWithJob>,
     /// The same list, loading for the search of the open context menu.

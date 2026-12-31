@@ -31,6 +31,7 @@ fn options(conflict: ConflictPolicy) -> OpOptions {
         preserve_metadata: true,
         follow_symlinks: false,
         verify_after_copy: false,
+        finish_move: false,
     }
 }
 

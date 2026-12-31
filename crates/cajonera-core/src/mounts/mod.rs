@@ -33,6 +33,19 @@ pub enum MountError {
     Io(#[from] std::io::Error),
 }
 
+impl MountError {
+    /// Whether the disk stays mounted because something on it is open.
+    pub fn is_busy(&self) -> bool {
+        match self {
+            // udisks2 has an error of its own for it, but ejecting reports a general one.
+            Self::Dbus(message) => {
+                message.contains("DeviceBusy") || message.contains("target is busy")
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Capacity and removability for one mount point, from `sysinfo` or `statvfs`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DiskSpace {

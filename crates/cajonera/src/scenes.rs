@@ -25,6 +25,7 @@
 //! - `toasts` (and `-light`) a long warning, an error and a success with Undo;
 //! - `transfer` (and `-light`) a copy under way with its speed and time left, in the status
 //!   bar and in the task center;
+//! - `in-use` (and `-light`) the summary of a move stopped by programs with files open;
 //! - `home` (and `-light`, `-first-run`, `-search`, `-split`) the home page with sample
 //!   pins, layouts, recent items, disks and tags. The page adapts to its pane:
 //!   `--size 640x900` shows it in a narrow window;
@@ -123,6 +124,8 @@ pub const ALL: &[Scene] = &[
     ("delete-progress-light", |s| {
         transfer(s, Appearance::Light, true)
     }),
+    ("in-use", |s| in_use(s, Appearance::Dark)),
+    ("in-use-light", |s| in_use(s, Appearance::Light)),
     ("undo-history", undo_history),
     ("undo-history-light", undo_history_light),
     ("bookmarks", bookmarks_dark),
@@ -1454,6 +1457,58 @@ fn toasts(state: &mut AppState) {
 
 fn toasts_light(state: &mut AppState) {
     toasts_with(state, Appearance::Light);
+}
+
+fn in_use(state: &mut AppState, appearance: Appearance) {
+    use crate::views::shell::{OpErrorSummary, in_use};
+    use cajonera_core::in_use::{Holder, HolderKind, InUse, Unknown};
+
+    files_with(state, appearance);
+    let holder = |name: &str, kind| Holder {
+        name: name.to_owned(),
+        kind,
+    };
+    let by = |path: &str, holders| InUse::By {
+        path: path.into(),
+        holders,
+    };
+    let failed = [
+        (
+            "/home/demo/Reports/budget.xlsx",
+            by(
+                "/home/demo/Reports/budget.xlsx",
+                vec![holder("LibreOffice Calc", HolderKind::App)],
+            ),
+        ),
+        (
+            "/home/demo/Photos",
+            by(
+                "/home/demo/Photos/2026/lake.tif",
+                vec![
+                    holder("GIMP", HolderKind::App),
+                    holder("backup", HolderKind::Service),
+                ],
+            ),
+        ),
+        ("/mnt/office/plan.odt", InUse::Unknown(Unknown::Network)),
+    ];
+    let errors = failed
+        .into_iter()
+        .map(|(path, answer)| in_use::sample(path.into(), answer))
+        .collect();
+    state.shell.overlays.op_error_summary = Some(OpErrorSummary {
+        operation: crate::i18n::t("ops.cut"),
+        completed: 12,
+        errors,
+        retry_requests: vec![cajonera_core::FsOpRequest {
+            sources: Vec::new(),
+            destination: cajonera_core::Destination::IntoDir(PathBuf::new()),
+            kind: cajonera_core::OpKind::Move,
+            options: Default::default(),
+        }],
+        admin_plan: None,
+        lookup: None,
+    });
 }
 
 fn undo_history(state: &mut AppState) {

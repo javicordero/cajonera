@@ -768,12 +768,11 @@ pub fn build_normal_retry(original: &FsOpRequest, outcome: &OpOutcome) -> Vec<Fs
             let mut requests: Vec<FsOpRequest> = Vec::new();
             for step in failed_steps(original, outcome, |_| true) {
                 let conflict = match step.action {
-                    StepAction::Create => original.options.conflict,
+                    StepAction::Create | StepAction::RemoveSource => original.options.conflict,
                     StepAction::Replace => ConflictPolicy::Overwrite,
                     StepAction::Merge | StepAction::Fill => ConflictPolicy::Merge,
-                    // The copy is done; moving again would only find a conflict.
-                    StepAction::RemoveSource => continue,
                 };
+                let finish_move = step.action == StepAction::RemoveSource;
                 let folder = step
                     .target
                     .parent()
@@ -785,6 +784,7 @@ pub fn build_normal_retry(original: &FsOpRequest, outcome: &OpOutcome) -> Vec<Fs
                 if let Some(folder) = &folder
                     && let Some(request) = requests.iter_mut().find(|request| {
                         request.options.conflict == conflict
+                            && request.options.finish_move == finish_move
                             && matches!(&request.destination, Destination::IntoDir(dir) if dir == folder)
                     })
                 {
@@ -803,6 +803,7 @@ pub fn build_normal_retry(original: &FsOpRequest, outcome: &OpOutcome) -> Vec<Fs
                     kind: original.kind,
                     options: OpOptions {
                         conflict,
+                        finish_move,
                         ..original.options
                     },
                 });
@@ -1128,6 +1129,7 @@ fn run_request(
             preserve_metadata,
             follow_symlinks: false,
             verify_after_copy: false,
+            finish_move: false,
         },
     };
     let mut resolver = DecidedResolver::new(existing);
@@ -1684,7 +1686,10 @@ mod tests {
                 preserve_metadata: true,
             }]
         );
-        assert!(build_normal_retry(&original, &outcome).is_empty());
+        let retries = build_normal_retry(&original, &outcome);
+        assert_eq!(retries.len(), 1);
+        assert_eq!(retries[0].sources, original.sources);
+        assert!(retries[0].options.finish_move);
     }
 
     #[test]
