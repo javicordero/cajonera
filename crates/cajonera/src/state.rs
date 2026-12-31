@@ -3022,6 +3022,8 @@ impl AppState {
         let action = self.background_double_click_action();
         if action == cajonera_core::config::BackgroundDoubleClick::None
             || tx.mods() != rune::Mods::NONE
+            || self.is_home_pane(pane)
+            || (self.active_pane_id() == Some(pane) && self.search.is_some())
         {
             self.bg_click = None;
             return false;
@@ -4641,6 +4643,14 @@ impl FilesHost for AppState {
             tx.animated();
             crate::views::shell::activate_pane(self, pane);
         }
+    }
+
+    fn background_press(&mut self, pane: u32, tx: &mut Tx) -> bool {
+        self.handle_background_press(PaneId(pane), tx)
+    }
+
+    fn background_double_click(&self) -> bool {
+        self.background_double_click_action() != cajonera_core::config::BackgroundDoubleClick::None
     }
 
     fn pane_files_mut(&mut self, pane: u32) -> Option<&mut FilesState> {

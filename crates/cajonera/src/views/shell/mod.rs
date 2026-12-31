@@ -5873,6 +5873,99 @@ mod tests {
         });
     }
 
+    /// Turns on the empty-space double click with a terminal that does not exist, so a test
+    /// opens nothing.
+    fn arm_background_double_click(state: &mut AppState, name: &str) {
+        let path =
+            std::env::temp_dir().join(format!("cajonera-{name}-{}.toml", std::process::id()));
+        let mut file = cajonera_core::config::ConfigFile::load(&path);
+        let mut config = file.config().clone();
+        config.navigation.background_double_click =
+            cajonera_core::config::BackgroundDoubleClick::OpenTerminal;
+        config.navigation.terminal = "cajonera-test-no-such-terminal".into();
+        file.set(config);
+        state.config = Some(file);
+    }
+
+    /// Makes the first press of a pair recent, however long this machine took to get here.
+    fn keep_first_press_fresh(rt: &mut Runtime<AppState>) {
+        if let Some((_, _, at)) = &mut rt.state.bg_click {
+            *at = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        }
+    }
+
+    fn shaky_click(rt: &mut Runtime<AppState>, (x, y): (f32, f32), t: f64) {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        let _ = rt.frame(t);
+        // A little hand shake is still a click.
+        rt.pointer_move(x + 1.0, y + 1.0);
+        rt.pointer_up(x + 1.0, y + 1.0);
+        let _ = rt.frame(t + 0.05);
+    }
+
+    #[test]
+    fn row_ends_count_as_empty_space_only_while_a_double_click_there_does_something() {
+        on_big_stack(|| {
+            use cajonera_core::ViewMode;
+            for mode in [ViewMode::List, ViewMode::Details] {
+                for active in [true, false] {
+                    for armed in [true, false] {
+                        let tree = TempTree::new("row-ends");
+                        let dir = tree.path().join("files");
+                        let path = |i: u32| dir.join(format!("f{i:03}.txt"));
+                        let (mut rt, pane) = if active {
+                            (full_rows_in(&dir, mode), None)
+                        } else {
+                            let (rt, pane) = full_rows_beside(tree.path(), &dir, mode);
+                            (rt, Some(pane))
+                        };
+                        if armed {
+                            rt.update(|s, _| arm_background_double_click(s, "row-ends"));
+                        }
+                        let _ = rt.frame(0.9);
+                        let row = rt
+                            .presented(&listing_key(mode, pane, &path(2)))
+                            .expect("row")
+                            .0;
+                        let y = row[1] + row[3] * 0.5;
+                        for (x, end) in [
+                            (row[0] + 4.0, true),
+                            (row[0] + row[2] - 50.0, true),
+                            // Beside the scroll bar, which keeps its own clicks.
+                            (row[0] + row[2] - 20.0, true),
+                            (row[0] + row[2] - 90.0, false),
+                        ] {
+                            let case = format!("{mode:?} active={active} armed={armed} x={x}");
+                            let empty = armed && end;
+                            let picked = if empty { Vec::new() } else { vec![path(2)] };
+                            rt.update(|s, _| {
+                                s.files_pane_mut().files_mut().selection.none();
+                                s.bg_click = None;
+                            });
+                            rt.pointer_move(x, y);
+                            let _ = rt.frame(0.95);
+                            let lit = rt
+                                .elements()
+                                .iter()
+                                .any(|el| el.rect == row && el.hover > 0.5);
+                            assert_eq!(lit, !empty, "{case}: the row lights up");
+                            shaky_click(&mut rt, (x, y), 1.0);
+                            assert_eq!(rt.state.selection_in_order(), picked, "{case}");
+                            assert_eq!(rt.state.bg_click.is_some(), empty, "{case}");
+                            if empty {
+                                keep_first_press_fresh(&mut rt);
+                                shaky_click(&mut rt, (x, y), 1.2);
+                                assert!(rt.state.bg_click.is_none(), "{case}: it ran");
+                                assert!(rt.state.selection_in_order().is_empty(), "{case}");
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     #[test]
     fn a_row_band_survives_scrolling_its_first_row_away() {
         on_big_stack(|| {

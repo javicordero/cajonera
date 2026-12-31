@@ -445,6 +445,10 @@ pub fn view<S: FilesHost>(s: &S) -> El {
                 }
             }
         })
+        .chain_on_background_press(move |s: &mut S, tx: &mut Tx| {
+            let pane = s.pane_id();
+            s.background_press(pane, tx);
+        })
         .child(rows);
     if let Some(rect) = s.files().details.marquee.rect() {
         content = content.child(
@@ -487,7 +491,8 @@ fn row_el<S: FilesHost>(
         return row().h(row_h);
     };
     let p = s.palette();
-    let flags = row_flags(s.files(), entry, s.view_focused());
+    let mut flags = row_flags(s.files(), entry, s.view_focused());
+    flags.empty_ends = super::has_empty_row_ends(s.background_double_click(), s.files().mode);
     let texts = s.files().details.row_text(entry, locale, today);
 
     let mut r = row()
@@ -506,18 +511,11 @@ fn row_el<S: FilesHost>(
         ));
     }
     r = style_list_row(r, &p, flags);
-    if !flags.selected && !flags.drag_over {
-        r = r.press_fill(p.surface_active.to_rune());
-    }
 
     let press_path = entry.path();
-    r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_entry(s, &press_path, tx));
+    r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_row(s, &press_path, tx));
     let open_path = entry.path();
-    r = r.on_double_press(move |s: &mut S, tx: &mut Tx| {
-        if !s.single_click() {
-            s.open_path(&open_path, tx);
-        }
-    });
+    r = r.on_double_press(move |s: &mut S, tx: &mut Tx| super::open_row(s, &open_path, tx));
     let menu_path = entry.path();
     let is_dir = entry.kind.is_dir();
     if is_dir {

@@ -1330,7 +1330,11 @@ fn inactive_viewport(
         .min_h((slot.viewport_h)(state).max(0.0))
         .frame_motion(rune::Anim::INSTANT)
         .child(rows);
-    content = inactive_band(content, pane, slot, hits, None);
+    content = inactive_band(content, pane, slot, hits, None).chain_on_background_press(
+        move |s: &mut AppState, tx: &mut Tx| {
+            s.handle_background_press(id, tx);
+        },
+    );
     if let Some(rect) = marquee.rect() {
         content = content.child(
             el().key(format!("pane/{pane}/{key}/marquee"))
@@ -1384,6 +1388,33 @@ fn activate_in_place(s: &mut AppState, pane: cajonera_core::PaneId, tx: &mut Tx)
     {
         tx.scroll_to_y(key, y);
     }
+}
+
+/// A click on a row of a pane without the keyboard, outside its icon and name.
+fn press_inactive_row(
+    s: &mut AppState,
+    pane: cajonera_core::PaneId,
+    path: &std::path::Path,
+    tx: &mut Tx,
+) {
+    let armed = files::FilesHost::background_double_click(s);
+    let mode = s.files.get(&pane).map(files::FilesPane::mode);
+    if mode.is_some_and(|mode| files::on_empty_row_end(armed, mode, tx)) {
+        press_inactive_space(s, pane, tx);
+    } else {
+        press_inactive_entry(s, pane, path, tx);
+    }
+}
+
+/// A click on the part of such a row that counts as empty space.
+fn press_inactive_space(s: &mut AppState, pane: cajonera_core::PaneId, tx: &mut Tx) {
+    activate_in_place(s, pane, tx);
+    if tx.mods() == rune::Mods::NONE
+        && let Some(files) = s.files.get_mut(&pane)
+    {
+        files.files_mut().selection.none();
+    }
+    s.handle_background_press(pane, tx);
 }
 
 /// A click on a row of a pane without the keyboard: activates the pane and selects.
@@ -1670,11 +1701,10 @@ pub(super) fn inactive_row(
         .role("button")
         .label(name.clone())
         .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
         .focus_fill(p.surface_active.ink())
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(move |s: &mut AppState, tx: &mut Tx| {
-            press_inactive_entry(s, pane, &press_path, tx);
+            press_inactive_row(s, pane, &press_path, tx);
         })
         .on_secondary_press(move |s: &mut AppState, press, tx| {
             activate_in_place(s, pane, tx);
@@ -1697,6 +1727,13 @@ pub(super) fn inactive_row(
         };
         line = line.fill(fill.ink());
     }
+    let armed = files::FilesHost::background_double_click(s);
+    line = if files::has_empty_row_ends(armed, files.mode()) {
+        // A pressed row would flash under a press on its ends.
+        line.children(files::empty_row_ends())
+    } else {
+        line.press_fill(p.surface_active.ink())
+    };
     // As in the active pane: a selected row carries the selection, the icon and name carry
     // their entry, and the rest of an unselected row starts a rubber band.
     let slot = if details { &DETAILS_BAND } else { &LIST_BAND };
