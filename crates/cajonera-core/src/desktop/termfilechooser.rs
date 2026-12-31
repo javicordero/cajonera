@@ -73,11 +73,7 @@ pub fn enable() -> io::Result<()> {
     {
         let config_home = linux_config_home()?;
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
-        // An AppImage runs from a mount that disappears on exit: point at the image itself.
-        let exe = match std::env::var_os("APPIMAGE").filter(|path| !path.is_empty()) {
-            Some(image) => PathBuf::from(image),
-            None => std::env::current_exe()?,
-        };
+        let exe = program()?;
         let seed = portals_seed(&portals_search_dirs(&config_home), desktop.as_deref())?;
         enable_at(&config_home, desktop.as_deref(), &exe, &seed)
     }
@@ -104,6 +100,16 @@ pub fn restore() -> io::Result<()> {
             io::ErrorKind::Unsupported,
             "termfilechooser integration is only available on Linux",
         ))
+    }
+}
+
+/// The program other parts of the desktop should start for Cajonera.
+#[cfg(target_os = "linux")]
+pub(super) fn program() -> io::Result<PathBuf> {
+    // An AppImage runs from a mount that disappears on exit: point at the image itself.
+    match std::env::var_os("APPIMAGE").filter(|path| !path.is_empty()) {
+        Some(image) => Ok(PathBuf::from(image)),
+        None => std::env::current_exe(),
     }
 }
 

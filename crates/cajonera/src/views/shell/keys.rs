@@ -6,7 +6,7 @@ use rune::PointerButton;
 
 /// Root focus key of the active file view, so closing a transient hands focus back
 /// to the listing instead of nowhere.
-pub(super) fn file_view_key(s: &AppState) -> String {
+pub(crate) fn file_view_key(s: &AppState) -> String {
     if let Some(pane) = s.active_pane_id().filter(|pane| s.is_home_pane(*pane)) {
         return home::search_key(pane.0);
     }

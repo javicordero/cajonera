@@ -11,22 +11,33 @@ use cajonera_core::config::{
     Appearance as AppearanceConfig, ClickMode, Config, DefaultView, Language, NewTab, OPACITY_MAX,
     OPACITY_MIN, SessionRestore, SortDirection, SortKey, Theme,
 };
+use cajonera_core::desktop::show_in_folder::{self, ShowInFolder};
 use rune::{Phase, Pixels, SurfaceFit};
 
 /// State and background task for the system association controls.
 #[derive(Default)]
 pub struct DefaultFileManagerUi {
     current: Option<bool>,
+    /// Who answers "Show in folder" for other programs; `None` where nobody has to.
+    show: Option<ShowInFolder>,
     confirming: bool,
     message: Option<(bool, String)>,
-    job: Option<rune::task::Reply<(DefaultFmAction, Result<bool, String>)>>,
+    job: Option<rune::task::Reply<DefaultFmReply>>,
 }
+
+/// What was asked, whether Cajonera is the default, who answers "Show in folder" and why
+/// that could not change.
+type DefaultFmReply = (
+    DefaultFmAction,
+    Result<(bool, Option<ShowInFolder>, Option<String>), String>,
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DefaultFmAction {
     Query,
     Set,
     Restore,
+    ShowInFolder(bool),
 }
 
 fn start_default_fm(s: &mut AppState, action: DefaultFmAction) {
@@ -38,11 +49,21 @@ fn start_default_fm(s: &mut AppState, action: DefaultFmAction) {
     let worker = move || {
         use cajonera_core::desktop::default_file_manager as fm;
         let result = (|| {
-            match action {
-                DefaultFmAction::Query => {}
-                DefaultFmAction::Set => fm::set_default()?,
-                DefaultFmAction::Restore => fm::restore()?,
-            }
+            // The folder association and this service are independent: one can fail alone.
+            let show = match action {
+                DefaultFmAction::Query => Ok(()),
+                DefaultFmAction::Set => {
+                    fm::set_default()?;
+                    show_in_folder::enable()
+                }
+                DefaultFmAction::Restore => {
+                    let show = show_in_folder::disable();
+                    fm::restore()?;
+                    show
+                }
+                DefaultFmAction::ShowInFolder(true) => show_in_folder::enable(),
+                DefaultFmAction::ShowInFolder(false) => show_in_folder::disable(),
+            };
             let current = fm::is_default()?;
             if (action == DefaultFmAction::Set && !current)
                 || (action == DefaultFmAction::Restore && current)
@@ -51,7 +72,8 @@ fn start_default_fm(s: &mut AppState, action: DefaultFmAction) {
                     "the system association did not change",
                 ));
             }
-            Ok(current)
+            let failed = show.err().map(|error| error.to_string());
+            Ok((current, show_in_folder::status(), failed))
         })()
         .map_err(|e: std::io::Error| e.to_string());
         (action, result)
@@ -73,10 +95,16 @@ pub fn settle_default_file_manager(s: &mut AppState) -> bool {
     };
     s.default_file_manager.job = None;
     match result {
-        Ok((action, Ok(current))) => {
+        Ok((action, Ok((current, show, failed)))) => {
             s.default_file_manager.current = Some(current);
+            s.default_file_manager.show = show;
             // Setting it is already reflected by the active status line.
-            if action == DefaultFmAction::Restore {
+            if let Some(error) = failed {
+                s.default_file_manager.message = Some((
+                    false,
+                    t_args("integration.show_in_folder_failed", &[("error", error)]),
+                ));
+            } else if action == DefaultFmAction::Restore {
                 s.default_file_manager.message = Some((true, t("integration.default_fm_restored")));
             }
         }
@@ -247,6 +275,14 @@ fn default_fm_group(
                         .key("default-fm/confirm")
                         .wrap(),
                 ));
+                if !current && state.show.is_some() {
+                    group = group.child(line(
+                        "default-fm/confirm-show-row",
+                        txt(t("settings.show_in_folder_confirm"), TYPE_BODY, look.text)
+                            .key("default-fm/confirm-show")
+                            .wrap(),
+                    ));
+                }
                 group = group.child(actions(
                     "default-fm/confirm-actions",
                     row()
@@ -289,6 +325,45 @@ fn default_fm_group(
                     .on_press(|s: &mut AppState| start_default_fm(s, DefaultFmAction::Query)),
             ));
         }
+    }
+    // Also after choosing another default elsewhere, which leaves Cajonera answering.
+    if let Some(show) = state.show
+        && state.job.is_none()
+        && !state.confirming
+        && (state.current == Some(true) || show != ShowInFolder::Off)
+    {
+        let on = show != ShowInFolder::Off;
+        group = group
+            .child(rune_settings::divider(look.border))
+            .child(line(
+                "show-in-folder/status-row",
+                txt(
+                    t(match show {
+                        ShowInFolder::On => "settings.show_in_folder_active",
+                        ShowInFolder::Waiting => "settings.show_in_folder_waiting",
+                        ShowInFolder::Off => "settings.show_in_folder_inactive",
+                    }),
+                    TYPE_BODY,
+                    look.text,
+                )
+                .key("show-in-folder/status")
+                .wrap(),
+            ))
+            .child(actions(
+                "show-in-folder/action-row",
+                look.button(
+                    &t(if on {
+                        "settings.show_in_folder_disable"
+                    } else {
+                        "settings.show_in_folder_enable"
+                    }),
+                    false,
+                )
+                .key("show-in-folder/action")
+                .on_press(move |s: &mut AppState| {
+                    start_default_fm(s, DefaultFmAction::ShowInFolder(!on))
+                }),
+            ));
     }
     if tfc.available {
         group = group.child(rune_settings::divider(look.border));
@@ -3089,6 +3164,32 @@ mod tests {
         let _ = rt.frame(0.0);
         assert!(rt.find("default-fm/action").is_some());
         assert!(rt.find("default-fm/accept").is_none());
+
+        // "Show in folder" exists only where the system has that service.
+        assert!(rt.find("show-in-folder/action").is_none());
+        for (current, show, offered) in [
+            (true, ShowInFolder::Off, true),
+            (true, ShowInFolder::Waiting, true),
+            (false, ShowInFolder::On, true),
+            (false, ShowInFolder::Off, false),
+        ] {
+            rt.update(|s, _| {
+                s.default_file_manager.current = Some(current);
+                s.default_file_manager.show = Some(show);
+            });
+            let _ = rt.frame(0.0);
+            assert_eq!(
+                rt.find("show-in-folder/action").is_some(),
+                offered,
+                "default {current}, {show:?}"
+            );
+        }
+        rt.update(|s, _| s.default_file_manager.confirming = true);
+        let _ = rt.frame(0.0);
+        assert!(
+            rt.find("default-fm/confirm-show").is_some(),
+            "the question says what else changes"
+        );
     }
 
     fn shortcuts_settings_runtime() -> rune::Runtime<AppState> {

@@ -225,6 +225,8 @@ struct Family {
     pickers: BTreeMap<u64, OpenPicker>,
     cross_requests: BTreeMap<u64, CrossTransferRequest>,
     cross_deliveries: BTreeMap<u64, CrossTransferDelivery>,
+    /// Window with tabs that had the focus last.
+    last_focused: Option<u64>,
     quitting: bool,
 }
 
@@ -357,6 +359,53 @@ impl Explorer {
 
     pub fn unregister_window(&self) {
         self.family.borrow_mut().window_handles.remove(&self.id);
+    }
+
+    pub fn host(&self, id: u64) -> Option<rune::AppHandle<AppState>> {
+        self.family.borrow().hosts.get(&id).cloned()
+    }
+
+    pub fn note_focus(&self) {
+        if self.picker.is_none() {
+            self.family.borrow_mut().last_focused = Some(self.id);
+        }
+    }
+
+    /// The window with tabs that was used last.
+    pub fn front(&self) -> u64 {
+        let family = self.family.borrow();
+        // Only the windows with tabs have a snapshot.
+        let open = |id: &u64| family.hosts.contains_key(id) && family.snapshots.contains_key(id);
+        family
+            .last_focused
+            .filter(|id| open(id))
+            .or_else(|| self.picker.is_none().then_some(self.id))
+            .or_else(|| family.snapshots.keys().copied().find(|id| open(id)))
+            .unwrap_or(self.id)
+    }
+
+    /// Another window with a tab in `folder`.
+    pub fn window_showing(&self, folder: &std::path::Path) -> Option<u64> {
+        let family = self.family.borrow();
+        family
+            .snapshots
+            .iter()
+            .find(|(id, snapshot)| {
+                **id != self.id
+                    && family.hosts.contains_key(id)
+                    && snapshot
+                        .layout
+                        .as_ref()
+                        .is_some_and(|layout| crate::show::snapshot_shows(layout, folder))
+            })
+            .map(|(id, _)| *id)
+    }
+
+    /// Shows window `id`, restored when minimized, in front of the others.
+    pub fn raise(&self, id: u64) {
+        if let Some(host) = self.host(id) {
+            host.open();
+        }
     }
 
     /// The receiving hook only applies the change, never persists it again.

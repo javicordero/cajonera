@@ -54,6 +54,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::picker::poll(state, tx);
     changed |= drain(state, tx);
     changed |= settle(state);
+    changed |= crate::show::poll(state, tx);
     changed |= state.finish_path_check();
     changed |= crate::views::breadcrumbs::completion::poll(state);
     changed |= crate::views::shell::trash::poll(state);

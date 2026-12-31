@@ -103,6 +103,7 @@ pub fn portal_available() -> bool {
 }
 
 pub mod default_file_manager;
+pub mod show_in_folder;
 pub mod termfilechooser;
 
 #[cfg(test)]
