@@ -76,13 +76,17 @@ jobs:
             --interval 10 \
             --max-wait 30
           python3 .github/scripts/release_pipeline.py mark wait-warm end
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
       - name: Add the release profile to the cache key
         run: python3 .github/scripts/release_pipeline.py profile-key
       - id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: ${{ matrix.operation == 'build' }}
-          shared-key: release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests-v2' || '' }}
+          cache-bin: false
+          add-rust-environment-hash-key: false
+          shared-key: release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests-v2' || '' }}${{ env.MACOS_DEPS_KEY }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: true
       - id: cache-state
@@ -141,6 +145,6 @@ jobs:
             --job "${{ matrix.operation }} (macos-${{ matrix.arch }})" \
             --os "${{ matrix.runner }}" \
             --profile release \
-            --shared-key "release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests-v2' || '' }}" \
+            --shared-key "release-v2-${{ matrix.target }}${{ matrix.operation == 'test' && '-tests-v2' || '' }}${{ env.MACOS_DEPS_KEY }}" \
             --cache-state "${{ steps.cache-state.outputs.cache_state || 'unknown' }}" \
             --dist-dir packaging/out

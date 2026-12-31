@@ -207,6 +207,40 @@ class TestReleaseProfileChange(unittest.TestCase):
             # One push carrying both still warms.
             self.assertEqual(rp.detect_warm("push", base, profile, repo)[:2], (True, "release-profile-changed"))
 
+            member = repo / "crates/app/Cargo.toml"
+            member.parent.mkdir(parents=True)
+            member.write_text('[dependencies]\nserde = "1"\n')
+            git("add", "crates/app/Cargo.toml")
+            changed = commit(bumped, bumped_lock)
+            self.assertTrue(rp.detect_warm("push", version_only, changed, repo)[0])
+
+    def test_macos_cache_ignores_local_version_and_license_but_tracks_build_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, lock = root / "Cargo.toml", root / "Cargo.lock"
+            manifest.write_text(self.OLD)
+            lock.write_text(BASE_LOCK)
+
+            def key(compiler="rust", sdk="15", flags=""):
+                return rp.macos_deps_key(root, compiler, sdk, flags)
+
+            base = key()
+            manifest.write_text(self.OLD.replace('version = "1.0.0"', 'version = "1.0.1"\nlicense = "MIT"'))
+            lock.write_text(BASE_LOCK.replace("1.0.0", "1.0.1"))
+            self.assertEqual(key(), base)
+            for changed in [key("rust2"), key(sdk="16"), key(flags="-C target-cpu=native")]:
+                self.assertNotEqual(base, changed)
+            lock.write_text(BASE_LOCK.replace("1.0.219", "1.0.220"))
+            self.assertNotEqual(base, key())
+            lock.write_text(BASE_LOCK)
+            manifest.write_text(self.OLD + 'lto = "thin"\n')
+            self.assertNotEqual(base, key())
+            manifest.write_text(self.OLD)
+            member = root / "vendor/settings/Cargo.toml"
+            member.parent.mkdir(parents=True)
+            member.write_text('[dependencies]\nserde = "1"\n')
+            self.assertNotEqual(base, key())
+
 
 class TestReleaseMetrics(unittest.TestCase):
     def test_hashes_complete_artifact(self):
@@ -324,7 +358,49 @@ class TestActiveRunGuards(unittest.TestCase):
 
 sys.path.insert(0, str(SCRIPT_PATH.parents[1]))
 import auto_candidate as auto
+from scripts import release_window as window
 sys.path.pop(0)
+
+
+class TestReleaseWindow(unittest.TestCase):
+    repo = "org/repo"
+
+    def pr(self, number, branch, *, draft=False, repo="org/repo", sha=None):
+        return {"number": number, "draft": draft, "head": {
+            "ref": branch, "repo": {"full_name": repo}, "sha": sha or str(number)}}
+
+    def states(self, *pulls, up_to_date=True):
+        return {sha: state for sha, state, _ in window.decisions(
+            pulls, self.repo, lambda _: up_to_date)}
+
+    def test_release_blocks_previously_green_and_new_prs_until_closed_or_draft(self):
+        older = self.pr(218, "fix/copy")
+        release = self.pr(221, "chore/release-0.13.0")
+        newer = self.pr(222, "fix/rename")
+        self.assertEqual(self.states(older), {"218": "success"})
+        self.assertEqual(self.states(older, release, newer),
+                         {"218": "pending", "221": "success", "222": "pending"})
+        self.assertEqual(self.states(older, newer), {"218": "success", "222": "success"})
+        self.assertEqual(self.states(older, release | {"draft": True})["218"], "success")
+
+    def test_oldest_ready_release_goes_first_and_must_include_main(self):
+        first = self.pr(41, "build/release-1.0.0")
+        second = self.pr(42, "release/1.1")
+        self.assertEqual(self.states(second, first), {"41": "success", "42": "pending"})
+        self.assertEqual(self.states(second), {"42": "success"})
+        self.assertEqual(self.states(first, up_to_date=False), {"41": "failure"})
+
+    def test_forks_cannot_reserve_main_and_shared_heads_cannot_bypass(self):
+        normal = self.pr(1, "feat/a")
+        fork = self.pr(2, "build/release-1.0.0", repo="other/repo")
+        self.assertEqual(self.states(normal, fork)["1"], "success")
+        self.assertEqual(self.states(normal, self.pr(3, "release/1", sha="1")), {"1": "failure"})
+
+    def test_reconciler_runs_only_main_code(self):
+        workflow = (SCRIPT_PATH.parents[1] / "workflows/release-window.yml").read_text()
+        self.assertIn("ref: refs/heads/main", workflow)
+        self.assertNotIn("github.event.pull_request.head", workflow)
+        self.assertNotIn("contents: write", workflow)
 
 
 class TestBranchPromotion(unittest.TestCase):

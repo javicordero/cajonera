@@ -237,6 +237,15 @@ def detect_warm(event_name: str, before: str, after: str, cwd: Path | None = Non
     ):
         return True, "release-profile-changed", changed_files
 
+    for path in changed_files:
+        if path.endswith("/Cargo.toml") or path in (".cargo/config", ".cargo/config.toml"):
+            return True, f"cargo-input-changed:{path}", changed_files
+    if "Cargo.toml" in changed_files:
+        old = git_show(before, "Cargo.toml", cwd)
+        new = git_show(after, "Cargo.toml", cwd)
+        if not old or not new or tomllib is None or manifest_inputs(old) != manifest_inputs(new):
+            return True, "workspace-inputs-changed", changed_files
+
     if "Cargo.lock" in changed_files:
         should_warm, reason = classify_lockfile_change(
             git_show(before, "Cargo.lock", cwd),
@@ -295,6 +304,32 @@ def active_warm_matches_os(
     return False
 
 
+def manifest_inputs(text: str) -> dict:
+    data = tomllib.loads(text)
+    for section in (data.get("package", {}), data.get("workspace", {}).get("package", {})):
+        for field in ("version", "license", "description", "authors", "repository", "homepage"):
+            section.pop(field, None)
+    return data
+
+
+def macos_deps_key(root: Path, compiler: str, sdk: str, flags: str) -> str:
+    """Key the dependency cache independently of local package versions and metadata."""
+    lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
+    local = {pkg["name"]: pkg["version"] for pkg in lock["package"] if "source" not in pkg}
+    for pkg in lock["package"]:
+        if "source" not in pkg:
+            pkg.pop("version")
+            pkg["dependencies"] = sorted(normalize_dep_entry(item, local)
+                                         for item in pkg.get("dependencies", []))
+    files = [root / "Cargo.toml", *root.glob("crates/*/Cargo.toml"), *root.glob("vendor/*/Cargo.toml")]
+    manifests = {p.relative_to(root).as_posix(): manifest_inputs(p.read_text(encoding="utf-8"))
+                 for p in files}
+    configs = {f: (root / f).read_text(encoding="utf-8")
+               for f in (*TOOLCHAIN_FILES, ".cargo/config", ".cargo/config.toml") if (root / f).is_file()}
+    inputs = [compiler, sdk, flags, configs, manifests, lock]
+    return "-deps-" + hashlib.sha256(canonical_json(inputs).encode()).hexdigest()[:24]
+
+
 def cmd_profile_key(args: argparse.Namespace) -> int:
     """Export the release profile hash for rust-cache to add to its key.
 
@@ -305,6 +340,12 @@ def cmd_profile_key(args: argparse.Namespace) -> int:
     key = hashlib.sha256(profile.encode("utf-8")).hexdigest()[:16]
     append_output(os.environ.get("GITHUB_ENV"), {"RUST_CACHE_RELEASE_PROFILE": key})
     print(f"RUST_CACHE_RELEASE_PROFILE={key}")
+    if os.environ.get("RUNNER_OS") == "macOS":
+        compiler = subprocess.check_output(["rustc", "-vV"], text=True).strip()
+        sdk = subprocess.check_output(["xcrun", "--show-sdk-version"], text=True).strip()
+        suffix = macos_deps_key(Path.cwd(), compiler, sdk, os.environ.get("RUSTFLAGS", ""))
+        append_output(os.environ["GITHUB_ENV"], {"MACOS_DEPS_KEY": suffix})
+        print(f"MACOS_DEPS_KEY={suffix}")
     return 0
 
 

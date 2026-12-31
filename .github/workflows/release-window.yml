@@ -1,0 +1,32 @@
+name: Coordinate releases
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, closed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+# Each run reconciles all open PRs, even if GitHub coalesces pending events.
+concurrency:
+  group: release-merge-window
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only use trusted main code. Never check out a PR or execute PR content.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Update the merge status on open PR heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release_window.py

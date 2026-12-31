@@ -6,12 +6,17 @@ on:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - '.cargo/config*'
       - 'rust-toolchain.toml'
       - 'rust-toolchain'
       - '.github/workflows/release-cache.yml'
       - '.github/workflows/release.yml'
       - '.github/workflows/macos-package.yml'
       - '.github/scripts/release_pipeline.py'
+  # GitHub evicts unused entries after seven days. Repair missed or evicted keys.
+  schedule:
+    - cron: '37 4 * * 1,4'
   workflow_dispatch:
 
 permissions:
@@ -135,6 +140,10 @@ jobs:
               rustup target add "${{ matrix.target }}"
             fi
           fi
+      - uses: actions/setup-python@v6
+        if: steps.guard.outputs.proceed == 'true' && runner.os == 'macOS'
+        with:
+          python-version: '3.13'
       - if: steps.guard.outputs.proceed == 'true'
         name: Add the release profile to the cache key
         shell: bash
@@ -147,8 +156,9 @@ jobs:
         if: steps.guard.outputs.proceed == 'true'
         uses: Swatinem/rust-cache@v2
         with:
-          cache-bin: ${{ matrix.test_args == '' }}
-          shared-key: ${{ matrix.shared_key }}
+          cache-bin: ${{ runner.os != 'macOS' && matrix.test_args == '' }}
+          add-rust-environment-hash-key: ${{ runner.os != 'macOS' }}
+          shared-key: ${{ matrix.shared_key }}${{ env.MACOS_DEPS_KEY }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-targets: true
       - id: cache-state
