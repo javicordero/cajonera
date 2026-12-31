@@ -1872,72 +1872,6 @@ pub(super) fn inspector(s: &AppState, m: &ShellView, appearance: theme::Appearan
         .border_sides([0.0, 0.0, 0.0, 1.0], p.border_subtle.ink())
 }
 
-const TAB: &str = "    ";
-
-/// Parts of `text` that each draw as one line, which keeps every paint operation short even
-/// for minified HTML and long URLs.
-fn preview_lines(text: &str, width: f32, font: theme::TypeToken) -> Vec<std::ops::Range<usize>> {
-    let advance = rune::text::measure("M", &[], font.rune().mono(), None)
-        .0
-        .max(1.);
-    let columns = (width / advance).floor().max(1.) as usize;
-    let mut lines = Vec::new();
-    let mut next = 0;
-    for full in text.split_inclusive('\n') {
-        let mut start = next;
-        next += full.len();
-        let line = full.strip_suffix('\n').unwrap_or(full);
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        let from = start;
-        let mut used = 0;
-        for (at, ch) in line.char_indices() {
-            let cells = match ch {
-                '\t' => TAB.len(),
-                ch if ch as u32 >= 0x2e80 => 2,
-                _ => 1,
-            };
-            if used + cells > columns && from + at > start {
-                lines.push(start..from + at);
-                start = from + at;
-                used = 0;
-            }
-            used += cells;
-        }
-        lines.push(start..from + line.len());
-    }
-    lines
-}
-
-/// Where byte `drawn` of a line is in the text, whose tabs are drawn as spaces.
-fn source_offset(text: &str, line: std::ops::Range<usize>, drawn: usize) -> usize {
-    let mut width = 0;
-    for (at, ch) in text[line.clone()].char_indices() {
-        if width >= drawn {
-            return line.start + at;
-        }
-        width += if ch == '\t' { TAB.len() } else { ch.len_utf8() };
-    }
-    line.end
-}
-
-#[test]
-fn preview_wraps_long_markup_and_keeps_blank_lines() {
-    let text = "abc\r\n\n<em>café</em>\n";
-    let lines = preview_lines(text, 30., TYPE_MONO);
-    assert_eq!(lines[1], 5..5);
-    assert!(lines.len() > 3);
-    let drawn: String = lines.iter().map(|line| &text[line.clone()]).collect();
-    assert_eq!(drawn, "abc<em>café</em>");
-}
-
-#[test]
-fn drawn_tabs_are_one_character_of_the_text() {
-    let text = "\té\tx";
-    for (drawn, source) in [(0, 0), (4, 1), (6, 3), (10, 4), (11, 5)] {
-        assert_eq!(source_offset(text, 0..5, drawn), source, "{drawn}");
-    }
-}
-
 /// Room the title, the details and the margins of Quick Look take around the content.
 const QUICK_LOOK_CHROME: (f32, f32) = (32.0, 96.0);
 
@@ -2165,83 +2099,8 @@ fn step_quick_preview(s: &mut AppState, delta: isize, tx: &mut Tx) -> bool {
     true
 }
 
-fn plain_text_preview(s: &AppState, text: &str, p: &theme::Palette, quick: bool) -> El {
-    let content = if quick {
-        let (w, h) = s.window_size.get();
-        let width = (w - 48.).clamp(1., 720.) - 48.;
-        let font = TYPE_MONO.scaled(s.preview_zoom.factor());
-        let lines = preview_lines(text, width, font);
-        let ink = p.text_secondary.ink();
-        let selection = p.text_selection().ink();
-        let line_h = font.line_height;
-        let text: std::rc::Rc<str> = text.into();
-        let lines: std::rc::Rc<[_]> = lines.into();
-        // The same rows hold other text after a zoom or in another file.
-        let revision = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut hash = std::hash::DefaultHasher::new();
-            (
-                &s.quick_preview,
-                text.len(),
-                lines.len(),
-                font.size.to_bits(),
-            )
-                .hash(&mut hash);
-            hash.finish()
-        };
-        let source = (text.clone(), lines.clone());
-        let rows = col()
-            .w_full()
-            .growth(GrowthSpec::default())
-            .virtual_rows(
-                lines.len(),
-                line_h,
-                |_: &AppState, i| i.to_string().into(),
-                move |_: &AppState, i| {
-                    mono(text[lines[i].clone()].replace('\t', TAB), font, ink)
-                        .selectable(true)
-                        .selection_color(selection)
-                        .h(line_h)
-                        .w_full()
-                        .pr(12.)
-                        .truncate()
-                },
-            )
-            .virtual_overscan(0., 0.)
-            .selection_group(true)
-            // As it is in the file: without the breaks of the wrapping and with its tabs.
-            .virtual_document_copy(revision, move |range| {
-                let (text, lines) = &source;
-                let at = |end: &rune::VirtualDocumentEndpoint| {
-                    let line = lines.get(end.row_index())?.clone();
-                    Some(source_offset(text, line, end.byte_offset()))
-                };
-                Some(text.get(at(range.start())?..at(range.end())?)?.to_owned())
-            });
-        let available = ((h - 48.).clamp(1., 540.) - 100.).max(0.);
-        col()
-            .key("quick-preview/text")
-            .h((available / line_h).floor() * line_h)
-            .child(rows)
-    } else {
-        col().key("inspector-text").grow(1.).child(
-            mono(text.to_owned(), TYPE_MONO, p.text_secondary.ink())
-                .w_full()
-                .min_w(0.)
-                .pr(12.)
-                .wrap_anywhere(),
-        )
-    };
-    content
-        .w_full()
-        .min_w(0.)
-        .min_h(0.)
-        .clip_rounded(2.)
-        .scroll(ScrollSpec::default())
-        .scroll_bar_styled(p.scroll_bar_style())
-}
-
 fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El {
+    use super::text_preview::{message, text_view};
     use crate::preview::{PreviewContent, PreviewOutcome};
 
     let p = appearance.palette();
@@ -2253,12 +2112,12 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
     } else {
         t("preview.title")
     };
-    let is_markdown_ready = s.selected_entry().is_some_and(|entry| {
-        matches!(
-            s.preview.outcome_for(entry),
-            Some(PreviewOutcome::Ready(PreviewContent::Markdown(_)))
-        )
-    });
+    let content = s
+        .selected_entry()
+        .and_then(|entry| match s.preview.outcome_for(entry)? {
+            PreviewOutcome::Ready(content) => content.has_source().then_some(content),
+            _ => None,
+        });
     let mut header = row().h(36.0).center_y().gap(8.0).child(
         txt(
             title,
@@ -2273,9 +2132,14 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
         .min_w(0.0)
         .truncate(),
     );
-    if is_markdown_ready {
-        header = header.child(super::rich_preview::markdown_mode_toggle(
-            s.preview.markdown_raw(),
+    if let Some(content) = content {
+        header = header.child(super::rich_preview::source_toggle(
+            s.preview.shows_source(),
+            match content {
+                PreviewContent::Table(..) => "preview.mode.table",
+                PreviewContent::Json(..) => "preview.mode.tree",
+                _ => "preview.markdown.rendered",
+            },
             appearance,
             quick,
         ));
@@ -2363,11 +2227,11 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
             PreviewOutcome::Ready(PreviewContent::Markdown(doc)) => {
                 super::rich_preview::markdown_view(
                     doc,
-                    s.preview.markdown_raw(),
+                    s.preview.shows_source(),
                     appearance,
                     quick,
                     zoom,
-                    |raw| plain_text_preview(s, raw, &p, quick),
+                    |raw| message(s, raw, &p, quick),
                 )
             }
             PreviewOutcome::Ready(PreviewContent::Archive(listing)) => {
@@ -2376,10 +2240,17 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
             PreviewOutcome::Ready(PreviewContent::Font(specimen)) => {
                 super::rich_preview::font_view(specimen, appearance, quick, zoom)
             }
-            PreviewOutcome::Ready(PreviewContent::Text(text)) => {
-                plain_text_preview(s, text, &p, quick)
+            PreviewOutcome::Ready(PreviewContent::Text(text)) => text_view(s, text, &p, quick),
+            PreviewOutcome::Ready(
+                PreviewContent::Table(_, text) | PreviewContent::Json(_, text),
+            ) if s.preview.shows_source() => text_view(s, text, &p, quick),
+            PreviewOutcome::Ready(PreviewContent::Table(table, _)) => {
+                super::data_preview::table_view(table, appearance, quick, zoom)
             }
-            PreviewOutcome::TooLarge(size) => plain_text_preview(
+            PreviewOutcome::Ready(PreviewContent::Json(tree, _)) => {
+                super::data_preview::json_view(s, tree, appearance, quick, zoom)
+            }
+            PreviewOutcome::TooLarge(size) => message(
                 s,
                 &t_args(
                     "preview.too_large",
@@ -2388,10 +2259,8 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
                 &p,
                 quick,
             ),
-            PreviewOutcome::Unavailable => {
-                plain_text_preview(s, &t("preview.unavailable"), &p, quick)
-            }
-            PreviewOutcome::Error(error) => plain_text_preview(
+            PreviewOutcome::Unavailable => message(s, &t("preview.unavailable"), &p, quick),
+            PreviewOutcome::Error(error) => message(
                 s,
                 &t_args("preview.error", &[("error", error.clone())]),
                 &p,
@@ -2400,7 +2269,7 @@ fn preview_panel(s: &AppState, appearance: theme::Appearance, quick: bool) -> El
         };
         panel = panel.child(body);
     } else if s.preview.is_loading(entry) {
-        panel = panel.child(plain_text_preview(s, &t("common.loading"), &p, quick));
+        panel = panel.child(message(s, &t("common.loading"), &p, quick));
     } else if quick {
         panel = panel.child(
             el().grow(1.0)
@@ -2485,6 +2354,10 @@ pub(super) fn inspector_sheet(s: &AppState, m: &ShellView, appearance: theme::Ap
                 .child(inspector(s, m, appearance)),
         )
 }
+
+#[cfg(test)]
+#[path = "preview_tests.rs"]
+mod preview_tests;
 
 #[cfg(test)]
 mod tests {

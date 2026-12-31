@@ -5,12 +5,13 @@ use std::process::Command;
 use std::time::Duration;
 
 use cajonera_core::ThumbClass;
+use cajonera_core::preview::MAX_SHOWN_TEXT_BYTES;
 use cajonera_core::thumb::png_dimensions;
 use cajonera_core::worker_pool::{Pool, PoolLimits, Reply};
 
 // As in `src/preview_worker.rs`.
 const FLAG: &str = "--cajonera-preview-worker";
-const PROTOCOL: &str = "2";
+const PROTOCOL: &str = "3";
 const TEXT: u8 = 0;
 const PX_128: u8 = 1;
 
@@ -47,6 +48,9 @@ fn one_worker_answers_good_and_bad_sources() {
     let page = dir.path().join("página.pdf");
     std::fs::write(&page, pdf(200, 400)).unwrap();
 
+    let long = dir.path().join("long.txt");
+    std::fs::write(&long, "x".repeat(MAX_SHOWN_TEXT_BYTES + 1)).unwrap();
+
     let pool = pool();
     // One process at most, so a worker that ended would make the next request fail or start
     // over; either way each answer has to be the right one.
@@ -54,7 +58,10 @@ fn one_worker_answers_good_and_bad_sources() {
     let size = |reply: &Reply| png_dimensions(&reply.bytes, ThumbClass::Px128);
     for _ in 0..3 {
         assert_eq!(size(&ask(PX_128, &image)), Some((128, 128)));
-        assert_eq!(ask(TEXT, &text).bytes, std::fs::read(&text).unwrap());
+        let whole = [&[0], std::fs::read(&text).unwrap().as_slice()].concat();
+        assert_eq!(ask(TEXT, &text).bytes, whole);
+        let cut = ask(TEXT, &long).bytes;
+        assert_eq!((cut[0], cut.len()), (1, MAX_SHOWN_TEXT_BYTES + 1));
         assert_eq!(ask(TEXT, &image).bytes, b"");
         assert_eq!(size(&ask(PX_128, &page)), Some((64, 128)));
         let bad = ask(PX_128, &text);

@@ -573,19 +573,24 @@ pub(super) fn font_view(
         )
 }
 
-/// Compact toggle pill for switching between rendered Markdown and plain text.
-pub(super) fn markdown_mode_toggle(raw: bool, appearance: theme::Appearance, quick: bool) -> El {
+/// Compact toggle pill for switching between the text of a file and the view named `rendered`.
+pub(super) fn source_toggle(
+    raw: bool,
+    rendered: &str,
+    appearance: theme::Appearance,
+    quick: bool,
+) -> El {
     let p = appearance.palette();
     let label = if raw {
-        t("preview.markdown.rendered")
+        t(rendered)
     } else {
         t("preview.markdown.plain")
     };
     row()
         .key(if quick {
-            "quick-preview/markdown-toggle"
+            "quick-preview/source-toggle"
         } else {
-            "inspector/markdown-toggle"
+            "inspector/source-toggle"
         })
         .h(24.0)
         .px(8.0)
@@ -605,7 +610,7 @@ pub(super) fn markdown_mode_toggle(raw: bool, appearance: theme::Appearance, qui
         .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .cursor(rune::Cursor::Pointer)
         .on_press(|s: &mut AppState, _: &mut rune::Tx| {
-            s.preview.toggle_markdown_raw();
+            s.preview.toggle_source();
         })
         .child(txt(
             label,

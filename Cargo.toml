@@ -20,6 +20,9 @@ cajonera-core = { path = "crates/cajonera-core" }
 cajonera-mmap = { path = "crates/cajonera-mmap" }
 cajonera-winshare = { path = "crates/cajonera-winshare" }
 
+# Code colours, part of Rune: its lexers are compiled code, so a file costs nothing until it is shown.
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "36b98c2d02782d209774e35ad6b7cc9a9741c94d" }
+
 # Third-party versions are declared here once;
 # members opt in with "dep.workspace = true" (also from target-specific sections).
 # errors & logging
@@ -141,4 +144,8 @@ lto = "thin"
 
 # Optimize the UI binary for size while keeping core services at release speed.
 [profile.release.package.cajonera]
+opt-level = "s"
+
+# A quarter smaller than at release speed, and as fast on the files a preview shows.
+[profile.release.package.rune-highlights]
 opt-level = "s"

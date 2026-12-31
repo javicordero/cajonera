@@ -359,6 +359,7 @@ dependencies = [
  "open",
  "parking_lot",
  "rune",
+ "rune-highlights",
  "rune-kit",
  "rune-settings",
  "rune-updater",
@@ -2827,6 +2828,19 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=36b98c2d02782d209774e35ad6b7cc9a9741c94d#36b98c2d02782d209774e35ad6b7cc9a9741c94d"
 dependencies = [
  "rune",
+]
+
+[[package]]
+name = "rune-highlights"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=36b98c2d02782d209774e35ad6b7cc9a9741c94d#36b98c2d02782d209774e35ad6b7cc9a9741c94d"
+dependencies = [
+ "js-sys",
+ "procwatch",
+ "rune-core",
+ "rune-unicode",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ mod folder_highlights;
 mod folder_sizes;
 mod folder_views;
 mod geometry;
+mod highlight;
 mod i18n;
 mod picker;
 mod poll;

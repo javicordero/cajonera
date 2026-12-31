@@ -980,6 +980,7 @@ pub mod clean;
 mod command_bar;
 pub(crate) mod command_palette;
 pub(crate) mod custom_actions;
+mod data_preview;
 pub(crate) mod devices;
 mod drawer;
 mod filter_dialog;
@@ -1008,6 +1009,7 @@ pub(crate) mod sidebar_sections;
 mod submenu;
 pub(crate) mod tag_panel;
 pub(crate) mod tags;
+mod text_preview;
 pub(crate) mod toolbar_editor;
 pub mod trash;
 pub(crate) mod undo;
@@ -6606,10 +6608,10 @@ mod tests {
             let mut rt = runtime_with(state);
             let _ = rt.frame(0.0);
             assert!(rt.find("quick-preview/markdown").is_some());
-            assert!(rt.find("quick-preview/markdown-toggle").is_some());
+            assert!(rt.find("quick-preview/source-toggle").is_some());
 
             // Toggle to plain text source by clicking the toggle button.
-            let (tx, ty) = rt.find("quick-preview/markdown-toggle").unwrap();
+            let (tx, ty) = rt.find("quick-preview/source-toggle").unwrap();
             rt.pointer_down(tx, ty);
             rt.pointer_up(tx, ty);
             let _ = rt.frame(0.016);

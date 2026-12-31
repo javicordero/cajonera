@@ -4,6 +4,8 @@
 //!
 //! Linux renders every thumbnail and text preview here except videos. Windows and macOS
 //! only send PDF, the one format that needs an interpreter.
+use cajonera_core::CancelToken;
+use cajonera_core::preview::{MAX_SHOWN_TEXT_BYTES, load_text};
 use cajonera_core::thumb::{DecodeLimits, RenderedThumb, ThumbClass, ThumbError, render_thumbnail};
 use cajonera_core::worker_pool::{self, MAX_REPLY, Pool, PoolError, PoolLimits, WorkerLimits};
 #[cfg(target_os = "linux")]
@@ -16,8 +18,10 @@ use std::time::Duration;
 const FLAG: &str = "--cajonera-preview-worker";
 /// An update can replace the program while the old one still runs. Change this with the
 /// request, the answer or the meaning of the numbers below, so the two never talk.
-const PROTOCOL: &str = "2";
+const PROTOCOL: &str = "3";
 
+/// The answer is whether the file goes on, as one byte, and then its start. Empty when there is
+/// no text to show.
 const TEXT: u8 = 0;
 const CLASSES: [(u8, ThumbClass); 3] = [
     (1, ThumbClass::Px128),
@@ -96,10 +100,10 @@ fn render(kind: u8, path: &Path) -> Result<Vec<u8>, u8> {
     #[cfg(target_os = "linux")]
     limit_cpu().map_err(|_| FAILED)?;
     let bytes = if kind == TEXT {
-        crate::preview::read_text(path)
+        load_text(path, MAX_SHOWN_TEXT_BYTES, &CancelToken::default())
             .map_err(|_| FAILED)?
+            .map(|source| [&[u8::from(source.truncated)], source.text.as_bytes()].concat())
             .unwrap_or_default()
-            .into_bytes()
     } else {
         let (_, class) = CLASSES
             .into_iter()
@@ -161,14 +165,19 @@ fn request(kind: u8, path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8
 }
 
 #[cfg(target_os = "linux")]
-pub fn text(path: &Path, cancel: &cajonera_core::CancelToken) -> Result<Option<String>, String> {
+pub fn text(
+    path: &Path,
+    cancel: &CancelToken,
+) -> Result<Option<cajonera_core::preview::SourceText>, String> {
     let bytes = request(TEXT, path, &|| cancel.is_cancelled()).map_err(|e| e.to_string())?;
-    if bytes.is_empty() {
+    let Some((truncated, text)) = bytes.split_first() else {
         return Ok(None);
-    }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|e| e.to_string())
+    };
+    let text = std::str::from_utf8(text).map_err(|e| e.to_string())?;
+    Ok(Some(cajonera_core::preview::SourceText {
+        text: text.into(),
+        truncated: *truncated != 0,
+    }))
 }
 
 pub fn thumbnail(
