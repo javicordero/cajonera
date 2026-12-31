@@ -84,6 +84,7 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "defaultfilemanager"; Description: "{cm:SetDefaultFileManager}"; GroupDescription: "{cm:SystemIntegration}"; Flags: unchecked
+Name: "wine"; Description: "{cm:OpenWithWinE}"; GroupDescription: "{cm:SystemIntegration}"; Flags: unchecked
 
 [Registry]
 ; Per-user default file manager registration (no UAC). Uses a dedicated verb
@@ -156,6 +157,17 @@ chinesetraditional.SetDefaultFileManager=將 Cajonera 設為預設檔案管理�
 japanese.SetDefaultFileManager=Cajonera を既定のファイルマネージャーに設定（フォルダーとドライブ）
 korean.SetDefaultFileManager=Cajonera를 기본 파일 관리자로 설정(폴더 및 드라이브)
 
+english.OpenWithWinE=Open Cajonera with Win+E
+spanish.OpenWithWinE=Abrir Cajonera con Win+E
+french.OpenWithWinE=Ouvrir Cajonera avec Win+E
+german.OpenWithWinE=Cajonera mit Win+E öffnen
+italian.OpenWithWinE=Apri Cajonera con Win+E
+brazilianportuguese.OpenWithWinE=Abrir o Cajonera com Win+E
+chinesesimplified.OpenWithWinE=用 Win+E 打开 Cajonera
+chinesetraditional.OpenWithWinE=用 Win+E 開啟 Cajonera
+japanese.OpenWithWinE=Win+E で Cajonera を開く
+korean.OpenWithWinE=Win+E로 Cajonera 열기
+
 english.OpenWithCajonera=Open with Cajonera
 spanish.OpenWithCajonera=Abrir con Cajonera
 french.OpenWithCajonera=Ouvrir avec Cajonera
@@ -175,6 +187,34 @@ const
   InstallerBackupKey = 'Software\Cajonera\Installer';
   DirectoryShellKey = 'Software\Classes\Directory\shell';
   DriveShellKey = 'Software\Classes\Drive\shell';
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  WinEListenerValue = 'Cajonera Win+E';
+
+{ Win+E is changed by the program itself, the same way as from Settings
+  (crates/cajonera-core/src/desktop/win_e.rs). }
+function RunWinE(const Action: string): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{app}\{#AppExeName}'), '--win-e ' + Action, '',
+    SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then
+    Log('Win+E: the action ' + Action + ' failed.');
+end;
+
+{ Only versions that know --win-e write this value. }
+function HasWinEListener: Boolean;
+begin
+  Result := RegValueExists(HKEY_CURRENT_USER, RunKey, WinEListenerValue);
+end;
+
+{ The listener runs from the program file that is about to be replaced. }
+function PrepareToInstall(var NeedsRestart: Boolean): string;
+begin
+  Result := '';
+  if HasWinEListener and FileExists(ExpandConstant('{app}\{#AppExeName}')) then
+    RunWinE('stop');
+end;
 
 procedure SetShellDefaultWithBackup(const ShellKey, HadValueName, PrevValueName: string);
 var
@@ -227,10 +267,20 @@ begin
     SetShellDefaultWithBackup(DirectoryShellKey, 'PrevDirectoryShellHadValue', 'PrevDirectoryShellDefault');
     SetShellDefaultWithBackup(DriveShellKey, 'PrevDriveShellHadValue', 'PrevDriveShellDefault');
   end;
+  if CurStep = ssPostInstall then
+  begin
+    if WizardIsTaskSelected('wine') then
+      RunWinE('enable')
+    else if HasWinEListener then
+      RunWinE('resume');
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  { While the program is still there. It leaves the shortcut of another program alone. }
+  if CurUninstallStep = usUninstall then
+    RunWinE('disable');
   if CurUninstallStep = usPostUninstall then
   begin
     RestoreShellDefault(DirectoryShellKey, 'PrevDirectoryShellHadValue', 'PrevDirectoryShellDefault');

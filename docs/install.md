@@ -98,6 +98,8 @@ Setting it in Settings also makes "Show in folder" in other programs open Cajone
 
 On **Windows**, the Inno Setup installer includes an optional task (unchecked by default) to set Cajonera as the default file manager for folders and drives for the current user (`HKCU\Software\Classes\Directory\shell` and `Drive\shell`, without UAC and without intercepting virtual shell folders like Control Panel or Recycle Bin). Any previous default verb is backed up and restored when Cajonera is uninstalled. In **Settings → General → System integration**, an installed copy can also set Cajonera or restore the previous defaults after confirmation.
 
+**Win+E** is a separate choice, because setting the default file manager only changes how folders and drives open. Turn it on with the unchecked installer task or with **Open Cajonera with Win+E** in **Settings → General → System integration**. On recent versions of Windows 11, which open File Explorer directly, it adds a small Cajonera process that starts with your session (`Cajonera Win+E` in Task Manager → Startup apps). Uninstalling restores the shortcut. With the portable ZIP, turn it off before you move, replace or delete the program.
+
 On macOS (experimental), `packaging/macos/install.sh` installs `Cajonera.app` into `~/Applications` and asks interactively (default: No) whether to set Cajonera as the user's default file manager (`NSFileViewer` and `public.folder` in LaunchServices; non-interactive flags: `--default-file-manager` / `--no-default-file-manager`). It backs up the previous setting under `~/Library/Application Support/cajonera/default-file-manager-backup.json` and restores Finder cleanly with:
 
 ```sh

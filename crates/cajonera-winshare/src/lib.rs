@@ -545,6 +545,10 @@ pub mod volumes;
 #[cfg(windows)]
 pub mod fast_scan;
 
+/// `Win+E` listener.
+#[cfg(windows)]
+pub mod win_e;
+
 /// Native Windows SMB connections, Credential Manager, and WNet discovery.
 #[cfg(windows)]
 pub mod network;

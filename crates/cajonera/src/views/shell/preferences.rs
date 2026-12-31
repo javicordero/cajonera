@@ -13,6 +13,7 @@ use cajonera_core::config::{
     SortKey, Theme,
 };
 use cajonera_core::desktop::show_in_folder::{self, ShowInFolder};
+use cajonera_core::desktop::win_e::{self, WinE};
 use rune::{Phase, Pixels, SurfaceFit};
 
 /// State and background task for the system association controls.
@@ -21,17 +22,23 @@ pub struct DefaultFileManagerUi {
     current: Option<bool>,
     /// Who answers "Show in folder" for other programs; `None` where nobody has to.
     show: Option<ShowInFolder>,
+    /// What `Win+E` opens; `None` outside Windows.
+    win_e: Option<WinE>,
     confirming: bool,
     message: Option<(bool, String)>,
     job: Option<rune::task::Reply<DefaultFmReply>>,
 }
 
-/// What was asked, whether Cajonera is the default, who answers "Show in folder" and why
-/// that could not change.
-type DefaultFmReply = (
-    DefaultFmAction,
-    Result<(bool, Option<ShowInFolder>, Option<String>), String>,
-);
+/// What was asked and what the system answers now.
+type DefaultFmReply = (DefaultFmAction, Result<DefaultFmStatus, String>);
+
+struct DefaultFmStatus {
+    current: bool,
+    show: Option<ShowInFolder>,
+    win_e: Option<WinE>,
+    /// Why "Show in folder" or `Win+E` could not change, with the message that says so.
+    failed: Option<(&'static str, String)>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DefaultFmAction {
@@ -39,6 +46,7 @@ enum DefaultFmAction {
     Set,
     Restore,
     ShowInFolder(bool),
+    WinE(bool),
 }
 
 fn start_default_fm(s: &mut AppState, action: DefaultFmAction) {
@@ -50,8 +58,9 @@ fn start_default_fm(s: &mut AppState, action: DefaultFmAction) {
     let worker = move || {
         use cajonera_core::desktop::default_file_manager as fm;
         let result = (|| {
-            // The folder association and this service are independent: one can fail alone.
-            let show = match action {
+            // The folder association and the others are independent: one can fail alone.
+            let mut failed = "integration.show_in_folder_failed";
+            let other = match action {
                 DefaultFmAction::Query => Ok(()),
                 DefaultFmAction::Set => {
                     fm::set_default()?;
@@ -64,6 +73,14 @@ fn start_default_fm(s: &mut AppState, action: DefaultFmAction) {
                 }
                 DefaultFmAction::ShowInFolder(true) => show_in_folder::enable(),
                 DefaultFmAction::ShowInFolder(false) => show_in_folder::disable(),
+                DefaultFmAction::WinE(on) => {
+                    failed = "integration.win_e_failed";
+                    if on {
+                        win_e::enable()
+                    } else {
+                        win_e::disable()
+                    }
+                }
             };
             let current = fm::is_default()?;
             if (action == DefaultFmAction::Set && !current)
@@ -73,8 +90,12 @@ fn start_default_fm(s: &mut AppState, action: DefaultFmAction) {
                     "the system association did not change",
                 ));
             }
-            let failed = show.err().map(|error| error.to_string());
-            Ok((current, show_in_folder::status(), failed))
+            Ok(DefaultFmStatus {
+                current,
+                show: show_in_folder::status(),
+                win_e: win_e::status(),
+                failed: other.err().map(|error| (failed, error.to_string())),
+            })
         })()
         .map_err(|e: std::io::Error| e.to_string());
         (action, result)
@@ -96,15 +117,13 @@ pub fn settle_default_file_manager(s: &mut AppState) -> bool {
     };
     s.default_file_manager.job = None;
     match result {
-        Ok((action, Ok((current, show, failed)))) => {
-            s.default_file_manager.current = Some(current);
-            s.default_file_manager.show = show;
+        Ok((action, Ok(status))) => {
+            s.default_file_manager.current = Some(status.current);
+            s.default_file_manager.show = status.show;
+            s.default_file_manager.win_e = status.win_e;
             // Setting it is already reflected by the active status line.
-            if let Some(error) = failed {
-                s.default_file_manager.message = Some((
-                    false,
-                    t_args("integration.show_in_folder_failed", &[("error", error)]),
-                ));
+            if let Some((key, error)) = status.failed {
+                s.default_file_manager.message = Some((false, t_args(key, &[("error", error)])));
             } else if action == DefaultFmAction::Restore {
                 s.default_file_manager.message = Some((true, t("integration.default_fm_restored")));
             }
@@ -365,6 +384,46 @@ fn default_fm_group(
                     start_default_fm(s, DefaultFmAction::ShowInFolder(!on))
                 }),
             ));
+    }
+    if let Some(WinE { on, background }) = state.win_e
+        && state.job.is_none()
+        && !state.confirming
+    {
+        group = group.child(rune_settings::divider(look.border)).child(line(
+            "win-e/status-row",
+            txt(
+                t(if on {
+                    "settings.win_e_active"
+                } else {
+                    "settings.win_e_inactive"
+                }),
+                TYPE_BODY,
+                look.text,
+            )
+            .key("win-e/status")
+            .wrap(),
+        ));
+        if background {
+            group = group.child(line(
+                "win-e/background-row",
+                txt(t("settings.win_e_background"), TYPE_SMALL, look.muted)
+                    .key("win-e/background")
+                    .wrap(),
+            ));
+        }
+        group = group.child(actions(
+            "win-e/action-row",
+            look.button(
+                &t(if on {
+                    "settings.win_e_disable"
+                } else {
+                    "settings.win_e_enable"
+                }),
+                false,
+            )
+            .key("win-e/action")
+            .on_press(move |s: &mut AppState| start_default_fm(s, DefaultFmAction::WinE(!on))),
+        ));
     }
     if tfc.available {
         group = group.child(rune_settings::divider(look.border));
@@ -3237,6 +3296,25 @@ mod tests {
             rt.find("default-fm/confirm-show").is_some(),
             "the question says what else changes"
         );
+
+        // Only Windows has the Win+E shortcut, whoever is the default file manager.
+        assert!(rt.find("win-e/action").is_none());
+        for background in [false, true] {
+            rt.update(|s, _| {
+                s.default_file_manager.confirming = false;
+                s.default_file_manager.win_e = Some(WinE {
+                    on: false,
+                    background,
+                });
+            });
+            let _ = rt.frame(0.0);
+            assert!(rt.find("win-e/action").is_some());
+            assert_eq!(
+                rt.find("win-e/background").is_some(),
+                background,
+                "the background process is announced before it is turned on"
+            );
+        }
     }
 
     fn shortcuts_settings_runtime() -> rune::Runtime<AppState> {
