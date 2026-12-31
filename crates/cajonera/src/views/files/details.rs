@@ -24,7 +24,7 @@ use rune_kit::{Kit, PaletteSeed, ScrollBar, SortDir, Table, TableColumn, TableSt
 
 use super::{
     FilesHost, RowFlags, format_modified, format_size, listing_icon, name_color, nav_key,
-    page_rows, row_flags, style_list_row, symlink_badge, tr, type_label,
+    page_rows, row_flags, symlink_badge, tr, type_label,
 };
 use crate::i18n::Locale;
 use crate::theme::{Palette, TYPE_BODY, TYPE_MONO, TYPE_SMALL};
@@ -510,24 +510,13 @@ fn row_el<S: FilesHost>(
             width,
         ));
     }
-    r = style_list_row(r, &p, flags);
 
-    let press_path = entry.path();
-    r = r.on_press(move |s: &mut S, tx: &mut Tx| super::press_row(s, &press_path, tx));
-    let open_path = entry.path();
-    r = r.on_double_press(move |s: &mut S, tx: &mut Tx| super::open_row(s, &open_path, tx));
-    let menu_path = entry.path();
     let is_dir = entry.kind.is_dir();
-    if is_dir {
-        let tab_path = entry.path();
-        r = r.on_middle_press(move |s: &mut S, tx: &mut Tx| {
-            s.open_folder_in_new_tab(&tab_path, tx);
-        });
-    }
+    r = super::row_presses(s, r, &entry.path(), is_dir, &p, flags);
     r = super::attach_row_drag::<S>(
         r,
         &entry.path(),
-        flags.selected,
+        flags.selected && !super::name_only_rows(s),
         (i, row_h),
         |files| &mut files.details.marquee,
         s.files().details.marquee.is_active(),
@@ -540,19 +529,7 @@ fn row_el<S: FilesHost>(
             None,
         );
     }
-    r.on_secondary_press(move |s: &mut S, press, tx| {
-        let exists = {
-            let (files, entries) = s.split_mut();
-            let exists = entries.iter().any(|e| e.path() == menu_path);
-            if exists && !files.selection.is_selected(&menu_path) {
-                files.selection.select_only(&menu_path);
-            }
-            exists
-        };
-        if exists {
-            s.entry_context_menu(&menu_path, (press.x, press.y), tx);
-        }
-    })
+    r
 }
 
 fn cell_el<S: FilesHost>(
@@ -597,6 +574,7 @@ fn cell_el<S: FilesHost>(
                     entry.kind.is_dir(),
                     listing_icon(s, entry, row_h.min(20.)).a11y_hidden(),
                     label,
+                    super::name_only_rows(s).then_some((p, flags)),
                 ))
                 .child(el().grow(1.0));
             name = name.children(super::tag_marks(&s.entry_tags(&entry.path()), row_h, p));

@@ -3004,6 +3004,13 @@ impl AppState {
         })
     }
 
+    /// Whether only the icon and name of a List or Details row stand for its entry.
+    pub fn name_clicks(&self) -> bool {
+        self.config.as_ref().is_some_and(|file| {
+            file.config().navigation.click_area == cajonera_core::config::ClickArea::Name
+        })
+    }
+
     /// Configured action for double-clicking empty background space inside a file pane.
     pub fn background_double_click_action(&self) -> cajonera_core::config::BackgroundDoubleClick {
         self.config
@@ -4524,6 +4531,10 @@ impl FilesHost for AppState {
 
     fn single_click(&self) -> bool {
         AppState::single_click(self)
+    }
+
+    fn name_clicks(&self) -> bool {
+        AppState::name_clicks(self)
     }
 
     fn clicked(&mut self, path: &Path, tx: &mut Tx) {

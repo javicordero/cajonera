@@ -41,10 +41,10 @@ pub use keymap::{
 pub use layouts::{SavedLayout, SavedLayoutNode};
 pub use recent_actions::RecentActions;
 pub use schema::{
-    Appearance, BackgroundDoubleClick, ClickMode, Config, DEFAULT_ICON_SIZE, DefaultLayoutAction,
-    DefaultView, FileDensity, FolderSizes, General, HomeBlock, ICON_SIZE_MAX, ICON_SIZE_MIN,
-    Keymap, Language, Navigation, NewTab, OPACITY_MAX, OPACITY_MIN, Operations, Renderer, Search,
-    SessionRestore, SortDirection, SortKey, TERMINAL_AUTO, Theme, Views,
+    Appearance, BackgroundDoubleClick, ClickArea, ClickMode, Config, DEFAULT_ICON_SIZE,
+    DefaultLayoutAction, DefaultView, FileDensity, FolderSizes, General, HomeBlock, ICON_SIZE_MAX,
+    ICON_SIZE_MIN, Keymap, Language, Navigation, NewTab, OPACITY_MAX, OPACITY_MIN, Operations,
+    Renderer, Search, SessionRestore, SortDirection, SortKey, TERMINAL_AUTO, Theme, Views,
 };
 pub use session::{DebouncedSave, SESSION_DEBOUNCE, SessionLoad, SessionNotice, SessionStore};
 pub use sidebar::{SidebarConfig, SidebarSectionConfig};

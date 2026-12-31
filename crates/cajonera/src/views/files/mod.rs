@@ -678,6 +678,11 @@ pub trait FilesHost: 'static {
     fn single_click(&self) -> bool {
         false
     }
+    /// Whether only the icon and name of a List or Details row stand for its entry, and the
+    /// rest of the row counts as empty space.
+    fn name_clicks(&self) -> bool {
+        false
+    }
     /// A row was single-clicked, after the selection moved to it.
     fn clicked(&mut self, _path: &Path, _tx: &mut Tx) {}
     /// Both halves of the pane at once, for keyboard and click handling.
@@ -2113,7 +2118,7 @@ pub(crate) fn on_empty_row_end(armed: bool, mode: ViewMode, tx: &Tx) -> bool {
 }
 
 /// A click on a row outside its [`row_handle`].
-pub(crate) fn press_row<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
+fn press_row<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
     if on_empty_row_end(s.background_double_click(), s.files().mode, tx) {
         press_row_space(s, tx);
     } else {
@@ -2122,7 +2127,7 @@ pub(crate) fn press_row<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
 }
 
 /// A double click on a row outside its [`row_handle`].
-pub(crate) fn open_row<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
+fn open_row<S: FilesHost>(s: &mut S, path: &Path, tx: &mut Tx) {
     if !s.single_click() && !on_empty_row_end(s.background_double_click(), s.files().mode, tx) {
         s.open_path(path, tx);
     }
@@ -2201,30 +2206,108 @@ pub(crate) fn row_key_entry(entry: &FileEntry) -> Cow<'static, str> {
     finish_row_key(h1, h2, total_len)
 }
 
+/// Whether the rows of this listing answer clicks only on their icon and name. Columns keep
+/// whole rows, as their side columns do.
+pub(crate) fn name_only_rows<S: FilesHost>(s: &S) -> bool {
+    s.name_clicks() && s.files().mode != ViewMode::Columns
+}
+
+/// Breathing room around the icon and name when they carry the selection on their own.
+pub(crate) const NAME_PAD: f32 = 6.0;
+
 /// The icon and name of a List or Details row: the part that drags the entry away while
-/// the rest of an unselected row starts a rubber band.
-pub(crate) fn row_handle<S: FilesHost>(path: &Path, is_dir: bool, icon: El, label: El) -> El {
-    let press_path = path.to_path_buf();
-    let open_path = path.to_path_buf();
+/// the rest of an unselected row starts a rubber band. With `name_only` it also carries the
+/// row's visual states and its context menu.
+pub(crate) fn row_handle<S: FilesHost>(
+    path: &Path,
+    is_dir: bool,
+    icon: El,
+    label: El,
+    name_only: Option<(&Palette, RowFlags)>,
+) -> El {
     let mut handle = rune::row()
         .key(format!("handle/{}", path.display()))
         .h_full()
         .shrink()
         .gap(8.0)
         .center_y()
+        .child(icon)
+        .child(label);
+    if let Some((p, flags)) = name_only {
+        // The whole row shows these two: it is the drop target, and the cut dims it all.
+        let flags = RowFlags {
+            cut: false,
+            drag_over: false,
+            empty_ends: false,
+            ..flags
+        };
+        handle = style_list_row(
+            handle.px(NAME_PAD).radius(crate::theme::RADIUS_MD),
+            p,
+            flags,
+        );
+    }
+    attach_drag_source::<S>(entry_presses::<S>(handle, path, is_dir), path)
+}
+
+/// The visual states and the clicks of a whole List or Details row.
+pub(crate) fn row_presses<S: FilesHost>(
+    s: &S,
+    row: El,
+    path: &Path,
+    is_dir: bool,
+    p: &Palette,
+    flags: RowFlags,
+) -> El {
+    if name_only_rows(s) {
+        let row = if flags.drag_over {
+            style_list_row(row, p, flags)
+        } else if flags.cut {
+            row.opacity(0.55)
+        } else {
+            row
+        };
+        // No secondary press: the pane opens the folder's menu, as on any empty space.
+        return row.on_background_press(press_row_space::<S>);
+    }
+    let row = style_list_row(row, p, flags);
+    let (press_path, open_path) = (path.to_path_buf(), path.to_path_buf());
+    entry_presses::<S>(row, path, is_dir)
+        .on_press(move |s: &mut S, tx: &mut Tx| press_row(s, &press_path, tx))
+        .on_double_press(move |s: &mut S, tx: &mut Tx| open_row(s, &open_path, tx))
+}
+
+/// What the mouse buttons do on the entry at `path`.
+fn entry_presses<S: FilesHost>(el: El, path: &Path, is_dir: bool) -> El {
+    let press_path = path.to_path_buf();
+    let open_path = path.to_path_buf();
+    let menu_path = path.to_path_buf();
+    let mut el = el
         .on_press(move |s: &mut S, tx: &mut Tx| press_entry(s, &press_path, tx))
         .on_double_press(move |s: &mut S, tx: &mut Tx| {
             if !s.single_click() {
                 s.open_path(&open_path, tx);
             }
+        })
+        .on_secondary_press(move |s: &mut S, press, tx| {
+            let exists = {
+                let (files, entries) = s.split_mut();
+                let exists = entries.iter().any(|e| e.path() == menu_path);
+                if exists && !files.selection.is_selected(&menu_path) {
+                    files.selection.select_only(&menu_path);
+                }
+                exists
+            };
+            if exists {
+                s.entry_context_menu(&menu_path, (press.x, press.y), tx);
+            }
         });
     if is_dir {
         let tab_path = path.to_path_buf();
-        handle = handle
+        el = el
             .on_middle_press(move |s: &mut S, tx: &mut Tx| s.open_folder_in_new_tab(&tab_path, tx));
     }
-    let handle = handle.child(icon).child(label);
-    attach_drag_source::<S>(handle, path)
+    el
 }
 
 /// What a drag from a row outside its [`row_handle`] does: a selected row carries the whole
