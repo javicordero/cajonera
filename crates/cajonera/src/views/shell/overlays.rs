@@ -85,19 +85,11 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
         }
         if op.cancellable {
             let id = op.id;
-            body = body.child(
-                row().w_full().justify_end().child(
-                    compact_action_button(
-                        t("ops.progress.cancel"),
-                        appearance,
-                        false,
-                        move |s, _| {
-                            s.cancel_operation(id);
-                        },
-                    )
-                    .key("tasks/running/cancel"),
-                ),
-            );
+            let cancel = settings_look(appearance)
+                .button(&t("ops.progress.cancel"), false)
+                .key("tasks/running/cancel")
+                .on_press(move |s: &mut AppState| s.cancel_operation(id));
+            body = body.child(cancel.w_full());
         }
     }
     for op in s.waiting_ops.values() {
