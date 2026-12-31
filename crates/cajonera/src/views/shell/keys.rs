@@ -27,6 +27,14 @@ pub(crate) fn focus_file_view(s: &AppState, tx: &mut Tx) {
     tx.focus(file_view_key(s), true);
 }
 
+/// After a click that opened a folder, sends the keys to its listing instead of leaving them
+/// on the control clicked. Someone moving with the keyboard stays where they are.
+pub(crate) fn focus_listing_after_click(s: &AppState, tx: &mut Tx) {
+    if !tx.focus_visible() && !home::showing(s) {
+        tx.focus(file_view_key(s), false);
+    }
+}
+
 /// Path under the selection cursor, if any.
 pub(super) fn cursor_path(s: &AppState) -> Option<PathBuf> {
     s.files_pane()
