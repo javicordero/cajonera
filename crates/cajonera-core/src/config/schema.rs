@@ -71,7 +71,10 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
         ],
     ),
     ("search", &["recursive_default"]),
-    ("navigation", &["terminal", "click_mode"]),
+    (
+        "navigation",
+        &["terminal", "click_mode", "background_double_click"],
+    ),
     (
         "operations",
         &[
@@ -408,12 +411,18 @@ setting_enum! {
     ClickMode { Double => "double", Single => "single" } default Double
 }
 
+setting_enum! {
+    /// Action triggered by double-clicking empty background space inside a file pane.
+    BackgroundDoubleClick { None => "none", OpenTerminal => "open_terminal" } default None
+}
+
 /// `[navigation]`
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Navigation {
     pub terminal: String,
     pub click_mode: ClickMode,
+    pub background_double_click: BackgroundDoubleClick,
 }
 
 impl Default for Navigation {
@@ -421,6 +430,7 @@ impl Default for Navigation {
         Self {
             terminal: TERMINAL_AUTO.to_owned(),
             click_mode: ClickMode::default(),
+            background_double_click: BackgroundDoubleClick::default(),
         }
     }
 }
@@ -638,6 +648,12 @@ impl Config {
             navigation,
             "click_mode",
             "navigation.click_mode",
+            &mut issues,
+        );
+        config.navigation.background_double_click = take_setting(
+            navigation,
+            "background_double_click",
+            "navigation.background_double_click",
             &mut issues,
         );
 
@@ -2085,5 +2101,48 @@ confirm_trash = "yes"
         assert_eq!(bad.navigation.click_mode, ClickMode::Double);
         assert!(!bad.operations.confirm_trash);
         assert_eq!(issues.len(), 2, "issues: {issues:?}");
+    }
+
+    #[test]
+    fn background_double_click_roundtrip_and_validate() {
+        let (defaults, issues) = parse("");
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(
+            defaults.navigation.background_double_click,
+            BackgroundDoubleClick::None
+        );
+
+        let (config, issues) = parse(
+            r#"
+[navigation]
+background_double_click = "open_terminal"
+"#,
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(
+            config.navigation.background_double_click,
+            BackgroundDoubleClick::OpenTerminal
+        );
+
+        let document = config.to_document().expect("serializes");
+        let text = toml::to_string_pretty(&document).expect("toml");
+        let (parsed, issues) = parse(&text);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(
+            parsed.navigation.background_double_click,
+            BackgroundDoubleClick::OpenTerminal
+        );
+
+        let (bad, issues) = parse(
+            r#"
+[navigation]
+background_double_click = "launch_rocket"
+"#,
+        );
+        assert_eq!(
+            bad.navigation.background_double_click,
+            BackgroundDoubleClick::None
+        );
+        assert_eq!(issues.len(), 1, "issues: {issues:?}");
     }
 }

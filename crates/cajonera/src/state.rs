@@ -566,6 +566,9 @@ pub struct AppState {
     /// Row clicked in a pane that then took the keyboard: a second click on it
     /// completes the double click the view swap would otherwise split.
     pub inactive_click: Option<(PaneId, PathBuf, std::time::Instant)>,
+    /// Last primary press on empty background space inside a file pane, used to
+    /// detect the configured background double-click action.
+    pub bg_click: Option<(PaneId, (f32, f32), std::time::Instant)>,
     /// Custom folder icons decoded off the UI thread.
     pub folder_icons: crate::views::shell::icon_overrides::FolderIcons,
     pub folder_icon_job:
@@ -2999,6 +3002,49 @@ impl AppState {
         self.config.as_ref().is_some_and(|file| {
             file.config().navigation.click_mode == cajonera_core::config::ClickMode::Single
         })
+    }
+
+    /// Configured action for double-clicking empty background space inside a file pane.
+    pub fn background_double_click_action(&self) -> cajonera_core::config::BackgroundDoubleClick {
+        self.config
+            .as_ref()
+            .map(|file| file.config().navigation.background_double_click)
+            .unwrap_or_default()
+    }
+
+    /// Handles a primary press on empty background space inside `pane`.
+    ///
+    /// Returns `true` when the press completes a configured double-click action.
+    pub fn handle_background_press(&mut self, pane: PaneId, tx: &mut Tx) -> bool {
+        const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+        const DOUBLE_CLICK_SLOP: f32 = 4.0;
+
+        let action = self.background_double_click_action();
+        if action == cajonera_core::config::BackgroundDoubleClick::None
+            || tx.mods() != rune::Mods::NONE
+        {
+            self.bg_click = None;
+            return false;
+        }
+        let Some(point) = tx.press_point().map(|p| (p.window_x, p.window_y)) else {
+            self.bg_click = None;
+            return false;
+        };
+        if let Some((prev_pane, prev_point, prev_at)) = self.bg_click.take() {
+            let near = (point.0 - prev_point.0).abs() <= DOUBLE_CLICK_SLOP
+                && (point.1 - prev_point.1).abs() <= DOUBLE_CLICK_SLOP;
+            if prev_pane == pane && near && prev_at.elapsed() <= DOUBLE_CLICK {
+                match action {
+                    cajonera_core::config::BackgroundDoubleClick::OpenTerminal => {
+                        crate::views::shell::keys::open_terminal(self);
+                    }
+                    cajonera_core::config::BackgroundDoubleClick::None => {}
+                }
+                return true;
+            }
+        }
+        self.bg_click = Some((pane, point, std::time::Instant::now()));
+        false
     }
 
     /// Whether tagged files show the names of their tags, not only the colors.

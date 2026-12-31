@@ -8,8 +8,8 @@ use super::folder_picker::Wanted;
 use super::*;
 use crate::windows::Ask;
 use cajonera_core::config::{
-    Appearance as AppearanceConfig, ClickMode, Config, DefaultView, Language, NewTab, OPACITY_MAX,
-    OPACITY_MIN, SessionRestore, SortDirection, SortKey, Theme,
+    Appearance as AppearanceConfig, BackgroundDoubleClick, ClickMode, Config, DefaultView,
+    Language, NewTab, OPACITY_MAX, OPACITY_MIN, SessionRestore, SortDirection, SortKey, Theme,
 };
 use cajonera_core::desktop::show_in_folder::{self, ShowInFolder};
 use rune::{Phase, Pixels, SurfaceFit};
@@ -2788,6 +2788,27 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             }
                         },
                     );
+                    let bg_double_click_title = t("settings.background_double_click");
+                    let bg_double_click = form.select(
+                        "settings-background-double-click",
+                        &bg_double_click_title,
+                        &[
+                            &t("settings.background_double_click.none"),
+                            &t("settings.background_double_click.open_terminal"),
+                        ],
+                        BackgroundDoubleClick::ALL
+                            .iter()
+                            .position(|action| *action == c.navigation.background_double_click)
+                            .unwrap_or_default(),
+                        |s, i| {
+                            if let Some(Panel::Settings { config: d, .. }) =
+                                &mut s.shell.overlays.preferences
+                                && let Some(&action) = BackgroundDoubleClick::ALL.get(i)
+                            {
+                                d.navigation.background_double_click = action;
+                            }
+                        },
+                    );
                     let folder_sizes_title = t("settings.folder_sizes");
                     let sizes = form.select(
                         "settings-folder-sizes",
@@ -2849,6 +2870,8 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .key("preferences/files/behavior")
                         .py(4.)
                         .child(look.row(&click_mode_title, click_mode))
+                        .child(rune_settings::divider(look.border))
+                        .child(look.row(&bg_double_click_title, bg_double_click))
                         .child(rune_settings::divider(look.border))
                         .child(terminal_row(s, look, &p))
                         .child(rune_settings::divider(look.border))

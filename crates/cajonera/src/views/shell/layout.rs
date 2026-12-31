@@ -956,6 +956,15 @@ pub(super) fn pane_content(
                 },
             );
     }
+    if !s.is_home_pane(cajonera_core::PaneId(pane_id)) && !(pane.active && s.search.is_some()) {
+        let was_inactive = !pane.active;
+        content = content.chain_on_background_press(move |s: &mut AppState, tx: &mut Tx| {
+            if was_inactive && s.active_pane_id() != Some(cajonera_core::PaneId(pane_id)) {
+                activate_pane(s, pane_id);
+            }
+            s.handle_background_press(cajonera_core::PaneId(pane_id), tx);
+        });
+    }
     content
 }
 
