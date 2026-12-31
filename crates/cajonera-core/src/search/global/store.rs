@@ -63,12 +63,6 @@ pub(super) struct IndexTimes {
     pub checked: [u64; 3],
 }
 
-pub(super) fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |now| now.as_secs())
-}
-
 /// A saved generation, opened.
 pub(super) struct Saved {
     pub id: u64,

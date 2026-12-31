@@ -308,7 +308,7 @@ Sono partito da un’installazione essenziale di Arch Linux e ho iniziato a crea
 
 ## Documentazione e privacy
 
-Cajonera non ha account né telemetria. Impostazioni, sessione e miniature restano sul tuo computer e i file eliminati vanno nel Cestino di sistema. `Ctrl+P` conserva in locale un indice dei nomi di file e cartelle, mai del loro contenuto.
+Cajonera non ha account né telemetria. Impostazioni, sessione e miniature restano sul tuo computer e i file eliminati vanno nel Cestino di sistema. `Ctrl+P` conserva in locale un indice dei nomi di file e cartelle, mai del loro contenuto. Ricorda lì anche ciò che apri di più, per mostrarlo prima; puoi disattivarlo o cancellarlo nelle impostazioni.
 
 [Installazione](docs/install.md) · [Compilazione](docs/build.md) · [Funzioni](docs/features.md) · [Architettura](docs/architecture.md) · [Design](docs/design.md) · [Prestazioni](docs/performance.md) · [Licenza MIT](LICENSE)
 

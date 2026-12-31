@@ -13,13 +13,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::atomic_write;
 use crate::config::favorites::normalize_absolute;
+use crate::config::{StateSaver, atomic_write};
 use crate::model::{SortSpec, ViewMode};
 
 /// Folders kept at most. Past this, the one saved longest ago is dropped.
@@ -199,29 +197,11 @@ impl FolderViewLibrary {
         if self.is_empty() {
             return false;
         }
-        let targets: HashMap<String, PathBuf> = moves
-            .iter()
-            .filter_map(|(from, to)| {
-                let from = normalize(from)?;
-                Some((fold(from.to_str()?), normalize(to)?))
-            })
-            .collect();
+        let moves = Moves::new(moves);
         let mut kept = Vec::new();
         let mut moved = Vec::new();
         for folder in &self.folders {
-            let path = Path::new(&folder.path);
-            let target = path.ancestors().find_map(|dir| {
-                let to = targets.get(&fold(dir.to_str()?))?;
-                let rest = path.strip_prefix(dir).ok()?;
-                // Joining an empty rest would leave a trailing separator.
-                let to = if rest.as_os_str().is_empty() {
-                    to.clone()
-                } else {
-                    to.join(rest)
-                };
-                to.to_str().map(str::to_owned)
-            });
-            match target {
+            match moves.target(&folder.path) {
                 Some(path) => moved.push(SavedFolder {
                     path,
                     ..folder.clone()
@@ -239,8 +219,37 @@ impl FolderViewLibrary {
     }
 }
 
+/// Renames and moves, to follow the paths saved for what they took along.
+pub(crate) struct Moves(HashMap<String, PathBuf>);
+
+impl Moves {
+    pub(crate) fn new(moves: &[(PathBuf, PathBuf)]) -> Self {
+        let targets = moves.iter().filter_map(|(from, to)| {
+            let from = normalize(from)?;
+            Some((fold(from.to_str()?), normalize(to)?))
+        });
+        Self(targets.collect())
+    }
+
+    /// Where a normalized `path` is now, if it or a folder above it was moved.
+    pub(crate) fn target(&self, path: &str) -> Option<String> {
+        let path = Path::new(path);
+        path.ancestors().find_map(|dir| {
+            let to = self.0.get(&fold(dir.to_str()?))?;
+            let rest = path.strip_prefix(dir).ok()?;
+            // Joining an empty rest would leave a trailing separator.
+            let to = if rest.as_os_str().is_empty() {
+                to.clone()
+            } else {
+                to.join(rest)
+            };
+            to.to_str().map(str::to_owned)
+        })
+    }
+}
+
 /// Absolute path without `.`, `..` or a verbatim prefix, so one folder has one spelling.
-fn normalize(path: &Path) -> Option<PathBuf> {
+pub(crate) fn normalize(path: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     if let Some(rest) = path.to_str().and_then(|raw| raw.strip_prefix(r"\\?\")) {
         let plain = match rest.strip_prefix(r"UNC\") {
@@ -255,7 +264,7 @@ fn normalize(path: &Path) -> Option<PathBuf> {
 }
 
 /// Comparison key: Windows paths ignore case.
-fn fold(path: &str) -> String {
+pub(crate) fn fold(path: &str) -> String {
     if cfg!(windows) {
         path.to_lowercase()
     } else {
@@ -372,63 +381,19 @@ impl FolderViewStore {
         atomic_write(&self.path, &bytes)
             .map_err(|error| format!("{}: {error}", self.path.display()))
     }
+
+    /// Start the thread that saves to this file; see [`StateSaver::start`].
+    pub fn saver(self, wake: impl Fn() + Send + 'static) -> Option<FolderViewSaver> {
+        StateSaver::start(
+            "cajonera-folder-views",
+            move |library| self.save(library),
+            wake,
+        )
+    }
 }
 
 /// Writes the library on its own thread. Dropping it waits for the last write.
-pub struct FolderViewSaver {
-    queue: Option<mpsc::Sender<FolderViewLibrary>>,
-    errors: mpsc::Receiver<String>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl FolderViewSaver {
-    /// `wake` runs after a failed write, so the UI picks the error up.
-    pub fn start(store: FolderViewStore, wake: impl Fn() + Send + 'static) -> Option<Self> {
-        let (queue, jobs) = mpsc::channel::<FolderViewLibrary>();
-        let (report, errors) = mpsc::channel();
-        let thread = std::thread::Builder::new()
-            .name("cajonera-folder-views".to_owned())
-            .spawn(move || {
-                while let Ok(mut library) = jobs.recv() {
-                    // Only the latest one matters.
-                    while let Ok(newer) = jobs.try_recv() {
-                        library = newer;
-                    }
-                    if let Err(error) = store.save(&library)
-                        && report.send(error).is_ok()
-                    {
-                        wake();
-                    }
-                }
-            })
-            .ok()?;
-        Some(Self {
-            queue: Some(queue),
-            errors,
-            thread: Some(thread),
-        })
-    }
-
-    pub fn save(&self, library: &FolderViewLibrary) {
-        if let Some(queue) = &self.queue {
-            let _ = queue.send(library.clone());
-        }
-    }
-
-    /// The reason of a write that failed since the last call.
-    pub fn take_error(&self) -> Option<String> {
-        self.errors.try_iter().last()
-    }
-}
-
-impl Drop for FolderViewSaver {
-    fn drop(&mut self) {
-        self.queue = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
+pub type FolderViewSaver = StateSaver<FolderViewLibrary>;
 
 #[cfg(test)]
 mod tests;

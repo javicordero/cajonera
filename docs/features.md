@@ -197,7 +197,7 @@ Each block's menu moves it up or down or hides it. "Customize Home" at the end o
 - Dropping on the page only pins. It never moves or copies files.
 - Paste, new file, new folder, terminal, sorting, view modes and search in folder need a folder: their buttons are disabled, and their shortcuts say so.
 - The page is drawn from memory. A worker checks which items still exist, reads only the entry itself (so nothing kept in the cloud is downloaded) and skips network and automounted paths. A missing pin stays, dimmed and marked "Not available"; missing recent items are hidden.
-- Recent files are kept only on this computer, in `recent-files.json` in the state directory. They can be cleared from the block's menu and from Settings, and removed one by one. Hiding the Recent block stops recording them.
+- Recent files are kept only on this computer, in `recent-files.json` in the state directory. They can be cleared from the block's menu and from Settings, and removed one by one. Hiding the Recent block stops recording them, and the search across the PC then stops learning too (§6.1). What is cleared or removed from Recent is also forgotten there.
 
 **Acceptance criteria**
 - With a split, one pane shows the home page while the other lists a folder.
@@ -929,6 +929,13 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - **How it stays up to date:** opening Quick Open shows the saved index at once and updates it in the background. First come the changes Cajonera made or saw in open folders, then a check of the personal folders (at most every 10 seconds), and then a check of everything else (at most every 15 minutes). While results are on screen, Cajonera's own changes and those in open folders appear within about a second. A change made elsewhere by another program shows after the next check. A full scan only runs on request, when the saved index is missing or damaged, or after 30 days. The selected result stays selected when the list is updated.
 - **What a check can miss:** it compares the date of each folder, which the system updates when a name in it changes. Hiding a file through its attributes on Windows does not change that date, so it shows after a full scan. Drives with a format that keeps no such dates, such as exFAT on Windows, are read completely.
 - **Order:** personal folders first, then the rest of the home folder and other local drives, then system, hidden and dependency folders. Results appear while indexing.
+- **What is opened most goes first.** Each file and folder has a weight: every use adds 1 and the whole weight halves every 14 days, so frequent and recent count together.
+  - Between matches of the same kind (start of the name, start of a word, inside a word, scattered letters), used ones come first, by weight. More than two recent uses also pass the next better kind.
+  - An exact name always wins, with or without spaces, and so does a path typed to its end. Scattered letters never pass a name that contains the text.
+- **What counts:** files opened from Cajonera, the same ones as in Recent (§1.7), and folders the user stays in for 5 seconds, opens something from or picks in this search. Folders crossed on the way, restored by the session or seen again by changing tabs do not count.
+- **With nothing typed** it proposes the 12 most used, without the folder on screen. The pills filter them. With none, it explains what can be typed.
+- **What is gone** leaves the list: used items are checked when the panel opens. Renaming or moving from Cajonera, and undoing it, keeps the history of the item and of what is inside. Only what the index has is shown.
+- **Privacy:** it is kept only on this computer, in `usage.json` in the state folder, at most 1,000 entries. Something opened once is forgotten after about 12 weeks. Settings → Files & Search turns it off (`search.learn_order`) and clears it. Turned off, it neither records nor changes the order. Hiding the Recent block of the home page (§1.7) turns it off as well, and Settings says so. A file picker window (§11.7) neither reads nor records it.
 - **Left out:** browser, GPU and crash caches, the trash, virtual file systems, removable and network drives on Windows, and `/Volumes` on macOS. Symbolic links are not followed.
 - Hidden files appear only when hidden files are visible. It shows the best 100 matches and the total.
 
@@ -1032,6 +1039,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `views.default_sort` | `name` \| `size` \| `type` \| `modified` | `name` | Sort key for new panes. |
 | `views.default_sort_direction` | `asc` \| `desc` | `asc` | Sort direction. |
 | `search.recursive_default` | bool | false | Start searches recursively. |
+| `search.learn_order` | bool | true | The search across the PC learns what is opened most and shows it first (§6.1). No effect while the home page's Recent block is hidden. |
 | `navigation.terminal` | string \| `auto` | `auto` | Terminal command (see §11). |
 | `navigation.click_mode` | `double` \| `single` | `double` | Whether a single click or double click opens files and folders. |
 | `navigation.click_area` | `row` \| `name` | `row` | The part of a List or Details row that selects, opens and drags its entry. With `name` it is the icon and name, and the rest of the row is empty space. Columns always use whole rows. |

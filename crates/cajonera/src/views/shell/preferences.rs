@@ -1091,6 +1091,43 @@ fn folder_views_row(s: &AppState, look: rune_settings::Look) -> El {
     )
 }
 
+/// Whether the search across the PC learns from what is opened, and the button that
+/// forgets it. The button acts at once, like the one of the recent files.
+fn learn_order_row(s: &AppState, config: &Config, look: rune_settings::Look) -> El {
+    let title = t("settings.learn_order");
+    let label = t("settings.learn_order.clear");
+    let mut clear = look
+        .button(&label, false)
+        .key("settings.learn_order.clear")
+        .h(26.0)
+        .label(format!("{title}: {label}"));
+    clear = if s.usage.log.is_empty() {
+        clear
+            .disabled(true)
+            .focusable(false)
+            .opacity(theme::OPACITY_MUTED)
+    } else {
+        clear.on_press(|s: &mut AppState| crate::usage::clear(s))
+    };
+    // Hiding the Recent block already decided it.
+    let choice = if crate::usage::allowed(config) {
+        rune_settings::toggle(&title, config.search.learn_order, look)
+            .key("settings.learn_order")
+            .on_press(|s: &mut AppState| {
+                if let Some(Panel::Settings { config, .. }) = &mut s.shell.overlays.preferences {
+                    config.search.learn_order = !config.search.learn_order;
+                }
+            })
+    } else {
+        let reason = t("settings.learn_order.recent_hidden");
+        txt(reason, TYPE_SMALL, look.muted).key("settings.learn_order.recent_hidden")
+    };
+    look.row(
+        &title,
+        row().gap(10.0).center_y().child(clear).child(choice),
+    )
+}
+
 fn capture_shortcut_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     use cajonera_core::config::ResolvedKeymap;
     let Some(action) = s.shortcuts_recording else {
@@ -2976,7 +3013,9 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                             "settings.search_recursive",
                             c.search.recursive_default,
                             |c| c.search.recursive_default = !c.search.recursive_default,
-                        ));
+                        ))
+                        .child(rune_settings::divider(look.border))
+                        .child(learn_order_row(s, c, look));
 
                     col()
                         .key("preferences/files")
@@ -3456,6 +3495,8 @@ mod tests {
             "settings.confirm_trash",
             "settings.show_hidden",
             "settings.search_recursive",
+            "settings.learn_order",
+            "settings.learn_order.clear",
         ] {
             assert!(rt.find(key).is_some(), "missing Files tab control {key}");
         }

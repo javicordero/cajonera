@@ -511,6 +511,8 @@ pub struct AppState {
     pub folder_sizes: crate::folder_sizes::Sizes,
     /// Folders that remember their view, and the thread that saves them.
     pub folder_views: crate::folder_views::FolderViews,
+    /// What is opened most, for the order of the search across the PC.
+    pub usage: crate::usage::Usage,
     pub trash: crate::views::shell::trash::Trash,
     /// Undo history, its panel and the undo that is running.
     pub undo: crate::views::shell::undo::UndoUi,
@@ -874,11 +876,10 @@ impl AppState {
     /// Returns whether the pane went somewhere.
     pub fn open_item(&mut self, pane: PaneId, path: &Path, is_dir: bool) -> bool {
         if let Some(place) = self.place_of(pane, path, is_dir) {
-            let entered = !is_dir;
-            self.open_path(pane, place, true);
-            if entered {
+            if !is_dir {
                 crate::views::shell::home::record_file(self, path);
             }
+            self.open_path(pane, place, true);
             return true;
         }
         match self.archived(pane, path) {
@@ -1347,6 +1348,7 @@ impl AppState {
     /// Show the home page in `pane`: nothing is listed or watched, and whatever is still
     /// arriving from the folder it showed before belongs to an old generation.
     fn show_home(&mut self, pane: PaneId) {
+        crate::usage::show(self, pane, None);
         let generation = self.generations.next();
         self.pane_generations.insert(pane, generation);
         self.pending_recent.remove(&pane);
@@ -1386,6 +1388,7 @@ impl AppState {
 
     fn start_archive_listing(&mut self, pane: PaneId, archive: PathBuf, inner: PathBuf) {
         self.deferred_network_panes.remove(&pane);
+        crate::usage::show(self, pane, None);
         let generation = self.begin_listing(pane, &archive.join(&inner));
         self.send(Command::ListArchive {
             pane,
@@ -1462,6 +1465,7 @@ impl AppState {
 
     fn start_folder_listing(&mut self, pane: PaneId, path: PathBuf) {
         let deferred_network = self.deferred_network_panes.remove(&pane);
+        crate::usage::show(self, pane, Some(&path));
         let generation = self.begin_listing(pane, &path);
         self.send(Command::ListDir {
             pane,
@@ -1616,6 +1620,7 @@ impl AppState {
             }
         }
         for pane in leaving {
+            crate::usage::hide(self, pane);
             self.send(Command::ReleasePane { pane });
             self.pane_generations.remove(&pane);
             self.pending_recent.remove(&pane);
@@ -3749,6 +3754,7 @@ impl AppState {
             if after.contains(&pane) {
                 continue;
             }
+            crate::usage::leave(self, pane);
             self.send(Command::ReleasePane { pane });
             self.histories.remove(&pane);
             self.pane_generations.remove(&pane);
@@ -4086,6 +4092,7 @@ impl AppState {
     }
 
     pub(crate) fn forget_tab(&mut self, pane: PaneId, was_active_tab: bool) {
+        crate::usage::leave(self, pane);
         self.send(Command::ReleasePane { pane });
         self.histories.remove(&pane);
         self.pane_generations.remove(&pane);

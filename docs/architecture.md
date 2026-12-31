@@ -185,6 +185,7 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `watch` | `notify` watcher setup per visible path, debounce, rename pairing, self-event suppression, overflow handling | Filesystem change stream | Applying changes to the model |
 | `config` | `config.toml` schema, defaults, validation, atomic save; session file store | Configuration and persistence | UI settings widgets |
 | `folder_views` | Saved view of each folder: priority and inheritance, renames, `folder-views.json` and the thread that writes it | Which view a folder opens with | Applying it to a pane |
+| `usage` | What is opened most: weights that fade, renames, `usage.json` | How much each use counts and what is forgotten | What counts as a use; the order of the results |
 | `mime` | Extension guess, magic sniff, shared-mime-info lookup, cached classification | MIME decisions and provenance | Launching apps |
 | `desktop` | Desktop entries, default apps, icon theme lookup, `open`/portal launching, "open with" candidates | Linux desktop application integration | Mounts |
 | `mounts` | Volume snapshot (mountinfo/sysfs or native Windows enumeration), labels, local free space | Device/volume model | Mounting policy UI |
@@ -200,6 +201,7 @@ As built (2026-12-12): every module below is declared in `lib.rs`; tests live in
 | `state` | `AppState`: core handle, shell model, workspace, per-pane histories/generations/order, dirty panes, mounted `FilesPane`s, search, thumbnail cache, ops, session saver; also the shell projection (`sync_shell`) and navigation methods |
 | `poll` | Deferred startup (config, session restore, first listings), visibility tracking, file-view actions, bounded `UiEvent` drain, `apply_event`, settle (coalesced watcher re-lists + session save) |
 | `folder_views` | Applies saved views when a pane enters a folder, the folder view menu and the status bar sign |
+| `usage` | Decides which files and folders were really opened and records them for the order of Quick Open |
 | `theme` | Cajonera palette and tokens; dark/light selection from config |
 | `i18n` | `rust-i18n` catalogs, locale negotiation, `t`/`t_args`/plural helpers |
 | `views/mod` | Layout metrics from the design, glyphs/icons, the `ShellActions` seam |
@@ -760,6 +762,8 @@ Quick Open (`Ctrl+P`) is the only search with an index (`search::global`). It ho
 - **Refresh.** A directory's times change whenever a name in it does. A check compares the stamp of every directory in a tier (its times, plus the inode on Unix) and reads only those that differ. Known changes, from operations, undo, administrator retries and the watcher, name the directories to read. Only the segments that hold them are written again; folders that appeared are scanned and folders that vanished take their subtree along. Small segments are merged. Each pass takes effect as a whole and then saves the manifest; a cancelled pass leaves nothing behind. Workers hold one segment builder each, so there is never a second index in memory.
 - **Stamps.** A directory changed within the last two seconds gets no stamp, because another change could share its clock tick. Nor does one on a Windows volume other than NTFS or ReFS. Directories without a stamp are read in every check.
 - **Threads.** The index worker starts with the first Quick Open and then waits. It follows changes only while results are on screen; otherwise they are noted, up to 4,096 paths, and applied at the next opening. Past that, a check of everything replaces them.
+- **Order.** What is opened most (`cajonera_core::usage`) goes first without a cost for the scan, which knows nothing about it. The at most 1,000 used paths are looked up in the segments once per index and log, matched apart in each query, and merged with the best matches of the scan (`search::global::ranking`). That is also why a habit shows when hundreds of names match better. The looked-up entries are released with the index.
+- **Used items that are gone.** Opening Quick Open checks on the index worker whether they still exist, and reports the missing ones as changes, which removes them from the index within about a second. The query worker never touches the disk for this.
 - **Validation.** Opening checks the format version, section lengths, offsets, tree order and a checksum of the directory tables without reading the entries. A second checksum over the entries is compared in the background after the first results. Any mismatch discards the saved index and rebuilds it. Reads are bounds-checked, so damage never panics.
 - **Changes from outside.** Windows denies writers while a segment is mapped. Unix segments are read-only files, and their length is checked before each query, because reading past a shortened end would kill the process. The check narrows that window but cannot close it against a program that restores the write permission and truncates the file during a query.
 - **No map.** Network and removable drives can vanish under a map, so there the segments are read into memory. The same happens with the segments of an index that cannot be written.
@@ -852,7 +856,7 @@ Before an operation, its destination roots are registered with the `OpId`. Watch
 |---|---|
 | Config | `$XDG_CONFIG_HOME/cajonera/config.toml` (default `~/.config/cajonera/`) |
 | Cache | `$XDG_CACHE_HOME/cajonera/` (thumbnails, icon cache manifests) |
-| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `folder-views.json`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, `recent-files.json`, `recent-actions.json`, logs) |
+| State | `$XDG_STATE_HOME/cajonera/` (`session.toml`, `folder-views.json`, `journal/<job>.jsonl`, `icons/<content-hash>.png` custom sidebar icons, `recent-files.json`, `recent-actions.json`, `usage.json`, logs) |
 | Data | `$XDG_DATA_HOME/cajonera/` (reserved; no database in v1) |
 
 `directories`/`xdg` provide these paths on Linux; `platform` maps them on Windows later. Development builds replace `cajonera` with `cajonera-dev` in the config, cache and state roots (`config::Paths::discover`): debug builds always, and release builds while they sit next to Cargo's `.cargo-lock`. A `portable.txt` marker takes precedence.

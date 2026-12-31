@@ -32,6 +32,7 @@ mod state;
 mod theme;
 mod theme_icons;
 mod throw;
+mod usage;
 mod views;
 mod windows;
 

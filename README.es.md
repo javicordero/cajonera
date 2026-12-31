@@ -308,7 +308,7 @@ Instalé un Arch Linux vacío y empecé a desarrollar cada aplicación que neces
 
 ## Documentación y privacidad
 
-Cajonera no tiene cuentas ni telemetría. La configuración, la sesión y las miniaturas se guardan en tu equipo, y los archivos borrados van a la Papelera del sistema. `Ctrl+P` guarda en local un índice con los nombres de archivos y carpetas, nunca con su contenido.
+Cajonera no tiene cuentas ni telemetría. La configuración, la sesión y las miniaturas se guardan en tu equipo, y los archivos borrados van a la Papelera del sistema. `Ctrl+P` guarda en local un índice con los nombres de archivos y carpetas, nunca con su contenido. También recuerda ahí lo que más abres, para mostrarlo antes; puedes desactivarlo o borrarlo en Ajustes.
 
 [Instalación](docs/install.md) · [Compilación](docs/build.md) · [Funciones](docs/features.md) · [Arquitectura](docs/architecture.md) · [Diseño](docs/design.md) · [Rendimiento](docs/performance.md) · [Licencia MIT](LICENSE)
 

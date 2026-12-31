@@ -70,7 +70,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
             "default_layout_action",
         ],
     ),
-    ("search", &["recursive_default"]),
+    ("search", &["recursive_default", "learn_order"]),
     (
         "navigation",
         &[
@@ -382,10 +382,21 @@ pub struct Views {
 }
 
 /// `[search]`
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Search {
     pub recursive_default: bool,
+    /// The search across the PC shows first what is opened most.
+    pub learn_order: bool,
+}
+
+impl Default for Search {
+    fn default() -> Self {
+        Self {
+            recursive_default: false,
+            learn_order: true,
+        }
+    }
 }
 
 setting_enum! {
@@ -649,6 +660,13 @@ impl Config {
             "recursive_default",
             "search.recursive_default",
             false,
+            &mut issues,
+        );
+        config.search.learn_order = take_bool(
+            search,
+            "learn_order",
+            "search.learn_order",
+            true,
             &mut issues,
         );
 
@@ -1652,6 +1670,7 @@ mod tests {
             DefaultLayoutAction::SplitRight
         );
         assert!(!config.search.recursive_default);
+        assert!(config.search.learn_order);
         assert_eq!(config.navigation.terminal, "auto");
         assert_eq!(config.navigation.terminal_command(), None);
         assert!(config.keymap.overrides.is_empty());

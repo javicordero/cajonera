@@ -4,15 +4,18 @@
 //! `cargo run --release -p cajonera-core --example global_search_bench -- build <cache> [root]`
 //! indexes `root` (the whole PC without it) and writes `<cache>`; `-- warm <cache>` opens
 //! that cache in a fresh process, so its memory is not mixed with the build's.
+//! `-- used <cache>` compares every query without and with a full log of used files.
 //! `-- refresh <cache>` checks the whole PC against it twice and applies one known change.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use cajonera_core::ids::CancelToken;
 use cajonera_core::search::{
     GlobalFilter, GlobalIndex, GlobalSearchQuery, IndexChanges, IndexRoots, IndexStore, IndexTier,
 };
+use cajonera_core::usage::{MAX_USED, UsageLog, unix_now};
 
 const QUERIES: [(&str, GlobalFilter); 6] = [
     ("cargo", GlobalFilter::All),
@@ -142,6 +145,77 @@ fn warm(cache: &Path) {
     println!("Verify: {:.2?}", started.elapsed());
 }
 
+/// As many used files and folders as the log holds, taken from what common letters find.
+fn full_log(index: &GlobalIndex, cancel: &CancelToken) -> Arc<UsageLog> {
+    let mut log = UsageLog::default();
+    let now = unix_now();
+    for text in ["a", "e", "in", "re", "cargo", "readme", "png", "budget"] {
+        let query = GlobalSearchQuery {
+            text: text.to_owned(),
+            limit: 500,
+            ..Default::default()
+        };
+        for hit in index.query(&query, cancel).hits {
+            if log.len() < MAX_USED {
+                log.record(&hit.path, hit.kind.is_dir(), now);
+            }
+        }
+    }
+    Arc::new(log)
+}
+
+/// The same queries without and with used files, one after the other so that whatever else
+/// the machine does weighs the same on both.
+fn used(cache: &Path) {
+    let cancel = CancelToken::default();
+    let index = GlobalIndex::new();
+    index.load(&IndexStore::new(cache)).expect("load cache");
+    let log = full_log(&index, &cancel);
+    println!(
+        "{} used of {} entries",
+        log.len(),
+        index.status().indexed_entries
+    );
+    let run = |text: &str, filter, usage: &Arc<UsageLog>| {
+        let query = GlobalSearchQuery {
+            text: text.to_owned(),
+            filter,
+            usage: Arc::clone(usage),
+            ..Default::default()
+        };
+        index.query(&query, &cancel).elapsed_us as f64 / 1000.0
+    };
+    // A log that changed is looked up again: this is its first query after opening a file.
+    let mut first: Vec<f64> = (0..21)
+        .map(|_| run("", GlobalFilter::All, &Arc::new((*log).clone())))
+        .collect();
+    first.sort_by(f64::total_cmp);
+    println!(
+        "Look up a new log: p50 {:.2} ms | max {:.2} ms",
+        first[10], first[20]
+    );
+    let none = Arc::default();
+    let letters = [("a", GlobalFilter::All), ("in", GlobalFilter::All)];
+    for (text, filter) in letters.into_iter().chain(QUERIES) {
+        let mut times = [Vec::new(), Vec::new()];
+        run(text, filter, &log);
+        for _ in 0..101 {
+            times[0].push(run(text, filter, &none));
+            times[1].push(run(text, filter, &log));
+        }
+        let [without, with] = times.map(|mut times| {
+            times.sort_by(f64::total_cmp);
+            (times[50], times[95])
+        });
+        println!(
+            "  query={text:<12} filter={filter:<10?} without p50 {:>6.2} p95 {:>6.2} ms | \
+             with p50 {:>6.2} p95 {:>6.2} ms",
+            without.0, without.1, with.0, with.1
+        );
+    }
+    memory("after queries");
+}
+
 /// Files of the cache and the bytes in those that are not in `before`.
 fn written_since(cache: &Path, before: &[PathBuf]) -> (Vec<PathBuf>, u64, usize) {
     let mut files = Vec::new();
@@ -209,11 +283,13 @@ fn main() {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     match args.as_slice() {
         [mode, cache] if mode == "warm" => warm(cache),
+        [mode, cache] if mode == "used" => used(cache),
         [mode, cache] if mode == "refresh" => refresh(cache),
         [mode, cache] if mode == "build" => build(cache, None),
         [mode, cache, root] if mode == "build" => build(cache, Some(root.clone())),
         _ => eprintln!(
-            "usage: global_search_bench build <cache> [root] | warm <cache> | refresh <cache>"
+            "usage: global_search_bench build <cache> [root] | warm <cache> | \
+             used <cache> | refresh <cache>"
         ),
     }
 }

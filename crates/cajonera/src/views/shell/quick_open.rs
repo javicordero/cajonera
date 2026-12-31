@@ -37,6 +37,9 @@ const REINDEX_KEYS: &str = if cfg!(target_os = "macos") {
     "Ctrl+R"
 };
 
+/// How many of the most used files and folders are proposed before typing.
+const PROPOSALS: usize = 12;
+
 /// Fixed visual height of one result row in the virtualized list.
 const RESULT_ROW_H: f32 = 52.0;
 
@@ -87,9 +90,7 @@ pub(crate) fn open(s: &mut AppState, tx: &mut Tx) {
     s.send(Command::EnsureGlobalIndex {
         force_rebuild: false,
     });
-    if !s.quick_open.query.text.trim().is_empty() {
-        dispatch_query(s);
-    }
+    dispatch_query(s);
     tx.focus_when_shown("quick-open/input", true);
 }
 
@@ -105,13 +106,19 @@ pub(crate) fn close(s: &mut AppState, tx: &mut Tx) {
     super::keys::focus_file_view(s, tx);
 }
 
+/// Whether an empty field proposes what is opened most instead of only explaining itself.
+fn proposes(s: &AppState) -> bool {
+    crate::usage::enabled(s) && !s.usage.log.is_empty()
+}
+
 /// Trigger a fresh query whenever the input text or filter changes.
 pub(crate) fn dispatch_query(s: &mut AppState) {
     let text = s.quick_open.query.text.clone();
     s.quick_open.last_query_text = text.clone();
     s.quick_open.selected = 0;
 
-    if text.trim().is_empty() {
+    let typed = !text.trim().is_empty();
+    if !typed && !proposes(s) {
         s.quick_open.reset_results();
         s.send(Command::CancelGlobalSearch);
         return;
@@ -125,7 +132,15 @@ pub(crate) fn dispatch_query(s: &mut AppState) {
         active_dir: s.active_folder().map(Path::to_path_buf),
         show_hidden: s.show_hidden,
         smart_case: true,
-        limit: DEFAULT_GLOBAL_LIMIT,
+        limit: if typed {
+            DEFAULT_GLOBAL_LIMIT
+        } else {
+            PROPOSALS
+        },
+        usage: match crate::usage::enabled(s) {
+            true => s.usage.log.clone(),
+            false => Default::default(),
+        },
     };
     s.send(Command::GlobalSearch { generation, query });
 }
@@ -167,9 +182,7 @@ pub(crate) fn on_results(s: &mut AppState, generation: Generation, result: Globa
 fn set_filter(s: &mut AppState, filter: GlobalFilter, tx: &mut Tx) {
     if s.quick_open.filter != filter {
         s.quick_open.filter = filter;
-        if !s.quick_open.query.text.trim().is_empty() {
-            dispatch_query(s);
-        }
+        dispatch_query(s);
     }
     tx.focus("quick-open/input", false);
 }
@@ -211,6 +224,7 @@ pub(crate) fn activate_hit(s: &mut AppState, index: usize, tx: &mut Tx) {
         s.clear_search();
         if let Some(pane) = s.active_pane_id() {
             s.open_path(pane, hit.path, true);
+            crate::usage::chosen(s, pane);
         }
     } else {
         s.clear_search();
@@ -266,6 +280,11 @@ pub(crate) fn open_hit_new_tab(s: &mut AppState, index: usize, tx: &mut Tx) {
     s.mark_session_dirty();
     s.activate_visible_panes();
     s.sync_shell();
+    if hit.kind == EntryKind::Dir
+        && let Some(pane) = s.active_pane_id()
+    {
+        crate::usage::chosen(s, pane);
+    }
 }
 
 fn handle_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -588,7 +607,12 @@ fn results_area(s: &AppState, appearance: theme::Appearance) -> El {
     let qo = &s.quick_open;
     let trimmed = qo.query.text.trim();
 
-    if trimmed.is_empty() {
+    if trimmed.is_empty() && qo.hits.is_empty() {
+        let opening = qo.index_status.indexed_entries == 0 && !qo.index_status.indexing;
+        if opening && proposes(s) {
+            // The proposals are about to arrive: do not flash the explanation.
+            return el().w_full().grow(1.0).fill(p.bg.ink());
+        }
         return empty_prompt(s, appearance);
     }
 
@@ -632,7 +656,7 @@ fn results_area(s: &AppState, appearance: theme::Appearance) -> El {
         )
         .virtual_rows_version(version);
 
-    col()
+    let list = col()
         .key("quick-open/scroll")
         .w_full()
         .grow(1.0)
@@ -642,7 +666,23 @@ fn results_area(s: &AppState, appearance: theme::Appearance) -> El {
             stick_bottom: false,
         })
         .child(rows)
-        .scroll_bar_styled(p.scroll_bar_style())
+        .scroll_bar_styled(p.scroll_bar_style());
+    if !trimmed.is_empty() {
+        return list;
+    }
+    let title = txt(
+        t("quick_open.most_used"),
+        TYPE_SMALL_MEDIUM,
+        p.text_muted.ink(),
+    );
+    col()
+        .key("quick-open/most-used")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(p.bg.ink())
+        .child(row().px(18.0).pt(10.0).child(title))
+        .child(list)
 }
 
 fn empty_prompt(s: &AppState, appearance: theme::Appearance) -> El {
@@ -1112,6 +1152,31 @@ mod tests {
         let generation = s.quick_open.generation;
         poll(&mut s);
         assert_eq!(s.quick_open.generation, generation);
+    }
+
+    #[test]
+    fn an_empty_field_asks_for_the_most_used_only_when_there_are_some() {
+        let mut s = AppState::default();
+        let mut tx = Tx::default();
+        let hits = |s: &mut AppState, tx: &mut Tx| {
+            s.quick_open.query.text.clear();
+            let before = s.quick_open.generation;
+            open(s, tx);
+            before != s.quick_open.generation
+        };
+        assert!(!hits(&mut s, &mut tx), "nothing to propose");
+        crate::usage::opened(&mut s, &std::env::temp_dir().join("plan.md"));
+        assert!(hits(&mut s, &mut tx));
+        // Clearing the text asks again, and so does another category.
+        s.quick_open.query.text = "plan".into();
+        dispatch_query(&mut s);
+        let typed = s.quick_open.generation;
+        s.quick_open.query.text.clear();
+        dispatch_query(&mut s);
+        let cleared = s.quick_open.generation;
+        assert_ne!(cleared, typed);
+        cycle_filter(&mut s, true, &mut tx);
+        assert_ne!(s.quick_open.generation, cleared);
     }
 
     #[test]

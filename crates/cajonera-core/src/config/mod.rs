@@ -22,6 +22,7 @@ mod issue;
 pub mod keymap;
 pub mod layouts;
 mod recent_actions;
+mod saver;
 mod schema;
 mod session;
 pub mod sidebar;
@@ -40,6 +41,7 @@ pub use keymap::{
 };
 pub use layouts::{SavedLayout, SavedLayoutNode};
 pub use recent_actions::RecentActions;
+pub use saver::StateSaver;
 pub use schema::{
     Appearance, BackgroundDoubleClick, ClickArea, ClickMode, Config, DEFAULT_ICON_SIZE,
     DefaultLayoutAction, DefaultView, FileDensity, FolderSizes, General, HomeBlock, ICON_SIZE_MAX,
@@ -212,6 +214,12 @@ impl Paths {
     /// command palette.
     pub fn recent_actions_file(&self) -> PathBuf {
         self.state_dir.join("recent-actions.json")
+    }
+
+    /// `$XDG_STATE_HOME/cajonera/usage.json`: how much each file and folder is opened.
+    /// Never leaves this computer.
+    pub fn usage_file(&self) -> PathBuf {
+        self.state_dir.join("usage.json")
     }
 
     /// `$XDG_STATE_HOME/cajonera/picker-dirs.json`: last save directory per file extension.
