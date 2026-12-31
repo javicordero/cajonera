@@ -1167,14 +1167,15 @@ mod tests {
 
             let path = &w.rt.state.shell.active_toolbar().unwrap().path;
             let (_, _, tail) = path.visible_parts(false);
+            let expected = PathBuf::from(&tail[0].path);
             let key = format!("crumb/1/{}", tail[0].id);
-            let (x, y) = w.rt.find(&key).expect("the parent segment");
+            let (x, y) = w.rt.find(&key).expect("a visible segment");
             w.rt.pointer_move(x, y);
             w.rt.button_down(x, y, rune::PointerButton::Middle);
             w.rt.button_up(x, y, rune::PointerButton::Middle);
             w.poll();
             assert_eq!(w.rt.state.workspace.tab_count(), 3);
-            assert_eq!(w.rt.state.active_folder(), w.root.parent());
+            assert_eq!(w.rt.state.active_folder(), Some(expected.as_path()));
             assert_eq!(w.picker().save_name.text, "report.pdf");
             assert!(w.chosen().is_empty(), "nothing is returned");
         });
