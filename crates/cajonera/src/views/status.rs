@@ -20,6 +20,10 @@ pub struct OpProgressView {
     pub total: Option<u64>,
     /// Percentage 0..=100, when known.
     pub percent: Option<u32>,
+    /// Bytes done and planned, when the operation writes them.
+    pub bytes: Option<(u64, u64)>,
+    /// Speed and time left, as far as they are known.
+    pub pace: cajonera_core::Pace,
     /// File being processed.
     pub current: Option<String>,
     /// Whether the operation can be cancelled.
@@ -33,6 +37,26 @@ impl OpProgressView {
             self.total
                 .filter(|t| *t > 0)
                 .map(|t| ((self.done.saturating_mul(100) / t).min(100)) as u32)
+        })
+    }
+
+    /// "120 MiB/s · 2 min left", or what is known of it.
+    pub fn pace_text(&self) -> Option<String> {
+        let speed = self.pace.bytes_per_second.map(i18n::speed);
+        let left = self.pace.remaining.map(i18n::time_left);
+        match (speed, left) {
+            (Some(speed), Some(left)) => Some(format!("{speed} · {left}")),
+            (speed, left) => speed.or(left),
+        }
+    }
+
+    /// "1.2 GiB of 10 GiB".
+    pub fn bytes_text(&self) -> Option<String> {
+        self.bytes.map(|(done, total)| {
+            t_args(
+                "ops.progress.bytes",
+                &[("done", i18n::size(done)), ("total", i18n::size(total))],
+            )
         })
     }
 }
@@ -99,6 +123,8 @@ impl StatusView {
                 done: 2,
                 total: Some(5),
                 percent: Some(48),
+                bytes: None,
+                pace: Default::default(),
                 current: None,
                 cancellable: true,
             }),
@@ -383,6 +409,14 @@ fn operation_slot(m: &StatusView, appearance: theme::Appearance) -> El {
             TYPE_MONO_SMALL,
             p.text_secondary.ink(),
         ));
+    }
+    if let Some(pace) = op.pace_text() {
+        slot = slot.child(
+            txt(pace, TYPE_SMALL, p.text_secondary.ink())
+                .key("status/operation/pace")
+                .shrink()
+                .truncate(),
+        );
     }
     if op.cancellable {
         slot = slot.child(

@@ -22,22 +22,19 @@ impl Job<'_> {
             #[cfg(not(test))]
             let allow_fast = true;
             if allow_fast && pairs.len() > 16 {
-                let base_files = self.progress.files_done;
-                let base_bytes = self.progress.bytes_done;
+                let (mut files_moved, mut bytes_moved) = (0, 0);
                 let cancel = self.cancel.clone();
                 if let Some(res) =
                     super::win_fast::move_same_volume_fast(pairs, &cancel, |files, bytes| {
-                        self.progress.files_done = base_files + files;
-                        self.progress.bytes_done = base_bytes + bytes;
+                        self.progress
+                            .add_renamed(files - files_moved, bytes - bytes_moved);
+                        (files_moved, bytes_moved) = (files, bytes);
                         self.emit(false);
                     })
                 {
                     for (from, to, stamp) in res.moved {
                         self.changes.moved_with_stamp(&from, &to, stamp, false);
                     }
-                    self.progress.files_done = base_files + res.files_done;
-                    self.progress.bytes_done = base_bytes + res.bytes_done;
-                    self.emit(false);
                     if res.cancelled {
                         self.stop(super::Stop::Cancelled);
                         return;
@@ -47,6 +44,7 @@ impl Job<'_> {
                             return;
                         }
                         let pair = &pairs[idx];
+                        let mark = self.progress.accounted();
                         match self.move_one(
                             &pair.source,
                             &pair.target,
@@ -59,6 +57,7 @@ impl Job<'_> {
                                 }
                             }
                         }
+                        self.progress.settle(mark, pair.entries, pair.bytes);
                     }
                     return;
                 }
@@ -68,6 +67,7 @@ impl Job<'_> {
             if self.check_cancel().is_err() {
                 return;
             }
+            let mark = self.progress.accounted();
             match self.move_one(&pair.source, &pair.target, Some((pair.entries, pair.bytes))) {
                 Ok(()) => {}
                 Err(flow) => {
@@ -76,6 +76,7 @@ impl Job<'_> {
                     }
                 }
             }
+            self.progress.settle(mark, pair.entries, pair.bytes);
         }
     }
 
@@ -100,7 +101,11 @@ impl Job<'_> {
         let action = self.resolve_target(source, target)?;
         self.begin_decided_step(source, &action);
         match action {
-            TargetAction::Skip => Ok(()),
+            TargetAction::Skip => {
+                let (entries, bytes) = planned.unwrap_or((1, source_meta.len()));
+                self.progress.leave_out(entries, bytes);
+                Ok(())
+            }
             TargetAction::Merge(target) => {
                 if source_meta.is_dir()
                     && fs::metadata(&target)
@@ -180,8 +185,7 @@ impl Job<'_> {
         target: &Path,
     ) {
         let (entries, bytes) = planned.unwrap_or((1, source_meta.len()));
-        self.progress.files_done += entries;
-        self.progress.bytes_done += bytes;
+        self.progress.add_renamed(entries, bytes);
         self.set_current(target);
         self.emit(false);
     }

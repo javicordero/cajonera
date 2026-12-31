@@ -750,7 +750,26 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     kind.map(AppState::op_label)
                 })
                 .unwrap_or_else(|| i18n::t("app.name"));
-            let percent = match (progress.files_done, progress.files_total) {
+            // One large file is a single item: only its bytes tell how far a copy is.
+            let bytes = matches!(
+                state.ops.get(&progress.id.0),
+                Some(
+                    cajonera_core::OpKind::Copy
+                        | cajonera_core::OpKind::Duplicate
+                        | cajonera_core::OpKind::Move
+                        | cajonera_core::OpKind::ExtractArchive
+                        | cajonera_core::OpKind::CompressArchive
+                )
+            )
+            .then_some(progress.bytes_total)
+            .flatten()
+            .filter(|total| *total > 0)
+            .map(|total| (progress.bytes_done.min(total), total));
+            let counted = match bytes {
+                Some((done, total)) => (done, Some(total)),
+                None => (progress.files_done, progress.files_total),
+            };
+            let percent = match counted {
                 (done, Some(total)) if total > 0 => {
                     Some(((done.saturating_mul(100) / total).min(100)) as u32)
                 }
@@ -763,6 +782,8 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                     done: progress.files_done,
                     total: progress.files_total,
                     percent,
+                    bytes,
+                    pace: progress.pace,
                     current: Some(progress.current.display().to_string()),
                     cancellable: true,
                 });
@@ -2296,6 +2317,7 @@ mod tests {
                 bytes_total: None,
                 current: PathBuf::from("a.txt"),
                 errors: 0,
+                pace: Default::default(),
             })
         };
         apply_event(&mut state, progress(0));

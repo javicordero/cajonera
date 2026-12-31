@@ -77,7 +77,7 @@ struct Compressor<'a, 'ctx> {
 /// Compress `request.sources` into `request.destination`.
 pub fn compress(request: CompressRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     let started = Instant::now();
-    let progress = ProgressReporter::new(ctx.progress_interval);
+    let progress = ProgressReporter::new(ctx.progress_interval).measuring(false);
     let mut job = Compressor {
         ctx,
         progress,
@@ -312,10 +312,11 @@ impl Compressor<'_, '_> {
                         ..ConflictMetadata::default()
                     },
                 };
-                self.ctx
-                    .resolver
-                    .decide(&conflict, &self.ctx.cancel)
-                    .decision
+                self.progress
+                    .begin_wait(self.ctx.id, &mut *self.ctx.progress);
+                let answer = self.ctx.resolver.decide(&conflict, &self.ctx.cancel);
+                self.progress.end_wait();
+                answer.decision
             }
         };
         match decision {

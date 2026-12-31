@@ -213,6 +213,18 @@ pub struct OpProgress {
     pub bytes_total: Option<u64>,
     pub current: PathBuf,
     pub errors: u32,
+    /// Only measured while something is copied, extracted or compressed.
+    pub pace: Pace,
+}
+
+/// How a transfer goes, already smoothed and rounded for the screen.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct Pace {
+    /// `None` while nothing is being copied, as in a verification or a wait.
+    pub bytes_per_second: Option<u64>,
+    /// `None` until the estimate is stable, and when the total is unknown. Five seconds
+    /// stands for "a few".
+    pub remaining: Option<Duration>,
 }
 
 #[derive(Clone, Debug, Default)]

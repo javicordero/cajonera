@@ -1448,6 +1448,45 @@ fn rename_existing_relocates_existing_file_and_directory_and_places_incoming_at_
     assert_eq!(read(&dst_dir.join("docs.v1 (2)/old.txt")), "existing-dir");
 }
 
+/// Large files and whole folders go through the system's own copy: it has to say how far it
+/// is, never more than there is nor going back, and end with the exact figures.
+#[test]
+fn a_large_copy_reports_its_bytes_on_the_way() {
+    const LARGE: u64 = 40 * 1024 * 1024;
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("src");
+    write(&source.join("sub/small.txt"), "small");
+    fs::File::create(source.join("large.bin"))
+        .unwrap()
+        .set_len(LARGE)
+        .unwrap();
+
+    for (sources, files, bytes) in [
+        (vec![source.join("large.bin")], 1, LARGE),
+        (vec![source.clone()], 4, LARGE + 5),
+    ] {
+        for verify in [false, true] {
+            let destination = tempfile::tempdir_in(root.path()).unwrap();
+            let mut request = request(
+                OpKind::Copy,
+                sources.clone(),
+                Destination::IntoDir(destination.path().to_path_buf()),
+                ConflictPolicy::Ask,
+            );
+            request.options.verify_after_copy = verify;
+            let run = run_default(request);
+            assert_eq!(run.outcome.status, OpStatus::Completed);
+            assert_eq!(
+                (run.outcome.files_done, run.outcome.bytes_done),
+                (files, bytes)
+            );
+            assert!(run.events.windows(2).all(
+                |pair| pair[0].bytes_done <= pair[1].bytes_done && pair[1].bytes_done <= bytes
+            ));
+        }
+    }
+}
+
 #[test]
 fn verify_after_copy_succeeds_and_preserves_contents() {
     let root = tempfile::tempdir().unwrap();

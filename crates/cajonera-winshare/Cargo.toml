@@ -32,5 +32,8 @@ windows = { workspace = true, features = [
 ] }
 windows-collections.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

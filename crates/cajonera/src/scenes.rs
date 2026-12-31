@@ -23,6 +23,8 @@
 //!   inside it, changed but not saved;
 //! - `preferences-files` (and `-light`) the Files tab of Settings;
 //! - `toasts` (and `-light`) a long warning, an error and a success with Undo;
+//! - `transfer` (and `-light`) a copy under way with its speed and time left, in the status
+//!   bar and in the task center;
 //! - `home` (and `-light`, `-first-run`, `-search`, `-split`) the home page with sample
 //!   pins, layouts, recent items, disks and tags. The page adapts to its pane:
 //!   `--size 640x900` shows it in a narrow window;
@@ -115,6 +117,8 @@ pub const ALL: &[Scene] = &[
     ),
     ("toasts", toasts),
     ("toasts-light", toasts_light),
+    ("transfer", |s| transfer(s, Appearance::Dark)),
+    ("transfer-light", |s| transfer(s, Appearance::Light)),
     ("undo-history", undo_history),
     ("undo-history-light", undo_history_light),
     ("bookmarks", bookmarks_dark),
@@ -1296,6 +1300,33 @@ fn toasts_with(state: &mut AppState, appearance: Appearance) {
     if let Some(toast) = state.shell.overlays.toasts.last_mut() {
         toast.offer_undo(cajonera_core::UndoStepId(4));
     }
+}
+
+fn transfer(state: &mut AppState, appearance: Appearance) {
+    use cajonera_core::{OpId, OpKind, OpPhase, OpProgress, Pace, UiEvent};
+    use std::time::Duration;
+
+    const MIB: u64 = 1024 * 1024;
+    files_with(state, appearance);
+    state.ops.insert(1, OpKind::Copy);
+    crate::poll::apply_event(
+        state,
+        UiEvent::OpProgress(OpProgress {
+            id: OpId(1),
+            phase: OpPhase::Running,
+            files_done: 212,
+            files_total: Some(640),
+            bytes_done: 9_800 * MIB,
+            bytes_total: Some(24_500 * MIB),
+            current: PathBuf::from("/home/demo/Videos/holidays.mp4"),
+            errors: 0,
+            pace: Pace {
+                bytes_per_second: Some(118 * MIB),
+                remaining: Some(Duration::from_secs(120)),
+            },
+        }),
+    );
+    state.shell.overlays.task_center = true;
 }
 
 fn batch_rename(state: &mut AppState, appearance: Appearance) {

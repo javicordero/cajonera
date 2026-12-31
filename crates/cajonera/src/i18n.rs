@@ -271,6 +271,47 @@ pub fn size(bytes: u64) -> String {
     human_bytes::human_bytes(bytes as f64)
 }
 
+/// Display a speed with about two significant digits: more would only flicker.
+pub fn speed(bytes_per_second: u64) -> String {
+    let speed = bytes_per_second as f64;
+    let mut unit = 1.0;
+    while speed / unit >= 1000.0 {
+        unit *= 1024.0;
+    }
+    let step = match speed / unit {
+        n if n >= 100.0 => 10.0,
+        n if n >= 10.0 => 1.0,
+        _ if unit > 1.0 => 0.1,
+        _ => 1.0,
+    } * unit;
+    let rounded = (speed / step).round() * step;
+    format!("{}/s", human_bytes::human_bytes(rounded))
+}
+
+/// Say how long something has left. The core already rounded it: five seconds stands for
+/// "a few".
+pub fn time_left(left: std::time::Duration) -> String {
+    let seconds = left.as_secs();
+    let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60);
+    match (hours, minutes) {
+        (0, 0) if seconds <= 5 => t("ops.progress.left.moment"),
+        (0, 0) => t_args(
+            "ops.progress.left.seconds",
+            &[("count", seconds.to_string())],
+        ),
+        (0, _) => plural("ops.progress.left.minutes", minutes),
+        (25.., _) => t("ops.progress.left.day"),
+        (_, 0) => plural("ops.progress.left.hours", hours),
+        _ => t_args(
+            "ops.progress.left.hours_minutes",
+            &[
+                ("hours", hours.to_string()),
+                ("minutes", minutes.to_string()),
+            ],
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,8 +387,8 @@ mod tests {
         let en_keys: BTreeSet<&String> = en.keys().collect();
         assert_eq!(
             en.len(),
-            1366,
-            "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, disk usage map, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, toolbar editor, photos and columns views, color theme, window opacity, renderer, drawer, updates, undo history, journal recovery, folder view, home page, startup page, shortcut editor, context menu search, click mode, trash confirmation, tag management, quick-open, structured filter, disk SMART health, batch rename, rich preview, file picker, administrator retry, custom action, command palette, conflict pre-scan, newer-only/rename-existing, verify-after-copy, archive, tag panel, sizing, SMB browsing and show in folder keys"
+            1374,
+            "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, disk usage map, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, toolbar editor, photos and columns views, color theme, window opacity, renderer, drawer, updates, undo history, journal recovery, folder view, home page, startup page, shortcut editor, context menu search, click mode, trash confirmation, tag management, quick-open, structured filter, disk SMART health, batch rename, rich preview, file picker, administrator retry, custom action, command palette, conflict pre-scan, time-left, newer-only/rename-existing, verify-after-copy, archive, tag panel, sizing, SMB browsing and show in folder keys"
         );
         for key in en.keys() {
             if let Some(base) = key.strip_suffix(".one") {
@@ -383,6 +424,21 @@ mod tests {
                     "value for {key} in {tag}.json has surrounding whitespace"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn speeds_keep_the_digits_that_matter() {
+        const MIB: u64 = 1024 * 1024;
+        for (speed_in, said) in [
+            (0, "0 B/s"),
+            (740, "740 B/s"),
+            (118 * MIB + 300_000, "120 MiB/s"),
+            (12 * MIB + 300_000, "12 MiB/s"),
+            (3 * MIB + 460_000, "3.4 MiB/s"),
+            (1010 * MIB, "1 GiB/s"),
+        ] {
+            assert_eq!(speed(speed_in), said);
         }
     }
 
