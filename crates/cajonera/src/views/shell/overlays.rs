@@ -271,40 +271,23 @@ pub(super) fn task_center(s: &AppState, appearance: theme::Appearance) -> El {
         .child(body)
 }
 
-/// Compact button for inline task actions: secondary (emphasized) or quiet ghost.
+/// Compact button for inline task actions: the way forward, or a quiet way out.
 fn compact_action_button(
     label: String,
     appearance: theme::Appearance,
     emphasized: bool,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let p = appearance.palette();
-    let mut btn = row()
-        .h(26.0)
-        .px(10.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .role("button")
-        .cursor(rune::Cursor::Pointer)
-        .label(label.clone())
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(on_press);
-    if emphasized {
-        btn = btn
-            .fill(p.surface_active.ink())
-            .border(1.0, p.border.ink())
-            .child(txt(label, TYPE_SMALL_MEDIUM, p.text_primary.ink()));
-    } else {
-        btn = btn.border(1.0, p.border_subtle.ink()).child(txt(
-            label,
-            TYPE_SMALL,
-            p.text_secondary.ink(),
-        ));
-    }
-    btn
+    settings_look(appearance)
+        .small(
+            &label,
+            if emphasized {
+                rune_settings::Tone::Soft
+            } else {
+                rune_settings::Tone::Quiet
+            },
+        )
+        .on_press(on_press)
 }
 
 /// Compact toggle inside the Task Center for post-copy SHA-256 verification.
@@ -776,7 +759,7 @@ pub(super) fn name_dialog_overlay(
     let input_box = input_box.child(input);
 
     let cancel = rune_settings::press(
-        look.button(&t("common.cancel"), false)
+        look.toned(&t("common.cancel"), rune_settings::Tone::Quiet)
             .key("name-dialog/cancel"),
         |s: &mut AppState, tx: &mut Tx| {
             s.shell.overlays.name_dialog = None;
@@ -827,12 +810,13 @@ pub(super) fn name_dialog_overlay(
                                 })
                                 .grow(1.),
                             )
-                            .child(text_button(
-                                t("range.delete"),
-                                appearance,
-                                false,
-                                move |s, tx| filter_dialog::commit(s, "delete", &remove, tx),
-                            )),
+                            .child(
+                                settings_look(appearance)
+                                    .row_action(&t("range.delete"), &icons::TRASH)
+                                    .on_press(move |s: &mut AppState, tx: &mut Tx| {
+                                        filter_dialog::commit(s, "delete", &remove, tx)
+                                    }),
+                            ),
                     );
                 }
                 body = body.child(list);
@@ -883,23 +867,37 @@ pub(super) fn confirm_overlay(dialog: &ConfirmDialog, appearance: theme::Appeara
             | ConfirmCmd::AdminPermanentDelete
             | ConfirmCmd::CloseWindow
     );
-    let cancel = text_button(t("common.cancel"), appearance, false, |s, tx| {
-        let was_picker = s
-            .shell
-            .overlays
-            .confirm
-            .as_ref()
-            .is_some_and(|d| d.action == ConfirmCmd::PickerOverwrite);
-        s.shell.overlays.confirm = None;
-        if was_picker {
-            tx.focus_when_shown(crate::picker::SAVE_NAME_KEY, true);
-        } else if s.clean.open {
-            super::clean::disk_usage::focus(tx);
-        } else {
-            focus_file_view(s, tx);
-        }
-    })
-    .key("confirm/cancel");
+    // Beside a red button Return presses Cancel, so there it keeps a shape.
+    let tone = if danger {
+        rune_settings::Tone::Soft
+    } else {
+        rune_settings::Tone::Quiet
+    };
+    // "Cancel" next to "Close and Cancel" would not say which one keeps the copy going.
+    let keep = if dialog.action == ConfirmCmd::CloseWindow {
+        "window.close_ops.keep"
+    } else {
+        "common.cancel"
+    };
+    let cancel = settings_look(appearance)
+        .toned(&t(keep), tone)
+        .on_press(|s: &mut AppState, tx: &mut Tx| {
+            let was_picker = s
+                .shell
+                .overlays
+                .confirm
+                .as_ref()
+                .is_some_and(|d| d.action == ConfirmCmd::PickerOverwrite);
+            s.shell.overlays.confirm = None;
+            if was_picker {
+                tx.focus_when_shown(crate::picker::SAVE_NAME_KEY, true);
+            } else if s.clean.open {
+                super::clean::disk_usage::focus(tx);
+            } else {
+                focus_file_view(s, tx);
+            }
+        })
+        .key("confirm/cancel");
     let cancel = if danger {
         cancel.autofocus().default_button()
     } else {
@@ -1069,7 +1067,7 @@ pub(super) fn op_error_summary_overlay(
     }
 
     let mut actions = row().justify_end().gap(8.0).child(
-        text_button(t("common.close"), appearance, false, |s, tx| {
+        super::layout::quiet_button(t("common.close"), appearance, |s, tx| {
             s.shell.overlays.op_error_summary = None;
             focus_file_view(s, tx);
         })
@@ -1077,34 +1075,14 @@ pub(super) fn op_error_summary_overlay(
         .autofocus(),
     );
 
-    if !summary.retry_requests.is_empty() {
-        actions = actions.child(
-            text_button(
-                t(if summary.errors.len() == 1 {
-                    "common.retry"
-                } else {
-                    "ops.progress.retry_failed"
-                }),
-                appearance,
-                true,
-                |s, tx| {
-                    if let Some(summary) = s.shell.overlays.op_error_summary.take() {
-                        for request in summary.retry_requests {
-                            s.run_op(request);
-                        }
-                    }
-                    focus_file_view(s, tx);
-                },
-            )
-            .key("op-error-summary/retry"),
-        );
-    }
-
+    let can_retry = !summary.retry_requests.is_empty();
     if let Some(plan) = &summary.admin_plan {
         if plan.requires_permanent_delete_confirm {
-            let delete_btn = super::layout::danger_text_button(
+            // It asks first, and that question has the red button.
+            let delete_btn = text_button(
                 t("ops.admin.delete_as_admin"),
                 appearance,
+                false,
                 |s, tx| {
                     if let Some(summary) = s.shell.overlays.op_error_summary.take()
                         && let Some(plan) = summary.admin_plan
@@ -1137,17 +1115,46 @@ pub(super) fn op_error_summary_overlay(
             actions = actions.child(delete_btn);
         } else {
             actions = actions.child(
-                text_button(t("ops.admin.retry_as_admin"), appearance, true, |s, tx| {
-                    if let Some(summary) = s.shell.overlays.op_error_summary.take()
-                        && let Some(plan) = summary.admin_plan
-                    {
-                        s.run_admin_op(summary.operation, plan.request);
-                    }
-                    focus_file_view(s, tx);
-                })
+                text_button(
+                    t("ops.admin.retry_as_admin"),
+                    appearance,
+                    !can_retry,
+                    |s, tx| {
+                        if let Some(summary) = s.shell.overlays.op_error_summary.take()
+                            && let Some(plan) = summary.admin_plan
+                        {
+                            s.run_admin_op(summary.operation, plan.request);
+                        }
+                        focus_file_view(s, tx);
+                    },
+                )
                 .key("op-error-summary/retry-admin"),
             );
         }
+    }
+
+    // Trying again is the main way on, so it closes the row.
+    if can_retry {
+        actions = actions.child(
+            text_button(
+                t(if summary.errors.len() == 1 {
+                    "common.retry"
+                } else {
+                    "ops.progress.retry_failed"
+                }),
+                appearance,
+                true,
+                |s, tx| {
+                    if let Some(summary) = s.shell.overlays.op_error_summary.take() {
+                        for request in summary.retry_requests {
+                            s.run_op(request);
+                        }
+                    }
+                    focus_file_view(s, tx);
+                },
+            )
+            .key("op-error-summary/retry"),
+        );
     }
 
     el().key("overlay/op-error-summary")
@@ -1275,10 +1282,10 @@ pub(super) fn journal_section(s: &AppState, appearance: theme::Appearance) -> Op
         );
     }
     let action = if has_leftovers {
-        text_button(
+        compact_action_button(
             t("journal.review"),
             appearance,
-            false,
+            true,
             |s: &mut AppState, tx: &mut Tx| {
                 if s.request_journal_cleanup() {
                     tx.focus_when_shown("journal/confirm/clean", true);
@@ -1287,10 +1294,10 @@ pub(super) fn journal_section(s: &AppState, appearance: theme::Appearance) -> Op
         )
         .key("tasks/journal/clean")
     } else {
-        text_button(
+        compact_action_button(
             t("journal.dismiss"),
             appearance,
-            false,
+            true,
             |s: &mut AppState, tx: &mut Tx| {
                 let cleared = s.dismiss_journal_recovery();
                 s.set_status(i18n::plural("journal.dismissed", cleared as u64));
@@ -1341,7 +1348,7 @@ pub(super) fn journal_cleanup_overlay(s: &AppState, appearance: theme::Appearanc
     .key("journal/confirm/cancel")
     .autofocus()
     .default_button();
-    let clean = text_button(t("journal.confirm"), appearance, true, |s, tx| {
+    let clean = super::layout::danger_text_button(t("journal.confirm"), appearance, |s, tx| {
         let (removed, cleared) = s.confirm_journal_cleanup();
         s.set_status(t_args(
             "journal.cleaned",
@@ -2497,92 +2504,76 @@ pub(super) fn conflict_batch_overlay(s: &AppState, appearance: theme::Appearance
     let list_scroll = col()
         .key("conflict-batch/list")
         .w_full()
-        .max_h(220.0)
+        .max_h(if conflict_is_roomy(s) { 220.0 } else { 112.0 })
         .scroll(rune::ScrollSpec::default())
         .child(list);
 
-    let batch_btn = |key: &'static str,
-                     label: String,
-                     desc: String,
-                     decision: cajonera_core::ConflictBatchDecision,
-                     primary: bool| {
-        let look = super::tags::settings_look(appearance);
-        look.button(&label, primary)
+    let roomy = conflict_is_roomy(s);
+    let answer = |key: &str, label: &str, desc: &str, decision: ConflictDecision| {
+        let decision = cajonera_core::ConflictBatchDecision::ApplyAll(decision);
+        conflict_option(appearance, BATCH_OPTION, &t(label), &t(desc), roomy)
             .key(format!("conflict-batch/{key}"))
-            .help(desc)
-            .on_press(move |s: &mut AppState, _: &mut Tx| {
-                s.resolve_conflict_batch(decision);
-            })
+            .on_press(move |s: &mut AppState| s.resolve_conflict_batch(decision))
     };
-
-    let mut actions_row_1 = row()
-        .key("conflict-batch/actions-1")
-        .w_full()
-        .gap(8.0)
-        .child(batch_btn(
+    let mut answers = vec![
+        answer(
             "newer-only",
-            t("conflict.newer_only"),
-            t("conflict.newer_only_desc"),
-            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::NewerOnly),
-            true,
-        ))
-        .child(batch_btn(
+            "conflict.newer_only",
+            "conflict.newer_only_desc",
+            ConflictDecision::NewerOnly,
+        ),
+        answer(
             "skip",
-            t("common.skip"),
-            t("conflict.skip_desc"),
-            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::Skip),
-            false,
-        ))
-        .child(batch_btn(
+            "common.skip",
+            "conflict.skip_desc",
+            ConflictDecision::Skip,
+        ),
+        answer(
             "keep-both",
-            t("common.keep_both"),
-            t("conflict.keep_both_desc"),
-            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::KeepBoth),
-            false,
-        ));
-    if any_replaceable {
-        actions_row_1 = actions_row_1.child(batch_btn(
-            "replace",
-            t("common.replace"),
-            t("conflict.replace_desc"),
-            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::Overwrite),
-            false,
-        ));
-    }
-
-    let mut actions_row_2 = row()
-        .key("conflict-batch/actions-2")
-        .w_full()
-        .gap(8.0)
-        .child(batch_btn(
+            "common.keep_both",
+            "conflict.keep_both_desc",
+            ConflictDecision::KeepBoth,
+        ),
+        answer(
             "rename-existing",
-            t("conflict.rename_existing"),
-            t("conflict.rename_existing_desc"),
-            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::RenameExisting),
-            false,
-        ));
+            "conflict.rename_existing",
+            "conflict.rename_existing_desc",
+            ConflictDecision::RenameExisting,
+        ),
+    ];
+    if any_replaceable {
+        answers.insert(
+            1,
+            answer(
+                "replace",
+                "common.replace",
+                "conflict.replace_desc",
+                ConflictDecision::Overwrite,
+            ),
+        );
+    }
     if any_dir_merge {
-        actions_row_2 = actions_row_2.child(batch_btn(
+        answers.push(answer(
             "merge",
-            t("common.merge"),
-            t("conflict.merge_desc"),
-            cajonera_core::ConflictBatchDecision::ApplyAll(ConflictDecision::Merge),
-            false,
+            "common.merge",
+            "conflict.merge_desc",
+            ConflictDecision::Merge,
         ));
     }
 
-    let review_each = batch_btn(
-        "review-each",
+    let review_each = text_button(
         t("conflict.batch.review_each"),
-        subtitle.clone(),
-        cajonera_core::ConflictBatchDecision::ReviewOneByOne,
-        false,
-    );
-
-    let cancel = text_button(
-        t("common.cancel"),
         appearance,
         false,
+        |s: &mut AppState, _: &mut Tx| {
+            s.resolve_conflict_batch(cajonera_core::ConflictBatchDecision::ReviewOneByOne);
+        },
+    )
+    .key("conflict-batch/review-each");
+
+    let cancel = super::layout::quiet_button(
+        t("conflict.cancel_job"),
+        appearance,
         |s: &mut AppState, _: &mut Tx| {
             s.cancel_conflict_batch();
         },
@@ -2639,17 +2630,16 @@ pub(super) fn conflict_batch_overlay(s: &AppState, appearance: theme::Appearance
     }
 
     dialog = dialog
-        .child(actions_row_1)
-        .child(actions_row_2)
+        .child(option_grid("conflict-batch/options", answers))
         .child(hairline(p.border_subtle.ink()))
         .child(
             row()
                 .w_full()
                 .center_y()
                 .gap(8.0)
-                .child(review_each)
                 .child(el().grow(1.0))
-                .child(cancel),
+                .child(cancel)
+                .child(review_each),
         );
 
     el().key("overlay/conflict-batch")
@@ -2661,6 +2651,72 @@ pub(super) fn conflict_batch_overlay(s: &AppState, appearance: theme::Appearance
                 .fill(p.scrim.ink().alpha(theme::SCRIM_STRONG)),
         )
         .child(dialog)
+}
+
+/// Width of an answer in the dialog of one conflict: two of them fill its 500.
+const OPTION: f32 = 246.0;
+/// The same in the dialog of several conflicts, 540 inside.
+const BATCH_OPTION: f32 = 266.0;
+
+/// Whether the window has the height for the explanation of every answer. Otherwise it
+/// stays in the tooltip, and the buttons of the dialog stay in view.
+fn conflict_is_roomy(s: &AppState) -> bool {
+    let height = s.window_size.get().1;
+    height <= 0.0 || height >= 660.0
+}
+
+/// One answer to a conflict, which says what it does without hovering it.
+fn conflict_option(
+    appearance: theme::Appearance,
+    width: f32,
+    label: &str,
+    desc: &str,
+    roomy: bool,
+) -> El {
+    let p = appearance.palette();
+    let option = col()
+        .w(width)
+        .px(12.0)
+        .py(8.0)
+        .gap(1.0)
+        .radius(theme::RADIUS_LG)
+        .fill(p.text_primary.ink().alpha(0.06))
+        .hover_fill(p.text_primary.ink().alpha(0.12))
+        .press_fill(p.text_primary.ink().alpha(0.18))
+        .focusable(true)
+        .press_on_return()
+        .role("button")
+        .label(label.to_owned())
+        .help(desc.to_owned())
+        .cursor(rune::Cursor::Pointer)
+        .focus_ring(2.0, 1.0, p.focus_ring.ink())
+        .child(txt(label, TYPE_BODY_MEDIUM, p.text_primary.ink()).truncate());
+    if !roomy {
+        return option;
+    }
+    option.child(
+        txt(desc, TYPE_SMALL, p.text_secondary.ink())
+            .w_full()
+            .min_w(0.0)
+            .wrap()
+            .max_lines(2),
+    )
+}
+
+/// Answers in two columns.
+fn option_grid(key: &'static str, answers: Vec<El>) -> El {
+    let mut grid = col().key(key).w_full().gap(8.0);
+    let mut answers = answers.into_iter();
+    while let Some(first) = answers.next() {
+        grid = grid.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(first)
+                .children(answers.next()),
+        );
+    }
+    grid
 }
 
 /// Modal conflict dialog for the running operation.
@@ -2710,73 +2766,58 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
         _ => true,
     };
 
-    let secondary = |key: &'static str, label: String, desc: String, decision: ConflictDecision| {
-        text_button(
-            label,
-            appearance,
-            false,
-            move |s: &mut AppState, _: &mut Tx| {
-                s.resolve_conflict(decision);
-            },
-        )
-        .key(format!("conflict/{key}"))
-        .help(desc)
+    let roomy = conflict_is_roomy(s);
+    let answer = |key: &str, label: &str, desc: &str, decision: ConflictDecision| {
+        conflict_option(appearance, OPTION, &t(label), &t(desc), roomy)
+            .key(format!("conflict/{key}"))
+            .on_press(move |s: &mut AppState| s.resolve_conflict(decision))
     };
-
-    let choices_row_1 = row()
-        .key("conflict/options")
-        .w_full()
-        .gap(8.0)
-        .child(secondary(
+    let mut answers = vec![
+        answer(
             "skip",
-            t("common.skip"),
-            t("conflict.skip_desc"),
+            "common.skip",
+            "conflict.skip_desc",
             ConflictDecision::Skip,
-        ))
-        .child(secondary(
-            "rename",
-            t("ops.rename"),
-            t("conflict.rename_desc"),
-            ConflictDecision::Rename,
-        ))
-        .child(secondary(
+        ),
+        answer(
             "keep-both",
-            t("common.keep_both"),
-            t("conflict.keep_both_desc"),
+            "common.keep_both",
+            "conflict.keep_both_desc",
             ConflictDecision::KeepBoth,
-        ));
-
-    let mut choices_row_2 = row()
-        .key("conflict/options-extra")
-        .w_full()
-        .gap(8.0)
-        .child(secondary(
+        ),
+        answer(
+            "rename",
+            "ops.rename",
+            "conflict.rename_desc",
+            ConflictDecision::Rename,
+        ),
+        answer(
             "rename-existing",
-            t("conflict.rename_existing"),
-            t("conflict.rename_existing_desc"),
+            "conflict.rename_existing",
+            "conflict.rename_existing_desc",
             ConflictDecision::RenameExisting,
-        ));
+        ),
+    ];
     if can_replace {
-        choices_row_2 = choices_row_2.child(secondary(
+        answers.push(answer(
             "newer-only",
-            t("conflict.newer_only"),
-            t("conflict.newer_only_desc"),
+            "conflict.newer_only",
+            "conflict.newer_only_desc",
             ConflictDecision::NewerOnly,
         ));
     }
     if can_merge {
-        choices_row_2 = choices_row_2.child(secondary(
+        answers.push(answer(
             "merge",
-            t("common.merge"),
-            t("conflict.merge_desc"),
+            "common.merge",
+            "conflict.merge_desc",
             ConflictDecision::Merge,
         ));
     }
 
-    let cancel = text_button(
-        t("common.cancel"),
+    let cancel = super::layout::quiet_button(
+        t("conflict.cancel_job"),
         appearance,
-        false,
         |s: &mut AppState, _: &mut Tx| {
             s.resolve_conflict(ConflictDecision::Cancel);
         },
@@ -2891,8 +2932,7 @@ pub(super) fn conflict_overlay(s: &AppState, appearance: theme::Appearance) -> E
                         .wrap(),
                 )
                 .child(paths_card)
-                .child(choices_row_1)
-                .child(choices_row_2)
+                .child(option_grid("conflict/options", answers))
                 .child(hairline(p.border_subtle.ink()))
                 .child(footer),
         )
@@ -2998,10 +3038,9 @@ fn toast_card(index: usize, toast: &ToastView, appearance: theme::Appearance) ->
         .children(toast.undo.map(|step| undo::toast_button(step, appearance)))
         .children(toast.action.map(|action| {
             match action {
-                ToastAction::ReviewJournal => text_button(
+                ToastAction::ReviewJournal => undo::toast_action(
                     t("journal.open_tasks"),
                     appearance,
-                    false,
                     move |s: &mut AppState, tx: &mut Tx| {
                         s.shell.overlays.task_center = true;
                         s.dismiss_toast(index);
@@ -3009,10 +3048,9 @@ fn toast_card(index: usize, toast: &ToastView, appearance: theme::Appearance) ->
                     },
                 )
                 .key("toast/journal"),
-                ToastAction::TerminalSettings => text_button(
+                ToastAction::TerminalSettings => undo::toast_action(
                     t("app.settings"),
                     appearance,
-                    false,
                     move |s: &mut AppState, tx: &mut Tx| {
                         s.dismiss_toast(index);
                         super::preferences::launch_tab(

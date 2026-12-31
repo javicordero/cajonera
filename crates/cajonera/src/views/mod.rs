@@ -168,6 +168,21 @@ pub(crate) fn sized_icon_button(
     button.on_press(on_press)
 }
 
+/// The colours the shared settings components and every text button paint with.
+pub(crate) fn look(p: &theme::Palette) -> rune_settings::Look {
+    rune_settings::Look {
+        family: rune::Family::Sans,
+        background: p.surface.ink(),
+        surface: p.surface_overlay.ink(),
+        text: p.text_primary.ink(),
+        muted: p.text_secondary.ink(),
+        accent: p.accent.ink(),
+        on_accent: p.text_on_accent.ink(),
+        danger: p.danger_solid.ink(),
+        border: p.border.ink(),
+    }
+}
+
 /// A 1px separator that stretches across its parent.
 pub(crate) fn hairline(color: rune::Color) -> El {
     rune::el().w_full().h(1.0).fill(color)

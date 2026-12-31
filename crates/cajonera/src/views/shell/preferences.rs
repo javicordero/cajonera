@@ -253,12 +253,30 @@ fn default_fm_group(
             .justify_end()
             .child(child)
     };
-    group = group.child(line(
+    let mut status_row = line(
         "default-fm/status-row",
         txt(status, TYPE_BODY, look.text)
             .key("default-fm/status")
             .wrap(),
-    ));
+    );
+    if state.job.is_none()
+        && !state.confirming
+        && let Some(current) = state.current
+    {
+        status_row = status_row.child(
+            look.small(
+                &t(if current {
+                    "settings.default_fm_restore"
+                } else {
+                    "settings.default_file_manager"
+                }),
+                rune_settings::Tone::Soft,
+            )
+            .key("default-fm/action")
+            .on_press(|s: &mut AppState| s.default_file_manager.confirming = true),
+        );
+    }
+    group = group.child(status_row);
     if let Some((_, message)) = &state.message {
         group = group.child(line(
             "default-fm/message-row",
@@ -278,11 +296,6 @@ fn default_fm_group(
     }
     if state.job.is_none() {
         if let Some(current) = state.current {
-            let label = t(if current {
-                "settings.default_fm_restore"
-            } else {
-                "settings.default_file_manager"
-            });
             if state.confirming {
                 let question = if current {
                     "settings.default_fm_restore_confirm"
@@ -308,14 +321,14 @@ fn default_fm_group(
                     row()
                         .gap(8.0)
                         .child(
-                            look.button(&t("common.cancel"), false)
+                            look.small(&t("common.cancel"), rune_settings::Tone::Quiet)
                                 .key("default-fm/cancel")
                                 .on_press(|s: &mut AppState| {
                                     s.default_file_manager.confirming = false
                                 }),
                         )
                         .child(
-                            look.button(&t("common.ok"), true)
+                            look.small(&t("common.ok"), rune_settings::Tone::Soft)
                                 .key("default-fm/accept")
                                 .on_press(move |s: &mut AppState| {
                                     start_default_fm(
@@ -329,18 +342,11 @@ fn default_fm_group(
                                 }),
                         ),
                 ));
-            } else {
-                group = group.child(actions(
-                    "default-fm/action-row",
-                    look.button(&label, false)
-                        .key("default-fm/action")
-                        .on_press(|s: &mut AppState| s.default_file_manager.confirming = true),
-                ));
             }
         } else {
             group = group.child(actions(
                 "default-fm/retry-row",
-                look.button(&t("settings.default_fm_retry"), false)
+                look.small(&t("settings.default_fm_retry"), rune_settings::Tone::Soft)
                     .key("default-fm/retry")
                     .on_press(|s: &mut AppState| start_default_fm(s, DefaultFmAction::Query)),
             ));
@@ -353,37 +359,28 @@ fn default_fm_group(
         && (state.current == Some(true) || show != ShowInFolder::Off)
     {
         let on = show != ShowInFolder::Off;
-        group = group
-            .child(rune_settings::divider(look.border))
-            .child(line(
-                "show-in-folder/status-row",
-                txt(
-                    t(match show {
-                        ShowInFolder::On => "settings.show_in_folder_active",
-                        ShowInFolder::Waiting => "settings.show_in_folder_waiting",
-                        ShowInFolder::Off => "settings.show_in_folder_inactive",
+        let label = t("settings.show_in_folder_enable");
+        group = group.child(rune_settings::divider(look.border)).child(
+            line(
+                "show-in-folder/row",
+                txt(label.clone(), TYPE_BODY, look.text).wrap(),
+            )
+            .child(
+                rune_settings::toggle(&label, on, look)
+                    .key("show-in-folder/action")
+                    .on_press(move |s: &mut AppState| {
+                        start_default_fm(s, DefaultFmAction::ShowInFolder(!on))
                     }),
-                    TYPE_BODY,
-                    look.text,
-                )
-                .key("show-in-folder/status")
-                .wrap(),
-            ))
-            .child(actions(
-                "show-in-folder/action-row",
-                look.button(
-                    &t(if on {
-                        "settings.show_in_folder_disable"
-                    } else {
-                        "settings.show_in_folder_enable"
-                    }),
-                    false,
-                )
-                .key("show-in-folder/action")
-                .on_press(move |s: &mut AppState| {
-                    start_default_fm(s, DefaultFmAction::ShowInFolder(!on))
-                }),
+            ),
+        );
+        if show == ShowInFolder::Waiting {
+            group = group.child(line(
+                "show-in-folder/waiting-row",
+                txt(t("settings.show_in_folder_waiting"), TYPE_SMALL, look.muted)
+                    .key("show-in-folder/waiting")
+                    .wrap(),
             ));
+        }
     }
     if let Some(WinE { on, background }) = state.win_e
         && state.job.is_none()
@@ -471,14 +468,14 @@ fn default_fm_group(
                         row()
                             .gap(8.0)
                             .child(
-                                look.button(&t("common.cancel"), false)
+                                look.small(&t("common.cancel"), rune_settings::Tone::Quiet)
                                     .key("portal-picker/cancel")
                                     .on_press(|s: &mut AppState| {
                                         s.termfilechooser.confirming = false
                                     }),
                             )
                             .child(
-                                look.button(&t("common.ok"), true)
+                                look.small(&t("common.ok"), rune_settings::Tone::Soft)
                                     .key("portal-picker/accept")
                                     .on_press(move |s: &mut AppState| {
                                         start_termfilechooser(
@@ -495,7 +492,7 @@ fn default_fm_group(
                 } else {
                     group = group.child(actions(
                         "portal-picker/action-row",
-                        look.button(&label, false)
+                        look.small(&label, rune_settings::Tone::Soft)
                             .key("portal-picker/action")
                             .on_press(|s: &mut AppState| s.termfilechooser.confirming = true),
                     ));
@@ -503,7 +500,7 @@ fn default_fm_group(
             } else {
                 group = group.child(actions(
                     "portal-picker/retry-row",
-                    look.button(&t("settings.default_fm_retry"), false)
+                    look.small(&t("settings.default_fm_retry"), rune_settings::Tone::Soft)
                         .key("portal-picker/retry")
                         .on_press(|s: &mut AppState| {
                             start_termfilechooser(s, TermFileChooserAction::Query)
@@ -1044,9 +1041,8 @@ fn terminal_row(s: &AppState, look: rune_settings::Look, p: &theme::Palette) -> 
                 .on_input_change(|s: &mut AppState, _| sync_terminal_draft(s)),
         );
     let detect = look
-        .button(&t("settings.terminal.detect"), false)
+        .small(&t("settings.terminal.detect"), rune_settings::Tone::Soft)
         .key("settings.terminal.detect")
-        .h(28.0)
         .on_press(|s: &mut AppState| detect_terminal(s));
     look.row(&title, row().gap(8.0).center_y().child(field).child(detect))
 }
@@ -1064,9 +1060,8 @@ fn folder_views_row(s: &AppState, look: rune_settings::Look) -> El {
         "settings.folder_views.clear"
     });
     let mut clear = look
-        .button(&label, false)
+        .small(&label, rune_settings::Tone::Soft)
         .key("settings.folder_views.clear")
-        .h(26.0)
         .label(format!("{title}: {label}"))
         .on_press(|s: &mut AppState| {
             if s.folder_views.confirm_clear {
@@ -1923,9 +1918,8 @@ fn tags_settings_body(
         .grow(1.0);
 
     let mut create_btn = look
-        .button(&t("settings.tags.create_button"), true)
+        .small(&t("settings.tags.create_button"), rune_settings::Tone::Soft)
         .key("tags-settings/create-btn")
-        .h(28.0)
         .on_press(|s: &mut AppState| {
             let name = s.tags.settings.new_name.text.trim().to_owned();
             let color = normalize_hex_color(&s.tags.settings.new_hex.text)
@@ -2124,9 +2118,8 @@ fn tags_settings_body(
                 );
 
                 let mut save_btn = look
-                    .button(&t("common.ok"), true)
+                    .small(&t("common.ok"), rune_settings::Tone::Soft)
                     .key("tags-settings/edit-save")
-                    .h(26.0)
                     .on_press(move |s: &mut AppState| {
                         let name = s.tags.settings.edit_name.text.trim().to_owned();
                         let color = normalize_hex_color(&s.tags.settings.edit_hex.text)
@@ -2146,9 +2139,8 @@ fn tags_settings_body(
                 }
 
                 let cancel_btn = look
-                    .button(&t("common.cancel"), false)
+                    .small(&t("common.cancel"), rune_settings::Tone::Quiet)
                     .key("tags-settings/edit-cancel")
-                    .h(26.0)
                     .on_press(|s: &mut AppState| {
                         s.tags.settings.editing_id = None;
                     });
@@ -2228,9 +2220,8 @@ fn tags_settings_body(
                         )
                         .child(txt(count_label, TYPE_SMALL, look.muted))
                         .child(
-                            look.button(&t("settings.tags.edit"), false)
+                            look.row_action(&t("settings.tags.edit"), &crate::views::icons::RENAME)
                                 .key(format!("tags-settings/edit/{}", tag.id))
-                                .h(26.0)
                                 .on_press(move |s: &mut AppState| {
                                     s.tags
                                         .settings
@@ -2238,19 +2229,22 @@ fn tags_settings_body(
                                 }),
                         )
                         .child(
-                            look.button(&delete_label, confirming_delete)
-                                .key(format!("tags-settings/delete/{}", tag.id))
-                                .h(26.0)
-                                .on_press(move |s: &mut AppState| {
-                                    if s.tags.settings.confirm_delete.as_deref()
-                                        == Some(delete_id.as_str())
-                                    {
-                                        super::tags::delete_tag(s, &delete_id);
-                                    } else {
-                                        s.tags.settings.confirm_delete = Some(delete_id.clone());
-                                        s.tags.settings.confirm_reset = false;
-                                    }
-                                }),
+                            (if confirming_delete {
+                                look.small(&delete_label, rune_settings::Tone::Destroy)
+                            } else {
+                                look.row_action(&delete_label, &crate::views::icons::TRASH)
+                            })
+                            .key(format!("tags-settings/delete/{}", tag.id))
+                            .on_press(move |s: &mut AppState| {
+                                if s.tags.settings.confirm_delete.as_deref()
+                                    == Some(delete_id.as_str())
+                                {
+                                    super::tags::delete_tag(s, &delete_id);
+                                } else {
+                                    s.tags.settings.confirm_delete = Some(delete_id.clone());
+                                    s.tags.settings.confirm_reset = false;
+                                }
+                            }),
                         ),
                 );
             }
@@ -2265,17 +2259,23 @@ fn tags_settings_body(
     list_group = list_group.child(rune_settings::divider(look.border)).child(
         look.row(
             &t("settings.tags.reset_hint"),
-            look.button(&reset_label, s.tags.settings.confirm_reset)
-                .key("tags-settings/reset-defaults")
-                .h(26.0)
-                .on_press(|s: &mut AppState| {
-                    if s.tags.settings.confirm_reset {
-                        super::tags::reset_defaults(s);
-                    } else {
-                        s.tags.settings.confirm_reset = true;
-                        s.tags.settings.confirm_delete = None;
-                    }
-                }),
+            look.small(
+                &reset_label,
+                if s.tags.settings.confirm_reset {
+                    rune_settings::Tone::Destroy
+                } else {
+                    rune_settings::Tone::Soft
+                },
+            )
+            .key("tags-settings/reset-defaults")
+            .on_press(|s: &mut AppState| {
+                if s.tags.settings.confirm_reset {
+                    super::tags::reset_defaults(s);
+                } else {
+                    s.tags.settings.confirm_reset = true;
+                    s.tags.settings.confirm_delete = None;
+                }
+            }),
         ),
     );
 
@@ -2290,16 +2290,7 @@ fn tags_settings_body(
 
 pub(super) fn window_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> El {
     let a = s.appearance();
-    let p = a.palette();
-    let look = rune_settings::Look {
-        family: rune::Family::Sans,
-        background: p.surface.ink(),
-        surface: p.surface_overlay.ink(),
-        text: p.text_primary.ink(),
-        muted: p.text_secondary.ink(),
-        accent: p.accent.ink(),
-        border: p.border.ink(),
-    };
+    let look = settings_look(a);
     cx.caption_color(look.text);
     let chrome = cx.chrome_insets();
     let title = match &s.shell.overlays.preferences {
@@ -2318,15 +2309,7 @@ pub(super) fn window_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> El {
 
 pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
     let p = a.palette();
-    let look = rune_settings::Look {
-        family: rune::Family::Sans,
-        background: p.surface.ink(),
-        surface: p.surface_overlay.ink(),
-        text: p.text_primary.ink(),
-        muted: p.text_secondary.ink(),
-        accent: p.accent.ink(),
-        border: p.border.ink(),
-    };
+    let look = settings_look(a);
     let mut form =
         rune_settings::Form::new(look, s.shell.overlays.window.choice, |s: &mut AppState| {
             &mut s.shell.overlays.window.choice
@@ -2378,7 +2361,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             let content = look.frame(
                 content,
                 look.bar("").child(
-                    look.button(&t("common.close"), true)
+                    look.button(&t("common.close"), false)
                         .key("preferences/close")
                         .on_press(close),
                 ),
@@ -2411,7 +2394,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             let content = look.frame(
                 content,
                 look.bar("").child(
-                    look.button(&t("common.close"), true)
+                    look.button(&t("common.close"), false)
                         .key("preferences/close")
                         .on_press(close),
                 ),
@@ -2518,7 +2501,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     );
                     let recent_title = t("settings.recent_files");
                     let mut clear_recent = look
-                        .button(&t("settings.recent_files.clear"), false)
+                        .small(&t("settings.recent_files.clear"), rune_settings::Tone::Soft)
                         .key("settings.recent_files.clear");
                     clear_recent = if super::home::has_recent_files(s) {
                         clear_recent.on_press(|s: &mut AppState, _: &mut Tx| {
@@ -2713,14 +2696,17 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                                 .truncate(),
                         )
                         .child(
-                            look.button(&t("settings.colors.choose_image"), false)
-                                .h(28.0)
-                                .key("settings.backdrop.choose")
-                                .on_press(pick_backdrop_image),
+                            look.small(
+                                &t("settings.colors.choose_image"),
+                                rune_settings::Tone::Soft,
+                            )
+                            .h(28.0)
+                            .key("settings.backdrop.choose")
+                            .on_press(pick_backdrop_image),
                         );
                     if has_backdrop {
                         backdrop_controls = backdrop_controls.child(
-                            look.button(&t("settings.colors.clear"), false)
+                            look.small(&t("settings.colors.clear"), rune_settings::Tone::Soft)
                                 .h(28.0)
                                 .key("settings.backdrop.clear")
                                 .on_press(|s: &mut AppState| {
@@ -3205,6 +3191,8 @@ mod tests {
                     text: rune::Color::WHITE,
                     muted: rune::Color::WHITE,
                     accent: rune::Color::WHITE,
+                    on_accent: rune::Color::BLACK,
+                    danger: rune::Color::BLACK,
                     border: rune::Color::WHITE,
                 };
                 let (status, ready, idle) = SHOWN.get();
@@ -3289,6 +3277,8 @@ mod tests {
                     text: rune::Color::WHITE,
                     muted: rune::Color::WHITE,
                     accent: rune::Color::WHITE,
+                    on_accent: rune::Color::BLACK,
+                    danger: rune::Color::BLACK,
                     border: rune::Color::WHITE,
                 };
                 default_fm_group(look, &s.default_file_manager, &s.termfilechooser)

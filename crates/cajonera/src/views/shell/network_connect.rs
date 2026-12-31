@@ -939,7 +939,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         .on_press(submit);
 
     let close_btn = look
-        .button(&t("network.connect.close"), false)
+        .toned(&t("network.connect.close"), rune_settings::Tone::Quiet)
         .key("net-connect/close")
         .on_press(|st: &mut AppState| close(st));
 

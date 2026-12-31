@@ -735,49 +735,20 @@ pub fn bottom_bar(s: &AppState, appearance: theme::Appearance) -> El {
         );
     }
 
-    let cancel_btn = row()
+    let look = crate::views::look(&p);
+    let cancel_btn = look
+        .toned(&t("common.cancel"), rune_settings::Tone::Quiet)
         .key("picker/cancel")
-        .h(32.0)
-        .px(14.0)
-        .center()
-        .radius(theme::RADIUS_MD)
-        .fill(p.surface_hover.ink())
-        .hover_fill(p.surface_active.ink())
-        .press_fill(p.surface_active.ink())
-        .border(1.0, p.border.ink())
-        .focusable(true)
-        .role("button")
-        .label(t("common.cancel"))
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
-        .on_press(|s: &mut AppState, _: &mut Tx| cancel(s))
-        .child(txt(t("common.cancel"), TYPE_BODY, p.text_primary.ink()));
-
-    let mut confirm_btn = row()
-        .key("picker/confirm")
-        .h(32.0)
-        .px(16.0)
-        .center()
-        .radius(theme::RADIUS_MD)
-        .role("button")
-        .label(action_label.clone());
-    if enabled {
-        confirm_btn = confirm_btn
-            .fill(p.accent.ink())
-            .hover_fill(p.accent.ink().alpha(0.9))
-            .press_fill(p.accent.ink().alpha(0.8))
-            .focusable(true)
-            .focus_ring(2.0, 1.0, p.focus_ring.ink())
-            .on_press(|s: &mut AppState, _: &mut Tx| confirm(s))
-            .child(txt(action_label, TYPE_BODY, p.bg.ink()));
+        .on_press(|s: &mut AppState, _: &mut Tx| cancel(s));
+    let confirm_btn = look.button(&action_label, true).key("picker/confirm");
+    let confirm_btn = if enabled {
+        confirm_btn.on_press(|s: &mut AppState, _: &mut Tx| confirm(s))
     } else {
-        confirm_btn = confirm_btn
-            .fill(p.surface_hover.ink())
-            .border(1.0, p.border_subtle.ink())
+        confirm_btn
             .disabled(true)
             .focusable(false)
             .opacity(theme::OPACITY_MUTED)
-            .child(txt(action_label, TYPE_BODY, p.text_muted.ink()));
-    }
+    };
 
     col()
         .w_full()

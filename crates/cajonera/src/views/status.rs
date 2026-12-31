@@ -445,7 +445,6 @@ fn operation_slot(m: &StatusView, appearance: theme::Appearance) -> El {
                     .cursor(rune::Cursor::Pointer)
                     .label(t("ops.waiting.skip_finish"))
                     .fill(p.surface_hover.ink())
-                    .border(1.0, p.border_subtle.ink())
                     .hover_fill(p.surface_active.ink())
                     .press_fill(p.surface_active.ink())
                     .focus_ring(2.0, 1.0, p.focus_ring.ink())

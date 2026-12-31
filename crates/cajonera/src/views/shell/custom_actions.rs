@@ -622,25 +622,25 @@ pub(super) fn settings_body(s: &AppState, look: rune_settings::Look, p: &theme::
                         .child(mono(dir_text, TYPE_MONO, look.text).truncate()),
                 )
                 .child(
-                    look.button(&t("settings.actions.reload"), false)
+                    look.small(&t("settings.actions.reload"), rune_settings::Tone::Soft)
                         .key("actions-settings/reload")
-                        .h(26.0)
                         .on_press(|s: &mut AppState| reload_async(s)),
                 )
                 .child(
-                    look.button(&t("settings.actions.from_template"), false)
-                        .key("actions-settings/templates-toggle")
-                        .h(26.0)
-                        .on_press(|s: &mut AppState| {
-                            s.custom_actions.settings.show_templates =
-                                !s.custom_actions.settings.show_templates;
-                            s.custom_actions.settings.confirm_delete = None;
-                        }),
+                    look.small(
+                        &t("settings.actions.from_template"),
+                        rune_settings::Tone::Soft,
+                    )
+                    .key("actions-settings/templates-toggle")
+                    .on_press(|s: &mut AppState| {
+                        s.custom_actions.settings.show_templates =
+                            !s.custom_actions.settings.show_templates;
+                        s.custom_actions.settings.confirm_delete = None;
+                    }),
                 )
                 .child(
-                    look.button(&t("settings.actions.new"), true)
+                    look.small(&t("settings.actions.new"), rune_settings::Tone::Soft)
                         .key("actions-settings/new")
-                        .h(26.0)
                         .on_press(|s: &mut AppState| {
                             s.custom_actions.settings.editing =
                                 Some(ActionEditorState::new_empty());
@@ -693,15 +693,17 @@ pub(super) fn settings_body(s: &AppState, look: rune_settings::Look, p: &theme::
                             .child(mono(tpl.exec.to_owned(), TYPE_MONO, look.muted).truncate()),
                     )
                     .child(
-                        look.button(&t("settings.actions.use_template"), false)
-                            .key(format!("actions-settings/use-tpl/{}", tpl.id))
-                            .h(26.0)
-                            .on_press(move |s: &mut AppState| {
-                                s.custom_actions.settings.editing =
-                                    Some(ActionEditorState::from_template(tpl));
-                                s.custom_actions.settings.show_templates = false;
-                                s.custom_actions.settings.message = None;
-                            }),
+                        look.small(
+                            &t("settings.actions.use_template"),
+                            rune_settings::Tone::Soft,
+                        )
+                        .key(format!("actions-settings/use-tpl/{}", tpl.id))
+                        .on_press(move |s: &mut AppState| {
+                            s.custom_actions.settings.editing =
+                                Some(ActionEditorState::from_template(tpl));
+                            s.custom_actions.settings.show_templates = false;
+                            s.custom_actions.settings.message = None;
+                        }),
                     ),
             );
         }
@@ -799,9 +801,8 @@ fn action_editor_card(
     for choice in SelectionChoice::ALL {
         let active = editor.selection_choice == choice;
         sel_row = sel_row.child(
-            look.button(&t(choice.label_key()), active)
+            look.choice(&t(choice.label_key()), active)
                 .key(format!("actions-editor/sel/{choice:?}"))
-                .h(24.0)
                 .on_press(move |s: &mut AppState| {
                     if let Some(ed) = s.custom_actions.settings.editing.as_mut() {
                         ed.selection_choice = choice;
@@ -1015,9 +1016,8 @@ fn action_editor_card(
     // Save / Cancel buttons
     let can_save = issues.is_empty();
     let mut save_btn = look
-        .button(&t("layouts.save"), true)
+        .small(&t("layouts.save"), rune_settings::Tone::Soft)
         .key("actions-editor/save")
-        .h(26.0)
         .on_press(|s: &mut AppState| save_editor(s));
     if !can_save {
         save_btn = save_btn
@@ -1035,9 +1035,8 @@ fn action_editor_card(
                 row()
                     .gap(8.0)
                     .child(
-                        look.button(&t("common.cancel"), false)
+                        look.small(&t("common.cancel"), rune_settings::Tone::Quiet)
                             .key("actions-editor/cancel")
-                            .h(26.0)
                             .on_press(|s: &mut AppState| {
                                 s.custom_actions.settings.editing = None;
                                 s.custom_actions.settings.message = None;
@@ -1136,9 +1135,11 @@ fn action_list_card(s: &AppState, look: rune_settings::Look, p: &theme::Palette)
         });
 
         let mut up_btn = look
-            .step("↑")
+            .row_action(
+                &t("settings.actions.move_up"),
+                &crate::views::icons::CHEVRON_UP,
+            )
             .key(format!("actions-settings/up/{id}"))
-            .label(t("settings.actions.move_up"))
             .on_press(move |s: &mut AppState| move_action(s, &up_id, -1));
         if idx == 0 {
             up_btn = up_btn
@@ -1147,9 +1148,11 @@ fn action_list_card(s: &AppState, look: rune_settings::Look, p: &theme::Palette)
                 .opacity(theme::OPACITY_MUTED);
         }
         let mut down_btn = look
-            .step("↓")
+            .row_action(
+                &t("settings.actions.move_down"),
+                &crate::views::icons::CHEVRON_DOWN,
+            )
             .key(format!("actions-settings/down/{id}"))
-            .label(t("settings.actions.move_down"))
             .on_press(move |s: &mut AppState| move_action(s, &down_id, 1));
         if idx + 1 >= len {
             down_btn = down_btn
@@ -1171,9 +1174,8 @@ fn action_list_card(s: &AppState, look: rune_settings::Look, p: &theme::Palette)
                 .child(up_btn)
                 .child(down_btn)
                 .child(
-                    look.button(&t("settings.actions.edit"), false)
+                    look.row_action(&t("settings.actions.edit"), &crate::views::icons::RENAME)
                         .key(format!("actions-settings/edit/{id}"))
-                        .h(26.0)
                         .on_press(move |s: &mut AppState| {
                             s.custom_actions.settings.editing =
                                 Some(ActionEditorState::from_action(&edit_action, true));
@@ -1183,18 +1185,21 @@ fn action_list_card(s: &AppState, look: rune_settings::Look, p: &theme::Palette)
                         }),
                 )
                 .child(
-                    look.button(&delete_label, confirming)
-                        .key(format!("actions-settings/delete/{id}"))
-                        .h(26.0)
-                        .on_press(move |s: &mut AppState| {
-                            if s.custom_actions.settings.confirm_delete.as_deref()
-                                == Some(delete_id.as_str())
-                            {
-                                delete_action(s, &delete_id);
-                            } else {
-                                s.custom_actions.settings.confirm_delete = Some(delete_id.clone());
-                            }
-                        }),
+                    (if confirming {
+                        look.small(&delete_label, rune_settings::Tone::Destroy)
+                    } else {
+                        look.row_action(&delete_label, &crate::views::icons::TRASH)
+                    })
+                    .key(format!("actions-settings/delete/{id}"))
+                    .on_press(move |s: &mut AppState| {
+                        if s.custom_actions.settings.confirm_delete.as_deref()
+                            == Some(delete_id.as_str())
+                        {
+                            delete_action(s, &delete_id);
+                        } else {
+                            s.custom_actions.settings.confirm_delete = Some(delete_id.clone());
+                        }
+                    }),
                 ),
         );
     }

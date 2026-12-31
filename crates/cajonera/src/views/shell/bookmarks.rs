@@ -1337,7 +1337,7 @@ fn bookmark_dialog_overlay(
         body = body.child(txt(err.clone(), TYPE_SMALL, p.danger.ink()).wrap());
     }
 
-    let cancel = settings_button(t("common.cancel"), appearance, false, |s, _| {
+    let cancel = super::layout::quiet_button(t("common.cancel"), appearance, |s, _| {
         s.bookmarks.dialog = None;
     })
     .key("bookmark-dialog/cancel");
@@ -1440,7 +1440,7 @@ fn move_dialog_overlay(
         body = body.child(txt(err.clone(), TYPE_SMALL, p.danger.ink()).wrap());
     }
 
-    let cancel = settings_button(t("common.cancel"), appearance, false, |s, _| {
+    let cancel = super::layout::quiet_button(t("common.cancel"), appearance, |s, _| {
         s.bookmarks.move_dialog = None;
     })
     .key("move-dialog/cancel");
@@ -1508,7 +1508,7 @@ fn collection_dialog_overlay(dialog: &CollectionDialog, appearance: theme::Appea
         body = body.child(txt(err.clone(), TYPE_SMALL, p.danger.ink()).wrap());
     }
 
-    let cancel = settings_button(t("common.cancel"), appearance, false, |s, _| {
+    let cancel = super::layout::quiet_button(t("common.cancel"), appearance, |s, _| {
         s.bookmarks.collection_dialog = None;
     })
     .key("collection-dialog/cancel");

@@ -43,6 +43,13 @@ impl Default for Trash {
     }
 }
 
+/// A Trash with something in it and its question open, for the headless scenes.
+pub(crate) fn sample_confirm(s: &mut AppState) {
+    s.trash.open = true;
+    s.trash.confirm = Some(Confirm::Empty);
+    s.shell.sidebar.active = Some("trash".into());
+}
+
 enum Action {
     List,
     Restore(usize),
@@ -459,18 +466,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         .default_button(),
                 )
                 .child(
-                    rune_settings::button_surface()
-                        .role("button")
-                        .label(confirm_label.clone())
-                        .focusable(true)
-                        .press_on_return()
-                        .focus_ring(2., 2., p.danger.ink())
-                        .cursor(rune::Cursor::Pointer)
-                        .fill(p.danger.ink())
-                        .hover_fill(p.danger.mix(p.text_primary, 0.10).ink())
-                        .press_fill(p.danger.mix(p.text_primary, 0.16).ink())
-                        .child(glyph(&icons::TRASH, 15., p.text_on_accent.ink()))
-                        .child(txt(confirm_label, TYPE_BODY_MEDIUM, p.text_on_accent.ink()))
+                    look.toned_icon(&confirm_label, &icons::TRASH, rune_settings::Tone::Destroy)
                         .on_press(move |s: &mut AppState| match confirm {
                             Confirm::Empty => start(s, Action::Empty),
                             Confirm::Delete(index) => start(s, Action::Delete(index)),

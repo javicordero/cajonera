@@ -1120,7 +1120,7 @@ fn build_layout(
     };
 
     let close = look
-        .button(&t("common.close"), true)
+        .button(&t("common.close"), false)
         .key("sidebar-props/close")
         .default_button()
         .on_press(close_action);

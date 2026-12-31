@@ -316,12 +316,14 @@ fn reason(problem: &UndoProblem) -> String {
 
 // ---- views --------------------------------------------------------------------------
 
-/// The button of a toast that offers to undo `step`.
-pub(super) fn toast_button(step: UndoStepId, a: theme::Appearance) -> El {
+/// The action of a toast: accent text, so it takes no more room than the message.
+pub(super) fn toast_action(
+    label: String,
+    a: theme::Appearance,
+    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
     let p = a.palette();
-    let label = t("ops.undo");
     row()
-        .key("toast/undo")
         .h(18.0)
         .center_y()
         .radius(theme::RADIUS_XS)
@@ -333,12 +335,18 @@ pub(super) fn toast_button(step: UndoStepId, a: theme::Appearance) -> El {
         .role("button")
         .label(label.clone())
         .child(txt(label, TYPE_BODY_MEDIUM, p.accent.ink()))
-        .on_press(move |s: &mut AppState, _: &mut Tx| {
-            if s.undo.next(UndoDirection::Undo).map(|next| next.id) == Some(step) {
-                run(s, UndoDirection::Undo);
-            }
-        })
+        .on_press(on_press)
         .press_on_return()
+}
+
+/// The button of a toast that offers to undo `step`.
+pub(super) fn toast_button(step: UndoStepId, a: theme::Appearance) -> El {
+    toast_action(t("ops.undo"), a, move |s: &mut AppState, _: &mut Tx| {
+        if s.undo.next(UndoDirection::Undo).map(|next| next.id) == Some(step) {
+            run(s, UndoDirection::Undo);
+        }
+    })
+    .key("toast/undo")
 }
 
 pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
@@ -408,7 +416,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 .min_w(0.0)
                 .wrap(),
         )
-        .child(text_button(t("common.close"), a, true, close).key(CLOSE_BUTTON));
+        .child(text_button(t("common.close"), a, false, close).key(CLOSE_BUTTON));
     el().key("overlay/undo")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
@@ -480,7 +488,12 @@ fn step_row(step: &UndoStepView, direction: UndoDirection, next: bool, a: theme:
         line = line
             .radius(theme::RADIUS_SM)
             .fill(p.surface_inset.ink())
-            .child(text_button(t(label), a, false, move |s, _| run(s, direction)).key(key))
+            .child(
+                settings_look(a)
+                    .small(&t(label), rune_settings::Tone::Soft)
+                    .key(key)
+                    .on_press(move |s: &mut AppState| run(s, direction)),
+            )
             .child(
                 row()
                     .key(format!("{key}/forget"))

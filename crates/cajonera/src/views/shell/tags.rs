@@ -15,7 +15,7 @@ use rune_kit::ScrollBar as _;
 use super::{MenuCmd, MenuItemView, MenuView};
 use crate::i18n::{self, t};
 use crate::state::AppState;
-use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO, TYPE_SMALL};
+use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_MICRO};
 use crate::views::files::FilesHost as _;
 use crate::views::sidebar::{SidebarGlyph, SidebarRowView, SidebarSectionView};
 use crate::views::{Ink, glyph, icons, txt};
@@ -465,16 +465,7 @@ pub fn open_recent_row_menu(
 }
 
 pub(super) fn settings_look(appearance: theme::Appearance) -> rune_settings::Look {
-    let p = appearance.palette();
-    rune_settings::Look {
-        family: rune::Family::Sans,
-        background: p.surface.ink(),
-        surface: p.surface_overlay.ink(),
-        text: p.text_primary.ink(),
-        muted: p.text_secondary.ink(),
-        accent: p.accent.ink(),
-        border: p.border.ink(),
-    }
+    crate::views::look(&appearance.palette())
 }
 
 /// Render the main pane when a Color Tag is selected in the sidebar.
@@ -501,22 +492,10 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
     };
     let count_label = i18n::plural("tags.count", tagged_paths.len() as u64);
 
-    let back_btn = row()
+    let back_btn = look
+        .row_action(&t("tags.back_to_files"), &icons::ARROW_LEFT)
         .key("tags/back")
-        .size(30.0, 30.0)
-        .center()
-        .radius(7.0)
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .focusable(true)
-        .role("button")
-        .label(t("tags.back_to_files"))
-        .help(t("tags.back_to_files"))
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(1.5, 1.0, p.focus_ring.ink())
-        .on_press(|s: &mut AppState, _: &mut Tx| exit(s))
-        .child(glyph(&icons::ARROW_LEFT, 14.0, p.text_primary.ink()));
+        .on_press(|s: &mut AppState, _: &mut Tx| exit(s));
 
     let filter_box = row()
         .key("tags/filter-box")
@@ -541,27 +520,12 @@ pub(super) fn view(s: &AppState, appearance: theme::Appearance) -> El {
                 .on_edit(|s: &mut AppState| &mut s.tags.filter_edit),
         );
 
-    let manage_btn = row()
+    let manage_btn = look
+        .toned_icon(&t("tags.manage"), &icons::TAG, rune_settings::Tone::Soft)
         .key("tags/manage")
-        .h(30.0)
-        .px(10.0)
-        .gap(6.0)
-        .center_y()
-        .radius(7.0)
-        .fill(p.surface_overlay.ink())
-        .border(1.0, p.border.ink())
-        .focusable(true)
-        .role("button")
-        .label(t("tags.manage"))
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(1.5, 1.0, p.focus_ring.ink())
-        .cursor(rune::Cursor::Pointer)
         .on_press(|s: &mut AppState, tx: &mut Tx| {
             super::preferences::launch_tab(s, tx, super::preferences::SettingsTab::Tags);
-        })
-        .child(glyph(&icons::TAG, 13.0, p.text_secondary.ink()))
-        .child(txt(t("tags.manage"), TYPE_SMALL, p.text_primary.ink()));
+        });
 
     let header = row()
         .key("tags/header")

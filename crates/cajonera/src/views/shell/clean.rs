@@ -787,13 +787,12 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         };
         if has_items && !cleaning {
             controls = controls.child(
-                ghost_button(
+                quiet_button(
                     if all_selected {
                         t("clean.deselect_all")
                     } else {
                         t("clean.select_all")
                     },
-                    p.accent,
                     a,
                     |s, _| toggle_select_all(s),
                 )
@@ -816,7 +815,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
             };
         }
 
-        // Footer bar: clear visual hierarchy (ghost close, outlined rescan, danger stop, primary clean).
+        // Leaving comes first and quiet, the main action last.
         let mut footer = row().w_full().center_y().gap(8.0);
         if clean.has_selection() {
             footer = footer.child(txt(
@@ -843,18 +842,25 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
         }
         footer = footer.child(el().grow(1.0));
 
+        footer = footer.child(
+            quiet_button(t("common.close"), a, |s, _| close(s))
+                .key("clean/close")
+                .autofocus(),
+        );
+
         if cleaning && clean.active_op.is_some() {
             footer = footer.child(
-                danger_button(t("common.cancel"), a, |s, _| cancel_clean(s)).key("clean/cancel-op"),
+                text_button(t("common.cancel"), a, false, |s, _| cancel_clean(s))
+                    .key("clean/cancel-op"),
             );
         } else if active_scanning {
             footer = footer.child(
-                danger_button(t("common.stop"), a, |s, _| cancel_active_scan(s))
+                text_button(t("common.stop"), a, false, |s, _| cancel_active_scan(s))
                     .key("clean/cancel-scan"),
             );
         } else {
             footer = footer.child(
-                outline_icon_button(t("clean.rescan"), &icons::RELOAD, a, |s, _| {
+                icon_button(t("clean.rescan"), &icons::RELOAD, a, |s, _| {
                     rescan_active(s);
                 })
                 .key("clean/rescan"),
@@ -866,11 +872,6 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 );
             }
         }
-        footer = footer.child(
-            ghost_button(t("common.close"), p.text_secondary, a, |s, _| close(s))
-                .key("clean/close")
-                .autofocus(),
-        );
         card = card.child(hairline(p.border_subtle.ink())).child(footer);
     }
 
@@ -950,64 +951,23 @@ fn tab_button(
     tab
 }
 
-fn ghost_button(
+fn quiet_button(
     label: String,
-    _fg: theme::Color,
     a: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    super::tags::settings_look(a)
-        .button(&label, false)
-        .on_press(on_press)
+    super::layout::quiet_button(label, a, on_press)
 }
 
-fn outline_icon_button(
+fn icon_button(
     label: String,
     icon_glyph: &'static rune::Icon,
     a: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let look = super::tags::settings_look(a);
-    rune_settings::button_face(look.surface, look.text, false)
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(2.0, 2.0, look.accent)
-        .cursor(rune::Cursor::Pointer)
+    super::tags::settings_look(a)
+        .toned_icon(&label, icon_glyph, rune_settings::Tone::Soft)
         .on_press(on_press)
-        .child(glyph(icon_glyph, 13.0, look.muted))
-        .child(
-            rune::text(label)
-                .font(rune::tok::TextStyle::new(13.0, 500.0).family(look.family))
-                .color(look.text),
-        )
-}
-
-fn danger_button(
-    label: String,
-    a: theme::Appearance,
-    on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
-    let p = a.palette();
-    let look = super::tags::settings_look(a);
-    rune_settings::button_surface()
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .press_on_return()
-        .focus_ring(2.0, 2.0, p.danger.ink())
-        .cursor(rune::Cursor::Pointer)
-        .fill(p.danger_muted.ink())
-        .border(1.0, p.danger.ink())
-        .hover_fill(p.surface_hover.ink())
-        .press_fill(p.surface_active.ink())
-        .on_press(on_press)
-        .child(
-            rune::text(label)
-                .font(rune::tok::TextStyle::new(13.0, 600.0).family(look.family))
-                .color(p.danger.ink()),
-        )
 }
 
 fn render_caches_body(card: El, clean: &CleanUi, a: theme::Appearance, height: f32) -> El {
@@ -1310,29 +1270,12 @@ fn heavy_item_row(item: &HeavyItem, selected: bool, mode: CleanMode, a: theme::A
                         .help(path_str),
                 )
                 .child(
-                    row()
+                    super::tags::settings_look(a)
+                        .row_action(&t("clean.heavy.reveal"), &icons::FOLDER)
                         .key(format!("clean/heavy/reveal/{}", item.id))
-                        .h(22.0)
-                        .px(6.0)
-                        .gap(4.0)
-                        .center_y()
-                        .radius(theme::RADIUS_SM)
-                        .focusable(true)
-                        .role("button")
-                        .cursor(rune::Cursor::Pointer)
-                        .label(t("clean.heavy.reveal"))
-                        .hover_fill(p.accent_muted.ink())
-                        .press_fill(p.surface_active.ink())
-                        .focus_ring(2.0, 1.0, p.focus_ring.ink())
                         .on_press(move |s: &mut AppState, _: &mut Tx| {
                             reveal_heavy_item(s, &reveal_path);
-                        })
-                        .child(glyph(&icons::FOLDER, 12.0, p.accent.ink()))
-                        .child(txt(
-                            t("clean.heavy.reveal"),
-                            TYPE_SMALL_MEDIUM,
-                            p.accent.ink(),
-                        )),
+                        }),
                 ),
         );
 

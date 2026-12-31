@@ -12,9 +12,7 @@ use rune_kit::ScrollBar as _;
 use super::super::super::layout::text_button;
 use super::super::super::overlays::hit_entry;
 use super::super::super::*;
-use super::super::{
-    checkbox_mark, close, danger_button, ghost_button, outline_icon_button, running,
-};
+use super::super::{checkbox_mark, close, icon_button, quiet_button, running};
 use super::{COPIES_SHOWN, DuplicatesUi, Row, cancel, keep, pick_folder, request_trash};
 
 /// Estimate for rows not measured yet.
@@ -140,12 +138,12 @@ fn keep_bar(ui: &DuplicatesUi, a: theme::Appearance) -> El {
         ))
         .child(el().grow(1.0));
     if ui.has_selection() {
-        bar = bar.child(small_button(
-            "dup/keep/none".to_owned(),
-            t("clean.deselect_all"),
-            a,
-            |s, _| s.clean.duplicates.chosen.clear(),
-        ));
+        bar = bar.child(
+            crate::views::look(&p)
+                .small(&t("clean.deselect_all"), rune_settings::Tone::Quiet)
+                .key("dup/keep/none")
+                .on_press(|s: &mut AppState| s.clean.duplicates.chosen.clear()),
+        );
     }
     bar
 }
@@ -156,22 +154,10 @@ fn small_button(
     a: theme::Appearance,
     on_press: impl Fn(&mut AppState, &mut Tx) + 'static,
 ) -> El {
-    let p = a.palette();
-    row()
+    crate::views::look(&a.palette())
+        .small(&label, rune_settings::Tone::Soft)
         .key(key)
-        .h(22.0)
-        .px(6.0)
-        .center_y()
-        .radius(theme::RADIUS_SM)
-        .focusable(true)
-        .role("button")
-        .cursor(rune::Cursor::Pointer)
-        .label(label.clone())
-        .hover_fill(p.accent_muted.ink())
-        .press_fill(p.surface_active.ink())
-        .focus_ring(2.0, 1.0, p.focus_ring.ink())
         .on_press(on_press)
-        .child(txt(label, TYPE_SMALL_MEDIUM, p.accent.ink()))
 }
 
 /// What is happening, or why there is nothing to list.
@@ -360,20 +346,22 @@ fn copy_row(
     facts = facts.child(el().grow(1.0));
     if !last && !ui.is_locked() {
         let (id, keep_path) = (set.id.clone(), copy.path.clone());
-        facts = facts.child(small_button(
-            format!("dup/only/{path}"),
-            t("clean.duplicates.keep.only"),
-            a,
-            move |s, _| keep(s, Some(&id), &KeepRule::Only(keep_path.clone())),
-        ));
+        facts = facts.child(
+            crate::views::look(&p)
+                .small(&t("clean.duplicates.keep.only"), rune_settings::Tone::Quiet)
+                .key(format!("dup/only/{path}"))
+                .on_press(move |s: &mut AppState| {
+                    keep(s, Some(&id), &KeepRule::Only(keep_path.clone()));
+                }),
+        );
     }
     let reveal_path = copy.path.clone();
-    facts = facts.child(small_button(
-        format!("dup/reveal/{path}"),
-        t("clean.duplicates.reveal"),
-        a,
-        move |s, _| super::reveal(s, &reveal_path),
-    ));
+    facts = facts.child(
+        crate::views::look(&p)
+            .row_action(&t("clean.duplicates.reveal"), &icons::FOLDER)
+            .key(format!("dup/reveal/{path}"))
+            .on_press(move |s: &mut AppState| super::reveal(s, &reveal_path)),
+    );
 
     let (id, toggle_path) = (set.id.clone(), copy.path.clone());
     let mut text = col().grow(1.0).min_w(0.0).gap(1.0).child(
@@ -527,13 +515,21 @@ fn footer(s: &AppState, idle: bool, cleaning: bool, a: theme::Appearance) -> El 
         );
     }
     footer = footer.child(el().grow(1.0));
+    footer = footer.child(
+        quiet_button(t("common.close"), a, |s, _| close(s))
+            .key("clean/close")
+            .autofocus(),
+    );
     if cleaning {
         footer = footer.child(
-            danger_button(t("common.cancel"), a, |s, _| super::super::cancel_clean(s))
-                .key("dup/cancel-op"),
+            text_button(t("common.cancel"), a, false, |s, _| {
+                super::super::cancel_clean(s)
+            })
+            .key("dup/cancel-op"),
         );
     } else if !idle {
-        footer = footer.child(danger_button(t("common.stop"), a, |s, _| cancel(s)).key("dup/stop"));
+        footer =
+            footer.child(text_button(t("common.stop"), a, false, |s, _| cancel(s)).key("dup/stop"));
     } else if ui.root.is_some() {
         let fresh = ui.summary.is_none() && !ui.stopped;
         footer = footer.child(if fresh {
@@ -542,7 +538,7 @@ fn footer(s: &AppState, idle: bool, cleaning: bool, a: theme::Appearance) -> El 
             })
             .key("dup/search")
         } else {
-            outline_icon_button(
+            icon_button(
                 t("clean.duplicates.search_again"),
                 &icons::RELOAD,
                 a,
@@ -556,9 +552,5 @@ fn footer(s: &AppState, idle: bool, cleaning: bool, a: theme::Appearance) -> El 
             );
         }
     }
-    footer.child(
-        ghost_button(t("common.close"), p.text_secondary, a, |s, _| close(s))
-            .key("clean/close")
-            .autofocus(),
-    )
+    footer
 }

@@ -26,6 +26,10 @@
 //! - `transfer` (and `-light`) a copy under way with its speed and time left, in the status
 //!   bar and in the task center;
 //! - `in-use` (and `-light`) the summary of a move stopped by programs with files open;
+//! - `conflict` and `conflict-batch` (and `-light`) the questions of a copy that finds one or
+//!   several names taken; `close-running` closing the window during a copy; `tasks` the task
+//!   panel with a waiting and an interrupted copy, `tasks-cleanup` its question;
+//! - `trash-empty`, `network-connect` and `properties` those dialogs;
 //! - `home` (and `-light`, `-first-run`, `-search`, `-split`) the home page with sample
 //!   pins, layouts, recent items, disks and tags. The page adapts to its pane:
 //!   `--size 640x900` shows it in a narrow window;
@@ -133,6 +137,18 @@ pub const ALL: &[Scene] = &[
     }),
     ("in-use", |s| in_use(s, Appearance::Dark)),
     ("in-use-light", |s| in_use(s, Appearance::Light)),
+    ("conflict", |s| conflict(s, Appearance::Dark)),
+    ("conflict-light", |s| conflict(s, Appearance::Light)),
+    ("conflict-batch", |s| conflict_batch(s, Appearance::Dark)),
+    ("conflict-batch-light", |s| {
+        conflict_batch(s, Appearance::Light)
+    }),
+    ("close-running", close_running),
+    ("tasks", |s| tasks(s, false)),
+    ("tasks-cleanup", |s| tasks(s, true)),
+    ("trash-empty", trash_empty),
+    ("network-connect", network_connect),
+    ("properties", properties),
     ("undo-history", undo_history),
     ("undo-history-light", undo_history_light),
     ("bookmarks", bookmarks_dark),
@@ -1675,6 +1691,110 @@ fn in_use(state: &mut AppState, appearance: Appearance) {
         admin_plan: None,
         lookup: None,
     });
+}
+
+/// A document that is already in the destination, older than the one that arrives.
+fn sample_conflict(name: &str, kind: EntryKind) -> cajonera_core::OpConflict {
+    let day = |days: u64| {
+        std::time::SystemTime::UNIX_EPOCH
+            + std::time::Duration::from_secs(1_790_000_000 + days * 86_400)
+    };
+    cajonera_core::OpConflict {
+        id: cajonera_core::OpId(1),
+        source: PathBuf::from("/home/demo/Documents").join(name),
+        destination: PathBuf::from("/mnt/backup/Documents").join(name),
+        kind,
+        metadata: cajonera_core::ConflictMetadata {
+            source_kind: Some(kind),
+            source_size: Some(48_200),
+            source_modified: Some(day(9)),
+            destination_kind: Some(kind),
+            destination_size: Some(41_700),
+            destination_modified: Some(day(2)),
+        },
+    }
+}
+
+fn conflict(state: &mut AppState, appearance: Appearance) {
+    files_with(state, appearance);
+    let conflict = sample_conflict("Clients", EntryKind::Dir);
+    state.conflict = Some(crate::state::ConflictUi {
+        id: conflict.id,
+        source: conflict.source,
+        destination: conflict.destination,
+        source_kind: conflict.metadata.source_kind,
+        destination_kind: conflict.metadata.destination_kind,
+        metadata: conflict.metadata,
+        multiple: true,
+        from_batch: false,
+    });
+}
+
+fn conflict_batch(state: &mut AppState, appearance: Appearance) {
+    files_with(state, appearance);
+    state.conflict_batch = Some(crate::state::ConflictBatchUi {
+        id: cajonera_core::OpId(1),
+        conflicts: vec![
+            sample_conflict("Clients", EntryKind::Dir),
+            sample_conflict("budget.xlsx", EntryKind::File),
+            sample_conflict("report.pdf", EntryKind::File),
+        ],
+        truncated: false,
+    });
+}
+
+/// The question of a window that closes while a copy waits for its disk.
+fn close_running(state: &mut AppState) {
+    op_waiting(state);
+    state.shell.overlays.task_center = false;
+    crate::windows::request_close(state, &mut rune::Tx::default());
+}
+
+/// The task panel with a copy that waits and one an earlier run left halfway.
+fn tasks(state: &mut AppState, confirm: bool) {
+    op_waiting(state);
+    // Its own folder per scene, so two of them rendered at once do not delete it.
+    let leftover = fixture(if confirm {
+        "leftovers-confirm"
+    } else {
+        "leftovers"
+    })
+    .join(".cajonera-7-demo.tmp");
+    let _ = std::fs::write(&leftover, b"partial");
+    state.install_journal_recovery(cajonera_core::fsops::JournalRecovery {
+        ops: vec![cajonera_core::fsops::RecoveredOp {
+            id: cajonera_core::OpId(7),
+            finished: false,
+            kind: "Copy".into(),
+            sources: Vec::new(),
+            destination: None,
+            files_total: None,
+            bytes_total: None,
+            started_at_unix_ms: 0,
+            leftover_temps: vec![leftover],
+            pending_renames: Vec::new(),
+        }],
+        max_op_id: 7,
+    });
+    if confirm {
+        state.request_journal_cleanup();
+    }
+}
+
+fn trash_empty(state: &mut AppState) {
+    files(state);
+    crate::views::shell::trash::sample_confirm(state);
+}
+
+fn network_connect(state: &mut AppState) {
+    files(state);
+    crate::views::shell::network_connect::open(state, &mut rune::Tx::default());
+}
+
+fn properties(state: &mut AppState) {
+    files(state);
+    let target = std::env::temp_dir().join("cajonera-scene-files/README.md");
+    crate::views::shell::properties::open_properties(state, vec![target]);
 }
 
 fn undo_history(state: &mut AppState) {

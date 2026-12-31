@@ -19,6 +19,22 @@ pub struct Look {
     pub muted: Color,
     pub border: Color,
     pub accent: Color,
+    /// Text and icons over `accent`.
+    pub on_accent: Color,
+    /// Fill of a button that destroys, dark enough for white text.
+    pub danger: Color,
+}
+/// How much a button matters where it is. Every text button of the app has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// What the surface is for. One at most, last in its row.
+    Primary,
+    /// Any other useful action.
+    Soft,
+    /// Leaving without doing anything: Cancel, Close, Later.
+    Quiet,
+    /// The last step of something that cannot be undone.
+    Destroy,
 }
 pub fn sidebar(background: Color) -> El {
     col().w(SIDEBAR).h_full().fill(background)
@@ -404,26 +420,6 @@ pub fn version_label(label: String, color: Color, family: rune::Family) -> El {
 pub fn shortcut(action: El, chord: El) -> El {
     field().child(action.grow(1.)).child(chord)
 }
-/// Keep the quiet state neutral; the focus ring and check use the product accent.
-pub fn button_surface() -> El {
-    row().center().min_w(78.).h(32.).px(13.).gap(6.).radius(6.)
-}
-pub fn button_face(surface: Color, ink: Color, primary: bool) -> El {
-    let dark = surface.luminance() < 0.35;
-    let lift = if dark {
-        if primary { 0.036 } else { 0.014 }
-    } else if primary {
-        0.09
-    } else {
-        0.035
-    };
-    let fill = surface.mix(ink, lift);
-    button_surface()
-        .fill(fill)
-        .border(1., ink.alpha(if primary { 0.18 } else { 0.12 }))
-        .hover_fill(fill.mix(ink, if dark { 0.03 } else { 0.06 }))
-        .press_fill(fill.mix(ink, if dark { 0.055 } else { 0.10 }))
-}
 pub fn selector() -> El {
     row().center_y().gap(7.).min_h(26.).px(4.).radius(5.)
 }
@@ -462,24 +458,148 @@ pub fn menu_item(ink: Color, highlight: bool) -> El {
         .cursor(Cursor::Pointer)
 }
 impl Look {
+    /// A button for the main action of a surface, or for any other one.
     pub fn button(self, label: &str, primary: bool) -> El {
-        button_face(self.surface, self.text, primary)
+        self.toned(label, if primary { Tone::Primary } else { Tone::Soft })
+    }
+    /// A button in a footer, a bar or a dialog.
+    pub fn toned(self, label: &str, tone: Tone) -> El {
+        self.text_button(label, None, tone, 13.)
+            .h(32.)
+            .px(if matches!(tone, Tone::Quiet) {
+                12.
+            } else {
+                16.
+            })
+            .radius(8.)
+    }
+    /// [`Self::toned`] with an icon before the label.
+    pub fn toned_icon(self, label: &str, glyph: &'static Icon, tone: Tone) -> El {
+        self.text_button(label, Some(glyph), tone, 13.)
+            .h(32.)
+            .px(14.)
+            .radius(8.)
+    }
+    /// The size for the rows of a card, a panel or a list.
+    pub fn small(self, label: &str, tone: Tone) -> El {
+        self.text_button(label, None, tone, 12.)
+            .h(26.)
+            .px(10.)
+            .radius(6.)
+    }
+    /// An action every row of a list repeats: an icon without a box, named on hover.
+    pub fn row_action(self, label: &str, glyph: &'static Icon) -> El {
+        row()
+            .center()
+            .size(28., 28.)
+            .radius(6.)
+            .role("button")
+            .label(label.to_owned())
+            .help(label.to_owned())
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2., 1., self.accent)
+            .cursor(Cursor::Pointer)
+            .hover_fill(self.text.alpha(0.10))
+            .press_fill(self.text.alpha(0.16))
+            .child(icon(glyph, 15.).color(self.muted))
+    }
+    /// One value of a short list where only one is chosen. It is a state, so it never
+    /// looks like a button that does something.
+    pub fn choice(self, label: &str, chosen: bool) -> El {
+        let (fill, border, ink) = if chosen {
+            (self.accent.alpha(0.20), self.accent, self.text)
+        } else {
+            (self.background, self.border, self.muted)
+        };
+        row()
+            .center()
+            .h(26.)
+            .px(10.)
+            .radius(6.)
+            .fill(fill)
+            .border(1., border)
+            .role("button")
+            .label(label.to_owned())
+            .a11y_selected(chosen)
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(2., 1., self.accent)
+            .cursor(Cursor::Pointer)
+            .hover_fill(if chosen {
+                fill
+            } else {
+                self.background.mix(self.text, 0.08)
+            })
+            .child(
+                text(label.to_owned())
+                    .font(LABEL.family(self.family))
+                    .color(ink),
+            )
+    }
+    fn text_button(self, label: &str, glyph: Option<&'static Icon>, tone: Tone, size: f32) -> El {
+        // Away from the ink of the label, so it reads better while pressed, not worse.
+        let deepen = |fill: Color, ink: Color, by: f32| {
+            fill.mix(
+                if ink.luminance() < 0.5 {
+                    Color::WHITE
+                } else {
+                    Color::BLACK
+                },
+                by,
+            )
+        };
+        let (fill, hover, press, ink) = match tone {
+            Tone::Primary => (
+                self.accent,
+                deepen(self.accent, self.on_accent, 0.14),
+                deepen(self.accent, self.on_accent, 0.24),
+                self.on_accent,
+            ),
+            Tone::Soft => (
+                self.text.alpha(0.10),
+                self.text.alpha(0.16),
+                self.text.alpha(0.21),
+                self.text,
+            ),
+            Tone::Quiet => (
+                Color::TRANSPARENT,
+                self.text.alpha(0.10),
+                self.text.alpha(0.16),
+                self.muted,
+            ),
+            Tone::Destroy => (
+                self.danger,
+                deepen(self.danger, Color::WHITE, 0.10),
+                deepen(self.danger, Color::WHITE, 0.18),
+                Color::WHITE,
+            ),
+        };
+        let weight = if matches!(tone, Tone::Primary | Tone::Destroy) {
+            600.
+        } else {
+            500.
+        };
+        let mut button = row()
+            .center()
+            .gap(6.)
+            .fill(fill)
+            .hover_fill(hover)
+            .press_fill(press)
             .role("button")
             .label(label.to_owned())
             .focusable(true)
             .press_on_return()
             .focus_ring(2., 2., self.accent)
-            .cursor(Cursor::Pointer)
-            .child(
-                text(label.to_owned())
-                    .font(
-                        TextStyle::new(13., if primary { 600. } else { 500. }).family(self.family),
-                    )
-                    .color(self.text),
-            )
-    }
-    pub fn step(self, sign: &str) -> El {
-        self.button(sign, false).min_w(26.).size(26., 26.).px(0.)
+            .cursor(Cursor::Pointer);
+        if let Some(glyph) = glyph {
+            button = button.child(icon(glyph, 14.).color(ink));
+        }
+        button.child(
+            text(label.to_owned())
+                .font(TextStyle::new(size, weight).family(self.family))
+                .color(ink),
+        )
     }
     /// Keep the action bar visible while the content scrolls.
     pub fn frame(self, body: El, bar: El) -> El {
@@ -548,7 +668,8 @@ impl Look {
         accept: fn(&mut S, &mut rune::Tx),
     ) -> El {
         let cancel = press(
-            self.button(cancel_label, false).key(cancel_key.to_owned()),
+            self.toned(cancel_label, Tone::Quiet)
+                .key(cancel_key.to_owned()),
             cancel,
         );
         let accept = press(
