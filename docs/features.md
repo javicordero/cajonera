@@ -736,7 +736,7 @@ System packages install `packaging/linux/org.cajonera.fileops.policy` under `/us
 
 ### 4.17 Copy paths
 
-- `Ctrl+Shift+C`: absolute paths of the selection, one per line; if nothing is selected, the current directory path. Paths are copied as plain text, not URIs.
+- `Ctrl+Shift+C`: absolute paths of the selection, one per line; if nothing is selected, the current directory path. The command bar, the command palette and the context menu of the folder background do the same. Paths are copied as plain text, not URIs.
 - **Copy Path As…**, next to Copy Path in the context menu, opens a list of other formats. It acts on the selection, or on the current folder when nothing is selected, one item per line. It is also in the menu of a Home item and of a breadcrumb. Each row shows what it copies for the first item, and how many more follow. The same rows are found by the search of the context menu (§4.21) and by the command palette (§1.9), as "Copy Path As › File URI".
 
 | Format | Result |
