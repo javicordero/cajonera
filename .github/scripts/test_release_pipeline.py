@@ -401,6 +401,17 @@ class TestReleaseWindow(unittest.TestCase):
         self.assertIn("ref: refs/heads/main", workflow)
         self.assertNotIn("github.event.pull_request.head", workflow)
         self.assertNotIn("contents: write", workflow)
+        self.assertNotIn("pull_request_target:", workflow)
+        self.assertIn("types: [requested]", workflow)
+        self.assertIn("github.event.workflow_run.event == 'pull_request'", workflow)
+        for file in ("ci.yml", "release-pr-lifecycle.yml"):
+            source = (SCRIPT_PATH.parents[1] / "workflows" / file).read_text()
+            self.assertIn(source.splitlines()[0].removeprefix("name: "), workflow)
+            self.assertIn("  pull_request:", source)
+        self.assertIn("permissions: {}", source)
+        self.assertNotIn("checkout@", source)
+        for event in ("ready_for_review", "converted_to_draft", "edited", "closed"):
+            self.assertIn(event, source)
 
 
 class TestBranchPromotion(unittest.TestCase):

@@ -1,0 +1,14 @@
+name: Release PR lifecycle
+on:
+  # CI already signals opened, reopened and synchronize events.
+  pull_request:
+    types: [ready_for_review, converted_to_draft, edited, closed]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Reconcile open release PRs on main."
