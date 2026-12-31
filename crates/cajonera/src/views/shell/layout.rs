@@ -1213,6 +1213,8 @@ struct BandSlot {
     marquee_mut: fn(&mut files::FilesState) -> &mut files::grid::Marquee,
     viewport_h: fn(&files::FilesState) -> f32,
     note_viewport: fn(&mut files::FilesState, f32, f32),
+    /// What hides the rows under a header pinned at the viewport's top.
+    top_mask: Option<fn() -> rune::ScrollFade>,
 }
 
 const DETAILS_BAND: BandSlot = BandSlot {
@@ -1222,6 +1224,7 @@ const DETAILS_BAND: BandSlot = BandSlot {
     note_viewport: |files, w, h| {
         files.details.update_layout(w, h);
     },
+    top_mask: None,
 };
 
 const LIST_BAND: BandSlot = BandSlot {
@@ -1231,6 +1234,7 @@ const LIST_BAND: BandSlot = BandSlot {
     note_viewport: |files, _w, h| {
         files.list.update_viewport(h);
     },
+    top_mask: None,
 };
 
 const GRID_BAND: BandSlot = BandSlot {
@@ -1238,6 +1242,7 @@ const GRID_BAND: BandSlot = BandSlot {
     marquee_mut: |files| &mut files.grid.marquee,
     viewport_h: |files| files.grid.viewport.1,
     note_viewport: |files, w, h| files.grid.viewport = (w, h),
+    top_mask: Some(files::grid::header_mask),
 };
 
 /// The entries under a band, from its rectangle, the listing's width and the entry count.
@@ -1335,14 +1340,18 @@ fn inactive_viewport(
         );
     }
     let band_scroll = marquee.scroll();
-    col()
+    let mut viewport = col()
         .key(format!("pane/{pane}/{key}/viewport"))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
-        })
+        });
+    if let Some(mask) = slot.top_mask {
+        viewport = viewport.scroll_fade(mask());
+    }
+    viewport
         .on_scroll_offset(move |at: rune::ScrollPos| band_scroll.set(at.offset[1]))
         .on_layout(move |s: &mut AppState, rect: [f32; 4]| {
             if let Some(files) = s.files.get_mut(&id) {

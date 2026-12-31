@@ -314,6 +314,21 @@ pub const SECTION_HEADER_H: f32 = 24.0;
 /// gap per column and row from what is on screen.
 pub const TILE_GAP: f32 = 4.0;
 
+/// Hides the tiles that scroll under the pinned section header.
+///
+/// Window surfaces can be translucent, so a fill behind the header would not cover them. The
+/// viewport's top edge is masked instead: fully over the header, which is exempt, and easing
+/// out across the gap below it. The mask is complete before the first tile gets there.
+/// `ScrollFade::below_sticky` does not fit: it needs the header to be the first mounted item,
+/// and the tiles of the previous section stay mounted above it.
+pub(crate) fn header_mask() -> rune::ScrollFade {
+    let height = SECTION_HEADER_H + TILE_GAP;
+    rune::ScrollFade::strength(height)
+        .stops(&[(SECTION_HEADER_H / height, 0.0)])
+        .full_at(TILE_GAP)
+        .with_end(rune::ScrollFade::strength(0.0))
+}
+
 /// The entry under `(x, y)` in a sectioned grid, if any.
 pub fn tile_at(
     x: f32,
@@ -978,6 +993,7 @@ pub fn view<S: FilesHost>(s: &S) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .scroll_fade(header_mask())
             .on_scroll_offset(move |at: rune::ScrollPos| scroll.set(at.offset[1]))
             .on_layout(|s: &mut S, r: [f32; 4]| {
                 s.note_cascade_viewport(r);
@@ -1198,6 +1214,7 @@ fn grouped_overview_view<S: FilesHost>(s: &S) -> El {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
+            .scroll_fade(header_mask())
             .on_layout(|s: &mut S, r: [f32; 4]| {
                 s.note_cascade_viewport(r);
                 let grid = &mut s.files_mut().grid;
