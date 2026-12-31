@@ -164,7 +164,9 @@ pub(crate) struct PaceMeter {
     busy: f64,
     /// When the verification under way started, in `busy` seconds.
     verify_started: Option<f64>,
-    /// Decayed MiB and seconds of copying, for the speed.
+    /// Use entry counts for delete, trash and restore.
+    pub by_entry: bool,
+    /// Decayed units (bytes or entries) and seconds, for the speed.
     recent: (f64, f64),
     speed: Option<u64>,
     speed_at: f64,
@@ -185,6 +187,7 @@ impl Default for PaceMeter {
             verifying: Cost::default(),
             busy: 0.0,
             verify_started: None,
+            by_entry: false,
             recent: (0.0, 0.0),
             speed: None,
             speed_at: 0.0,
@@ -203,8 +206,10 @@ impl PaceMeter {
     pub fn observe(&mut self, now: Instant, done: Tally, left: Option<Tally>) -> Pace {
         self.lap(now, done);
         self.last = Some((now, done));
+        let speed = self.speed_now();
         Pace {
-            bytes_per_second: self.speed_now(),
+            bytes_per_second: speed.filter(|_| !self.by_entry),
+            files_per_second: speed.filter(|_| self.by_entry),
             remaining: self.remaining(left).map(Duration::from_secs),
         }
     }
@@ -248,15 +253,24 @@ impl PaceMeter {
         let copied = done.copy - before.copy;
         self.copying.add(seconds, copied);
         let keep = (-seconds / SPEED_MEMORY).exp();
-        self.recent.0 = self.recent.0 * keep + copied.bytes as f64 / MIB;
+        let units = if self.by_entry {
+            copied.files
+        } else {
+            copied.bytes
+        };
+        self.recent.0 = self.recent.0 * keep + units as f64;
         self.recent.1 = self.recent.1 * keep + seconds;
     }
 
     fn speed_now(&mut self) -> Option<u64> {
         if self.busy - self.speed_at >= SPEED_REFRESH {
             self.speed_at = self.busy;
-            let speed = self.recent.0 * MIB / self.recent.1.max(f64::EPSILON);
-            self.speed = (speed >= 1.0).then_some(speed as u64);
+            let speed = self.recent.0 / self.recent.1.max(f64::EPSILON);
+            self.speed = if self.by_entry {
+                (speed > 0.0).then_some(if speed < 1.0 { 0 } else { speed.round() as u64 })
+            } else {
+                (speed >= 1.0).then_some(speed as u64)
+            };
         }
         // Nothing is being copied during a long verification.
         let verifying = self

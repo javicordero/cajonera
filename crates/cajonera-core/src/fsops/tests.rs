@@ -1192,6 +1192,24 @@ fn keep_both_works_on_a_type_mismatch() {
 }
 
 #[test]
+fn deleting_a_large_directory_counts_every_entry_exactly_once() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("tree");
+    for index in 0..100 {
+        write(&tree.join(index.to_string()), "abc");
+    }
+    let run = run_default(request(
+        OpKind::Delete,
+        vec![tree],
+        Destination::IntoDir(root.path().to_path_buf()),
+        ConflictPolicy::Ask,
+    ));
+    assert_eq!(run.outcome.status, OpStatus::Completed);
+    assert_eq!(run.outcome.files_done, 101);
+    assert_eq!(run.outcome.bytes_done, 300);
+}
+
+#[test]
 fn delete_reports_the_bytes_it_removes() {
     let root = tempfile::tempdir().unwrap();
     let tree = root.path().join("tree");

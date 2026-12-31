@@ -395,6 +395,8 @@
   "ops.progress.done": "완료: {{completed}}개 완료, {{failed}}개 실패",
   "ops.progress.files.one": "파일 {{done}} / {{total}}개",
   "ops.progress.files.other": "파일 {{done}} / {{total}}개",
+  "ops.progress.rate.one": "{{count}} 개/초",
+  "ops.progress.rate.other": "{{count}} 개/초",
   "ops.progress.left.moment": "몇 초 남음",
   "ops.progress.left.seconds": "{{count}}초 남음",
   "ops.progress.left.minutes.one": "{{count}}분 남음",

@@ -42,7 +42,19 @@ impl OpProgressView {
 
     /// "120 MiB/s · 2 min left", or what is known of it.
     pub fn pace_text(&self) -> Option<String> {
-        let speed = self.pace.bytes_per_second.map(i18n::speed);
+        let speed = self.pace.bytes_per_second.map(i18n::speed).or_else(|| {
+            self.pace.files_per_second.map(|rate| {
+                let count = if rate == 0 {
+                    "<1".into()
+                } else {
+                    rate.to_string()
+                };
+                t_args(
+                    &i18n::plural_key("ops.progress.rate", rate.max(1)),
+                    &[("count", count)],
+                )
+            })
+        });
         let left = self.pace.remaining.map(i18n::time_left);
         match (speed, left) {
             (Some(speed), Some(left)) => Some(format!("{speed} · {left}")),

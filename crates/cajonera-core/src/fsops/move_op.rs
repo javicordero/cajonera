@@ -290,7 +290,7 @@ impl Job<'_> {
     fn remove_source_after_copy(&mut self, source: &Path) {
         // The destination is complete and verified: a failure here is reported but the
         // copy is kept.
-        if let Err(flow) = self.remove_path_counting(source, false) {
+        if let Err(flow) = self.remove_path_counting(source, false, 0) {
             match flow {
                 FlowError::Io(error) => self.record(error),
                 FlowError::Fatal(error) => {

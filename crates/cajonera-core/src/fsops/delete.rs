@@ -11,7 +11,8 @@ impl Job<'_> {
             if self.check_cancel().is_err() {
                 return;
             }
-            match self.remove_path(&pair.source) {
+            let mark = self.progress.accounted();
+            match self.remove_path_counting(&pair.source, true, pair.entries) {
                 Ok(()) => {}
                 Err(flow) => {
                     if !self.handle(flow) {
@@ -19,12 +20,8 @@ impl Job<'_> {
                     }
                 }
             }
+            self.progress.settle(mark, pair.entries, pair.bytes);
         }
-    }
-
-    /// Remove one entry recursively, counting it in progress.
-    pub(crate) fn remove_path(&mut self, path: &Path) -> Result<(), FlowError> {
-        self.remove_path_counting(path, true)
     }
 
     /// Remove one entry recursively. `count` controls progress accounting so a move can
@@ -33,6 +30,7 @@ impl Job<'_> {
         &mut self,
         path: &Path,
         count: bool,
+        _planned: u64,
     ) -> Result<(), FlowError> {
         self.check_cancel()?;
         let meta =
@@ -44,16 +42,19 @@ impl Job<'_> {
                 let base_files = self.progress.files_done;
                 let base_bytes = self.progress.bytes_done;
                 let cancel = self.cancel.clone();
-                if let Some(res) =
-                    super::win_fast::delete_dir_fast(path, &cancel, |files, bytes| {
+                if let Some(res) = super::win_fast::delete_dir_fast(
+                    path,
+                    &cancel,
+                    (count && _planned >= 32).then(|| self.progress.interval()),
+                    |files, bytes| {
                         if count {
                             self.progress.files_done = base_files + files;
                             self.progress.bytes_done = base_bytes + bytes;
                             self.set_current(path);
                             self.emit(false);
                         }
-                    })
-                {
+                    },
+                ) {
                     if count {
                         self.progress.files_done = base_files + res.files_done;
                         self.progress.bytes_done = base_bytes + res.bytes_done;
@@ -79,7 +80,7 @@ impl Job<'_> {
                         continue;
                     }
                 };
-                match self.remove_path_counting(&entry.path(), count) {
+                match self.remove_path_counting(&entry.path(), count, 0) {
                     Ok(()) => {}
                     Err(FlowError::Cancel) => return Err(FlowError::Cancel),
                     Err(flow) => {

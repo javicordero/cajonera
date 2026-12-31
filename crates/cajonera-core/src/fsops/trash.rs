@@ -57,11 +57,12 @@ impl Job<'_> {
                     self.progress.files_done += pair.entries;
                     self.progress.bytes_done += pair.bytes;
                     trashed.push(pair.source.clone());
-                    self.emit(true);
+                    self.emit(false);
                 }
                 Err(error) => {
                     // A failed trash never falls back to deleting: the entry stays
                     // where it is and the error is reported.
+                    self.progress.leave_out(1, 0);
                     if !self.handle(FlowError::Io(error)) {
                         break;
                     }
@@ -124,6 +125,7 @@ impl Job<'_> {
                 .cloned()
                 .collect();
             if matching.is_empty() {
+                self.progress.leave_out(1, 0);
                 self.record(TrashError::ItemNotFound(pair.source.clone()).into_fs_error());
                 continue;
             }
@@ -133,9 +135,12 @@ impl Job<'_> {
                     if let Some(journal) = self.journal.as_deref_mut() {
                         journal.restore_pointer(&pair.source);
                     }
-                    self.emit(true);
+                    self.emit(false);
                 }
-                Err(error) => self.record(map_restore_error(pair, error)),
+                Err(error) => {
+                    self.progress.leave_out(1, 0);
+                    self.record(map_restore_error(pair, error));
+                }
             }
         }
     }

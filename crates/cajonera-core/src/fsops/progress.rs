@@ -78,6 +78,14 @@ impl ProgressReporter {
         self
     }
 
+    /// Count directory entries, independent of their byte sizes.
+    pub(crate) fn measuring_entries(mut self) -> Self {
+        let mut meter = PaceMeter::default();
+        meter.by_entry = true;
+        self.meter = Some(meter);
+        self
+    }
+
     #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn interval(&self) -> Duration {
         self.interval
@@ -175,7 +183,19 @@ impl ProgressReporter {
     }
 
     fn measure(&mut self, now: Instant) {
-        let (done, left) = (self.tally(), self.left());
+        let (done, left) = if self.meter.as_ref().is_some_and(|meter| meter.by_entry) {
+            let entries = |files| Tally {
+                copy: Work::new(files, 0),
+                ..Tally::default()
+            };
+            (
+                entries(self.files_done),
+                self.files_total
+                    .map(|total| entries(total.saturating_sub(self.accounted().files))),
+            )
+        } else {
+            (self.tally(), self.left())
+        };
         if let Some(meter) = &mut self.meter {
             self.pace = if self.phase == OpPhase::Running && !self.waiting {
                 meter.observe(now, done, left)
@@ -233,6 +253,41 @@ mod tests {
         }
         assert_eq!(sink_events.len(), 2);
         assert_eq!(sink_events[1].bytes_done, 20);
+    }
+
+    #[test]
+    fn entry_rate_ignores_bytes_and_excludes_failed_items_from_time_left() {
+        let mut reporter = ProgressReporter::new(Duration::ZERO).measuring_entries();
+        reporter.phase = OpPhase::Running;
+        reporter.files_total = Some(1500);
+        reporter.leave_out(100, 0);
+        let start = Instant::now();
+        for second in 0..=20 {
+            reporter.files_done = 10 * second;
+            reporter.bytes_done = if second >= 10 { 1 << 40 } else { 0 };
+            reporter.measure(start + Duration::from_secs(second));
+        }
+        assert_eq!(reporter.pace.bytes_per_second, None);
+        assert_eq!(reporter.pace.files_per_second, Some(10));
+        assert_eq!(reporter.pace.remaining, Some(Duration::from_secs(120)));
+        reporter.files_total = None;
+        reporter.measure(start + Duration::from_secs(21));
+        assert_eq!(reporter.pace.remaining, None);
+        reporter.phase = OpPhase::Done;
+        reporter.measure(start + Duration::from_secs(22));
+        assert_eq!(reporter.pace, Pace::default());
+    }
+
+    #[test]
+    fn slow_entry_operations_do_not_claim_one_file_per_second() {
+        let mut reporter = ProgressReporter::new(Duration::ZERO).measuring_entries();
+        reporter.phase = OpPhase::Running;
+        let start = Instant::now();
+        reporter.measure(start);
+        reporter.files_done = 1;
+        reporter.measure(start + Duration::from_secs(3));
+        assert_eq!(reporter.pace.files_per_second, Some(0));
+        assert_eq!(reporter.pace.remaining, None);
     }
 
     /// Ten files of 100 bytes are planned.

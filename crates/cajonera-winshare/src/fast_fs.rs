@@ -1078,13 +1078,13 @@ pub fn delete_tree_parallel(
     root: &Path,
     root_readonly: bool,
     cancel: &AtomicBool,
+    deleted: &AtomicU64,
+    deleted_bytes: &AtomicU64,
 ) -> (u64, u64, Vec<(PathBuf, io::Error)>) {
     let root_prefix = dir_wide_prefix(root);
     let queue: DirQueue<(Vec<u16>, bool, Option<usize>)> =
         DirQueue::new((root_prefix, root_readonly, None));
     let pending_dirs: Mutex<Vec<std::sync::Arc<PendingDir>>> = Mutex::new(Vec::new());
-    let deleted = AtomicU64::new(0);
-    let deleted_bytes = AtomicU64::new(0);
     let errors: Mutex<Vec<(PathBuf, io::Error)>> = Mutex::new(Vec::new());
 
     // Cap at 8 threads: past 8, NTFS journal and real-time antivirus contention slows deletions.
@@ -1217,6 +1217,17 @@ pub fn delete_tree_parallel(
                                 if !is_dir {
                                     local_bytes = local_bytes.saturating_add(size);
                                 }
+                                // Publish in batches even inside a single large directory.
+                                if local_deleted >= 32 {
+                                    deleted.fetch_add(
+                                        std::mem::take(&mut local_deleted),
+                                        Ordering::Relaxed,
+                                    );
+                                    deleted_bytes.fetch_add(
+                                        std::mem::take(&mut local_bytes),
+                                        Ordering::Relaxed,
+                                    );
+                                }
                             }
                             Err(e) => {
                                 errors
@@ -1234,7 +1245,7 @@ pub fn delete_tree_parallel(
                     }
 
                     if let Some(my_idx) = my_pending_idx {
-                        finish_dir(Some(my_idx), &pending_dirs, &deleted, &errors);
+                        finish_dir(Some(my_idx), &pending_dirs, deleted, &errors);
                     } else {
                         // Leaf directory: remove immediately while hot in MFT cache.
                         match remove_dir_wide_nul(&dir_nul, readonly) {
@@ -1246,7 +1257,7 @@ pub fn delete_tree_parallel(
                                     .push((wide_nul_to_pathbuf(&dir_nul), e));
                             }
                         }
-                        finish_dir(parent_idx, &pending_dirs, &deleted, &errors);
+                        finish_dir(parent_idx, &pending_dirs, deleted, &errors);
                     }
                     push_items.clear();
                     queue.finish_and_push(&mut push_items);

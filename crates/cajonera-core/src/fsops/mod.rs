@@ -312,6 +312,8 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
 
     if matches!(kind, OpKind::Copy | OpKind::Duplicate | OpKind::Move) {
         job.progress = job.progress.measuring(plan.options.verify_after_copy);
+    } else if matches!(kind, OpKind::Delete | OpKind::Trash | OpKind::RestoreTrash) {
+        job.progress = job.progress.measuring_entries();
     }
     job.progress.files_total = Some(plan.pairs.iter().map(|p| p.entries).sum());
     job.progress.bytes_total = Some(plan.pairs.iter().map(|p| p.bytes).sum());
@@ -349,6 +351,9 @@ pub fn run(request: FsOpRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     }
 
     job.progress.phase = OpPhase::Running;
+    if matches!(kind, OpKind::Delete | OpKind::Trash | OpKind::RestoreTrash) {
+        job.emit(true);
+    }
 
     let files_total = job.progress.files_total;
     let bytes_total = job.progress.bytes_total;

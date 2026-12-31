@@ -387,8 +387,8 @@ mod tests {
         let en_keys: BTreeSet<&String> = en.keys().collect();
         assert_eq!(
             en.len(),
-            1374,
-            "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, disk usage map, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, toolbar editor, photos and columns views, color theme, window opacity, renderer, drawer, updates, undo history, journal recovery, folder view, home page, startup page, shortcut editor, context menu search, click mode, trash confirmation, tag management, quick-open, structured filter, disk SMART health, batch rename, rich preview, file picker, administrator retry, custom action, command palette, conflict pre-scan, time-left, newer-only/rename-existing, verify-after-copy, archive, tag panel, sizing, SMB browsing and show in folder keys"
+            1376,
+            "the catalogs include KDE Connect, throw, folder size, drag count, group-by-kind, search category, clean, duplicates, disk usage map, bookmark, custom sidebar, sidebar customization, tags, recents, conflict option, multi-pane layout, command bar, toolbar editor, photos and columns views, color theme, window opacity, renderer, drawer, updates, undo history, journal recovery, folder view, home page, startup page, shortcut editor, context menu search, click mode, trash confirmation, tag management, quick-open, structured filter, disk SMART health, batch rename, rich preview, file picker, administrator retry, custom action, command palette, conflict pre-scan, time-left, file rate, newer-only/rename-existing, verify-after-copy, archive, tag panel, sizing, SMB browsing and show in folder keys"
         );
         for key in en.keys() {
             if let Some(base) = key.strip_suffix(".one") {

@@ -222,6 +222,8 @@ pub struct OpProgress {
 pub struct Pace {
     /// `None` while nothing is being copied, as in a verification or a wait.
     pub bytes_per_second: Option<u64>,
+    /// Entry rate for deletion, trash and restore. Zero means less than one per second.
+    pub files_per_second: Option<u64>,
     /// `None` until the estimate is stable, and when the total is unknown. Five seconds
     /// stands for "a few".
     pub remaining: Option<Duration>,

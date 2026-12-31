@@ -132,6 +132,7 @@ pub(crate) struct FastDeleteResult {
 pub(crate) fn delete_dir_fast(
     root: &Path,
     cancel: &CancelToken,
+    interval: Option<Duration>,
     mut on_progress: impl FnMut(u64, u64),
 ) -> Option<FastDeleteResult> {
     if cancel.is_cancelled() {
@@ -148,9 +149,24 @@ pub(crate) fn delete_dir_fast(
     }
 
     let cancel_flag = cancel.flag();
-    let (files_done, bytes_done, errors) =
-        fast_fs::delete_tree_parallel(root, root_meta.permissions().readonly(), &cancel_flag);
-    on_progress(files_done, bytes_done);
+    let files = std::sync::atomic::AtomicU64::new(0);
+    let bytes = std::sync::atomic::AtomicU64::new(0);
+    let remove = || {
+        fast_fs::delete_tree_parallel(
+            root,
+            root_meta.permissions().readonly(),
+            &cancel_flag,
+            &files,
+            &bytes,
+        )
+    };
+    let (files_done, bytes_done, errors) = if let Some(interval) = interval {
+        super::ticks::with_ticks(interval, remove, || {
+            on_progress(files.load(Ordering::Relaxed), bytes.load(Ordering::Relaxed));
+        })
+    } else {
+        remove()
+    };
 
     Some(FastDeleteResult {
         files_done,

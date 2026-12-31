@@ -395,6 +395,8 @@
   "ops.progress.done": "Done: {{completed}} completed, {{failed}} failed",
   "ops.progress.files.one": "{{done}} of {{total}} file",
   "ops.progress.files.other": "{{done}} of {{total}} files",
+  "ops.progress.rate.one": "{{count}} file/s",
+  "ops.progress.rate.other": "{{count}} files/s",
   "ops.progress.left.moment": "a few seconds left",
   "ops.progress.left.seconds": "{{count}} s left",
   "ops.progress.left.minutes.one": "{{count}} min left",
