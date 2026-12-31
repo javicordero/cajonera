@@ -393,12 +393,14 @@ pub fn remove_recent(s: &mut AppState, path: &Path) {
     if !s.tags.recents.remove(path) {
         return;
     }
+    crate::usage::forget(s, path);
     persist_recents(s);
     rebuild_sections(s);
 }
 
 /// Forget every recent folder.
 pub(super) fn clear_recents(s: &mut AppState) {
+    crate::usage::forget_all(s, true);
     if s.tags.recents.clear() {
         persist_recents(s);
         rebuild_sections(s);

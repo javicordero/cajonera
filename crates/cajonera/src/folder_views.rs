@@ -68,7 +68,7 @@ pub fn install(s: &mut AppState, loaded: LoadedFolderViews) {
     if let Some(paths) = s.history_paths() {
         let wake = s.wake.clone();
         let store = FolderViewStore::new(paths.folder_views_file());
-        s.folder_views.saver = FolderViewSaver::start(store, move || {
+        s.folder_views.saver = store.saver(move || {
             if let Some(wake) = &wake {
                 wake();
             }
@@ -369,7 +369,7 @@ pub fn folders_moved(s: &mut AppState, moves: &[(PathBuf, PathBuf)]) -> bool {
 /// Save the library and update every pane, in any tab, whose folder it changed.
 fn library_changed(s: &mut AppState) {
     if let Some(saver) = &s.folder_views.saver {
-        saver.save(&s.folder_views.library);
+        saver.save(s.folder_views.library.clone());
     }
     s.windows
         .broadcast(&s.folder_views.library, |other, library| {

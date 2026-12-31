@@ -177,6 +177,15 @@ impl<'a> Entry<'a> {
     pub fn name(self) -> &'a str {
         std::str::from_utf8(self.name).unwrap_or("")
     }
+
+    /// The rest of the entry, which does not borrow the segment.
+    pub fn without_name(self) -> Entry<'static> {
+        Entry {
+            char_mask: self.char_mask,
+            flags: self.flags,
+            name: &[],
+        }
+    }
 }
 
 enum Bytes {

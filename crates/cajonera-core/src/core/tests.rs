@@ -993,6 +993,51 @@ fn index_has(core: &CoreHandle, text: &str, expected: &[&str]) {
     }
 }
 
+#[test]
+fn a_habit_deleted_by_another_program_leaves_the_proposals() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("files");
+    std::fs::create_dir(&root).unwrap();
+    let mut usage = crate::usage::UsageLog::default();
+    for name in ["kept.txt", "deleted.txt"] {
+        std::fs::write(root.join(name), b"").unwrap();
+        usage.record(&root.join(name), false, crate::usage::unix_now());
+    }
+    let usage = Arc::new(usage);
+    let cache = dir.path().join("index");
+    let mut core = start_indexing(&root, &cache);
+    // Building checks every directory, so none is due again for a while.
+    index_has(&core, "txt", &["deleted.txt", "kept.txt"]);
+    core.commands.send(Command::CloseGlobalSearch).unwrap();
+    std::fs::remove_file(root.join("deleted.txt")).unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    for generation in 1000.. {
+        let generation = Generation(generation);
+        let query = crate::search::GlobalSearchQuery {
+            usage: Arc::clone(&usage),
+            ..Default::default()
+        };
+        core.commands
+            .send(Command::GlobalSearch { generation, query })
+            .unwrap();
+        let events = collect_until(
+            &core.events,
+            TIMEOUT,
+            |event| matches!(event, UiEvent::GlobalSearchResults { generation: g, .. } if *g == generation),
+        );
+        let Some(UiEvent::GlobalSearchResults { result, .. }) = events.last() else {
+            panic!("no results: {events:?}");
+        };
+        if result.hits.len() == 1 {
+            assert_eq!(result.hits[0].name, "kept.txt");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:?}", result.hits);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    core.shutdown();
+}
+
 fn open_index(core: &CoreHandle, force_rebuild: bool) {
     core.commands
         .send(Command::EnsureGlobalIndex { force_rebuild })

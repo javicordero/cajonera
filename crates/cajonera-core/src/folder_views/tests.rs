@@ -1,3 +1,5 @@
+use std::sync::mpsc;
+
 use super::*;
 use crate::model::SortBy;
 
@@ -185,10 +187,10 @@ fn the_saver_writes_and_the_store_reads_it_back() {
     downloads.sort.by = SortBy::Modified;
     downloads.sort.reverse = true;
     library.set(&at("Downloads"), Some(downloads), false);
-    let saver = FolderViewSaver::start(store.clone(), || {}).unwrap();
-    saver.save(&library);
+    let saver = store.clone().saver(|| {}).unwrap();
+    saver.save(library.clone());
     library.set(&at("Photos"), Some(look(ViewMode::Grid)), true);
-    saver.save(&library);
+    saver.save(library.clone());
     drop(saver);
 
     let loaded = store.load();
@@ -202,14 +204,13 @@ fn a_failed_write_is_reported() {
     let blocker = dir.path().join("file");
     fs::write(&blocker, b"x").unwrap();
     let (woken, wait) = mpsc::channel();
-    let saver = FolderViewSaver::start(
-        FolderViewStore::new(blocker.join("views.json")),
-        move || {
+    let store = FolderViewStore::new(blocker.join("views.json"));
+    let saver = store
+        .saver(move || {
             let _ = woken.send(());
-        },
-    )
-    .unwrap();
-    saver.save(&FolderViewLibrary::default());
+        })
+        .unwrap();
+    saver.save(FolderViewLibrary::default());
     wait.recv_timeout(std::time::Duration::from_secs(10))
         .unwrap();
     assert!(saver.take_error().is_some());

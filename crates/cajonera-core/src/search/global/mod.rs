@@ -10,12 +10,15 @@
 //!   system, hidden and dependency folders. Finished segments are searchable at once.
 //! - **Query**: a 64-bit character mask per entry rejects most names without reading them.
 //!   Paths are rebuilt only for path queries and for the best matches.
+//! - **Ranking** ([`ranking`]): what is opened most is looked up in the index once, matched
+//!   apart from the scan and merged with its best matches.
 //! - **Refresh** ([`refresh`]): directories whose times did not change keep their listing;
 //!   only the segments of the others are replaced.
 //! - **Storage** ([`store`]): one file per segment plus a manifest replaced atomically.
 //!
 //! Browser, GPU, shader and crash caches are never scanned.
 
+mod ranking;
 mod refresh;
 mod scan;
 mod segment;
@@ -34,13 +37,15 @@ use parking_lot::{Mutex, RwLock};
 
 use crate::ids::CancelToken;
 use crate::model::EntryKind;
+use crate::usage::{UsageLog, unix_now};
 
 use super::matcher::NameMatcher;
 
+use ranking::{UsedEntries, place_score};
 use refresh::Refresh;
 use scan::{Rules, normalize_compare_key};
-use segment::{Segment, push_name};
-use store::{IndexTimes, unix_now};
+use segment::{Entry, Segment, push_name};
+use store::IndexTimes;
 
 pub use refresh::IndexChanges;
 pub use scan::{IndexRoots, Tier};
@@ -112,6 +117,8 @@ pub struct GlobalSearchQuery {
     pub show_hidden: bool,
     pub smart_case: bool,
     pub limit: usize,
+    /// What goes first. Without text, its entries are the results.
+    pub usage: Arc<UsageLog>,
 }
 
 impl Default for GlobalSearchQuery {
@@ -123,6 +130,7 @@ impl Default for GlobalSearchQuery {
             show_hidden: false,
             smart_case: true,
             limit: DEFAULT_GLOBAL_LIMIT,
+            usage: Arc::default(),
         }
     }
 }
@@ -162,6 +170,8 @@ pub struct GlobalIndex {
     indexing: AtomicBool,
     complete: AtomicBool,
     origin: Mutex<Origin>,
+    /// The last [`UsageLog`] of a query, looked up in the segments.
+    used: Mutex<Option<Arc<UsedEntries>>>,
 }
 
 /// Where the segments of an index come from.
@@ -201,6 +211,7 @@ impl GlobalIndex {
         if origin.id.is_some() && !origin.dirty {
             self.clear();
         }
+        *self.used.lock() = None;
     }
 
     fn set_segments(&self, segments: Vec<Arc<Segment>>, complete: bool) {
@@ -371,7 +382,33 @@ impl GlobalIndex {
         segments
     }
 
-    /// Query the index in parallel, returning the top `query.limit` ranked matches.
+    /// The entries of `usage` that the index has. They are looked up again only when
+    /// either of them changed. `None` if there are none to look up.
+    fn used_entries(
+        &self,
+        segments: &[Arc<Segment>],
+        usage: &Arc<UsageLog>,
+    ) -> Option<Arc<UsedEntries>> {
+        if usage.is_empty() {
+            return None;
+        }
+        let mut known = self.used.lock();
+        if let Some(used) = known.as_ref().filter(|used| used.is_for(segments, usage)) {
+            return Some(Arc::clone(used));
+        }
+        let used = Arc::new(UsedEntries::find(segments, usage));
+        *known = Some(Arc::clone(&used));
+        Some(used)
+    }
+
+    /// The paths of `usage` that the index has.
+    pub(crate) fn used_paths(&self, usage: &Arc<UsageLog>) -> Vec<PathBuf> {
+        let used = self.used_entries(&self.readable_segments(), usage);
+        used.map_or_else(Vec::new, |used| used.paths().cloned().collect())
+    }
+
+    /// Query the index in parallel, returning the top `query.limit` ranked matches. Without
+    /// text, they are the entries of `query.usage`, by weight.
     pub fn query(&self, query: &GlobalSearchQuery, cancel: &CancelToken) -> GlobalSearchResult {
         let started = Instant::now();
         let trimmed = query.text.trim();
@@ -382,9 +419,6 @@ impl GlobalIndex {
             elapsed_us: started.elapsed().as_micros() as u64,
             indexing: self.indexing.load(Ordering::Relaxed),
         };
-        if trimmed.is_empty() {
-            return result(Vec::new(), 0);
-        }
 
         let limit = query.limit.clamp(1, 500);
         let is_path_query = trimmed.contains(['/', '\\']);
@@ -410,8 +444,13 @@ impl GlobalIndex {
                 }
             })
             .fold(0u64, |mask, part| mask | compute_char_mask(part.as_bytes()));
+        let last_part = tokens
+            .iter()
+            .filter_map(|token| token.rsplit('/').next())
+            .find(|part| !part.is_empty());
         let scan = SegmentQuery {
             tokens: &tokens,
+            last_part,
             combined_mask,
             is_path_query,
             filter: query.filter,
@@ -422,6 +461,18 @@ impl GlobalIndex {
         };
 
         let segments = self.readable_segments();
+        let used = self.used_entries(&segments, &query.usage);
+        let active = query
+            .active_dir
+            .as_ref()
+            .map(|path| normalize_compare_key(path));
+        let active = active.as_deref();
+        if trimmed.is_empty() {
+            let (hits, total) = used
+                .map(|used| scan.most_used(&used, active))
+                .unwrap_or_default();
+            return result(hits, total);
+        }
         let found = crate::batch::filter_map(&segments, |_, segment| Some(scan.run(segment)));
         if cancel.is_cancelled() {
             return result(Vec::new(), 0);
@@ -443,37 +494,11 @@ impl GlobalIndex {
             }
         }
 
-        // Rebuild paths only for the <= `limit` winning entries.
-        let active_dir = query
-            .active_dir
-            .as_ref()
-            .map(|path| normalize_compare_key(path));
-        let mut hits: Vec<GlobalHit> = Vec::with_capacity(merged.len());
-        for Reverse((mut score, segment, entry)) in merged {
-            let segment = &segments[segment];
-            let Some((listing, entry)) = segment.locate(entry) else {
-                continue;
-            };
-            let path = segment.path(listing, entry.name());
-            // Proximity boost if inside the active folder.
-            if let Some(active) = active_dir.as_deref()
-                && normalize_compare_key(&path).starts_with(active)
-            {
-                score = score.saturating_add(4_000);
-            }
-            hits.push(GlobalHit {
-                path,
-                name: OsString::from(entry.name()),
-                kind: entry.kind(),
-                score,
-            });
-        }
-        hits.sort_unstable_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| a.path.as_os_str().len().cmp(&b.path.as_os_str().len()))
-                .then_with(|| a.path.cmp(&b.path))
-        });
+        // Rebuild paths only for the winning entries.
+        let best = merged
+            .into_iter()
+            .map(|Reverse((_, index, at))| (index, at));
+        let hits = scan.rank(query_str, active, &segments, best, used.as_deref());
         result(hits, total_matches)
     }
 }
@@ -488,6 +513,8 @@ fn since(seconds: u64) -> Duration {
 /// One query as every segment runs it.
 struct SegmentQuery<'a> {
     tokens: &'a [&'a str],
+    /// The last name of a path query, which has to be in the name of the entry.
+    last_part: Option<&'a str>,
     combined_mask: u64,
     is_path_query: bool,
     filter: GlobalFilter,
@@ -498,20 +525,49 @@ struct SegmentQuery<'a> {
 }
 
 impl SegmentQuery<'_> {
+    fn matchers(&self) -> Vec<NameMatcher> {
+        self.tokens
+            .iter()
+            .map(|token| NameMatcher::new(token, self.smart_case))
+            .collect()
+    }
+
+    /// Whether the characters, the filter and the hidden flag let `entry` match.
+    #[inline]
+    fn admits(&self, entry: Entry) -> bool {
+        (self.show_hidden || !entry.is_hidden())
+            && (entry.char_mask & self.combined_mask) == self.combined_mask
+            && entry.matches_filter(self.filter)
+    }
+
+    /// How well `name` matches. A path query matches `path` instead, which has `/`
+    /// between names and is only asked for when the name lets it match.
+    #[inline]
+    fn score<'p>(
+        &self,
+        matchers: &mut [NameMatcher],
+        name: &str,
+        path: impl FnOnce() -> &'p str,
+    ) -> Option<u32> {
+        if !self.is_path_query {
+            return score_all_tokens(matchers, name);
+        }
+        let last_part = self.last_part;
+        if last_part.is_some_and(|part| !contains_ignore_ascii_case(name, part)) {
+            return None;
+        }
+        let path = path();
+        self.tokens
+            .iter()
+            .all(|token| contains_ignore_ascii_case(path, token))
+            .then(|| score_all_tokens(matchers, path))?
+    }
+
     /// The best entries of `segment` with their scores, and how many matched.
     fn run(&self, segment: &Segment) -> (BinaryHeap<Reverse<(u32, u32)>>, u64) {
         let mut heap = BinaryHeap::with_capacity(self.limit + 1);
         let mut matches = 0u64;
-        let mut matchers: Vec<NameMatcher> = self
-            .tokens
-            .iter()
-            .map(|token| NameMatcher::new(token, self.smart_case))
-            .collect();
-        let last_part = self
-            .tokens
-            .iter()
-            .filter_map(|token| token.rsplit('/').next())
-            .find(|part| !part.is_empty());
+        let mut matchers = self.matchers();
         let mut path = String::new();
         let mut since_check = 0usize;
         for listing in segment.listings() {
@@ -524,46 +580,30 @@ impl SegmentQuery<'_> {
             }
             // Length of the directory path in `path`, once an entry needs it.
             let mut dir_len = None;
-            let bonus = if listing.tier == Tier::Cold { 0 } else { 2_048 };
-            let penalty = u32::from(listing.depth.min(32)) * 32;
             for (index, entry) in (listing.first_entry..).zip(segment.entries(listing)) {
                 if (index & 4095) == 4095 && self.cancel.is_cancelled() {
                     return (heap, matches);
                 }
-                if (!self.show_hidden && entry.is_hidden())
-                    || (entry.char_mask & self.combined_mask) != self.combined_mask
-                    || !entry.matches_filter(self.filter)
-                {
+                if !self.admits(entry) {
                     continue;
                 }
                 let name = entry.name();
-                let score = if self.is_path_query {
-                    if last_part.is_some_and(|part| !contains_ignore_ascii_case(name, part)) {
-                        continue;
-                    }
+                let (path, dir_len) = (&mut path, &mut dir_len);
+                let score = self.score(&mut matchers, name, move || {
                     let len = *dir_len.get_or_insert_with(|| {
                         path.clear();
-                        segment.push_dir_path(listing.dir, '/', &mut path);
+                        segment.push_dir_path(listing.dir, '/', path);
                         path.len()
                     });
                     path.truncate(len);
-                    push_name(name, '/', &mut path);
-                    if !self
-                        .tokens
-                        .iter()
-                        .all(|token| contains_ignore_ascii_case(&path, token))
-                    {
-                        continue;
-                    }
-                    score_all_tokens(&mut matchers, &path)
-                } else {
-                    score_all_tokens(&mut matchers, name)
-                };
+                    push_name(name, '/', path);
+                    path.as_str()
+                });
                 let Some(score) = score else {
                     continue;
                 };
                 matches += 1;
-                let score = score.saturating_add(bonus).saturating_sub(penalty);
+                let score = place_score(score, listing);
                 if heap.len() < self.limit {
                     heap.push(Reverse((score, index)));
                 } else if heap.peek().is_some_and(|lowest| score > lowest.0.0) {
@@ -943,6 +983,176 @@ mod tests {
         assert_eq!(search(&loaded, "secret"), [".secret-budget.txt"]);
         drop((index, loaded));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An indexed folder and the use of what is in it.
+    struct Ranked {
+        dir: tempfile::TempDir,
+        index: GlobalIndex,
+        usage: UsageLog,
+    }
+
+    impl Ranked {
+        fn new(files: &[&str]) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            for file in files {
+                let path = dir.path().join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, b"").unwrap();
+            }
+            let index = GlobalIndex::new();
+            let cancel = CancelToken::default();
+            index.build(&roots(dir.path()), None, &cancel, |_| {});
+            Self {
+                dir,
+                index,
+                usage: UsageLog::default(),
+            }
+        }
+
+        /// `uses` openings of `file`, `days` ago.
+        fn open(&mut self, file: &str, uses: usize, days: u64) {
+            let path = self.dir.path().join(file);
+            for _ in 0..uses {
+                let time = unix_now() - days * 86_400;
+                assert!(self.usage.record(&path, path.is_dir(), time));
+            }
+        }
+
+        fn find(&self, query: GlobalSearchQuery) -> Vec<String> {
+            let query = GlobalSearchQuery {
+                usage: Arc::new(self.usage.clone()),
+                ..query
+            };
+            let result = self.index.query(&query, &CancelToken::default());
+            let relative = |hit: &GlobalHit| {
+                let path = hit.path.strip_prefix(self.dir.path()).unwrap();
+                path.to_string_lossy().replace('\\', "/")
+            };
+            result.hits.iter().map(relative).collect()
+        }
+
+        fn names(&self, text: &str) -> Vec<String> {
+            self.find(GlobalSearchQuery {
+                text: text.into(),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[test]
+    fn what_is_opened_most_goes_first_among_similar_names() {
+        let mut lab = Ranked::new(&["inform.md", "info.txt", "informe-anual.docx", "infra.log"]);
+        let before = lab.names("inf");
+        assert_eq!(before[0], "info.txt");
+        assert_eq!(before.last().unwrap(), "informe-anual.docx");
+
+        // One use is enough here. More of them, or more recent ones, go higher.
+        lab.open("informe-anual.docx", 1, 0);
+        assert_eq!(lab.names("inf")[0], "informe-anual.docx");
+        lab.open("infra.log", 3, 0);
+        assert_eq!(lab.names("inf")[..2], ["infra.log", "informe-anual.docx"]);
+        lab.usage.clear();
+        lab.open("infra.log", 3, 60);
+        lab.open("informe-anual.docx", 1, 0);
+        assert_eq!(lab.names("inf")[..2], ["informe-anual.docx", "infra.log"]);
+        // Nothing is lost or repeated.
+        let mut all = lab.names("inf");
+        all.sort();
+        let mut sorted = before;
+        sorted.sort();
+        assert_eq!(all, sorted);
+    }
+
+    #[test]
+    fn a_habit_passes_one_kind_of_match_but_never_an_exact_name() {
+        let files = [
+            "plan",
+            "plans.txt",
+            "my-plan.txt",
+            "explanation.txt",
+            "p-l-a-n.txt",
+        ];
+        let mut lab = Ranked::new(&files);
+        assert_eq!(lab.names("plan"), files);
+        // A couple of uses do not pass a better match.
+        lab.open("my-plan.txt", 2, 0);
+        assert_eq!(lab.names("plan"), files);
+        lab.open("my-plan.txt", 3, 0);
+        assert_eq!(lab.names("plan")[..2], ["plan", "my-plan.txt"]);
+
+        // Text inside a word passes the start of a word, but not the start of the name.
+        lab.usage.clear();
+        lab.open("explanation.txt", 500, 0);
+        assert_eq!(
+            lab.names("plan")[..4],
+            ["plan", "plans.txt", "explanation.txt", "my-plan.txt"]
+        );
+        // Scattered letters pass nothing.
+        lab.usage.clear();
+        lab.open("p-l-a-n.txt", 500, 0);
+        assert_eq!(lab.names("plan"), files);
+    }
+
+    #[test]
+    fn exact_names_with_spaces_and_exact_paths_win_too() {
+        let mut lab = Ranked::new(&["annual report.pdf", "annual report.pdf.bak"]);
+        lab.open("annual report.pdf.bak", 500, 0);
+        assert_eq!(lab.names("annual report.pdf")[0], "annual report.pdf");
+
+        let mut lab = Ranked::new(&["app/src/main.rs", "lib/src/main.rs", "lib/src/main.rs.bak"]);
+        lab.open("lib/src/main.rs.bak", 500, 0);
+        assert_eq!(lab.names("src/main.rs")[2], "lib/src/main.rs.bak");
+        // Among several exact ones, the used one.
+        lab.open("lib/src/main.rs", 1, 0);
+        assert_eq!(lab.names("src/main.rs")[0], "lib/src/main.rs");
+    }
+
+    #[test]
+    fn a_habit_shows_even_when_the_best_matches_fill_the_limit() {
+        let files: Vec<String> = (0..DEFAULT_GLOBAL_LIMIT + 50)
+            .map(|i| format!("a{i}.txt"))
+            .chain(["archive of the whole year.txt".to_owned()])
+            .collect();
+        let files: Vec<&str> = files.iter().map(String::as_str).collect();
+        let mut lab = Ranked::new(&files);
+        let habit = files.last().unwrap();
+        assert!(!lab.names("a").contains(&(*habit).to_owned()));
+        lab.open(habit, 1, 0);
+        let names = lab.names("a");
+        assert_eq!(names[0], *habit);
+        assert_eq!(names.len(), DEFAULT_GLOBAL_LIMIT);
+    }
+
+    #[test]
+    fn with_nothing_typed_the_most_used_that_still_exist_are_proposed() {
+        let mut lab = Ranked::new(&["Work/plan.md", "photo.png", ".secret.txt", "other.txt"]);
+        assert!(lab.names("").is_empty());
+        lab.open("photo.png", 1, 0);
+        lab.open("Work", 2, 0);
+        lab.open("Work/plan.md", 3, 0);
+        lab.open(".secret.txt", 9, 0);
+        lab.open("deleted.txt", 9, 0);
+        assert_eq!(lab.names("  "), ["Work/plan.md", "Work", "photo.png"]);
+        let find = |filter, show_hidden, limit| {
+            lab.find(GlobalSearchQuery {
+                filter,
+                show_hidden,
+                limit,
+                ..Default::default()
+            })
+        };
+        assert_eq!(find(GlobalFilter::Folders, false, 9), ["Work"]);
+        assert_eq!(find(GlobalFilter::Images, false, 9), ["photo.png"]);
+        assert_eq!(find(GlobalFilter::All, true, 1), [".secret.txt"]);
+        // Going to the folder on screen is no proposal.
+        let in_work = GlobalSearchQuery {
+            active_dir: Some(lab.dir.path().join("Work")),
+            ..Default::default()
+        };
+        assert_eq!(lab.find(in_work), ["Work/plan.md", "photo.png"]);
+        // A used file obeys the filter and the hidden flag in a search too.
+        assert!(lab.names("secret").is_empty());
     }
 
     #[test]

@@ -838,6 +838,7 @@ pub(crate) fn poll(s: &mut AppState, tx: &mut Tx) -> bool {
 
 /// Remember a file that was opened. With the Recent block hidden nothing is kept.
 pub(crate) fn record_file(s: &mut AppState, path: &Path) {
+    crate::usage::opened(s, path);
     if s.home_config().is_hidden(HomeBlock::Recent)
         || path.to_str().is_none()
         || crate::drawer::is_trash_path(path)
@@ -871,7 +872,9 @@ pub(super) fn has_recent_files(s: &AppState) -> bool {
     !s.home_page.recent_files.paths().is_empty()
 }
 
-pub(super) fn clear_recent_files(s: &mut AppState) {
+/// The search across the PC forgets them too: cleared means cleared.
+pub(crate) fn clear_recent_files(s: &mut AppState) {
+    crate::usage::forget_all(s, false);
     if s.home_page.recent_files.clear() {
         save_recent_files(s);
     }
@@ -1368,6 +1371,7 @@ pub(super) fn run_menu_cmd(
                 && s.home_page.recent_files.remove(path)
             {
                 save_recent_files(s);
+                crate::usage::forget(s, path);
             }
         }
         MenuCmd::OpenTargetFile => {

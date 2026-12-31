@@ -41,6 +41,7 @@ pub mod tags;
 pub mod terminal;
 pub mod thumb;
 pub mod undo;
+pub mod usage;
 pub mod watch;
 pub mod worker_pool;
 

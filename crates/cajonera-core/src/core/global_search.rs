@@ -310,6 +310,7 @@ impl Context {
                     if rebuild || !self.open_saved(&cancel) {
                         self.rebuild(&cancel);
                     } else {
+                        self.look_for_missing(&cancel);
                         self.update(&cancel);
                     }
                 }
@@ -350,6 +351,28 @@ impl Context {
         tracing::warn!("the saved global index is damaged; rebuilding it");
         self.index.clear();
         false
+    }
+
+    /// Note which of the files and folders opened most are gone: they come first, so they
+    /// do not wait for the check of the directory they were in.
+    fn look_for_missing(&self, cancel: &CancelToken) {
+        let query = self.active_query.lock().clone();
+        let Some((_, query)) = query.filter(|(_, query)| !query.usage.is_empty()) else {
+            return;
+        };
+        for path in self.index.used_paths(&query.usage) {
+            if cancel.is_cancelled() {
+                return;
+            }
+            // A server that does not answer would hold every other check.
+            if crate::mounts::is_network_or_automount(&path) {
+                continue;
+            }
+            let found = path.symlink_metadata();
+            if found.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+                self.shared.entries_changed([path.as_path()]);
+            }
+        }
     }
 
     /// Apply what Cajonera knows, then check the directories that were not checked lately.

@@ -32,6 +32,7 @@ pub struct Launch {
     pub folder_views: cajonera_core::folder_views::LoadedFolderViews,
     pub recent_files: cajonera_core::tags::RecentFiles,
     pub recent_actions: cajonera_core::config::RecentActions,
+    pub usage: cajonera_core::usage::UsageLog,
     pub custom_actions: cajonera_core::custom_actions::ActionLibrary,
     pub kdeconnect_available: bool,
     /// Where a `--pick` window starts.
@@ -62,6 +63,7 @@ struct Prefetched {
     folder_views: cajonera_core::folder_views::LoadedFolderViews,
     recent_files: cajonera_core::tags::RecentFiles,
     recent_actions: cajonera_core::config::RecentActions,
+    usage: cajonera_core::usage::UsageLog,
     custom_actions: cajonera_core::custom_actions::ActionLibrary,
     kdeconnect_available: bool,
     picker: Option<crate::picker::ResolvedInitial>,
@@ -200,6 +202,7 @@ fn load(
         folder_views: pre.folder_views,
         recent_files: pre.recent_files,
         recent_actions: pre.recent_actions,
+        usage: pre.usage,
         custom_actions: pre.custom_actions,
         kdeconnect_available: pre.kdeconnect_available,
         picker: pre.picker,
@@ -232,6 +235,7 @@ fn load_prefetched(
     let mut folder_views = cajonera_core::folder_views::LoadedFolderViews::default();
     let mut recent_files = cajonera_core::tags::RecentFiles::default();
     let mut recent_actions = cajonera_core::config::RecentActions::default();
+    let mut usage = cajonera_core::usage::UsageLog::default();
     let mut picker_dirs = cajonera_core::picker::PickerDirs::default();
     let mut picker_start = None;
     let mut custom_actions = cajonera_core::custom_actions::ActionLibrary::default();
@@ -291,7 +295,10 @@ fn load_prefetched(
         if picker.is_some() {
             picker_dirs =
                 cajonera_core::picker::PickerDirsStore::new(paths.picker_dirs_file()).load();
-        } else if initial.is_none() {
+        } else {
+            usage = cajonera_core::usage::UsageLog::load(&paths.usage_file());
+        }
+        if picker.is_none() && initial.is_none() {
             match Journal::recover(paths.state_dir()) {
                 Ok(journal) => recovery = Some(journal),
                 Err(error) => {
@@ -381,6 +388,7 @@ fn load_prefetched(
         folder_views,
         recent_files,
         recent_actions,
+        usage,
         custom_actions,
         kdeconnect_available,
         picker: picker_start,

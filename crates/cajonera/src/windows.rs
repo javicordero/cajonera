@@ -1475,6 +1475,8 @@ fn shutdown(s: &mut AppState) {
         core.shutdown();
     }
     s.folder_views.finish();
+    crate::usage::leave_all(s);
+    s.usage.finish();
 }
 
 pub(crate) fn closed(s: &mut AppState, _: &mut Tx) {

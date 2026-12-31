@@ -66,6 +66,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::views::shell::preferences::settle_default_file_manager(state);
     changed |= crate::views::shell::preferences::settle_termfilechooser(state);
     changed |= crate::folder_views::poll(state);
+    changed |= crate::usage::poll(state);
     changed |= state.poll_backdrop();
     changed |= state.poll_verify_save();
     state.sync_window_transparency();
@@ -223,6 +224,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         folder_views,
         recent_files,
         recent_actions,
+        usage,
         custom_actions,
         kdeconnect_available,
         picker,
@@ -273,6 +275,7 @@ pub(crate) fn install(state: &mut AppState, launch: crate::startup::Launch) {
         crate::views::shell::home::show_disks_first(state, pane);
     }
     state.palette.recent = recent_actions;
+    state.usage.log = std::sync::Arc::new(usage);
     state.custom_actions.library = custom_actions;
     crate::views::shell::sidebar_sections::ensure_defaults_and_rebuild(state);
     state.shell.localize_sidebar();
@@ -656,6 +659,7 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 files.finish_stream();
             }
             crate::folder_sizes::remember(state, pane, stats);
+            crate::usage::listed(state, pane);
             if let Some((pending_generation, path)) = state.pending_recent.remove(&pane)
                 && pending_generation == generation
             {
@@ -1168,8 +1172,12 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             }
             true
         }
-        UiEvent::FilesMoved(moves) => crate::views::shell::tags::paths_moved(state, &moves),
+        UiEvent::FilesMoved(moves) => {
+            crate::usage::moved(state, &moves);
+            crate::views::shell::tags::paths_moved(state, &moves)
+        }
         UiEvent::FoldersMoved(moves) => {
+            crate::usage::moved(state, &moves);
             let views_changed = crate::folder_views::folders_moved(state, &moves);
             let tags_changed = crate::views::shell::tags::paths_moved(state, &moves);
             views_changed || tags_changed
