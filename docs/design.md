@@ -302,7 +302,7 @@ One centered column that scrolls under the pane's toolbar: the search field, the
 ```
 
 Sections (the dialog edits `config.toml`; features §10 is the single schema):
-- **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), New tabs open (Home / Current folder / Another folder), Recent files on Home (Clear), Terminal command (Auto-detect or an explicit command), Set as default file manager (button with confirmation).
+- **General:** Language (English / Español; English is the default and v1 does not follow the OS language), Restore session (Last session / Home), New tabs open (Home / Current folder / Another folder), Recent files on Home (Clear), Terminal command (Auto-detect or an explicit command), default file manager (its state with a button next to it, and a confirmation), and on Linux a switch for “Show in folder” from other programs. The buttons inside the sections are Soft: the only Primary is the one that closes the window.
 - **Appearance:** Theme (Dark / Light / System; Dark is the first-run default), Spacing and sizes (grid icons 16–128, default 48), Folder sizes (Off / On demand / Smart; Smart is the default), Show hidden files, Folders first.
 - **Views:** Default view (Details / List / Icons), Default sort (Name / Size / Type / Modified), Sort direction (Ascending / Descending).
 - **Search:** Include subfolders by default.
@@ -506,7 +506,8 @@ Rules:
 | `color.selection` | `#38315F` | Selected rows/cells (focused) |
 | `color.selection.inactive` | `#353A4E` | Selection in an unfocused pane/window |
 | `color.focus-ring` | `#CCB9FF` | Keyboard focus ring |
-| `color.danger` | `#FF878F` | Destructive actions, errors |
+| `color.danger` | `#FF878F` | Destructive text and icons, errors |
+| `color.danger.solid` | `#CF4058` | Fill of the button that confirms something irreversible; white text on it is 4.64:1 |
 | `color.danger.muted` | `#482632` | Error backgrounds |
 | `color.warning` | `#F1BE74` | Warnings |
 | `color.warning.muted` | `#423221` | Warning backgrounds |
@@ -548,7 +549,8 @@ Rules:
 | `color.selection` | `#E5DFFF` | Selected rows/cells (focused) |
 | `color.selection.inactive` | `#ECE9EA` | Selection when unfocused |
 | `color.focus-ring` | `#5E48C8` | Keyboard focus ring |
-| `color.danger` | `#B53249` | Destructive, errors |
+| `color.danger` | `#B53249` | Destructive text and icons, errors |
+| `color.danger.solid` | `#B53249` | Fill of the button that confirms something irreversible; white text on it is 5.97:1 |
 | `color.danger.muted` | `#FBE3E6` | Error backgrounds |
 | `color.warning` | `#885414` | Warnings |
 | `color.warning.muted` | `#F9EDD8` | Warning backgrounds |
@@ -897,15 +899,22 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 
 ## 5.13 Buttons and form controls
 
-**Buttons** (height 28, radius 4, padding 0 12, 13/18 500, gap 6, icon 16)
+**Buttons.** Every text button of a dialog, a panel or a page comes from `vendor/rune-settings` (`Look::toned`, `toned_icon` and `small`), so a tone looks the same everywhere. Height 32, radius 8, 13px text; inside rows, cards and the task panel, height 26, radius 6 and 12px text.
 
-| Variant | Default | Hover | Pressed | Focus | Disabled |
-|---|---|---|---|---|---|
-| Primary | `accent` bg, `text.on-accent` | `accent.hover` | `accent.active` | 2px ring | 40% opacity |
-| Secondary | `surface`, 1px `border`, `text.primary` | `surface.hover` | `surface.active` | 2px ring | `text.disabled` |
-| Ghost | transparent, `text.secondary` | `surface.hover` | `surface.active` | 2px ring | `text.disabled` |
-| Danger | `danger` bg, `text.on-accent` text | `danger` blended 8% toward white (dark) / 8% toward black (light) | `danger` blended 16% toward black | 2px ring | 40% opacity |
-| Link | transparent, `accent` text | underline | `accent.active` | 2px ring | `text.disabled` |
+| Tone | Look | Use |
+|---|---|---|
+| Primary | `accent` fill, `text.on-accent`, semibold | What the surface is for |
+| Soft | Tinted fill without a border, `text.primary` | Any other action |
+| Quiet | No fill until hovered, `text.secondary` | Cancel, Close and other ways out |
+| Destroy | `color.danger.solid` fill, white, semibold | The last confirmation of something irreversible |
+
+- One Primary at most on each surface, and always the last button of its row. None when the choices weigh the same, as in the conflict of several items.
+- Cancel and Close go first and are Quiet. They are Soft next to a Destroy button, because Enter presses them there, and when they are the only button.
+- Destroy never opens a question, it only answers one: `Delete as Administrator` is Soft, and the red button is in the dialog that follows. Moving to the Trash can be undone, so it is Primary.
+- What is on or off is a switch, never a button whose text changes between two sentences.
+- Actions that repeat on each row (edit, rename, move, delete) are 28x28 icon buttons with their name as tooltip and accessible label.
+- Options that exclude each other mark the chosen one with `accent` and leave the rest Soft; the main action keeps the only solid accent.
+- The label is a verb that says what happens. When both answers could be read as "cancel", the way out names what it keeps: `Keep Open` next to `Close and cancel`.
 
 **Checkbox / radio** 16x16 (radius 3 / circle), 1px `border.strong`; checked fills `accent` with `text.on-accent` check/dot; hover border `accent`; focus 2px ring; disabled 45%. Hit target is the whole 28px row.
 
@@ -923,7 +932,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 - Surface `surface.overlay`, radius 10, 1px `border`, shadow.2, padding 20.
 - Title `type.heading` (16/22 600) left, close button 28 right; optional icon 32 before the title.
 - Body `type.body`, 16px gap between groups; scrolls with the overlay scrollbar.
-- Footer: 56px, top border 1px `border.subtle`, buttons right with 8px gap; Enter triggers the primary action, Esc cancels.
+- Footer: 56px, top border 1px `border.subtle`, buttons right with 8px gap, the way out first and the main action last (§5.13); Enter triggers the primary action, Esc cancels.
 - Enter animation: opacity 0→1 + translateY 4→0, 240ms emphasized; exit 140ms. Reduced motion: instant.
 - Focus is trapped; on close it returns to the trigger.
 
@@ -932,7 +941,7 @@ Anatomy: segments 24px high, padding 0 6, radius 4, gap 2, chevron 12 `text.mute
 | Default | As above. |
 | Busy | Primary button shows a 16px spinner and is disabled; body controls disabled at 45%. |
 | Error | Inline banner `danger.muted` at the top of the body with danger icon and 13/18 text. |
-| Destructive | Primary button uses the danger variant; icon `warning` in the title row. |
+| Destructive | The last button is Destroy, next to a Soft way out; icon `warning` in the title row. |
 
 ## 5.15 Toast
 
@@ -992,7 +1001,7 @@ Status-bar button: activity icon 12 + count badge (16px pill, `accent.muted` bg,
   - Empty folder: "This folder is empty." / "Drop files here or paste to add them." + `Paste` when the clipboard has files.
   - No results: "No matches for “report”." + `Clear filters`.
   - Trash empty: "The Trash is empty."
-- Error state: warning icon 48 `danger`, headline "Can't open this folder", reason 13/18 `text.secondary` ("Permission denied"), path in mono 12/16 `text.muted`, actions `Retry` and `Open parent`.
+- Error state: warning icon 48 `danger`, headline "Can't open this folder", reason 13/18 `text.secondary` ("Permission denied"), path in mono 12/16 `text.muted`, actions `Open parent` (Soft) and `Retry` (Primary).
 - While entries stream in, expose loading progress to assistive technology without inserting a visible line or shifting rows. An empty loading pane can show skeleton rows.
 
 ## 5.19 Preview panel
@@ -1000,7 +1009,7 @@ Status-bar button: activity icon 12 + count badge (16px pill, `accent.muted` bg,
 - Width 320 (240–520), background `surface`, left border 1px `border.subtle`.
 - Header 36: file name 13/18 500 truncated, actions open/reveal/close (icon buttons 24).
 - Body padding 12: preview area (image fit, text mono 12 scrollable, metadata card for PDF/video/office), then metadata rows 24 (key 12 `text.secondary`, value 12 `text.primary` right, mono for size/date).
-- Footer: primary `Open` button 28 full width.
+- Footer: Soft `Open` button, full width. It is always on screen, so it does not take the accent.
 - States: image (checkerboard 8px for transparency using `skeleton.base`), loading skeleton, "Preview unavailable" with icon and reason, large-file notice with `Open` action, multi-selection summary ("3 items selected · 1.2 MiB").
 - Text previews read at most 1 MiB and display the first 64 KiB (or 2,000 lines, whichever comes first) with a truncation notice; images downscale to panel size; no autoplay.
 
@@ -1036,7 +1045,11 @@ Status-bar button: activity icon 12 + count badge (16px pill, `accent.muted` bg,
 
 ## 5.25 Conflict dialog
 
-560px wide. Title "An item named main.rs already exists." Two cards side by side (Source / Existing) with icon, name, size, modified; source card 1px accent border. Actions: `Replace`, `Skip`, `Keep both` (renames to `main (2).rs`), `Merge` (only when both are folders), `Cancel`; checkbox "Apply to all remaining items"; a `Compare` link. Rename conflicts show `Replace` / `Choose another name` / `Skip` instead. Destructive `Replace` uses danger.
+Title `An item named “main.rs” already exists`, then where each one comes from, with its date and size, and a badge with the newer one.
+
+- The answers are tiles in two columns, each with its name and one line that says what it does. In windows under 660px high the line moves to the tooltip, so the footer stays in view.
+- One conflict: `Skip`, `Keep Both`, `Rename`, `Rename Existing`, `Newer Only` and, between folders, `Merge`. Footer: checkbox `Apply to all remaining conflicts` at the left, `Cancel Job` (Quiet) and `Replace` (Primary).
+- Several conflicts: the list of items and the same answers for all of them. None is Primary. Footer: `Cancel Job` (Quiet) and `Review One by One` (Soft).
 
 ## 5.26 Archive bar, compression dialog and folder window
 
