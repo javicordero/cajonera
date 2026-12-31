@@ -642,6 +642,7 @@ Every per-entry error is recorded with: operation, source path, destination path
 | **Target inside source** | Path-prefix + canonical check | Job refused before starting | OK | OK |
 | **Invalid name** | Pre-validation | Inline error, nothing created | Edit name | Edit name |
 | **Trash unavailable** | Trash dir creation fails | Dialog before the operation | Delete permanently (then confirm), Cancel | Cancel |
+| **Disconnected drive or share** | Device/network disconnect verified against volume identity | Copy/move pauses (`Waiting for "…" to return…`) and resumes automatically once the same volume returns; queued operations on other volumes continue | Skip and finish (reports pending items with Retry), Cancel | Wait |
 | **Cancellation** | User action | Stops after the current item; partial file removed | View summary, Retry failed | — |
 
 Error surfacing: a toast for single-item errors, a summary dialog for jobs with any failure (`X completed, Y failed, Z skipped`) with an expandable list and **Retry failed items**.
@@ -685,7 +686,8 @@ System packages install `packaging/linux/org.cajonera.fileops.policy` under `/us
 - Cancel is cooperative: the dialog closes immediately, the job stops within one chunk, and the summary appears when it has stopped.
 - Queued jobs can be cancelled before they start.
 - **Verify after copy** (`operations.verify_after_copy`, toggleable in Settings → Files and directly in the Task Center): when enabled, each copied file is flushed (`sync_all`), re-read from disk, and checked against the source's SHA-256 digest before replacing or finalizing the destination. On any mismatch, the corrupt destination/temp file is removed, an error is reported, and a cross-device move never deletes the original source.
-- Pause/resume and copy resume are later.
+- **Wait for disconnected drive or share:** if a source or destination volume disconnects during a copy, move or duplicate, the job stops without failing item by item, shows `Waiting for "<device>" to return…` in the status bar and Task Center, and yields its queue turn so operations targeting other volumes continue. Before resuming, Cajonera checks that the returning volume has the same identity (serial/UUID/filesystem/share) rather than another drive at the same letter or mount point, re-checks source and destination state, restarts only the interrupted file from scratch via a temporary file, and never removes a move source without a verified copy. While waiting, the user can **Cancel**, choose **Skip and finish** (leaving a summary of pending items with **Retry failed items**), or close the window via the confirmation dialog.
+- Manual pause/resume is later.
 
 **Acceptance criteria**
 - Cancelling a 10 GB copy leaves no partial file with the destination name.
