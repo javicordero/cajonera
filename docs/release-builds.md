@@ -40,3 +40,28 @@ before merge. Check the cache and phase summaries for that job. Each warm job
 has a separate concurrency group and skips compilation on an exact cache hit.
 Automatic promotion downloads all four archives concurrently and checks
 their individual digests and file names before signing.
+
+## Merge coordination
+
+The additional main ruleset requires the `release/merge-window` commit
+status. The oldest ready release PR from a local release branch takes
+priority. Other PRs can run CI but must wait to merge. Closing, merging or
+returning that PR to draft releases the reservation. A stale release branch
+must be rebased on main. Each change of head starts a fresh package build.
+A draft, a fork or a PR targeting another base cannot reserve main.
+
+The coordinator runs trusted main code with permission to post commit
+statuses. It refreshes all open main PRs after relevant PR events and main
+pushes. If a GitHub event is missed, run **Coordinate releases** on main.
+The release workflow still verifies exact trees and package provenance.
+A tag without a matching build retains the full build fallback.
+
+## macOS cache
+
+The warm and package workflows share a per-target dependency key. It includes
+the compiler, SDK, flags, Cargo configuration, dependency graph, profiles
+and manifest build settings. Local versions and descriptive package metadata
+do not cause a miss. Cargo still builds and tests the actual checkout.
+A member manifest or Cargo configuration change triggers a cache check.
+Monday and Thursday maintenance restores active entries and rebuilds missing
+ones. GitHub may evict caches under storage pressure.
