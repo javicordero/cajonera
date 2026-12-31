@@ -10,6 +10,7 @@ dbg_macro = "deny"
 version = "0.13.0"
 edition = "2024"
 rust-version = "1.100"
+license = "MIT"
 
 [workspace.dependencies]
 # The UI framework: one git URL and one rev everywhere.

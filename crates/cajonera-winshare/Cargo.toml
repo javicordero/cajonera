@@ -3,6 +3,7 @@ name = "cajonera-winshare"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 description = "Isolated Windows shell bridges (Share UI, shell thumbnails) for Cajonera."
 
 [target.'cfg(windows)'.dependencies]
