@@ -399,34 +399,14 @@ pub fn path_to_file_uri(path: &Path) -> String {
     } else {
         raw.into_owned()
     };
-    let mut uri = String::with_capacity(normalized.len() + 16);
-    uri.push_str(match normalized.as_str() {
+    let scheme = match normalized.as_str() {
         // `\\server\share` names its own host.
         path if cfg!(windows) && path.starts_with("//") => "file:",
         path if path.starts_with('/') => "file://",
         _ => "file:///",
-    });
-    for byte in normalized.as_bytes() {
-        let b = *byte;
-        let unreserved =
-            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~' | b':');
-        if unreserved {
-            uri.push(b as char);
-        } else {
-            uri.push('%');
-            uri.push(hex_digit(b >> 4));
-            uri.push(hex_digit(b & 0x0f));
-        }
-    }
-    uri
-}
-
-fn hex_digit(n: u8) -> char {
-    match n {
-        0..=9 => (b'0' + n) as char,
-        10..=15 => (b'A' + (n - 10)) as char,
-        _ => '0',
-    }
+    };
+    let path = crate::path_format::percent_encode(normalized.as_bytes());
+    format!("{scheme}{path}")
 }
 
 #[cfg(windows)]

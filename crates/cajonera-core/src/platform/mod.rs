@@ -36,6 +36,12 @@ pub fn is_online_only(_: &Metadata) -> bool {
     false
 }
 
+/// Whether the user has a WSL distribution.
+#[cfg(not(windows))]
+pub fn has_wsl() -> bool {
+    false
+}
+
 /// `FILE_ATTRIBUTE_OFFLINE`, `_RECALL_ON_OPEN` or `_RECALL_ON_DATA_ACCESS`.
 #[cfg(any(windows, test))]
 fn recalls(attributes: u32) -> bool {

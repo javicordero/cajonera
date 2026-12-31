@@ -549,6 +549,7 @@ pub fn windows_locations(
                 }
                 _ => root,
             };
+            item.source = (!remote.is_empty()).then(|| PathBuf::from(&remote));
             item
         })
         .chain(unc.into_values().map(|remote| {
