@@ -315,7 +315,12 @@ pub fn toolbar(m: &ToolbarView, recursive: bool, room: Room, appearance: theme::
             .key("toolbar/reload"),
         )
         .child(el().w(metrics::CLUSTER_GAP));
-    let path = breadcrumbs::breadcrumbs(&m.path, room == Room::Minimal, appearance);
+    let path = breadcrumbs::breadcrumbs(
+        &m.path,
+        room == Room::Minimal,
+        m.split_active.then_some(m.pane_id),
+        appearance,
+    );
     let location = if m.path.editing.is_some() {
         path
     } else {

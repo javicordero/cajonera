@@ -201,6 +201,18 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
     {
         root = root.child(menu);
     }
+    for pane in m.panes.iter().filter(|pane| pane.active) {
+        let bar = &pane.toolbar;
+        let room = s.pane_room.get(&pane.id).copied().unwrap_or_default();
+        if let Some(menu) = crate::views::breadcrumbs::overflow_menu(
+            &bar.path,
+            room == toolbar::Room::Minimal,
+            bar.split_active.then_some(bar.pane_id),
+            appearance,
+        ) {
+            root = root.child(menu);
+        }
+    }
     if let Some(mode) = s.view_hover.mode() {
         root = root.child(toolbar::view_picker(s, mode, appearance));
     }
