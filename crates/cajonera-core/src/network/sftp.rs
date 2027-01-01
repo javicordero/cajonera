@@ -202,11 +202,23 @@ pub(super) fn fingerprints(listing: &str) -> Option<String> {
 }
 
 /// The first file in the `userknownhostsfile` value of `ssh -G`, which separates files with
-/// spaces but does not quote the spaces inside a path.
+/// spaces but does not quote the spaces inside a path. A file that exists settles it;
+/// otherwise the next file is taken to start at the next absolute path.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn first_known_hosts(files: &str) -> Option<std::path::PathBuf> {
-    let first = files.split_once(" /").map_or(files, |(first, _)| first);
-    first.starts_with('/').then(|| first.into())
+pub(super) fn first_known_hosts(
+    files: &str,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    if !files.starts_with('/') {
+        return None;
+    }
+    let first = files
+        .match_indices(' ')
+        .map(|(end, _)| &files[..end])
+        .chain([files])
+        .find(|path| exists(path.as_ref()))
+        .or_else(|| files.split(" /").next())?;
+    Some(first.into())
 }
 
 #[cfg(test)]
@@ -344,8 +356,16 @@ mod tests {
             ),
             ("none", None),
         ] {
-            assert_eq!(first_known_hosts(files).as_deref(), first.map(Path::new));
+            assert_eq!(
+                first_known_hosts(files, |_| false).as_deref(),
+                first.map(Path::new)
+            );
         }
+        let exists = |path: &Path| path == Path::new("/home/my user/known_hosts");
+        assert_eq!(
+            first_known_hosts("/home/my user/known_hosts more/hosts", exists).as_deref(),
+            Some(Path::new("/home/my user/known_hosts"))
+        );
     }
 
     #[test]

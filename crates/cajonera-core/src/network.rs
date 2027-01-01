@@ -857,7 +857,7 @@ mod platform {
         // Why the attempt was given up. Closing `stdin` makes `gio` cancel the mount.
         let mut refused = None;
         let mut unknown_host = false;
-        let mut default_user;
+        let mut default_user = String::new();
         let mut exit = None;
         loop {
             if cancel.load(Ordering::Relaxed) {
@@ -875,10 +875,10 @@ mod platform {
                     };
                     let answer = match prompt {
                         // Asked only if the address has no user: give the one SSH would use.
-                        GioPrompt::User => {
-                            default_user = host_key::setting(target, "user")?.unwrap_or_default();
-                            Ok(default_user.as_str())
-                        }
+                        GioPrompt::User => host_key::setting(target, "user").map(|user| {
+                            default_user = user.unwrap_or_default();
+                            default_user.as_str()
+                        }),
                         // A second request means that the first answer was wrong.
                         GioPrompt::Password => password.take().ok_or(NetworkError::AuthRequired),
                         // The server is not in `known_hosts`. GVfs cannot always read the
@@ -1039,7 +1039,7 @@ mod platform {
         pub(super) fn remember(target: &SftpTarget, key: &HostKey) -> Result<(), NetworkError> {
             let file = setting(target, "userknownhostsfile")?
                 .as_deref()
-                .and_then(first_known_hosts)
+                .and_then(|files| first_known_hosts(files, Path::is_file))
                 .ok_or_else(|| NetworkError::Io("SSH has no known_hosts file".to_owned()))?;
             append(&file, &key.lines)
                 .map_err(|e| NetworkError::Io(format!("could not save the server's key: {e}")))
