@@ -90,6 +90,10 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
         ],
     ),
     ("keymap", &["override"]),
+    (
+        "secret",
+        &["idle_timeout_minutes", "absolute_timeout_minutes"],
+    ),
     ("favorites", &["paths"]),
     (
         "home",
@@ -480,6 +484,27 @@ impl Navigation {
     }
 }
 
+/// `[secret]` Secret Folders session policy. Minutes are clamped to
+/// 1..=1440 (idle) and 1..=10080 (absolute) when read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecretConfig {
+    /// Lock an untouched decrypted pane after this many minutes.
+    pub idle_timeout_minutes: u32,
+    /// Lock a decrypted pane this many minutes after unlocking,
+    /// however active it stays.
+    pub absolute_timeout_minutes: u32,
+}
+
+impl Default for SecretConfig {
+    fn default() -> Self {
+        Self {
+            idle_timeout_minutes: 15,
+            absolute_timeout_minutes: 480,
+        }
+    }
+}
+
 /// `[keymap]`
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -516,6 +541,8 @@ pub struct Config {
     pub navigation: Navigation,
     pub operations: Operations,
     pub keymap: Keymap,
+    /// `[secret]` Secret Folders session timeouts.
+    pub secret: SecretConfig,
 }
 
 impl Config {
@@ -690,6 +717,26 @@ impl Config {
             navigation,
             "background_double_click",
             "navigation.background_double_click",
+            &mut issues,
+        );
+
+        let secret = section(document, "secret", &mut issues);
+        config.secret.idle_timeout_minutes = take_minutes(
+            secret,
+            "idle_timeout_minutes",
+            "secret.idle_timeout_minutes",
+            15,
+            1,
+            1440,
+            &mut issues,
+        );
+        config.secret.absolute_timeout_minutes = take_minutes(
+            secret,
+            "absolute_timeout_minutes",
+            "secret.absolute_timeout_minutes",
+            480,
+            1,
+            10080,
             &mut issues,
         );
 
@@ -943,6 +990,38 @@ fn take_icon_size(section: Option<&Table>, issues: &mut Vec<Issue>) -> u16 {
                 format!("expected an integer, found {}", describe(other)),
             ));
             DEFAULT_ICON_SIZE
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn take_minutes(
+    section: Option<&Table>,
+    key: &str,
+    path: &str,
+    default: u32,
+    min: u32,
+    max: u32,
+    issues: &mut Vec<Issue>,
+) -> u32 {
+    match section.and_then(|table| table.get(key)) {
+        None => default,
+        Some(Value::Integer(value)) => {
+            let clamped = (*value).clamp(i64::from(min), i64::from(max)) as u32;
+            if i64::from(clamped) != *value {
+                issues.push(Issue::warning(
+                    path,
+                    format!("{value} is outside {min}..={max}; using {clamped}"),
+                ));
+            }
+            clamped
+        }
+        Some(other) => {
+            issues.push(Issue::warning(
+                path,
+                format!("expected an integer, found {}", describe(other)),
+            ));
+            default
         }
     }
 }

@@ -272,6 +272,7 @@ fn load_prefetched(
         options.cache_dir = Some(paths.cache_dir().to_path_buf());
         options.global_index_cache = Some(paths.cache_dir().join("global-index.v2"));
         options.state_dir = Some(paths.state_dir().to_path_buf());
+        options.secret_key_path = cajonera_core::secret::default_key_path();
         let mut file = ConfigFile::load(paths.config_file());
         if picker.is_some() {
             file.set_read_only();

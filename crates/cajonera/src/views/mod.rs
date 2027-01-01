@@ -683,6 +683,11 @@ pub mod icons {
         r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M8 4.8v3.5l2.4 1.4" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#
     );
     icon!(
+        LOCK,
+        "lock",
+        r#"<rect x="3.5" y="7" width="9" height="6.5" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linecap="round"/><circle cx="8" cy="10.2" r="1" fill="currentColor"/>"#
+    );
+    icon!(
         BAN,
         "ban",
         r#"<circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.1" fill="none"/><path d="M4.4 11.6L11.6 4.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>"#

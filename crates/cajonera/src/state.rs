@@ -695,6 +695,24 @@ pub struct AppState {
     pub clipboard_revision: u64,
     /// Background workers and Cajonera-owned SMB connections.
     pub network_runtime: crate::views::shell::network_connect::NetworkConnectRuntime,
+    /// Locked Secret Folder panes showing their in-tab unlock screen.
+    pub secret_prompts: HashMap<PaneId, crate::views::shell::secret::SecretPrompt>,
+    /// Unlocked Secret Folder panes: activity clocks for auto-lock.
+    pub secret_activity: HashMap<PaneId, crate::views::shell::secret::SecretActivity>,
+    /// Cache paths awaited for a QuickLook preview, by pane.
+    pub pending_secret_preview: HashMap<PaneId, PathBuf>,
+    /// Settings → Security setup form fields (transient, never saved).
+    pub secret_setup_password: rune::TextEdit,
+    pub secret_setup_confirm: rune::TextEdit,
+    pub secret_setup_status: Option<(bool, String)>,
+    pub secret_setup_running: bool,
+    /// Staged first-time setup (intro → confirm → form); reset on open.
+    pub secret_setup_stage: crate::views::shell::secret::SecretSetupStage,
+    pub secret_setup_show_password: bool,
+    pub secret_setup_show_confirm: bool,
+    /// Settings → Security timeout draft fields (minutes, as text).
+    pub secret_idle_edit: rune::TextEdit,
+    pub secret_absolute_edit: rune::TextEdit,
     /// Reads the names of the folders of an open batch rename.
     pub batch_rename_names: Option<rune::task::Reply<cajonera_core::fsops::SiblingNames>>,
     /// Running operations by id, with the kind that labels progress.
@@ -857,6 +875,9 @@ impl AppState {
     /// Where opening `path` leads without leaving Cajonera: a folder, an archive that can be
     /// browsed, or a folder of the archive `pane` shows. `None` for everything else.
     pub fn place_of(&self, pane: PaneId, path: &Path, is_dir: bool) -> Option<Location> {
+        if let Some((root, inner)) = self.secret_of(pane, path) {
+            return is_dir.then(|| Location::in_secret(root, inner));
+        }
         if let Some((archive, inner)) = self.archived(pane, path) {
             return is_dir.then(|| Location::in_archive(archive, inner));
         }
@@ -883,6 +904,20 @@ impl AppState {
             }
             self.open_path(pane, place, true);
             return true;
+        }
+        if let Some((root, original)) = self.secret_of(pane, path) {
+            // Decrypt into the pane session's protected cache, then open
+            // through the normal external pipeline (core side).
+            self.touch_secret(pane);
+            self.send(Command::SecretOpenEntry {
+                pane,
+                root,
+                original,
+                preview: false,
+                app: None,
+                config_home: None,
+            });
+            return false;
         }
         match self.archived(pane, path) {
             // Only a file on disk can be chosen.
@@ -1382,6 +1417,9 @@ impl AppState {
             Location::Archive { archive, inner } => {
                 self.start_archive_listing(pane, archive, inner);
             }
+            Location::Secret { root, inner } => {
+                self.start_secret_listing(pane, root, inner);
+            }
             Location::Folder(path) => {
                 self.start_folder_listing(pane, path);
             }
@@ -1399,6 +1437,34 @@ impl AppState {
             generation,
         });
         // The entries only exist inside the archive: there is no folder to watch.
+        self.send(Command::WatchDir {
+            pane,
+            path: PathBuf::new(),
+        });
+        self.refresh_pane_content(pane);
+    }
+
+    fn start_secret_listing(&mut self, pane: PaneId, root: PathBuf, inner: PathBuf) {
+        self.deferred_network_panes.remove(&pane);
+        crate::usage::show(self, pane, None);
+        let synthetic = root.join(&inner);
+        let generation = self.begin_listing(pane, &synthetic);
+        if self.secret_prompts.contains_key(&pane) {
+            // Locked: the in-tab unlock screen replaces the listing;
+            // there is no folder to watch and nothing to list yet.
+            self.send(Command::WatchDir {
+                pane,
+                path: PathBuf::new(),
+            });
+            self.refresh_pane_content(pane);
+            return;
+        }
+        self.send(Command::ListSecret {
+            pane,
+            root,
+            inner,
+            generation,
+        });
         self.send(Command::WatchDir {
             pane,
             path: PathBuf::new(),
@@ -1513,6 +1579,9 @@ impl AppState {
             (target, _) => target,
         }
         .normalized();
+        if target.is_secret() {
+            self.touch_secret(pane);
+        }
         self.cancel_results();
         self.ensure_history(pane);
         if record {
@@ -2017,6 +2086,7 @@ impl AppState {
             Location::Archive { archive, inner } => {
                 archive_segments(archive, inner, self.home.as_deref())
             }
+            Location::Secret { root, inner } => secret_segments(root, inner, self.home.as_deref()),
         };
         for seg in &mut crumb_segments {
             if let Some(label) = self.network_label_for(Path::new(&seg.path)) {
@@ -2220,8 +2290,19 @@ impl AppState {
             self.clear_search();
             return;
         }
-        // The home page has no folder to search in.
-        let Some(root) = self.active_folder().map(Path::to_path_buf) else {
+        // The home page has no folder to search in. Inside a decrypted
+        // Secret Folder the search runs over original names in the
+        // vault (synthetic root), never over ciphertext on disk.
+        let secret_root = self.active_secret().map(|(root, _)| root.to_path_buf());
+        let Some(root) = secret_root
+            .as_ref()
+            .map(|root| {
+                self.active_secret()
+                    .map(|(_, inner)| root.join(inner))
+                    .unwrap_or_else(|| root.clone())
+            })
+            .or_else(|| self.active_folder().map(Path::to_path_buf))
+        else {
             return;
         };
         self.next_search = self.next_search.saturating_add(1);
@@ -2234,17 +2315,27 @@ impl AppState {
                 view.toolbar.search.query = rune::TextEdit::new(text.clone());
             }
         }
-        self.send(Command::Search {
-            id,
-            root,
-            query: SearchQuery {
-                text,
-                smart_case: true,
-                respect_gitignore: false,
-                max_results: 10_000,
-            },
-            generation,
-        });
+        if let (Some(vault_root), Some(pane)) = (secret_root, self.active_pane_id()) {
+            self.send(Command::SecretSearch {
+                id,
+                pane,
+                root: vault_root,
+                query: text,
+                generation,
+            });
+        } else {
+            self.send(Command::Search {
+                id,
+                root,
+                query: SearchQuery {
+                    text,
+                    smart_case: true,
+                    respect_gitignore: false,
+                    max_results: 10_000,
+                },
+                generation,
+            });
+        }
     }
 
     /// Append one search batch, bounded, and rebuild categorized rows.
@@ -2370,7 +2461,19 @@ impl AppState {
             // instead of carrying the query into the new folder.
             self.clear_search();
             if let Some(pane) = self.active_pane_id() {
-                self.open_path(pane, hit.path, true);
+                let secret_target = self
+                    .pane(pane)
+                    .and_then(|p| p.nav.current.secret())
+                    .and_then(|(root, _)| {
+                        hit.path
+                            .strip_prefix(root)
+                            .ok()
+                            .map(|rel| Location::in_secret(root, rel))
+                    });
+                match secret_target {
+                    Some(target) => self.open_path(pane, target, true),
+                    None => self.open_path(pane, hit.path, true),
+                }
             }
         } else if let Some(pane) = self.active_pane_id() {
             if self.place_of(pane, &hit.path, false).is_some() {
@@ -3275,6 +3378,64 @@ impl AppState {
         refuse
     }
 
+    /// The Secret Folder the active pane shows, if any (vault root and
+    /// original relative directory).
+    pub fn active_secret(&self) -> Option<(&Path, &Path)> {
+        if self.trash.open || self.bookmarks.active || self.tags.active_tag.is_some() {
+            return None;
+        }
+        self.pane(self.active_pane_id()?)?.nav.current.secret()
+    }
+
+    /// Whether `pane` shows a decrypted Secret Folder.
+    pub fn pane_is_secret(&self, pane: PaneId) -> bool {
+        self.pane(pane).is_some_and(|p| p.nav.current.is_secret())
+    }
+
+    /// The vault root and original relative path of the entry at
+    /// `path` when `pane` browses a Secret Folder (entries are direct
+    /// children, so the file name completes the original path).
+    pub(crate) fn secret_of(&self, pane: PaneId, path: &Path) -> Option<(PathBuf, PathBuf)> {
+        let (root, _) = self.pane(pane)?.nav.current.secret()?;
+        // Entry and search-hit paths are synthetic: root joined with
+        // the original relative path. Stripping the root recovers it
+        // at any depth.
+        let rel = path.strip_prefix(root).ok()?;
+        Some((root.to_path_buf(), rel.to_path_buf()))
+    }
+
+    pub fn refuse_in_secret(&mut self) -> bool {
+        let refuse = self.active_secret().is_some();
+        if refuse {
+            self.push_toast(ToastLevel::Info, t("secret.read_only"));
+        }
+        refuse
+    }
+
+    /// Panes currently browsing the Secret Folder at `root` (any depth).
+    pub(crate) fn panes_with_secret_root(&self, root: &Path) -> Vec<PaneId> {
+        self.workspace
+            .groups()
+            .iter()
+            .flat_map(|group| group.tabs.iter())
+            .filter(|tab| {
+                tab.pane
+                    .nav
+                    .current
+                    .secret()
+                    .is_some_and(|(r, _)| r == root)
+            })
+            .map(|tab| tab.pane.id)
+            .collect()
+    }
+
+    /// Record user activity for a pane's Secret Folder session.
+    pub(crate) fn touch_secret(&mut self, pane: PaneId) {
+        if let Some(activity) = self.secret_activity.get_mut(&pane) {
+            activity.last_activity = Instant::now();
+        }
+    }
+
     /// Navigate the active pane to an explicit [`Location`] (folder, home, or archive).
     pub fn open_active_location(&mut self, location: Location) {
         crate::views::shell::tags::exit(self);
@@ -4168,6 +4329,9 @@ impl AppState {
         self.histories.remove(&pane);
         self.pane_generations.remove(&pane);
         self.pending_recent.remove(&pane);
+        self.secret_prompts.remove(&pane);
+        self.secret_activity.remove(&pane);
+        self.pending_secret_preview.remove(&pane);
         self.deferred_network_panes.remove(&pane);
         self.dirty_panes.remove(&pane);
         self.files.remove(&pane);
@@ -4257,6 +4421,17 @@ impl AppState {
             .is_none()
         {
             self.workspace.open_tab(&path, view);
+        }
+        // Duplicating a decrypted tab never copies its session: the new
+        // tab starts locked at its unlock screen.
+        if let Some((root, _)) = path.secret()
+            && let Some(pane) = self.active_pane_id()
+            && !self.secret_activity.contains_key(&pane)
+        {
+            self.secret_prompts.insert(
+                pane,
+                crate::views::shell::secret::SecretPrompt::new(root.to_path_buf()),
+            );
         }
         if let Some(active) = self.active_pane_id() {
             for (pane_id, files) in &mut self.files {
@@ -4677,6 +4852,23 @@ impl FilesHost for AppState {
         };
         if entry.kind != cajonera_core::EntryKind::File || self.active_archive().is_some() {
             return false;
+        }
+        if let Some(pane) = self.active_pane_id()
+            && let Some((root, original)) = self.secret_of(pane, &entry.path())
+        {
+            // Decrypt into the protected cache first; the preview opens
+            // when SecretEntryReady arrives (see poll).
+            self.touch_secret(pane);
+            self.pending_secret_preview.insert(pane, original.clone());
+            self.send(Command::SecretOpenEntry {
+                pane,
+                root,
+                original,
+                preview: true,
+                app: None,
+                config_home: None,
+            });
+            return true;
         }
         self.quick_preview = Some(entry.path());
         self.preview_zoom = Default::default();
@@ -5104,6 +5296,42 @@ fn archive_segments(archive: &Path, inner: &Path, home: Option<&Path>) -> Vec<Se
             ),
             path,
             location: Some(Location::in_archive(archive, part)),
+            current: part == inner,
+            home: false,
+        }
+    }));
+    out
+}
+
+fn secret_segments(root: &Path, inner: &Path, home: Option<&Path>) -> Vec<Segment> {
+    let mut out = root
+        .parent()
+        .map(|parent| segments(parent, home))
+        .unwrap_or_default();
+    for segment in &mut out {
+        segment.current = false;
+    }
+    let mut parts: Vec<&Path> = inner.ancestors().collect();
+    parts.reverse();
+    out.extend(parts.into_iter().map(|part| {
+        let label = if part.as_os_str().is_empty() {
+            root.file_name()
+        } else {
+            part.file_name()
+        };
+        let path = if part.as_os_str().is_empty() {
+            root.display().to_string()
+        } else {
+            root.join(part).display().to_string()
+        };
+        Segment {
+            id: path.clone(),
+            label: label.map_or_else(
+                || path.clone(),
+                |label| label.to_string_lossy().into_owned(),
+            ),
+            path,
+            location: Some(Location::in_secret(root, part)),
             current: part == inner,
             home: false,
         }

@@ -177,6 +177,58 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     use cajonera_core::config::ShortcutAction as SA;
     let sc = |action: SA| s.shortcut_label(action);
     if selection == 0 {
+        if s.active_secret().is_some() {
+            return MenuView {
+                title: None,
+                items: vec![
+                    menu_entry(
+                        "secret-lock",
+                        t("secret.lock"),
+                        None,
+                        true,
+                        false,
+                        false,
+                        MenuCmd::SecretLock,
+                    ),
+                    MenuItemView::separator(),
+                    menu_entry(
+                        "refresh",
+                        t("nav.reload"),
+                        Some(&sc(SA::Reload)),
+                        true,
+                        false,
+                        false,
+                        MenuCmd::Refresh,
+                    ),
+                    menu_entry(
+                        "hidden",
+                        if s.show_hidden {
+                            t("view.hide_hidden")
+                        } else {
+                            t("view.show_hidden")
+                        },
+                        Some(&sc(SA::ToggleHidden)),
+                        true,
+                        s.show_hidden,
+                        false,
+                        MenuCmd::ToggleHidden,
+                    ),
+                    menu_entry(
+                        "select-all",
+                        t("ops.select_all"),
+                        Some(if cfg!(target_os = "macos") {
+                            "⌘+A"
+                        } else {
+                            "Ctrl+A"
+                        }),
+                        entries > 0,
+                        false,
+                        false,
+                        MenuCmd::SelectAll,
+                    ),
+                ],
+            };
+        }
         if s.active_archive().is_some() {
             return MenuView {
                 title: None,
@@ -348,6 +400,49 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     }
     let single = selection == 1;
     let cursor = cursor_path(s);
+    if s.active_secret().is_some() {
+        let mut items = vec![
+            menu_entry(
+                "open",
+                t("ops.open"),
+                Some("Enter"),
+                selection > 0,
+                false,
+                false,
+                MenuCmd::Open,
+            ),
+            menu_entry(
+                "secret-lock",
+                t("secret.lock"),
+                None,
+                true,
+                false,
+                false,
+                MenuCmd::SecretLock,
+            ),
+        ];
+        // Open With for single files (never directories): the chooser
+        // machinery is the normal one; launching decrypts to the
+        // protected cache first (see `launch_with_app`).
+        let secret_file = single
+            && cursor_path(s)
+                .is_some_and(|path| s.entry_kind(&path) == Some(cajonera_core::EntryKind::File));
+        if secret_file {
+            items.insert(
+                1,
+                menu_entry(
+                    "open-with",
+                    t("ops.open_with"),
+                    None,
+                    true,
+                    false,
+                    false,
+                    MenuCmd::OpenWith,
+                ),
+            );
+        }
+        return MenuView { title: None, items };
+    }
     if s.active_archive().is_some() {
         return MenuView {
             title: None,
@@ -396,6 +491,12 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
     }
     let cursor_kind = cursor.as_ref().and_then(|path| s.entry_kind(path));
     let cursor_dir = cursor_kind.is_some_and(cajonera_core::EntryKind::is_dir);
+    // Presentation-only classification; actions re-confirm in the DB.
+    let secret_class = if single && cursor_dir && !s.is_picker() {
+        cursor.as_deref().map(cajonera_core::secret::classify_dir)
+    } else {
+        None
+    };
     let cursor_file = matches!(cursor_kind, Some(cajonera_core::EntryKind::File));
     let cursor_icon_key = cursor
         .as_ref()
@@ -492,6 +593,43 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
         MenuItemView::separator(),
         MenuItemView::new("compress-to", t("archive.compress_to")).action(MenuCmd::CompressMenu),
     ];
+    if secret_class == Some(cajonera_core::secret::SecretClass::SecretLocked) {
+        // After Open / Open in New Tab (indexes 0-1), before the separator.
+        items.splice(
+            2..2,
+            [
+                menu_entry(
+                    "secret-open-now",
+                    t("secret.open_now"),
+                    None,
+                    true,
+                    false,
+                    false,
+                    MenuCmd::SecretOpenNow,
+                ),
+                menu_entry(
+                    "secret-decrypt",
+                    t("secret.decrypt"),
+                    None,
+                    true,
+                    false,
+                    false,
+                    MenuCmd::SecretDecrypt,
+                ),
+            ],
+        );
+    }
+    if single && cursor_dir && secret_class == Some(cajonera_core::secret::SecretClass::Normal) {
+        items.push(menu_entry(
+            "secret-encrypt",
+            t("secret.encrypt"),
+            None,
+            true,
+            false,
+            false,
+            MenuCmd::SecretEncrypt,
+        ));
+    }
     if single
         && cursor_file
         && cursor
@@ -863,7 +1001,7 @@ pub(super) fn run_menu_cmd_on(
     arg: Option<&str>,
     tx: &mut Tx,
 ) {
-    if target.is_none() && needs_disk(cmd) && s.refuse_in_archive() {
+    if target.is_none() && needs_disk(cmd) && (s.refuse_in_archive() || s.refuse_in_secret()) {
         return;
     }
     match cmd {
@@ -929,6 +1067,65 @@ pub(super) fn run_menu_cmd_on(
                 if let Some(place) = s.place_of(pane, &path, is_dir) {
                     open_in_new_tab(s, place);
                 }
+            }
+        }
+        MenuCmd::SecretEncrypt | MenuCmd::SecretDecrypt => {
+            let Some(path) = target
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| cursor_path(s))
+            else {
+                return;
+            };
+            if !super::secret::is_set_up() {
+                super::preferences::open_at(s, true, super::preferences::SettingsTab::Security);
+                s.push_toast(cajonera_core::ToastLevel::Info, t("secret.setup_required"));
+                return;
+            }
+            let kind = if cmd == MenuCmd::SecretEncrypt {
+                super::secret::SecretOpKind::Encrypt
+            } else {
+                super::secret::SecretOpKind::Decrypt
+            };
+            s.shell.overlays.secret_op = Some(super::secret::SecretOpDialog {
+                kind,
+                path,
+                password: super::network_connect::secure_text_edit(),
+                error: None,
+                show_password: false,
+            });
+            tx.focus_when_shown("secret-op/password", true);
+        }
+        MenuCmd::SecretOpenNow => {
+            let Some(path) = target
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| cursor_path(s))
+            else {
+                return;
+            };
+            if !super::secret::is_set_up() {
+                super::preferences::open_at(s, true, super::preferences::SettingsTab::Security);
+                s.push_toast(cajonera_core::ToastLevel::Info, t("secret.setup_required"));
+                return;
+            }
+            // Same window, new tab; the current tab is left unchanged.
+            open_in_new_tab(s, cajonera_core::nav::Location::in_secret(path.clone(), ""));
+            if let Some(pane) = s.active_pane_id() {
+                s.secret_prompts
+                    .insert(pane, super::secret::SecretPrompt::new(path));
+                tx.focus_when_shown(format!("secret-unlock/password-{}", pane.0), true);
+            }
+        }
+        MenuCmd::SecretLock => {
+            let pane = arg
+                .and_then(|arg| arg.parse::<u32>().ok())
+                .and_then(|number| {
+                    s.workspace
+                        .find_tab(cajonera_core::TabId(number))
+                        .map(|(_, _, tab)| tab.pane.id)
+                })
+                .or_else(|| s.active_pane_id());
+            if let Some(pane) = pane {
+                s.send(Command::SecretLock { pane });
             }
         }
         MenuCmd::Copy => {
@@ -1157,11 +1354,21 @@ pub(super) fn run_menu_cmd_on(
         }
         MenuCmd::OpenWith => {
             if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
+                // Windows has no candidate list of its own here: route
+                // Secret Folder files straight to the cache launch.
+                #[cfg(windows)]
+                if super::secret::try_secret_open_with(s, &path, String::new(), false) {
+                    return;
+                }
                 start_open_with(s, path, false);
             }
         }
         MenuCmd::SetDefaultApp => {
             if let Some(path) = target.map(Path::to_path_buf).or_else(|| cursor_path(s)) {
+                #[cfg(windows)]
+                if super::secret::try_secret_open_with(s, &path, String::new(), true) {
+                    return;
+                }
                 start_open_with(s, path, true);
             }
         }
@@ -1499,7 +1706,10 @@ fn start_open_with(s: &mut AppState, path: PathBuf, set_default: bool) {
 }
 
 #[cfg(windows)]
-fn launch_with_app(s: &mut AppState, path: PathBuf, _id: String, set_default: bool) {
+fn launch_with_app(s: &mut AppState, path: PathBuf, id: String, set_default: bool) {
+    if super::secret::try_secret_open_with(s, &path, id, set_default) {
+        return;
+    }
     start_open_with(s, path, set_default);
 }
 
@@ -1567,6 +1777,11 @@ fn mime_of(s: &AppState, path: &Path) -> String {
 /// recording it as the default for its MIME type first (core `mimeapps`).
 #[cfg(unix)]
 fn launch_with_app(s: &mut AppState, path: PathBuf, desktop_id: String, set_default: bool) {
+    // Secret Folder files launch their chosen application on the
+    // verified cache copy, never on the encrypted source path.
+    if super::secret::try_secret_open_with(s, &path, desktop_id.clone(), set_default) {
+        return;
+    }
     let mime = mime_of(s, &path);
     let config_home = s
         .paths

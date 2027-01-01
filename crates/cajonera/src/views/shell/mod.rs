@@ -93,6 +93,14 @@ pub enum MenuCmd {
     Open,
     /// Open the cursor folder in a new tab.
     OpenTab,
+    /// Encrypt the cursor folder in place as a Secret Folder.
+    SecretEncrypt,
+    /// Open the cursor Secret Folder unlocked in a new tab.
+    SecretOpenNow,
+    /// Permanently decrypt the cursor Secret Folder.
+    SecretDecrypt,
+    /// Lock the target pane's Secret Folder session («arg» may carry a tab id).
+    SecretLock,
     /// Copy the selection into the clipboard.
     Copy,
     CopyPath,
@@ -675,6 +683,8 @@ pub struct OverlayView {
     pub op_error_summary: Option<OpErrorSummary>,
     /// Connect to Server (SMB) modal dialog, if open.
     pub network_connect: Option<network_connect::NetworkConnectDialog>,
+    /// Secret Folder encrypt/decrypt passphrase dialog, if open.
+    pub secret_op: Option<secret::SecretOpDialog>,
     /// Custom archive compression modal dialog, if open.
     pub compress_dialog: Option<archive::CompressDialog>,
     /// Full properties dialog, if open.
@@ -1005,6 +1015,7 @@ pub mod preferences;
 pub(crate) mod properties;
 pub(crate) mod quick_open;
 mod rich_preview;
+pub(crate) mod secret;
 pub(crate) mod sidebar_properties;
 pub(crate) mod sidebar_sections;
 mod submenu;
@@ -3909,6 +3920,392 @@ mod tests {
                 assert!(!menu_keys(menu).contains(&"open"), "{prefix}");
                 assert!(menu_keys(menu).contains(&"new-folder"), "{prefix}");
             }
+        });
+    }
+
+    #[test]
+    fn folder_menu_offers_encrypt_for_normal_and_open_now_for_locked() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            let plain = root.join("secret-menu-normal/plain");
+            let _ = std::fs::remove_dir_all(root.join("secret-menu-normal"));
+            std::fs::create_dir_all(&plain).unwrap();
+            std::fs::write(plain.join("readme.txt"), b"x").unwrap();
+            let mut dir_entry = entry(2, plain.clone());
+            dir_entry.kind = cajonera_core::EntryKind::Dir;
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .change_directory(root.clone(), vec![dir_entry]);
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .select_only(&plain);
+            let menu = super::keys::context_menu_model(&state);
+            let keys = menu_keys(&menu);
+            assert!(keys.contains(&"secret-encrypt"), "{keys:?}");
+            assert!(!keys.contains(&"secret-open-now"), "{keys:?}");
+            assert!(!keys.contains(&"secret-decrypt"), "{keys:?}");
+
+            // A locked vault: hashed child names only.
+            let vault = root.join("secret-menu-locked/vault");
+            let _ = std::fs::remove_dir_all(root.join("secret-menu-locked"));
+            std::fs::create_dir_all(&vault).unwrap();
+            std::fs::write(vault.join("0123456789abcdef.cajonera"), b"XYRIS01\x01rest").unwrap();
+            let mut dir_entry = entry(3, vault.clone());
+            dir_entry.kind = cajonera_core::EntryKind::Dir;
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .change_directory(root.clone(), vec![dir_entry]);
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .select_only(&vault);
+            let menu = super::keys::context_menu_model(&state);
+            let keys = menu_keys(&menu);
+            assert!(keys.contains(&"secret-open-now"), "{keys:?}");
+            assert!(keys.contains(&"secret-decrypt"), "{keys:?}");
+            assert!(!keys.contains(&"secret-encrypt"), "{keys:?}");
+        });
+    }
+
+    #[test]
+    fn open_now_without_setup_redirects_to_security_settings() {
+        if super::secret::is_set_up() {
+            return;
+        }
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            let vault = root.join("secret-menu-locked/vault");
+            let mut dir_entry = entry(3, vault.clone());
+            dir_entry.kind = cajonera_core::EntryKind::Dir;
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .change_directory(root.clone(), vec![dir_entry]);
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .select_only(&vault);
+            let mut rt = runtime_with(state);
+            rt.update(|s, tx| {
+                super::keys::run_menu_cmd_on(s, MenuCmd::SecretOpenNow, None, None, tx);
+            });
+            assert!(matches!(
+                rt.state.shell.overlays.preferences,
+                Some(super::preferences::Panel::Settings {
+                    tab: super::preferences::SettingsTab::Security,
+                    ..
+                })
+            ));
+            assert!(rt.state.secret_prompts.is_empty());
+        });
+    }
+
+    #[test]
+    fn secret_setup_stages_transition_and_cancel_generates_nothing() {
+        if super::secret::is_set_up() {
+            return;
+        }
+        let (mut state, _, _) = state_with_files();
+        assert_eq!(
+            state.secret_setup_stage,
+            super::secret::SecretSetupStage::Intro
+        );
+        super::secret::begin_setup(&mut state);
+        assert_eq!(
+            state.secret_setup_stage,
+            super::secret::SecretSetupStage::Confirm
+        );
+        super::secret::cancel_setup(&mut state);
+        assert_eq!(
+            state.secret_setup_stage,
+            super::secret::SecretSetupStage::Intro
+        );
+        assert!(!super::secret::is_set_up(), "cancel must not generate keys");
+
+        super::secret::begin_setup(&mut state);
+        super::secret::confirm_setup(&mut state);
+        assert_eq!(
+            state.secret_setup_stage,
+            super::secret::SecretSetupStage::Form
+        );
+        assert!(state.secret_setup_password.text.is_empty());
+        super::secret::cancel_setup(&mut state);
+        assert_eq!(
+            state.secret_setup_stage,
+            super::secret::SecretSetupStage::Intro
+        );
+        assert!(!super::secret::is_set_up());
+
+        // Reopening Settings restarts at the introduction.
+        super::secret::begin_setup(&mut state);
+        super::secret::confirm_setup(&mut state);
+        super::preferences::open_at(&mut state, true, super::preferences::SettingsTab::Security);
+        assert_eq!(
+            state.secret_setup_stage,
+            super::secret::SecretSetupStage::Intro
+        );
+    }
+
+    #[test]
+    fn security_settings_render_each_setup_stage() {
+        if super::secret::is_set_up() {
+            return;
+        }
+        on_big_stack(|| {
+            for stage in [
+                super::secret::SecretSetupStage::Intro,
+                super::secret::SecretSetupStage::Confirm,
+                super::secret::SecretSetupStage::Form,
+            ] {
+                let (mut state, _, _) = state_with_files();
+                state.secret_setup_stage = stage;
+                state.shell.overlays.preferences = Some(super::preferences::Panel::Settings {
+                    config: Box::new(cajonera_core::config::Config::default()),
+                    tab: super::preferences::SettingsTab::Security,
+                });
+                let rt = runtime_with(state);
+                let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+                let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+                match stage {
+                    super::secret::SecretSetupStage::Intro => {
+                        assert!(
+                            texts
+                                .iter()
+                                .any(|t| t == &crate::i18n::t("secret.intro.set_up")),
+                            "intro action missing: {texts:?}"
+                        );
+                        assert!(
+                            texts
+                                .iter()
+                                .any(|t| t == &crate::i18n::t("secret.intro.description"))
+                        );
+                        assert!(
+                            !keys.iter().any(|k| k == "settings-secret/password"),
+                            "intro must not show passphrase fields"
+                        );
+                    }
+                    super::secret::SecretSetupStage::Confirm => {
+                        assert!(
+                            texts
+                                .iter()
+                                .any(|t| t == &crate::i18n::t("secret.confirm.continue")),
+                            "confirm action missing: {texts:?}"
+                        );
+                        assert!(
+                            !keys.iter().any(|k| k == "settings-secret/password"),
+                            "confirm must not show passphrase fields"
+                        );
+                    }
+                    super::secret::SecretSetupStage::Form => {
+                        assert!(
+                            keys.iter().any(|k| k == "settings-secret/password"),
+                            "form must show the passphrase field: {keys:?}"
+                        );
+                        assert!(
+                            keys.iter().any(|k| k == "settings-secret/confirm"),
+                            "form must show the confirm field: {keys:?}"
+                        );
+                        assert!(
+                            texts
+                                .iter()
+                                .any(|t| t == &crate::i18n::t("secret.setup.password")),
+                            "passphrase label missing: {texts:?}"
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn secret_op_dialog_is_centered_and_bounded_at_any_window_size() {
+        on_big_stack(|| {
+            for (width, height) in [(1180.0, 760.0), (800.0, 600.0)] {
+                let (mut state, _, root) = state_with_files();
+                state.shell.overlays.secret_op = Some(super::secret::SecretOpDialog {
+                    kind: super::secret::SecretOpKind::Encrypt,
+                    path: root.join("a-very-long-folder-name-that-must-wrap-inside-the-card"),
+                    password: super::network_connect::secure_text_edit(),
+                    error: None,
+                    show_password: false,
+                });
+                let mut rt = Runtime::new(state, app_view, (width, height), Env::new(true, 1.0));
+                let _ = rt.frame(0.0);
+                let card = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("overlay/secret-op/card"))
+                    .map(|e| e.target)
+                    .expect("secret op card rendered");
+                let [x, y, w, h] = card;
+                assert!(w <= 381.0, "card too wide: {w} at {width}x{height}");
+                assert!(
+                    x >= 0.0 && x + w <= width + 1.0,
+                    "card outside window: {card:?}"
+                );
+                assert!(
+                    y >= 0.0 && y + h <= height + 1.0,
+                    "card outside window: {card:?}"
+                );
+                let center_x = x + w / 2.0;
+                assert!(
+                    (center_x - width / 2.0).abs() <= 2.0,
+                    "card not centered: center {center_x} vs window {width} ({card:?})"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn secret_op_dialog_explains_private_key_passphrase() {
+        on_big_stack(|| {
+            for (kind, description_key, support_key) in [
+                (
+                    super::secret::SecretOpKind::Encrypt,
+                    "secret.op.encrypt_description",
+                    "secret.op.encrypt_support",
+                ),
+                (
+                    super::secret::SecretOpKind::Decrypt,
+                    "secret.op.decrypt_description",
+                    "secret.op.decrypt_support",
+                ),
+            ] {
+                let (mut state, _, root) = state_with_files();
+                state.shell.overlays.secret_op = Some(super::secret::SecretOpDialog {
+                    kind,
+                    path: root.join("vault"),
+                    password: super::network_connect::secure_text_edit(),
+                    error: None,
+                    show_password: false,
+                });
+                let rt = runtime_with(state);
+                let texts: Vec<String> = rt
+                    .elements()
+                    .iter()
+                    .filter_map(|e| e.text.clone())
+                    .collect();
+                let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+                assert!(
+                    texts.iter().any(|t| t == &crate::i18n::t(description_key)),
+                    "description missing for {kind:?}: {texts:?}"
+                );
+                assert!(
+                    texts.iter().any(|t| t == &crate::i18n::t(support_key)),
+                    "supporting text missing for {kind:?}: {texts:?}"
+                );
+                assert!(
+                    texts
+                        .iter()
+                        .any(|t| t == &crate::i18n::t("secret.op.passphrase_label")),
+                    "visible passphrase label missing for {kind:?}: {texts:?}"
+                );
+                assert!(
+                    keys.iter().any(|k| k == "secret-op/toggle-password"),
+                    "show/hide toggle missing for {kind:?}: {keys:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn secret_pane_menu_offers_open_with_for_files_only_and_routes_choice() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            let vault = root.join("vault");
+            state.open_path(
+                pane,
+                cajonera_core::nav::Location::in_secret(vault.clone(), ""),
+                true,
+            );
+            assert!(state.active_secret().is_some());
+
+            // A file inside the vault: Open With appears.
+            let file_path = vault.join("notes.txt");
+            let mut file_entry = entry(5, file_path.clone());
+            file_entry.kind = cajonera_core::EntryKind::File;
+            file_entry.mime = Some(cajonera_core::MimeInfo {
+                mime: "text/plain".into(),
+                source: cajonera_core::MimeSource::Extension,
+            });
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .change_directory(vault.clone(), vec![file_entry]);
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .select_only(&file_path);
+            let menu = super::keys::context_menu_model(&state);
+            assert!(
+                menu_keys(&menu).contains(&"open-with"),
+                "{:?}",
+                menu_keys(&menu)
+            );
+
+            // The choice routes to the secret cache command with the
+            // entry's MIME and the config home from Paths.
+            let cfg = root.join("cfg");
+            state.paths = Some(cajonera_core::config::Paths::with_roots(
+                cfg.join("config"),
+                cfg.join("state"),
+                cfg.join("cache"),
+            ));
+            assert!(super::secret::try_secret_open_with(
+                &mut state,
+                &file_path,
+                "fake-reader.desktop".to_string(),
+                true,
+            ));
+            // A normal folder path is not intercepted.
+            assert!(!super::secret::try_secret_open_with(
+                &mut state,
+                &root.join("normal.txt"),
+                "fake-reader.desktop".to_string(),
+                false,
+            ));
+
+            // A directory inside the vault: no Open With.
+            let dir_path = vault.join("sub");
+            let mut dir_entry = entry(6, dir_path.clone());
+            dir_entry.kind = cajonera_core::EntryKind::Dir;
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .change_directory(vault.clone(), vec![dir_entry]);
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .select_only(&dir_path);
+            let menu = super::keys::context_menu_model(&state);
+            assert!(
+                !menu_keys(&menu).contains(&"open-with"),
+                "{:?}",
+                menu_keys(&menu)
+            );
         });
     }
 

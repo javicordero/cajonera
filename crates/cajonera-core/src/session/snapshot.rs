@@ -64,9 +64,12 @@ fn pane_leaf_snapshot(pane: &PaneState) -> PaneLeafSnapshot {
     let location = &pane.nav.current;
     PaneLeafSnapshot {
         // An archive may be gone by the next start: go back to the folder that holds it.
+        // A Secret Folder is never restored unlocked: its snapshot is
+        // the locked vault folder itself.
         path: location
             .folder()
             .or_else(|| location.archive()?.0.parent())
+            .or_else(|| location.secret().map(|(root, _)| root))
             .map(std::path::Path::to_path_buf)
             .unwrap_or_default(),
         home: location.is_home(),

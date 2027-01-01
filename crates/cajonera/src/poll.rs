@@ -88,6 +88,7 @@ pub fn poll(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
     changed |= crate::columns::poll(state, tx);
     changed |= crate::preview::poll(state, tx.window_visible(), tx.scale());
     changed |= crate::views::shell::media_preview::poll(state, tx);
+    changed |= poll_secret_expiry(state);
     changed |= crate::files_drag::poll(state, tx);
     changed |= crate::views::shell::sidebar_sections::poll_spring(state, tx);
     if state
@@ -401,6 +402,50 @@ pub(crate) fn apply_theme(state: &mut AppState) {
         .map(|file| file.config().appearance.theme.into())
         .unwrap_or_default();
     crate::theme::set_custom(state.active_theme_custom());
+}
+
+/// Lock Secret Folder panes whose idle or absolute timeout elapsed.
+/// Activity is recorded on navigation/open in the pane; the engine's
+/// own clocks are deliberately generous (see `secret::unlock_session`).
+fn poll_secret_expiry(state: &mut AppState) -> bool {
+    if state.secret_activity.is_empty() {
+        return false;
+    }
+    let (idle, absolute) = state
+        .config
+        .as_ref()
+        .map(|file| {
+            let secret = &file.config().secret;
+            (
+                std::time::Duration::from_secs(60 * u64::from(secret.idle_timeout_minutes)),
+                std::time::Duration::from_secs(60 * u64::from(secret.absolute_timeout_minutes)),
+            )
+        })
+        .unwrap_or((
+            std::time::Duration::from_secs(15 * 60),
+            std::time::Duration::from_secs(8 * 60 * 60),
+        ));
+    let now = Instant::now();
+    let expired: Vec<PaneId> = state
+        .secret_activity
+        .iter()
+        .filter(|(_, activity)| {
+            now.duration_since(activity.last_activity) >= idle
+                || now.duration_since(activity.unlocked_at) >= absolute
+        })
+        .map(|(pane, _)| *pane)
+        .collect();
+    let mut changed = false;
+    for pane in expired {
+        state.secret_activity.remove(&pane);
+        state.send(cajonera_core::Command::SecretLock { pane });
+        state.push_toast(
+            cajonera_core::ToastLevel::Info,
+            crate::i18n::t("secret.locked_timeout"),
+        );
+        changed = true;
+    }
+    changed
 }
 
 /// Probes image headers in the background for any pane currently in `ViewMode::Photos`
@@ -1320,6 +1365,144 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             state.folder_sizes.invalidate();
             apply_volumes(state, &volumes);
             state.sync_shell();
+            true
+        }
+        UiEvent::SecretUnlocked { pane } => {
+            let root = state.secret_prompts.remove(&pane).map(|prompt| prompt.root);
+            if let Some(root) = root {
+                let now = Instant::now();
+                state.secret_activity.insert(
+                    pane,
+                    crate::views::shell::secret::SecretActivity {
+                        root,
+                        unlocked_at: now,
+                        last_activity: now,
+                    },
+                );
+            }
+            if let Some(location) = state.pane(pane).map(|p| p.nav.current.clone()) {
+                state.open_path(pane, location, false);
+            }
+            true
+        }
+        UiEvent::SecretUnlockFailed { pane, message } => {
+            if let Some(prompt) = state.secret_prompts.get_mut(&pane) {
+                prompt.busy = false;
+                prompt.error = Some(message);
+            }
+            true
+        }
+        UiEvent::SecretLocked { pane, root } => {
+            state.secret_activity.remove(&pane);
+            state.secret_prompts.remove(&pane);
+            state.pending_secret_preview.remove(&pane);
+            if state.pane(pane).is_some() {
+                state.open_path(pane, root, true);
+            }
+            true
+        }
+        UiEvent::SecretSetupDone { ok, message } => {
+            state.secret_setup_running = false;
+            if ok {
+                state.secret_setup_stage = crate::views::shell::secret::SecretSetupStage::Intro;
+                state.secret_setup_show_password = false;
+                state.secret_setup_show_confirm = false;
+            }
+            state.secret_setup_status = Some((ok, message.clone()));
+            state.push_toast(
+                if ok {
+                    cajonera_core::ToastLevel::Success
+                } else {
+                    cajonera_core::ToastLevel::Error
+                },
+                if ok {
+                    crate::i18n::t("secret.setup.done")
+                } else {
+                    message
+                },
+            );
+            true
+        }
+        UiEvent::SecretEntryReady {
+            pane,
+            path,
+            original,
+            preview,
+        } => {
+            if preview && state.pending_secret_preview.get(&pane) == Some(&original) {
+                state.pending_secret_preview.remove(&pane);
+                state.quick_preview = Some(path);
+                state.preview_zoom = Default::default();
+                state.preview_pan = None;
+                return true;
+            }
+            true
+        }
+        UiEvent::SecretEntryFailed { pane, message } => {
+            state.pending_secret_preview.remove(&pane);
+            state.push_toast(cajonera_core::ToastLevel::Error, message);
+            true
+        }
+        UiEvent::SecretOpProgress {
+            current,
+            total,
+            path,
+            ..
+        } => {
+            let label = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            state.set_status(if total > 0 {
+                format!(
+                    "{label}: {:.1}% ({current}/{total} bytes)",
+                    current as f64 * 100.0 / total as f64
+                )
+            } else {
+                format!("{label}: {current} bytes")
+            });
+            true
+        }
+        UiEvent::SecretOpFinished {
+            path,
+            success,
+            message,
+            ..
+        } => {
+            state.push_toast(
+                if success {
+                    cajonera_core::ToastLevel::Success
+                } else {
+                    cajonera_core::ToastLevel::Error
+                },
+                message,
+            );
+            if success {
+                // Refresh panes showing the transformed folder (locked
+                // panes were already navigated by SecretLocked).
+                let panes: Vec<(PaneId, cajonera_core::nav::Location)> = state
+                    .workspace
+                    .groups()
+                    .iter()
+                    .flat_map(|group| group.tabs.iter())
+                    .filter_map(|tab| {
+                        let loc = &tab.pane.nav.current;
+                        (loc.folder() == Some(path.as_path())
+                            || loc.secret().is_some_and(|(r, _)| r == path.as_path()))
+                        .then(|| (tab.pane.id, loc.clone()))
+                    })
+                    .collect();
+                for (pane, location) in panes {
+                    state.open_path(pane, location, false);
+                }
+            }
+            true
+        }
+        UiEvent::SecretVaultDecrypted { root } => {
+            let panes = state.panes_with_secret_root(&root);
+            for pane in panes {
+                state.open_path(pane, root.clone(), false);
+            }
             true
         }
         UiEvent::Toast(toast) => {

@@ -78,6 +78,9 @@ pub struct Config {
     /// Per-user state directory; filesystem operations write their JSONL journal
     /// under `<state_dir>/journal`. Journaling is disabled when `None`.
     pub state_dir: Option<PathBuf>,
+    /// Cajonera Secret Folders RSA private key path. When `None`, the
+    /// default under the user's home directory is derived at use time.
+    pub secret_key_path: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -100,6 +103,7 @@ impl Default for Config {
             global_index_cache: None,
             global_index_roots: None,
             state_dir: None,
+            secret_key_path: None,
         }
     }
 }
@@ -119,6 +123,10 @@ pub(crate) struct Shared {
     show_hidden: AtomicBool,
     /// Changes that Cajonera made or saw since the PC index was last updated.
     index_changes: Mutex<IndexChanges>,
+    /// Live Secret Folder sessions, one per pane that unlocked a vault.
+    secret_sessions: Mutex<HashMap<crate::ids::PaneId, Arc<Mutex<crate::secret::SecretInner>>>>,
+    /// Cancellation tokens for running Secret Folder encrypt/decrypt ops.
+    secret_cancels: Mutex<HashMap<crate::ids::OpId, Arc<AtomicBool>>>,
 }
 
 impl Shared {
@@ -168,12 +176,16 @@ impl CoreHandle {
     pub fn start(config: Config, wake: Arc<dyn Wake>) -> Result<Self, CoreError> {
         let (commands, command_rx) = bounded(config.command_queue.max(1));
         let (event_tx, events) = bounded(config.event_queue.max(1));
+        // Abandoned Secret Folder plaintext cache never survives a restart.
+        crate::secret::sweep_cache(config.cache_dir.as_deref());
         let shared = Arc::new(Shared {
             events: event_tx,
             wake,
             cancel: CancelToken::default(),
             show_hidden: AtomicBool::new(false),
             index_changes: Mutex::default(),
+            secret_sessions: Mutex::default(),
+            secret_cancels: Mutex::default(),
         });
 
         let (listing, workers) = ListingPool::start(&config, Arc::clone(&shared))?;
@@ -198,6 +210,7 @@ impl CoreHandle {
             })?;
 
         let cache_dir = config.cache_dir.clone();
+        let secret_key_path = config.secret_key_path.clone();
         let dispatcher_shared = Arc::clone(&shared);
         let dispatcher = std::thread::Builder::new()
             .name("cajonera-dispatch".to_owned())
@@ -212,6 +225,7 @@ impl CoreHandle {
                     duplicates,
                     thumb,
                     cache_dir,
+                    secret_key_path,
                     watcher: None,
                     watch_tx,
                     watch_rx,
@@ -430,6 +444,7 @@ struct Dispatcher {
     duplicates: DuplicateController,
     thumb: ThumbHost,
     cache_dir: Option<PathBuf>,
+    secret_key_path: Option<PathBuf>,
     watcher: Option<WatcherService>,
     watch_tx: Sender<WatchEvent>,
     watch_rx: Receiver<WatchEvent>,
@@ -441,7 +456,46 @@ struct Dispatcher {
     visible: bool,
 }
 
+/// Two paths name the same folder, lexically or after resolving symlinks.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b
+        || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(x), Ok(y)) => x == y,
+            _ => false,
+        }
+}
+
 impl Dispatcher {
+    fn secret_key_path(&self) -> PathBuf {
+        self.secret_key_path
+            .clone()
+            .or_else(crate::secret::default_key_path)
+            .unwrap_or_else(|| PathBuf::from("cajonera_rsa_key"))
+    }
+
+    fn secret_cache_root(&self) -> PathBuf {
+        self.cache_dir
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("cajonera-cache"))
+    }
+
+    /// End one pane's Secret Folder session: drop the engine session
+    /// and delete its plaintext cache. Other panes are unaffected.
+    fn end_secret_session(&self, pane: crate::ids::PaneId, notify: bool) {
+        let removed = self.shared.secret_sessions.lock().remove(&pane);
+        if let Some(session) = removed {
+            let root = {
+                let mut inner = session.lock();
+                let root = inner.root.clone();
+                inner.lock_and_clean();
+                root
+            };
+            if notify {
+                self.shared.send(UiEvent::SecretLocked { pane, root });
+            }
+        }
+    }
+
     fn run(mut self, commands: Receiver<Command>) {
         loop {
             enum Incoming {
@@ -486,6 +540,144 @@ impl Dispatcher {
             } => self
                 .listing
                 .list_archive(&self.shared, pane, archive, inner, generation),
+            Command::ListSecret {
+                pane,
+                root,
+                inner,
+                generation,
+            } => {
+                let session = self.shared.secret_sessions.lock().get(&pane).cloned();
+                match session {
+                    Some(session) => self.listing.list_secret(
+                        &self.shared,
+                        pane,
+                        root,
+                        inner,
+                        generation,
+                        session,
+                    ),
+                    None => {
+                        self.shared.send(UiEvent::ListingFailed {
+                            pane,
+                            generation,
+                            error: crate::events::FsError::NotFound { path: root },
+                        });
+                    }
+                }
+            }
+            Command::SecretUnlock {
+                pane,
+                root,
+                password,
+            } => ops::secret_unlock(&self.shared, pane, self.secret_key_path(), root, password),
+            Command::SecretLock { pane } => self.end_secret_session(pane, true),
+            Command::SecretSearch {
+                id,
+                pane,
+                root,
+                query,
+                generation,
+            } => {
+                let session = self.shared.secret_sessions.lock().get(&pane).cloned();
+                match session {
+                    Some(session) => {
+                        ops::secret_search(&self.shared, pane, session, id, generation, root, query)
+                    }
+                    None => {
+                        self.shared.send(UiEvent::SearchDone {
+                            id,
+                            generation,
+                            outcome: crate::events::SearchOutcome::Failed(
+                                crate::events::FsError::NotFound { path: root },
+                            ),
+                        });
+                    }
+                }
+            }
+            Command::SecretSetup { password } => {
+                ops::secret_setup(&self.shared, self.secret_key_path(), password)
+            }
+            Command::SecretOpenEntry {
+                pane,
+                root,
+                original,
+                preview,
+                app,
+                config_home,
+            } => {
+                let session = self.shared.secret_sessions.lock().get(&pane).cloned();
+                match session {
+                    Some(session) => ops::secret_open_entry(
+                        &self.shared,
+                        pane,
+                        session,
+                        self.secret_cache_root(),
+                        original,
+                        preview,
+                        app,
+                        config_home,
+                    ),
+                    None => {
+                        self.shared.send(UiEvent::SecretEntryFailed {
+                            pane,
+                            message: format!(
+                                "could not open {}: the Secret Folder session is locked",
+                                root.display()
+                            ),
+                        });
+                    }
+                }
+            }
+            Command::SecretEncrypt { op, path, password } => {
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.shared
+                    .secret_cancels
+                    .lock()
+                    .insert(op, Arc::clone(&cancel));
+                ops::secret_folder_op(
+                    &self.shared,
+                    op,
+                    true,
+                    self.secret_key_path(),
+                    path,
+                    password,
+                    cancel,
+                );
+            }
+            Command::SecretDecrypt { op, path, password } => {
+                // Every tab browsing this vault locks (and drops its
+                // cache) before the permanent decryption starts.
+                let sessions: Vec<_> = self
+                    .shared
+                    .secret_sessions
+                    .lock()
+                    .iter()
+                    .map(|(pane, session)| (*pane, Arc::clone(session)))
+                    .collect();
+                for (pane, session) in sessions {
+                    let same = {
+                        let inner = session.lock();
+                        same_path(&inner.root, &path)
+                    };
+                    if same {
+                        self.end_secret_session(pane, true);
+                    }
+                }
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.shared
+                    .secret_cancels
+                    .lock()
+                    .insert(op, Arc::clone(&cancel));
+                ops::secret_folder_op(
+                    &self.shared,
+                    op,
+                    false,
+                    self.secret_key_path(),
+                    path,
+                    password,
+                    cancel,
+                );
+            }
             Command::WatchDir { pane, path } => {
                 if path.as_os_str().is_empty() || crate::mounts::is_network_filesystem(&path) {
                     self.watch_paths.remove(&pane);
@@ -497,6 +689,7 @@ impl Dispatcher {
             Command::ReleasePane { pane } => {
                 self.watch_paths.remove(&pane);
                 self.listing.release(pane);
+                self.end_secret_session(pane, false);
                 self.sync_watch_scope();
             }
             Command::SortDir {
@@ -574,6 +767,9 @@ impl Dispatcher {
             }
             Command::CancelOp { id } => {
                 self.ops.registry().cancel(id);
+                if let Some(token) = self.shared.secret_cancels.lock().get(&id) {
+                    token.store(true, Ordering::Relaxed);
+                }
             }
             Command::FinishWaitingOp { id } => {
                 self.ops.registry().finish_waiting(id);
@@ -758,6 +954,13 @@ impl Dispatcher {
     fn shutdown(&mut self) {
         self.shared.cancel.cancel();
         self.ops.registry().cancel_all();
+        // Every Secret Folder session ends and its plaintext cache goes.
+        let sessions: Vec<_> = std::mem::take(&mut *self.shared.secret_sessions.lock())
+            .into_values()
+            .collect();
+        for session in sessions {
+            session.lock().lock_and_clean();
+        }
         if let Some(mut watcher) = self.watcher.take() {
             watcher.shutdown();
         }

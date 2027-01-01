@@ -87,6 +87,9 @@ impl SavedLayoutNode {
         match node {
             PaneNode::Leaf(group) => match group.active_pane().map(|pane| &pane.nav.current) {
                 Some(Location::Folder(path)) => Self::Leaf { path: path.clone() },
+                // Saved layouts never restore an unlocked Secret Folder:
+                // they reopen the locked vault folder.
+                Some(Location::Secret { root, .. }) => Self::Leaf { path: root.clone() },
                 Some(Location::Archive { archive, .. }) => archive
                     .parent()
                     .map(|p| Self::Leaf {

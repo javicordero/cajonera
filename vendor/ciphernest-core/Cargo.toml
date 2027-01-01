@@ -1,0 +1,56 @@
+[package]
+name = "ciphernest-core"
+version = "0.1.0"
+edition = "2021"
+description = "CipherNest hybrid encryption core library"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "ciphernest"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+# Cryptography
+rsa = { version = "0.9", features = ["sha2", "pem"] }
+aes-gcm = { version = "0.10", features = ["aes"] }
+sha2 = "0.10"
+rand = { version = "0.8", features = ["std"] }
+zeroize = { version = "1.7", features = ["zeroize_derive"] }
+
+# Key parsing
+pem = "2.0"
+pkcs8 = { version = "0.10", features = ["pem", "std", "encryption", "alloc"] }
+pkcs5 = { version = "0.7", features = ["alloc", "pbes2"] }
+# ssh-key = { version = "0.4", features = ["rsa", "encryption", "ed25519"] }
+
+# Utilities
+anyhow = "1.0"
+thiserror = "1.0"
+hex = "0.4"
+base64 = { version = "0.21", features = ["std"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Database
+rusqlite = { version = "0.31", features = ["bundled-sqlcipher", "modern_sqlite", "backup"] }
+hkdf = "0.12"
+
+# FFI
+libc = "0.2"
+
+[build-dependencies]
+cc = "1.0"
+
+[dev-dependencies]
+tempfile = "3.0"
+
+[profile.release]
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+codegen-units = 1
+
+[profile.release-with-debug]
+inherits = "release"
+debug = true

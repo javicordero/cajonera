@@ -523,6 +523,7 @@ pub enum SettingsTab {
     Actions,
     Shortcuts,
     Updates,
+    Security,
 }
 
 #[derive(Clone, Debug)]
@@ -615,7 +616,7 @@ pub fn open(s: &mut AppState, settings: bool) {
     open_at(s, settings, SettingsTab::General);
 }
 
-fn open_at(s: &mut AppState, settings: bool, initial_tab: SettingsTab) {
+pub(super) fn open_at(s: &mut AppState, settings: bool, initial_tab: SettingsTab) {
     s.folder_views.confirm_clear = false;
     s.tags.settings.reset_transient();
     s.custom_actions.settings.reset_transient();
@@ -647,6 +648,18 @@ fn open_at(s: &mut AppState, settings: bool, initial_tab: SettingsTab) {
         s.tint_hex_edit = rune::TextEdit::new(initial_tint);
         let terminal = config.navigation.terminal_command().unwrap_or_default();
         s.terminal_edit = rune::TextEdit::new(terminal.to_owned());
+        s.secret_idle_edit = rune::TextEdit::new(config.secret.idle_timeout_minutes.to_string());
+        s.secret_absolute_edit =
+            rune::TextEdit::new(config.secret.absolute_timeout_minutes.to_string());
+        s.secret_setup_password = super::network_connect::secure_text_edit();
+        s.secret_setup_confirm = super::network_connect::secure_text_edit();
+        s.secret_setup_status = None;
+        s.secret_setup_running = false;
+        // Reopening Settings always starts from the introduction; a
+        // half-finished setup is never resumed (and never generated).
+        s.secret_setup_stage = super::secret::SecretSetupStage::Intro;
+        s.secret_setup_show_password = false;
+        s.secret_setup_show_confirm = false;
         s.terminal_detect_job = None;
         Panel::Settings {
             config: Box::new(config),
@@ -669,6 +682,14 @@ fn save(s: &mut AppState, tx: &mut Tx) {
         return;
     };
     let mut next = (**draft).clone();
+    // Secret Folder timeout drafts live in transient edits (clamped by
+    // the config parser on the next load; invalid input keeps the draft).
+    if let Ok(minutes) = s.secret_idle_edit.text.trim().parse::<u32>() {
+        next.secret.idle_timeout_minutes = minutes.clamp(1, 1440);
+    }
+    if let Ok(minutes) = s.secret_absolute_edit.text.trim().parse::<u32>() {
+        next.secret.absolute_timeout_minutes = minutes.clamp(1, 10080);
+    }
     // The page itself changes these, also while this window is open.
     let home = &file.config().home;
     next.home.blocks.clone_from(&home.blocks);
@@ -2420,6 +2441,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                 SettingsTab::Actions => t("settings.tab.actions"),
                 SettingsTab::Shortcuts => t("app.shortcuts"),
                 SettingsTab::Updates => t("settings.tab.updates"),
+                SettingsTab::Security => t("settings.tab.security"),
             };
 
             let body = match active_tab {
@@ -3017,6 +3039,7 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                         cajonera_core::config::ResolvedKeymap::from_config(&c.keymap);
                     shortcuts_groups(s, look, &p, &draft_keymap, true)
                 }
+                SettingsTab::Security => super::secret::settings_body(s, a),
                 SettingsTab::Updates => updates_group(
                     look,
                     &section_title,
@@ -3120,6 +3143,15 @@ pub(super) fn view(s: &AppState, a: theme::Appearance) -> El {
                     )
                     .key("settings-tab/updates")
                     .on_press(|s: &mut AppState| switch_tab(s, SettingsTab::Updates)),
+                )
+                .child(
+                    look.nav_item(
+                        rune_settings::Section::Security,
+                        &t("settings.tab.security"),
+                        active_tab == SettingsTab::Security,
+                    )
+                    .key("settings-tab/security")
+                    .on_press(|s: &mut AppState| switch_tab(s, SettingsTab::Security)),
                 );
 
             let side = look

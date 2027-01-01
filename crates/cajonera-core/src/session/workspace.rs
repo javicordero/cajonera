@@ -513,6 +513,10 @@ pub fn tab_title(location: &Location) -> String {
             tab_title_for_path(archive)
         }
         Location::Archive { inner, .. } => tab_title_for_path(inner),
+        Location::Secret { root, inner } if inner.as_os_str().is_empty() => {
+            tab_title_for_path(root)
+        }
+        Location::Secret { inner, .. } => tab_title_for_path(inner),
     }
 }
 

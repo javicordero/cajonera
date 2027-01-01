@@ -18,13 +18,18 @@ pub enum Location {
     Folder(PathBuf),
     /// A read-only virtual location inside an archive file (`inner` is empty at archive root).
     Archive { archive: PathBuf, inner: PathBuf },
+    /// A decrypted Secret Folder view: `root` is the encrypted vault
+    /// folder on disk and `inner` the original-name relative directory
+    /// inside it (empty at the vault root). Only ever shown while the
+    /// pane holds an unlocked session; never persisted as active.
+    Secret { root: PathBuf, inner: PathBuf },
 }
 
 impl Location {
     /// The folder shown, or `None` on the home page or inside an archive.
     pub fn folder(&self) -> Option<&Path> {
         match self {
-            Self::Home | Self::Archive { .. } => None,
+            Self::Home | Self::Archive { .. } | Self::Secret { .. } => None,
             Self::Folder(path) => Some(path),
         }
     }
@@ -33,7 +38,16 @@ impl Location {
     pub fn archive(&self) -> Option<(&Path, &Path)> {
         match self {
             Self::Archive { archive, inner } => Some((archive, inner)),
-            Self::Home | Self::Folder(_) => None,
+            Self::Home | Self::Folder(_) | Self::Secret { .. } => None,
+        }
+    }
+
+    /// The vault root and original-name relative directory when
+    /// browsing a decrypted Secret Folder.
+    pub fn secret(&self) -> Option<(&Path, &Path)> {
+        match self {
+            Self::Secret { root, inner } => Some((root, inner)),
+            Self::Home | Self::Folder(_) | Self::Archive { .. } => None,
         }
     }
 
@@ -45,10 +59,23 @@ impl Location {
         matches!(self, Self::Archive { .. })
     }
 
+    pub fn is_secret(&self) -> bool {
+        matches!(self, Self::Secret { .. })
+    }
+
     /// Construct a normalized archive location.
     pub fn in_archive(archive: impl Into<PathBuf>, inner: impl Into<PathBuf>) -> Self {
         Self::Archive {
             archive: archive.into(),
+            inner: inner.into(),
+        }
+        .normalized()
+    }
+
+    /// Construct a normalized Secret Folder location.
+    pub fn in_secret(root: impl Into<PathBuf>, inner: impl Into<PathBuf>) -> Self {
+        Self::Secret {
+            root: root.into(),
             inner: inner.into(),
         }
         .normalized()
@@ -76,6 +103,18 @@ impl Location {
                     })
                 }
             }
+            Self::Secret { root, inner } => {
+                if inner.as_os_str().is_empty() {
+                    // Leaving the vault root lands on the locked folder.
+                    Some(Self::Folder(root.clone()))
+                } else {
+                    let parent_inner = inner.parent().map(Path::to_path_buf).unwrap_or_default();
+                    Some(Self::Secret {
+                        root: root.clone(),
+                        inner: parent_inner,
+                    })
+                }
+            }
         }
     }
 
@@ -87,6 +126,10 @@ impl Location {
             Self::Folder(path) => Self::Folder(normalize_path(&path)),
             Self::Archive { archive, inner } => Self::Archive {
                 archive: normalize_path(&archive),
+                inner: crate::archive::safety::normalize_inner_dir(&inner).unwrap_or_default(),
+            },
+            Self::Secret { root, inner } => Self::Secret {
+                root: normalize_path(&root),
                 inner: crate::archive::safety::normalize_inner_dir(&inner).unwrap_or_default(),
             },
         }
@@ -105,6 +148,13 @@ impl fmt::Display for Location {
                     archive.display().fmt(f)
                 } else {
                     write!(f, "{}/{}", archive.display(), inner.display())
+                }
+            }
+            Self::Secret { root, inner } => {
+                if inner.as_os_str().is_empty() {
+                    root.display().fmt(f)
+                } else {
+                    write!(f, "{}/{}", root.display(), inner.display())
                 }
             }
         }

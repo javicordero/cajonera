@@ -1299,6 +1299,7 @@ fn open_tab_menu(
                 "dock-right" => "tabs.dock_right",
                 "dock-down" => "tabs.dock_down",
                 "detach" => "tabs.detach",
+                "secret-lock" => "secret.lock",
                 _ => "tabs.duplicate",
             }),
         )
@@ -1309,32 +1310,42 @@ fn open_tab_menu(
         shortcut: Some(s.shortcut_label(SA::ReopenTab)),
         ..item("reopen", MenuCmd::ReopenTab, s.workspace.can_reopen_tab())
     };
+    let is_secret_tab = parse_tab_id(&id).is_some_and(|tab_id| {
+        s.workspace
+            .find_tab(tab_id)
+            .is_some_and(|(_, _, tab)| tab.pane.nav.current.is_secret())
+    });
+    let mut menu_items = vec![
+        item("close", MenuCmd::CloseTab, closable),
+        item("close-others", MenuCmd::CloseOtherTabs, group_total > 1),
+        item(
+            "close-right",
+            MenuCmd::CloseTabsRight,
+            index + 1 < group_total,
+        ),
+        MenuItemView::separator(),
+        MenuItemView {
+            shortcut: Some(s.shortcut_label(SA::MoveTabLeft)),
+            ..item("move-left", MenuCmd::MoveTabLeft, index > 0)
+        },
+        MenuItemView {
+            shortcut: Some(s.shortcut_label(SA::MoveTabRight)),
+            ..item("move-right", MenuCmd::MoveTabRight, index + 1 < group_total)
+        },
+        item("dock-right", MenuCmd::DockTabRight, can_dock_split),
+        item("dock-down", MenuCmd::DockTabDown, can_dock_split),
+        item("detach", MenuCmd::DetachTab, s.windows.can_detach()),
+        MenuItemView::separator(),
+        item("duplicate", MenuCmd::DuplicateTab, true),
+        reopen,
+    ];
+    if is_secret_tab {
+        menu_items.insert(0, item("secret-lock", MenuCmd::SecretLock, true));
+        menu_items.insert(1, MenuItemView::separator());
+    }
     let menu = MenuView {
         title: None,
-        items: vec![
-            item("close", MenuCmd::CloseTab, closable),
-            item("close-others", MenuCmd::CloseOtherTabs, group_total > 1),
-            item(
-                "close-right",
-                MenuCmd::CloseTabsRight,
-                index + 1 < group_total,
-            ),
-            MenuItemView::separator(),
-            MenuItemView {
-                shortcut: Some(s.shortcut_label(SA::MoveTabLeft)),
-                ..item("move-left", MenuCmd::MoveTabLeft, index > 0)
-            },
-            MenuItemView {
-                shortcut: Some(s.shortcut_label(SA::MoveTabRight)),
-                ..item("move-right", MenuCmd::MoveTabRight, index + 1 < group_total)
-            },
-            item("dock-right", MenuCmd::DockTabRight, can_dock_split),
-            item("dock-down", MenuCmd::DockTabDown, can_dock_split),
-            item("detach", MenuCmd::DetachTab, s.windows.can_detach()),
-            MenuItemView::separator(),
-            item("duplicate", MenuCmd::DuplicateTab, true),
-            reopen,
-        ],
+        items: menu_items,
     };
     tx.focus_when_shown(
         if closable {

@@ -384,6 +384,454 @@ pub(crate) fn open_archive_entry(
     }
 }
 
+/// Unlock a Secret Folder into `pane`'s session on its own thread
+/// (PBKDF2 must not stall the dispatcher), confirm the vault root in
+/// the metadata database, and register the session.
+pub(crate) fn secret_unlock(
+    shared: &Arc<Shared>,
+    pane: PaneId,
+    key_path: std::path::PathBuf,
+    root: PathBuf,
+    password: crate::events::SecretPassword,
+) {
+    let worker_shared = Arc::clone(shared);
+    let spawned = std::thread::Builder::new()
+        .name("cajonera-secret-unlock".to_owned())
+        .spawn(move || {
+            let outcome =
+                crate::secret::unlock_session(&key_path, &password.0).and_then(|session| {
+                    let db = session.database().ok_or_else(|| {
+                        crate::secret::SecretError("metadata unavailable".to_owned())
+                    })?;
+                    let fp = session.key_fingerprint().ok_or_else(|| {
+                        crate::secret::SecretError("metadata unavailable".to_owned())
+                    })?;
+                    match crate::secret::find_vault(&db, &fp, &root)? {
+                        Some(vault) if crate::secret::is_live_vault(&vault) => Ok(session),
+                        _ => Err(crate::secret::SecretError(
+                            "This folder is not a Secret Folder.".to_owned(),
+                        )),
+                    }
+                });
+            match outcome {
+                Ok(session) => {
+                    let inner = Arc::new(Mutex::new(crate::secret::SecretInner::new(
+                        session,
+                        root.clone(),
+                    )));
+                    let old = worker_shared
+                        .secret_sessions
+                        .lock()
+                        .insert(pane, Arc::clone(&inner));
+                    if let Some(old) = old {
+                        old.lock().lock_and_clean();
+                    }
+                    worker_shared.send(UiEvent::SecretUnlocked { pane });
+                }
+                Err(error) => {
+                    worker_shared.send(UiEvent::SecretUnlockFailed {
+                        pane,
+                        message: error.to_string(),
+                    });
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        shared.send(UiEvent::SecretUnlockFailed {
+            pane,
+            message: format!("could not start unlock: {error}"),
+        });
+    }
+}
+
+/// First-time Cajonera encryption setup on its own thread.
+pub(crate) fn secret_setup(
+    shared: &Arc<Shared>,
+    key_path: std::path::PathBuf,
+    password: crate::events::SecretPassword,
+) {
+    let worker_shared = Arc::clone(shared);
+    let spawned = std::thread::Builder::new()
+        .name("cajonera-secret-setup".to_owned())
+        .spawn(move || {
+            let (ok, message) = match crate::secret::set_up(&key_path, &password.0) {
+                Ok(_) => (true, "Cajonera encryption is ready.".to_string()),
+                Err(error) => (false, error.to_string()),
+            };
+            worker_shared.send(UiEvent::SecretSetupDone { ok, message });
+        });
+    if let Err(error) = spawned {
+        shared.send(UiEvent::SecretSetupDone {
+            ok: false,
+            message: format!("could not start setup: {error}"),
+        });
+    }
+}
+
+/// Decrypt one vault file into the pane session's protected cache on
+/// its own thread; unless `preview`, also open it with the desktop
+/// default application (the archive-entry precedent).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn secret_open_entry(
+    shared: &Arc<Shared>,
+    pane: PaneId,
+    session: Arc<Mutex<crate::secret::SecretInner>>,
+    cache_root: PathBuf,
+    original: PathBuf,
+    preview: bool,
+    app: Option<crate::events::SecretAppChoice>,
+    config_home: Option<PathBuf>,
+) {
+    let worker_shared = Arc::clone(shared);
+    let label = original.display().to_string();
+    let thread_label = label.clone();
+    let spawned = std::thread::Builder::new()
+        .name("cajonera-open-secret".to_owned())
+        .spawn(move || {
+            let result = {
+                let mut inner = session.lock();
+                crate::secret::open_entry(&mut inner, &cache_root, &original)
+            };
+            match result {
+                Ok(path) => {
+                    worker_shared.send(UiEvent::SecretEntryReady {
+                        pane,
+                        path: path.clone(),
+                        original: original.clone(),
+                        preview,
+                    });
+                    if preview {
+                        // Preview consumes the cache path itself.
+                    } else if let Some(choice) = &app {
+                        // Open With: launch the chosen application with
+                        // the verified cache file only — never the
+                        // encrypted source path.
+                        if let Err(error) = launch_secret_app(&path, choice, config_home.as_deref())
+                        {
+                            worker_shared.send(UiEvent::SecretEntryFailed {
+                                pane,
+                                message: format!("could not open {thread_label}: {error}"),
+                            });
+                        }
+                    } else if let Err(error) = crate::desktop::open_path(&path) {
+                        worker_shared.send(UiEvent::SecretEntryFailed {
+                            pane,
+                            message: format!("could not open {thread_label}: {error}"),
+                        });
+                    }
+                }
+                Err(error) => {
+                    worker_shared.send(UiEvent::SecretEntryFailed {
+                        pane,
+                        message: format!("could not open {thread_label}: {error}"),
+                    });
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        shared.send(UiEvent::SecretEntryFailed {
+            pane,
+            message: format!("could not open {label}: {error}"),
+        });
+    }
+}
+
+/// Launch the application chosen in a Secret Folder's Open With
+/// chooser on an already-verified cache file. On Unix this is the
+/// same discovery/launch path normal files use
+/// (`DesktopApps` + `launch_entry`, `mimeapps` for a remembered
+/// default); on Windows the system Open With dialog runs on the
+/// cache file (the platform's chosen application included).
+fn launch_secret_app(
+    cache_path: &std::path::Path,
+    choice: &crate::events::SecretAppChoice,
+    config_home: Option<&std::path::Path>,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let _ = config_home;
+        crate::properties::windows_open_with(cache_path, choice.set_default)
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let apps = crate::desktop::DesktopApps::load();
+        let entry = apps
+            .by_id(&choice.desktop_id)
+            .cloned()
+            .ok_or_else(|| format!("{}: application is no longer installed", choice.desktop_id))?;
+        if choice.set_default
+            && let Some(config_home) = config_home
+        {
+            crate::desktop::mimeapps::set_default_application(
+                &choice.mime,
+                entry.desktop_id(),
+                config_home,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        let uri = secret_file_uri(cache_path);
+        let argv = apps
+            .entry_argv(&entry, &[&uri])
+            .map_err(|error| error.to_string())?;
+        crate::desktop::launch_entry(&entry, &argv).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}
+
+/// Absolute `file://` URI with percent-encoding (same rule as the
+/// shell's Open With launcher).
+#[cfg(not(windows))]
+fn secret_file_uri(path: &std::path::Path) -> String {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = absolute.to_string_lossy();
+    let mut uri = String::from("file://");
+    for byte in text.bytes() {
+        match byte {
+            b'/' | b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                uri.push(byte as char)
+            }
+            other => uri.push_str(&format!("%{other:02X}")),
+        }
+    }
+    uri
+}
+
+/// Permanent in-place encrypt/decrypt of one folder on its own
+/// thread, with progress events and the dispatcher's cancel token.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn secret_folder_op(
+    shared: &Arc<Shared>,
+    op: OpId,
+    encrypt: bool,
+    key_path: std::path::PathBuf,
+    path: PathBuf,
+    password: crate::events::SecretPassword,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+) {
+    let worker_shared = Arc::clone(shared);
+    let thread_path = path.clone();
+    let spawned = std::thread::Builder::new()
+        .name("cajonera-secret-op".to_owned())
+        .spawn(move || {
+            let progress_shared = Arc::clone(&worker_shared);
+            let progress = move |current: u64, total: u64, p: &std::path::Path| {
+                progress_shared.try_send(UiEvent::SecretOpProgress {
+                    op,
+                    current,
+                    total,
+                    path: p.to_path_buf(),
+                });
+            };
+            let cancelled = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+            let result = if encrypt {
+                crate::secret::encrypt_folder_with_key(
+                    &key_path,
+                    &password.0,
+                    &thread_path,
+                    progress,
+                    Arc::clone(&cancel),
+                )
+            } else {
+                crate::secret::decrypt_folder_with_key(
+                    &key_path,
+                    &password.0,
+                    &thread_path,
+                    progress,
+                    Arc::clone(&cancel),
+                )
+            };
+            worker_shared.secret_cancels.lock().remove(&op);
+            let (success, message) = match &result {
+                Ok(res) if res.failed_files.is_empty() && !cancelled() => (
+                    true,
+                    format!(
+                        "{} {} file(s).",
+                        if encrypt { "Encrypted" } else { "Decrypted" },
+                        res.processed_files
+                    ),
+                ),
+                Ok(res) => (
+                    false,
+                    format!(
+                        "{} of {} file(s) were not processed ({} failed). \
+                         The folder is left in a recoverable partial state; \
+                         run the operation again to finish.",
+                        res.processed_files,
+                        res.total_files,
+                        res.failed_files.len()
+                    ),
+                ),
+                Err(error) => (false, error.to_string()),
+            };
+            if success {
+                worker_shared.entries_changed([thread_path.as_path()]);
+            }
+            worker_shared.send(UiEvent::SecretOpFinished {
+                op,
+                path: thread_path.clone(),
+                encrypt,
+                success,
+                message,
+            });
+            if !encrypt && success {
+                worker_shared.send(UiEvent::SecretVaultDecrypted { root: thread_path });
+            }
+        });
+    if let Err(error) = spawned {
+        shared.secret_cancels.lock().remove(&op);
+        shared.send(UiEvent::SecretOpFinished {
+            op,
+            path,
+            encrypt,
+            success: false,
+            message: format!("could not start operation: {error}"),
+        });
+    }
+}
+
+/// Recursive original-name search inside an unlocked Secret Folder,
+/// streamed as ordinary search batches over synthetic vault paths.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn secret_search(
+    shared: &Arc<Shared>,
+    _pane: PaneId,
+    session: Arc<Mutex<crate::secret::SecretInner>>,
+    id: crate::ids::SearchId,
+    generation: crate::ids::Generation,
+    root: PathBuf,
+    query: String,
+) {
+    let worker_shared = Arc::clone(shared);
+    let thread_root = root.clone();
+    let spawned = std::thread::Builder::new()
+        .name("cajonera-secret-search".to_owned())
+        .spawn(move || {
+            let done = |outcome| {
+                worker_shared.send(UiEvent::SearchDone {
+                    id,
+                    generation,
+                    outcome,
+                });
+            };
+            let (db, fingerprint) = {
+                let inner = session.lock();
+                match (inner.database(), inner.fingerprint()) {
+                    (Ok(db), Ok(fp)) => (db, fp),
+                    (Err(e), _) | (_, Err(e)) => {
+                        done(crate::events::SearchOutcome::Failed(
+                            crate::events::FsError::Io {
+                                path: thread_root.clone(),
+                                source: std::io::Error::other(e.to_string()),
+                            },
+                        ));
+                        return;
+                    }
+                }
+            };
+            let sensitive = query.chars().any(|c| c.is_uppercase());
+            let needle = if sensitive {
+                query.clone()
+            } else {
+                query.to_lowercase()
+            };
+            let mut errors = 0u32;
+            let mut capped = false;
+            let mut hits: Vec<crate::events::SearchHit> = Vec::new();
+            let mut stack: Vec<PathBuf> = vec![PathBuf::new()];
+            while let Some(inner) = stack.pop() {
+                if worker_shared.cancelled() {
+                    done(crate::events::SearchOutcome::Cancelled);
+                    return;
+                }
+                let entries = match crate::secret::list_dir(
+                    &db,
+                    &fingerprint,
+                    &thread_root,
+                    &inner,
+                    worker_shared.show_hidden(),
+                    &|| worker_shared.cancelled(),
+                ) {
+                    Ok(entries) => entries,
+                    Err(_) => {
+                        errors += 1;
+                        continue;
+                    }
+                };
+                for entry in entries {
+                    let name = entry.display_name().to_string();
+                    let rel = inner.join(&*entry.name);
+                    if entry.kind.is_dir() {
+                        stack.push(rel.clone());
+                    }
+                    let haystack = if sensitive {
+                        name.clone()
+                    } else {
+                        name.to_lowercase()
+                    };
+                    let Some(score) = (haystack == needle)
+                        .then_some(100)
+                        .or_else(|| haystack.starts_with(&needle).then_some(50))
+                        .or_else(|| haystack.contains(&needle).then_some(10))
+                    else {
+                        continue;
+                    };
+                    if hits.len() >= 10_000 {
+                        capped = true;
+                        break;
+                    }
+                    hits.push(crate::events::SearchHit {
+                        hidden: entry.hidden,
+                        metadata: Some(crate::events::MetaUpdate {
+                            readonly: entry.readonly,
+                            id: entry.id,
+                            size: entry.size,
+                            modified: entry.modified,
+                            mime: entry.mime.clone(),
+                            icon: Some(entry.icon.clone()),
+                            meta: entry.meta,
+                        }),
+                        path: thread_root.join(&rel),
+                        name: entry.name.clone().into(),
+                        kind: entry.kind,
+                        score,
+                    });
+                    if hits.len().is_multiple_of(256) {
+                        let batch = std::mem::take(&mut hits);
+                        if !worker_shared.send(UiEvent::SearchBatch {
+                            id,
+                            generation,
+                            hits: batch,
+                        }) {
+                            return;
+                        }
+                    }
+                }
+                if capped {
+                    break;
+                }
+            }
+            if !hits.is_empty() {
+                worker_shared.send(UiEvent::SearchBatch {
+                    id,
+                    generation,
+                    hits,
+                });
+            }
+            done(crate::events::SearchOutcome::Completed { errors, capped });
+        });
+    if let Err(error) = spawned {
+        shared.send(UiEvent::SearchDone {
+            id,
+            generation,
+            outcome: crate::events::SearchOutcome::Failed(crate::events::FsError::Io {
+                path: root,
+                source: error,
+            }),
+        });
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn finder(shared: &Arc<Shared>, reveal: Option<PathBuf>) {
     if let Some(path) = reveal {
