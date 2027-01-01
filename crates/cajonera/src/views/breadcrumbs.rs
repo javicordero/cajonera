@@ -4,7 +4,7 @@ pub(crate) mod completion;
 
 use super::shell::{close_breadcrumb_overflow, focus_listing_after_click, open_in_new_tab};
 use super::{Ink, icons, metrics, txt};
-use crate::i18n::{self, t};
+use crate::i18n::{self, t, t_args};
 use crate::state::AppState;
 use crate::theme::{self, TYPE_BODY, TYPE_BODY_MEDIUM};
 use cajonera_core::nav::Location;
@@ -35,6 +35,71 @@ impl Segment {
             .clone()
             .unwrap_or_else(|| Location::from(self.path.as_str()))
     }
+}
+
+/// Payload for dragging a folder out of the path bar. It is not a file drag on purpose:
+/// dropping it pins the folder, and no target can move or copy it.
+#[derive(Clone, Debug)]
+pub(crate) struct SegmentDrag(pub std::path::PathBuf);
+
+/// Lets a segment be dragged to where folders are pinned. A place inside an archive has no
+/// folder on disk to pin.
+fn drag_source(el: El, segment: &Segment, p: theme::Palette) -> El {
+    let place = segment.place();
+    let Some(folder) = place.folder().map(std::path::Path::to_path_buf) else {
+        return el;
+    };
+    // "~" says little away from the path bar.
+    let label = folder.file_name().map_or_else(
+        || segment.label.clone(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    el.on_drag_payload(move |_: &AppState| {
+        Some(rune::DragPayload::new(SegmentDrag(folder.clone())))
+    })
+    .drag_preview(move |s: &AppState| {
+        let pill = col()
+            .px(10.0)
+            .py(6.0)
+            .gap(2.0)
+            .max_w(metrics::TAB_MAX)
+            .radius(theme::RADIUS_MD)
+            .fill(p.surface_overlay.ink())
+            .border(1.0, p.accent.ink())
+            .shadow(4.0, 14.0, p.shadow.ink().alpha(0.24))
+            .child(
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .child(super::glyph(&icons::FOLDER_SOLID, 14.0, p.accent.ink()))
+                    .child(
+                        txt(label.clone(), TYPE_BODY_MEDIUM, p.text_primary.ink())
+                            .min_w(0.0)
+                            .truncate(),
+                    ),
+            );
+        match super::shell::sidebar_sections::drop_section_title(s) {
+            Some(name) => pill.child(
+                txt(
+                    t_args("sidebar.add_to_section", &[("name", name.to_owned())]),
+                    theme::TYPE_CAPTION,
+                    p.text_muted.ink(),
+                )
+                .min_w(0.0)
+                .truncate(),
+            ),
+            None => pill,
+        }
+    })
+    // The `…` menu is modal: open, it would keep the drag from the sidebar.
+    .on_payload_drag_start(|s: &mut AppState, _, tx: &mut Tx| {
+        close_breadcrumb_overflow(s);
+        tx.animated();
+    })
+    .on_payload_drag_end(|s: &mut AppState, _, tx: &mut Tx| {
+        crate::files_drag::end_drag(s);
+        tx.animated();
+    })
 }
 
 /// Why the path typed in the field cannot be opened.
@@ -384,7 +449,7 @@ fn segment(s: &Segment, index: usize, active_pane: bool, appearance: theme::Appe
     if s.current && active_pane {
         seg = seg.border_sides([0.0, 0.0, 2.0, 0.0], p.accent.ink());
     }
-    seg
+    drag_source(seg, s, p)
 }
 
 /// The key of the `…` button. Split panels each have their own.
@@ -470,7 +535,7 @@ pub(crate) fn overflow_menu(
 }
 
 fn hidden_row(i: usize, s: &Segment, p: &theme::Palette) -> El {
-    row()
+    let item = row()
         .key(format!("crumb/overflow/{i}"))
         .h(metrics::MENU_ROW)
         .px(8.0)
@@ -491,7 +556,8 @@ fn hidden_row(i: usize, s: &Segment, p: &theme::Palette) -> El {
             txt(s.label.clone(), TYPE_BODY, p.text_primary.ink())
                 .shrink()
                 .truncate(),
-        )
+        );
+    drag_source(item, s, *p)
 }
 
 fn path_field(edit: &PathEdit, appearance: theme::Appearance) -> El {

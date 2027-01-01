@@ -1042,6 +1042,9 @@ fn dragged_paths(payload: &rune::DragPayload) -> Option<Vec<PathBuf>> {
     if let Some(drag) = payload.downcast_ref::<crate::files_drag::FileDrag>() {
         return Some(drag.sources.clone());
     }
+    if let Some(drag) = payload.downcast_ref::<breadcrumbs::SegmentDrag>() {
+        return Some(vec![drag.0.clone()]);
+    }
     payload
         .downcast_ref::<super::sidebar_sections::SectionFolderDrag>()
         .map(|drag| vec![drag.path.clone()])

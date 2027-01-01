@@ -8103,6 +8103,113 @@ mod tests {
         });
     }
 
+    /// Key of the visible path segment that stands for `folder`.
+    fn segment_key(rt: &Runtime<AppState>, folder: &Path) -> String {
+        let path = &rt.state.shell.active_toolbar().unwrap().path;
+        let id = folder.display().to_string();
+        let (_, _, tail) = path.visible_parts(false);
+        let index = tail.iter().position(|segment| segment.id == id).unwrap();
+        format!("crumb/{}/{id}", index + 1)
+    }
+
+    #[test]
+    fn dropping_a_path_segment_on_favorites_pins_its_folder() {
+        on_big_stack(|| {
+            // The current folder, its parent and one that only the `…` menu shows.
+            for (from, collapsed) in [(0, false), (0, true), (1, false), (2, false)] {
+                let tree = TempTree::new("segment-favorite");
+                let (mut rt, [here, _]) = favorites_runtime(&tree, collapsed);
+                let current = tree.path().join("here").join("one").join("two");
+                std::fs::create_dir_all(&current).unwrap();
+                let target = current.clone();
+                rt.update(move |s, _| s.navigate_to(target));
+                let _ = rt.frame(0.5);
+                let folder = current.ancestors().nth(from).unwrap().to_path_buf();
+                if from == 2 {
+                    rt.click("crumb/overflow");
+                    let _ = rt.frame(0.5);
+                    let path = &rt.state.shell.active_toolbar().unwrap().path;
+                    let hidden = path.visible_parts(false).1.len();
+                    start_drag_from(&mut rt, &format!("crumb/overflow/{}", hidden - 1));
+                    let path = &rt.state.shell.active_toolbar().unwrap().path;
+                    assert!(!path.overflow_open, "the menu leaves the way free");
+                } else {
+                    let key = segment_key(&rt, &folder);
+                    start_drag_from(&mut rt, &key);
+                }
+                let (x, y) = hover_row(&mut rt, FAVORITES_HEADER);
+                assert!(sidebar_sections::drop_section_title(&rt.state).is_some());
+                rt.pointer_up(x, y);
+                let _ = rt.frame(0.016);
+                end_section_springs(&mut rt);
+
+                let case = format!("from: {from}, collapsed: {collapsed}");
+                assert!(
+                    sidebar_sections::contains_path(&rt.state, "favorites", &folder),
+                    "{case}"
+                );
+                assert!(!section_collapsed(&rt.state, FAVORITES), "{case}");
+                assert!(rt.state.shell.sidebar.pinned_drag_preview.is_none());
+                // The drag is not a click, and the folder stays where it was.
+                assert_eq!(active_tab(&rt), here);
+                let place = &rt.state.workspace.active_tab().unwrap().pane.nav.current;
+                assert_eq!(place.folder(), Some(current.as_path()), "{case}");
+                assert!(current.is_dir(), "{case}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_path_segment_dropped_on_a_folder_moves_nothing() {
+        on_big_stack(|| {
+            let tree = TempTree::new("segment-pinned-row");
+            let (mut rt, _) = favorites_runtime(&tree, false);
+            let current = tree.path().join("here");
+            let pinned = tree.path().join("pinned");
+
+            // Over the files there is nothing to do with it.
+            let key = segment_key(&rt, &current);
+            start_drag_from(&mut rt, &key);
+            let (x, y) = element_center(&rt, "shell/work").unwrap();
+            rt.pointer_move(x, y);
+            let _ = rt.frame(0.016);
+            assert!(rt.state.drag.target.is_none());
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert_eq!(
+                sidebar_sections::section_paths(&rt.state, "favorites").len(),
+                1
+            );
+
+            // Escape over the section leaves no mark behind.
+            start_drag_from(&mut rt, &key);
+            let (x, y) = hover_row(&mut rt, FAVORITES_HEADER);
+            press(&mut rt, Key::Escape, rune::Mods::NONE);
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert!(rt.state.shell.sidebar.pinned_drag_preview.is_none());
+            assert_eq!(
+                sidebar_sections::section_paths(&rt.state, "favorites").len(),
+                1
+            );
+
+            // A pinned row takes files into its folder, but this one is pinned next to it.
+            start_drag_from(&mut rt, &key);
+            let row = format!("sidebar/row/{FAVORITES}/{}", pinned.display());
+            let (x, y) = hover_row(&mut rt, &row);
+            assert!(rt.state.drag.target.is_none());
+            rt.pointer_up(x, y);
+            let _ = rt.frame(0.016);
+            assert!(sidebar_sections::contains_path(
+                &rt.state,
+                "favorites",
+                &current
+            ));
+            assert!(rt.state.ops.is_empty());
+            assert!(current.join("a.txt").is_file() && !pinned.join("here").exists());
+        });
+    }
+
     #[test]
     fn a_home_tab_has_no_folder_to_pin() {
         on_big_stack(|| {
