@@ -1001,8 +1001,15 @@ pub(super) fn run_menu_cmd_on(
     arg: Option<&str>,
     tx: &mut Tx,
 ) {
-    if target.is_none() && needs_disk(cmd) && (s.refuse_in_archive() || s.refuse_in_secret()) {
-        return;
+    if target.is_none() && needs_disk(cmd) {
+        // Open With inside a Secret Folder is not a write: the chosen
+        // application launches on the verified cache copy (see
+        // `launch_with_app`), so it must not hit the read-only refusal
+        // that tells the user to decrypt permanently.
+        let secret_allows = matches!(cmd, MenuCmd::OpenWith | MenuCmd::SetDefaultApp);
+        if s.refuse_in_archive() || (!secret_allows && s.refuse_in_secret()) {
+            return;
+        }
     }
     match cmd {
         MenuCmd::Filter(command) => command.run(s, arg, tx),

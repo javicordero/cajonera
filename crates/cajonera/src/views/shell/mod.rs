@@ -4310,6 +4310,82 @@ mod tests {
     }
 
     #[test]
+    fn secret_file_opening_is_not_blocked_by_read_only_gate() {
+        on_big_stack(|| {
+            let (mut state, pane, root) = state_with_files();
+            let vault = root.join("vault");
+            state.open_path(
+                pane,
+                cajonera_core::nav::Location::in_secret(vault.clone(), ""),
+                true,
+            );
+            let file_path = vault.join("notes.txt");
+            let mut file_entry = entry(5, file_path.clone());
+            file_entry.kind = cajonera_core::EntryKind::File;
+            file_entry.mime = Some(cajonera_core::MimeInfo {
+                mime: "text/plain".into(),
+                source: cajonera_core::MimeSource::Extension,
+            });
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .change_directory(vault.clone(), vec![file_entry]);
+            state
+                .files
+                .get_mut(&pane)
+                .unwrap()
+                .files_mut()
+                .selection
+                .select_only(&file_path);
+
+            // Double-click path: open_item must route to the secret
+            // cache command, never the read-only refusal toast.
+            let toasts_before = state.shell.overlays.toasts.len();
+            state.open_item(pane, &file_path, false);
+            assert_eq!(
+                state.shell.overlays.toasts.len(),
+                toasts_before,
+                "double-click must not be blocked: {:?}",
+                state
+                    .shell
+                    .overlays
+                    .toasts
+                    .iter()
+                    .map(|t| t.message.as_str())
+                    .collect::<Vec<_>>()
+            );
+
+            // Open With: the chooser loading must start (Unix) instead
+            // of tripping the read-only gate.
+            #[cfg(unix)]
+            {
+                let mut rt = runtime_with(state);
+                rt.update(|s, tx| {
+                    super::keys::run_menu_cmd_on(s, MenuCmd::OpenWith, None, None, tx);
+                });
+                assert!(
+                    rt.state.shell.overlays.toasts.iter().all(|t| !t
+                        .message
+                        .contains(crate::i18n::t("secret.read_only").as_str())),
+                    "Open With blocked by read-only gate: {:?}",
+                    rt.state
+                        .shell
+                        .overlays
+                        .toasts
+                        .iter()
+                        .map(|t| t.message.as_str())
+                        .collect::<Vec<_>>()
+                );
+                assert!(
+                    rt.state.open_with_job.is_some(),
+                    "Open With chooser load must start for secret files"
+                );
+            }
+        });
+    }
+
+    #[test]
     fn secondary_click_on_a_list_folder_row_offers_favorite_and_icon() {
         on_big_stack(|| {
             use cajonera_core::ViewMode;
