@@ -1413,19 +1413,57 @@ fn cancelling_the_password_leaves_the_destination_as_it_was() {
         assert_eq!((asked, conflicts), (1, 0), "{name}");
         assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "{name}");
     }
-    // A wrong password does not move what was there either.
-    let out = tmp.path().join("kept");
-    fs::create_dir_all(out.join("dir")).unwrap();
-    fs::write(out.join("dir/note.txt"), b"old").unwrap();
-    let (outcome, asked, conflicts) = extract_protected(
-        &tmp.path().join("s.zip"),
-        &out,
-        &["bad"],
-        ConflictDecision::RenameExisting,
-    );
-    assert_eq!(outcome.status, OpStatus::Cancelled);
+    // A wrong password does not move what was there either, even one that only the checksum
+    // gives away.
+    let old = tmp.path().join("old.zip");
+    write_zipcrypto(&old, "dir/note.txt", b"new", b"ok");
+    let sly = slips_through(&old);
+    for (archive, wrong) in [(tmp.path().join("s.zip"), "bad"), (old, sly.as_str())] {
+        let out = archive.with_extension("kept");
+        fs::create_dir_all(out.join("dir")).unwrap();
+        fs::write(out.join("dir/note.txt"), b"old").unwrap();
+        let (outcome, asked, conflicts) =
+            extract_protected(&archive, &out, &[wrong], ConflictDecision::RenameExisting);
+        assert_eq!(outcome.status, OpStatus::Cancelled);
+        assert_eq!((asked, conflicts), (2, 0));
+        assert_eq!(fs::read(out.join("dir/note.txt")).unwrap(), b"old");
+    }
+}
+
+#[test]
+fn folders_and_empty_files_do_not_mix_up_what_is_encrypted_in_a_7z() {
+    use sevenz_rust2::ArchiveEntry;
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("mixed.7z");
+    let mut writer = sevenz_rust2::ArchiveWriter::create(&archive).unwrap();
+    writer.set_encrypt_header(false);
+    let nothing = None::<&[u8]>;
+    for round in ["plain", "secret"] {
+        writer
+            .push_archive_entry(
+                ArchiveEntry::new_directory(&format!("{round}-dir")),
+                nothing,
+            )
+            .unwrap();
+        writer
+            .push_archive_entry(ArchiveEntry::new_file(&format!("{round}-empty")), nothing)
+            .unwrap();
+        writer
+            .push_archive_entry(ArchiveEntry::new_file(round), Some(&[7u8; 5000][..]))
+            .unwrap();
+        let password = sevenz_rust2::Password::new("ok");
+        writer.set_content_methods(vec![
+            sevenz_rust2::encoder_options::AesEncoderOptions::new(password).into(),
+            sevenz_rust2::EncoderMethod::LZMA2.into(),
+        ]);
+    }
+    writer.finish().unwrap();
+    let out = tmp.path().join("out");
+    let (outcome, asked, conflicts) =
+        extract_protected(&archive, &out, &["bad", "ok"], ConflictDecision::KeepBoth);
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
     assert_eq!((asked, conflicts), (2, 0));
-    assert_eq!(fs::read(out.join("dir/note.txt")).unwrap(), b"old");
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 6);
 }
 
 #[test]

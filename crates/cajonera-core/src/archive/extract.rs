@@ -1085,19 +1085,35 @@ impl Extractor<'_, '_> {
         self.set_totals(totals.iter().map(|(path, size)| (path.as_path(), *size)));
         drop(totals);
 
-        // Nothing is created or moved until the password opens something.
-        let locked = planned.iter().find_map(|entry| match entry {
+        // Nothing is created or moved until the password opens something. The smallest file is
+        // read whole: opening it is not enough to know that the password is right.
+        let locked = planned.iter().filter_map(|entry| match entry {
             ZipEntryInfo::File {
-                index, encrypted, ..
-            }
-            | ZipEntryInfo::Symlink {
-                index, encrypted, ..
-            } => encrypted.then_some(*index),
-            ZipEntryInfo::Dir { .. } => None,
+                index,
+                encrypted: true,
+                meta,
+                ..
+            } => Some((*index, meta.size.unwrap_or(0))),
+            ZipEntryInfo::Symlink {
+                index,
+                encrypted: true,
+                ..
+            } => Some((*index, 0)),
+            _ => None,
         });
-        if let Some(index) = locked {
+        if let Some((index, size)) = locked.min_by_key(|&(_, size)| (size == 0, size)) {
             let noted = self.errors.len();
-            self.zip_entry(&mut zip, index, Path::new(""), true, |_, _| Ok(()))?;
+            self.zip_entry(&mut zip, index, Path::new(""), true, |job, entry| {
+                if size > SMALL_FILE as u64 || job.trusted {
+                    return Ok(());
+                }
+                job.check_cancel()?;
+                match io::copy(&mut entry.take(SMALL_FILE as u64 + 1), &mut io::sink()) {
+                    Ok(read) => job.trusted = read > 0,
+                    Err(_) => return Err(password::wrong(job.archive)),
+                }
+                Ok(())
+            })?;
             // An entry that cannot be opened is told when its turn comes.
             self.errors.truncate(noted);
         }
