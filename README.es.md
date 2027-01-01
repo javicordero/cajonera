@@ -163,7 +163,7 @@ Los gráficos son una selección de las pruebas. [Método y detalle](docs/perfor
 **Tu equipo y lo que conectas**
 
 - **Discos:** el espacio libre, a la vista. En Linux, móntalos y expúlsalos desde la barra lateral.
-- **Red:** abre carpetas de red ya montadas en tu sistema (SMB, NFS, SSHFS, WebDAV) y las conexiones que recuerda Windows. En Windows y Linux también puede conectarse a servidores SMB y WebDAV, y buscar servidores SMB cuando se lo pides.
+- **Red:** abre carpetas de red ya montadas en tu sistema (SMB, NFS, SSHFS, WebDAV) y las conexiones que recuerda Windows. En Windows y Linux también puede conectarse a servidores SMB, WebDAV y SFTP, y buscar servidores SMB cuando se lo pides.
 - **Móvil:** envía archivos con KDE Connect y explora dispositivos vinculados, en Linux.
 - **Tu sistema:** abre con cualquier aplicación, una terminal en la carpeta (`F4`) y Cajonera como gestor predeterminado, si quieres.
 - **Diez idiomas:** español, inglés, francés, alemán, italiano, portugués de Brasil, chino simplificado y tradicional, japonés y coreano.
