@@ -1,4 +1,4 @@
-//! "Connect to Server (SMB / WebDAV)" modal dialog, background workers, and saved connections UI.
+//! "Connect to Server (SMB / WebDAV / SFTP)" modal dialog, background workers, and saved connections UI.
 //!
 //! All network I/O (connect, disconnect, credential lookup, native discovery) runs on
 //! background worker threads polled from `crate::poll::poll`. Credentials are never
@@ -14,7 +14,7 @@ use cajonera_core::ToastLevel;
 use cajonera_core::network::{
     ConnectionOutcome, Credentials, DiscoveredDevice, DiscoveryProvider, NativeDiscoveryProvider,
     NativeNetworkBackend, NetworkBackend, NetworkError, NetworkProtocol, NetworkTarget,
-    SavedConnection, SavedConnectionsStore, SmbServer, SmbShare,
+    SavedConnection, SavedConnectionsStore, SftpTarget, SmbServer, SmbShare,
 };
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
@@ -29,10 +29,12 @@ pub enum ConnectStatus {
     #[default]
     Idle,
     Connecting,
+    /// The server is new: this text shows its key for the user to accept or not.
+    ConfirmHost(String),
     Error(String),
 }
 
-/// Modal state for Connect to Server (SMB / WebDAV).
+/// Modal state for Connect to Server (SMB / WebDAV / SFTP).
 #[derive(Clone, Debug, Default)]
 pub struct NetworkConnectDialog {
     pub protocol: NetworkProtocol,
@@ -60,6 +62,14 @@ enum Reply {
 
 type Response = Result<Reply, NetworkError>;
 
+/// A connection attempt, kept to repeat it if the user accepts the server's key.
+struct Attempt {
+    target: NetworkTarget,
+    creds: Credentials,
+    save: Option<SavedConnection>,
+    store: Option<(NetworkTarget, String, String)>,
+}
+
 struct DisconnectJob {
     label: String,
     mount_path: PathBuf,
@@ -75,6 +85,7 @@ pub struct NetworkConnectRuntime {
     connect_cancel: Option<Arc<AtomicBool>>,
     pending_save: Option<SavedConnection>,
     pending_creds: Option<(NetworkTarget, String, String)>,
+    attempt: Option<Attempt>,
     discover_rx: Option<mpsc::Receiver<Result<Vec<DiscoveredDevice>, NetworkError>>>,
     discover_cancel: Option<Arc<AtomicBool>>,
     disconnect_job: Option<DisconnectJob>,
@@ -143,6 +154,7 @@ pub fn cancel_connect(s: &mut AppState) {
     s.network_runtime.connect_rx = None;
     s.network_runtime.pending_save = None;
     s.network_runtime.pending_creds = None;
+    s.network_runtime.attempt = None;
     if let Some(ref mut dlg) = s.shell.overlays.network_connect {
         dlg.status = ConnectStatus::Idle;
     }
@@ -183,32 +195,49 @@ pub fn start_discovery(s: &mut AppState) {
 /// Validate the form and start connecting on a background thread.
 ///
 /// Does nothing while an attempt is running: the password has already left the form, so
-/// submitting again would replace that attempt with one that has no password.
+/// submitting again would replace that attempt with one that has no password. The same
+/// goes for an attempt that waits for the user to accept the server's key.
 pub fn start_connect(s: &mut AppState) {
     let Some(dlg) = s.shell.overlays.network_connect.as_mut() else {
         return;
     };
-    if dlg.status == ConnectStatus::Connecting {
+    if matches!(
+        dlg.status,
+        ConnectStatus::Connecting | ConnectStatus::ConfirmHost(_)
+    ) {
         return;
     }
     dlg.shares.clear();
     let server = (dlg.protocol == NetworkProtocol::Smb)
         .then(|| SmbServer::parse(&dlg.address.text))
         .flatten();
-    let target = NetworkTarget::parse(&dlg.address.text);
+    let mut username = {
+        let u = dlg.username.text.trim();
+        (!u.is_empty()).then(|| u.to_owned())
+    };
+    let mut target = NetworkTarget::parse(&dlg.address.text);
+    if target.is_none() && dlg.protocol == NetworkProtocol::Sftp {
+        target = SftpTarget::parse_loose(&dlg.address.text).map(NetworkTarget::Sftp);
+    }
+    // The account is part of an SFTP address, so both places must agree from here on.
+    if let Some(NetworkTarget::Sftp(sftp)) = target {
+        let sftp = match &username {
+            Some(user) => sftp.or_user(user),
+            None => Some(sftp),
+        };
+        username = sftp.as_ref().and_then(|s| s.user().map(str::to_owned));
+        dlg.protocol = NetworkProtocol::Sftp;
+        target = sftp.map(NetworkTarget::Sftp);
+    }
     if server.is_none() && target.is_none() {
-        dlg.status = ConnectStatus::Error(t(if dlg.protocol == NetworkProtocol::Smb {
-            "network.connect.invalid_smb"
-        } else {
-            "network.connect.invalid_dav"
+        dlg.status = ConnectStatus::Error(t(match dlg.protocol {
+            NetworkProtocol::Smb => "network.connect.invalid_smb",
+            NetworkProtocol::WebDav => "network.connect.invalid_dav",
+            NetworkProtocol::Sftp => "network.connect.invalid_sftp",
         }));
         return;
     };
 
-    let username = {
-        let u = dlg.username.text.trim();
-        (!u.is_empty()).then(|| u.to_owned())
-    };
     let password = {
         let p = dlg.password.text.as_str();
         (!p.is_empty()).then(|| p.to_owned())
@@ -219,7 +248,7 @@ pub fn start_connect(s: &mut AppState) {
         let credentials = Credentials {
             username,
             password,
-            remember: false,
+            ..Default::default()
         };
         let (cancel, sender) = begin_connect(s, None, None);
         s.network_runtime.browsing = Some(address);
@@ -262,6 +291,7 @@ pub fn start_connect(s: &mut AppState) {
             username,
             password,
             remember,
+            trusted_host: None,
         },
         saved_entry,
         creds_to_store,
@@ -286,6 +316,7 @@ pub fn connect_saved(s: &mut AppState, id: &str) {
         username: conn.username.clone(),
         password: None,
         remember: conn.remember_credentials,
+        trusted_host: None,
     };
     spawn_connect_worker(s, target, creds, None, None);
 }
@@ -317,7 +348,14 @@ fn spawn_connect_worker(
     pending_save: Option<SavedConnection>,
     pending_creds: Option<(NetworkTarget, String, String)>,
 ) {
+    let attempt = matches!(target, NetworkTarget::Sftp(_)).then(|| Attempt {
+        target: target.clone(),
+        creds: creds.clone(),
+        save: pending_save.clone(),
+        store: pending_creds.clone(),
+    });
     let (cancel, tx_res) = begin_connect(s, pending_save, pending_creds);
+    s.network_runtime.attempt = attempt;
     let _ = std::thread::Builder::new()
         .name("cajonera-net-connect".into())
         .spawn(move || {
@@ -331,10 +369,36 @@ fn spawn_connect_worker(
                 }
                 creds.password = Some(p);
             }
-            let has_creds = creds.username.is_some() || creds.password.is_some();
+            let has_creds = creds.username.is_some()
+                || creds.password.is_some()
+                || creds.trusted_host.is_some();
             let res = backend.connect(&target, has_creds.then_some(&creds), &cancel);
             let _ = tx_res.send(res.map(Reply::Mounted));
         });
+}
+
+/// Repeat the attempt that is waiting, now accepting the key shown to the user.
+fn trust_host(s: &mut AppState) {
+    let Some(ConnectStatus::ConfirmHost(question)) = s
+        .shell
+        .overlays
+        .network_connect
+        .as_ref()
+        .map(|d| d.status.clone())
+    else {
+        return;
+    };
+    let Some(mut attempt) = s.network_runtime.attempt.take() else {
+        return;
+    };
+    attempt.creds.trusted_host = Some(question);
+    spawn_connect_worker(
+        s,
+        attempt.target,
+        attempt.creds,
+        attempt.save,
+        attempt.store,
+    );
 }
 
 /// Disconnect a Cajonera-owned network connection on a background worker.
@@ -429,7 +493,11 @@ pub fn edit_saved(s: &mut AppState, id: &str) {
     };
     dlg.shares.clear();
     dlg.protocol = conn.protocol;
-    dlg.address = rune::TextEdit::new(conn.display_address());
+    dlg.address = rune::TextEdit::new(match conn.to_target() {
+        // The user name has its own field, which would otherwise be ignored.
+        Some(NetworkTarget::Sftp(sftp)) => sftp.url_without_user(),
+        _ => conn.display_address(),
+    });
     dlg.label = rune::TextEdit::new(conn.label);
     dlg.username = rune::TextEdit::new(conn.username.unwrap_or_default());
     dlg.password = secure_text_edit();
@@ -456,8 +524,10 @@ pub fn forget_saved(s: &mut AppState, id: &str) {
     }
 }
 
-fn connection_error(err: NetworkError, browsing: bool) -> String {
+fn connection_error(err: NetworkError, browsing: bool, sftp: bool) -> String {
     match err {
+        NetworkError::HostKeyChanged => t("network.connect.host_changed"),
+        NetworkError::Unreachable if sftp => t("network.connect.sftp_failed"),
         NetworkError::AuthRequired | NetworkError::AccessDenied => t("network.connect.denied"),
         NetworkError::BackendUnavailable(_) if browsing && cfg!(target_os = "linux") => {
             t("network.connect.need_client")
@@ -502,6 +572,7 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
         let browsing = s.network_runtime.browsing.take().is_some();
         let pending_save = s.network_runtime.pending_save.take();
         let pending_creds = s.network_runtime.pending_creds.take();
+        let attempt = s.network_runtime.attempt.take();
         changed = true;
         match res {
             Ok(Reply::Shares(shares)) => {
@@ -534,7 +605,7 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
                 }
                 let target_path = match &outcome.target {
                     NetworkTarget::Smb(share) => share.open_path(&outcome.mount_path),
-                    NetworkTarget::WebDav(_) => outcome.mount_path,
+                    NetworkTarget::WebDav(_) | NetworkTarget::Sftp(_) => outcome.mount_path,
                 }
                 .to_string_lossy()
                 .into_owned();
@@ -549,9 +620,16 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
                 );
                 close(s);
             }
+            Err(NetworkError::UnknownHost(question)) if attempt.is_some() => {
+                if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+                    dlg.status = ConnectStatus::ConfirmHost(question);
+                    s.network_runtime.attempt = attempt;
+                }
+            }
             Err(err) => {
                 if let Some(ref mut dlg) = s.shell.overlays.network_connect {
-                    dlg.status = ConnectStatus::Error(connection_error(err, browsing));
+                    dlg.status =
+                        ConnectStatus::Error(connection_error(err, browsing, attempt.is_some()));
                 }
             }
         }
@@ -608,6 +686,18 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
     changed
 }
 
+/// Sample for `--scene network-connect-sftp`.
+pub fn sample_unknown_host(s: &mut AppState) {
+    if let Some(ref mut dlg) = s.shell.overlays.network_connect {
+        dlg.protocol = NetworkProtocol::Sftp;
+        dlg.address = rune::TextEdit::new("sftp://nas.example/media");
+        dlg.username = rune::TextEdit::new("alice");
+        dlg.status = ConnectStatus::ConfirmHost(
+            "nas.example\nSHA256:uNiVztksCsDhcc0u9e8BrJXVGwS4sSfVSPTFqTfVDGk (ED25519)".into(),
+        );
+    }
+}
+
 /// Render the Connect to Server modal overlay.
 pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appearance) -> El {
     let p = appearance.palette();
@@ -662,7 +752,8 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
     };
 
     let protocol = dialog.protocol;
-    let is_webdav = protocol == NetworkProtocol::WebDav;
+    let is_smb = protocol == NetworkProtocol::Smb;
+    let is_sftp = protocol == NetworkProtocol::Sftp;
 
     let protocol_chip = |key: &'static str, target: NetworkProtocol| {
         let selected = protocol == target;
@@ -697,6 +788,11 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             .focus_ring(2.0, 1.0, p.focus_ring.ink())
             .cursor(rune::Cursor::Pointer)
             .on_press(move |st: &mut AppState, tx: &mut Tx| {
+                if let Some(ref d) = st.shell.overlays.network_connect
+                    && matches!(d.status, ConnectStatus::ConfirmHost(_))
+                {
+                    cancel_connect(st);
+                }
                 if let Some(ref mut d) = st.shell.overlays.network_connect {
                     d.shares.clear();
                     d.protocol = target;
@@ -709,7 +805,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             .child(txt(target.display_name(), TYPE_SMALL, p.text_primary.ink()))
     };
 
-    let protocol_row = row()
+    let mut protocol_row = row()
         .key("net-connect/protocol")
         .w_full()
         .gap(8.0)
@@ -718,19 +814,32 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             "net-connect/proto-webdav",
             NetworkProtocol::WebDav,
         ));
+    // macOS has no built-in way to mount SFTP folders.
+    if cfg!(not(target_os = "macos")) {
+        protocol_row = protocol_row.child(protocol_chip(
+            "net-connect/proto-sftp",
+            NetworkProtocol::Sftp,
+        ));
+    }
 
+    let (address_label, address_placeholder) = match protocol {
+        NetworkProtocol::Smb => (
+            "network.connect.address",
+            "network.connect.address_placeholder",
+        ),
+        NetworkProtocol::WebDav => (
+            "network.connect.address_webdav",
+            "network.connect.address_webdav_placeholder",
+        ),
+        NetworkProtocol::Sftp => (
+            "network.connect.address_sftp",
+            "network.connect.address_sftp_placeholder",
+        ),
+    };
     let address_field = field(
         "net-connect/address",
-        if is_webdav {
-            "network.connect.address_webdav"
-        } else {
-            "network.connect.address"
-        },
-        if is_webdav {
-            t("network.connect.address_webdav_placeholder")
-        } else {
-            t("network.connect.address_placeholder")
-        },
+        address_label,
+        t(address_placeholder),
         &dialog.address,
         true,
         |d| &mut d.address,
@@ -849,7 +958,24 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                 )),
         );
 
-    if !dialog.shares.is_empty() && dialog.address.text == dialog.shares_for && !is_webdav {
+    if is_sftp {
+        card = card.child(
+            txt(
+                t(if cfg!(windows) {
+                    "network.connect.sftp_note_windows"
+                } else {
+                    "network.connect.sftp_note"
+                }),
+                TYPE_CAPTION,
+                p.text_muted.ink(),
+            )
+            .w_full()
+            .wrap()
+            .key("net-connect/sftp-note"),
+        );
+    }
+
+    if !dialog.shares.is_empty() && dialog.address.text == dialog.shares_for && is_smb {
         card = card.child(
             txt(
                 t("network.connect.choose_share"),
@@ -913,14 +1039,35 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                 p.accent.ink(),
             ));
         }
+        ConnectStatus::ConfirmHost(question) => {
+            card = card
+                .child(
+                    txt(
+                        t("network.connect.unknown_host"),
+                        TYPE_BODY_MEDIUM,
+                        p.text_primary.ink(),
+                    )
+                    .w_full()
+                    .wrap(),
+                )
+                .child(
+                    txt(question.clone(), TYPE_SMALL, p.text_secondary.ink())
+                        .w_full()
+                        .wrap()
+                        .key("net-connect/host-key"),
+                );
+        }
         ConnectStatus::Error(msg) => {
-            card = card.child(txt(msg.clone(), TYPE_SMALL, p.danger.ink()));
+            card = card.child(txt(msg.clone(), TYPE_SMALL, p.danger.ink()).w_full().wrap());
         }
     }
 
     let look = super::tags::settings_look(appearance);
+    let confirming = matches!(dialog.status, ConnectStatus::ConfirmHost(_));
     let submit = move |st: &mut AppState| {
-        if connecting {
+        if confirming {
+            trust_host(st);
+        } else if connecting {
             cancel_connect(st);
         } else {
             start_connect(st);
@@ -928,7 +1075,9 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
     };
     let primary_label = if connecting {
         t("network.connect.cancel")
-    } else if !is_webdav && SmbServer::parse(&dialog.address.text).is_some() {
+    } else if confirming {
+        t("network.connect.trust_host")
+    } else if is_smb && SmbServer::parse(&dialog.address.text).is_some() {
         t("network.connect.browse")
     } else {
         t("network.connect.connect")
@@ -943,16 +1092,21 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         .key("net-connect/close")
         .on_press(|st: &mut AppState| close(st));
 
-    card = card.child(
-        row()
-            .w_full()
-            .gap(8.0)
-            .child(el().grow(1.0))
-            .child(close_btn)
-            .child(primary_btn),
-    );
+    let mut buttons = row()
+        .w_full()
+        .gap(8.0)
+        .child(el().grow(1.0))
+        .child(close_btn);
+    if confirming {
+        buttons = buttons.child(
+            look.button(&t("network.connect.cancel"), false)
+                .key("net-connect/distrust")
+                .on_press(|st: &mut AppState| cancel_connect(st)),
+        );
+    }
+    card = card.child(buttons.child(primary_btn));
 
-    if !is_webdav {
+    if is_smb {
         card = card.child(hairline(p.border.ink()).key("net-connect/discovery-sep"));
 
         let discovering = dialog.discovering;
@@ -1019,7 +1173,10 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                                 let prefill = format!("\\\\{addr}\\");
                                 #[cfg(not(windows))]
                                 let prefill = format!("smb://{addr}/");
-                                if d.status == ConnectStatus::Connecting {
+                                if matches!(
+                                    d.status,
+                                    ConnectStatus::Connecting | ConnectStatus::ConfirmHost(_)
+                                ) {
                                     return;
                                 }
                                 d.shares.clear();
@@ -1376,6 +1533,79 @@ mod tests {
             assert!(sender.send(Ok(Reply::Shares(Vec::new()))).is_err());
         });
         assert_eq!(dialog(&rt).status, ConnectStatus::Idle);
+    }
+
+    #[test]
+    fn an_unknown_sftp_server_waits_for_the_user() {
+        let mut rt = open_dialog_runtime();
+        let target = NetworkTarget::parse("sftp://alice@box.local").unwrap();
+        let mut worker = None;
+        rt.update(|s, _| {
+            worker = Some(begin_connect(s, None, None).1);
+            s.network_runtime.attempt = Some(Attempt {
+                target: target.clone(),
+                creds: Credentials::default(),
+                save: None,
+                store: None,
+            });
+        });
+        worker
+            .unwrap()
+            .send(Err(NetworkError::UnknownHost("SHA256:abc".into())))
+            .unwrap();
+        rt.update(|s, tx| assert!(poll(s, tx)));
+        let _ = rt.frame(0.016);
+        let asked = ConnectStatus::ConfirmHost("SHA256:abc".into());
+        assert_eq!(dialog(&rt).status, asked);
+
+        // Enter in a field does not count as accepting the key.
+        rt.update(|s, _| start_connect(s));
+        assert_eq!(dialog(&rt).status, asked);
+        assert!(rt.state.network_runtime.connect_rx.is_none());
+
+        rt.update(|s, _| cancel_connect(s));
+        assert_eq!(dialog(&rt).status, ConnectStatus::Idle);
+        assert!(rt.state.network_runtime.attempt.is_none());
+        rt.update(|s, _| trust_host(s));
+        assert!(rt.state.network_runtime.connect_rx.is_none());
+    }
+
+    #[test]
+    fn sftp_form_rejects_an_invalid_account_without_connecting() {
+        let mut rt = open_dialog_runtime();
+        rt.update(|s, _| {
+            let dlg = s.shell.overlays.network_connect.as_mut().unwrap();
+            dlg.protocol = NetworkProtocol::Sftp;
+            dlg.address = rune::TextEdit::new("box.local");
+            dlg.username = rune::TextEdit::new("alice:secret");
+            start_connect(s);
+        });
+        assert_eq!(
+            dialog(&rt).status,
+            ConnectStatus::Error(t("network.connect.invalid_sftp"))
+        );
+        assert!(rt.state.network_runtime.connect_rx.is_none());
+    }
+
+    #[test]
+    fn editing_a_saved_sftp_connection_keeps_the_user_in_its_field() {
+        let mut rt = open_dialog_runtime();
+        rt.update(|s, _| {
+            let target = NetworkTarget::parse("sftp://alice@box.local:2222/srv").unwrap();
+            let conn = SavedConnection::from_target(&target, None, None, false);
+            let id = conn.id.clone();
+            s.shell
+                .overlays
+                .network_connect
+                .as_mut()
+                .unwrap()
+                .saved
+                .push(conn);
+            edit_saved(s, &id);
+        });
+        assert_eq!(dialog(&rt).address.text, "sftp://box.local:2222/srv");
+        assert_eq!(dialog(&rt).username.text, "alice");
+        assert_eq!(dialog(&rt).protocol, NetworkProtocol::Sftp);
     }
 
     #[test]

@@ -29,7 +29,8 @@
 //! - `conflict` and `conflict-batch` (and `-light`) the questions of a copy that finds one or
 //!   several names taken; `close-running` closing the window during a copy; `tasks` the task
 //!   panel with a waiting and an interrupted copy, `tasks-cleanup` its question;
-//! - `trash-empty`, `network-connect` and `properties` those dialogs;
+//! - `trash-empty`, `network-connect` and `properties` those dialogs; `network-connect-sftp`
+//!   an SFTP server seen for the first time;
 //! - `home` (and `-light`, `-first-run`, `-search`, `-split`) the home page with sample
 //!   pins, layouts, recent items, disks and tags. The page adapts to its pane:
 //!   `--size 640x900` shows it in a narrow window;
@@ -148,6 +149,7 @@ pub const ALL: &[Scene] = &[
     ("tasks-cleanup", |s| tasks(s, true)),
     ("trash-empty", trash_empty),
     ("network-connect", network_connect),
+    ("network-connect-sftp", network_connect_sftp),
     ("properties", properties),
     ("undo-history", undo_history),
     ("undo-history-light", undo_history_light),
@@ -1812,6 +1814,11 @@ fn trash_empty(state: &mut AppState) {
 fn network_connect(state: &mut AppState) {
     files(state);
     crate::views::shell::network_connect::open(state, &mut rune::Tx::default());
+}
+
+fn network_connect_sftp(state: &mut AppState) {
+    network_connect(state);
+    crate::views::shell::network_connect::sample_unknown_host(state);
 }
 
 fn properties(state: &mut AppState) {
