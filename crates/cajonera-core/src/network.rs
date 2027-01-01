@@ -1,7 +1,7 @@
-//! Network connections (SMB & WebDAV), native authentication, discovery, and saved connections.
+//! Network connections (SMB, WebDAV & SFTP), native authentication, discovery, and saved connections.
 //!
-//! - Address parsing (`SmbShare`, `WebDavShare`, `NetworkTarget`) never performs I/O
-//!   and rejects embedded credentials.
+//! - Address parsing (`SmbShare`, `WebDavShare`, `SftpTarget`, `NetworkTarget`) never
+//!   performs I/O and rejects embedded passwords.
 //! - Native backends delegate to Windows WNet/Credential Manager (`cajonera-winshare`)
 //!   or Linux GIO/GVfs and Secret Service (`secret-tool`), never storing secrets in
 //!   plaintext files, command arguments, or logs.
@@ -26,6 +26,7 @@ pub enum NetworkProtocol {
     #[default]
     Smb,
     WebDav,
+    Sftp,
 }
 
 impl NetworkProtocol {
@@ -33,6 +34,7 @@ impl NetworkProtocol {
         match self {
             Self::Smb => "SMB",
             Self::WebDav => "WebDAV",
+            Self::Sftp => "SFTP",
         }
     }
 }
@@ -47,6 +49,8 @@ pub struct SmbShare {
 
 mod browse;
 pub use browse::SmbServer;
+mod sftp;
+pub use sftp::SftpTarget;
 
 impl SmbShare {
     /// Accept a UNC address or an SMB URL naming exactly one share.
@@ -184,72 +188,20 @@ impl WebDavShare {
             return None;
         }
 
-        let (host, port) = if let Some(idx) = authority.rfind(':') {
-            let h = &authority[..idx];
-            let p_str = &authority[idx + 1..];
-            if p_str.is_empty() {
-                return None;
-            }
-            let parsed_port = p_str.parse::<u16>().ok()?;
-            if parsed_port == 0 {
-                return None;
-            }
-            let default_port = if tls { 443 } else { 80 };
-            let normalized_port = (parsed_port != default_port).then_some(parsed_port);
-            (h, normalized_port)
-        } else {
-            (authority, None)
-        };
-
-        if host.is_empty()
-            || host == "."
-            || host == ".."
-            || host.chars().any(|c| {
-                c.is_whitespace()
-                    || c.is_control()
-                    || matches!(c, '@' | ':' | '%' | '*' | '?' | '#' | '"' | '<' | '>' | '|')
-            })
-        {
-            return None;
-        }
-
-        let mut segments = Vec::new();
-        for seg in raw_path.split('/') {
-            if seg.is_empty() {
-                continue;
-            }
-            let decoded = decode_share(seg)?;
-            if decoded.is_empty()
-                || decoded == "."
-                || decoded == ".."
-                || decoded.chars().any(|c| {
-                    c.is_control()
-                        || matches!(c, '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' | ':')
-                })
-            {
-                return None;
-            }
-            segments.push(decoded);
-        }
+        let (host, port) = parse_host_port(authority, if tls { 443 } else { 80 })?;
 
         Some(Self {
             tls,
-            host: host.to_owned(),
+            host,
             port,
-            path: segments.join("/"),
+            path: decode_path(raw_path)?,
         })
     }
 
     /// Construct from already-validated parts.
     pub fn from_parts(tls: bool, host: &str, port: Option<u16>, path: &str) -> Option<Self> {
         let scheme = if tls { "https" } else { "http" };
-        let clean_path = path.trim().trim_matches('/');
-        let encoded_path = if clean_path.is_empty() {
-            String::new()
-        } else {
-            let parts: Vec<String> = clean_path.split('/').map(encode_share).collect();
-            format!("/{}", parts.join("/"))
-        };
+        let encoded_path = encode_path(path.trim().trim_matches('/'));
         let url = match port {
             Some(p) => format!("{scheme}://{}:{p}{encoded_path}", host.trim()),
             None => format!("{scheme}://{}{encoded_path}", host.trim()),
@@ -273,19 +225,10 @@ impl WebDavShare {
         &self.path
     }
 
-    fn encoded_path(&self) -> String {
-        if self.path.is_empty() {
-            String::new()
-        } else {
-            let parts: Vec<String> = self.path.split('/').map(encode_share).collect();
-            format!("/{}", parts.join("/"))
-        }
-    }
-
     fn format_url(&self, scheme: &str) -> String {
         match self.port {
-            Some(p) => format!("{scheme}://{}:{p}{}", self.host, self.encoded_path()),
-            None => format!("{scheme}://{}{}", self.host, self.encoded_path()),
+            Some(p) => format!("{scheme}://{}:{p}{}", self.host, encode_path(&self.path)),
+            None => format!("{scheme}://{}{}", self.host, encode_path(&self.path)),
         }
     }
 
@@ -340,6 +283,58 @@ impl WebDavShare {
     }
 }
 
+/// Split `host[:port]`, leaving out a port that equals the protocol's default.
+fn parse_host_port(authority: &str, default_port: u16) -> Option<(String, Option<u16>)> {
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => {
+            let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
+            (host, (port != default_port).then_some(port))
+        }
+        None => (authority, None),
+    };
+    if host.is_empty()
+        || host == "."
+        || host == ".."
+        || host.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '@' | ':' | '%' | '*' | '?' | '#' | '"' | '<' | '>' | '|')
+        })
+    {
+        return None;
+    }
+    Some((host.to_owned(), port))
+}
+
+/// Decode a URL path into `a/b`, without empty segments. Rejects `.`, `..` and names
+/// that are not valid on every platform.
+fn decode_path(raw_path: &str) -> Option<String> {
+    let mut segments = Vec::new();
+    for seg in raw_path.split('/').filter(|seg| !seg.is_empty()) {
+        let decoded = decode_share(seg)?;
+        if decoded.is_empty()
+            || decoded == "."
+            || decoded == ".."
+            || decoded.chars().any(|c| {
+                c.is_control() || matches!(c, '/' | '\\' | '*' | '?' | '"' | '<' | '>' | '|' | ':')
+            })
+        {
+            return None;
+        }
+        segments.push(decoded);
+    }
+    Some(segments.join("/"))
+}
+
+/// Encode `a/b` as `/a/b` for a URL; the root stays empty.
+fn encode_path(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = path.split('/').map(encode_share).collect();
+    format!("/{}", parts.join("/"))
+}
+
 fn strip_scheme_ci<'a>(input: &'a str, scheme: &str) -> Option<&'a str> {
     let prefix = input.get(..scheme.len())?;
     prefix
@@ -347,16 +342,17 @@ fn strip_scheme_ci<'a>(input: &'a str, scheme: &str) -> Option<&'a str> {
         .then(|| &input[scheme.len()..])
 }
 
-/// A validated remote network target (SMB or WebDAV).
+/// A validated remote network target (SMB, WebDAV or SFTP).
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum NetworkTarget {
     Smb(SmbShare),
     WebDav(WebDavShare),
+    Sftp(SftpTarget),
 }
 
 impl NetworkTarget {
-    /// Parse either an SMB address (`\\server\share`, `smb://...`) or a WebDAV URL
-    /// (`https://...`, `http://...`, `davs://...`, `dav://...`).
+    /// Parse an SMB address (`\\server\share`, `smb://...`), a WebDAV URL (`https://...`,
+    /// `http://...`, `davs://...`, `dav://...`) or an `sftp://...` URL.
     pub fn parse(input: &str) -> Option<Self> {
         let trimmed = input.trim();
         if strip_scheme_ci(trimmed, "https://").is_some()
@@ -365,6 +361,8 @@ impl NetworkTarget {
             || strip_scheme_ci(trimmed, "dav://").is_some()
         {
             WebDavShare::parse(trimmed).map(Self::WebDav)
+        } else if strip_scheme_ci(trimmed, "sftp://").is_some() {
+            SftpTarget::parse(trimmed).map(Self::Sftp)
         } else {
             SmbShare::location(trimmed).map(Self::Smb)
         }
@@ -374,6 +372,7 @@ impl NetworkTarget {
         match self {
             Self::Smb(_) => NetworkProtocol::Smb,
             Self::WebDav(_) => NetworkProtocol::WebDav,
+            Self::Sftp(_) => NetworkProtocol::Sftp,
         }
     }
 
@@ -381,6 +380,7 @@ impl NetworkTarget {
         match self {
             Self::Smb(s) => s.key(),
             Self::WebDav(d) => d.key(),
+            Self::Sftp(s) => s.key(),
         }
     }
 
@@ -388,6 +388,7 @@ impl NetworkTarget {
         match self {
             Self::Smb(s) => s.credential_target(),
             Self::WebDav(d) => d.credential_target(),
+            Self::Sftp(s) => s.credential_target(),
         }
     }
 
@@ -413,17 +414,23 @@ impl NetworkTarget {
                 }
             }
             Self::WebDav(d) => d.http_url(),
+            Self::Sftp(s) => s.url(),
         }
     }
 
     pub fn default_label(&self) -> String {
         match self {
             Self::Smb(s) => format!("{} ({})", s.share(), s.server()),
-            Self::WebDav(d) => match d.path().rsplit('/').next().filter(|s| !s.is_empty()) {
-                Some(seg) => format!("{seg} ({})", d.host()),
-                None => d.host().to_owned(),
-            },
+            Self::WebDav(d) => folder_label(d.path(), d.host()),
+            Self::Sftp(s) => folder_label(s.path(), s.host()),
         }
+    }
+}
+
+fn folder_label(path: &str, host: &str) -> String {
+    match path.rsplit('/').next().filter(|name| !name.is_empty()) {
+        Some(name) => format!("{name} ({host})"),
+        None => host.to_owned(),
     }
 }
 
@@ -460,7 +467,7 @@ fn decode_share(value: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-/// Optional credentials supplied for an SMB connection.
+/// Optional credentials supplied for a connection.
 ///
 /// `Debug` redacts the password so it cannot leak into logs or diagnostics.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -469,6 +476,9 @@ pub struct Credentials {
     pub password: Option<String>,
     /// Explicit user consent to store credentials in the OS keyring.
     pub remember: bool,
+    /// The [`NetworkError::UnknownHost`] text the user accepted. A server that shows another
+    /// key is asked about again.
+    pub trusted_host: Option<String>,
 }
 
 impl fmt::Debug for Credentials {
@@ -477,6 +487,7 @@ impl fmt::Debug for Credentials {
             .field("username", &self.username)
             .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
             .field("remember", &self.remember)
+            .field("trusted_host", &self.trusted_host)
             .finish()
     }
 }
@@ -484,7 +495,9 @@ impl fmt::Debug for Credentials {
 /// Structured error for network connection, authentication, and discovery operations.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NetworkError {
-    #[error("invalid address; use \\\\server\\share, smb://server/share, or https://host/path")]
+    #[error(
+        "invalid address; use \\\\server\\share, smb://server/share, https://host/path, or sftp://host/path"
+    )]
     InvalidAddress,
     #[error("authentication required or invalid credentials")]
     AuthRequired,
@@ -494,6 +507,11 @@ pub enum NetworkError {
     CredentialConflict,
     #[error("server or share is unreachable")]
     Unreachable,
+    /// First connection to this SSH server. The text is its address and key fingerprint.
+    #[error("unknown server: {0}")]
+    UnknownHost(String),
+    #[error("the server's key does not match the one in known_hosts")]
+    HostKeyChanged,
     #[error("operation cancelled")]
     Cancelled,
     #[error("native network backend unavailable: {0}")]
@@ -526,7 +544,7 @@ pub struct DiscoveredDevice {
     pub port: Option<u16>,
 }
 
-/// Abstraction over platform network connection (SMB / WebDAV) and credential storage.
+/// Abstraction over platform network connection (SMB / WebDAV / SFTP) and credential storage.
 pub trait NetworkBackend: Send + Sync {
     fn connect(
         &self,
@@ -582,16 +600,20 @@ mod platform {
             WinNetworkError::WebClientUnavailable => NetworkError::BackendUnavailable(
                 "Windows could not open the WebDAV address (check the URL, that the WebClient service is running, and use HTTPS)".to_owned(),
             ),
+            WinNetworkError::SshfsUnavailable => NetworkError::BackendUnavailable(
+                "install WinFsp and SSHFS-Win to open SFTP servers".to_owned(),
+            ),
             WinNetworkError::Other(code) => {
                 NetworkError::Io(format!("Windows network error code {code}"))
             }
         }
     }
 
-    fn windows_unc(target: &NetworkTarget) -> String {
+    fn windows_unc(target: &NetworkTarget, with_key: bool) -> String {
         match target {
             NetworkTarget::Smb(s) => s.unc_path(),
             NetworkTarget::WebDav(d) => d.windows_unc(),
+            NetworkTarget::Sftp(s) => s.windows_unc(with_key),
         }
     }
 
@@ -605,12 +627,13 @@ mod platform {
             if cancel.load(Ordering::Relaxed) {
                 return Err(NetworkError::Cancelled);
             }
-            let unc = windows_unc(target);
             let user = credentials.and_then(|c| c.username.as_deref());
             let pass = credentials.and_then(|c| c.password.as_deref());
+            let unc = windows_unc(target, pass.is_none());
             let outcome = match target {
                 NetworkTarget::Smb(_) => win_net::connect_smb(&unc, user, pass),
                 NetworkTarget::WebDav(_) => win_net::connect_webdav(&unc, user, pass),
+                NetworkTarget::Sftp(_) => win_net::connect_sftp(&unc, pass),
             }
             .map_err(map_err)?;
             if cancel.load(Ordering::Relaxed) {
@@ -618,6 +641,7 @@ mod platform {
                     let _ = match target {
                         NetworkTarget::Smb(_) => win_net::disconnect_smb(&unc),
                         NetworkTarget::WebDav(_) => win_net::disconnect_webdav(&unc),
+                        NetworkTarget::Sftp(_) => win_net::disconnect_sftp(&unc),
                     };
                 }
                 return Err(NetworkError::Cancelled);
@@ -639,12 +663,14 @@ mod platform {
         fn disconnect(
             &self,
             target: &NetworkTarget,
-            _mount_path: &Path,
+            mount_path: &Path,
         ) -> Result<(), NetworkError> {
-            let unc = windows_unc(target);
+            let unc = windows_unc(target, false);
             match target {
                 NetworkTarget::Smb(_) => win_net::disconnect_smb(&unc),
                 NetworkTarget::WebDav(_) => win_net::disconnect_webdav(&unc),
+                // The path tells whether it was opened with a password or a key.
+                NetworkTarget::Sftp(_) => win_net::disconnect_sftp(&mount_path.to_string_lossy()),
             }
             .map_err(map_err)
         }
@@ -690,10 +716,12 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
+    use super::sftp::{GioPrompt, fingerprints, first_known_hosts, gio_prompt};
     use super::*;
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::sync::atomic::Ordering;
+    use std::sync::mpsc;
     use std::time::Duration;
 
     /// The package that ships GVfs' WebDAV module differs between distributions.
@@ -702,6 +730,7 @@ mod platform {
     fn gio_local_path(uri: &str) -> Option<PathBuf> {
         let out = Command::new("gio")
             .env("LC_ALL", "C.UTF-8")
+            .env("LANGUAGE", "C")
             .args(["info", "--attributes=standard::*", uri])
             .stdin(Stdio::null())
             .output()
@@ -740,10 +769,328 @@ mod platform {
         }
     }
 
+    const SFTP_BACKEND_HINT: &str = "GVfs or its SFTP module is not installed; install gvfs and openssh (Arch) or gvfs-backends and openssh-client (Debian, Ubuntu)";
+
+    /// `gio` reads answers into a 256-byte buffer, line break and terminator included.
+    const GIO_MAX_ANSWER: usize = 254;
+
+    /// Mount the server and return the local path of the target's folder.
+    fn connect_sftp(
+        target: &SftpTarget,
+        credentials: Option<&Credentials>,
+        cancel: &AtomicBool,
+    ) -> Result<PathBuf, NetworkError> {
+        let root = target.root_url();
+        // Another folder of the same server may be open already.
+        let mounted_here = gio_local_path(&root).is_none();
+        if mounted_here {
+            if let Some(trusted) = credentials.and_then(|c| c.trusted_host.as_deref()) {
+                let key = host_key::read(target, cancel)?;
+                if key.description != trusted {
+                    return Err(NetworkError::UnknownHost(key.description));
+                }
+                host_key::remember(target, &key)?;
+            }
+            gio_mount_sftp(target, credentials, cancel)?;
+        }
+        let uri = target.url();
+        let result = if cancel.load(Ordering::Relaxed) {
+            Err(NetworkError::Cancelled)
+        } else if let Some(path) = gio_local_path(&uri) {
+            return Ok(path);
+        } else if gio_local_path(&root).is_some() {
+            Err(NetworkError::Io(
+                "the folder does not exist on the server or cannot be opened".to_owned(),
+            ))
+        } else {
+            Err(NetworkError::NoLocalPath(
+                "GVfs mounted the server without a local FUSE path; install/enable gvfs-fuse (gvfsd-fuse) to browse it in Cajonera".to_owned(),
+            ))
+        };
+        if mounted_here {
+            let _ = Command::new("gio")
+                .args(["mount", "-u", &root])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        result
+    }
+
+    /// Run `gio mount`, answering its prompts one by one: which ones appear depends on the
+    /// server's key being known and on the SSH keys of the user.
+    fn gio_mount_sftp(
+        target: &SftpTarget,
+        credentials: Option<&Credentials>,
+        cancel: &AtomicBool,
+    ) -> Result<(), NetworkError> {
+        let mut password = credentials.and_then(|c| c.password.as_deref());
+        if password.is_some_and(|p| p.contains(['\n', '\r', '\0']) || p.len() > GIO_MAX_ANSWER) {
+            return Err(NetworkError::AuthRequired);
+        }
+        let mut child = Command::new("gio")
+            .env("LC_ALL", "C.UTF-8")
+            .env("LANGUAGE", "C")
+            .args(["mount", &target.root_url()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    NetworkError::BackendUnavailable(SFTP_BACKEND_HINT.to_owned())
+                } else {
+                    NetworkError::Io(e.to_string())
+                }
+            })?;
+        let mut stdin = child.stdin.take();
+        let (sender, chunks) = mpsc::channel();
+        if let Some(out) = child.stdout.take() {
+            forward(out, sender.clone(), false);
+        }
+        if let Some(err) = child.stderr.take() {
+            forward(err, sender, true);
+        }
+
+        let (mut output, mut errors) = (Vec::new(), Vec::new());
+        // Why the attempt was given up. Closing `stdin` makes `gio` cancel the mount.
+        let mut refused = None;
+        let mut unknown_host = false;
+        let mut default_user = String::new();
+        let mut exit = None;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(NetworkError::Cancelled);
+            }
+            match chunks.recv_timeout(Duration::from_millis(50)) {
+                Ok((true, chunk)) => errors.extend(chunk),
+                Ok((false, chunk)) => {
+                    output.extend(chunk);
+                    let text = String::from_utf8_lossy(&output);
+                    let Some(prompt) = gio_prompt(&text) else {
+                        continue;
+                    };
+                    let answer = match prompt {
+                        // Asked only if the address has no user: give the one SSH would use.
+                        GioPrompt::User => host_key::setting(target, "user").map(|user| {
+                            default_user = user.unwrap_or_default();
+                            default_user.as_str()
+                        }),
+                        // A second request means that the first answer was wrong.
+                        GioPrompt::Password => password.take().ok_or(NetworkError::AuthRequired),
+                        // The server is not in `known_hosts`. GVfs cannot always read the
+                        // fingerprint, so its question is never accepted: see `host_key`.
+                        GioPrompt::Choice => {
+                            unknown_host = true;
+                            Err(NetworkError::Cancelled)
+                        }
+                    };
+                    match answer {
+                        Ok(answer) => {
+                            if let Some(pipe) = stdin.as_mut() {
+                                let _ = writeln!(pipe, "{answer}");
+                            }
+                        }
+                        Err(err) => {
+                            refused.get_or_insert(err);
+                            stdin = None;
+                        }
+                    }
+                    output.clear();
+                }
+                // `gio` may have started a daemon that keeps the pipes open, so its exit
+                // counts as the end once nothing else arrives.
+                Err(_) if exit.is_some() => break,
+                Err(err) => {
+                    exit = child
+                        .try_wait()
+                        .map_err(|e| NetworkError::Io(e.to_string()))?;
+                    if exit.is_none() && err == mpsc::RecvTimeoutError::Disconnected {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            }
+        }
+        if unknown_host {
+            return Err(if credentials.is_some_and(|c| c.trusted_host.is_some()) {
+                // Only reachable if SSH is set up to ignore the saved key.
+                NetworkError::Io("SSH does not use the saved key of the server".to_owned())
+            } else {
+                NetworkError::UnknownHost(host_key::read(target, cancel)?.description)
+            });
+        }
+        if let Some(err) = refused {
+            return Err(err);
+        }
+        if exit.is_some_and(|status| status.success()) {
+            return Ok(());
+        }
+        let errors = String::from_utf8_lossy(&errors).to_lowercase();
+        Err(if errors.contains("host key verification failed") {
+            NetworkError::HostKeyChanged
+        } else if errors.contains("permission denied") {
+            NetworkError::AuthRequired
+        } else if errors.contains("not mountable") || errors.contains("not supported") {
+            NetworkError::BackendUnavailable(SFTP_BACKEND_HINT.to_owned())
+        } else {
+            NetworkError::Unreachable
+        })
+    }
+
+    /// The identity of a server that is not in `known_hosts` yet.
+    mod host_key {
+        use super::*;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+        pub(super) struct HostKey {
+            /// Address and fingerprint, as shown to the user.
+            pub(super) description: String,
+            /// The `known_hosts` lines that SSH would write for it.
+            lines: Vec<u8>,
+        }
+
+        fn ssh(target: &SftpTarget) -> Command {
+            let mut cmd = Command::new("ssh");
+            if let Some(port) = target.port() {
+                cmd.args(["-p", &port.to_string()]);
+            }
+            if let Some(user) = target.user() {
+                cmd.args(["-l", user]);
+            }
+            cmd.stdin(Stdio::null()).stderr(Stdio::null());
+            cmd
+        }
+
+        fn spawn_error(err: std::io::Error) -> NetworkError {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                NetworkError::BackendUnavailable(SFTP_BACKEND_HINT.to_owned())
+            } else {
+                NetworkError::Io(err.to_string())
+            }
+        }
+
+        /// Ask the server for its key without signing in. `ssh` itself writes it to a
+        /// scratch file, so aliases, jump hosts and key preferences apply as usual.
+        pub(super) fn read(
+            target: &SftpTarget,
+            cancel: &AtomicBool,
+        ) -> Result<HostKey, NetworkError> {
+            let scratch = tempfile::tempdir().map_err(|e| NetworkError::Io(e.to_string()))?;
+            let file = scratch.path().join("known_hosts");
+            let mut child = ssh(target)
+                .arg(format!("-oUserKnownHostsFile={}", file.display()))
+                .args([
+                    "-oGlobalKnownHostsFile=/dev/null",
+                    "-oStrictHostKeyChecking=accept-new",
+                    "-oUpdateHostKeys=no",
+                    "-oPreferredAuthentications=none",
+                    "-oBatchMode=yes",
+                    "-oConnectTimeout=15",
+                    "-oControlMaster=no",
+                    "-oControlPath=none",
+                    "-oClearAllForwardings=yes",
+                    "-oPermitLocalCommand=no",
+                    "-oRemoteCommand=none",
+                    "--",
+                    target.host(),
+                    "true",
+                ])
+                .stdout(Stdio::null())
+                .spawn()
+                .map_err(spawn_error)?;
+            // It normally fails, because no way to sign in is offered.
+            wait_cancellable(&mut child, cancel)?;
+            let lines = std::fs::read(&file).map_err(|_| NetworkError::Unreachable)?;
+            let listing = Command::new("ssh-keygen")
+                .arg("-lf")
+                .arg(&file)
+                .stdin(Stdio::null())
+                .output()
+                .map_err(spawn_error)?;
+            let fingerprint = fingerprints(&String::from_utf8_lossy(&listing.stdout))
+                .ok_or(NetworkError::Unreachable)?;
+            let port = target.port().map_or(String::new(), |p| format!(":{p}"));
+            Ok(HostKey {
+                description: format!("{}{port}\n{fingerprint}", target.host()),
+                lines,
+            })
+        }
+
+        /// The value SSH uses for `name` with this server, after reading its configuration.
+        pub(super) fn setting(
+            target: &SftpTarget,
+            name: &str,
+        ) -> Result<Option<String>, NetworkError> {
+            let config = ssh(target)
+                .args(["-G", "--", target.host()])
+                .output()
+                .map_err(spawn_error)?;
+            Ok(String::from_utf8_lossy(&config.stdout)
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_owned()))
+        }
+
+        /// Add the key to the user's `known_hosts`, where SSH checks it from now on.
+        pub(super) fn remember(target: &SftpTarget, key: &HostKey) -> Result<(), NetworkError> {
+            let file = setting(target, "userknownhostsfile")?
+                .as_deref()
+                .and_then(|files| first_known_hosts(files, Path::is_file))
+                .ok_or_else(|| NetworkError::Io("SSH has no known_hosts file".to_owned()))?;
+            append(&file, &key.lines)
+                .map_err(|e| NetworkError::Io(format!("could not save the server's key: {e}")))
+        }
+
+        fn append(file: &Path, lines: &[u8]) -> std::io::Result<()> {
+            if let Some(dir) = file.parent().filter(|dir| !dir.exists()) {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(dir)?;
+            }
+            let mut data = Vec::new();
+            match std::fs::read(file) {
+                Ok(current) if current.last().is_some_and(|byte| *byte != b'\n') => {
+                    data.push(b'\n');
+                }
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+                _ => {}
+            }
+            data.extend_from_slice(lines);
+            std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .mode(0o600)
+                .open(file)?
+                .write_all(&data)
+        }
+    }
+
+    /// Send what `pipe` prints as it arrives: prompts do not end with a line break.
+    fn forward(
+        mut pipe: impl Read + Send + 'static,
+        sender: mpsc::Sender<(bool, Vec<u8>)>,
+        is_error: bool,
+    ) {
+        std::thread::spawn(move || {
+            let mut buffer = [0; 1024];
+            while let Ok(read @ 1..) = pipe.read(&mut buffer) {
+                if sender.send((is_error, buffer[..read].to_vec())).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     fn gio_uri(target: &NetworkTarget) -> String {
         match target {
             NetworkTarget::Smb(s) => s.smb_uri(),
             NetworkTarget::WebDav(d) => d.dav_uri(),
+            NetworkTarget::Sftp(s) => s.url(),
         }
     }
 
@@ -751,6 +1098,7 @@ mod platform {
         match target {
             NetworkTarget::Smb(_) => "cajonera-smb",
             NetworkTarget::WebDav(_) => "cajonera-webdav",
+            NetworkTarget::Sftp(_) => "cajonera-sftp",
         }
     }
 
@@ -770,6 +1118,14 @@ mod platform {
                     target: target.clone(),
                     mount_path: path,
                     owned: false,
+                });
+            }
+            if let NetworkTarget::Sftp(sftp) = target {
+                let mount_path = connect_sftp(sftp, credentials, cancel)?;
+                return Ok(ConnectionOutcome {
+                    target: target.clone(),
+                    mount_path,
+                    owned: true,
                 });
             }
 
@@ -793,6 +1149,7 @@ mod platform {
                             "gio (GVfs) is not installed; install gvfs and gvfs-smb".to_owned()
                         }
                         NetworkTarget::WebDav(_) => WEBDAV_BACKEND_HINT.to_owned(),
+                        NetworkTarget::Sftp(_) => SFTP_BACKEND_HINT.to_owned(),
                     })
                 } else {
                     NetworkError::Io(e.to_string())
@@ -814,6 +1171,8 @@ mod platform {
                             let _ = writeln!(stdin, "{pass}");
                         }
                     }
+                    // SFTP answers each prompt in `connect_sftp`.
+                    NetworkTarget::Sftp(_) => {}
                     NetworkTarget::WebDav(_) => {
                         // GIO WebDAV prompts: User, Password
                         let _ = writeln!(stdin, "{user}");
@@ -1028,6 +1387,11 @@ mod platform {
             if let NetworkTarget::Smb(share) = _target {
                 return browse::mount_macos(share, _credentials, _cancel);
             }
+            if let NetworkTarget::Sftp(_) = _target {
+                return Err(NetworkError::BackendUnavailable(
+                    "SFTP connections work on Linux and Windows only".to_owned(),
+                ));
+            }
             Err(NetworkError::BackendUnavailable(
                 "unsupported platform".to_owned(),
             ))
@@ -1189,7 +1553,7 @@ pub fn parse_avahi_browse_output(stdout: &str) -> Vec<DiscoveredDevice> {
 /// Current schema version for `network_connections.toml`.
 pub const SAVED_CONNECTIONS_VERSION: u32 = 1;
 
-/// A saved network connection definition (SMB or WebDAV). Never stores passwords or secrets.
+/// A saved network connection definition (SMB, WebDAV or SFTP). Never stores passwords or secrets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedConnection {
     pub id: String,
@@ -1224,6 +1588,13 @@ impl SavedConnection {
                 WebDavShare::from_parts(self.tls, &self.server, self.port, &self.share)
                     .map(NetworkTarget::WebDav)
             }
+            NetworkProtocol::Sftp => SftpTarget::from_parts(
+                self.username.as_deref(),
+                &self.server,
+                self.port,
+                &self.share,
+            )
+            .map(NetworkTarget::Sftp),
         }
     }
 
@@ -1231,7 +1602,7 @@ impl SavedConnection {
     pub fn to_share(&self) -> Option<SmbShare> {
         match self.to_target()? {
             NetworkTarget::Smb(share) => Some(share),
-            NetworkTarget::WebDav(_) => None,
+            NetworkTarget::WebDav(_) | NetworkTarget::Sftp(_) => None,
         }
     }
 
@@ -1274,6 +1645,18 @@ impl SavedConnection {
                 username: clean_user,
                 remember_credentials,
             },
+            NetworkTarget::Sftp(sftp) => Self {
+                id: sftp.key(),
+                label: clean_label,
+                protocol: NetworkProtocol::Sftp,
+                server: sftp.host().to_owned(),
+                share: sftp.path().to_owned(),
+                folders: Vec::new(),
+                port: sftp.port(),
+                tls: false,
+                username: sftp.user().map(str::to_owned).or(clean_user),
+                remember_credentials,
+            },
         }
     }
 
@@ -1307,12 +1690,16 @@ impl SavedConnection {
         #[cfg(windows)]
         {
             let expected = match target {
-                NetworkTarget::Smb(s) => s.unc_path(),
-                NetworkTarget::WebDav(d) => d.windows_unc(),
+                NetworkTarget::Smb(s) => vec![s.unc_path()],
+                NetworkTarget::WebDav(d) => vec![d.windows_unc()],
+                NetworkTarget::Sftp(s) => vec![s.windows_unc(false), s.windows_unc(true)],
             };
-            let a = expected.trim_end_matches(['\\', '/']);
-            let b = mount_path.to_string_lossy();
-            a.eq_ignore_ascii_case(b.trim_end_matches(['\\', '/']))
+            let mount = mount_path.to_string_lossy();
+            let mount = mount.trim_end_matches(['\\', '/']);
+            expected.iter().any(|path| {
+                path.trim_end_matches(['\\', '/'])
+                    .eq_ignore_ascii_case(mount)
+            })
         }
         #[cfg(not(windows))]
         {
@@ -1332,7 +1719,7 @@ fn matches_gvfs_mount_path(target: &NetworkTarget, mount_path: &Path) -> bool {
     let mut components = mount_path.iter().map(|part| part.to_str());
     let Some((scheme, rest)) = components.by_ref().flatten().find_map(|name| {
         name.split_once(':')
-            .filter(|(scheme, _)| matches!(*scheme, "smb-share" | "dav"))
+            .filter(|(scheme, _)| matches!(*scheme, "smb-share" | "dav" | "sftp"))
     }) else {
         return false;
     };
@@ -1378,6 +1765,18 @@ fn matches_gvfs_mount_path(target: &NetworkTarget, mount_path: &Path) -> bool {
                 .chain(below)
                 .eq(dav.path().split('/').filter(|part| !part.is_empty()));
             host_ok && ssl_ok && port_ok && path_ok
+        }
+        NetworkTarget::Sftp(sftp) => {
+            let user = params.get("user").and_then(|user| decode_share(user));
+            scheme == "sftp"
+                && params
+                    .get("host")
+                    .is_some_and(|h| h.eq_ignore_ascii_case(sftp.host()))
+                && user.as_deref() == sftp.user()
+                && params.get("port").and_then(|p| p.parse::<u16>().ok()) == sftp.port()
+                && below
+                    .into_iter()
+                    .eq(sftp.path().split('/').filter(|part| !part.is_empty()))
         }
     }
 }
@@ -1495,6 +1894,7 @@ mod tests {
             let mount_path = match target {
                 NetworkTarget::Smb(s) => PathBuf::from(s.unc_path()),
                 NetworkTarget::WebDav(d) => PathBuf::from(d.windows_unc()),
+                NetworkTarget::Sftp(s) => PathBuf::from(s.windows_unc(false)),
             };
             let mut list = self.connected.lock().unwrap();
             if list.contains(&key) {
@@ -1610,7 +2010,7 @@ mod tests {
         let creds = Credentials {
             username: Some("alice".to_owned()),
             password: Some("super-secret-password".to_owned()),
-            remember: false,
+            ..Default::default()
         };
         let dbg = format!("{creds:?}");
         assert!(dbg.contains("alice"));

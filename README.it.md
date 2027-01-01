@@ -163,7 +163,7 @@ I grafici sono una selezione dei test. [Metodo e dettagli](docs/performance.md).
 **Il tuo computer e oltre**
 
 - **Unità:** lo spazio libero a colpo d’occhio. Su Linux, le monti ed espelli dalla barra laterale.
-- **Rete:** apre le cartelle di rete già montate nel sistema (SMB, NFS, SSHFS, WebDAV) e le connessioni memorizzate da Windows. Su Windows e Linux può anche connettersi a server SMB e WebDAV e cercare server SMB su richiesta.
+- **Rete:** apre le cartelle di rete già montate nel sistema (SMB, NFS, SSHFS, WebDAV) e le connessioni memorizzate da Windows. Su Windows e Linux può anche connettersi a server SMB, WebDAV e SFTP e cercare server SMB su richiesta.
 - **Telefoni:** invia file con KDE Connect e sfoglia i dispositivi associati, su Linux.
 - **Il tuo sistema:** apri con qualsiasi app, un terminale nella cartella (`F4`) e Cajonera come gestore di file predefinito, se vuoi.
 - **Dieci lingue:** inglese, spagnolo, francese, tedesco, italiano, portoghese brasiliano, cinese semplificato e tradizionale, giapponese e coreano.

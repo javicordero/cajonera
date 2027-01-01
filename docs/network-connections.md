@@ -1,18 +1,22 @@
-# Network connections (SMB & WebDAV)
+# Network connections (SMB, WebDAV & SFTP)
 
-Status: implemented for Windows and Linux (SMB and WebDAV). SFTP and a custom
-virtual filesystem remain out of scope.
+Status: implemented for Windows and Linux (SMB, WebDAV and SFTP). A custom virtual
+filesystem remains out of scope, so SFTP relies on GVfs or SSHFS-Win. On Windows, SFTP
+has not been checked yet against a real server with SSHFS-Win installed.
 
 ## Capabilities
 
-1. **Address validation (`cajonera_core::network::{SmbShare, WebDavShare, NetworkTarget}`)**:
+1. **Address validation (`cajonera_core::network::{SmbShare, WebDavShare, SftpTarget, NetworkTarget}`)**:
    - **SMB**: accepts explicit UNC (`\\server\share`) and `smb://server/share`
      addresses (including URL-encoded share names and trailing separators).
    - **WebDAV**: accepts explicit `https://`, `http://`, `davs://`, and `dav://`
      URLs with optional custom ports and subpaths.
-   - Rejects embedded credentials, wildcards, query strings, fragments, empty
+   - **SFTP**: accepts `sftp://[user@]server[:port][/folder]`, and `user@server` when the
+     SFTP option is selected. Folders start at the server's root. The user is part of the
+     connection's identity; a name in the address wins over the one in the form.
+   - Rejects embedded passwords, wildcards, query strings, fragments, empty
      hosts, and `.` / `..` traversal segments without touching the network.
-2. **Manual SMB & WebDAV connection & disconnect (`NetworkBackend`)**:
+2. **Manual SMB, WebDAV & SFTP connection & disconnect (`NetworkBackend`)**:
    - **Windows (`cajonera-winshare::network`)**: uses `WNetAddConnection2W`
      (without assigning a drive letter) and `WNetCancelConnection2W` for both
      SMB UNC shares and WebDAV endpoints via the Windows WebClient
@@ -25,6 +29,16 @@ virtual filesystem remain out of scope.
      filesystem path; if GVfs mounts without a local path, Cajonera reports
      `NetworkError::NoLocalPath` with actionable guidance instead of crashing
      or introducing a virtual filesystem.
+   - **SFTP on Linux**: mounts the server with `gio mount` and answers its prompts one by
+     one. When the server is not in `known_hosts`, Cajonera stops and shows the fingerprint
+     that `ssh` reads from it. Accepting it adds that exact key to `known_hosts`, and SSH
+     refuses any other. GVfs' own question is never accepted, because it may come without a
+     fingerprint. A changed key always stops the connection. Without a password, SSH keys and the agent are used; the
+     password field also serves as the key's passphrase.
+   - **SFTP on Windows**: mounts `\\sshfs.r\user@server!port\folder` (password) or
+     `\\sshfs.kr\...` (key in `.ssh\id_rsa`) through WinFsp and SSHFS-Win, without a drive
+     letter. Only WinFsp's network provider is asked, so the password never reaches an SMB
+     server with that name.
 3. **Authentication & secure credential storage**:
    - Supports anonymous/guest and session-only authentication.
    - Optional credential persistence requires explicit user opt-in and uses
@@ -52,11 +66,17 @@ virtual filesystem remain out of scope.
 
 ## Known limits
 
+- SSHFS-Win turns off the check of the server's identity, and Cajonera cannot turn it
+  back on. The dialog says so: use SFTP on Windows only on networks you trust.
+- GVfs does not check the identity of servers on loopback addresses.
+- SFTP is not available on macOS, which has no built-in way to mount it.
+- Servers that ask for a verification code after the password are not supported.
 - IPv6 literals are not yet supported. SMB addresses also reject ports and
   subdirectories.
 - On Linux, the GVfs module for each protocol is a separate package on some
   distributions. SMB needs `gvfs-smb` on Arch; WebDAV needs `gvfs-dnssd` on Arch.
-  Debian and Ubuntu ship both in `gvfs-backends`.
+  Debian and Ubuntu ship both in `gvfs-backends`. SFTP is part of `gvfs` on Arch and of
+  `gvfs-backends` on Debian and Ubuntu, and needs the OpenSSH client.
 - GVfs may mount a parent of the WebDAV folder you enter, so the local path can be
   a folder below the mount directory.
 - On Windows, WebDAV mounting requires the system **WebClient** service to be

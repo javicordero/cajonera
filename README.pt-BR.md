@@ -163,7 +163,7 @@ Os gráficos são uma seleção dos testes. [Método e detalhes](docs/performanc
 **Seu computador e além**
 
 - **Unidades:** o espaço livre à vista. No Linux, monte e ejete pela barra lateral.
-- **Rede:** abre pastas de rede já montadas no sistema (SMB, NFS, SSHFS, WebDAV) e as conexões que o Windows memoriza. No Windows e no Linux, também pode se conectar a servidores SMB e WebDAV e procurar servidores SMB quando você pedir.
+- **Rede:** abre pastas de rede já montadas no sistema (SMB, NFS, SSHFS, WebDAV) e as conexões que o Windows memoriza. No Windows e no Linux, também pode se conectar a servidores SMB, WebDAV e SFTP e procurar servidores SMB quando você pedir.
 - **Celulares:** envia arquivos com o KDE Connect e navega por dispositivos pareados, no Linux.
 - **Seu sistema:** abra com qualquer aplicativo, um terminal na pasta (`F4`) e o Cajonera como gerenciador de arquivos padrão, se quiser.
 - **Dez idiomas:** inglês, espanhol, francês, alemão, italiano, português do Brasil, chinês simplificado e tradicional, japonês e coreano.

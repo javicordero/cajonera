@@ -8,11 +8,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_CANCELLED,
-    ERROR_HOST_UNREACHABLE, ERROR_INVALID_PASSWORD, ERROR_LOGON_FAILURE, ERROR_MORE_DATA,
-    ERROR_NETWORK_UNREACHABLE, ERROR_NO_MORE_ITEMS, ERROR_NO_NET_OR_BAD_PATH,
-    ERROR_NOT_AUTHENTICATED, ERROR_NOT_FOUND, ERROR_SESSION_CREDENTIAL_CONFLICT, HANDLE,
-    WIN32_ERROR,
+    ERROR_ACCESS_DENIED, ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_BAD_PROVIDER,
+    ERROR_CANCELLED, ERROR_HOST_UNREACHABLE, ERROR_INVALID_PASSWORD, ERROR_LOGON_FAILURE,
+    ERROR_MORE_DATA, ERROR_NETWORK_UNREACHABLE, ERROR_NO_MORE_ITEMS, ERROR_NO_NET_OR_BAD_PATH,
+    ERROR_NO_NETWORK, ERROR_NOT_AUTHENTICATED, ERROR_NOT_FOUND, ERROR_SESSION_CREDENTIAL_CONFLICT,
+    HANDLE, WIN32_ERROR,
 };
 use windows::Win32::NetworkManagement::WNet::{
     NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCE_GLOBALNET, RESOURCETYPE_DISK,
@@ -22,6 +22,9 @@ use windows::Win32::NetworkManagement::WNet::{
 use windows::Win32::Security::Credentials::{
     CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW,
     CredWriteW,
+};
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY, RegGetValueW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -44,6 +47,8 @@ pub enum WinNetworkError {
     Cancelled,
     NotFound,
     WebClientUnavailable,
+    /// WinFsp or SSHFS-Win is not installed.
+    SshfsUnavailable,
     Other(u32),
 }
 
@@ -129,13 +134,27 @@ fn connect_unc(
         }
     }
 
+    add_connection(unc, username, password, None)
+}
+
+/// Add the connection, asking only `provider` (a network provider name) when given.
+fn add_connection(
+    unc: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+    provider: Option<&str>,
+) -> Result<WinConnectOutcome, WIN32_ERROR> {
     let mut remote_w = to_wide_nul(unc);
+    let mut provider_w = provider.map(to_wide_nul);
     let user_w = username.filter(|u| !u.is_empty()).map(to_wide_nul);
     let mut pass_w = password.map(to_wide_nul);
 
     let resource = NETRESOURCEW {
         dwType: RESOURCETYPE_DISK,
         lpRemoteName: PWSTR(remote_w.as_mut_ptr()),
+        lpProvider: provider_w
+            .as_mut()
+            .map_or(PWSTR::null(), |v| PWSTR(v.as_mut_ptr())),
         ..Default::default()
     };
 
@@ -194,6 +213,81 @@ pub fn connect_webdav(
 /// Disconnect a WebDAV UNC connection previously created by Cajonera (non-forced).
 pub fn disconnect_webdav(unc: &str) -> Result<(), WinNetworkError> {
     disconnect_unc(unc)
+}
+
+/// Read a text value below `HKEY_LOCAL_MACHINE`.
+fn machine_text(key: &str, name: &str, flags: REG_ROUTINE_FLAGS) -> Option<String> {
+    let (key, name) = (to_wide_nul(key), to_wide_nul(name));
+    let mut buffer = [0u16; 512];
+    let mut bytes = size_of_val(&buffer) as u32;
+    // SAFETY: both names are NUL-terminated UTF-16 and `bytes` is the size of `buffer`.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            RRF_RT_REG_SZ | flags,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+    };
+    if status.0 != 0 {
+        return None;
+    }
+    let text = String::from_utf16_lossy(&buffer[..bytes as usize / 2]);
+    let text = text.trim_end_matches('\0');
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The name Windows gives to WinFsp's network provider, if SSHFS-Win registered the
+/// service behind `class` (such as `sshfs.r`).
+fn sshfs_provider(class: &str) -> Option<String> {
+    machine_text(
+        &format!(r"SOFTWARE\WinFsp\Services\{class}"),
+        "Executable",
+        RRF_SUBKEY_WOW6432KEY,
+    )?;
+    machine_text(
+        r"SYSTEM\CurrentControlSet\Services\WinFsp.Np\NetworkProvider",
+        "Name",
+        REG_ROUTINE_FLAGS(0),
+    )
+}
+
+/// Mount an SSHFS-Win path (`\\sshfs.r\user@host` or `\\sshfs.kr\user@host`) without a
+/// drive letter.
+///
+/// Only WinFsp is asked: on a PC without it, Windows would look for an SMB server called
+/// `sshfs.r` and could send it the password.
+pub fn connect_sftp(
+    unc: &str,
+    password: Option<&str>,
+) -> Result<WinConnectOutcome, WinNetworkError> {
+    let class = unc.trim_start_matches('\\').split('\\').next();
+    let provider = class
+        .and_then(sshfs_provider)
+        .ok_or(WinNetworkError::SshfsUnavailable)?;
+    let target = normalize_unc(unc);
+    if crate::volumes::active_connections()
+        .iter()
+        .any(|existing| normalize_unc(&existing.remote) == target)
+    {
+        return Ok(WinConnectOutcome::AlreadyConnected {
+            path: PathBuf::from(unc),
+        });
+    }
+    add_connection(unc, None, password, Some(&provider)).map_err(|err| match err {
+        ERROR_BAD_PROVIDER => WinNetworkError::SshfsUnavailable,
+        // WinFsp reports any failed mount this way.
+        ERROR_NO_NETWORK => WinNetworkError::Unreachable,
+        other => map_win32_error(other),
+    })
+}
+
+/// Disconnect an SSHFS-Win path previously mounted by Cajonera (non-forced).
+pub fn disconnect_sftp(unc: &str) -> Result<(), WinNetworkError> {
+    disconnect_unc(unc.trim_end_matches('\\'))
 }
 
 fn disconnect_unc(unc: &str) -> Result<(), WinNetworkError> {
@@ -527,5 +621,14 @@ mod tests {
     fn discover_respects_immediate_cancellation() {
         let cancel = AtomicBool::new(true);
         assert_eq!(discover_smb(&cancel), Err(WinNetworkError::Cancelled));
+    }
+
+    #[test]
+    fn machine_text_reads_only_existing_text_values() {
+        let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        let none = REG_ROUTINE_FLAGS(0);
+        assert!(machine_text(key, "ProductName", none).is_some_and(|v| v.contains("Windows")));
+        assert_eq!(machine_text(key, "CajoneraMissing", none), None);
+        assert_eq!(sshfs_provider("cajonera-missing"), None);
     }
 }
