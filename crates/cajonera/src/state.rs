@@ -260,6 +260,11 @@ impl ClipboardState {
         self.sources.clear();
         self.cut = false;
     }
+
+    /// Whether the system clipboard's `files` are these sources, as they were published.
+    fn published_as(&self, files: &[PathBuf]) -> bool {
+        published_as(&self.sources, files)
+    }
 }
 
 /// Bounded LRU cache of already-decoded RGBA thumbnails, ready for the file views.
@@ -2775,7 +2780,9 @@ impl AppState {
 
     /// Empty the clipboard and drop the cut marks.
     pub fn clear_clipboard(&mut self) {
-        self.clipboard_owner = None;
+        if let Some(owner) = self.clipboard_owner.take() {
+            self.windows.end_cut(&owner);
+        }
         self.clipboard_revision = self.clipboard_revision.wrapping_add(1);
         self.clipboard.clear();
         self.shell.status.clipboard = 0;
@@ -2791,11 +2798,19 @@ impl AppState {
             .is_some_and(|o| o.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    /// Take the files read from the system clipboard. They are moved only when a window of
+    /// this app cut them and still owns the offer; anything else is a copy.
     pub fn accept_files(&mut self, files: &[PathBuf]) {
-        if self.owns_clipboard() && files == self.clipboard.sources {
+        if self.owns_clipboard() && self.clipboard.published_as(files) {
             return;
         }
         self.clear_clipboard();
+        if let Some((sources, owner)) = self.windows.offered_cut(files) {
+            self.shell.status.clipboard = sources.len() as u32;
+            self.clipboard = ClipboardState { sources, cut: true };
+            self.clipboard_owner = Some(owner);
+            return;
+        }
         if files
             .iter()
             .all(|p| p.is_absolute() && p.file_name().is_some())
@@ -4898,6 +4913,16 @@ impl FilesHost for AppState {
 }
 // ---- helpers -------------------------------------------------------------------------
 
+/// Whether `files`, read back from the system clipboard, are `sources`. Publishing respells
+/// some Windows paths, so the originals cannot be compared directly.
+pub(crate) fn published_as(sources: &[PathBuf], files: &[PathBuf]) -> bool {
+    sources.len() == files.len()
+        && sources
+            .iter()
+            .zip(files)
+            .all(|(source, file)| crate::views::shell::clipboard_uri_path(source) == *file)
+}
+
 /// Clipboard paste into `directory`: a copy, or a move for a cut.
 fn paste_request(clipboard: &ClipboardState, directory: PathBuf) -> Option<FsOpRequest> {
     if clipboard.is_empty() {
@@ -5992,6 +6017,22 @@ mod tests {
         assert_eq!(state.clipboard.sources, paths);
         state.accept_files(&[]);
         assert!(state.clipboard.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_owned_cut_of_verbatim_paths_stays_a_cut() {
+        let owner = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut state = AppState {
+            clipboard: ClipboardState {
+                sources: vec![PathBuf::from(r"\\?\C:\Users\Test\photo.png")],
+                cut: true,
+            },
+            clipboard_owner: Some(owner),
+            ..AppState::default()
+        };
+        state.accept_files(&[PathBuf::from("C:/Users/Test/photo.png")]);
+        assert!(state.clipboard.cut);
     }
 
     #[test]

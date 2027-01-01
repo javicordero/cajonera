@@ -730,7 +730,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
 /// Strip a Windows verbatim drive prefix (`\\?\C:\...` -> `C:\...`) so Rune's
 /// `text/uri-list` encoder accepts the path instead of dropping it.
 #[cfg(windows)]
-pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
+pub(crate) fn clipboard_uri_path(path: &Path) -> PathBuf {
     let raw = path.to_string_lossy();
     if let Some(rest) = raw.strip_prefix(r"\\?\") {
         let bytes = rest.as_bytes();
@@ -742,11 +742,12 @@ pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
+pub(crate) fn clipboard_uri_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// The OS receives ordinary file URIs. Only the still-owned local cut may move files.
+/// The OS receives ordinary file URIs. Only a cut that a window of this app still
+/// owns may move files.
 fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
     use std::sync::{
         Arc,
@@ -764,6 +765,8 @@ fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
     s.clipboard_owner = Some(owned.clone());
     let signal = owned.clone();
     let wake = s.wake.clone();
+    s.windows
+        .offer_cut(cut.then(|| (s.clipboard.sources.clone(), owned.clone(), wake.clone())));
     let files: Vec<PathBuf> = s
         .clipboard
         .sources
