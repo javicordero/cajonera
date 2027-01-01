@@ -1249,13 +1249,13 @@ fn a_failure_in_a_folder_named_passwords_asks_for_none() {
     builder.write_to_path(&plain, None).unwrap();
     let locked = tmp.path().join("locked.zip");
     write_zip_aes(&locked, "note.txt", b"new", "ok");
-    for (at, archive) in [&plain, &locked].into_iter().enumerate() {
-        let out = tmp.path().join(format!("passwords-{at}"));
+    for (expected, archive) in [&plain, &locked].into_iter().enumerate() {
+        let out = tmp.path().join(format!("passwords-{expected}"));
         // A folder in the way: the file cannot be written.
         fs::create_dir_all(out.join("note.txt")).unwrap();
         let (outcome, asked, _) =
             extract_protected(archive, &out, &["ok", "ok"], ConflictDecision::Overwrite);
-        assert_eq!(asked, 0);
+        assert_eq!(asked, expected);
         assert_eq!(outcome.errors.len(), 1, "{:?}", outcome.errors);
     }
 }
@@ -1362,9 +1362,10 @@ fn another_password_does_not_repeat_what_was_extracted() {
     let tmp = tempfile::tempdir().unwrap();
     let archive = tmp.path().join("mixed.7z");
     let mut writer = sevenz_rust2::ArchiveWriter::create(&archive).unwrap();
+    writer.set_encrypt_header(false);
     let file = sevenz_rust2::ArchiveEntry::new_file;
     writer
-        .push_archive_entry(file("a.txt"), Some(&b"plain"[..]))
+        .push_archive_entry(file("a.txt"), Some(&[1u8; 5000][..]))
         .unwrap();
     let password = sevenz_rust2::Password::new("ok");
     writer.set_content_methods(vec![
@@ -1372,9 +1373,11 @@ fn another_password_does_not_repeat_what_was_extracted() {
         sevenz_rust2::EncoderMethod::LZMA2.into(),
     ]);
     writer
-        .push_archive_entry(file("b.txt"), Some(&b"secret"[..]))
+        .push_archive_entry(file("b.txt"), Some(&[7u8; 5000][..]))
         .unwrap();
     writer.finish().unwrap();
+    let names: Vec<_> = sevenz_rust2::Archive::open(&archive).unwrap().files;
+    assert_eq!(names[0].name(), "a.txt", "the plain file goes first");
     let out = tmp.path().join("out");
     let (outcome, asked, conflicts) =
         extract_protected(&archive, &out, &["bad", "ok"], ConflictDecision::KeepBoth);
@@ -1382,4 +1385,64 @@ fn another_password_does_not_repeat_what_was_extracted() {
     assert_eq!((asked, conflicts), (2, 0));
     assert_eq!(outcome.status, OpStatus::Completed);
     assert_eq!(fs::read_dir(&out).unwrap().count(), 2);
+}
+
+#[test]
+fn cancelling_the_password_leaves_the_destination_as_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["s.zip", "s.rar"] {
+        let archive = tmp.path().join(name);
+        if name == "s.zip" {
+            write_zip_aes(&archive, "dir/note.txt", b"new", "ok");
+        } else {
+            let mut builder = rars::Builder::new(rars::ArchiveVersion::Rar50)
+                .password(Some(b"ok".to_vec()))
+                .header_encryption(false);
+            builder
+                .add_directory(b"empty".to_vec(), None, None)
+                .unwrap();
+            builder
+                .add_bytes(b"dir/note.txt".to_vec(), b"new".to_vec(), None, None)
+                .unwrap();
+            builder.write_to_path(&archive, None).unwrap();
+        }
+        let out = tmp.path().join(format!("{name}-out"));
+        let (outcome, asked, conflicts) =
+            extract_protected(&archive, &out, &[], ConflictDecision::RenameExisting);
+        assert_eq!(outcome.status, OpStatus::Cancelled, "{name}");
+        assert_eq!((asked, conflicts), (1, 0), "{name}");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "{name}");
+    }
+    // A wrong password does not move what was there either.
+    let out = tmp.path().join("kept");
+    fs::create_dir_all(out.join("dir")).unwrap();
+    fs::write(out.join("dir/note.txt"), b"old").unwrap();
+    let (outcome, asked, conflicts) = extract_protected(
+        &tmp.path().join("s.zip"),
+        &out,
+        &["bad"],
+        ConflictDecision::RenameExisting,
+    );
+    assert_eq!(outcome.status, OpStatus::Cancelled);
+    assert_eq!((asked, conflicts), (2, 0));
+    assert_eq!(fs::read(out.join("dir/note.txt")).unwrap(), b"old");
+}
+
+#[test]
+fn the_same_password_twice_stops_asking() {
+    use crate::archive::password::with_password;
+    let path = Path::new("a.zip");
+    let refuse = |_: Option<&crate::archive::password::ArchivePassword>| {
+        Err::<(), _>(crate::FsError::PasswordRequired {
+            path: path.to_path_buf(),
+        })
+    };
+    let mut passwords = ScriptedPasswords::new(["one", "two", "two", "two"]);
+    let result = with_password(&mut passwords, path, None, refuse);
+    assert!(
+        matches!(result, Err(crate::FsError::Io { .. })),
+        "{result:?}"
+    );
+    let wrong: Vec<bool> = passwords.asked.iter().map(|(_, wrong)| *wrong).collect();
+    assert_eq!(wrong, [false, true, true]);
 }

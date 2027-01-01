@@ -364,39 +364,24 @@ pub(crate) fn open_archive_entry(
             let cache_root =
                 cache_dir.unwrap_or_else(|| std::env::temp_dir().join("cajonera-cache"));
             let cancel = || worker_shared.cancelled();
-            let token = crate::ids::CancelToken::default();
             let mut asker = super::UiPasswordAsker {
                 shared: &worker_shared,
                 alive: &|| !worker_shared.cancelled(),
             };
-            let mut password = worker_shared.passwords.remembered(&archive);
-            let opened = loop {
-                match crate::archive::extract_entry_to_cache_with(
-                    &archive,
-                    &inner,
-                    &cache_root,
-                    password.as_ref(),
-                    &cancel,
-                ) {
-                    Ok(extracted) => break Ok(extracted),
-                    Err(error) if matches!(error, crate::FsError::PasswordRequired { .. }) => {
-                        match crate::archive::password::PasswordAsker::ask(
-                            &mut asker,
-                            &archive,
-                            password.is_some(),
-                            &token,
-                        ) {
-                            crate::archive::password::PasswordAnswer::Password(given) => {
-                                password = Some(given);
-                            }
-                            crate::archive::password::PasswordAnswer::Cancel => {
-                                break Err(error);
-                            }
-                        }
-                    }
-                    Err(error) => break Err(error),
-                }
-            };
+            let opened = crate::archive::password::with_password(
+                &mut asker,
+                &archive,
+                worker_shared.passwords.remembered(&archive),
+                |password| {
+                    crate::archive::extract_entry_to_cache_with(
+                        &archive,
+                        &inner,
+                        &cache_root,
+                        password,
+                        &cancel,
+                    )
+                },
+            );
             match opened {
                 Ok(extracted) => {
                     if let Err(error) = crate::desktop::open_path(&extracted) {

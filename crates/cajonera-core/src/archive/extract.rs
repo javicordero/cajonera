@@ -283,13 +283,21 @@ fn detect(archive: &Path) -> Result<ArchiveFormat, ArchiveError> {
     })
 }
 
-/// Whether any part of the archive is encrypted, not counting the names.
-fn seven_z_encrypted(archive: &sevenz_rust2::Archive) -> bool {
+/// Whether each entry is encrypted, in the order they are read: those with data, block by
+/// block, and then the empty ones.
+fn seven_z_encrypted(archive: &sevenz_rust2::Archive) -> Vec<bool> {
     let aes = sevenz_rust2::EncoderMethod::ID_AES256_SHA256;
-    archive.blocks.iter().any(|block| {
-        let mut coders = block.coders.iter();
-        coders.any(|coder| coder.encoder_method_id() == aes)
-    })
+    let blocks = &archive.stream_map.file_block_index;
+    let mut entries: Vec<bool> = blocks
+        .iter()
+        .flatten()
+        .map(|&block| {
+            let mut coders = archive.blocks[block].coders.iter();
+            coders.any(|coder| coder.encoder_method_id() == aes)
+        })
+        .collect();
+    entries.resize(blocks.len(), false);
+    entries
 }
 
 fn sevenz_password(password: Option<&ArchivePassword>) -> sevenz_rust2::Password {
@@ -1077,6 +1085,23 @@ impl Extractor<'_, '_> {
         self.set_totals(totals.iter().map(|(path, size)| (path.as_path(), *size)));
         drop(totals);
 
+        // Nothing is created or moved until the password opens something.
+        let locked = planned.iter().find_map(|entry| match entry {
+            ZipEntryInfo::File {
+                index, encrypted, ..
+            }
+            | ZipEntryInfo::Symlink {
+                index, encrypted, ..
+            } => encrypted.then_some(*index),
+            ZipEntryInfo::Dir { .. } => None,
+        });
+        if let Some(index) = locked {
+            let noted = self.errors.len();
+            self.zip_entry(&mut zip, index, Path::new(""), true, |_, _| Ok(()))?;
+            // An entry that cannot be opened is told when its turn comes.
+            self.errors.truncate(noted);
+        }
+
         let mut tasks: Vec<ZipFileTask> = Vec::with_capacity(planned.len());
         for entry in planned {
             self.check_cancel()?;
@@ -1419,7 +1444,7 @@ impl Extractor<'_, '_> {
     fn seven_z_once(&mut self) -> Result<(), ArchiveError> {
         let mut reader = open_7z(self.archive, self.password.as_ref())?;
         let encrypted = seven_z_encrypted(reader.archive());
-        if encrypted && self.password.is_none() {
+        if encrypted.contains(&true) && self.password.is_none() {
             return Err(password::required(self.archive));
         }
         let files: Vec<(PathBuf, u64)> = reader
@@ -1439,7 +1464,7 @@ impl Extractor<'_, '_> {
             if self.settled.contains(&at) {
                 return Ok(sevenz_rust2::EntryDecision::Continue);
             }
-            let result = self.seven_z_entry(at, entry, data, encrypted);
+            let result = self.seven_z_entry(at, entry, data, encrypted.get(at) == Some(&true));
             if !result.as_ref().is_err_and(password::needs_password) {
                 self.settled.insert(at);
             }
@@ -1518,6 +1543,17 @@ impl Extractor<'_, '_> {
             self.note(self.archive.to_path_buf(), error)?;
         }
 
+        // Before creating any folder.
+        let locked = |member: &rar::Member| {
+            member.encrypted
+                && member.has_contents()
+                && sanitize_archive_path(&member.name)
+                    .is_ok_and(|path| self.output_path(&path).is_some())
+        };
+        if self.password.is_none() && rar.members.iter().any(locked) {
+            return Err(password::required(self.archive));
+        }
+
         let mut wanted = Vec::with_capacity(rar.members.len());
         for (index, member) in rar.members.iter().enumerate() {
             self.check_cancel()?;
@@ -1557,10 +1593,6 @@ impl Extractor<'_, '_> {
         }
         if wanted.iter().all(Option::is_none) {
             return Ok(());
-        }
-        let locked = |wanted: &Option<(_, _, _, _, bool)>| wanted.as_ref().is_some_and(|it| it.4);
-        if self.password.is_none() && wanted.iter().any(locked) {
-            return Err(password::required(self.archive));
         }
         let mut contents = rar
             .read(
@@ -1849,8 +1881,11 @@ fn copy_entry(
             let mut found = None;
             let mut reader = open_7z(archive, password)?;
             let encrypted = seven_z_encrypted(reader.archive());
+            let mut next = 0;
             reader
                 .for_each_entries_with_decision(|entry, data| {
+                    let encrypted = encrypted.get(next) == Some(&true);
+                    next += 1;
                     if cancel() {
                         found = Some(Err(ArchiveError::Cancelled));
                     } else if !entry.is_directory() && matches(entry.name()) {

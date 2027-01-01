@@ -92,6 +92,39 @@ impl PasswordAsker for ScriptedPasswords {
     }
 }
 
+/// Run `attempt` with one password after another until it stops needing a new one. The same one
+/// given twice means that the file is damaged, unless the user insists on a mistake.
+pub(crate) fn with_password<T>(
+    asker: &mut dyn PasswordAsker,
+    archive: &Path,
+    mut password: Option<ArchivePassword>,
+    mut attempt: impl FnMut(Option<&ArchivePassword>) -> Result<T, crate::FsError>,
+) -> Result<T, crate::FsError> {
+    let mut insisted = false;
+    loop {
+        let error = match attempt(password.as_ref()) {
+            Err(error @ crate::FsError::PasswordRequired { .. }) => error,
+            result => return result,
+        };
+        if insisted {
+            return Err(crate::FsError::Io {
+                path: archive.to_path_buf(),
+                source: io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the password is wrong or the file is damaged",
+                ),
+            });
+        }
+        match asker.ask(archive, password.is_some(), &CancelToken::default()) {
+            PasswordAnswer::Password(given) => {
+                insisted = password.as_ref() == Some(&given);
+                password = Some(given);
+            }
+            PasswordAnswer::Cancel => return Err(error),
+        }
+    }
+}
+
 /// Whether `error` means the archive needs a password, or the one given was wrong.
 pub fn needs_password(error: &super::ArchiveError) -> bool {
     matches!(
