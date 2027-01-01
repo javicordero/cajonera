@@ -19,6 +19,7 @@ use crate::model::EntryKind;
 
 use super::compress::{Shared, SourceItem, SourceKind};
 use super::list::{RawArchiveEntry, is_symlink_mode};
+use super::password::{self, ArchivePassword};
 use super::pool::cpu_threads;
 use super::safety::sanitize_archive_path;
 use super::{ArchiveError, CompressionLevel, corrupt, io_error};
@@ -45,18 +46,25 @@ pub(super) struct Member {
     /// Whether there is anything to read.
     has_contents: bool,
     stored_name: Vec<u8>,
+    pub encrypted: bool,
 }
 
 pub(super) struct Rar {
     volumes: Vec<rars::Archive>,
     pub members: Vec<Member>,
+    password: Option<ArchivePassword>,
 }
 
-fn rar_error(path: &Path, error: rars::Error) -> ArchiveError {
+fn rar_error(path: &Path, error: rars::Error, had_password: bool) -> ArchiveError {
+    if password::rar_needs_password(&error) || password::message_needs_password(&error.to_string())
+    {
+        return if had_password {
+            password::wrong(path)
+        } else {
+            password::required(path)
+        };
+    }
     let message = match error {
-        rars::Error::FeatureDisabled {
-            feature: "encryption",
-        } => "the archive is protected with a password".to_owned(),
         rars::Error::MissingVolume => "a volume of the archive is missing".to_owned(),
         error => error.to_string(),
     };
@@ -64,15 +72,23 @@ fn rar_error(path: &Path, error: rars::Error) -> ArchiveError {
 }
 
 impl Rar {
-    /// Open `path`, or the whole set if it is one of its volumes.
-    pub(super) fn open(path: &Path) -> Result<Self, ArchiveError> {
-        let failed = |error| rar_error(path, error);
+    /// Open `path` with `password` when the headers or the files are encrypted.
+    pub(super) fn open_with(
+        path: &Path,
+        password: Option<&ArchivePassword>,
+    ) -> Result<Self, ArchiveError> {
+        let had_password = password.is_some_and(|password| !password.is_empty());
+        let failed = |error| rar_error(path, error, had_password);
         // Opening it says whether it can be read at all.
         drop(super::decode::open_file(path)?);
         // With somebody to tell, a file that ends early still gives what comes before the cut.
         let carry_on = |_: &ArchiveMember, _: &rars::Error| Ok(ExtractionErrorAction::Continue);
+        let secret = password
+            .filter(|password| !password.is_empty())
+            .map(ArchivePassword::as_bytes);
         let read = |path: &Path| {
-            let options = ArchiveReadOptions::new().with_member_error_handler(&carry_on);
+            let mut options = ArchiveReadOptions::new().with_member_error_handler(&carry_on);
+            options.password = secret;
             ArchiveReader::read_path_with_options(path, options)
         };
         let only = read(path).map_err(failed)?;
@@ -96,7 +112,15 @@ impl Rar {
             .into_iter()
             .map(|member| Member::new(member, encoding))
             .collect();
-        Ok(Self { volumes, members })
+        Ok(Self {
+            volumes,
+            members,
+            password: password.cloned(),
+        })
+    }
+
+    pub(super) fn needs_password(&self) -> bool {
+        self.members.iter().any(|member| member.encrypted)
     }
 
     /// Whether the file ends before all its members do.
@@ -166,6 +190,7 @@ impl Member {
             target: redirection.map(|link| String::from_utf8_lossy(&link.target_name).into_owned()),
             has_contents: redirection.is_none() && member.meta.has_payload(),
             stored_name: member.meta.name,
+            encrypted: member.meta.is_encrypted,
         }
     }
 
@@ -175,11 +200,12 @@ impl Member {
 }
 
 /// The entries for the virtual folder.
-pub(super) fn list(
+pub(super) fn list_with(
     archive: &Path,
+    password: Option<&ArchivePassword>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<RawArchiveEntry>, ArchiveError> {
-    let members = Rar::open(archive)?.members;
+    let members = Rar::open_with(archive, password)?.members;
     if cancel() {
         return Err(ArchiveError::Cancelled);
     }
@@ -241,8 +267,12 @@ fn decode(
     // Failures of the members nobody asked for are not worth telling.
     let telling = std::sync::atomic::AtomicBool::new(false);
     let failed = |member: &ArchiveMember, error: &rars::Error| {
-        let message = if member.meta.is_encrypted {
-            "the file is protected with a password".to_owned()
+        let message = if member.meta.is_encrypted || password::rar_needs_password(error) {
+            if rar.password.is_some() {
+                "wrong password".to_owned()
+            } else {
+                "the file is protected with a password".to_owned()
+            }
         } else {
             error.to_string()
         };
@@ -254,11 +284,18 @@ fn decode(
             ExtractionErrorAction::Abort
         })
     };
-    let options = ArchiveReadOptions::new()
+    let mut options = ArchiveReadOptions::new()
         .with_threads(cpu_threads())
         .with_solid_skip_budget(u64::MAX)
         .with_member_error_handler(&failed)
         .with_cancellation(stop);
+    if let Some(password) = rar
+        .password
+        .as_ref()
+        .filter(|password| !password.is_empty())
+    {
+        options.password = Some(password.as_bytes());
+    }
     let begin = |index: usize| -> rars::Result<Box<dyn Write>> {
         telling.store(true, Ordering::Relaxed);
         sender.send(Message::Begin(index)).map_err(|_| closed())?;
@@ -457,7 +494,7 @@ pub(super) fn write(
                 builder.add_unix_symlink(name, target.into_bytes(), false, modified, mode)
             }
         }
-        .map_err(|error| rar_error(&item.disk_path, error))?;
+        .map_err(|error| rar_error(&item.disk_path, error, false))?;
     }
     let resources = rars::WriterResources::default().with_temp_dir(scratch);
     builder
@@ -466,6 +503,6 @@ pub(super) fn write(
             rars::Error::Io(source) => {
                 io_error(destination, io::Error::new(source.kind, source.message))
             }
-            error => rar_error(destination, error),
+            error => rar_error(destination, error, false),
         })
 }

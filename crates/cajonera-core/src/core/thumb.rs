@@ -188,6 +188,7 @@ fn disabled_and_stale_requests_do_not_start_the_host() {
         cancel: Default::default(),
         show_hidden: Default::default(),
         index_changes: Default::default(),
+        passwords: Default::default(),
     });
     let mut host = ThumbHost::new(&Config::default(), shared);
     assert!(host.sender(Generation(1)).is_none());

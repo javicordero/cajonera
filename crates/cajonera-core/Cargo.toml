@@ -71,6 +71,8 @@ toml.workspace = true
 
 # concurrency: shared caches behind parking_lot
 parking_lot.workspace = true
+# archive passwords: overwrite them when they leave memory
+zeroize = "1"
 
 
 [target.'cfg(not(any(target_os = "linux", windows)))'.dependencies]

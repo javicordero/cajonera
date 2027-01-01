@@ -51,6 +51,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
         || s.shell.overlays.op_error_summary.is_some()
         || s.shell.overlays.network_connect.is_some()
         || s.shell.overlays.compress_dialog.is_some()
+        || s.archive_password.is_some()
         || s.shell.overlays.sidebar_properties.is_some()
         || (s.shell.overlays.toolbar_editor.is_some() && !s.shell.overlays.toolbar_editor_window)
     {
@@ -1939,6 +1940,7 @@ fn shortcut_blocked(state: &AppState) -> bool {
         || overlays.layouts_open
         || state.tags.panel.open
         || state.conflict.is_some()
+        || state.archive_password.is_some()
         || state.journal_cleanup_pending
 }
 
@@ -2456,6 +2458,11 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.conflict.is_some() {
         // Closing the conflict dialog means cancelling the blocked operation.
         state.cancel_conflict();
+        return true;
+    }
+    if state.archive_password.is_some() {
+        state.cancel_archive_password();
+        focus_file_view(state, tx);
         return true;
     }
     if state.journal_cleanup_pending {

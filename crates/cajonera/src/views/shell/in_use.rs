@@ -44,6 +44,7 @@ pub struct Job {
 pub(crate) fn error_text(error: &FsError) -> String {
     match error {
         FsError::Busy { .. } => t("ops.error.locked"),
+        FsError::PasswordRequired { .. } => t("view.error.password"),
         other => other.to_string(),
     }
 }

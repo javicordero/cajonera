@@ -36,6 +36,9 @@ pub enum FsError {
     /// The user finished the operation while it waited for this device.
     #[error("{device} is not connected: {path}")]
     Disconnected { path: PathBuf, device: String },
+    /// An archive needs a password, or the one given did not open it.
+    #[error("password required: {path}")]
+    PasswordRequired { path: PathBuf },
     #[error("{}", format_io_error(path, source))]
     Io {
         path: PathBuf,
@@ -66,6 +69,7 @@ impl Clone for FsError {
                 path: path.clone(),
                 device: device.clone(),
             },
+            FsError::PasswordRequired { path } => FsError::PasswordRequired { path: path.clone() },
             FsError::Io { path, source } => FsError::Io {
                 path: path.clone(),
                 source: std::io::Error::new(source.kind(), source.to_string()),
@@ -557,6 +561,11 @@ pub enum Command {
         id: OpId,
         decision: ConflictBatchDecision,
     },
+    /// Answer a password prompt. `password` is `None` when the user cancelled.
+    ResolveArchivePassword {
+        wait: u64,
+        password: Option<crate::archive::password::ArchivePassword>,
+    },
     CancelOp {
         id: OpId,
     },
@@ -707,6 +716,8 @@ pub enum UiEvent {
     OpProgress(OpProgress),
     OpConflict(OpConflict),
     OpConflictBatch(OpConflictBatch),
+    /// An archive needs a password. The worker waits until [`Command::ResolveArchivePassword`].
+    ArchivePassword(crate::archive::password::PasswordAsk),
     /// An operation waits for a device, or what is in its place changed.
     OpWaiting(OpWaiting),
     /// It stopped waiting and goes on.

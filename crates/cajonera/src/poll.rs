@@ -705,6 +705,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 files.cancel_refresh();
                 files.finish_stream();
             }
+            if state.archive_password.is_some() {
+                state.archive_password = None;
+            }
             // The pane itself says why; a toast would only repeat it.
             state.refresh_pane_content(pane);
             true
@@ -877,6 +880,17 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
             }
             true
         }
+        UiEvent::ArchivePassword(ask) => {
+            let mut password = rune::TextEdit::default();
+            password.set_secure(true);
+            state.archive_password = Some(crate::state::ArchivePasswordUi {
+                wait: ask.wait,
+                archive: ask.archive,
+                wrong: ask.wrong,
+                password,
+            });
+            true
+        }
         UiEvent::OpConflict(conflict) => {
             // The operation is blocked until the dialog answers: never resolve
             // silently here. One operation runs at a time, so one slot is enough.
@@ -983,6 +997,9 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 .is_some_and(|batch| batch.id == outcome.id)
             {
                 state.conflict_batch = None;
+            }
+            if state.archive_password.is_some() {
+                state.archive_password = None;
             }
             let op_kind = state.ops.get(&outcome.id.0).copied();
             let label = op_kind

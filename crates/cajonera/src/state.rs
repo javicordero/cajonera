@@ -227,6 +227,40 @@ pub struct ConflictUi {
     pub from_batch: bool,
 }
 
+/// Password prompt for a protected archive.
+pub struct ArchivePasswordUi {
+    /// Identifies the wait, so a late answer is dropped.
+    pub wait: u64,
+    /// Archive that needs the password.
+    pub archive: PathBuf,
+    /// True when the last password did not open it.
+    pub wrong: bool,
+    /// What the user is typing. Never logged.
+    pub password: rune::TextEdit,
+}
+
+impl std::fmt::Debug for ArchivePasswordUi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArchivePasswordUi")
+            .field("wait", &self.wait)
+            .field("archive", &self.archive)
+            .field("wrong", &self.wrong)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl Clone for ArchivePasswordUi {
+    fn clone(&self) -> Self {
+        Self {
+            wait: self.wait,
+            archive: self.archive.clone(),
+            wrong: self.wrong,
+            password: self.password.clone(),
+        }
+    }
+}
+
 /// Pre-scanned batch of destination conflicts shown before a copy or move starts.
 #[derive(Clone, Debug)]
 pub struct ConflictBatchUi {
@@ -738,6 +772,8 @@ pub struct AppState {
     pub conflict_apply_to_all: bool,
     /// Grouped pre-scan conflicts waiting for a batch decision before transfer starts.
     pub conflict_batch: Option<ConflictBatchUi>,
+    /// Password prompt for a protected archive, shown as a modal dialog.
+    pub archive_password: Option<ArchivePasswordUi>,
     /// Whether copy/move operations flush, re-read and hash-verify copied files.
     pub verify_after_copy: bool,
     /// Operations recovered from the previous run's journals.
@@ -1039,6 +1075,31 @@ impl AppState {
     /// Dismiss the grouped pre-scan conflict dialog by cancelling the operation.
     pub fn cancel_conflict_batch(&mut self) {
         self.resolve_conflict_batch(cajonera_core::ConflictBatchDecision::Cancel);
+    }
+
+    /// Send the typed password and let the archive operation continue.
+    pub fn submit_archive_password(&mut self) {
+        let Some(prompt) = self.archive_password.take() else {
+            return;
+        };
+        let password = prompt.password.text.clone();
+        self.send(Command::ResolveArchivePassword {
+            wait: prompt.wait,
+            password: Some(cajonera_core::archive::password::ArchivePassword::new(
+                password,
+            )),
+        });
+    }
+
+    /// Dismiss the password dialog and stop waiting.
+    pub fn cancel_archive_password(&mut self) {
+        let Some(prompt) = self.archive_password.take() else {
+            return;
+        };
+        self.send(Command::ResolveArchivePassword {
+            wait: prompt.wait,
+            password: None,
+        });
     }
 
     /// Toggle post-copy hash verification from the operations panel and keep config in sync.

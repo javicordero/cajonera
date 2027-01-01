@@ -13,6 +13,7 @@ use zip::ZipArchive;
 use crate::model::{EntryKind, FileEntry, MetaState, MimeInfo, MimeSource};
 
 use super::decode::{open_file, open_tar};
+use super::password::{self, ArchivePassword};
 use super::safety::{normalize_inner_dir, sanitize_archive_path};
 use super::{ArchiveError, ArchiveFormat, bsdtar, rar};
 
@@ -36,6 +37,17 @@ pub fn list_dir(
     show_hidden: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<FileEntry>, ArchiveError> {
+    list_dir_with(archive, inner, show_hidden, None, cancel)
+}
+
+/// The same as [`list_dir`], with `password` when the archive needs one to be read.
+pub fn list_dir_with(
+    archive: &Path,
+    inner: &Path,
+    show_hidden: bool,
+    password: Option<&ArchivePassword>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<FileEntry>, ArchiveError> {
     if cancel() {
         return Err(ArchiveError::Cancelled);
     }
@@ -43,7 +55,7 @@ pub fn list_dir(
         path: archive.to_path_buf(),
     })?;
     let inner_dir = normalize_inner_dir(inner)?;
-    let raw = cached_entries(archive, format, cancel)?;
+    let raw = cached_entries(archive, format, password, cancel)?;
     if cancel() {
         return Err(ArchiveError::Cancelled);
     }
@@ -85,6 +97,7 @@ pub(super) fn known_entries(archive: &Path) -> Option<Arc<Vec<RawArchiveEntry>>>
 fn cached_entries(
     archive: &Path,
     format: ArchiveFormat,
+    password: Option<&ArchivePassword>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Arc<Vec<RawArchiveEntry>>, ArchiveError> {
     if let Some(entries) = known_entries(archive) {
@@ -92,7 +105,7 @@ fn cached_entries(
     }
     // Stamped before reading: a file that changes meanwhile is read again next time.
     let (len, modified) = stamp(archive)?;
-    let entries = Arc::new(list_raw_entries(archive, format, cancel)?);
+    let entries = Arc::new(list_raw_entries_with(archive, format, password, cancel)?);
     let mut cache = CACHE.lock();
     cache.retain(|known| known.path != archive);
     if entries.len() <= CACHED_ENTRIES_MAX {
@@ -116,10 +129,19 @@ pub fn list_raw_entries(
     format: ArchiveFormat,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<RawArchiveEntry>, ArchiveError> {
+    list_raw_entries_with(archive, format, None, cancel)
+}
+
+pub fn list_raw_entries_with(
+    archive: &Path,
+    format: ArchiveFormat,
+    password: Option<&ArchivePassword>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<RawArchiveEntry>, ArchiveError> {
     match format {
         ArchiveFormat::Zip => list_zip(archive, cancel),
-        ArchiveFormat::SevenZ => list_7z(archive, cancel),
-        ArchiveFormat::Rar => rar::list(archive, cancel),
+        ArchiveFormat::SevenZ => list_7z(archive, password, cancel),
+        ArchiveFormat::Rar => rar::list_with(archive, password, cancel),
         ArchiveFormat::Iso => bsdtar::list_entries(archive, cancel),
         _ => list_tar(open_tar(archive, format)?, archive, cancel),
     }
@@ -245,16 +267,30 @@ pub(super) fn is_symlink_mode(mode: u32) -> bool {
 
 fn list_7z(
     archive: &Path,
+    password: Option<&ArchivePassword>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Vec<RawArchiveEntry>, ArchiveError> {
     if cancel() {
         return Err(ArchiveError::Cancelled);
     }
-    let reader = sevenz_rust2::ArchiveReader::open(archive, sevenz_rust2::Password::empty())
-        .map_err(|err| ArchiveError::Corrupt {
-            path: archive.to_path_buf(),
-            message: err.to_string(),
-        })?;
+    let secret = match password {
+        Some(password) if !password.is_empty() => sevenz_rust2::Password::new(password.as_str()),
+        _ => sevenz_rust2::Password::empty(),
+    };
+    let reader = sevenz_rust2::ArchiveReader::open(archive, secret).map_err(|err| {
+        if password::sevenz_needs_password(&err) {
+            if password.is_some() {
+                password::wrong(archive)
+            } else {
+                password::required(archive)
+            }
+        } else {
+            ArchiveError::Corrupt {
+                path: archive.to_path_buf(),
+                message: err.to_string(),
+            }
+        }
+    })?;
     let mut entries = Vec::with_capacity(reader.archive().files.len());
     for entry in &reader.archive().files {
         if cancel() {

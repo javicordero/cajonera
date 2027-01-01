@@ -5,6 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::archive::password::ScriptedPasswords;
 use crate::archive::{
     ArchiveFormat, CompressFormat, CompressRequest, CompressionLevel, ExtractRequest, compress,
     extract, extract_entry_to_cache, list_dir,
@@ -991,4 +992,178 @@ fn names_and_errors_survive(extension: &str) {
         assert_eq!(fs::read(out.join("ok.txt")).unwrap(), b"ok", "{name}");
         assert!(!out.join("long.txt").exists(), "{name}");
     }
+}
+
+fn run_extract_with_passwords(
+    archive: PathBuf,
+    destination: PathBuf,
+    passwords: &mut ScriptedPasswords,
+) -> crate::events::OpOutcome {
+    let mut resolver = PolicyResolver::new(ConflictPolicy::Overwrite);
+    let mut progress = NullProgress;
+    let mut ctx = OpContext::new(
+        OpId(3),
+        CancelToken::default(),
+        &mut resolver,
+        &mut progress,
+    )
+    .with_passwords(passwords);
+    extract(
+        ExtractRequest {
+            archive,
+            destination,
+            entries: None,
+            conflict: ConflictPolicy::Overwrite,
+        },
+        &mut ctx,
+    )
+}
+
+fn write_zipcrypto(path: &Path, name: &str, data: &[u8], password: &[u8]) {
+    use zip::unstable::write::FileOptionsExt;
+    let file = fs::File::create(path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    zip.start_file(
+        name,
+        zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .with_deprecated_encryption(password)
+            .unwrap(),
+    )
+    .unwrap();
+    zip.write_all(data).unwrap();
+    zip.finish().unwrap();
+}
+
+fn write_zip_aes(path: &Path, name: &str, data: &[u8], password: &str) {
+    let file = fs::File::create(path).unwrap();
+    let mut zip = zip::ZipWriter::new(file);
+    zip.start_file(
+        name,
+        zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .with_aes_encryption(zip::AesMode::Aes256, password),
+    )
+    .unwrap();
+    zip.write_all(data).unwrap();
+    zip.finish().unwrap();
+}
+
+fn write_7z_encrypted(path: &Path, name: &str, data: &[u8], password: &str) {
+    let folder = path.with_extension("src");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(name), data).unwrap();
+    let dest = fs::File::create(path).unwrap();
+    sevenz_rust2::compress_encrypted(
+        folder.join(name),
+        dest,
+        sevenz_rust2::Password::new(password),
+    )
+    .unwrap();
+}
+
+fn write_rar_encrypted(path: &Path, name: &str, data: &[u8], password: &[u8], headers: bool) {
+    let mut builder = rars::Builder::new(rars::ArchiveVersion::Rar50)
+        .password(Some(password.to_vec()))
+        .header_encryption(headers);
+    builder
+        .add_bytes(name.as_bytes().to_vec(), data.to_vec(), None, None)
+        .unwrap();
+    builder.write_to_path(path, None).unwrap();
+}
+
+#[test]
+fn password_protected_archives_ask_and_extract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cases = [
+        ("secret.zip", "zipcrypto"),
+        ("aes.zip", "aes"),
+        ("secret.7z", "7z"),
+        ("secret.rar", "rar"),
+        ("headers.rar", "rar-headers"),
+    ];
+    for (name, kind) in cases {
+        let archive = tmp.path().join(name);
+        match kind {
+            "zipcrypto" => write_zipcrypto(&archive, "note.txt", b"hidden zip", b"open-sesame"),
+            "aes" => write_zip_aes(&archive, "note.txt", b"hidden aes", "open-sesame"),
+            "7z" => write_7z_encrypted(&archive, "note.txt", b"hidden 7z", "open-sesame"),
+            "rar" => {
+                write_rar_encrypted(&archive, "note.txt", b"hidden rar", b"open-sesame", false)
+            }
+            "rar-headers" => write_rar_encrypted(
+                &archive,
+                "note.txt",
+                b"hidden headers",
+                b"open-sesame",
+                true,
+            ),
+            _ => unreachable!(),
+        }
+        let dest = tmp.path().join(format!("{name}-out"));
+        fs::create_dir_all(&dest).unwrap();
+        let mut passwords = ScriptedPasswords::new(["wrong", "open-sesame"]);
+        let outcome = run_extract_with_passwords(archive.clone(), dest.clone(), &mut passwords);
+        assert_eq!(
+            outcome.status,
+            OpStatus::Completed,
+            "{name}: {:?}",
+            outcome.errors
+        );
+        assert!(
+            passwords.asked.len() >= 2,
+            "{name} should ask again after a wrong password: {:?}",
+            passwords.asked
+        );
+        let extracted = fs::read(dest.join("note.txt")).unwrap();
+        assert!(
+            extracted.starts_with(b"hidden"),
+            "{name}: {:?}",
+            String::from_utf8_lossy(&extracted)
+        );
+    }
+}
+
+#[test]
+fn cancelling_the_password_prompt_extracts_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("secret.zip");
+    write_zipcrypto(&archive, "note.txt", b"hidden zip", b"open-sesame");
+    let dest = tmp.path().join("out");
+    fs::create_dir_all(&dest).unwrap();
+    let mut passwords = ScriptedPasswords::default();
+    let outcome = run_extract_with_passwords(archive, dest.clone(), &mut passwords);
+    assert_eq!(outcome.status, OpStatus::Cancelled);
+    assert!(!dest.join("note.txt").exists());
+}
+
+#[test]
+fn listing_a_header_encrypted_rar_needs_the_password() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("headers.rar");
+    write_rar_encrypted(
+        &archive,
+        "note.txt",
+        b"hidden headers",
+        b"open-sesame",
+        true,
+    );
+    let cancel = || false;
+    let denied = crate::archive::list::list_dir(&archive, Path::new(""), true, &cancel);
+    assert!(matches!(
+        denied,
+        Err(crate::archive::ArchiveError::PasswordRequired { .. }
+            | crate::archive::ArchiveError::WrongPassword { .. })
+    ));
+    let listed = crate::archive::list::list_dir_with(
+        &archive,
+        Path::new(""),
+        true,
+        Some(&crate::archive::password::ArchivePassword::new(
+            "open-sesame",
+        )),
+        &cancel,
+    )
+    .unwrap();
+    assert!(listed.iter().any(|entry| entry.name() == "note.txt"));
 }
