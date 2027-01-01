@@ -498,7 +498,7 @@ A folder can keep its own view: view mode, sort order, icon size and grouping by
 
 - **Copy** (`Ctrl+C`) puts the selected paths on the system clipboard as file URIs (Linux `text/uri-list`, Windows `CF_HDROP`) plus Cajonera-internal metadata (source pane, cut flag). **Cut** (`Ctrl+X`) additionally marks them cut: they render dimmed until paste or until the clipboard is replaced.
 - **Paste** (`Ctrl+V`) into the active pane's directory:
-  - If the clipboard is Cajonera cut data and still owns the clipboard → **move**.
+  - If the clipboard is Cajonera cut data and still owns the clipboard → **move**, also when it was cut in another Cajonera window.
   - Otherwise → **copy**.
   - If the clipboard lost Cajonera's ownership (another app copied something), a cut degrades to copy with a one-line notice.
   - Pasting into the same directory with a cut source = no-op ("Already in this folder"); pasting a copy into the same directory auto-suffixes ` (copy)` without a dialog (same inode is never overwritten).
