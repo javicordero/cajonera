@@ -857,7 +857,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 ### 4.23 Archives
 
 - **Browsing:** `Enter` or a double-click on an archive opens it in the pane as a read-only folder: subfolders, back, forward, up, tabs, breadcrumbs, sorting and the name filter work as on disk. A path that goes inside an archive can also be typed in the path bar. **Open with…** still hands the whole archive to another application.
-- **Formats:** `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z` and `.rar` (all versions, and sets of volumes from any of their files) are built in. `.iso` needs `bsdtar` (libarchive) in `PATH`, or the `tar.exe` that Windows includes; without it, it opens with its default application. The extension decides the format. On Windows, that `tar.exe` cannot read names with characters outside the system code page (Japanese names on a Spanish system): they are not listed, and extracting reports them. Archives protected with a password are not supported.
+- **Formats:** `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z` and `.rar` (all versions, and sets of volumes from any of their files) are built in. `.iso` needs `bsdtar` (libarchive) in `PATH`, or the `tar.exe` that Windows includes; without it, it opens with its default application. The extension decides the format. On Windows, that `tar.exe` cannot read names with characters outside the system code page (Japanese names on a Spanish system): they are not listed, and extracting reports them. A password-protected ZIP, 7z or RAR asks for the password when it is opened, extracted or a file inside it is opened. A wrong password asks again. Cancelling the prompt stops that listing, extraction or opening. The password is kept in memory until Cajonera closes and is never written to disk. A file opened from inside is decrypted to the cache folder like any other.
 - **Read-only:** a bar above the files says so and offers **Extract To…** for the whole archive. Everything that writes, or that needs the file on disk (copy, cut, paste, rename, Trash, new, properties, drag, preview, drawer, terminal), does nothing except say that the files have to be extracted first. The Columns and Photos views read the disk, so an archive opens in Details or Icons instead; the pane gets its view back on leaving.
 - **Opening a file** inside an archive extracts that file to the cache folder and opens the copy with its default application. The copy is read-only, so that changes are not lost in the cache by mistake. Copies not used for seven days are removed.
 - **Extracting:** **Extract Here** puts the files next to the archive, **Extract To…** opens a Cajonera window to choose the folder, with its sidebar, tabs and search. The bar at its bottom shows the folder that will be used (the one selected, or the one on screen) and has **New Folder**, **Cancel** (`Escape`) and **Extract**. That window is not part of the saved session. Inside an archive, both take the selection from the menu, or everything when nothing is selected. Conflicts, progress, cancellation and partial failures work as in any other operation (§4.11–§4.13). Undo does not cover extracting or compressing.
@@ -870,6 +870,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Compressing a folder and extracting the result gives back the same tree, in every format and level.
 - Cancelling either operation leaves no partial file and no temporary one.
 - No command changes an archive that is open.
+- Extracting a password-protected ZIP, 7z or RAR asks for the password and writes the files once it is correct. A wrong password asks again. Cancelling the prompt extracts nothing more.
 
 ---
 
@@ -1187,7 +1188,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 Explicitly **not** in v1:
 
 - Additional remote connections: FTP, MTP phones and cloud drives. Existing system mounts are listed in Network (§1.1).
-- Changing an existing archive, and archives protected with a password. Reading, extracting and creating them is §4.22.
+- Changing an existing archive. Reading, extracting and creating archives is §4.23.
 - Content search (grep) and indexed search services.
 - Tags, labels, ratings, comments, color labels.
 - Tree view in the file pane.

@@ -61,6 +61,9 @@ use crate::ids::{CancelToken, OpId};
 use crate::model::EntryKind;
 use crate::undo::{ChangeLog, SystemTrash, TrashBin};
 
+pub use crate::archive::password::{
+    ArchivePassword, PasswordAnswer, PasswordAsk, PasswordAsker, ScriptedPasswords,
+};
 pub use batch_rename::{
     BatchRenameEntry, BatchRenameItem, BatchRenamePreview, BatchRenameSpec, BatchRenameStatus,
     CaseTransform, SiblingNames, preview_batch_rename,
@@ -190,6 +193,8 @@ pub struct OpContext<'a> {
     /// How a copy or a move waits for a disk that goes away. Without it, a lost device is
     /// one more error.
     pub devices: Option<&'a mut dyn Devices>,
+    /// Asks for an archive password. Without it, a protected archive fails.
+    pub passwords: Option<&'a mut dyn crate::archive::password::PasswordAsker>,
     /// What the operation really changed; filled by [`run`] for the undo history.
     pub changes: ChangeLog,
     /// Running as root on behalf of a user: a copy never gives root the special mode bits
@@ -230,6 +235,7 @@ impl<'a> OpContext<'a> {
             journal: None,
             bin: None,
             devices: None,
+            passwords: None,
             changes: ChangeLog::default(),
             privileged: false,
             progress_interval: Duration::from_millis(100),
@@ -256,6 +262,14 @@ impl<'a> OpContext<'a> {
 
     pub fn with_devices(mut self, devices: &'a mut dyn Devices) -> Self {
         self.devices = Some(devices);
+        self
+    }
+
+    pub fn with_passwords(
+        mut self,
+        passwords: &'a mut dyn crate::archive::password::PasswordAsker,
+    ) -> Self {
+        self.passwords = Some(passwords);
         self
     }
 }
@@ -890,6 +904,7 @@ fn error_path(error: &FsError) -> Option<PathBuf> {
         | FsError::Busy { path }
         | FsError::NameTooLong { path }
         | FsError::Disconnected { path, .. }
+        | FsError::PasswordRequired { path }
         | FsError::Io { path, .. } => Some(path.clone()),
         FsError::NoSpace => None,
     }

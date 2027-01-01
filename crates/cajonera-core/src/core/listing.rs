@@ -344,9 +344,39 @@ fn run_archive_listing(
         return;
     }
 
-    match crate::archive::list_dir(&archive, &inner, shared.show_hidden(), &|| {
-        !task.is_current() || shared.cancelled()
-    }) {
+    let cancel = || !task.is_current() || shared.cancelled();
+    let token = crate::ids::CancelToken::default();
+    let mut asker = super::UiPasswordAsker {
+        shared,
+        alive: &|| task.is_current() && !shared.cancelled(),
+    };
+    let mut password = shared.passwords.remembered(&archive);
+    let listed = loop {
+        match crate::archive::list_dir_with(
+            &archive,
+            &inner,
+            shared.show_hidden(),
+            password.as_ref(),
+            &cancel,
+        ) {
+            Ok(entries) => break Ok(entries),
+            Err(error) if matches!(error, crate::FsError::PasswordRequired { .. }) => {
+                match crate::archive::password::PasswordAsker::ask(
+                    &mut asker,
+                    &archive,
+                    password.is_some(),
+                    &token,
+                ) {
+                    crate::archive::password::PasswordAnswer::Password(given) => {
+                        password = Some(given);
+                    }
+                    crate::archive::password::PasswordAnswer::Cancel => break Err(error),
+                }
+            }
+            Err(error) => break Err(error),
+        }
+    };
+    match listed {
         Ok(entries) => {
             if !task.is_current() || shared.cancelled() {
                 return;

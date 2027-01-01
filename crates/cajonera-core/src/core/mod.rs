@@ -35,6 +35,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select};
 use parking_lot::Mutex;
 
+use crate::archive::password::{ArchivePassword, PasswordAnswer, PasswordAsk, PasswordAsker};
 use crate::events::{Command, FsEvent, Toast, ToastLevel, UiEvent};
 use crate::ids::CancelToken;
 use crate::nav::normalize_path;
@@ -119,6 +120,99 @@ pub(crate) struct Shared {
     show_hidden: AtomicBool,
     /// Changes that Cajonera made or saw since the PC index was last updated.
     index_changes: Mutex<IndexChanges>,
+    /// Password prompts waiting for the UI, and passwords remembered for this run.
+    passwords: PasswordWaits,
+}
+
+/// Password prompts in flight, and the last password that opened each archive.
+#[derive(Default)]
+pub(crate) struct PasswordWaits {
+    next: std::sync::atomic::AtomicU64,
+    waits: Mutex<HashMap<u64, Sender<PasswordAnswer>>>,
+    remembered: Mutex<HashMap<PathBuf, ArchivePassword>>,
+}
+
+impl PasswordWaits {
+    pub(crate) fn remember(&self, archive: &Path, password: ArchivePassword) {
+        self.remembered
+            .lock()
+            .insert(archive.to_path_buf(), password);
+    }
+
+    pub(crate) fn remembered(&self, archive: &Path) -> Option<ArchivePassword> {
+        self.remembered.lock().get(archive).cloned()
+    }
+
+    pub(crate) fn forget(&self, archive: &Path) {
+        self.remembered.lock().remove(archive);
+    }
+
+    pub(crate) fn resolve(&self, wait: u64, password: Option<ArchivePassword>) -> bool {
+        let sender = self.waits.lock().remove(&wait);
+        match sender {
+            Some(sender) => sender
+                .try_send(match password {
+                    Some(password) => PasswordAnswer::Password(password),
+                    None => PasswordAnswer::Cancel,
+                })
+                .is_ok(),
+            None => false,
+        }
+    }
+}
+
+/// Asks the UI for a password and waits, cancellably.
+pub(crate) struct UiPasswordAsker<'a> {
+    pub shared: &'a Shared,
+    pub alive: &'a dyn Fn() -> bool,
+}
+
+impl PasswordAsker for UiPasswordAsker<'_> {
+    fn ask(&mut self, archive: &Path, wrong: bool, cancel: &CancelToken) -> PasswordAnswer {
+        if wrong {
+            self.shared.passwords.forget(archive);
+        } else if let Some(password) = self.shared.passwords.remembered(archive) {
+            return PasswordAnswer::Password(password);
+        }
+        if cancel.is_cancelled() || self.shared.cancelled() || !(self.alive)() {
+            return PasswordAnswer::Cancel;
+        }
+        let wait = self
+            .shared
+            .passwords
+            .next
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        let (tx, rx) = bounded(1);
+        self.shared.passwords.waits.lock().insert(wait, tx);
+        if !self.shared.send(UiEvent::ArchivePassword(PasswordAsk {
+            wait,
+            archive: archive.to_path_buf(),
+            wrong,
+        })) {
+            self.shared.passwords.waits.lock().remove(&wait);
+            return PasswordAnswer::Cancel;
+        }
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(PasswordAnswer::Password(password)) => {
+                    self.shared.passwords.remember(archive, password.clone());
+                    return PasswordAnswer::Password(password);
+                }
+                Ok(PasswordAnswer::Cancel) => return PasswordAnswer::Cancel,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    if cancel.is_cancelled() || self.shared.cancelled() || !(self.alive)() {
+                        self.shared.passwords.waits.lock().remove(&wait);
+                        self.shared.send(UiEvent::ArchivePasswordClosed { wait });
+                        return PasswordAnswer::Cancel;
+                    }
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    return PasswordAnswer::Cancel;
+                }
+            }
+        }
+    }
 }
 
 impl Shared {
@@ -174,6 +268,7 @@ impl CoreHandle {
             cancel: CancelToken::default(),
             show_hidden: AtomicBool::new(false),
             index_changes: Mutex::default(),
+            passwords: PasswordWaits::default(),
         });
 
         let (listing, workers) = ListingPool::start(&config, Arc::clone(&shared))?;
@@ -561,6 +656,14 @@ impl Dispatcher {
                     self.shared.try_send(UiEvent::Toast(Toast {
                         level: ToastLevel::Warning,
                         message: "the operation is no longer waiting for a decision".to_owned(),
+                    }));
+                }
+            }
+            Command::ResolveArchivePassword { wait, password } => {
+                if !self.shared.passwords.resolve(wait, password) {
+                    self.shared.try_send(UiEvent::Toast(Toast {
+                        level: ToastLevel::Warning,
+                        message: "the archive is no longer waiting for a password".to_owned(),
                     }));
                 }
             }
