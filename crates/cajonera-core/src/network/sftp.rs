@@ -202,7 +202,7 @@ pub(super) fn fingerprints(listing: &str) -> Option<String> {
 }
 
 /// The first file in the `userknownhostsfile` value of `ssh -G`, which separates files with
-/// spaces but does not quote the spaces inside a path. A file that exists settles it;
+/// spaces but does not quote the spaces inside a path. The longest path that exists settles it;
 /// otherwise the next file is taken to start at the next absolute path.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn first_known_hosts(
@@ -216,7 +216,8 @@ pub(super) fn first_known_hosts(
         .match_indices(' ')
         .map(|(end, _)| &files[..end])
         .chain([files])
-        .find(|path| exists(path.as_ref()))
+        .filter(|path| exists(path.as_ref()))
+        .last()
         .or_else(|| files.split(" /").next())?;
     Some(first.into())
 }
@@ -361,7 +362,14 @@ mod tests {
                 first.map(Path::new)
             );
         }
-        let exists = |path: &Path| path == Path::new("/home/my user/known_hosts");
+        // `/home/my` is an unrelated file.
+        let exists = |path: &Path| {
+            [
+                Path::new("/home/my"),
+                Path::new("/home/my user/known_hosts"),
+            ]
+            .contains(&path)
+        };
         assert_eq!(
             first_known_hosts("/home/my user/known_hosts more/hosts", exists).as_deref(),
             Some(Path::new("/home/my user/known_hosts"))
