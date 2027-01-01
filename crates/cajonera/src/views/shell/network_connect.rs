@@ -275,10 +275,13 @@ pub fn start_connect(s: &mut AppState) {
     let saved_entry =
         save_conn.then(|| SavedConnection::from_target(&target, label, username.clone(), remember));
     let creds_to_store = if remember {
-        if let (Some(u), Some(p)) = (&username, &password) {
-            Some((target.clone(), u.clone(), p.clone()))
-        } else {
-            None
+        match (&username, &password) {
+            (Some(u), Some(p)) => Some((target.clone(), u.clone(), p.clone())),
+            // SSH has a default user, so a password alone is enough.
+            (None, Some(p)) if matches!(target, NetworkTarget::Sftp(_)) => {
+                Some((target.clone(), String::new(), p.clone()))
+            }
+            _ => None,
         }
     } else {
         None

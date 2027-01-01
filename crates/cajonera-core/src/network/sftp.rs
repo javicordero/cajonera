@@ -201,6 +201,14 @@ pub(super) fn fingerprints(listing: &str) -> Option<String> {
     (!keys.is_empty()).then(|| keys.join("\n"))
 }
 
+/// The first file in the `userknownhostsfile` value of `ssh -G`, which separates files with
+/// spaces but does not quote the spaces inside a path.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn first_known_hosts(files: &str) -> Option<std::path::PathBuf> {
+    let first = files.split_once(" /").map_or(files, |(first, _)| first);
+    first.starts_with('/').then(|| first.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{NetworkTarget, SavedConnection, matches_gvfs_mount_path};
@@ -320,6 +328,27 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_first_known_hosts_file() {
+        for (files, first) in [
+            (
+                "/home/a/.ssh/known_hosts /home/a/.ssh/known_hosts2",
+                Some("/home/a/.ssh/known_hosts"),
+            ),
+            (
+                "/home/my user/known_hosts /etc/more",
+                Some("/home/my user/known_hosts"),
+            ),
+            (
+                "/home/my user/known_hosts",
+                Some("/home/my user/known_hosts"),
+            ),
+            ("none", None),
+        ] {
+            assert_eq!(first_known_hosts(files).as_deref(), first.map(Path::new));
+        }
+    }
+
+    #[test]
     fn keeps_only_fingerprints_and_key_types() {
         assert_eq!(
             fingerprints("256 SHA256:abc [box.local]:2222 (ED25519)\n").as_deref(),
@@ -429,5 +458,29 @@ mod tests {
             NativeNetworkBackend.connect(&target, Some(&credentials), &AtomicBool::new(false)),
             Err(NetworkError::HostKeyChanged)
         );
+    }
+
+    /// Run with the account set in the SSH configuration, not in the address.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires CAJONERA_TEST_SFTP_NO_USER (folder URL) and CAJONERA_TEST_PASSWORD"]
+    fn native_sftp_default_user() {
+        use super::super::{Credentials, NativeNetworkBackend, NetworkBackend};
+        use std::sync::atomic::AtomicBool;
+
+        let url = std::env::var("CAJONERA_TEST_SFTP_NO_USER").unwrap();
+        let target = NetworkTarget::parse(&url).unwrap();
+        let credentials = Credentials {
+            password: std::env::var("CAJONERA_TEST_PASSWORD").ok(),
+            ..Default::default()
+        };
+        let outcome = NativeNetworkBackend
+            .connect(&target, Some(&credentials), &AtomicBool::new(false))
+            .unwrap();
+        assert!(std::fs::read_dir(&outcome.mount_path).unwrap().count() > 0);
+        assert!(matches_gvfs_mount_path(&target, &outcome.mount_path));
+        NativeNetworkBackend
+            .disconnect(&target, &outcome.mount_path)
+            .unwrap();
     }
 }
