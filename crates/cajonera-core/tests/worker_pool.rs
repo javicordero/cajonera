@@ -27,6 +27,8 @@ const SLOW: u8 = 7;
 /// Answers with one byte too many.
 const TOO_LONG: u8 = 8;
 const PANIC: u8 = 9;
+/// Answers once the given path exists.
+const GATED: u8 = 10;
 
 const REQUESTS: u32 = 20;
 const LIMITS: PoolLimits = PoolLimits {
@@ -58,6 +60,15 @@ fn worker() {
             SLOW => std::thread::sleep(Duration::from_millis(20)),
             TOO_LONG => return Ok(vec![0; MAX_REPLY + 1]),
             PANIC => panic!("expected by the test"),
+            GATED => {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !path.exists() {
+                    if Instant::now() >= deadline {
+                        return Err(1);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
             _ => {}
         }
         let path = path.as_os_str().as_encoded_bytes();
@@ -157,11 +168,21 @@ fn a_cancelled_request_that_ends_soon_keeps_its_worker() {
         ..LIMITS
     });
     let first = ask(&pool, ECHO).unwrap();
+    let gate = std::env::temp_dir().join(format!("cajonera-worker-gate-{}", std::process::id()));
+    let _ = std::fs::remove_file(&gate);
     let calls = Cell::new(0);
-    // Not cancelled when it starts, cancelled the next time it is asked.
+    // Not cancelled when it starts, cancelled the next time it is asked. The worker waits
+    // for the gate file, so cancellation is observed while waiting regardless of timing.
     let reply = pool
-        .request(SLOW, Path::new("x"), &|| calls.replace(calls.get() + 1) > 0)
+        .request(GATED, &gate, &|| {
+            let observed = calls.replace(calls.get() + 1) > 0;
+            if observed {
+                std::fs::write(&gate, b"go").expect("write the gate");
+            }
+            observed
+        })
         .expect("ends within cancel_grace");
+    let _ = std::fs::remove_file(&gate);
     assert_eq!(reply.status, 0);
     assert!(
         calls.get() >= 2,
