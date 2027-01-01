@@ -1167,3 +1167,219 @@ fn listing_a_header_encrypted_rar_needs_the_password() {
     .unwrap();
     assert!(listed.iter().any(|entry| entry.name() == "note.txt"));
 }
+
+fn extract_protected(
+    archive: &Path,
+    destination: &Path,
+    passwords: &[&str],
+    decision: ConflictDecision,
+) -> (crate::events::OpOutcome, usize, usize) {
+    let mut passwords = ScriptedPasswords::new(passwords.iter().copied());
+    let mut resolver = Counting(decision, 0);
+    let mut progress = NullProgress;
+    let mut ctx = OpContext::new(
+        OpId(4),
+        CancelToken::default(),
+        &mut resolver,
+        &mut progress,
+    )
+    .with_passwords(&mut passwords);
+    let outcome = extract(
+        ExtractRequest {
+            archive: archive.to_path_buf(),
+            destination: destination.to_path_buf(),
+            entries: None,
+            conflict: ConflictPolicy::Ask,
+        },
+        &mut ctx,
+    );
+    drop(ctx);
+    (outcome, passwords.asked.len(), resolver.1)
+}
+
+/// Gives the same answer every time and counts the questions.
+struct Counting(ConflictDecision, usize);
+
+impl crate::fsops::ConflictResolver for Counting {
+    fn decide(
+        &mut self,
+        _: &crate::events::OpConflict,
+        _: &CancelToken,
+    ) -> crate::fsops::ConflictAnswer {
+        self.1 += 1;
+        crate::fsops::ConflictAnswer::once(self.0)
+    }
+}
+
+#[test]
+fn a_protected_file_asks_about_its_conflict_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["s.zip", "s.7z", "s.rar"] {
+        let archive = tmp.path().join(name);
+        match name {
+            "s.zip" => write_zip_aes(&archive, "note.txt", b"new", "ok"),
+            "s.7z" => write_7z_encrypted(&archive, "note.txt", b"new", "ok"),
+            _ => write_rar_encrypted(&archive, "note.txt", b"new", b"ok", false),
+        }
+        for (decision, files) in [
+            (ConflictDecision::Overwrite, 1),
+            (ConflictDecision::KeepBoth, 2),
+        ] {
+            let out = tmp.path().join(format!("{name}-{files}"));
+            fs::create_dir_all(&out).unwrap();
+            fs::write(out.join("note.txt"), b"old").unwrap();
+            let (outcome, asked, conflicts) =
+                extract_protected(&archive, &out, &["bad", "ok"], decision);
+            assert_eq!(outcome.status, OpStatus::Completed, "{name}");
+            assert!(outcome.errors.is_empty(), "{name}: {:?}", outcome.errors);
+            assert_eq!((asked, conflicts), (2, 1), "{name} {decision:?}");
+            assert_eq!(fs::read_dir(&out).unwrap().count(), files, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_failure_in_a_folder_named_passwords_asks_for_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let plain = tmp.path().join("plain.rar");
+    let mut builder = rars::Builder::new(rars::ArchiveVersion::Rar50);
+    builder
+        .add_bytes(b"note.txt".to_vec(), b"plain".to_vec(), None, None)
+        .unwrap();
+    builder.write_to_path(&plain, None).unwrap();
+    let locked = tmp.path().join("locked.zip");
+    write_zip_aes(&locked, "note.txt", b"new", "ok");
+    for (at, archive) in [&plain, &locked].into_iter().enumerate() {
+        let out = tmp.path().join(format!("passwords-{at}"));
+        // A folder in the way: the file cannot be written.
+        fs::create_dir_all(out.join("note.txt")).unwrap();
+        let (outcome, asked, _) =
+            extract_protected(archive, &out, &["ok", "ok"], ConflictDecision::Overwrite);
+        assert_eq!(asked, 0);
+        assert_eq!(outcome.errors.len(), 1, "{:?}", outcome.errors);
+    }
+}
+
+/// A password that the one-byte check of ZipCrypto lets through.
+fn slips_through(archive: &Path) -> String {
+    let mut zip = zip::ZipArchive::new(fs::File::open(archive).unwrap()).unwrap();
+    (0..100_000)
+        .map(|at| format!("bad{at}"))
+        .find(|password| zip.by_index_decrypt(0, password.as_bytes()).is_ok())
+        .unwrap()
+}
+
+#[test]
+fn a_wrong_zip_password_found_by_the_checksum_asks_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("old.zip");
+    write_zipcrypto(&archive, "note.txt", b"hidden zip", b"ok");
+    let wrong = slips_through(&archive);
+    let out = tmp.path().join("out");
+    let (outcome, asked, _) =
+        extract_protected(&archive, &out, &[&wrong, "ok"], ConflictDecision::Cancel);
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+    assert_eq!(asked, 2);
+    assert_eq!(fs::read(out.join("note.txt")).unwrap(), b"hidden zip");
+
+    // The same one twice: the file is taken for damaged instead of asking for ever.
+    let out = tmp.path().join("damaged");
+    let (outcome, asked, _) = extract_protected(
+        &archive,
+        &out,
+        &[wrong.as_str(); 5],
+        ConflictDecision::Cancel,
+    );
+    assert_eq!((outcome.status, asked), (OpStatus::Failed, 2));
+    assert!(!out.join("note.txt").exists());
+}
+
+#[test]
+fn opening_a_protected_file_tells_a_wrong_password() {
+    let tmp = tempfile::tempdir().unwrap();
+    let body = vec![7u8; 100_000];
+    for name in ["s.zip", "s.7z", "s.rar"] {
+        let archive = tmp.path().join(name);
+        let mut wrong = "bad".to_owned();
+        match name {
+            "s.zip" => {
+                write_zipcrypto(&archive, "note.txt", &body, b"ok");
+                wrong = slips_through(&archive);
+            }
+            "s.7z" => write_7z_encrypted(&archive, "note.txt", &body, "ok"),
+            _ => write_rar_encrypted(&archive, "note.txt", &body, b"ok", false),
+        }
+        let open = |password: Option<&str>| {
+            crate::archive::extract_entry_to_cache_with(
+                &archive,
+                Path::new("note.txt"),
+                &tmp.path().join("cache"),
+                password
+                    .map(crate::archive::password::ArchivePassword::new)
+                    .as_ref(),
+                &|| false,
+            )
+        };
+        for password in [None, Some(wrong.as_str())] {
+            let result = open(password);
+            assert!(
+                matches!(result, Err(crate::FsError::PasswordRequired { .. })),
+                "{name}: {result:?}"
+            );
+        }
+        assert_eq!(fs::read(open(Some("ok")).unwrap()).unwrap(), body, "{name}");
+    }
+}
+
+#[test]
+fn an_encrypted_zip_link_asks_for_the_password() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("link.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    let options =
+        zip::write::SimpleFileOptions::default().with_aes_encryption(zip::AesMode::Aes256, "ok");
+    zip.add_symlink("link", "note.txt", options).unwrap();
+    zip.start_file("note.txt", options).unwrap();
+    zip.write_all(b"x").unwrap();
+    zip.finish().unwrap();
+    let out = tmp.path().join("out");
+    let (outcome, asked, _) =
+        extract_protected(&archive, &out, &["bad", "ok"], ConflictDecision::Cancel);
+    assert_eq!(asked, 2);
+    assert!(out.join("note.txt").is_file());
+    // Windows may not let this user create links, but it must not be a matter of passwords.
+    let message = format!("{:?}", outcome.errors).to_lowercase();
+    assert!(!message.contains("password"), "{message}");
+    #[cfg(unix)]
+    assert_eq!(
+        fs::read_link(out.join("link")).unwrap(),
+        Path::new("note.txt")
+    );
+}
+
+#[test]
+fn another_password_does_not_repeat_what_was_extracted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("mixed.7z");
+    let mut writer = sevenz_rust2::ArchiveWriter::create(&archive).unwrap();
+    let file = sevenz_rust2::ArchiveEntry::new_file;
+    writer
+        .push_archive_entry(file("a.txt"), Some(&b"plain"[..]))
+        .unwrap();
+    let password = sevenz_rust2::Password::new("ok");
+    writer.set_content_methods(vec![
+        sevenz_rust2::encoder_options::AesEncoderOptions::new(password).into(),
+        sevenz_rust2::EncoderMethod::LZMA2.into(),
+    ]);
+    writer
+        .push_archive_entry(file("b.txt"), Some(&b"secret"[..]))
+        .unwrap();
+    writer.finish().unwrap();
+    let out = tmp.path().join("out");
+    let (outcome, asked, conflicts) =
+        extract_protected(&archive, &out, &["bad", "ok"], ConflictDecision::KeepBoth);
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+    assert_eq!((asked, conflicts), (2, 0));
+    assert_eq!(outcome.status, OpStatus::Completed);
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 2);
+}

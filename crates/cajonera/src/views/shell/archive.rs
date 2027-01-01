@@ -434,7 +434,7 @@ pub fn compress_view(dialog: &CompressDialog, appearance: theme::Appearance) -> 
 
 /// Ask for the password of a protected archive. Closing it cancels the wait.
 pub fn password_view(s: &AppState, appearance: theme::Appearance) -> El {
-    let Some(prompt) = &s.archive_password else {
+    let Some(prompt) = s.archive_passwords.front() else {
         return el();
     };
     let p = appearance.palette();
@@ -455,8 +455,8 @@ pub fn password_view(s: &AppState, appearance: theme::Appearance) -> El {
         .label(t("archive.password.label"))
         .autofocus()
         .on_edit_opt(|s: &mut AppState| {
-            s.archive_password
-                .as_mut()
+            s.archive_passwords
+                .front_mut()
                 .map(|prompt| &mut prompt.password)
         })
         .on_submit(|s: &mut AppState, tx: &mut Tx| {

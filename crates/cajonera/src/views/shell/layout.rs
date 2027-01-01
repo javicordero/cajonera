@@ -388,7 +388,7 @@ fn build_view(s: &AppState, m: &ShellView) -> El {
     if s.conflict.is_some() {
         root = root.child(conflict_overlay(s, appearance));
     }
-    if s.archive_password.is_some() {
+    if !s.archive_passwords.is_empty() {
         root = root.child(super::archive::password_view(s, appearance));
     }
     if !m.overlays.toasts.is_empty() {

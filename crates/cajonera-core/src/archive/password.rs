@@ -4,6 +4,7 @@
 //! redacts it, and dropping it overwrites the bytes.
 
 use std::collections::VecDeque;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
@@ -11,7 +12,7 @@ use zeroize::Zeroizing;
 use crate::ids::CancelToken;
 
 /// A password the user typed. Never logged.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ArchivePassword(Zeroizing<String>);
 
 impl ArchivePassword {
@@ -144,19 +145,62 @@ pub(super) fn sevenz_needs_password(error: &sevenz_rust2::Error) -> bool {
 
 pub(super) fn rar_needs_password(error: &rars::Error) -> bool {
     matches!(
-        error,
-        rars::Error::WrongPasswordOrCorruptData | rars::Error::WrongMemberPassword
-    ) || matches!(
-        error,
-        rars::Error::FeatureDisabled {
-            feature: "encryption"
-        }
+        error.kind(),
+        rars::ErrorKind::PasswordRequired | rars::ErrorKind::BadPassword
     )
 }
 
-pub(super) fn message_needs_password(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("password")
-        || lower.contains("encrypted")
-        || lower.contains("authentication code")
+/// What the RAR decoder says, through a reader, when it refuses a password.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub(super) struct Refused {
+    message: String,
+    /// The password opens other files of the archive, but not this one.
+    only_here: bool,
+}
+
+impl Refused {
+    /// `error` for a reader. Only a refused password is a [`Refused`].
+    pub(super) fn from_rar(error: &rars::Error) -> io::Error {
+        let message = error.to_string();
+        if rar_needs_password(error) {
+            let only_here = matches!(error.root_cause(), rars::Error::WrongMemberPassword);
+            io::Error::new(io::ErrorKind::InvalidData, Self { message, only_here })
+        } else {
+            io::Error::new(io::ErrorKind::InvalidData, message)
+        }
+    }
+
+    pub(super) fn of(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref()
+    }
+}
+
+/// Remembers whether reading failed, to tell it from a failure to write what was read.
+pub(super) struct Watched<'a> {
+    inner: &'a mut dyn Read,
+    pub failed: bool,
+    /// The password opens other files of the archive, but not this one.
+    pub only_here: bool,
+}
+
+impl<'a> Watched<'a> {
+    pub(super) fn new(inner: &'a mut dyn Read) -> Self {
+        Self {
+            inner,
+            failed: false,
+            only_here: false,
+        }
+    }
+}
+
+impl Read for Watched<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf).inspect_err(|error| {
+            if error.kind() != io::ErrorKind::Interrupted {
+                self.failed = true;
+                self.only_here = Refused::of(error).is_some_and(|refused| refused.only_here);
+            }
+        })
+    }
 }

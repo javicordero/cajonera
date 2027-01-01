@@ -19,7 +19,7 @@ use crate::model::EntryKind;
 
 use super::compress::{Shared, SourceItem, SourceKind};
 use super::list::{RawArchiveEntry, is_symlink_mode};
-use super::password::{self, ArchivePassword};
+use super::password::{self, ArchivePassword, Refused};
 use super::pool::cpu_threads;
 use super::safety::sanitize_archive_path;
 use super::{ArchiveError, CompressionLevel, corrupt, io_error};
@@ -56,8 +56,7 @@ pub(super) struct Rar {
 }
 
 fn rar_error(path: &Path, error: rars::Error, had_password: bool) -> ArchiveError {
-    if password::rar_needs_password(&error) || password::message_needs_password(&error.to_string())
-    {
+    if password::rar_needs_password(&error) {
         return if had_password {
             password::wrong(path)
         } else {
@@ -119,10 +118,6 @@ impl Rar {
         })
     }
 
-    pub(super) fn needs_password(&self) -> bool {
-        self.members.iter().any(|member| member.encrypted)
-    }
-
     /// Whether the file ends before all its members do.
     pub(super) fn is_cut(&self) -> bool {
         self.volumes
@@ -141,7 +136,9 @@ impl Rar {
             .name("archive-reader".to_owned())
             .spawn(move || {
                 let result = decode(&self, &wanted, &sender, &token);
-                let _ = sender.send(Message::Finished(result.map_err(|error| error.to_string())));
+                let _ = sender.send(Message::Finished(
+                    result.map_err(|error| Refused::from_rar(&error)),
+                ));
             })?;
         Ok(Contents {
             messages,
@@ -233,8 +230,8 @@ enum Message {
     Data(Vec<u8>),
     /// The member is complete and its checksum is right.
     End,
-    Failed(String),
-    Finished(Result<(), String>),
+    Failed(io::Error),
+    Finished(io::Result<()>),
 }
 
 /// Passes what is decoded to whoever reads it.
@@ -266,18 +263,11 @@ fn decode(
 ) -> rars::Result<()> {
     // Failures of the members nobody asked for are not worth telling.
     let telling = std::sync::atomic::AtomicBool::new(false);
-    let failed = |member: &ArchiveMember, error: &rars::Error| {
-        let message = if member.meta.is_encrypted || password::rar_needs_password(error) {
-            if rar.password.is_some() {
-                "wrong password".to_owned()
-            } else {
-                "the file is protected with a password".to_owned()
-            }
-        } else {
-            error.to_string()
-        };
+    let failed = |_: &ArchiveMember, error: &rars::Error| {
         let told = !telling.swap(false, Ordering::Relaxed)
-            || sender.send(Message::Failed(message)).is_ok();
+            || sender
+                .send(Message::Failed(Refused::from_rar(error)))
+                .is_ok();
         Ok(if told {
             ExtractionErrorAction::Continue
         } else {
@@ -376,7 +366,7 @@ impl Contents {
                     return Ok(Some(index));
                 }
                 Message::Finished(Ok(())) => return Ok(None),
-                Message::Finished(Err(message)) => return Err(io::Error::other(message)),
+                Message::Finished(Err(error)) => return Err(error),
                 // The rest of a member that was not read to the end.
                 Message::Data(_) | Message::End | Message::Failed(_) => {}
             }
@@ -392,9 +382,9 @@ impl Read for Contents {
                     self.chunk = chunk;
                     self.position = 0;
                 }
-                Message::Failed(message) | Message::Finished(Err(message)) => {
+                Message::Failed(error) | Message::Finished(Err(error)) => {
                     self.reading = false;
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+                    return Err(error);
                 }
                 Message::End | Message::Begin(_) | Message::Finished(Ok(())) => {
                     self.reading = false;

@@ -24,6 +24,11 @@ pub(crate) fn file_view_key(s: &AppState) -> String {
 }
 
 pub(crate) fn focus_file_view(s: &AppState, tx: &mut Tx) {
+    // The next password prompt, if any, takes the keys first.
+    if !s.archive_passwords.is_empty() {
+        tx.focus_when_shown("archive-password/password", true);
+        return;
+    }
     tx.focus(file_view_key(s), true);
 }
 
@@ -51,7 +56,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
         || s.shell.overlays.op_error_summary.is_some()
         || s.shell.overlays.network_connect.is_some()
         || s.shell.overlays.compress_dialog.is_some()
-        || s.archive_password.is_some()
+        || !s.archive_passwords.is_empty()
         || s.shell.overlays.sidebar_properties.is_some()
         || (s.shell.overlays.toolbar_editor.is_some() && !s.shell.overlays.toolbar_editor_window)
     {
@@ -1940,7 +1945,7 @@ fn shortcut_blocked(state: &AppState) -> bool {
         || overlays.layouts_open
         || state.tags.panel.open
         || state.conflict.is_some()
-        || state.archive_password.is_some()
+        || !state.archive_passwords.is_empty()
         || state.journal_cleanup_pending
 }
 
@@ -2460,7 +2465,7 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
         state.cancel_conflict();
         return true;
     }
-    if state.archive_password.is_some() {
+    if !state.archive_passwords.is_empty() {
         state.cancel_archive_password();
         focus_file_view(state, tx);
         return true;

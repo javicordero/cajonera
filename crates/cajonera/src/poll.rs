@@ -705,9 +705,6 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 files.cancel_refresh();
                 files.finish_stream();
             }
-            if state.archive_password.is_some() {
-                state.archive_password = None;
-            }
             // The pane itself says why; a toast would only repeat it.
             state.refresh_pane_content(pane);
             true
@@ -883,12 +880,18 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
         UiEvent::ArchivePassword(ask) => {
             let mut password = rune::TextEdit::default();
             password.set_secure(true);
-            state.archive_password = Some(crate::state::ArchivePasswordUi {
-                wait: ask.wait,
-                archive: ask.archive,
-                wrong: ask.wrong,
-                password,
-            });
+            state
+                .archive_passwords
+                .push_back(crate::state::ArchivePasswordUi {
+                    wait: ask.wait,
+                    archive: ask.archive,
+                    wrong: ask.wrong,
+                    password,
+                });
+            true
+        }
+        UiEvent::ArchivePasswordClosed { wait } => {
+            state.archive_passwords.retain(|prompt| prompt.wait != wait);
             true
         }
         UiEvent::OpConflict(conflict) => {
@@ -997,9 +1000,6 @@ pub fn apply_event(state: &mut AppState, event: UiEvent) -> bool {
                 .is_some_and(|batch| batch.id == outcome.id)
             {
                 state.conflict_batch = None;
-            }
-            if state.archive_password.is_some() {
-                state.archive_password = None;
             }
             let op_kind = state.ops.get(&outcome.id.0).copied();
             let label = op_kind
@@ -1938,6 +1938,42 @@ mod tests {
             ..Default::default()
         }];
         state
+    }
+
+    #[test]
+    fn password_prompts_wait_their_turn_and_only_their_own_end_closes_them() {
+        let mut state = state_with_pane();
+        let pane = state.active_pane_id().unwrap();
+        for wait in [1, 2, 3] {
+            let ask = cajonera_core::archive::password::PasswordAsk {
+                wait,
+                archive: PathBuf::from(format!("{wait}.zip")),
+                wrong: false,
+            };
+            apply_event(&mut state, UiEvent::ArchivePassword(ask));
+        }
+        let waits = |state: &AppState| -> Vec<u64> {
+            let prompts = state.archive_passwords.iter();
+            prompts.map(|prompt| prompt.wait).collect()
+        };
+        // A folder that cannot be listed has nothing to do with them.
+        let generation = state.pane_generations.get(&pane).copied().unwrap();
+        apply_event(
+            &mut state,
+            UiEvent::ListingFailed {
+                pane,
+                generation,
+                error: cajonera_core::FsError::NoSpace,
+            },
+        );
+        assert_eq!(waits(&state), [1, 2, 3]);
+        apply_event(&mut state, UiEvent::ArchivePasswordClosed { wait: 2 });
+        assert_eq!(waits(&state), [1, 3]);
+        // Nothing typed: the prompt stays.
+        state.submit_archive_password();
+        assert_eq!(waits(&state), [1, 3]);
+        state.cancel_archive_password();
+        assert_eq!(waits(&state), [3]);
     }
 
     #[test]

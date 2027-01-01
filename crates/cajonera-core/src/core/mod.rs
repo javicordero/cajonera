@@ -203,6 +203,7 @@ impl PasswordAsker for UiPasswordAsker<'_> {
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                     if cancel.is_cancelled() || self.shared.cancelled() || !(self.alive)() {
                         self.shared.passwords.waits.lock().remove(&wait);
+                        self.shared.send(UiEvent::ArchivePasswordClosed { wait });
                         return PasswordAnswer::Cancel;
                     }
                 }

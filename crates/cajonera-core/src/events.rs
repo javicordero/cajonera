@@ -718,6 +718,10 @@ pub enum UiEvent {
     OpConflictBatch(OpConflictBatch),
     /// An archive needs a password. The worker waits until [`Command::ResolveArchivePassword`].
     ArchivePassword(crate::archive::password::PasswordAsk),
+    /// Nobody waits for the password of this prompt any longer.
+    ArchivePasswordClosed {
+        wait: u64,
+    },
     /// An operation waits for a device, or what is in its place changed.
     OpWaiting(OpWaiting),
     /// It stopped waiting and goes on.

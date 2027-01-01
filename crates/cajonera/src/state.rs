@@ -772,8 +772,8 @@ pub struct AppState {
     pub conflict_apply_to_all: bool,
     /// Grouped pre-scan conflicts waiting for a batch decision before transfer starts.
     pub conflict_batch: Option<ConflictBatchUi>,
-    /// Password prompt for a protected archive, shown as a modal dialog.
-    pub archive_password: Option<ArchivePasswordUi>,
+    /// Password prompts for protected archives. The first one is shown as a modal dialog.
+    pub archive_passwords: std::collections::VecDeque<ArchivePasswordUi>,
     /// Whether copy/move operations flush, re-read and hash-verify copied files.
     pub verify_after_copy: bool,
     /// Operations recovered from the previous run's journals.
@@ -1077,9 +1077,14 @@ impl AppState {
         self.resolve_conflict_batch(cajonera_core::ConflictBatchDecision::Cancel);
     }
 
-    /// Send the typed password and let the archive operation continue.
+    /// Send the typed password and let the archive operation continue. Nothing typed, nothing
+    /// sent.
     pub fn submit_archive_password(&mut self) {
-        let Some(prompt) = self.archive_password.take() else {
+        let typed = self.archive_passwords.front();
+        if typed.is_some_and(|prompt| prompt.password.text.is_empty()) {
+            return;
+        }
+        let Some(prompt) = self.archive_passwords.pop_front() else {
             return;
         };
         let password = prompt.password.text.clone();
@@ -1093,7 +1098,7 @@ impl AppState {
 
     /// Dismiss the password dialog and stop waiting.
     pub fn cancel_archive_password(&mut self) {
-        let Some(prompt) = self.archive_password.take() else {
+        let Some(prompt) = self.archive_passwords.pop_front() else {
             return;
         };
         self.send(Command::ResolveArchivePassword {
