@@ -5,6 +5,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use cajonera_core::{
@@ -227,8 +231,13 @@ struct Family {
     cross_deliveries: BTreeMap<u64, CrossTransferDelivery>,
     /// Window with tabs that had the focus last.
     last_focused: Option<u64>,
+    /// Files cut in one window, so a paste in any other one moves them too.
+    cut: Option<OfferedCut>,
     quitting: bool,
 }
+
+/// Cut files, whether their clipboard offer still stands, and how to wake their window.
+type OfferedCut = (Vec<PathBuf>, Arc<AtomicBool>, Option<rune::Waker>);
 
 struct OpenPicker {
     id: u64,
@@ -418,6 +427,34 @@ impl Explorer {
         }
     }
 
+    /// Publishes the cut of this window to the others; `None` after a copy.
+    pub fn offer_cut(&self, cut: Option<OfferedCut>) {
+        self.family.borrow_mut().cut = cut;
+    }
+
+    /// The cut that `files`, read from the system clipboard, come from, while it stands.
+    pub fn offered_cut(&self, files: &[PathBuf]) -> Option<(Vec<PathBuf>, Arc<AtomicBool>)> {
+        let family = self.family.borrow();
+        let (sources, owner, _) = family.cut.as_ref()?;
+        (owner.load(Ordering::Acquire) && crate::state::published_as(sources, files))
+            .then(|| (sources.clone(), owner.clone()))
+    }
+
+    /// Ends the cut of `owner` once pasted or cleared, and wakes its window to drop the marks.
+    pub fn end_cut(&self, owner: &Arc<AtomicBool>) {
+        let ended = self
+            .family
+            .borrow_mut()
+            .cut
+            .take_if(|(_, offered, _)| Arc::ptr_eq(offered, owner));
+        if let Some((_, owner, wake)) = ended {
+            owner.store(false, Ordering::Release);
+            if let Some(wake) = wake {
+                wake();
+            }
+        }
+    }
+
     pub fn use_config_hidden(&self) -> bool {
         self.incoming.is_none()
     }
@@ -435,6 +472,11 @@ impl Explorer {
             start: Some(start),
             ..Self::default()
         }
+    }
+
+    #[cfg(test)]
+    pub fn sibling(&self) -> Self {
+        self.child(SessionStart::Detach)
     }
 
     pub fn set_saver(&self, saver: SessionSaver) {
@@ -1558,7 +1600,7 @@ mod tests {
         nav::Location,
         session::{SessionRestoreMode, restore as restore_session},
     };
-    use std::{sync::Arc, time::Duration};
+    use std::time::Duration;
 
     fn on_ui(f: impl FnOnce() + Send + 'static) {
         std::thread::Builder::new()
