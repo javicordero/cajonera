@@ -71,6 +71,8 @@ struct CachedListing {
     path: PathBuf,
     len: u64,
     modified: Option<SystemTime>,
+    /// The password it was read with. The names are not given without it.
+    password: Option<ArchivePassword>,
     entries: Arc<Vec<RawArchiveEntry>>,
 }
 
@@ -84,13 +86,18 @@ fn stamp(archive: &Path) -> Result<(u64, Option<SystemTime>), ArchiveError> {
     Ok((meta.len(), meta.modified().ok()))
 }
 
-/// The table of contents already read for this exact file, if it is still in memory.
-pub(super) fn known_entries(archive: &Path) -> Option<Arc<Vec<RawArchiveEntry>>> {
+/// The table of contents already read for this exact file, if it is still in memory and was
+/// read without a password or with this one.
+pub(super) fn known_entries(
+    archive: &Path,
+    password: Option<&ArchivePassword>,
+) -> Option<Arc<Vec<RawArchiveEntry>>> {
     let (len, modified) = stamp(archive).ok()?;
     CACHE
         .lock()
         .iter()
         .find(|known| known.path == archive && known.len == len && known.modified == modified)
+        .filter(|known| known.password.is_none() || known.password.as_ref() == password)
         .map(|known| Arc::clone(&known.entries))
 }
 
@@ -100,7 +107,7 @@ fn cached_entries(
     password: Option<&ArchivePassword>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Arc<Vec<RawArchiveEntry>>, ArchiveError> {
-    if let Some(entries) = known_entries(archive) {
+    if let Some(entries) = known_entries(archive, password) {
         return Ok(entries);
     }
     // Stamped before reading: a file that changes meanwhile is read again next time.
@@ -116,6 +123,8 @@ fn cached_entries(
             path: archive.to_path_buf(),
             len,
             modified,
+            // The names of a ZIP are never encrypted.
+            password: password.filter(|_| format != ArchiveFormat::Zip).cloned(),
             entries: Arc::clone(&entries),
         });
     }

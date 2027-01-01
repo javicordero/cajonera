@@ -514,7 +514,7 @@ impl Extractor<'_, '_> {
             source,
         })?;
         // Known when the archive was browsed first; a tar has no index to ask otherwise.
-        if let Some(known) = list::known_entries(self.archive) {
+        if let Some(known) = list::known_entries(self.archive, self.password.as_ref()) {
             self.set_totals(
                 known
                     .iter()

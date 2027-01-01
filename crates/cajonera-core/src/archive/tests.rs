@@ -1446,3 +1446,30 @@ fn the_same_password_twice_stops_asking() {
     let wrong: Vec<bool> = passwords.asked.iter().map(|(_, wrong)| *wrong).collect();
     assert_eq!(wrong, [false, true, true]);
 }
+
+#[test]
+fn encrypted_names_already_read_still_need_the_password() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["names.rar", "names.7z"] {
+        let archive = tmp.path().join(name);
+        if name == "names.rar" {
+            write_rar_encrypted(&archive, "note.txt", b"x", b"ok", true);
+        } else {
+            write_7z_encrypted(&archive, "note.txt", b"x", "ok");
+        }
+        let list = |password: Option<&str>| {
+            let password = password.map(crate::archive::password::ArchivePassword::new);
+            let inner = Path::new("");
+            crate::archive::list_dir_with(&archive, inner, true, password.as_ref(), &|| false)
+        };
+        assert_eq!(list(Some("ok")).unwrap().len(), 1, "{name}");
+        for password in [None, Some("bad")] {
+            let result = list(password);
+            assert!(
+                matches!(result, Err(crate::FsError::PasswordRequired { .. })),
+                "{name}: {result:?}"
+            );
+        }
+        assert_eq!(list(Some("ok")).unwrap().len(), 1, "{name}");
+    }
+}
