@@ -558,6 +558,7 @@ A folder can keep its own view: view mode, sort order, icon size and grouping by
 
 **Acceptance criteria**
 - Drag a file from pane A to pane B on the same disk → moved; with Ctrl → copied.
+- Drag one or several files onto a file upload area in a browser → the page receives the files, also on Wayland.
 - Drop onto a folder row places the items inside that folder.
 - Hold a file over another tab until it opens, then drop it on the pane → moved into that tab's folder. Crossing the tab strip without stopping changes nothing.
 - Dropping a folder into its own descendant is refused with a message, no job is created.
