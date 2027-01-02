@@ -70,9 +70,16 @@ fn secret_folder_lifecycle_through_core_commands() {
         let data_home = dir.path().join("datahome");
         let apps_dir = data_home.join("applications");
         fs::create_dir_all(&apps_dir).unwrap();
+        let true_bin = if Path::new("/usr/bin/true").exists() {
+            "/usr/bin/true"
+        } else {
+            "/bin/true"
+        };
         fs::write(
             apps_dir.join("fake-reader.desktop"),
-            "[Desktop Entry]\nType=Application\nName=Fake Reader\nExec=/bin/true %f\nMimeType=text/plain;\nCategories=Utility;\n",
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Fake Reader\nExec={true_bin} %f\nMimeType=text/plain;\nCategories=Utility;\n"
+            ),
         )
         .unwrap();
         // SAFETY: this test binary has a single test; no other thread
