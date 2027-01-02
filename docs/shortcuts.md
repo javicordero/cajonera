@@ -22,10 +22,10 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 - **Ctrl+Shift+L** opens the Filter menu for the active file pane. Use **Ctrl+H** to include hidden entries in the listing before filtering by the hidden attribute.
 - Search field: typing filters the current listing (with subfolders enabled it also relaunches the recursive search per change, latest wins, and activating the toggle with a typed query starts it at once), `Backspace` erases, `Enter` focuses filtered files or starts recursive search if subfolders are enabled, `Escape` clears and closes it.
 - With the file view focused, type the beginning of a name to select and reveal the first match in display order. Matching ignores case and leaves the listing unchanged. After one second without typing, the next character starts a new prefix.
-- File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` quick preview, `Ctrl+Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file.
+- File view: `↑/↓/←/→` move and select, `Ctrl+↑/↓/←/→` move focus only, `Shift+↑/↓` extend, `PageUp/PageDown`, `Home/End`, `Enter` open, `Space` quick preview, `Ctrl+Space` toggle, `Ctrl+A` select all, `Ctrl+Shift+A` deselect all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V` copy/cut/paste, `F2` rename, `Delete` trash, `Shift+Delete` permanent delete, `Ctrl+Shift+N` new folder, `Ctrl+Alt+N` new file. A slow second click on the already selected name also starts rename.
 - `Ctrl+Z` / `Ctrl+Shift+Z` undo/redo file operations, `Ctrl+Alt+Z` Undo History (`Escape` closes it; the undo and redo keys also work inside).
 - `Ctrl+D` duplicate, `Ctrl+Shift+C` copy path, `Ctrl+Alt+B` add to the drawer (with nothing selected, focus the drawer), `Ctrl+Shift+1..5` views, `Ctrl+Shift+S` folder view menu, `Ctrl+=/-/0` icon size, `Ctrl+Shift+Delete` opens Trash for review on Windows and Linux, `Ctrl+Shift+U` opens the Disk Usage Map for the active folder.
-- Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, wheel scroll, rubber-band selection, mouse buttons 8/9 (Back/Forward) navigate the pane under the pointer, or the active pane outside any pane.
+- Mouse: click / `Ctrl`+click / `Shift`+click selection, double-click open, a slow second click on the selected name to rename, wheel scroll, rubber-band selection, mouse buttons 8/9 (Back/Forward) navigate the pane under the pointer, or the active pane outside any pane.
 - Context menu (`Menu` key / `Shift+F10`): open, open in new tab, copy, cut, paste, rename, trash, delete, new folder, new file, select/deselect all, hidden files, terminal, refresh. On a focused command bar button they open its own menu instead: remove, show text, customize.
 - Context menu search: typing filters the file and folder-background menus, `Ctrl+P` pins the selected entry and `Alt+↑/↓` moves a pinned one (§4.1).
 - Tag panel: `Ctrl+Shift+T` (`⌘⇧T` on macOS) opens it on the selection and closes it. Typing filters, `↑/↓` move, `Enter` puts or takes off the highlighted tag or creates the one typed, `Escape` closes it and returns to the files. `Tab` goes from the field to the colors of a new tag, where the arrows, `Home` and `End` choose and `Enter` creates, and then to the switch for the names.
@@ -123,7 +123,7 @@ The tables below are the **v1 target keymap**. What is actually wired in the app
 | Open in new tab | `Ctrl+Enter` | middle-click folder | `O` | v1 | Folders only. |
 | Open with… | `Ctrl+O` | context menu | — | v1 | Single file. |
 | Properties | `Alt+Enter` | context menu | `gp` | v1 | |
-| Rename | `F2` | context menu | `r` | v1 | Several items open Batch Rename. |
+| Rename | `F2` | context menu, slow second click on the selected name | `r` | v1 | Several items open Batch Rename. The second click waits more than 500 ms and is ignored in single-click mode. |
 | Move to Trash | `Delete` | context menu | `dd` | v1 | |
 | Delete permanently | `Shift+Delete` | context menu | `D` | v1 | Always confirms. |
 | Copy | `Ctrl+C` | context menu | `yy` | v1 | |
@@ -261,6 +261,7 @@ Paste, new file, new folder and terminal need a folder: on the home page their s
 | Single click | entry | Select it and set the anchor. |
 | `Ctrl`+click | entry | Toggle selection. |
 | `Shift`+click | entry | Extend selection from the anchor. |
+| Slow second click | selected name | Rename, when the click is more than 500 ms after the one that selected it. |
 | Double click | entry | Open (folder) / open with default app (file). |
 | Middle click | folder | Open in a new tab. |
 | Middle click | file | Open with the default app. |
