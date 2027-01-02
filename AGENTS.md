@@ -23,7 +23,7 @@ viven en `docs/features.md`, `docs/architecture.md`, `docs/design.md` y
   `rust-version = "1.100"` y resolver 3. La versión del workspace en
   `Cargo.toml` es `0.6.5`.
 - Rune se fija con una sola revisión,
-  `36b98c2d02782d209774e35ad6b7cc9a9741c94d`, en `[workspace.dependencies]`
+  `fbcf2e9d4fd99d3c7bbe2f68c279b703e91f33f1`, en `[workspace.dependencies]`
   de `Cargo.toml`, en `crates/cajonera/Cargo.toml` (`rune-kit`) y en
   `vendor/rune-settings/Cargo.toml` (sin `[patch.crates-io]` en esta
   revisión). No mezcles URLs ni revisiones.
