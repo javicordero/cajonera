@@ -80,6 +80,10 @@ upgrade and rollback with two signed versions before enabling a feed.
 The Arch `PKGBUILD` in `packaging/arch/` remains an unpublished template;
 it is not part of the release workflow yet.
 
+The Nix flake at the repository root builds a Linux package from source.
+It is not a GitHub Release artifact and Cajonera is not in nixpkgs. See
+[docs/install.md](../docs/install.md#nix-flake).
+
 ## Build locally
 
 Linux (needs the release binary first: `cargo build --release --locked -p cajonera`):
@@ -194,6 +198,27 @@ the toolchain or the macOS workflow seed the shared test cache. Run
 **Experimental macOS build** manually for both native window checks, snapshots,
 cross-compilation and release ZIP validation. Every fresh release build still
 checks both ZIPs.
+
+## Nix flake
+
+Needs Nix with `nix-command` and `flakes` enabled. The outputs are Linux
+only (`x86_64-linux` and `aarch64-linux`):
+
+```sh
+nix build
+nix run
+nix develop
+nix build .#cajonera
+```
+
+`nix/package.nix` builds the `cajonera` binary with `rustPlatform.buildRustPackage`,
+installs the desktop entry, hicolor icons, polkit policy and LICENSE, and wraps
+the binary with the libraries Rune loads at run time. The Rune git revision is
+pinned through `Cargo.lock` and `outputHashes`. `nixosModules.default` adds
+`programs.cajonera.enable`.
+
+The flake copies only files tracked by git. Stage new files before `nix build`.
+The store path is not an updater-managed install.
 
 ## Arch package (unpublished template)
 
