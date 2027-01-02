@@ -327,7 +327,7 @@ impl AdminErrorKind {
             FsError::NoSpace => Self::NoSpace,
             FsError::Busy { .. } => Self::Busy,
             FsError::NameTooLong { .. } => Self::NameTooLong,
-            FsError::Disconnected { .. } => Self::Other,
+            FsError::Disconnected { .. } | FsError::PasswordRequired { .. } => Self::Other,
             FsError::Io { source, .. } => Self::from_io_error(source),
         }
     }

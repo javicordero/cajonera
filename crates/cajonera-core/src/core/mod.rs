@@ -35,6 +35,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select};
 use parking_lot::Mutex;
 
+use crate::archive::password::{ArchivePassword, PasswordAnswer, PasswordAsk, PasswordAsker};
 use crate::events::{Command, FsEvent, Toast, ToastLevel, UiEvent};
 use crate::ids::CancelToken;
 use crate::nav::normalize_path;
@@ -125,8 +126,105 @@ pub(crate) struct Shared {
     index_changes: Mutex<IndexChanges>,
     /// Live Secret Folder sessions, one per pane that unlocked a vault.
     secret_sessions: Mutex<HashMap<crate::ids::PaneId, Arc<Mutex<crate::secret::SecretInner>>>>,
+    /// The unlock each pane is waiting for. One whose pane closed has no entry.
+    secret_unlocks: Mutex<HashMap<crate::ids::PaneId, Arc<()>>>,
+    /// The running search of each unlocked pane, with its cancellation.
+    secret_searches: Mutex<HashMap<crate::ids::PaneId, (crate::ids::SearchId, Arc<AtomicBool>)>>,
     /// Cancellation tokens for running Secret Folder encrypt/decrypt ops.
     secret_cancels: Mutex<HashMap<crate::ids::OpId, Arc<AtomicBool>>>,
+    /// Password prompts waiting for the UI, and passwords remembered for this run.
+    passwords: PasswordWaits,
+}
+
+/// Password prompts in flight, and the last password that opened each archive.
+#[derive(Default)]
+pub(crate) struct PasswordWaits {
+    next: std::sync::atomic::AtomicU64,
+    waits: Mutex<HashMap<u64, Sender<PasswordAnswer>>>,
+    remembered: Mutex<HashMap<PathBuf, ArchivePassword>>,
+}
+
+impl PasswordWaits {
+    pub(crate) fn remember(&self, archive: &Path, password: ArchivePassword) {
+        self.remembered
+            .lock()
+            .insert(archive.to_path_buf(), password);
+    }
+
+    pub(crate) fn remembered(&self, archive: &Path) -> Option<ArchivePassword> {
+        self.remembered.lock().get(archive).cloned()
+    }
+
+    pub(crate) fn forget(&self, archive: &Path) {
+        self.remembered.lock().remove(archive);
+    }
+
+    pub(crate) fn resolve(&self, wait: u64, password: Option<ArchivePassword>) -> bool {
+        let sender = self.waits.lock().remove(&wait);
+        match sender {
+            Some(sender) => sender
+                .try_send(match password {
+                    Some(password) => PasswordAnswer::Password(password),
+                    None => PasswordAnswer::Cancel,
+                })
+                .is_ok(),
+            None => false,
+        }
+    }
+}
+
+/// Asks the UI for a password and waits, cancellably.
+pub(crate) struct UiPasswordAsker<'a> {
+    pub shared: &'a Shared,
+    pub alive: &'a dyn Fn() -> bool,
+}
+
+impl PasswordAsker for UiPasswordAsker<'_> {
+    fn ask(&mut self, archive: &Path, wrong: bool, cancel: &CancelToken) -> PasswordAnswer {
+        if wrong {
+            self.shared.passwords.forget(archive);
+        } else if let Some(password) = self.shared.passwords.remembered(archive) {
+            return PasswordAnswer::Password(password);
+        }
+        if cancel.is_cancelled() || self.shared.cancelled() || !(self.alive)() {
+            return PasswordAnswer::Cancel;
+        }
+        let wait = self
+            .shared
+            .passwords
+            .next
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        let (tx, rx) = bounded(1);
+        self.shared.passwords.waits.lock().insert(wait, tx);
+        if !self.shared.send(UiEvent::ArchivePassword(PasswordAsk {
+            wait,
+            archive: archive.to_path_buf(),
+            wrong,
+        })) {
+            self.shared.passwords.waits.lock().remove(&wait);
+            return PasswordAnswer::Cancel;
+        }
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(PasswordAnswer::Password(password)) => {
+                    self.shared.passwords.remember(archive, password.clone());
+                    return PasswordAnswer::Password(password);
+                }
+                Ok(PasswordAnswer::Cancel) => return PasswordAnswer::Cancel,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    if cancel.is_cancelled() || self.shared.cancelled() || !(self.alive)() {
+                        self.shared.passwords.waits.lock().remove(&wait);
+                        self.shared.send(UiEvent::ArchivePasswordClosed { wait });
+                        return PasswordAnswer::Cancel;
+                    }
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    return PasswordAnswer::Cancel;
+                }
+            }
+        }
+    }
 }
 
 impl Shared {
@@ -185,7 +283,10 @@ impl CoreHandle {
             show_hidden: AtomicBool::new(false),
             index_changes: Mutex::default(),
             secret_sessions: Mutex::default(),
+            secret_unlocks: Mutex::default(),
+            secret_searches: Mutex::default(),
             secret_cancels: Mutex::default(),
+            passwords: PasswordWaits::default(),
         });
 
         let (listing, workers) = ListingPool::start(&config, Arc::clone(&shared))?;
@@ -482,6 +583,10 @@ impl Dispatcher {
     /// End one pane's Secret Folder session: drop the engine session
     /// and delete its plaintext cache. Other panes are unaffected.
     fn end_secret_session(&self, pane: crate::ids::PaneId, notify: bool) {
+        self.shared.secret_unlocks.lock().remove(&pane);
+        if let Some((_, search)) = self.shared.secret_searches.lock().remove(&pane) {
+            search.store(true, Ordering::Relaxed);
+        }
         let removed = self.shared.secret_sessions.lock().remove(&pane);
         if let Some(session) = removed {
             let root = {
@@ -757,6 +862,14 @@ impl Dispatcher {
                     }));
                 }
             }
+            Command::ResolveArchivePassword { wait, password } => {
+                if !self.shared.passwords.resolve(wait, password) {
+                    self.shared.try_send(UiEvent::Toast(Toast {
+                        level: ToastLevel::Warning,
+                        message: "the archive is no longer waiting for a password".to_owned(),
+                    }));
+                }
+            }
             Command::ResolveConflictBatch { id, decision } => {
                 if !self.ops.registry().resolve_batch(id, decision) {
                     self.shared.try_send(UiEvent::Toast(Toast {
@@ -780,7 +893,14 @@ impl Dispatcher {
                 query,
                 generation,
             } => self.search.start(id, root, query, generation),
-            Command::CancelSearch { id } => self.search.cancel_id(id),
+            Command::CancelSearch { id } => {
+                self.search.cancel_id(id);
+                for (search, cancel) in self.shared.secret_searches.lock().values() {
+                    if *search == id {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
             Command::EnsureGlobalIndex { force_rebuild } => {
                 self.global_search.ensure_index(force_rebuild);
             }
@@ -955,6 +1075,7 @@ impl Dispatcher {
         self.shared.cancel.cancel();
         self.ops.registry().cancel_all();
         // Every Secret Folder session ends and its plaintext cache goes.
+        self.shared.secret_unlocks.lock().clear();
         let sessions: Vec<_> = std::mem::take(&mut *self.shared.secret_sessions.lock())
             .into_values()
             .collect();

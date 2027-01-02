@@ -62,6 +62,9 @@ pub mod metrics {
     pub const TAB_MIN: f32 = 180.0;
     /// Tab maximum width.
     pub const TAB_MAX: f32 = 260.0;
+    /// Free width the window tab strip always keeps after the new-tab button, so the
+    /// window can still be dragged when the tabs overflow.
+    pub const TAB_DRAG_MIN: f32 = 64.0;
     /// Toolbar height, per pane.
     pub const TOOLBAR: f32 = 46.0;
     /// Command bar height, per pane (under the toolbar).

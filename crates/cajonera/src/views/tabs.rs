@@ -354,6 +354,7 @@ pub fn tab_strip(
                     super::sizing::open(s, tx, super::sizing::Tabs)
                 })
                 .grow(1.0)
+                .min_w(metrics::TAB_DRAG_MIN)
                 .h_full(),
             group_id,
             None,
@@ -1725,6 +1726,10 @@ mod tests {
     use rune::{Env, Runtime};
 
     fn render(m: TabStripView) -> Runtime<TabStripView> {
+        render_at(m, 1180.0)
+    }
+
+    fn render_at(m: TabStripView, width: f32) -> Runtime<TabStripView> {
         let mut rt = Runtime::new(
             m,
             |m: &TabStripView, _cx| {
@@ -1736,7 +1741,7 @@ mod tests {
                     None,
                 )
             },
-            (1180.0, 760.0),
+            (width, 760.0),
             Env::new(true, 1.0),
         );
         let _ = rt.frame(0.0);
@@ -1955,5 +1960,36 @@ mod tests {
             plus[0] + plus[2] <= 1180.0,
             "plus stays inside the strip when tabs overflow"
         );
+    }
+
+    #[test]
+    fn overflowing_tabs_leave_room_to_drag_the_window() {
+        for (width, narrow) in [(1180.0, false), (480.0, true)] {
+            let mut m = TabStripView::sample();
+            let first = m.tabs[0].clone();
+            m.tabs = (0..12)
+                .map(|i| TabView {
+                    id: format!("t{i}"),
+                    ..first.clone()
+                })
+                .collect();
+            m.active = 0;
+            m.narrow = narrow;
+            let mut rt = render_at(m, width);
+            let plus = rect_of(&rt, "tabs/new");
+            let [x, y, w, h] = rect_of(&rt, "tabs/spacer");
+            assert!(w >= metrics::TAB_DRAG_MIN, "only {w}px left at {width}px");
+            assert!(x >= plus[0] + plus[2] && x + w <= width);
+
+            let (x, y) = (x + w * 0.5, y + h * 0.5);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            // Some platforms wait for the pointer to move before dragging.
+            let action = rt.take_titlebar_action().or_else(|| {
+                rt.pointer_move(x + 12.0, y);
+                rt.take_titlebar_action()
+            });
+            assert!(action.is_some(), "the free area drags the window");
+        }
     }
 }

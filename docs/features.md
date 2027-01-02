@@ -77,7 +77,7 @@ Rules that hold everywhere:
 
 **Behavior:**
 - Click navigates the active pane (pushes history). Middle-click opens the location in a new tab. Ctrl+click opens in a new tab (foreground).
-- **Connect to Server:** Select SMB and enter a host, `smb://server` or `\\server` to browse visible disk shares. Local discovery fills the server address. Choose a share, then connect, or enter a full path such as `smb://server/share/folder` directly. Only the share root is mounted. A saved connection remembers its starting folder. Linux uses `smbclient` for listing with a GIO fallback and GVfs SMB with FUSE for mounting. Windows lists shares under the current session. Experimental macOS support uses `smbutil` with system credentials and delegates mounting to macOS. If listing is restricted, enter the full share address. WebDAV addresses use a separate protocol option.
+- **Connect to Server:** Select SMB and enter a host, `smb://server` or `\\server` to browse visible disk shares. Local discovery fills the server address. Choose a share, then connect, or enter a full path such as `smb://server/share/folder` directly. Only the share root is mounted. A saved connection remembers its starting folder. Linux uses `smbclient` for listing with a GIO fallback and GVfs SMB with FUSE for mounting. Windows lists shares under the current session. Experimental macOS support uses `smbutil` with system credentials and delegates mounting to macOS. If listing is restricted, enter the full share address. WebDAV and SFTP addresses use separate protocol options. SFTP works on Linux (GVfs) and Windows (WinFsp and SSHFS-Win), with a password or an SSH key; on Linux, the first connection to a server shows its key fingerprint for the user to accept.
 - **Network:** A separate section appears when existing network locations are available. Linux lists mounted CIFS/SMB, NFS, SSHFS and WebDAV filesystems and network automounts configured in fstab or paired systemd units. Configured locations without a live mount or autofs trigger appear disabled to avoid opening the underlying local directory. An active autofs trigger with a matching network mount unit can be opened on demand. Windows lists mapped drives with their share and server names when available, plus known active or remembered UNC connections. A local drive takes precedence over a stale mapping at the same letter. A mounted filesystem replaces its autofs placeholder at the same path. The section and individual rows support visibility and icon preferences. Network rows have no capacity, properties or mount, unmount or eject controls. Opening a row is the first access to its path; discovery does not browse servers, configure connections or manage credentials. Network folders are not watched in the background; refresh their listing manually. A network tab restored from a previous session stays unopened until Retry or another explicit open action; unknown FUSE filesystems are deferred too. Symlinked drop-in directories, systemd unit fragments linked outside their search directories and desktop-managed GVfs resources that do not appear in mountinfo are not enumerated.
 - **Names of network folders:** A share with a saved connection shows the name of that connection in Favorites, custom sections, Recent, Network, tabs, the path bar and the home page. In Favorites, custom sections and the home page, an alias set with **Rename Alias…** comes first.
 
@@ -498,7 +498,7 @@ A folder can keep its own view: view mode, sort order, icon size and grouping by
 
 - **Copy** (`Ctrl+C`) puts the selected paths on the system clipboard as file URIs (Linux `text/uri-list`, Windows `CF_HDROP`) plus Cajonera-internal metadata (source pane, cut flag). **Cut** (`Ctrl+X`) additionally marks them cut: they render dimmed until paste or until the clipboard is replaced.
 - **Paste** (`Ctrl+V`) into the active pane's directory:
-  - If the clipboard is Cajonera cut data and still owns the clipboard → **move**.
+  - If the clipboard is Cajonera cut data and still owns the clipboard → **move**, also when it was cut in another Cajonera window.
   - Otherwise → **copy**.
   - If the clipboard lost Cajonera's ownership (another app copied something), a cut degrades to copy with a one-line notice.
   - Pasting into the same directory with a cut source = no-op ("Already in this folder"); pasting a copy into the same directory auto-suffixes ` (copy)` without a dialog (same inode is never overwritten).
@@ -857,7 +857,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 ### 4.23 Archives
 
 - **Browsing:** `Enter` or a double-click on an archive opens it in the pane as a read-only folder: subfolders, back, forward, up, tabs, breadcrumbs, sorting and the name filter work as on disk. A path that goes inside an archive can also be typed in the path bar. **Open with…** still hands the whole archive to another application.
-- **Formats:** `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z` and `.rar` (all versions, and sets of volumes from any of their files) are built in. `.iso` needs `bsdtar` (libarchive) in `PATH`, or the `tar.exe` that Windows includes; without it, it opens with its default application. The extension decides the format. On Windows, that `tar.exe` cannot read names with characters outside the system code page (Japanese names on a Spanish system): they are not listed, and extracting reports them. Archives protected with a password are not supported.
+- **Formats:** `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z` and `.rar` (all versions, and sets of volumes from any of their files) are built in. `.iso` needs `bsdtar` (libarchive) in `PATH`, or the `tar.exe` that Windows includes; without it, it opens with its default application. The extension decides the format. On Windows, that `tar.exe` cannot read names with characters outside the system code page (Japanese names on a Spanish system): they are not listed, and extracting reports them. A password-protected ZIP, 7z or RAR asks for the password when it is opened, extracted or a file inside it is opened. A wrong password asks again. Cancelling the prompt stops that listing, extraction or opening. The password is kept in memory until Cajonera closes and is never written to disk. A file opened from inside is decrypted to the cache folder like any other.
 - **Read-only:** a bar above the files says so and offers **Extract To…** for the whole archive. Everything that writes, or that needs the file on disk (copy, cut, paste, rename, Trash, new, properties, drag, preview, drawer, terminal), does nothing except say that the files have to be extracted first. The Columns and Photos views read the disk, so an archive opens in Details or Icons instead; the pane gets its view back on leaving.
 - **Opening a file** inside an archive extracts that file to the cache folder and opens the copy with its default application. The copy is read-only, so that changes are not lost in the cache by mistake. Copies not used for seven days are removed.
 - **Extracting:** **Extract Here** puts the files next to the archive, **Extract To…** opens a Cajonera window to choose the folder, with its sidebar, tabs and search. The bar at its bottom shows the folder that will be used (the one selected, or the one on screen) and has **New Folder**, **Cancel** (`Escape`) and **Extract**. That window is not part of the saved session. Inside an archive, both take the selection from the menu, or everything when nothing is selected. Conflicts, progress, cancellation and partial failures work as in any other operation (§4.11–§4.13). Undo does not cover extracting or compressing.
@@ -870,6 +870,7 @@ The drawer ("Cajón" in Spanish) gathers files and folders from different folder
 - Compressing a folder and extracting the result gives back the same tree, in every format and level.
 - Cancelling either operation leaves no partial file and no temporary one.
 - No command changes an archive that is open.
+- Extracting a password-protected ZIP, 7z or RAR asks for the password and writes the files once it is correct. A wrong password asks again. Cancelling the prompt extracts nothing more.
 
 ### 4.24 Secret Folders
 
@@ -1202,8 +1203,8 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 
 Explicitly **not** in v1:
 
-- Additional remote connections: SFTP, FTP, MTP phones and cloud drives. Existing system mounts are listed in Network (§1.1).
-- Changing an existing archive, and archives protected with a password. Reading, extracting and creating them is §4.22.
+- Additional remote connections: FTP, MTP phones and cloud drives. Existing system mounts are listed in Network (§1.1).
+- Changing an existing archive. Reading, extracting and creating archives is §4.23.
 - Content search (grep) and indexed search services.
 - Tags, labels, ratings, comments, color labels.
 - Tree view in the file pane.
@@ -1219,7 +1220,7 @@ Explicitly **not** in v1:
 - Mobile and web targets.
 - Following the system UI language automatically (English is the default; the other languages are selectable).
 
-**Later list (ordered by expected value):** SFTP, Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
+**Later list (ordered by expected value):** Vim keymap preset + in-app shortcut editor, batch rename, content search, tags, resume of interrupted copies, creation of links, PDF/office previews, MTP devices.
 
 ---
 
@@ -1229,7 +1230,7 @@ User-requested follow-ups, outside the normative specification above:
 
 - [ ] Review the Properties dialog on Plasma. Rune runtime tests cover the context menu, keyboard shortcut, metadata viewport, Copy Path and dismissal at two window sizes.
 - [x] Validate Cajonera on native Windows.
-- [ ] Additional remote connections (deferred from v1, §13 Later list): establish SFTP connections. Existing system mounts are listed in Network (§1.1).
+- [x] Additional remote connections: establish SFTP connections on Linux and Windows. macOS is pending, and the Windows side still needs a check against a real server with SSHFS-Win installed. Existing system mounts are listed in Network (§1.1).
 - [ ] Custom themes: support user-defined color palettes/theme files and a developer/terminal-style theme preset alongside Dark, Light and System.
 - [x] KDE Connect integration: optional integration with KDE Connect (e.g. a "Send via KDE Connect" context-menu action via `kdeconnect-cli` / D-Bus, and paired-device file access over SFTP) without adding mandatory Qt/KDE runtime dependencies.
 

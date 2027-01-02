@@ -432,6 +432,56 @@ pub fn compress_view(dialog: &CompressDialog, appearance: theme::Appearance) -> 
     )
 }
 
+/// Ask for the password of a protected archive. Closing it cancels the wait.
+pub fn password_view(s: &AppState, appearance: theme::Appearance) -> El {
+    let Some(prompt) = s.archive_passwords.front() else {
+        return el();
+    };
+    let p = appearance.palette();
+    let look = settings_look(appearance);
+    let name = prompt
+        .archive
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| prompt.archive.display().to_string());
+    let title = t_args("archive.password.title", &[("name", name)]);
+    let message = if prompt.wrong {
+        t("archive.password.wrong")
+    } else {
+        t("archive.password.message")
+    };
+    let input = rune::text_input(&prompt.password, rune_settings::BODY.family(look.family))
+        .key("archive-password/password")
+        .label(t("archive.password.label"))
+        .autofocus()
+        .on_edit_opt(|s: &mut AppState| {
+            s.archive_passwords
+                .front_mut()
+                .map(|prompt| &mut prompt.password)
+        })
+        .on_submit(|s: &mut AppState, tx: &mut Tx| {
+            s.submit_archive_password();
+            focus_file_view(s, tx);
+        });
+    let body = vec![
+        txt(message, TYPE_BODY, p.text_secondary.ink())
+            .w_full()
+            .wrap(),
+        labelled(t("archive.password.label"), field(input, look), appearance),
+    ];
+    dialog_card(
+        "archive-password",
+        title,
+        body,
+        (t("archive.password.unlock"), |s, tx| {
+            s.submit_archive_password();
+            focus_file_view(s, tx);
+        }),
+        |s| s.cancel_archive_password(),
+        appearance,
+    )
+}
+
 #[cfg(test)]
 #[path = "archive_tests.rs"]
 mod tests;

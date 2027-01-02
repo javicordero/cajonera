@@ -24,6 +24,11 @@ pub(crate) fn file_view_key(s: &AppState) -> String {
 }
 
 pub(crate) fn focus_file_view(s: &AppState, tx: &mut Tx) {
+    // The next password prompt, if any, takes the keys first.
+    if !s.archive_passwords.is_empty() {
+        tx.focus_when_shown("archive-password/password", true);
+        return;
+    }
     tx.focus(file_view_key(s), true);
 }
 
@@ -51,6 +56,7 @@ pub(super) fn ops_allowed(s: &AppState, tx: &Tx) -> bool {
         || s.shell.overlays.op_error_summary.is_some()
         || s.shell.overlays.network_connect.is_some()
         || s.shell.overlays.compress_dialog.is_some()
+        || !s.archive_passwords.is_empty()
         || s.shell.overlays.sidebar_properties.is_some()
         || (s.shell.overlays.toolbar_editor.is_some() && !s.shell.overlays.toolbar_editor_window)
     {
@@ -868,7 +874,7 @@ pub(super) fn context_menu_model(s: &AppState) -> MenuView {
 /// Strip a Windows verbatim drive prefix (`\\?\C:\...` -> `C:\...`) so Rune's
 /// `text/uri-list` encoder accepts the path instead of dropping it.
 #[cfg(windows)]
-pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
+pub(crate) fn clipboard_uri_path(path: &Path) -> PathBuf {
     let raw = path.to_string_lossy();
     if let Some(rest) = raw.strip_prefix(r"\\?\") {
         let bytes = rest.as_bytes();
@@ -880,11 +886,12 @@ pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-pub(super) fn clipboard_uri_path(path: &Path) -> PathBuf {
+pub(crate) fn clipboard_uri_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// The OS receives ordinary file URIs. Only the still-owned local cut may move files.
+/// The OS receives ordinary file URIs. Only a cut that a window of this app still
+/// owns may move files.
 fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
     use std::sync::{
         Arc,
@@ -902,6 +909,8 @@ fn publish_files(s: &mut AppState, tx: &mut Tx, cut: bool) {
     s.clipboard_owner = Some(owned.clone());
     let signal = owned.clone();
     let wake = s.wake.clone();
+    s.windows
+        .offer_cut(cut.then(|| (s.clipboard.sources.clone(), owned.clone(), wake.clone())));
     let files: Vec<PathBuf> = s
         .clipboard
         .sources
@@ -2158,6 +2167,7 @@ fn shortcut_blocked(state: &AppState) -> bool {
         || overlays.layouts_open
         || state.tags.panel.open
         || state.conflict.is_some()
+        || !state.archive_passwords.is_empty()
         || state.journal_cleanup_pending
 }
 
@@ -2675,6 +2685,11 @@ pub(super) fn dismiss_transients(state: &mut AppState, tx: &mut Tx) -> bool {
     if state.conflict.is_some() {
         // Closing the conflict dialog means cancelling the blocked operation.
         state.cancel_conflict();
+        return true;
+    }
+    if !state.archive_passwords.is_empty() {
+        state.cancel_archive_password();
+        focus_file_view(state, tx);
         return true;
     }
     if state.journal_cleanup_pending {

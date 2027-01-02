@@ -363,14 +363,32 @@ pub(crate) fn open_archive_entry(
         .spawn(move || {
             let cache_root =
                 cache_dir.unwrap_or_else(|| std::env::temp_dir().join("cajonera-cache"));
-            match crate::archive::extract_entry_to_cache(&archive, &inner, &cache_root, &|| {
-                worker_shared.cancelled()
-            }) {
+            let cancel = || worker_shared.cancelled();
+            let mut asker = super::UiPasswordAsker {
+                shared: &worker_shared,
+                alive: &|| !worker_shared.cancelled(),
+            };
+            let opened = crate::archive::password::with_password(
+                &mut asker,
+                &archive,
+                worker_shared.passwords.remembered(&archive),
+                |password| {
+                    crate::archive::extract_entry_to_cache_with(
+                        &archive,
+                        &inner,
+                        &cache_root,
+                        password,
+                        &cancel,
+                    )
+                },
+            );
+            match opened {
                 Ok(extracted) => {
                     if let Err(error) = crate::desktop::open_path(&extracted) {
                         open_failed(&worker_shared, &thread_label, &error);
                     }
                 }
+                Err(crate::FsError::PasswordRequired { .. }) => {}
                 Err(error) => {
                     worker_shared.try_send(UiEvent::Toast(crate::events::Toast {
                         level: crate::events::ToastLevel::Error,
@@ -1301,6 +1319,10 @@ impl Line {
             decisions: decisions_rx,
             batch_decisions: batch_decisions_rx,
         };
+        let mut passwords = super::UiPasswordAsker {
+            shared,
+            alive: &|| true,
+        };
         let mut progress = UiProgress { shared };
         let mut devices = UiDevices {
             line: self,
@@ -1325,8 +1347,9 @@ impl Line {
         });
 
         let result = {
-            let mut ctx =
-                OpContext::new(id, cancel, &mut resolver, &mut progress).with_devices(&mut devices);
+            let mut ctx = OpContext::new(id, cancel, &mut resolver, &mut progress)
+                .with_devices(&mut devices)
+                .with_passwords(&mut passwords);
             if let Some(bin) = bin {
                 ctx = ctx.with_bin(bin);
             }

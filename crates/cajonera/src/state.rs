@@ -227,6 +227,40 @@ pub struct ConflictUi {
     pub from_batch: bool,
 }
 
+/// Password prompt for a protected archive.
+pub struct ArchivePasswordUi {
+    /// Identifies the wait, so a late answer is dropped.
+    pub wait: u64,
+    /// Archive that needs the password.
+    pub archive: PathBuf,
+    /// True when the last password did not open it.
+    pub wrong: bool,
+    /// What the user is typing. Never logged.
+    pub password: rune::TextEdit,
+}
+
+impl std::fmt::Debug for ArchivePasswordUi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArchivePasswordUi")
+            .field("wait", &self.wait)
+            .field("archive", &self.archive)
+            .field("wrong", &self.wrong)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl Clone for ArchivePasswordUi {
+    fn clone(&self) -> Self {
+        Self {
+            wait: self.wait,
+            archive: self.archive.clone(),
+            wrong: self.wrong,
+            password: self.password.clone(),
+        }
+    }
+}
+
 /// Pre-scanned batch of destination conflicts shown before a copy or move starts.
 #[derive(Clone, Debug)]
 pub struct ConflictBatchUi {
@@ -259,6 +293,11 @@ impl ClipboardState {
     pub fn clear(&mut self) {
         self.sources.clear();
         self.cut = false;
+    }
+
+    /// Whether the system clipboard's `files` are these sources, as they were published.
+    fn published_as(&self, files: &[PathBuf]) -> bool {
+        published_as(&self.sources, files)
     }
 }
 
@@ -751,6 +790,8 @@ pub struct AppState {
     pub conflict_apply_to_all: bool,
     /// Grouped pre-scan conflicts waiting for a batch decision before transfer starts.
     pub conflict_batch: Option<ConflictBatchUi>,
+    /// Password prompts for protected archives. The first one is shown as a modal dialog.
+    pub archive_passwords: std::collections::VecDeque<ArchivePasswordUi>,
     /// Whether copy/move operations flush, re-read and hash-verify copied files.
     pub verify_after_copy: bool,
     /// Operations recovered from the previous run's journals.
@@ -1069,6 +1110,36 @@ impl AppState {
     /// Dismiss the grouped pre-scan conflict dialog by cancelling the operation.
     pub fn cancel_conflict_batch(&mut self) {
         self.resolve_conflict_batch(cajonera_core::ConflictBatchDecision::Cancel);
+    }
+
+    /// Send the typed password and let the archive operation continue. Nothing typed, nothing
+    /// sent.
+    pub fn submit_archive_password(&mut self) {
+        let typed = self.archive_passwords.front();
+        if typed.is_some_and(|prompt| prompt.password.text.is_empty()) {
+            return;
+        }
+        let Some(prompt) = self.archive_passwords.pop_front() else {
+            return;
+        };
+        let password = prompt.password.text.clone();
+        self.send(Command::ResolveArchivePassword {
+            wait: prompt.wait,
+            password: Some(cajonera_core::archive::password::ArchivePassword::new(
+                password,
+            )),
+        });
+    }
+
+    /// Dismiss the password dialog and stop waiting.
+    pub fn cancel_archive_password(&mut self) {
+        let Some(prompt) = self.archive_passwords.pop_front() else {
+            return;
+        };
+        self.send(Command::ResolveArchivePassword {
+            wait: prompt.wait,
+            password: None,
+        });
     }
 
     /// Toggle post-copy hash verification from the operations panel and keep config in sync.
@@ -2878,7 +2949,9 @@ impl AppState {
 
     /// Empty the clipboard and drop the cut marks.
     pub fn clear_clipboard(&mut self) {
-        self.clipboard_owner = None;
+        if let Some(owner) = self.clipboard_owner.take() {
+            self.windows.end_cut(&owner);
+        }
         self.clipboard_revision = self.clipboard_revision.wrapping_add(1);
         self.clipboard.clear();
         self.shell.status.clipboard = 0;
@@ -2894,11 +2967,19 @@ impl AppState {
             .is_some_and(|o| o.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    /// Take the files read from the system clipboard. They are moved only when a window of
+    /// this app cut them and still owns the offer; anything else is a copy.
     pub fn accept_files(&mut self, files: &[PathBuf]) {
-        if self.owns_clipboard() && files == self.clipboard.sources {
+        if self.owns_clipboard() && self.clipboard.published_as(files) {
             return;
         }
         self.clear_clipboard();
+        if let Some((sources, owner)) = self.windows.offered_cut(files) {
+            self.shell.status.clipboard = sources.len() as u32;
+            self.clipboard = ClipboardState { sources, cut: true };
+            self.clipboard_owner = Some(owner);
+            return;
+        }
         if files
             .iter()
             .all(|p| p.is_absolute() && p.file_name().is_some())
@@ -5090,6 +5171,16 @@ impl FilesHost for AppState {
 }
 // ---- helpers -------------------------------------------------------------------------
 
+/// Whether `files`, read back from the system clipboard, are `sources`. Publishing respells
+/// some Windows paths, so the originals cannot be compared directly.
+pub(crate) fn published_as(sources: &[PathBuf], files: &[PathBuf]) -> bool {
+    sources.len() == files.len()
+        && sources
+            .iter()
+            .zip(files)
+            .all(|(source, file)| crate::views::shell::clipboard_uri_path(source) == *file)
+}
+
 /// Clipboard paste into `directory`: a copy, or a move for a cut.
 fn paste_request(clipboard: &ClipboardState, directory: PathBuf) -> Option<FsOpRequest> {
     if clipboard.is_empty() {
@@ -6220,6 +6311,22 @@ mod tests {
         assert_eq!(state.clipboard.sources, paths);
         state.accept_files(&[]);
         assert!(state.clipboard.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_owned_cut_of_verbatim_paths_stays_a_cut() {
+        let owner = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut state = AppState {
+            clipboard: ClipboardState {
+                sources: vec![PathBuf::from(r"\\?\C:\Users\Test\photo.png")],
+                cut: true,
+            },
+            clipboard_owner: Some(owner),
+            ..AppState::default()
+        };
+        state.accept_files(&[PathBuf::from("C:/Users/Test/photo.png")]);
+        assert!(state.clipboard.cut);
     }
 
     #[test]

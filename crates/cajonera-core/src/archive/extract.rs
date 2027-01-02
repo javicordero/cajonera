@@ -29,6 +29,7 @@ use crate::ids::CancelToken;
 use crate::model::EntryKind;
 
 use super::decode::{self, FileView};
+use super::password::{self, ArchivePassword, PasswordAnswer, Refused, Watched};
 #[cfg(not(windows))]
 use super::pool::cpu_threads;
 use super::pool::{Pool, disk_threads};
@@ -150,6 +151,15 @@ fn same_place(path: &Path) -> String {
     path.to_string_lossy().to_uppercase()
 }
 
+struct ZipFileTask {
+    index: usize,
+    rel: PathBuf,
+    place: Place,
+    meta: Meta,
+    raw_slice: Option<(usize, usize, u32, zip::CompressionMethod)>,
+    encrypted: bool,
+}
+
 struct Extractor<'a, 'ctx> {
     archive: &'a Path,
     dest_root: &'a Path,
@@ -171,6 +181,14 @@ struct Extractor<'a, 'ctx> {
     /// Folders under the destination already checked, and whether they are new. A new one only
     /// holds what is in `taken`.
     folders: HashMap<PathBuf, bool>,
+    /// Password given for this archive, kept until a later entry rejects it.
+    password: Option<ArchivePassword>,
+    /// `password` opened something, or was given twice: what cannot be read is damaged.
+    trusted: bool,
+    /// Entries of a 7z or RAR that are done. Those formats start again with another password.
+    settled: HashSet<usize>,
+    /// Where the entries that wait for another password go, so that nobody is asked twice.
+    places: HashMap<usize, Place>,
 }
 
 /// Errors that make the rest of the archive pointless. Anything else is noted against its
@@ -219,6 +237,10 @@ pub fn extract(request: ExtractRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
         in_flight: VecDeque::new(),
         taken: HashSet::new(),
         folders: HashMap::new(),
+        password: None,
+        trusted: false,
+        settled: HashSet::new(),
+        places: HashMap::new(),
     };
     job.progress.current.clone_from(&request.archive);
     job.emit(true);
@@ -261,12 +283,48 @@ fn detect(archive: &Path) -> Result<ArchiveFormat, ArchiveError> {
     })
 }
 
-fn open_7z(archive: &Path) -> Result<sevenz_rust2::ArchiveReader<File>, ArchiveError> {
+/// Whether each entry is encrypted, in the order they are read: those with data, block by
+/// block, and then the empty ones.
+fn seven_z_encrypted(archive: &sevenz_rust2::Archive) -> Vec<bool> {
+    let aes = sevenz_rust2::EncoderMethod::ID_AES256_SHA256;
+    let blocks = &archive.stream_map.file_block_index;
+    let mut entries: Vec<bool> = blocks
+        .iter()
+        .flatten()
+        .map(|&block| {
+            let mut coders = archive.blocks[block].coders.iter();
+            coders.any(|coder| coder.encoder_method_id() == aes)
+        })
+        .collect();
+    entries.resize(blocks.len(), false);
+    entries
+}
+
+fn sevenz_password(password: Option<&ArchivePassword>) -> sevenz_rust2::Password {
+    match password {
+        Some(password) if !password.is_empty() => sevenz_rust2::Password::new(password.as_str()),
+        _ => sevenz_rust2::Password::empty(),
+    }
+}
+
+fn open_7z(
+    archive: &Path,
+    password: Option<&ArchivePassword>,
+) -> Result<sevenz_rust2::ArchiveReader<File>, ArchiveError> {
     let file = decode::open_file(archive)?;
-    let failed = |error| corrupt(archive, error);
     let table = decode::open_file(archive)?;
     let mut reader =
-        sevenz_rust2::ArchiveReader::new(file, sevenz_rust2::Password::empty()).map_err(failed)?;
+        sevenz_rust2::ArchiveReader::new(file, sevenz_password(password)).map_err(|error| {
+            if password::sevenz_needs_password(&error) {
+                if password.is_some() {
+                    password::wrong(archive)
+                } else {
+                    password::required(archive)
+                }
+            } else {
+                corrupt(archive, error)
+            }
+        })?;
     let threads = decode::seven_z_threads(reader.archive(), &table);
     reader.set_thread_count(threads);
     Ok(reader)
@@ -386,6 +444,56 @@ impl Extractor<'_, '_> {
         }
     }
 
+    /// Ask for a password, or fail when nobody can be asked.
+    fn ask_password(&mut self, wrong: bool) -> Result<(), ArchiveError> {
+        let archive = self.archive.to_path_buf();
+        let Some(asker) = self.ctx.passwords.as_mut() else {
+            return Err(if wrong {
+                password::wrong(&archive)
+            } else {
+                password::required(&archive)
+            });
+        };
+        self.progress.bytes_done = self.writing.bytes.load(Ordering::Relaxed);
+        self.progress
+            .begin_wait(self.ctx.id, &mut *self.ctx.progress);
+        let answer = asker.ask(&archive, wrong, &self.ctx.cancel);
+        self.progress.bytes_done = self.writing.bytes.load(Ordering::Relaxed);
+        self.progress.end_wait();
+        match answer {
+            PasswordAnswer::Password(password) if !password.is_empty() => {
+                self.password = Some(password);
+                Ok(())
+            }
+            PasswordAnswer::Password(_) | PasswordAnswer::Cancel => Err(ArchiveError::Cancelled),
+        }
+    }
+
+    fn ensure_password(&mut self) -> Result<(), ArchiveError> {
+        if self
+            .password
+            .as_ref()
+            .is_some_and(|password| !password.is_empty())
+        {
+            Ok(())
+        } else {
+            self.ask_password(false)
+        }
+    }
+
+    /// Ask again after `error`. The same password given twice is taken for right, and what it
+    /// does not open for damaged.
+    fn next_password(&mut self, error: &ArchiveError) -> Result<(), ArchiveError> {
+        let before = self.password.clone();
+        self.ask_password(before.is_some() || matches!(error, ArchiveError::WrongPassword { .. }))?;
+        self.trusted = before.is_some() && before == self.password;
+        Ok(())
+    }
+
+    fn password_bytes(&self) -> Option<&[u8]> {
+        self.password.as_ref().map(ArchivePassword::as_bytes)
+    }
+
     /// Note `error` against its entry, or hand it back when nothing more can be done.
     fn note(&mut self, path: PathBuf, error: ArchiveError) -> Result<(), ArchiveError> {
         if stops_everything(&error) {
@@ -406,7 +514,7 @@ impl Extractor<'_, '_> {
             source,
         })?;
         // Known when the archive was browsed first; a tar has no index to ask otherwise.
-        if let Some(known) = list::known_entries(self.archive) {
+        if let Some(known) = list::known_entries(self.archive, self.password.as_ref()) {
             self.set_totals(
                 known
                     .iter()
@@ -531,6 +639,80 @@ impl Extractor<'_, '_> {
         match written {
             Ok(()) => Ok(()),
             Err(error) => self.note(rel.to_path_buf(), error),
+        }
+    }
+
+    /// Write one file that may be encrypted. Fails with `WrongPassword` when it has to be tried
+    /// again with another one; any other failure is noted.
+    fn protected(
+        &mut self,
+        path: &Path,
+        rel: &Path,
+        place: Place,
+        meta: Meta,
+        reader: &mut dyn Read,
+        encrypted: bool,
+    ) -> Result<(), ArchiveError> {
+        let mut reader = Watched::new(reader);
+        match self.contents(path, rel, place, meta, &mut reader) {
+            Ok(()) => {
+                self.trusted |= encrypted && meta.size != Some(0);
+                Ok(())
+            }
+            Err(ArchiveError::Cancelled) => Err(ArchiveError::Cancelled),
+            Err(_) if encrypted && reader.failed && (!self.trusted || reader.only_here) => {
+                Err(password::wrong(self.archive))
+            }
+            Err(error) => self.note(rel.to_path_buf(), error),
+        }
+    }
+
+    /// The same as [`Self::protected`] for the entry number `at`, asking where it goes only
+    /// the first time.
+    fn protected_entry(
+        &mut self,
+        at: usize,
+        path: &Path,
+        rel: &Path,
+        meta: Meta,
+        reader: &mut dyn Read,
+        encrypted: bool,
+    ) -> Result<(), ArchiveError> {
+        let place = match self.places.remove(&at) {
+            Some(place) => place,
+            None => match self.resolve(rel, EntryKind::File, meta) {
+                Ok(Some(place)) => place,
+                Ok(None) => return Ok(()),
+                Err(error) => return self.note(rel.to_path_buf(), error),
+            },
+        };
+        let result = self.protected(path, rel, place.clone(), meta, reader, encrypted);
+        if result.as_ref().is_err_and(password::needs_password) {
+            self.places.insert(at, place);
+        }
+        result
+    }
+
+    /// Read where a symbolic link goes. Fails like [`Self::protected`].
+    fn link_target(
+        &mut self,
+        rel: PathBuf,
+        reader: &mut dyn Read,
+        encrypted: bool,
+    ) -> Result<(), ArchiveError> {
+        let mut target = String::new();
+        let mut reader = Watched::new(reader);
+        match (&mut reader).take(4096).read_to_string(&mut target) {
+            Ok(_) => {
+                self.links.push(PendingLink::Symbolic { rel, target });
+                Ok(())
+            }
+            // A wrong password may also give something that is not text.
+            Err(_) if encrypted && (!self.trusted || reader.only_here) => {
+                self.check_cancel()?;
+                Err(password::wrong(self.archive))
+            }
+            Err(error) => self.note(rel, corrupt(self.archive, error)),
         }
     }
 
@@ -807,6 +989,7 @@ impl Extractor<'_, '_> {
                 rel: PathBuf,
                 meta: Meta,
                 raw_slice: Option<(usize, usize, u32, zip::CompressionMethod)>,
+                encrypted: bool,
             },
             Dir {
                 rel: PathBuf,
@@ -814,6 +997,7 @@ impl Extractor<'_, '_> {
             Symlink {
                 index: usize,
                 rel: PathBuf,
+                encrypted: bool,
             },
         }
 
@@ -836,9 +1020,10 @@ impl Extractor<'_, '_> {
                     let mode = entry.unix_mode();
                     let is_symlink = entry.is_symlink();
                     let is_dir = entry.is_dir();
+                    let encrypted = entry.encrypted();
                     let raw_slice = if !is_dir
                         && !is_symlink
-                        && !entry.encrypted()
+                        && !encrypted
                         && size < SMALL_FILE as u64
                         && matches!(
                             entry.compression(),
@@ -861,19 +1046,25 @@ impl Extractor<'_, '_> {
                     } else {
                         None
                     };
-                    (name, size, modified, mode, is_symlink, is_dir, raw_slice)
+                    (
+                        name, size, modified, mode, is_symlink, is_dir, raw_slice, encrypted,
+                    )
                 }
                 Err(error) => {
                     self.note(self.archive.to_path_buf(), corrupt(self.archive, error))?;
                     continue;
                 }
             };
-            let (name, size, modified, mode, is_symlink, is_dir, raw_slice) = raw;
+            let (name, size, modified, mode, is_symlink, is_dir, raw_slice, encrypted) = raw;
             let Some((path, rel)) = self.accept(&name)? else {
                 continue;
             };
             if is_symlink {
-                planned.push(ZipEntryInfo::Symlink { index, rel });
+                planned.push(ZipEntryInfo::Symlink {
+                    index,
+                    rel,
+                    encrypted,
+                });
             } else if is_dir {
                 planned.push(ZipEntryInfo::Dir { rel });
             } else {
@@ -887,38 +1078,64 @@ impl Extractor<'_, '_> {
                         mode,
                     },
                     raw_slice,
+                    encrypted,
                 });
             }
         }
         self.set_totals(totals.iter().map(|(path, size)| (path.as_path(), *size)));
         drop(totals);
 
-        struct ZipFileTask {
-            index: usize,
-            rel: PathBuf,
-            place: Place,
-            meta: Meta,
-            raw_slice: Option<(usize, usize, u32, zip::CompressionMethod)>,
+        // Nothing is created or moved until the password opens something. The smallest file is
+        // read whole: opening it is not enough to know that the password is right.
+        let locked = planned.iter().filter_map(|entry| match entry {
+            ZipEntryInfo::File {
+                index,
+                encrypted: true,
+                meta,
+                ..
+            } => Some((*index, meta.size.unwrap_or(0))),
+            ZipEntryInfo::Symlink {
+                index,
+                encrypted: true,
+                ..
+            } => Some((*index, 0)),
+            _ => None,
+        });
+        if let Some((index, size)) = locked.min_by_key(|&(_, size)| (size == 0, size)) {
+            let noted = self.errors.len();
+            self.zip_entry(&mut zip, index, Path::new(""), true, |job, entry| {
+                if size > SMALL_FILE as u64 || job.trusted {
+                    return Ok(());
+                }
+                job.check_cancel()?;
+                match io::copy(&mut entry.take(SMALL_FILE as u64 + 1), &mut io::sink()) {
+                    Ok(read) => job.trusted = read > 0,
+                    Err(_) => return Err(password::wrong(job.archive)),
+                }
+                Ok(())
+            })?;
+            // An entry that cannot be opened is told when its turn comes.
+            self.errors.truncate(noted);
         }
 
         let mut tasks: Vec<ZipFileTask> = Vec::with_capacity(planned.len());
         for entry in planned {
             self.check_cancel()?;
             match entry {
-                ZipEntryInfo::Symlink { index, rel } => {
-                    let mut target = String::new();
-                    let read = zip.by_index(index).map_err(io::Error::other);
-                    match read.and_then(|entry| entry.take(4096).read_to_string(&mut target)) {
-                        Ok(_) => self.links.push(PendingLink::Symbolic { rel, target }),
-                        Err(error) => self.note(rel, corrupt(self.archive, error))?,
-                    }
-                }
+                ZipEntryInfo::Symlink {
+                    index,
+                    rel,
+                    encrypted,
+                } => self.zip_entry(&mut zip, index, &rel, encrypted, |job, entry| {
+                    job.link_target(rel.clone(), entry, encrypted)
+                })?,
                 ZipEntryInfo::Dir { rel } => self.directory(&rel)?,
                 ZipEntryInfo::File {
                     index,
                     rel,
                     meta,
                     raw_slice,
+                    encrypted,
                 } => match self.resolve(&rel, EntryKind::File, meta) {
                     Ok(Some(place)) => tasks.push(ZipFileTask {
                         index,
@@ -926,6 +1143,7 @@ impl Extractor<'_, '_> {
                         place,
                         meta,
                         raw_slice,
+                        encrypted,
                     }),
                     Ok(None) => {}
                     Err(error) => self.note(rel, error)?,
@@ -935,6 +1153,10 @@ impl Extractor<'_, '_> {
 
         if tasks.is_empty() {
             return Ok(());
+        }
+
+        if tasks.iter().any(|task| task.encrypted) {
+            return self.zip_encrypted(&mut zip, tasks);
         }
 
         // Group tasks by parent directory (LPT: largest folders first) so each worker owns one
@@ -1109,6 +1331,60 @@ impl Extractor<'_, '_> {
         Ok(())
     }
 
+    /// Extract the files of a ZIP one at a time, asking for the password when one needs it.
+    fn zip_encrypted(
+        &mut self,
+        zip: &mut Zip,
+        tasks: Vec<ZipFileTask>,
+    ) -> Result<(), ArchiveError> {
+        for task in tasks {
+            self.zip_entry(zip, task.index, &task.rel, task.encrypted, |job, entry| {
+                let place = task.place.clone();
+                job.protected(
+                    &task.rel,
+                    &task.rel,
+                    place,
+                    task.meta,
+                    entry,
+                    task.encrypted,
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Open an entry of a ZIP and `read` it, as many times as passwords it takes.
+    fn zip_entry(
+        &mut self,
+        zip: &mut Zip,
+        index: usize,
+        rel: &Path,
+        encrypted: bool,
+        mut read: impl FnMut(&mut Self, &mut dyn Read) -> Result<(), ArchiveError>,
+    ) -> Result<(), ArchiveError> {
+        loop {
+            self.check_cancel()?;
+            let opened = if encrypted {
+                self.ensure_password()?;
+                zip.by_index_decrypt(index, self.password_bytes().unwrap_or_default())
+            } else {
+                zip.by_index(index)
+            };
+            let result = match opened {
+                Ok(mut entry) => read(self, &mut entry),
+                Err(error) if encrypted && password::zip_needs_password(&error) => {
+                    Err(password::wrong(self.archive))
+                }
+                Err(error) => self.note(rel.to_path_buf(), corrupt(self.archive, error)),
+            };
+            match result {
+                // One byte tells most wrong passwords of old archives; the checksum, the rest.
+                Err(error) if password::needs_password(&error) => self.next_password(&error)?,
+                result => return result,
+            }
+        }
+    }
+
     fn tar(&mut self, format: ArchiveFormat) -> Result<(), ArchiveError> {
         let read_error = |source| ArchiveError::Io {
             path: self.archive.to_path_buf(),
@@ -1173,7 +1449,20 @@ impl Extractor<'_, '_> {
     }
 
     fn seven_z(&mut self) -> Result<(), ArchiveError> {
-        let mut reader = open_7z(self.archive)?;
+        loop {
+            match self.seven_z_once() {
+                Err(error) if password::needs_password(&error) => self.next_password(&error)?,
+                result => return result,
+            }
+        }
+    }
+
+    fn seven_z_once(&mut self) -> Result<(), ArchiveError> {
+        let mut reader = open_7z(self.archive, self.password.as_ref())?;
+        let encrypted = seven_z_encrypted(reader.archive());
+        if encrypted.contains(&true) && self.password.is_none() {
+            return Err(password::required(self.archive));
+        }
         let files: Vec<(PathBuf, u64)> = reader
             .archive()
             .files
@@ -1184,8 +1473,18 @@ impl Extractor<'_, '_> {
         self.set_totals(files.iter().map(|(path, size)| (path.as_path(), *size)));
 
         let mut stopped = None;
+        let mut next = 0;
         let result = reader.for_each_entries_with_decision(|entry, data| {
-            match self.seven_z_entry(entry, data) {
+            let at = next;
+            next += 1;
+            if self.settled.contains(&at) {
+                return Ok(sevenz_rust2::EntryDecision::Continue);
+            }
+            let result = self.seven_z_entry(at, entry, data, encrypted.get(at) == Some(&true));
+            if !result.as_ref().is_err_and(password::needs_password) {
+                self.settled.insert(at);
+            }
+            match result {
                 // Unread data is skipped by the reader itself.
                 Ok(()) => Ok(sevenz_rust2::EntryDecision::Continue),
                 Err(error) => {
@@ -1197,13 +1496,25 @@ impl Extractor<'_, '_> {
         if let Some(error) = stopped {
             return Err(error);
         }
-        result.map_err(|error| corrupt(self.archive, error))
+        result.map_err(|error| {
+            if password::sevenz_needs_password(&error) && !self.trusted {
+                if self.password.is_some() {
+                    password::wrong(self.archive)
+                } else {
+                    password::required(self.archive)
+                }
+            } else {
+                corrupt(self.archive, error)
+            }
+        })
     }
 
     fn seven_z_entry(
         &mut self,
+        at: usize,
         entry: &sevenz_rust2::ArchiveEntry,
         data: &mut dyn Read,
+        encrypted: bool,
     ) -> Result<(), ArchiveError> {
         self.check_cancel()?;
         let Some((path, rel)) = self.accept(entry.name())? else {
@@ -1218,20 +1529,24 @@ impl Extractor<'_, '_> {
             mode: list::seven_z_mode(entry),
         };
         if meta.mode.is_some_and(list::is_symlink_mode) {
-            let mut target = String::new();
-            return match data.take(4096).read_to_string(&mut target) {
-                Ok(_) => {
-                    self.links.push(PendingLink::Symbolic { rel, target });
-                    Ok(())
-                }
-                Err(error) => self.note(rel, corrupt(self.archive, error)),
-            };
+            return self.link_target(rel, data, encrypted);
         }
-        self.file(&path, &rel, meta, data)
+        self.protected_entry(at, &path, &rel, meta, data, encrypted)
     }
 
     fn rar(&mut self) -> Result<(), ArchiveError> {
-        let rar = rar::Rar::open(self.archive)?;
+        let mut first = true;
+        loop {
+            match self.rar_once(&mut first) {
+                Err(error) if password::needs_password(&error) => self.next_password(&error)?,
+                result => return result,
+            }
+        }
+    }
+
+    /// Extract what is not settled yet. `first` is whether nothing was read before.
+    fn rar_once(&mut self, first: &mut bool) -> Result<(), ArchiveError> {
+        let rar = rar::Rar::open_with(self.archive, self.password.as_ref())?;
         let files: Vec<(PathBuf, u64)> = rar
             .members
             .iter()
@@ -1239,14 +1554,29 @@ impl Extractor<'_, '_> {
             .filter_map(|member| Some((sanitize_archive_path(&member.name).ok()?, member.size)))
             .collect();
         self.set_totals(files.iter().map(|(path, size)| (path.as_path(), *size)));
-        if rar.is_cut() {
+        if std::mem::take(first) && rar.is_cut() {
             let error = corrupt(self.archive, "the archive ends too early");
             self.note(self.archive.to_path_buf(), error)?;
         }
 
+        // Before creating any folder.
+        let locked = |member: &rar::Member| {
+            member.encrypted
+                && member.has_contents()
+                && sanitize_archive_path(&member.name)
+                    .is_ok_and(|path| self.output_path(&path).is_some())
+        };
+        if self.password.is_none() && rar.members.iter().any(locked) {
+            return Err(password::required(self.archive));
+        }
+
         let mut wanted = Vec::with_capacity(rar.members.len());
-        for member in &rar.members {
+        for (index, member) in rar.members.iter().enumerate() {
             self.check_cancel()?;
+            if self.settled.contains(&index) {
+                wanted.push(None);
+                continue;
+            }
             let mut place = None;
             if let Some((path, rel)) = self.accept(&member.name)? {
                 let meta = Meta {
@@ -1267,10 +1597,13 @@ impl Extractor<'_, '_> {
                         }
                     }
                     (kind, _) if member.has_contents() => {
-                        place = Some((path, rel, meta, kind == rar::Kind::Link));
+                        place = Some((path, rel, meta, kind == rar::Kind::Link, member.encrypted));
                     }
                     _ => self.file(&path, &rel, meta, &mut io::empty())?,
                 }
+            }
+            if place.is_none() {
+                self.settled.insert(index);
             }
             wanted.push(place);
         }
@@ -1286,22 +1619,27 @@ impl Extractor<'_, '_> {
         loop {
             let next = contents.next();
             self.check_cancel()?;
-            let Some(index) = next.map_err(|error| corrupt(self.archive, error))? else {
+            let Some(index) = next.map_err(|error| {
+                if Refused::of(&error).is_some() && !self.trusted {
+                    password::wrong(self.archive)
+                } else {
+                    corrupt(self.archive, error)
+                }
+            })?
+            else {
                 return Ok(());
             };
-            let Some((path, rel, meta, is_link)) = wanted.get_mut(index).and_then(Option::take)
+            let Some((path, rel, meta, is_link, encrypted)) =
+                wanted.get_mut(index).and_then(Option::take)
             else {
                 continue;
             };
             if is_link {
-                let mut target = String::new();
-                match (&mut contents).take(4096).read_to_string(&mut target) {
-                    Ok(_) => self.links.push(PendingLink::Symbolic { rel, target }),
-                    Err(error) => self.note(rel, corrupt(self.archive, error))?,
-                }
+                self.link_target(rel, &mut contents, encrypted)?;
             } else {
-                self.file(&path, &rel, meta, &mut contents)?;
+                self.protected_entry(index, &path, &rel, meta, &mut contents, encrypted)?;
             }
+            self.settled.insert(index);
         }
     }
 
@@ -1405,6 +1743,16 @@ pub fn extract_entry_to_cache(
     cache_root: &Path,
     cancel: &dyn Fn() -> bool,
 ) -> Result<PathBuf, ArchiveError> {
+    extract_entry_to_cache_with(archive, inner, cache_root, None, cancel)
+}
+
+pub fn extract_entry_to_cache_with(
+    archive: &Path,
+    inner: &Path,
+    cache_root: &Path,
+    password: Option<&ArchivePassword>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<PathBuf, ArchiveError> {
     if cancel() {
         return Err(ArchiveError::Cancelled);
     }
@@ -1430,7 +1778,7 @@ pub fn extract_entry_to_cache(
     let parent = target.parent().unwrap_or(&files);
     fs::create_dir_all(parent).map_err(io_error)?;
     let mut temp = new_temp(parent).map_err(io_error)?;
-    copy_entry(archive, format, &wanted, &mut temp, cancel)?;
+    copy_entry(archive, format, &wanted, &mut temp, password, cancel)?;
     temp.flush().map_err(io_error)?;
     if let Err(error) = temp.persist_noclobber(&target)
         && !target.is_file()
@@ -1505,6 +1853,7 @@ fn copy_entry(
     format: ArchiveFormat,
     wanted: &Path,
     out: &mut dyn Write,
+    password: Option<&ArchivePassword>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), ArchiveError> {
     let not_found = || ArchiveError::EntryNotFound {
@@ -1521,29 +1870,62 @@ fn copy_entry(
                         && entry.name().is_ok_and(|name| matches(&name))
                 })
             });
-            let mut entry = zip
-                .by_index(index.ok_or_else(not_found)?)
-                .map_err(|error| corrupt(archive, error))?;
-            copy_capped(&mut entry, out, archive, cancel)
+            let index = index.ok_or_else(not_found)?;
+            let encrypted = zip
+                .by_index_raw(index)
+                .map(|entry| entry.encrypted())
+                .unwrap_or(false);
+            let mut entry = if encrypted {
+                let secret = password
+                    .filter(|password| !password.is_empty())
+                    .ok_or_else(|| password::required(archive))?;
+                zip.by_index_decrypt(index, secret.as_bytes())
+                    .map_err(|error| {
+                        if password::zip_needs_password(&error) {
+                            password::wrong(archive)
+                        } else {
+                            corrupt(archive, error)
+                        }
+                    })?
+            } else {
+                zip.by_index(index)
+                    .map_err(|error| corrupt(archive, error))?
+            };
+            copy_protected(&mut entry, out, archive, encrypted, cancel)
         }
         ArchiveFormat::SevenZ => {
             let mut found = None;
-            open_7z(archive)?
+            let mut reader = open_7z(archive, password)?;
+            let encrypted = seven_z_encrypted(reader.archive());
+            let mut next = 0;
+            reader
                 .for_each_entries_with_decision(|entry, data| {
+                    let encrypted = encrypted.get(next) == Some(&true);
+                    next += 1;
                     if cancel() {
                         found = Some(Err(ArchiveError::Cancelled));
                     } else if !entry.is_directory() && matches(entry.name()) {
-                        found = Some(copy_capped(data, out, archive, cancel));
+                        found = Some(copy_protected(data, out, archive, encrypted, cancel));
                     } else {
                         return Ok(sevenz_rust2::EntryDecision::Continue);
                     }
                     Ok(sevenz_rust2::EntryDecision::Stop)
                 })
-                .map_err(|error| corrupt(archive, error))?;
+                .map_err(|error| {
+                    if password::sevenz_needs_password(&error) {
+                        if password.is_some() {
+                            password::wrong(archive)
+                        } else {
+                            password::required(archive)
+                        }
+                    } else {
+                        corrupt(archive, error)
+                    }
+                })?;
             found.unwrap_or_else(|| Err(not_found()))
         }
         ArchiveFormat::Rar => {
-            let rar = rar::Rar::open(archive)?;
+            let rar = rar::Rar::open_with(archive, password)?;
             // A copy holds no data: read the file it names.
             let mut name = wanted.to_path_buf();
             for _ in 0..2 {
@@ -1567,14 +1949,25 @@ fn copy_entry(
                 if !member.has_contents() {
                     return Ok(());
                 }
+                let encrypted = member.encrypted;
+                if encrypted && password.is_none() {
+                    return Err(password::required(archive));
+                }
                 let only = (0..rar.members.len()).map(|at| at == index).collect();
                 let token = CancelToken::default();
                 let mut contents = rar
                     .read(only, token)
                     .map_err(|error| io_error(archive, error))?;
                 return match contents.next() {
-                    Ok(Some(_)) => copy_capped(&mut contents, out, archive, cancel),
+                    Ok(Some(_)) => copy_protected(&mut contents, out, archive, encrypted, cancel),
                     Ok(None) => Err(not_found()),
+                    Err(error) if Refused::of(&error).is_some() => {
+                        if password.is_some() {
+                            Err(password::wrong(archive))
+                        } else {
+                            Err(password::required(archive))
+                        }
+                    }
                     Err(error) => Err(corrupt(archive, error)),
                 };
             }
@@ -1626,6 +2019,22 @@ fn copy_entry(
             Err(not_found())
         }
     }
+}
+
+/// The same as [`copy_capped`]. What is encrypted and cannot be read needs another password.
+fn copy_protected(
+    reader: &mut dyn Read,
+    writer: &mut dyn Write,
+    archive: &Path,
+    encrypted: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(), ArchiveError> {
+    let mut reader = Watched::new(reader);
+    let result = copy_capped(&mut reader, writer, archive, cancel);
+    if encrypted && reader.failed {
+        return Err(password::wrong(archive));
+    }
+    result
 }
 
 fn copy_capped(

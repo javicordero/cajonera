@@ -1032,8 +1032,8 @@ pub(crate) fn discover_sidebar() -> sidebar::SidebarView {
 
 use self::path::{folder_label, path_segments};
 pub(crate) use keys::{
-    activate_pane, focus_file_view, focus_listing_after_click, focus_new_tab, open_context_menu,
-    open_folder_view_menu, open_in_new_tab,
+    activate_pane, clipboard_uri_path, focus_file_view, focus_listing_after_click, focus_new_tab,
+    open_context_menu, open_folder_view_menu, open_in_new_tab,
 };
 pub use keys::{close_breadcrumb_overflow, close_overflow, picker_escape};
 pub(crate) use layout::pane_drag_source;
@@ -2668,6 +2668,76 @@ mod tests {
                 rt.state.ops
             );
             assert_eq!(std::fs::read(&dst_file).expect("read dst"), b"payload");
+        });
+    }
+
+    #[test]
+    fn cut_in_one_window_and_paste_in_another_moves_the_file() {
+        on_big_stack(|| {
+            use cajonera_core::{Config, CoreHandle, ViewMode};
+            use std::sync::Arc;
+            struct NoopWake;
+            impl cajonera_core::Wake for NoopWake {
+                fn wake(&self) {}
+            }
+            let temp = tempfile::tempdir().expect("tempdir");
+            let (from, to) = (temp.path().join("from"), temp.path().join("to"));
+            std::fs::create_dir_all(&from).expect("from");
+            std::fs::create_dir_all(&to).expect("to");
+            let file = from.join("hello.txt");
+            std::fs::write(&file, b"payload").expect("file");
+
+            let board = rune::clipboard::memory();
+            let window = |windows, dir: &Path, entries: Vec<cajonera_core::FileEntry>| {
+                let core = CoreHandle::start(Config::default(), Arc::new(NoopWake)).expect("core");
+                let mut state = AppState {
+                    core: Some(core),
+                    windows,
+                    ..AppState::default()
+                };
+                state.workspace.open_tab(dir, ViewMode::Details);
+                state.sync_shell();
+                let pane = state.active_pane_id().expect("pane");
+                let mut files = crate::views::files::FilesPane::new(theme::Appearance::Dark);
+                files.change_directory(dir.to_path_buf(), entries);
+                files.files_mut().selection.select_only(&file);
+                state.files.insert(pane, files);
+                let mut rt = Runtime::new(state, app_view, (1180.0, 760.0), Env::new(true, 1.0));
+                rt.use_clipboard(&board);
+                let _ = rt.frame(0.0);
+                rt
+            };
+            let first = crate::windows::Explorer::default();
+            let second = first.sibling();
+            let mut source = window(first, &from, vec![entry(0, file.clone())]);
+            let mut target = window(second, &to, Vec::new());
+
+            press(&mut source, Key::Command('x'), rune::Mods::CMD);
+            let _ = source.frame(0.0);
+            assert!(source.state.clipboard.cut);
+            press(&mut target, Key::Command('v'), rune::Mods::CMD);
+            let _ = target.frame(0.0);
+
+            let moved = to.join("hello.txt");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while (file.exists() || !moved.exists()) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(
+                std::fs::read(&moved).unwrap_or_else(|e| panic!(
+                    "{e}: {:?} {:?}",
+                    target.state.status, target.state.ops
+                )),
+                b"payload"
+            );
+            assert!(!file.exists(), "the cut file left its folder");
+            assert!(target.state.clipboard.is_empty(), "the cut is consumed");
+            assert!(
+                !source.state.owns_clipboard(),
+                "the first window is told to drop its cut marks"
+            );
+            crate::poll::poll(&mut source.state, 0.0, &mut rune::Tx::default());
+            assert!(source.state.clipboard.is_empty());
         });
     }
 

@@ -1200,3 +1200,41 @@ fn waiting_operation_yields_queue_and_finishes_on_request() {
         .unwrap();
     core.shutdown();
 }
+
+#[test]
+fn a_password_prompt_nobody_waits_for_is_closed() {
+    use crate::archive::password::{PasswordAnswer, PasswordAsker};
+    struct NoopWake;
+    impl super::Wake for NoopWake {
+        fn wake(&self) {}
+    }
+    let (events, received) = crossbeam_channel::bounded(4);
+    let shared = super::Shared {
+        events,
+        wake: std::sync::Arc::new(NoopWake),
+        cancel: Default::default(),
+        show_hidden: Default::default(),
+        index_changes: Default::default(),
+        passwords: Default::default(),
+    };
+    let cancel = crate::ids::CancelToken::default();
+    std::thread::scope(|scope| {
+        let asking = scope.spawn(|| {
+            let mut asker = super::UiPasswordAsker {
+                shared: &shared,
+                alive: &|| true,
+            };
+            asker.ask(std::path::Path::new("a.zip"), false, &cancel)
+        });
+        let asked = received.recv().unwrap();
+        cancel.cancel();
+        let UiEvent::ArchivePassword(ask) = asked else {
+            panic!("{asked:?}");
+        };
+        assert!(matches!(
+            received.recv().unwrap(),
+            UiEvent::ArchivePasswordClosed { wait } if wait == ask.wait
+        ));
+        assert!(matches!(asking.join().unwrap(), PasswordAnswer::Cancel));
+    });
+}

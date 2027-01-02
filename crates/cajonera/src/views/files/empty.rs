@@ -228,6 +228,7 @@ pub(crate) fn listing_error(error: &cajonera_core::FsError) -> String {
     match error {
         FsError::NotFound { .. } => crate::i18n::t("view.error.missing"),
         FsError::PermissionDenied { .. } => crate::i18n::t("ops.error.permission"),
+        FsError::PasswordRequired { .. } => crate::i18n::t("view.error.password"),
         other => other.to_string(),
     }
 }

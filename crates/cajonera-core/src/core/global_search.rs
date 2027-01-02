@@ -546,7 +546,10 @@ fn idle_close_unmaps_the_index_and_reopen_applies_pending_changes() {
         show_hidden: Default::default(),
         index_changes: Mutex::default(),
         secret_sessions: Default::default(),
+        secret_unlocks: Default::default(),
+        secret_searches: Default::default(),
         secret_cancels: Default::default(),
+        passwords: Default::default(),
     });
     let config = Config {
         global_index_cache: Some(dir.path().join("index")),

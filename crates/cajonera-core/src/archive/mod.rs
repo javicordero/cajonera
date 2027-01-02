@@ -12,6 +12,7 @@ pub mod compress;
 mod decode;
 pub mod extract;
 pub mod list;
+pub mod password;
 mod pool;
 mod rar;
 pub mod safety;
@@ -223,6 +224,12 @@ pub enum ArchiveError {
     EntryNotFound { entry: String },
     #[error("operation cancelled")]
     Cancelled,
+    /// The archive, or one of its entries, needs a password that was not given.
+    #[error("password required: {path}")]
+    PasswordRequired { path: PathBuf },
+    /// The password that was given does not open the archive or the entry.
+    #[error("wrong password: {path}")]
+    WrongPassword { path: PathBuf },
     #[error("archive error at {path}: {message}")]
     Corrupt { path: PathBuf, message: String },
     #[error("I/O error at {path}: {source}")]
@@ -316,6 +323,9 @@ impl ArchiveError {
                 path: PathBuf::new(),
                 source: std::io::Error::new(std::io::ErrorKind::Interrupted, "operation cancelled"),
             },
+            Self::PasswordRequired { path } | Self::WrongPassword { path } => {
+                FsError::PasswordRequired { path }
+            }
             Self::Corrupt { path, message } => FsError::Io {
                 path,
                 source: std::io::Error::new(std::io::ErrorKind::InvalidData, message),
@@ -360,6 +370,18 @@ pub fn list_dir(
     list::list_dir(archive, inner, show_hidden, cancel).map_err(ArchiveError::into_fs_error)
 }
 
+/// The same as [`list_dir`], with `password` when the names are encrypted.
+pub fn list_dir_with(
+    archive: &Path,
+    inner: &Path,
+    show_hidden: bool,
+    password: Option<&password::ArchivePassword>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<FileEntry>, FsError> {
+    list::list_dir_with(archive, inner, show_hidden, password, cancel)
+        .map_err(ArchiveError::into_fs_error)
+}
+
 /// Safely extract an archive using Cajonera's operation context (progress, conflicts, cancel).
 pub fn extract(request: ExtractRequest, ctx: &mut OpContext<'_>) -> OpOutcome {
     extract::extract(request, ctx)
@@ -379,6 +401,18 @@ pub fn extract_entry_to_cache(
     cancel: &dyn Fn() -> bool,
 ) -> Result<PathBuf, FsError> {
     extract::extract_entry_to_cache(archive, inner, cache_root, cancel)
+        .map_err(ArchiveError::into_fs_error)
+}
+
+/// The same as [`extract_entry_to_cache`], with `password` when the file is encrypted.
+pub fn extract_entry_to_cache_with(
+    archive: &Path,
+    inner: &Path,
+    cache_root: &Path,
+    password: Option<&password::ArchivePassword>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<PathBuf, FsError> {
+    extract::extract_entry_to_cache_with(archive, inner, cache_root, password, cancel)
         .map_err(ArchiveError::into_fs_error)
 }
 
