@@ -107,11 +107,16 @@ rustPlatform.buildRustPackage {
 
     wrapProgram $out/bin/cajonera \
       --set CAJONERA_EXE $out/bin/cajonera \
-      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs} \
       --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${gstPluginPath} \
-      --prefix XDG_DATA_DIRS : $out/share \
       --prefix PATH : ${lib.makeBinPath [ ffmpeg xdg-utils ]} \
       --set-default XKB_CONFIG_ROOT ${xkeyboard_config}/share/X11/xkb
+  '';
+
+  # Embed dlopen'd runtime libraries in DT_RUNPATH instead of LD_LIBRARY_PATH so
+  # child apps launched via xdg-open/Open With do not inherit Nix libraries and
+  # host/nixGL LD_LIBRARY_PATH overrides keep precedence.
+  postFixup = ''
+    patchelf --add-rpath ${lib.makeLibraryPath runtimeLibs} $out/bin/.cajonera-wrapped
   '';
 
   passthru = {

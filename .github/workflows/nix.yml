@@ -62,6 +62,6 @@ jobs:
           test -f result/share/applications/cajonera.desktop
           test -f result/share/polkit-1/actions/org.cajonera.fileops.policy
           test -f result/share/icons/hicolor/scalable/apps/cajonera.svg
-          grep -F "LD_LIBRARY_PATH" result/bin/cajonera
+          readelf -d result/bin/.cajonera-wrapped | grep -F "libxkbcommon"
           grep -F "CAJONERA_EXE" result/bin/cajonera
           grep -F "/bin/.cajonera-wrapped" result/share/polkit-1/actions/org.cajonera.fileops.policy
