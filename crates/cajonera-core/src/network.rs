@@ -27,6 +27,7 @@ pub enum NetworkProtocol {
     Smb,
     WebDav,
     Sftp,
+    Rclone,
 }
 
 impl NetworkProtocol {
@@ -35,6 +36,7 @@ impl NetworkProtocol {
             Self::Smb => "SMB",
             Self::WebDav => "WebDAV",
             Self::Sftp => "SFTP",
+            Self::Rclone => "Cloud (rclone)",
         }
     }
 }
@@ -49,6 +51,8 @@ pub struct SmbShare {
 
 mod browse;
 pub use browse::SmbServer;
+pub mod rclone;
+pub use rclone::{RcloneRemote, RcloneTarget};
 mod sftp;
 pub use sftp::SftpTarget;
 
@@ -342,17 +346,19 @@ fn strip_scheme_ci<'a>(input: &'a str, scheme: &str) -> Option<&'a str> {
         .then(|| &input[scheme.len()..])
 }
 
-/// A validated remote network target (SMB, WebDAV or SFTP).
+/// A validated remote network or cloud target (SMB, WebDAV, SFTP or rclone).
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum NetworkTarget {
     Smb(SmbShare),
     WebDav(WebDavShare),
     Sftp(SftpTarget),
+    Rclone(RcloneTarget),
 }
 
 impl NetworkTarget {
     /// Parse an SMB address (`\\server\share`, `smb://...`), a WebDAV URL (`https://...`,
-    /// `http://...`, `davs://...`, `dav://...`) or an `sftp://...` URL.
+    /// `http://...`, `davs://...`, `dav://...`), an `sftp://...` URL, or an `rclone://...`
+    /// URL (`rclone://remote/path`).
     pub fn parse(input: &str) -> Option<Self> {
         let trimmed = input.trim();
         if strip_scheme_ci(trimmed, "https://").is_some()
@@ -363,6 +369,8 @@ impl NetworkTarget {
             WebDavShare::parse(trimmed).map(Self::WebDav)
         } else if strip_scheme_ci(trimmed, "sftp://").is_some() {
             SftpTarget::parse(trimmed).map(Self::Sftp)
+        } else if strip_scheme_ci(trimmed, "rclone://").is_some() {
+            RcloneTarget::parse(trimmed).map(Self::Rclone)
         } else {
             SmbShare::location(trimmed).map(Self::Smb)
         }
@@ -373,6 +381,7 @@ impl NetworkTarget {
             Self::Smb(_) => NetworkProtocol::Smb,
             Self::WebDav(_) => NetworkProtocol::WebDav,
             Self::Sftp(_) => NetworkProtocol::Sftp,
+            Self::Rclone(_) => NetworkProtocol::Rclone,
         }
     }
 
@@ -381,6 +390,7 @@ impl NetworkTarget {
             Self::Smb(s) => s.key(),
             Self::WebDav(d) => d.key(),
             Self::Sftp(s) => s.key(),
+            Self::Rclone(r) => r.key(),
         }
     }
 
@@ -389,6 +399,7 @@ impl NetworkTarget {
             Self::Smb(s) => s.credential_target(),
             Self::WebDav(d) => d.credential_target(),
             Self::Sftp(s) => s.credential_target(),
+            Self::Rclone(r) => format!("cajonera:{}", r.key()),
         }
     }
 
@@ -415,6 +426,7 @@ impl NetworkTarget {
             }
             Self::WebDav(d) => d.http_url(),
             Self::Sftp(s) => s.url(),
+            Self::Rclone(r) => r.remote_spec(),
         }
     }
 
@@ -423,6 +435,7 @@ impl NetworkTarget {
             Self::Smb(s) => format!("{} ({})", s.share(), s.server()),
             Self::WebDav(d) => folder_label(d.path(), d.host()),
             Self::Sftp(s) => folder_label(s.path(), s.host()),
+            Self::Rclone(r) => folder_label(r.path(), r.remote()),
         }
     }
 }
@@ -614,6 +627,7 @@ mod platform {
             NetworkTarget::Smb(s) => s.unc_path(),
             NetworkTarget::WebDav(d) => d.windows_unc(),
             NetworkTarget::Sftp(s) => s.windows_unc(with_key),
+            NetworkTarget::Rclone(r) => r.remote_spec(),
         }
     }
 
@@ -627,6 +641,9 @@ mod platform {
             if cancel.load(Ordering::Relaxed) {
                 return Err(NetworkError::Cancelled);
             }
+            if let NetworkTarget::Rclone(r) = target {
+                return rclone::mount(r, cancel);
+            }
             let user = credentials.and_then(|c| c.username.as_deref());
             let pass = credentials.and_then(|c| c.password.as_deref());
             let unc = windows_unc(target, pass.is_none());
@@ -634,6 +651,7 @@ mod platform {
                 NetworkTarget::Smb(_) => win_net::connect_smb(&unc, user, pass),
                 NetworkTarget::WebDav(_) => win_net::connect_webdav(&unc, user, pass),
                 NetworkTarget::Sftp(_) => win_net::connect_sftp(&unc, pass),
+                NetworkTarget::Rclone(_) => unreachable!(),
             }
             .map_err(map_err)?;
             if cancel.load(Ordering::Relaxed) {
@@ -642,6 +660,7 @@ mod platform {
                         NetworkTarget::Smb(_) => win_net::disconnect_smb(&unc),
                         NetworkTarget::WebDav(_) => win_net::disconnect_webdav(&unc),
                         NetworkTarget::Sftp(_) => win_net::disconnect_sftp(&unc),
+                        NetworkTarget::Rclone(_) => unreachable!(),
                     };
                 }
                 return Err(NetworkError::Cancelled);
@@ -665,12 +684,16 @@ mod platform {
             target: &NetworkTarget,
             mount_path: &Path,
         ) -> Result<(), NetworkError> {
+            if let NetworkTarget::Rclone(_) = target {
+                return rclone::unmount(mount_path);
+            }
             let unc = windows_unc(target, false);
             match target {
                 NetworkTarget::Smb(_) => win_net::disconnect_smb(&unc),
                 NetworkTarget::WebDav(_) => win_net::disconnect_webdav(&unc),
                 // The path tells whether it was opened with a password or a key.
                 NetworkTarget::Sftp(_) => win_net::disconnect_sftp(&mount_path.to_string_lossy()),
+                NetworkTarget::Rclone(_) => unreachable!(),
             }
             .map_err(map_err)
         }
@@ -1091,6 +1114,7 @@ mod platform {
             NetworkTarget::Smb(s) => s.smb_uri(),
             NetworkTarget::WebDav(d) => d.dav_uri(),
             NetworkTarget::Sftp(s) => s.url(),
+            NetworkTarget::Rclone(r) => r.url(),
         }
     }
 
@@ -1099,6 +1123,7 @@ mod platform {
             NetworkTarget::Smb(_) => "cajonera-smb",
             NetworkTarget::WebDav(_) => "cajonera-webdav",
             NetworkTarget::Sftp(_) => "cajonera-sftp",
+            NetworkTarget::Rclone(_) => "cajonera-rclone",
         }
     }
 
@@ -1111,6 +1136,9 @@ mod platform {
         ) -> Result<ConnectionOutcome, NetworkError> {
             if cancel.load(Ordering::Relaxed) {
                 return Err(NetworkError::Cancelled);
+            }
+            if let NetworkTarget::Rclone(r) = target {
+                return rclone::mount(r, cancel);
             }
             let uri = gio_uri(target);
             if let Some(path) = gio_local_path(&uri) {
@@ -1150,6 +1178,7 @@ mod platform {
                         }
                         NetworkTarget::WebDav(_) => WEBDAV_BACKEND_HINT.to_owned(),
                         NetworkTarget::Sftp(_) => SFTP_BACKEND_HINT.to_owned(),
+                        NetworkTarget::Rclone(_) => unreachable!(),
                     })
                 } else {
                     NetworkError::Io(e.to_string())
@@ -1171,8 +1200,8 @@ mod platform {
                             let _ = writeln!(stdin, "{pass}");
                         }
                     }
-                    // SFTP answers each prompt in `connect_sftp`.
-                    NetworkTarget::Sftp(_) => {}
+                    // SFTP answers each prompt in `connect_sftp`; rclone returns early above.
+                    NetworkTarget::Sftp(_) | NetworkTarget::Rclone(_) => {}
                     NetworkTarget::WebDav(_) => {
                         // GIO WebDAV prompts: User, Password
                         let _ = writeln!(stdin, "{user}");
@@ -1232,8 +1261,11 @@ mod platform {
         fn disconnect(
             &self,
             target: &NetworkTarget,
-            _mount_path: &Path,
+            mount_path: &Path,
         ) -> Result<(), NetworkError> {
+            if let NetworkTarget::Rclone(_) = target {
+                return rclone::unmount(mount_path);
+            }
             let status = Command::new("gio")
                 .args(["mount", "-u", &gio_uri(target)])
                 .stdin(Stdio::null())
@@ -1379,15 +1411,18 @@ mod platform {
     impl NetworkBackend for NativeNetworkBackend {
         fn connect(
             &self,
-            _target: &NetworkTarget,
+            target: &NetworkTarget,
             _credentials: Option<&Credentials>,
-            _cancel: &AtomicBool,
+            cancel: &AtomicBool,
         ) -> Result<ConnectionOutcome, NetworkError> {
-            #[cfg(target_os = "macos")]
-            if let NetworkTarget::Smb(share) = _target {
-                return browse::mount_macos(share, _credentials, _cancel);
+            if let NetworkTarget::Rclone(r) = target {
+                return rclone::mount(r, cancel);
             }
-            if let NetworkTarget::Sftp(_) = _target {
+            #[cfg(target_os = "macos")]
+            if let NetworkTarget::Smb(share) = target {
+                return browse::mount_macos(share, _credentials, cancel);
+            }
+            if let NetworkTarget::Sftp(_) = target {
                 return Err(NetworkError::BackendUnavailable(
                     "SFTP connections work on Linux and Windows only".to_owned(),
                 ));
@@ -1399,9 +1434,12 @@ mod platform {
 
         fn disconnect(
             &self,
-            _target: &NetworkTarget,
+            target: &NetworkTarget,
             mount_path: &Path,
         ) -> Result<(), NetworkError> {
+            if let NetworkTarget::Rclone(_) = target {
+                return rclone::unmount(mount_path);
+            }
             #[cfg(target_os = "macos")]
             {
                 return unmount_macos(mount_path);
@@ -1472,8 +1510,18 @@ pub fn disconnect_mount(
     if let Some(target) = target {
         return NativeNetworkBackend.disconnect(target, mount_path);
     }
+    if mount_path.starts_with(rclone::mount_base_dir()) {
+        return rclone::unmount(mount_path);
+    }
     #[cfg(target_os = "linux")]
     {
+        if let Ok(mounts) = std::fs::read_to_string("/proc/self/mountinfo")
+            && crate::mounts::mountinfo::parse(&mounts).iter().any(|m| {
+                m.mount_point == mount_path && crate::mounts::cloud::is_cloud_fs(&m.fs_type)
+            })
+        {
+            return rclone::unmount(mount_path);
+        }
         let status = std::process::Command::new("gio")
             .args(["mount", "-u"])
             .arg(mount_path)
@@ -1595,6 +1643,9 @@ impl SavedConnection {
                 &self.share,
             )
             .map(NetworkTarget::Sftp),
+            NetworkProtocol::Rclone => {
+                RcloneTarget::from_parts(&self.server, &self.share).map(NetworkTarget::Rclone)
+            }
         }
     }
 
@@ -1602,7 +1653,7 @@ impl SavedConnection {
     pub fn to_share(&self) -> Option<SmbShare> {
         match self.to_target()? {
             NetworkTarget::Smb(share) => Some(share),
-            NetworkTarget::WebDav(_) | NetworkTarget::Sftp(_) => None,
+            NetworkTarget::WebDav(_) | NetworkTarget::Sftp(_) | NetworkTarget::Rclone(_) => None,
         }
     }
 
@@ -1657,6 +1708,18 @@ impl SavedConnection {
                 username: sftp.user().map(str::to_owned).or(clean_user),
                 remember_credentials,
             },
+            NetworkTarget::Rclone(r) => Self {
+                id: r.key(),
+                label: clean_label,
+                protocol: NetworkProtocol::Rclone,
+                server: r.remote().to_owned(),
+                share: r.path().to_owned(),
+                folders: Vec::new(),
+                port: None,
+                tls: false,
+                username: None,
+                remember_credentials: false,
+            },
         }
     }
 
@@ -1687,12 +1750,29 @@ impl SavedConnection {
         let Some(target) = self.to_target() else {
             return false;
         };
+        if let NetworkTarget::Rclone(r) = &target {
+            let expected = rclone::mount_path_for(r);
+            #[cfg(windows)]
+            {
+                return expected
+                    .to_string_lossy()
+                    .trim_end_matches(['\\', '/'])
+                    .eq_ignore_ascii_case(
+                        mount_path.to_string_lossy().trim_end_matches(['\\', '/']),
+                    );
+            }
+            #[cfg(not(windows))]
+            {
+                return expected == mount_path;
+            }
+        }
         #[cfg(windows)]
         {
             let expected = match target {
                 NetworkTarget::Smb(s) => vec![s.unc_path()],
                 NetworkTarget::WebDav(d) => vec![d.windows_unc()],
                 NetworkTarget::Sftp(s) => vec![s.windows_unc(false), s.windows_unc(true)],
+                NetworkTarget::Rclone(_) => unreachable!(),
             };
             let mount = mount_path.to_string_lossy();
             let mount = mount.trim_end_matches(['\\', '/']);
@@ -1778,6 +1858,7 @@ fn matches_gvfs_mount_path(target: &NetworkTarget, mount_path: &Path) -> bool {
                     .into_iter()
                     .eq(sftp.path().split('/').filter(|part| !part.is_empty()))
         }
+        NetworkTarget::Rclone(_) => false,
     }
 }
 
@@ -1895,6 +1976,7 @@ mod tests {
                 NetworkTarget::Smb(s) => PathBuf::from(s.unc_path()),
                 NetworkTarget::WebDav(d) => PathBuf::from(d.windows_unc()),
                 NetworkTarget::Sftp(s) => PathBuf::from(s.windows_unc(false)),
+                NetworkTarget::Rclone(r) => rclone::mount_path_for(r),
             };
             let mut list = self.connected.lock().unwrap();
             if list.contains(&key) {

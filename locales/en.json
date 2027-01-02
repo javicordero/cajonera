@@ -1530,5 +1530,13 @@
   "sidebar.custom_image": "Custom image",
   "sidebar.custom_image_active": "Local image",
   "sidebar.choose_image": "Choose Image…",
-  "sidebar.reset_image": "Reset"
+  "sidebar.reset_image": "Reset",
+  "nav.sidebar.cloud": "Cloud",
+  "network.connect.address_rclone": "Remote",
+  "network.connect.address_rclone_placeholder": "gdrive: or gdrive:Folder",
+  "network.connect.invalid_rclone": "Enter a valid rclone remote such as gdrive: or gdrive:Folder.",
+  "network.connect.rclone_note": "Mounts cloud remotes configured in rclone (Google Drive, OneDrive, Dropbox, etc.). Requires rclone and FUSE (WinFsp on Windows).",
+  "network.connect.rclone_discovery_title": "Configured rclone remotes",
+  "network.connect.rclone_discover": "List remotes",
+  "network.connect.rclone_discover_empty": "No rclone remotes configured. Run `rclone config` first."
 }

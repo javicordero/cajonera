@@ -428,6 +428,7 @@ fn blocks(s: &AppState, pane: u32) -> Vec<Block> {
                 }
                 HomeBlock::Disks => vec![
                     (None, device_items(s, &prefix, "devices")),
+                    (Some("nav.sidebar.cloud"), device_items(s, &prefix, "cloud")),
                     (
                         Some("nav.sidebar.network"),
                         device_items(s, &prefix, "network"),

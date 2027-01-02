@@ -227,8 +227,9 @@ pub fn is_network_or_automount(path: &Path, mounts: &str) -> bool {
     })
 }
 
-/// Whether the mount holding `path` is a network filesystem, including GVfs. Other FUSE
-/// filesystems (gocryptfs, cryfs, mergerfs...) can be local, so they do not count.
+/// Whether the mount holding `path` is a network or cloud filesystem, including GVfs and
+/// `rclone`. Other FUSE filesystems (gocryptfs, cryfs, mergerfs...) can be local, so they
+/// do not count.
 ///
 /// Selects the longest matching mount point (last entry wins on ties).
 pub fn is_network_mount(path: &Path, mounts: &str) -> bool {
@@ -236,7 +237,11 @@ pub fn is_network_mount(path: &Path, mounts: &str) -> bool {
         .into_iter()
         .filter(|m| path.starts_with(&m.mount_point))
         .max_by_key(|m| m.mount_point.as_os_str().len())
-        .is_some_and(|m| m.fs_type == "fuse.gvfsd-fuse" || classify(&m) == MountClass::NetworkShare)
+        .is_some_and(|m| {
+            m.fs_type == "fuse.gvfsd-fuse"
+                || super::cloud::is_cloud_fs(&m.fs_type)
+                || classify(&m) == MountClass::NetworkShare
+        })
 }
 
 /// Whether `path` sits on a known local filesystem according to `mounts`

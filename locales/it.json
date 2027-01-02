@@ -1530,5 +1530,13 @@
   "sidebar.custom_image": "Immagine locale",
   "sidebar.custom_image_active": "Immagine locale",
   "sidebar.choose_image": "Scegli immagine…",
-  "sidebar.reset_image": "Ripristina"
+  "sidebar.reset_image": "Ripristina",
+  "nav.sidebar.cloud": "Cloud",
+  "network.connect.address_rclone": "Remoto",
+  "network.connect.address_rclone_placeholder": "gdrive: o gdrive:Cartella",
+  "network.connect.invalid_rclone": "Inserisci un remoto rclone valido come gdrive: o gdrive:Cartella.",
+  "network.connect.rclone_note": "Monta i remoti cloud configurati in rclone (Google Drive, OneDrive, Dropbox, ecc.). Richiede rclone e FUSE (WinFsp su Windows).",
+  "network.connect.rclone_discovery_title": "Remoti rclone configurati",
+  "network.connect.rclone_discover": "Elenca remoti",
+  "network.connect.rclone_discover_empty": "Nessun remoto rclone configurato. Esegui prima `rclone config`."
 }

@@ -1530,5 +1530,13 @@
   "sidebar.custom_image": "本地图片",
   "sidebar.custom_image_active": "本地图片",
   "sidebar.choose_image": "选择图片…",
-  "sidebar.reset_image": "重置"
+  "sidebar.reset_image": "重置",
+  "nav.sidebar.cloud": "云盘",
+  "network.connect.address_rclone": "远程",
+  "network.connect.address_rclone_placeholder": "gdrive: 或 gdrive:文件夹",
+  "network.connect.invalid_rclone": "请输入有效的 rclone 远程名称，例如 gdrive: 或 gdrive:文件夹。",
+  "network.connect.rclone_note": "挂载在 rclone 中配置的云存储（Google Drive、OneDrive、Dropbox 等）。需要 rclone 和 FUSE（Windows 上需要 WinFsp）。",
+  "network.connect.rclone_discovery_title": "已配置的 rclone 远程",
+  "network.connect.rclone_discover": "列出远程",
+  "network.connect.rclone_discover_empty": "未配置任何 rclone 远程。请先运行 `rclone config`。"
 }

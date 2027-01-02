@@ -1530,5 +1530,13 @@
   "sidebar.custom_image": "ローカル画像",
   "sidebar.custom_image_active": "ローカル画像",
   "sidebar.choose_image": "画像を選択…",
-  "sidebar.reset_image": "リセット"
+  "sidebar.reset_image": "リセット",
+  "nav.sidebar.cloud": "クラウド",
+  "network.connect.address_rclone": "リモート",
+  "network.connect.address_rclone_placeholder": "gdrive: または gdrive:フォルダ",
+  "network.connect.invalid_rclone": "gdrive: や gdrive:フォルダ のような有効な rclone リモートを入力してください。",
+  "network.connect.rclone_note": "rclone で設定したクラウドリモート（Google Drive、OneDrive、Dropbox など）をマウントします。rclone と FUSE（Windows では WinFsp）が必要です。",
+  "network.connect.rclone_discovery_title": "設定済みの rclone リモート",
+  "network.connect.rclone_discover": "リモート一覧",
+  "network.connect.rclone_discover_empty": "設定済みの rclone リモートがありません。先に `rclone config` を実行してください。"
 }

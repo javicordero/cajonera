@@ -14,7 +14,7 @@ use cajonera_core::ToastLevel;
 use cajonera_core::network::{
     ConnectionOutcome, Credentials, DiscoveredDevice, DiscoveryProvider, NativeDiscoveryProvider,
     NativeNetworkBackend, NetworkBackend, NetworkError, NetworkProtocol, NetworkTarget,
-    SavedConnection, SavedConnectionsStore, SftpTarget, SmbServer, SmbShare,
+    RcloneTarget, SavedConnection, SavedConnectionsStore, SftpTarget, SmbServer, SmbShare,
 };
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
@@ -171,17 +171,37 @@ pub fn cancel_discovery(s: &mut AppState) {
     }
 }
 
-/// Start user-initiated native SMB discovery on a background thread.
+/// Start user-initiated native SMB or rclone remote discovery on a background thread.
 pub fn start_discovery(s: &mut AppState) {
     cancel_discovery(s);
+    let protocol = s
+        .shell
+        .overlays
+        .network_connect
+        .as_ref()
+        .map_or(NetworkProtocol::Smb, |d| d.protocol);
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = Arc::clone(&cancel);
     let (tx_res, rx_res) = mpsc::channel();
     let _ = std::thread::Builder::new()
-        .name("cajonera-smb-discover".into())
+        .name("cajonera-net-discover".into())
         .spawn(move || {
-            let provider = NativeDiscoveryProvider;
-            let _ = tx_res.send(provider.discover(&worker_cancel));
+            let result = if protocol == NetworkProtocol::Rclone {
+                cajonera_core::network::rclone::discover_remotes(&worker_cancel).map(|remotes| {
+                    remotes
+                        .into_iter()
+                        .map(|r| DiscoveredDevice {
+                            name: r.display_kind().to_owned(),
+                            address: r.name,
+                            port: None,
+                        })
+                        .collect()
+                })
+            } else {
+                let provider = NativeDiscoveryProvider;
+                provider.discover(&worker_cancel)
+            };
+            let _ = tx_res.send(result);
         });
     s.network_runtime.discover_cancel = Some(cancel);
     s.network_runtime.discover_rx = Some(rx_res);
@@ -218,6 +238,8 @@ pub fn start_connect(s: &mut AppState) {
     let mut target = NetworkTarget::parse(&dlg.address.text);
     if target.is_none() && dlg.protocol == NetworkProtocol::Sftp {
         target = SftpTarget::parse_loose(&dlg.address.text).map(NetworkTarget::Sftp);
+    } else if target.is_none() && dlg.protocol == NetworkProtocol::Rclone {
+        target = RcloneTarget::parse_loose(&dlg.address.text).map(NetworkTarget::Rclone);
     }
     // The account is part of an SFTP address, so both places must agree from here on.
     if let Some(NetworkTarget::Sftp(sftp)) = target {
@@ -234,6 +256,7 @@ pub fn start_connect(s: &mut AppState) {
             NetworkProtocol::Smb => "network.connect.invalid_smb",
             NetworkProtocol::WebDav => "network.connect.invalid_dav",
             NetworkProtocol::Sftp => "network.connect.invalid_sftp",
+            NetworkProtocol::Rclone => "network.connect.invalid_rclone",
         }));
         return;
     };
@@ -608,7 +631,9 @@ pub fn poll(s: &mut AppState, _tx: &mut Tx) -> bool {
                 }
                 let target_path = match &outcome.target {
                     NetworkTarget::Smb(share) => share.open_path(&outcome.mount_path),
-                    NetworkTarget::WebDav(_) | NetworkTarget::Sftp(_) => outcome.mount_path,
+                    NetworkTarget::WebDav(_)
+                    | NetworkTarget::Sftp(_)
+                    | NetworkTarget::Rclone(_) => outcome.mount_path,
                 }
                 .to_string_lossy()
                 .into_owned();
@@ -757,6 +782,7 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
     let protocol = dialog.protocol;
     let is_smb = protocol == NetworkProtocol::Smb;
     let is_sftp = protocol == NetworkProtocol::Sftp;
+    let is_rclone = protocol == NetworkProtocol::Rclone;
 
     let protocol_chip = |key: &'static str, target: NetworkProtocol| {
         let selected = protocol == target;
@@ -797,6 +823,11 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                     cancel_connect(st);
                 }
                 if let Some(ref mut d) = st.shell.overlays.network_connect {
+                    if d.protocol != target {
+                        d.discovered.clear();
+                        d.discovery_ran = false;
+                        d.discovery_error = None;
+                    }
                     d.shares.clear();
                     d.protocol = target;
                     if matches!(d.status, ConnectStatus::Error(_)) {
@@ -824,6 +855,10 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             NetworkProtocol::Sftp,
         ));
     }
+    protocol_row = protocol_row.child(protocol_chip(
+        "net-connect/proto-rclone",
+        NetworkProtocol::Rclone,
+    ));
 
     let (address_label, address_placeholder) = match protocol {
         NetworkProtocol::Smb => (
@@ -837,6 +872,10 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
         NetworkProtocol::Sftp => (
             "network.connect.address_sftp",
             "network.connect.address_sftp_placeholder",
+        ),
+        NetworkProtocol::Rclone => (
+            "network.connect.address_rclone",
+            "network.connect.address_rclone_placeholder",
         ),
     };
     let address_field = field(
@@ -926,40 +965,39 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             p.text_primary.ink(),
         ))
         .child(protocol_row)
-        .child(address_field)
-        .child(
+        .child(address_field);
+    if !is_rclone {
+        card = card.child(
             row()
                 .w_full()
                 .gap(10.0)
                 .child(user_field.grow(1.0))
                 .child(pass_field.grow(1.0)),
-        )
-        .child(label_field)
-        .child(
-            row()
-                .w_full()
-                .gap(16.0)
-                .child(toggle(
-                    "net-connect/save",
-                    "network.connect.save_conn",
-                    dialog.save_connection,
-                    |st| {
-                        if let Some(ref mut d) = st.shell.overlays.network_connect {
-                            d.save_connection = !d.save_connection;
-                        }
-                    },
-                ))
-                .child(toggle(
-                    "net-connect/remember",
-                    "network.connect.remember_creds",
-                    dialog.remember_credentials,
-                    |st| {
-                        if let Some(ref mut d) = st.shell.overlays.network_connect {
-                            d.remember_credentials = !d.remember_credentials;
-                        }
-                    },
-                )),
         );
+    }
+    let mut toggles_row = row().w_full().gap(16.0).child(toggle(
+        "net-connect/save",
+        "network.connect.save_conn",
+        dialog.save_connection,
+        |st| {
+            if let Some(ref mut d) = st.shell.overlays.network_connect {
+                d.save_connection = !d.save_connection;
+            }
+        },
+    ));
+    if !is_rclone {
+        toggles_row = toggles_row.child(toggle(
+            "net-connect/remember",
+            "network.connect.remember_creds",
+            dialog.remember_credentials,
+            |st| {
+                if let Some(ref mut d) = st.shell.overlays.network_connect {
+                    d.remember_credentials = !d.remember_credentials;
+                }
+            },
+        ));
+    }
+    card = card.child(label_field).child(toggles_row);
 
     if is_sftp {
         card = card.child(
@@ -975,6 +1013,17 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             .w_full()
             .wrap()
             .key("net-connect/sftp-note"),
+        );
+    } else if is_rclone {
+        card = card.child(
+            txt(
+                t("network.connect.rclone_note"),
+                TYPE_CAPTION,
+                p.text_muted.ink(),
+            )
+            .w_full()
+            .wrap()
+            .key("net-connect/rclone-note"),
         );
     }
 
@@ -1109,12 +1158,14 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
     }
     card = card.child(buttons.child(primary_btn));
 
-    if is_smb {
+    if is_smb || is_rclone {
         card = card.child(hairline(p.border.ink()).key("net-connect/discovery-sep"));
 
         let discovering = dialog.discovering;
         let discover_label = if discovering {
             t("network.connect.cancel")
+        } else if is_rclone {
+            t("network.connect.rclone_discover")
         } else {
             t("network.connect.discover")
         };
@@ -1129,18 +1180,16 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                 }
             });
 
+        let disc_title = if is_rclone {
+            t("network.connect.rclone_discovery_title")
+        } else {
+            t("network.connect.discovery_title")
+        };
         let mut disc_col = col().key("net-connect/discovery").w_full().gap(6.0).child(
             row()
                 .w_full()
                 .center_y()
-                .child(
-                    txt(
-                        t("network.connect.discovery_title"),
-                        TYPE_BODY_MEDIUM,
-                        p.text_primary.ink(),
-                    )
-                    .grow(1.0),
-                )
+                .child(txt(disc_title, TYPE_BODY_MEDIUM, p.text_primary.ink()).grow(1.0))
                 .child(discover_btn),
         );
 
@@ -1154,14 +1203,23 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
             disc_col = disc_col.child(txt(err.clone(), TYPE_CAPTION, p.danger.ink()));
         } else if dialog.discovery_ran && dialog.discovered.is_empty() {
             disc_col = disc_col.child(txt(
-                t("network.connect.discover_empty"),
+                t(if is_rclone {
+                    "network.connect.rclone_discover_empty"
+                } else {
+                    "network.connect.discover_empty"
+                }),
                 TYPE_CAPTION,
                 p.text_muted.ink(),
             ));
         } else {
             for dev in &dialog.discovered {
                 let addr = dev.address.clone();
-                let label = format!("{} ({})", dev.name, dev.address);
+                let kind = dev.name.clone();
+                let label = if is_rclone && !kind.is_empty() {
+                    format!("{addr}: ({kind})")
+                } else {
+                    format!("{} ({})", dev.name, dev.address)
+                };
                 disc_col = disc_col.child(
                     row()
                         .w_full()
@@ -1172,10 +1230,6 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                         .hover_fill(p.surface_hover.ink())
                         .on_press(move |st: &mut AppState| {
                             if let Some(ref mut d) = st.shell.overlays.network_connect {
-                                #[cfg(windows)]
-                                let prefill = format!("\\\\{addr}\\");
-                                #[cfg(not(windows))]
-                                let prefill = format!("smb://{addr}/");
                                 if matches!(
                                     d.status,
                                     ConnectStatus::Connecting | ConnectStatus::ConfirmHost(_)
@@ -1185,8 +1239,20 @@ pub fn view(s: &AppState, dialog: &NetworkConnectDialog, appearance: theme::Appe
                                 d.shares.clear();
                                 d.password = secure_text_edit();
                                 d.status = ConnectStatus::Idle;
-                                d.protocol = NetworkProtocol::Smb;
-                                d.address = rune::TextEdit::new(prefill);
+                                if is_rclone {
+                                    d.protocol = NetworkProtocol::Rclone;
+                                    d.address = rune::TextEdit::new(format!("{addr}:"));
+                                    if d.label.text.trim().is_empty() && !kind.is_empty() {
+                                        d.label = rune::TextEdit::new(kind.clone());
+                                    }
+                                } else {
+                                    #[cfg(windows)]
+                                    let prefill = format!("\\\\{addr}\\");
+                                    #[cfg(not(windows))]
+                                    let prefill = format!("smb://{addr}/");
+                                    d.protocol = NetworkProtocol::Smb;
+                                    d.address = rune::TextEdit::new(prefill);
+                                }
                             }
                         })
                         .child(txt(label, TYPE_SMALL, p.text_primary.ink())),

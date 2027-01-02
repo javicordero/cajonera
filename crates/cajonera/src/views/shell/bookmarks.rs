@@ -160,7 +160,7 @@ pub fn rebuild_section(s: &mut AppState) {
     } else {
         let insert_at = sections
             .iter()
-            .position(|sec| sec.id == "devices" || sec.id == "network")
+            .position(|sec| sec.id == "devices" || sec.id == "cloud" || sec.id == "network")
             .unwrap_or(sections.len());
         sections.insert(
             insert_at,
