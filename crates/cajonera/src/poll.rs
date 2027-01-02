@@ -2040,6 +2040,7 @@ pub(crate) fn apply_volumes(state: &mut AppState, volumes: &[cajonera_core::Volu
             id: "cloud".to_owned(),
             title: i18n::t("nav.sidebar.cloud"),
             icon: crate::views::shell::sidebar_sections::resolved_view_icon(state, "cloud"),
+            custom_icon: None,
             color: crate::views::shell::sidebar_sections::section_color(state, "cloud"),
             hidden: crate::views::shell::sidebar_sections::is_view_hidden(state, "cloud"),
             collapsed: crate::views::shell::sidebar_sections::is_view_collapsed(state, "cloud"),
