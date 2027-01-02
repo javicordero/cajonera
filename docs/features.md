@@ -298,7 +298,8 @@ Each pane shows one of:
 
 ### 2.2 Sorting
 
-- Keys: name, size, type (MIME), date modified. Directions: ascending/descending. Default: name ascending.
+- Keys: name, size, type (MIME), date modified, extension, date created, date accessed, and on Unix permissions, owner and group (accepted in config on every platform and degrading cleanly to name order where unavailable). Directions: ascending/descending. Default: name ascending.
+- The Details view keeps the four core columns (Name, Size, Type, Modified) without adding a column-chooser table clutter; sorting by a criterion without its own column clears the column header arrow while keeping the active criterion checked in the Sort menu.
 - Name sorting is natural (numbers in names compare numerically: `file2` < `file10`), case-insensitive with a case-sensitive tiebreaker, and independent of UI locale.
 - Folders first: setting, default on. When on, folders group before files in every mode; the chosen key orders within each group.
 - Sort applies to search results as well (same keys, with the result path as the secondary key).
@@ -1059,7 +1060,7 @@ Config path: `~/.config/cajonera/config.toml` (Linux) / `%APPDATA%\cajonera\conf
 | `appearance.folders_first` | bool | true | Group folders before files. |
 | `appearance.tag_names` | bool | false | Show the names of the tags on the files, not only their colors. |
 | `views.default_mode` | `details` \| `list` \| `icons` \| `columns` | `details` | View for new panes. |
-| `views.default_sort` | `name` \| `size` \| `type` \| `modified` | `name` | Sort key for new panes. |
+| `views.default_sort` | `name` \| `size` \| `type` \| `modified` \| `extension` \| `created` \| `accessed` \| `permissions` \| `owner` \| `group` | `name` | Sort key for new panes (`permissions`, `owner`, `group` shown on Unix). |
 | `views.default_sort_direction` | `asc` \| `desc` | `asc` | Sort direction. |
 | `search.recursive_default` | bool | false | Start searches recursively. |
 | `search.learn_order` | bool | true | The search across the PC learns what is opened most and shows it first (§6.1). No effect while the home page's Recent block is hidden. |
