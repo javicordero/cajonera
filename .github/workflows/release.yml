@@ -283,7 +283,10 @@ jobs:
           pid_rpm=$!
           bash packaging/linux/build-appimage.sh --skip-build &
           pid_app=$!
-          wait "$pid_tar" "$pid_deb" "$pid_rpm" "$pid_app"
+          wait "$pid_tar"
+          wait "$pid_deb"
+          wait "$pid_rpm"
+          wait "$pid_app"
           bash packaging/linux/check-appimage.sh
       - if: matrix.operation == 'build' && runner.os == 'Windows'
         name: Show dependent DLLs (VC++ redistributable check)

@@ -262,26 +262,74 @@ fn a_missing_program_is_an_error() {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(WORKER) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(WORKER) {
         worker();
     }
-    macro_rules! run {
-        ($($test:ident),* $(,)?) => {$(
-            let start = Instant::now();
-            $test();
-            println!("test {} ... ok ({:.0?})", stringify!($test), start.elapsed());
-        )*};
+    let tests: &[(&str, fn())] = &[
+        (
+            "a_worker_is_started_on_demand_and_reused",
+            a_worker_is_started_on_demand_and_reused,
+        ),
+        ("names_arrive_whole", names_arrive_whole),
+        (
+            "a_blocked_request_stops_only_itself",
+            a_blocked_request_stops_only_itself,
+        ),
+        ("a_request_has_a_time_limit", a_request_has_a_time_limit),
+        (
+            "a_cancelled_request_that_ends_soon_keeps_its_worker",
+            a_cancelled_request_that_ends_soon_keeps_its_worker,
+        ),
+        ("a_crash_costs_one_answer", a_crash_costs_one_answer),
+        (
+            "a_worker_is_replaced_after_its_share_or_when_it_keeps_memory",
+            a_worker_is_replaced_after_its_share_or_when_it_keeps_memory,
+        ),
+        ("unused_workers_are_closed", unused_workers_are_closed),
+        ("processes_are_bounded", processes_are_bounded),
+        (
+            "a_missing_program_is_an_error",
+            a_missing_program_is_an_error,
+        ),
+    ];
+    let list = args.iter().any(|a| a == "--list");
+    let ignored = args.iter().any(|a| a == "--ignored");
+    let exact = args.iter().any(|a| a == "--exact");
+    let mut filters: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if matches!(arg, "--format" | "--skip" | "--test-threads") {
+            i += 2;
+            continue;
+        }
+        if !arg.starts_with('-') {
+            filters.push(arg);
+        }
+        i += 1;
     }
-    run!(
-        a_worker_is_started_on_demand_and_reused,
-        names_arrive_whole,
-        a_blocked_request_stops_only_itself,
-        a_request_has_a_time_limit,
-        a_cancelled_request_that_ends_soon_keeps_its_worker,
-        a_crash_costs_one_answer,
-        a_worker_is_replaced_after_its_share_or_when_it_keeps_memory,
-        unused_workers_are_closed,
-        processes_are_bounded,
-        a_missing_program_is_an_error,
-    );
+    let matches = |name: &str| {
+        filters.is_empty()
+            || filters
+                .iter()
+                .any(|f| if exact { name == *f } else { name.contains(f) })
+    };
+    if list {
+        if !ignored {
+            for (name, _) in tests {
+                if matches(name) {
+                    println!("{name}: test");
+                }
+            }
+        }
+        return;
+    }
+    for (name, func) in tests {
+        if matches(name) {
+            let start = Instant::now();
+            func();
+            println!("test {name} ... ok ({:.0?})", start.elapsed());
+        }
+    }
 }
