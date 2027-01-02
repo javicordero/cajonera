@@ -239,6 +239,28 @@ fn middle_click_in_the_path_opens_another_tab_inside_the_archive() {
 }
 
 #[test]
+fn a_path_segment_inside_an_archive_cannot_be_dragged() {
+    in_window(|rt, work| {
+        let zip = work.join("work.zip");
+        enter(rt, zip.clone());
+        enter(rt, zip.join("site"));
+        let drag = |rt: &mut Window, key: String| {
+            let (x, y) = rt.find(&key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + 30.0, y);
+            let _ = rt.frame(0.016);
+            let dragging = rt.is_app_dragging();
+            rt.pointer_move(x, y + 300.0);
+            rt.pointer_up(x, y + 300.0);
+            let _ = rt.frame(0.016);
+            dragging
+        };
+        assert!(!drag(rt, format!("crumb/2/{}", zip.join("site").display())));
+        assert!(!drag(rt, format!("crumb/1/{}", zip.display())));
+    });
+}
+
+#[test]
 fn nothing_can_be_written_inside_an_archive() {
     in_window(|rt, work| {
         let zip = work.join("work.zip");

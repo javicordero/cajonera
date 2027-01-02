@@ -835,6 +835,8 @@ fn preview_folder_drop(
             )
         } else if let Some(folder) = super::tabs::dragged_tab_folder(s, payload) {
             (None, vec![folder])
+        } else if let Some(drag) = payload.downcast_ref::<super::breadcrumbs::SegmentDrag>() {
+            (None, vec![drag.0.clone()])
         } else {
             return false;
         };
@@ -1008,7 +1010,7 @@ fn section(
         let payload_target_id = sec.id.clone();
         group = group
             // External OS drops (from another app) and in-app payload drags
-            // (a folder row or a tab dragged within Cajonera) both pin folders
+            // (a folder row, a tab or a path segment of Cajonera) both pin folders
             // here; Rune routes them through separate handler sets.
             .accepts_drag(|_: &AppState, paths: &[PathBuf]| paths.iter().any(|path| path.is_dir()))
             .on_drop_hover(move |st: &mut AppState, over: bool, tx: &mut Tx| {
@@ -1039,6 +1041,9 @@ fn section(
                             collapsed || d.sources.iter().any(|p| dragged_folder(st, p))
                         })
                     || super::tabs::dragged_tab_folder(st, payload).is_some()
+                    || payload
+                        .downcast_ref::<super::breadcrumbs::SegmentDrag>()
+                        .is_some()
             })
             .on_payload_hover({
                 let payload_target_id = payload_target_id.clone();
