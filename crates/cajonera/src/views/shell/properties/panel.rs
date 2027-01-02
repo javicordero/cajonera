@@ -110,9 +110,9 @@ fn tabs(v: &PropertiesView, a: Appearance, busy: bool) -> El {
             Tab::Style,
             "style",
             &kit::FILE_IMAGE,
-            v.kind == Some(EntryKind::Dir)
-                && v.paths.len() == 1
-                && icon_overrides::favorite_icon_key(&v.paths[0]).is_some(),
+            v.paths.len() == 1
+                && icon_overrides::favorite_icon_key(&v.paths[0]).is_some()
+                && (v.kind == Some(EntryKind::Dir) || (v.kind.is_none() && v.tab == Tab::Style)),
         ),
         (
             Tab::Permissions,

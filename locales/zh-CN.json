@@ -463,6 +463,7 @@
   "ops.open_new_tab": "在新标签页中打开",
   "ops.open_terminal": "在此处打开终端",
   "ops.find_duplicates": "在此处查找重复文件…",
+  "ops.customize_folder": "自定义文件夹…",
   "ops.change_icon": "更改图标…",
   "ops.reset_icon": "重置图标",
   "ops.icon_invalid": "该文件不是可用的图片",
